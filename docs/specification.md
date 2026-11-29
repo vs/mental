@@ -1,6 +1,6 @@
 # Mental: specification
 
-**Status:** design, nothing is built yet. **Date:** 2026-11-18.
+**Status:** milestone 1 of seven is built ([14.2](#142-milestones)); the rest is design. **Date:** 2026-11-29.
 
 Every term in **bold** on first use is defined in the [glossary](glossary.md). Facts from trials and research are in [findings](findings.md) and cited as F-numbers.
 
