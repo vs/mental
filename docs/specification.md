@@ -296,8 +296,8 @@ Extractors never guess. A fact carries an anchor, and output is deterministic.
 
 | Kind | ID | Fields |
 |---|---|---|
-| `entry` | `…/entry:task-app-tasks-generate-report`: the kind and the handler's name; a schedule takes its own name | `kind`: `route`, `task`, `schedule` or `command`; `handler`: the function's definition, or for a schedule `starts`: the entry it starts; `site`: the decorator or write that registers it; a route's `method` and `path`; a task's `name`, `queue`, `bound`, `max_retries` and `retry_delay`; a schedule's `name` and `every`, in seconds; a command's `name` and `group` |
-| `effect` | `…/effect:app-tasks-generate-report-callee-s-commit-0`: the slug of its site | `site`; `in`: the function's definition; `kind`: `read`, `write`, `flush`, `send`, `request`, `clock` or `random`; `pending`, on a write held until a flush; `on`: what it touches, one of `store` (a mapped class's definition, with `field` when one attribute is touched), `config` (the configuration read that names a bucket or a URL) or `entry` (the entry point a send starts); `values`: the enum members or literals a write can write; `through`: the accessor's definition; `raises`: the exceptions the rule names, as external targets; `timeout`, in seconds |
+| `entry` | `…/entry:task-app-tasks-generate-report`: the kind and the handler's name; a schedule takes its own name | `kind`, one of four, each holding its own fields: `route` with `handler`, `method` and `path`; `task` with `handler`, `name`, `queue`, `bound`, `max_retries` and `retry_delay`; `schedule` with `starts` (the entry it starts), `name` and `every`; `command` with `handler`, `name` and `group`. Then `site`: the decorator or write that registers it |
+| `effect` | `…/effect:app-tasks-generate-report-callee-s-commit-0`: the slug of its site | `site`; `in`: the function's definition; `kind`: `read`, `write`, `flush`, `send`, `request`, `clock` or `random`; `pending`, on a write held until a flush; `on`: what it touches, one of `store` (the mapped `class`, with `field` when one attribute is touched), `config` (the configuration read that names a bucket or a URL) or `entry` (the entry point a send starts); `values`: what a write can write, each a `member` of an enum or a `literal` as written; `through`: the accessor's definition; `raises`: the exceptions the rule names, as external targets; `timeout` |
 | `field` | `…/field:app-models-report-status`: the owner and the attribute | `owner`: the class's definition; `name`; `tests`: the obligations and effects that test it; `writes`: the effects that write it; `implicit`: the pack rule by which the library writes it |
 | `obligation` | `…/ob:app-tasks-generate-report-condition-report-is-none`: the function, the kind and the text as written | `in`; `kind`: `condition`, `loop`, `handler` or `exit` |
 | `call` | `…/call:app-api-create-report-to-app-tasks-generate-report` | `from`; `to`; `sites` |
@@ -305,7 +305,7 @@ Extractors never guess. A fact carries an anchor, and output is deterministic.
 | `setting` | `…/setting:celery-task-acks-late`: the package and the option | `name`; `value`, as written; `site`; `rule`: the pack rule that gives it meaning |
 | `pack` | `…/pack:celery`: the package | `pin`, left out for the standard library; `ecosystem`; `package`; `version`; `format`; `generator`; `digest`; `class`: `modelled` or `inert`; `closed` |
 
-Every fact has a `source`: `extractor`, or `pack` with the ID of the model's `pack` record, and with `unchecked` when it rests on a member of a pack type ([6.6](#66-packs)). Sets are sorted. Obligations are counted as sites are: two in one function with one slug get their order, from 0.
+Every fact has a `source`: `extractor`, or `pack` with the `id` of the model's `pack` record, and with `unchecked` when it rests on a member of a pack type ([6.6](#66-packs)). Durations (`every`, `retry_delay`, `timeout`) are whole milliseconds. Sets are sorted. Obligations are counted as sites are: two in one function with one slug get their order, from 0.
 
 ### 6.6 Packs
 
@@ -326,7 +326,7 @@ A **pack** is a model of a library, framework, runtime or outside system. The re
 
 | Kind | ID | Fields |
 |---|---|---|
-| `pack` | `celery` | `ecosystem`; `package`; `version`; `format`; `generator`; `class`; `closed` |
+| `pack` | `celery` | `ecosystem`; `package`; `version`; `generator`; `class`; `closed`. The format's version is in the pack's `format.json` |
 | `rule` | `celery/rule:celery-app-task-task-delay`: the symbol | `kind`; `symbol`: a definition, or a pack type and its `member`; and by kind, below |
 
 | Rule kind | Says | Fields |

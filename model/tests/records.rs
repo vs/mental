@@ -1,6 +1,6 @@
 //! What the record types accept when read.
 
-use mental_model::{BuildUnit, Pin, Site, jsonl};
+use mental_model::{BuildUnit, Call, Effect, Entry, Obligation, PackUse, Pin, Site, jsonl};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -108,5 +108,125 @@ fn a_site_names_its_checker() {
             r#"{"id":"shop/unit:shop/site:shop-callee-f","kind":"callee","outcome":{"unresolved":{"reason":"not_found"}},"source":"extractor"}"#
         ),
         "line 1, column 127: missing field `checker`"
+    );
+}
+
+#[test]
+fn an_unknown_entry_kind_is_rejected() {
+    assert_eq!(
+        check::<Entry>(
+            r#"{"id":"shop/unit:shop/entry:job-shop-run","kind":{"job":{}},"site":"shop/unit:shop/site:shop-run-decorator-job","source":"extractor"}"#
+        ),
+        "line 1, column 55: unknown variant `job`, expected one of `route`, `task`, `schedule`, `command`"
+    );
+}
+
+#[test]
+fn a_route_names_its_path() {
+    assert_eq!(
+        check::<Entry>(
+            r#"{"id":"shop/unit:shop/entry:route-shop-api-create","kind":{"route":{"handler":{"module":"shop.api","name":"create"},"method":"POST"}},"site":"shop/unit:shop/site:shop-api-create-decorator-app-post","source":"extractor"}"#
+        ),
+        "line 1, column 132: missing field `path`"
+    );
+}
+
+#[test]
+fn a_task_takes_no_field_of_a_route() {
+    assert_eq!(
+        check::<Entry>(
+            r#"{"id":"shop/unit:shop/entry:task-shop-tasks-ship","kind":{"task":{"handler":{"module":"shop.tasks","name":"ship"},"path":"/ship"}},"site":"shop/unit:shop/site:shop-tasks-ship-decorator-celery-task","source":"extractor"}"#
+        ),
+        "line 1, column 120: unknown field `path`, expected one of `handler`, `name`, `queue`, `bound`, `max_retries`, `retry_delay`"
+    );
+}
+
+#[test]
+fn an_unknown_effect_kind_is_rejected() {
+    assert_eq!(
+        check::<Effect>(
+            r#"{"id":"shop/unit:shop/effect:shop-run-callee-s-commit","site":"shop/unit:shop/site:shop-run-callee-s-commit","in":{"module":"shop","name":"run"},"kind":"db.write","source":"extractor"}"#
+        ),
+        "line 1, column 162: unknown variant `db.write`, expected one of `read`, `write`, `flush`, `send`, `request`, `clock`, `random`"
+    );
+}
+
+#[test]
+fn a_flag_that_is_off_is_left_out() {
+    assert_eq!(
+        check::<Effect>(
+            r#"{"id":"shop/unit:shop/effect:shop-run-callee-s-commit","site":"shop/unit:shop/site:shop-run-callee-s-commit","in":{"module":"shop","name":"run"},"kind":"flush","pending":false,"source":"extractor"}"#
+        ),
+        "line 1, column 162: the line differs here from how the record is written"
+    );
+}
+
+#[test]
+fn an_effect_touches_one_known_thing() {
+    assert_eq!(
+        check::<Effect>(
+            r#"{"id":"shop/unit:shop/effect:shop-run-callee-s-get","site":"shop/unit:shop/site:shop-run-callee-s-get","in":{"module":"shop","name":"run"},"kind":"read","on":{"table":"orders"},"source":"extractor"}"#
+        ),
+        "line 1, column 166: unknown variant `table`, expected one of `store`, `config`, `entry`"
+    );
+}
+
+#[test]
+fn a_pack_source_names_its_pack() {
+    assert_eq!(
+        check::<Effect>(
+            r#"{"id":"shop/unit:shop/effect:shop-run-callee-s-commit","site":"shop/unit:shop/site:shop-run-callee-s-commit","in":{"module":"shop","name":"run"},"kind":"flush","source":{"pack":{}}}"#
+        ),
+        "line 1, column 179: missing field `id`"
+    );
+}
+
+#[test]
+fn a_source_is_the_extractor_or_a_pack() {
+    assert_eq!(
+        check::<Effect>(
+            r#"{"id":"shop/unit:shop/effect:shop-run-callee-s-commit","site":"shop/unit:shop/site:shop-run-callee-s-commit","in":{"module":"shop","name":"run"},"kind":"flush","source":"llm"}"#
+        ),
+        "line 1, column 174: unknown variant `llm`, expected `extractor` or `pack`"
+    );
+}
+
+#[test]
+fn an_unknown_obligation_kind_is_rejected() {
+    assert_eq!(
+        check::<Obligation>(
+            r#"{"id":"shop/unit:shop/ob:shop-run-branch-x","in":{"module":"shop","name":"run"},"kind":"branch","source":"extractor"}"#
+        ),
+        "line 1, column 95: unknown variant `branch`, expected one of `condition`, `loop`, `handler`, `exit`"
+    );
+}
+
+#[test]
+fn the_sites_of_a_call_are_a_sorted_set() {
+    assert_eq!(
+        check::<Call>(
+            r#"{"id":"shop/unit:shop/call:shop-a-to-shop-b","from":{"module":"shop","name":"a"},"to":{"module":"shop","name":"b"},"sites":["shop/unit:shop/site:shop-a-callee-b-1","shop/unit:shop/site:shop-a-callee-b-0"],"source":"extractor"}"#
+        ),
+        "line 1, column 162: the line differs here from how the record is written"
+    );
+}
+
+#[test]
+fn a_fact_takes_no_unknown_field() {
+    assert_eq!(
+        check::<Call>(
+            r#"{"id":"shop/unit:shop/call:shop-a-to-shop-b","from":{"module":"shop","name":"a"},"to":{"module":"shop","name":"b"},"sites":["shop/unit:shop/site:shop-a-callee-b"],"weight":2,"source":"extractor"}"#
+        ),
+        "line 1, column 171: unknown field `weight`, expected one of `id`, `from`, `to`, `sites`, `source`"
+    );
+}
+
+#[test]
+fn an_unknown_pack_class_is_rejected() {
+    assert_eq!(
+        check::<PackUse>(
+            r#"{"id":"shop/unit:shop/pack:celery","ecosystem":"python","package":"celery","version":"5.4.0","format":1,"generator":"9f2c","digest":"a41b","class":"unknown","source":"extractor"}"#
+        ),
+        "line 1, column 156: unknown variant `unknown`, expected `modelled` or `inert`"
     );
 }

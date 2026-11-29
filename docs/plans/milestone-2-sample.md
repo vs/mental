@@ -2,7 +2,7 @@
 
 **Status:** agreed with the owner, 2026-11-29: the seven points of [section 7](#7-what-the-sample-showed) stand as written. A sample written by hand to settle the record fields of the [milestone 2 plan](milestone-2-facts.md#5-records) before the whole reference is written. It covers one function in each example: `generate_report` in [`tasks.py`](../../examples/report-jobs/src/app/tasks.py) and `generateReport` in [`ReportTasks.java`](../../examples/report-jobs-java/src/main/java/app/ReportTasks.java). Nothing here is in the reference yet, and no test reads it.
 
-IDs are shown without their prefix `reports/unit:reports/`. A stored record is one line; the examples below are wrapped to fit the page. Every record also gets an anchor (file, lines, quote); the tables give the line instead.
+IDs are shown without their prefix `reports/unit:reports/`. A stored record is one line; the examples below are wrapped to fit the page, and they are in the form the `model` crate writes since step 2. Every record also gets an anchor (file, lines, quote); the tables give the line instead.
 
 ## 1. Entry points
 
@@ -12,16 +12,15 @@ IDs are shown without their prefix `reports/unit:reports/`. A stored record is o
 | Java | 46 | `@RabbitListener(queues = ReportQueue.NAME)` | `entry:task-app-reporttasks-generatereport` |
 
 ```json
-{"id":"reports/unit:reports/entry:task-app-tasks-generate-report","kind":"task",
- "handler":{"module":"app.tasks","name":"generate_report"},
- "site":"reports/unit:reports/site:app-tasks-generate-report-decorator-celery-task",
- "name":"app.tasks.generate_report","bound":true,"max_retries":3,"retry_delay":30,
- "source":{"pack":"reports/unit:reports/pack:celery"}}
-{"id":"reports/unit:reports/entry:task-app-reporttasks-generatereport","kind":"task",
- "handler":{"module":"app","name":"ReportTasks.generateReport"},
+{"id":"reports/unit:reports/entry:task-app-reporttasks-generatereport",
+ "kind":{"task":{"handler":{"module":"app","name":"ReportTasks.generateReport"},"queue":"reports"}},
  "site":"reports/unit:reports/site:app-reporttasks-generatereport-decorator-rabbitlistener",
- "queue":"reports",
- "source":{"pack":"reports/unit:reports/pack:org-springframework-amqp-spring-rabbit"}}
+ "source":{"pack":{"id":"reports/unit:reports/pack:org-springframework-amqp-spring-rabbit"}}}
+{"id":"reports/unit:reports/entry:task-app-tasks-generate-report",
+ "kind":{"task":{"handler":{"module":"app.tasks","name":"generate_report"},
+                 "name":"app.tasks.generate_report","bound":true,"max_retries":3,"retry_delay":30000}},
+ "site":"reports/unit:reports/site:app-tasks-generate-report-decorator-celery-task",
+ "source":{"pack":{"id":"reports/unit:reports/pack:celery"}}}
 ```
 
 ## 2. Effects
@@ -43,7 +42,7 @@ An effect's slug is the slug of its site.
 | 57 | `report.status = ReportStatus.DONE` | `…write-receiver-report-status-2` | `write` | `Report.status` | `pending`; `values`: `DONE` |
 | 58 | `report.url = f"s3://…"` | `…write-receiver-report-url` | `write` | `Report.url` | `pending` |
 | 59 | `s.commit()` | `…callee-s-commit-2` | `flush` | | |
-| 62 | `requests.post(WEBHOOK_URL, …, timeout=10)` | `…callee-requests-post` | `request` | URL from `config:webhook-url` | `timeout`: 10 |
+| 62 | `requests.post(WEBHOOK_URL, …, timeout=10)` | `…callee-requests-post` | `request` | URL from `config:webhook-url` | `timeout`: 10000 |
 
 `io.StringIO`, `csv.writer` and `buf.getvalue` are in the standard library's inert part and give no effect. `Session()` on line 27 gives none either: the transaction starts at the first read.
 
@@ -69,16 +68,16 @@ An effect's slug is the slug of its site.
 {"id":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-0",
  "site":"reports/unit:reports/site:app-tasks-generate-report-write-receiver-report-status-0",
  "in":{"module":"app.tasks","name":"generate_report"},"kind":"write","pending":true,
- "on":{"store":{"module":"app.models","name":"Report"},"field":"status"},
- "values":[{"module":"app.models","name":"ReportStatus.RUNNING"}],
- "source":{"pack":"reports/unit:reports/pack:sqlalchemy"}}
+ "on":{"store":{"class":{"module":"app.models","name":"Report"},"field":"status"}},
+ "values":[{"member":{"module":"app.models","name":"ReportStatus.RUNNING"}}],
+ "source":{"pack":{"id":"reports/unit:reports/pack:sqlalchemy"}}}
 {"id":"reports/unit:reports/effect:app-reporttasks-generatereport-callee-report-setstatus-0",
  "site":"reports/unit:reports/site:app-reporttasks-generatereport-callee-report-setstatus-0",
  "in":{"module":"app","name":"ReportTasks.generateReport"},"kind":"write","pending":true,
- "on":{"store":{"module":"app","name":"Report"},"field":"status"},
+ "on":{"store":{"class":{"module":"app","name":"Report"},"field":"status"}},
  "through":{"module":"app","name":"Report.setStatus"},
- "values":[{"module":"app","name":"ReportStatus.RUNNING"}],
- "source":{"pack":"reports/unit:reports/pack:jakarta-persistence-jakarta-persistence-api"}}
+ "values":[{"member":{"module":"app","name":"ReportStatus.RUNNING"}}],
+ "source":{"pack":{"id":"reports/unit:reports/pack:jakarta-persistence-jakarta-persistence-api"}}}
 ```
 
 ## 3. Obligations
@@ -118,11 +117,11 @@ Only the tests and writes inside the sampled function are listed; the whole refe
  "writes":["reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-0",
            "reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-1",
            "reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-2"],
- "source":{"pack":"reports/unit:reports/pack:sqlalchemy"}}
+ "source":{"pack":{"id":"reports/unit:reports/pack:sqlalchemy"}}}
 {"id":"reports/unit:reports/field:app-models-report-updated-at",
  "owner":{"module":"app.models","name":"Report"},"name":"updated_at",
  "implicit":"sqlalchemy/rule:sqlalchemy-sql-schema-column-onupdate",
- "source":{"pack":"reports/unit:reports/pack:sqlalchemy"}}
+ "source":{"pack":{"id":"reports/unit:reports/pack:sqlalchemy"}}}
 ```
 
 The Java twins are `field:app-report-status`, tested through `getStatus()` and written through `setStatus()`, and `field:app-report-updatedat`, written by Hibernate's `@UpdateTimestamp`. The tests of `updated_at` are in `requeue_stuck`, outside the sample.
@@ -154,10 +153,10 @@ The Java twins are `field:app-report-status`, tested through `getStatus()` and w
 
 ```json
 {"id":"reports/unit:reports/config:webhook-url","name":"WEBHOOK_URL","required":false,
- "sites":["reports/unit:reports/site:app-tasks-callee-os-environ-get"],"source":{"pack":"reports/unit:reports/pack:stdlib"}}
+ "sites":["reports/unit:reports/site:app-tasks-callee-os-environ-get"],"source":{"pack":{"id":"reports/unit:reports/pack:stdlib"}}}
 {"id":"reports/unit:reports/config:reports-webhook-url","name":"reports.webhook-url","required":false,
  "sites":["reports/unit:reports/site:app-reporttasks-init-decorator-value-1"],
- "source":{"pack":"reports/unit:reports/pack:org-springframework-spring-beans"}}
+ "source":{"pack":{"id":"reports/unit:reports/pack:org-springframework-spring-beans"}}}
 ```
 
 ## 7. What the sample showed

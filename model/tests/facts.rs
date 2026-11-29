@@ -1,0 +1,355 @@
+//! The JSONL format of the stage 2 facts, frozen: every fact kind and every
+//! form of each field. A change here is a change of the format.
+
+use std::collections::BTreeSet;
+
+use mental_model::{
+    Call, Config, Definition, Effect, EffectKind, Entry, EntryKind, External, Field, Id,
+    Obligation, ObligationKind, PackClass, PackUse, Package, Setting, Source, Touched, Written,
+    jsonl,
+};
+
+fn id(text: &str) -> Id {
+    Id::parse(text).expect("the test writes valid IDs")
+}
+
+fn in_unit(kind_and_slug: &str) -> Id {
+    id(&format!("shop/unit:shop/{kind_and_slug}"))
+}
+
+fn definition(module: &str, name: &str) -> Definition {
+    Definition {
+        module: module.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+fn from_pack(package: &str) -> Source {
+    Source::Pack {
+        id: in_unit(&format!("pack:{package}")),
+        unchecked: false,
+    }
+}
+
+fn entries() -> Vec<Entry> {
+    let entry = |slug: &str, kind, site: &str, source| Entry {
+        id: in_unit(&format!("entry:{slug}")),
+        kind,
+        site: in_unit(&format!("site:{site}")),
+        source,
+    };
+    vec![
+        entry(
+            "route-shop-api-create",
+            EntryKind::Route {
+                handler: definition("shop.api", "create"),
+                method: "POST".to_owned(),
+                path: "/orders".to_owned(),
+            },
+            "shop-api-create-decorator-app-post",
+            from_pack("fastapi"),
+        ),
+        entry(
+            "task-shop-tasks-ship",
+            EntryKind::Task {
+                handler: definition("shop.tasks", "ship"),
+                name: Some("shop.tasks.ship".to_owned()),
+                queue: None,
+                bound: true,
+                max_retries: Some(3),
+                retry_delay: Some(30_000),
+            },
+            "shop-tasks-ship-decorator-celery-task",
+            from_pack("celery"),
+        ),
+        entry(
+            "task-shop-listener-receive",
+            EntryKind::Task {
+                handler: definition("shop", "Listener.receive"),
+                name: None,
+                queue: Some("orders".to_owned()),
+                bound: false,
+                max_retries: None,
+                retry_delay: None,
+            },
+            "shop-listener-receive-decorator-rabbitlistener",
+            from_pack("spring-rabbit"),
+        ),
+        entry(
+            "schedule-sweep",
+            EntryKind::Schedule {
+                starts: in_unit("entry:task-shop-tasks-ship"),
+                name: "sweep".to_owned(),
+                every: 300_000,
+            },
+            "shop-tasks-write-receiver-celery-conf-beat-schedule",
+            from_pack("celery"),
+        ),
+        entry(
+            "command-shop-cli-retry",
+            EntryKind::Command {
+                handler: definition("shop.cli", "retry"),
+                name: "retry".to_owned(),
+                group: Some("shopctl".to_owned()),
+            },
+            "shop-cli-retry-decorator-shopctl-command",
+            from_pack("click"),
+        ),
+        entry(
+            "command-shop-main",
+            EntryKind::Command {
+                handler: definition("shop.__main__", "main"),
+                name: "main".to_owned(),
+                group: None,
+            },
+            "shop-main-main-decorator-click-command",
+            from_pack("click"),
+        ),
+    ]
+}
+
+fn effects() -> Vec<Effect> {
+    let effect = |slug: &str, kind| Effect {
+        id: in_unit(&format!("effect:{slug}")),
+        site: in_unit(&format!("site:{slug}")),
+        within: definition("shop.tasks", "ship"),
+        kind,
+        pending: false,
+        on: None,
+        values: BTreeSet::new(),
+        through: None,
+        raises: BTreeSet::new(),
+        timeout: None,
+        source: from_pack("sqlalchemy"),
+    };
+    let order = |field: Option<&str>| Touched::Store {
+        class: definition("shop.models", "Order"),
+        field: field.map(str::to_owned),
+    };
+    vec![
+        Effect {
+            on: Some(order(None)),
+            ..effect("shop-tasks-ship-callee-s-get", EffectKind::Read)
+        },
+        Effect {
+            pending: true,
+            on: Some(order(Some("status"))),
+            values: BTreeSet::from([
+                Written::Member(definition("shop.models", "Status.SHIPPED")),
+                Written::Member(definition("shop.models", "Status.FAILED")),
+                Written::Literal("None".to_owned()),
+            ]),
+            through: Some(definition("shop.models", "Order.set_status")),
+            ..effect("shop-tasks-ship-callee-order-set-status", EffectKind::Write)
+        },
+        effect("shop-tasks-ship-callee-s-commit", EffectKind::Flush),
+        Effect {
+            on: Some(Touched::Entry(in_unit("entry:task-shop-tasks-ship"))),
+            raises: BTreeSet::from([
+                External {
+                    package: Package::Pin(in_unit("pin:kombu")),
+                    module: "kombu.exceptions".to_owned(),
+                    name: "OperationalError".to_owned(),
+                },
+                External {
+                    package: Package::Stdlib,
+                    module: "builtins".to_owned(),
+                    name: "TimeoutError".to_owned(),
+                },
+            ]),
+            source: from_pack("celery"),
+            ..effect("shop-tasks-ship-callee-self-retry", EffectKind::Send)
+        },
+        Effect {
+            on: Some(Touched::Config(in_unit("config:webhook-url"))),
+            timeout: Some(10_000),
+            source: from_pack("requests"),
+            ..effect("shop-tasks-ship-callee-requests-post", EffectKind::Request)
+        },
+        Effect {
+            source: Source::Pack {
+                id: in_unit("pack:boto3"),
+                unchecked: true,
+            },
+            ..effect("shop-tasks-ship-callee-s3-put-object", EffectKind::Write)
+        },
+        Effect {
+            source: from_pack("stdlib"),
+            ..effect("shop-tasks-ship-callee-datetime-utcnow", EffectKind::Clock)
+        },
+        Effect {
+            source: from_pack("stdlib"),
+            ..effect("shop-tasks-ship-callee-uuid-uuid4", EffectKind::Random)
+        },
+    ]
+}
+
+fn fields() -> Vec<Field> {
+    vec![
+        Field {
+            id: in_unit("field:shop-models-order-status"),
+            owner: definition("shop.models", "Order"),
+            name: "status".to_owned(),
+            tests: BTreeSet::from([
+                in_unit("ob:shop-tasks-ship-condition-order-status-status-paid"),
+                in_unit("effect:shop-tasks-sweep-callee-s-query-filter-all"),
+            ]),
+            writes: BTreeSet::from([in_unit("effect:shop-tasks-ship-callee-order-set-status")]),
+            implicit: None,
+            source: from_pack("sqlalchemy"),
+        },
+        Field {
+            id: in_unit("field:shop-models-order-updated-at"),
+            owner: definition("shop.models", "Order"),
+            name: "updated_at".to_owned(),
+            tests: BTreeSet::new(),
+            writes: BTreeSet::new(),
+            implicit: Some(id("sqlalchemy/rule:sqlalchemy-sql-schema-column-onupdate")),
+            source: from_pack("sqlalchemy"),
+        },
+    ]
+}
+
+fn obligations() -> Vec<Obligation> {
+    [
+        ("condition-order-is-none", ObligationKind::Condition),
+        ("loop-for-line-in-order-lines", ObligationKind::Loop),
+        ("handler-timeouterror", ObligationKind::Handler),
+        ("exit-return-0", ObligationKind::Exit),
+    ]
+    .into_iter()
+    .map(|(slug, kind)| Obligation {
+        id: in_unit(&format!("ob:shop-tasks-ship-{slug}")),
+        within: definition("shop.tasks", "ship"),
+        kind,
+        source: Source::Extractor,
+    })
+    .collect()
+}
+
+#[test]
+fn entries_of_every_kind() {
+    let text = jsonl::write(&entries());
+    assert_eq!(jsonl::read::<Entry>(&text).unwrap().len(), 6);
+    insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/entry:command-shop-cli-retry","kind":{"command":{"handler":{"module":"shop.cli","name":"retry"},"name":"retry","group":"shopctl"}},"site":"shop/unit:shop/site:shop-cli-retry-decorator-shopctl-command","source":{"pack":{"id":"shop/unit:shop/pack:click"}}}
+    {"id":"shop/unit:shop/entry:command-shop-main","kind":{"command":{"handler":{"module":"shop.__main__","name":"main"},"name":"main"}},"site":"shop/unit:shop/site:shop-main-main-decorator-click-command","source":{"pack":{"id":"shop/unit:shop/pack:click"}}}
+    {"id":"shop/unit:shop/entry:route-shop-api-create","kind":{"route":{"handler":{"module":"shop.api","name":"create"},"method":"POST","path":"/orders"}},"site":"shop/unit:shop/site:shop-api-create-decorator-app-post","source":{"pack":{"id":"shop/unit:shop/pack:fastapi"}}}
+    {"id":"shop/unit:shop/entry:schedule-sweep","kind":{"schedule":{"starts":"shop/unit:shop/entry:task-shop-tasks-ship","name":"sweep","every":300000}},"site":"shop/unit:shop/site:shop-tasks-write-receiver-celery-conf-beat-schedule","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}
+    {"id":"shop/unit:shop/entry:task-shop-listener-receive","kind":{"task":{"handler":{"module":"shop","name":"Listener.receive"},"queue":"orders"}},"site":"shop/unit:shop/site:shop-listener-receive-decorator-rabbitlistener","source":{"pack":{"id":"shop/unit:shop/pack:spring-rabbit"}}}
+    {"id":"shop/unit:shop/entry:task-shop-tasks-ship","kind":{"task":{"handler":{"module":"shop.tasks","name":"ship"},"name":"shop.tasks.ship","bound":true,"max_retries":3,"retry_delay":30000}},"site":"shop/unit:shop/site:shop-tasks-ship-decorator-celery-task","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}
+    "#);
+}
+
+#[test]
+fn effects_of_every_kind() {
+    let text = jsonl::write(&effects());
+    assert_eq!(jsonl::read::<Effect>(&text).unwrap().len(), 8);
+    insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-datetime-utcnow","site":"shop/unit:shop/site:shop-tasks-ship-callee-datetime-utcnow","in":{"module":"shop.tasks","name":"ship"},"kind":"clock","source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
+    {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-order-set-status","site":"shop/unit:shop/site:shop-tasks-ship-callee-order-set-status","in":{"module":"shop.tasks","name":"ship"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"status"}},"values":[{"member":{"module":"shop.models","name":"Status.FAILED"}},{"member":{"module":"shop.models","name":"Status.SHIPPED"}},{"literal":"None"}],"through":{"module":"shop.models","name":"Order.set_status"},"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-requests-post","site":"shop/unit:shop/site:shop-tasks-ship-callee-requests-post","in":{"module":"shop.tasks","name":"ship"},"kind":"request","on":{"config":"shop/unit:shop/config:webhook-url"},"timeout":10000,"source":{"pack":{"id":"shop/unit:shop/pack:requests"}}}
+    {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-s-commit","site":"shop/unit:shop/site:shop-tasks-ship-callee-s-commit","in":{"module":"shop.tasks","name":"ship"},"kind":"flush","source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-s-get","site":"shop/unit:shop/site:shop-tasks-ship-callee-s-get","in":{"module":"shop.tasks","name":"ship"},"kind":"read","on":{"store":{"class":{"module":"shop.models","name":"Order"}}},"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-s3-put-object","site":"shop/unit:shop/site:shop-tasks-ship-callee-s3-put-object","in":{"module":"shop.tasks","name":"ship"},"kind":"write","source":{"pack":{"id":"shop/unit:shop/pack:boto3","unchecked":true}}}
+    {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-self-retry","site":"shop/unit:shop/site:shop-tasks-ship-callee-self-retry","in":{"module":"shop.tasks","name":"ship"},"kind":"send","on":{"entry":"shop/unit:shop/entry:task-shop-tasks-ship"},"raises":[{"package":{"pin":"shop/unit:shop/pin:kombu"},"module":"kombu.exceptions","name":"OperationalError"},{"package":"stdlib","module":"builtins","name":"TimeoutError"}],"source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}
+    {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-uuid-uuid4","site":"shop/unit:shop/site:shop-tasks-ship-callee-uuid-uuid4","in":{"module":"shop.tasks","name":"ship"},"kind":"random","source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
+    "#);
+}
+
+#[test]
+fn tracked_fields() {
+    let text = jsonl::write(&fields());
+    assert_eq!(jsonl::read::<Field>(&text).unwrap().len(), 2);
+    insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/field:shop-models-order-status","owner":{"module":"shop.models","name":"Order"},"name":"status","tests":["shop/unit:shop/effect:shop-tasks-sweep-callee-s-query-filter-all","shop/unit:shop/ob:shop-tasks-ship-condition-order-status-status-paid"],"writes":["shop/unit:shop/effect:shop-tasks-ship-callee-order-set-status"],"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    {"id":"shop/unit:shop/field:shop-models-order-updated-at","owner":{"module":"shop.models","name":"Order"},"name":"updated_at","implicit":"sqlalchemy/rule:sqlalchemy-sql-schema-column-onupdate","source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    "#);
+}
+
+#[test]
+fn obligations_of_every_kind() {
+    let text = jsonl::write(&obligations());
+    assert_eq!(jsonl::read::<Obligation>(&text).unwrap().len(), 4);
+    insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/ob:shop-tasks-ship-condition-order-is-none","in":{"module":"shop.tasks","name":"ship"},"kind":"condition","source":"extractor"}
+    {"id":"shop/unit:shop/ob:shop-tasks-ship-exit-return-0","in":{"module":"shop.tasks","name":"ship"},"kind":"exit","source":"extractor"}
+    {"id":"shop/unit:shop/ob:shop-tasks-ship-handler-timeouterror","in":{"module":"shop.tasks","name":"ship"},"kind":"handler","source":"extractor"}
+    {"id":"shop/unit:shop/ob:shop-tasks-ship-loop-for-line-in-order-lines","in":{"module":"shop.tasks","name":"ship"},"kind":"loop","source":"extractor"}
+    "#);
+}
+
+#[test]
+fn a_call_between_two_functions() {
+    let text = jsonl::write(&[Call {
+        id: in_unit("call:shop-api-create-to-shop-tasks-ship"),
+        from: definition("shop.api", "create"),
+        to: definition("shop.tasks", "ship"),
+        sites: BTreeSet::from([in_unit("site:shop-api-create-callee-ship-delay")]),
+        source: Source::Extractor,
+    }]);
+    assert_eq!(jsonl::read::<Call>(&text).unwrap().len(), 1);
+    insta::assert_snapshot!(text, @r#"{"id":"shop/unit:shop/call:shop-api-create-to-shop-tasks-ship","from":{"module":"shop.api","name":"create"},"to":{"module":"shop.tasks","name":"ship"},"sites":["shop/unit:shop/site:shop-api-create-callee-ship-delay"],"source":"extractor"}"#);
+}
+
+#[test]
+fn configuration_reads_required_and_optional() {
+    let config = |slug: &str, name: &str, required| Config {
+        id: in_unit(&format!("config:{slug}")),
+        name: name.to_owned(),
+        required,
+        sites: BTreeSet::from([in_unit(&format!(
+            "site:shop-tasks-callee-os-environ-{slug}"
+        ))]),
+        source: from_pack("stdlib"),
+    };
+    let text = jsonl::write(&[
+        config("bucket", "BUCKET", true),
+        config("webhook-url", "WEBHOOK_URL", false),
+    ]);
+    assert_eq!(jsonl::read::<Config>(&text).unwrap().len(), 2);
+    insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/config:bucket","name":"BUCKET","required":true,"sites":["shop/unit:shop/site:shop-tasks-callee-os-environ-bucket"],"source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
+    {"id":"shop/unit:shop/config:webhook-url","name":"WEBHOOK_URL","required":false,"sites":["shop/unit:shop/site:shop-tasks-callee-os-environ-webhook-url"],"source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
+    "#);
+}
+
+#[test]
+fn a_setting_names_its_rule() {
+    let text = jsonl::write(&[Setting {
+        id: in_unit("setting:celery-task-acks-late"),
+        name: "task_acks_late".to_owned(),
+        value: "True".to_owned(),
+        site: in_unit("site:shop-tasks-write-receiver-celery-conf-task-acks-late"),
+        rule: id("celery/rule:celery-app-utils-settings-task-acks-late"),
+        source: from_pack("celery"),
+    }]);
+    assert_eq!(jsonl::read::<Setting>(&text).unwrap().len(), 1);
+    insta::assert_snapshot!(text, @r#"{"id":"shop/unit:shop/setting:celery-task-acks-late","name":"task_acks_late","value":"True","site":"shop/unit:shop/site:shop-tasks-write-receiver-celery-conf-task-acks-late","rule":"celery/rule:celery-app-utils-settings-task-acks-late","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}"#);
+}
+
+#[test]
+fn packs_the_build_used() {
+    let pack = |package: &str, pin: Option<&str>, class, closed| PackUse {
+        id: in_unit(&format!("pack:{package}")),
+        pin: pin.map(in_unit),
+        ecosystem: "python".to_owned(),
+        package: package.to_owned(),
+        version: "5.4.0".to_owned(),
+        format: 1,
+        generator: "9f2c".to_owned(),
+        digest: "a41b".to_owned(),
+        class,
+        closed,
+        source: Source::Extractor,
+    };
+    let text = jsonl::write(&[
+        pack("celery", Some("pin:celery"), PackClass::Modelled, false),
+        pack("stdlib", None, PackClass::Inert, true),
+    ]);
+    assert_eq!(jsonl::read::<PackUse>(&text).unwrap().len(), 2);
+    insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/pack:celery","pin":"shop/unit:shop/pin:celery","ecosystem":"python","package":"celery","version":"5.4.0","format":1,"generator":"9f2c","digest":"a41b","class":"modelled","source":"extractor"}
+    {"id":"shop/unit:shop/pack:stdlib","ecosystem":"python","package":"stdlib","version":"5.4.0","format":1,"generator":"9f2c","digest":"a41b","class":"inert","closed":true,"source":"extractor"}
+    "#);
+}

@@ -4,7 +4,7 @@ use mental_model::{Anchor, Code, Diagnostic, Id, Lines, Location, jsonl};
 use proptest::prelude::*;
 
 fn id() -> impl Strategy<Value = Id> {
-    "[a-z]{1,3}(/(unit|pin|site):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
+    "[a-z]{1,3}(/(unit|pin|site|entry|effect|field|ob|call|config|setting|pack|rule):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
         .prop_map(|text| Id::parse(&text).expect("the pattern makes only IDs"))
 }
 
