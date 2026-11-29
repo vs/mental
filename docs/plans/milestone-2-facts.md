@@ -1,6 +1,6 @@
 # Implementation plan: milestone 2, facts
 
-**Status:** proposed, 2026-11-29. The decisions of [section 3](#3-decisions) were settled with the owner on 2026-11-29; the record fields were agreed in outline the same day on a [sample](milestone-2-sample.md); the declaration format, the store layout and the steps are proposed here and not yet agreed. **Specifies:** the second half of [stage 2](../specification.md#6-stage-2-from-code-to-facts): packs, facts and the gate. **Rules it follows:** the [guidelines](../guidelines/README.md) and the [testing playbook](../guidelines/testing.md), except three that it replaces: step 1 rewrites the access-path grammar and row kinds of [X11](../guidelines/extract.md#x11-one-small-closed-access-path-grammar), the effect kinds of [X12](../guidelines/extract.md#x12-effect-kinds-are-generic) and the extractor's module layout to what sections 4, 5 and 7 say, and until then this plan stands in their place. **Research:** [where packs are kept](../research/pack-repositories/report.md).
+**Status:** proposed, 2026-11-29. The decisions of [section 3](#3-decisions) were settled with the owner on 2026-11-29; the record fields were agreed in outline the same day on a [sample](milestone-2-sample.md); the declaration format, the store layout and the steps are proposed here and not yet agreed. **Specifies:** the second half of [stage 2](../specification.md#6-stage-2-from-code-to-facts): packs, facts and the gate. **Rules it follows:** the [guidelines](../guidelines/README.md) and the [testing playbook](../guidelines/testing.md). Step 1 rewrote [X11](../guidelines/extract.md#x11-one-small-closed-set-of-rule-kinds), [X12](../guidelines/extract.md#x12-effect-kinds-are-generic) and the extractor's module layout to what sections 4, 5 and 7 say. **Research:** [where packs are kept](../research/pack-repositories/report.md).
 
 ## 1. Goal
 
@@ -69,7 +69,7 @@ kind = "send"
 raises = ["kombu.exceptions:OperationalError"]
 ```
 
-A declaration may instead say `inert = true`: the package has no effect on anything the model tracks and calls nothing back. The row kinds are a closed list: `slot`, `effect`, `store` (a base class or call whose instances are stored), `type` (what a decorator, call or attribute gives, where the checker cannot tell) and `config` (a read of the environment). The fields of each are fixed in step 1, after the spike of step 0.
+A declaration may instead say `inert = true`: the package has no effect on anything the model tracks and calls nothing back. The row kinds are a closed list: `slot`, `effect`, `store` (a base class or call whose instances are stored), `type` (what a decorator, call or attribute gives, where the checker cannot tell), `config` (a read of the environment) and `setting` (an option whose value changes behavior). Their fields are in [specification 6.6](../specification.md#66-packs).
 
 ### Generation
 
@@ -94,7 +94,7 @@ A pack's **coordinates** are its ecosystem, package, exact version, the pack for
 
 ## 5. Records
 
-Agreed in outline on 2026-11-29, on a [sample](milestone-2-sample.md) of both references written by hand: a write carries its `values`; a task and a queue listener are both the kind `task`; an entry's fields differ by library; a `request` carries its `timeout`. Each kind is written by hand for both examples in step 3, and what the writing still shows is brought back here and into the specification before any struct exists.
+Agreed in outline on 2026-11-29, on a [sample](milestone-2-sample.md) of both references written by hand: a write carries its `values`; a task and a queue listener are both the kind `task`; an entry's fields differ by library; a `request` carries its `timeout`. The fields are now in [specification 6.5](../specification.md#65-facts), which is the text to follow; the table below is the proposal it came from. What writing the reference in step 3 still shows goes into the specification first.
 
 | Kind | ID | Fields |
 |---|---|---|
@@ -147,7 +147,7 @@ Each step is one pull request that leaves every gate green, with its tests in th
 | # | Step | Ends with |
 |---|---|---|
 | 0 | A spike, before any production code: how does a pack's knowledge close the 7 unresolved sites? ty cannot type `generate_report.delay`, `s3.put_object`, `self.retry` or `celery.conf`. Two candidates: give ty stubs generated from the declaration's `type` rows, or look a member up on the type a row names, in our own code. Measured on the 7 sites and on rq's unresolved sites | Done for report-jobs, 2026-11-29: the lookup of D12, written into the guidelines ([section 10](#10-the-spike-of-step-0)). Measured on rq the same day: at most 2% of its unresolved sites. The fields of the `type` row are fixed in step 1 |
-| 1 | The specification: the record fields of section 5 and the row fields of section 4, corrected by step 0. The guidelines: [X11](../guidelines/extract.md#x11-one-small-closed-access-path-grammar), [X12](../guidelines/extract.md#x12-effect-kinds-are-generic) and the extractor's module layout rewritten to match | the owner's yes |
+| 1 | Written, 2026-11-30, and waiting for the owner's yes: the record fields and the rule kinds are in the specification ([6.5](../specification.md#65-facts), [6.6](../specification.md#66-packs)); [X11](../guidelines/extract.md#x11-one-small-closed-set-of-rule-kinds), [X12](../guidelines/extract.md#x12-effect-kinds-are-generic) and the extractor's module layout are rewritten to match. A sixth rule kind, `setting`, came with D14. The selectors of a rule are fixed with the first declarations, in step 5 | the owner's yes |
 | 2 | `model`: the fact kinds, the `pack` and `rule` records, their IDs; the format version goes to 2 | ID tables, round-trip properties, the format snapshot |
 | 3 | The reference, by hand: every fact record of report-jobs, then of report-jobs-java, with anchors. `model/tests/reference.rs` checks the new files of both | both references pass form and anchors; counts written into this plan |
 | 4 | Obligations: `extract::python::obligations`, from the syntax tree alone | report-jobs' obligations equal the reference; a fixture per construct |

@@ -17,18 +17,17 @@ extract/
   src/
     lib.rs          pub fn build_model(inputs) and pub fn extract(files, build model, packs) -> (Facts, Vec<Diagnostic>)
     build.rs        build files as strings -> the build model (build/ holds one reader per format)
-    pack.rs         pack rows and the access-path grammar (pack/ for submodules if needed)
+    pack.rs         a declaration + the checker -> a pack (pack/declaration.rs, pack/generate.rs)
     python.rs       the per-language entry point
     python/
       parse.rs      ruff parse_unchecked -> parsed file + syntax diagnostics   (per file)
       sites.rs      parsed file -> reference sites                              (per file)
       resolve.rs    sites + the build unit's roots, version and environment -> outcomes, by ty   (the only cross-file stage)
-      flow.rs       one function -> obligations with labeled edges              (per function)
-      facts.rs      Resolved + function walks + packs -> calls, effects, writes, entry points
+      obligations.rs  one function -> obligations                               (per function)
+      entries.rs  effects.rs  fields.rs  calls.rs  config.rs  settings.rs     sites + packs -> facts
+    gate.rs         facts + sites -> counting gaps by root cause
   tests/            fixtures/<category>/<case>.py, fixtures/report_jobs.py, public-API tests
 ```
-
-`flow.rs` and `facts.rs` are replaced by the modules of the [milestone 2 plan](../plans/milestone-2-facts.md#7-layout); step 1 of that plan rewrites this layout.
 
 A second language later is a sibling of `python/` that emits the same `model` facts. There is no language-neutral layer.
 
@@ -120,20 +119,16 @@ The ruff crates set the minimum Rust version (1.98 at commit `4228f4c`, ty 0.0.1
 - **Source:** [CodeQL models-as-data][codeql-mad]; [ruff `fastapi/rules/mod.rs`][ruff-fastapi].
 - **Enforced by:** tidy test `extract_no_library_names` (fails on `fastapi|celery|sqlalchemy|boto|click|redis|requests|kombu|pydantic` outside tests).
 
-#### X11. One small, closed access-path grammar
+#### X11. One small, closed set of rule kinds
 
-*Superseded in part by [specification 6.6](../specification.md#66-packs) (owner choice, 2026-11-29): a declaration names symbols as the checker does. Step 1 of the [milestone 2 plan](../plans/milestone-2-facts.md) rewrites this rule.*
-
-- **Rule:** pack rows use the tokens `Member[a,b]`, `ReturnValue`, `Argument[i,name:]`, `Parameter[i]`, `Instance`, `Subclass`, plus Mental's `Decorates` and `WithArg[i=literal]`, and the row kinds `type`, `effect`, `slot`, `raises`, `config`. An unknown token or kind is a pack load error.
-- **Why:** CodeQL's format is proven; only slots and string-dispatched clients need additions.
+- **Rule:** a declaration names symbols as the type checker names them, by module and qualified name, and each row is one of the kinds `slot`, `effect`, `store`, `type`, `config`, `setting`. How a row points at an argument, a receiver or a parameter is a closed list of selectors. A member of a pack type is the one symbol not in the code. An unknown kind or selector is a load error (owner choice, 2026-11-29 and 2026-11-30; it replaces the access-path grammar).
+- **Why:** a symbol in the checker's own form can be checked against the installed library; an access path needs value tracking of our own to match ([specification 6.6](../specification.md#66-packs)).
 - **Source:** [CodeQL `ApiGraphModels.qll`][codeql-mad]; [CodeQL `Asyncpg.model.yml`][codeql-asyncpg].
-- **Enforced by:** parser unit tests; round-trip property test (print then parse is identity).
+- **Enforced by:** parser unit tests; the symbol check of pack generation.
 
 #### X12. Effect kinds are generic
 
-*The list of kinds is replaced by the [milestone 2 plan](../plans/milestone-2-facts.md#5-records); step 1 rewrites this rule. That kinds are generic and closed stands.*
-
-- **Rule:** effect kinds are a closed enum in `model` (`db.read`, `db.write`, `tx.end`, `send:<channel>`, `http`, `file.read`, `file.write`, `clock`, `env`), never library names.
+- **Rule:** effect kinds are a closed enum in `model` (`read`, `write`, `flush`, `send`, `request`, `clock`, `random`), never library names. What an effect touches is in its `on`, not in its kind.
 - **Why:** `mentalc` reasons about a database write, not about SQLAlchemy.
 - **Source:** [CodeQL concepts][codeql-concepts].
 - **Enforced by:** serde rejects unknown values ([M9](model.md#m9-unknown-data-is-an-error)).

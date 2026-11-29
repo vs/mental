@@ -69,13 +69,13 @@ An effect's slug is the slug of its site.
 {"id":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-0",
  "site":"reports/unit:reports/site:app-tasks-generate-report-write-receiver-report-status-0",
  "in":{"module":"app.tasks","name":"generate_report"},"kind":"write","pending":true,
- "on":{"field":"reports/unit:reports/field:app-models-report-status"},
+ "on":{"store":{"module":"app.models","name":"Report"},"field":"status"},
  "values":[{"module":"app.models","name":"ReportStatus.RUNNING"}],
  "source":{"pack":"reports/unit:reports/pack:sqlalchemy"}}
 {"id":"reports/unit:reports/effect:app-reporttasks-generatereport-callee-report-setstatus-0",
  "site":"reports/unit:reports/site:app-reporttasks-generatereport-callee-report-setstatus-0",
  "in":{"module":"app","name":"ReportTasks.generateReport"},"kind":"write","pending":true,
- "on":{"field":"reports/unit:reports/field:app-report-status"},
+ "on":{"store":{"module":"app","name":"Report"},"field":"status"},
  "through":{"module":"app","name":"Report.setStatus"},
  "values":[{"module":"app","name":"ReportStatus.RUNNING"}],
  "source":{"pack":"reports/unit:reports/pack:jakarta-persistence-jakarta-persistence-api"}}
