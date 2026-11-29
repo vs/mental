@@ -871,7 +871,7 @@ core = false
 checked_by = ["reviewer"]
 active = true
 components = ["extract"]
-override = "One exception, the pack lookup of X9: where the checker has no type for a receiver, extract may go one step from the name to its definition and take the type a pack rule gives it (owner choice, 2026-11-29)."
+override = "One exception, the pack lookup of X9: where the checker has no type for a receiver, extract may go one step from the name to its definition and take the type a pack rule gives it (owner choice, 2026-11-29); a member of a type the pack itself defines is matched by name against the pack's rules (owner choice, 2026-11-30)."
 
 [principles.params]
 

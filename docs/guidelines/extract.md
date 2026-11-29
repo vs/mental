@@ -28,6 +28,8 @@ extract/
   tests/            fixtures/<category>/<case>.py, fixtures/report_jobs.py, public-API tests
 ```
 
+`flow.rs` and `facts.rs` are replaced by the modules of the [milestone 2 plan](../plans/milestone-2-facts.md#7-layout); step 1 of that plan rewrites this layout.
+
 A second language later is a sibling of `python/` that emits the same `model` facts. There is no language-neutral layer.
 
 ## Dependency allowlist
@@ -104,7 +106,7 @@ The ruff crates set the minimum Rust version (1.98 at commit `4228f4c`, ty 0.0.1
 
 #### X9. Extract never guesses
 
-- **Rule:** no heuristic edges, no name-similarity matching, no "most likely" type. A site's target is what the type checker answers; anything it does not answer is `unresolved`, and `extract` adds no inference of its own on top. One exception, the **pack lookup**: where the checker has no type for a receiver, `extract` may go one step, from the name to the definition the checker finds for it, and take the type a pack rule gives that definition (the function a slot decorates, a parameter a slot binds, a name assigned from a call a rule describes, an attribute a rule describes). It then asks the checker for the member on that type. A member that exists only at run time, as a boto3 client's methods do, is open in the plan. One step only: no flow through calls, branches or reassignment, and a name with two definitions stays `unresolved` (owner choice, 2026-11-29; [spike](../plans/milestone-2-facts.md#10-the-spike-of-step-0)).
+- **Rule:** no heuristic edges, no name-similarity matching, no "most likely" type. A site's target is what the type checker answers; anything it does not answer is `unresolved`, and `extract` adds no inference of its own on top. One exception, the **pack lookup**: where the checker has no type for a receiver, `extract` may go one step, from the name to the definition the checker finds for it, and take the type a pack rule gives that definition (the function a slot decorates, a parameter a slot binds, a name assigned from a call a rule describes, an attribute a rule describes). It then asks the checker for the member on that type. Where the rule gives a **pack type**, one the pack defines because the library builds it at run time (a boto3 client), the member is matched against the pack's rules by name and the checker is not asked. One step only: no flow through calls, branches or reassignment, and a name with two definitions stays `unresolved` (owner choice, 2026-11-29; [spike](../plans/milestone-2-facts.md#10-the-spike-of-step-0)).
 - **Why:** spec P6 and 10: guesses belong to Link, marked `heuristic`.
 - **Source:** [ruff `check_type` initializer typing][ruff-typing]; [CodeQL literal-only `getUrlPattern`][codeql-concepts-url].
 - **Enforced by:** extract's fact types in `model` have no `heuristic` field; fixtures in the `assignments` category; reviewer rejects flow-sensitive inference.

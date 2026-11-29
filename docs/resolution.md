@@ -162,7 +162,7 @@ Two rules apply to every reason:
 
 **Status: Proposed.**
 
-Milestone 1 identifies an external symbol by where the type checker found its definition: the package (a pin, or the standard library), the module and the qualified name, such as `sqlalchemy.orm.session` and `Session.commit` (owner choice, 2026-11-20). Building an access path from the import needs value tracking of Mental's own, which X1 and X9 rule out, so the form below waits for the packs, which are written in it. A library that moves a definition between its modules changes the symbol across versions.
+Milestone 1 identifies an external symbol by where the type checker found its definition: the package (a pin, or the standard library), the module and the qualified name, such as `sqlalchemy.orm.session` and `Session.commit` (owner choice, 2026-11-20). Building an access path from the import needs value tracking of Mental's own, which X1 and X9 rule out, so the form below waited for the packs. Since 2026-11-29 packs name symbols in the milestone 1 form too, and the access-path form below is superseded ([specification 6.6](specification.md#66-packs)). A library that moves a definition between its modules changes the symbol across versions.
 
 ### 5.1 Identity by access path (later)
 

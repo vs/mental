@@ -223,6 +223,8 @@ The summary must agree with the full graph; a check enforces it.
 
 **Declaration.** The short hand-written file a pack is generated from in version one: a library's symbols, each with what it is (a slot, an effect, a store, a type, a configuration read), or the statement that the package is inert. `mentalc` checks each symbol against the installed library.
 
+**Pack type.** A type that a pack defines because the library builds it at run time and its code holds no definition. *Example:* what `boto3.client("s3")` returns, with the member `put_object`.
+
 **Pack store.** A directory of packs laid out by their *coordinates*: ecosystem, package, exact version, format version and a hash of what generated the pack. The *project store* is `.mental/packs/`; the *user store* is shared by all projects on the machine. A stored pack never changes.
 
 **Compile unit.** The piece of work given to the LLM for a summary: one provided port, with its full behavior, its obligations, pack summaries of what it calls and the relevant glossary terms.
