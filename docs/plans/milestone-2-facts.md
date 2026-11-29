@@ -161,3 +161,25 @@ Each step is one pull request that leaves every gate green, with its tests in th
 - **Counters shift,** now for obligations as for sites: a second identical condition earlier in a function renumbers the later one.
 - **The user store is shared state.** Two builds may write one pack at once; writing beside the place and moving in must leave a whole pack whoever wins. The tests must never touch the real `~/.mental`.
 - **`updated_at` rests on a pack rule.** D8's second field is written only by SQLAlchemy's `onupdate`. If the declaration cannot express that, the count of tracked fields is 1 and the rule goes back to the owner.
+
+## 10. The spike of step 0
+
+Run on 2026-11-29 with the ty 0.0.105 command line and `reveal_type`, on a copy of report-jobs' source against its environment. It measured the first candidate; the second was worked through by hand on the 7 sites and is not built. rq was not measured.
+
+**With no stubs,** ty gives `Unknown` for `generate_report`, `generate_report.delay`, `celery.conf`, `s3` and `s3.put_object`, and `Celery.task(...) -> Unknown`. It does know that `celery` is a `Celery`.
+
+**Candidate 1, stubs handed to ty** (`--extra-search-path`, a `celery-stubs` package marked partial and a `boto3-stubs` package, about 20 lines):
+
+| Site | With stubs |
+|---|---|
+| `generate_report.delay` (3 sites) | closed: `generate_report` is a `Task`, and `delay` is `Task.delay` in Celery's own source |
+| `celery.conf.task_acks_late`, `celery.conf.beat_schedule` | closed: `conf` has the type the stub gives it |
+| `s3.put_object` | closed: `boto3.client("s3")` gives a class that exists only in the stub, as in `boto3-stubs` |
+| `self.retry` | open: a stub cannot type a parameter of the repository's own function, and ty does not take `self` from the decorator |
+
+Two costs showed:
+
+- **A stub replaces its whole module.** With `celery/app/base.pyi` holding only the rows' members, `Celery.autodiscover_tasks` became `missing-attribute`. A declaration would have to describe every member of every class it touches, or `mentalc` would have to generate a full stub of the module from its source and lay the rows over it.
+- **6 of 7.** The seventh needs the second candidate anyway, or an annotation in the user's code.
+
+**Candidate 2, a lookup of our own.** Where ty has no type for a receiver, `mentalc` goes from the name to its definition, which ty finds whatever the type, and takes the type from a `type` row there: the function a slot decorates (`generate_report` is a `Task`), the first parameter of a bound task (`self` is a `Task`), a name assigned from a call a row describes (`s3`), an attribute a row describes (`Celery.conf`). The member is then looked up on that type by its qualified name, the same question the declaration check asks. By hand, this closes all 7. It is one step from a name to its definition, with no flow through calls or branches, but it is value tracking of our own, which the extractor's rules exclude so far.
