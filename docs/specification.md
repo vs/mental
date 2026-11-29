@@ -283,10 +283,10 @@ From the resolved sites and its own walk of each function, the extractor writes:
 | **call graph** | one edge per distinct pair of repository functions; calls into packs become effects or slots; unresolved calls are counted apart |
 | **obligations** | what an LLM summary must later mention: each operand of a condition (`report is None` and `report.status != PENDING` are two), each loop, each `except` handler and each exit (`return` before the end, `raise`, `break`, `continue`). An exception a call may raise with no handler in the function belongs to the library's pack (owner choice, 2026-11-29) |
 | **effects** | each call that reaches outside: a database read or write, a send, an HTTP call, a file, a clock. The pack says what each does. An ORM write is two facts: the assignment to a mapped attribute, or `session.add`, is a **pending write**, and `session.commit()` is a **flush** that sends the session's pending writes and ends the transaction (owner choice, 2026-11-29) |
-| **state variables** | each stored field that code tests, in a condition or a query filter, and that changes after its row is created, with every test and write. A field only tested is a key; one only written is output. In report-jobs: `Report.status` and `Report.updated_at`, which the library writes on every update (owner choice, 2026-11-29). The other stored copies of the same fact are experiment A1 |
+| **state variables** | found as **tracked fields**: each stored field that code tests, in a condition or a query filter, and that changes after its row is created, with every test and write. A field only tested is a key; one only written is output. In report-jobs: `Report.status` and `Report.updated_at`, which the library writes on every update (owner choice, 2026-11-29). The other stored copies of the same fact are experiment A1 |
 | **entry points** | routes, tasks, schedules, commands, through pack **slots** |
 | **settings** | each library option the code fixes to a value that a pack rule names, such as `task_acks_late = True` or `expire_on_commit=False` (owner choice, 2026-11-29) |
-| **configuration reads** | each environment variable or setting the code reads, and whether the read has a default |
+| **configuration reads** | each environment variable the code reads, and whether the read has a default |
 
 A write or test through an **accessor**, a method whose whole body is one assignment of a parameter to a field or one return of a field, is recorded at the call, in the caller, and names the accessor (owner choice, 2026-11-29).
 

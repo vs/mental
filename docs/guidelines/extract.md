@@ -104,7 +104,7 @@ The ruff crates set the minimum Rust version (1.98 at commit `4228f4c`, ty 0.0.1
 
 #### X9. Extract never guesses
 
-- **Rule:** no heuristic edges, no name-similarity matching, no "most likely" type. A site's target is what the type checker answers; anything it does not answer is `unresolved`, and `extract` adds no inference of its own on top. One exception, the **pack lookup**: where the checker has no type for a receiver, `extract` may go one step, from the name to the definition the checker finds for it, and take the type a pack rule gives that definition (the function a slot decorates, a parameter a slot binds, a name assigned from a call a rule describes, an attribute a rule describes). It then asks the checker for the member on that type. One step only: no flow through calls, branches or reassignment, and a name with two definitions stays `unresolved` (owner choice, 2026-11-29; [spike](../plans/milestone-2-facts.md#10-the-spike-of-step-0)).
+- **Rule:** no heuristic edges, no name-similarity matching, no "most likely" type. A site's target is what the type checker answers; anything it does not answer is `unresolved`, and `extract` adds no inference of its own on top. One exception, the **pack lookup**: where the checker has no type for a receiver, `extract` may go one step, from the name to the definition the checker finds for it, and take the type a pack rule gives that definition (the function a slot decorates, a parameter a slot binds, a name assigned from a call a rule describes, an attribute a rule describes). It then asks the checker for the member on that type. A member that exists only at run time, as a boto3 client's methods do, is open in the plan. One step only: no flow through calls, branches or reassignment, and a name with two definitions stays `unresolved` (owner choice, 2026-11-29; [spike](../plans/milestone-2-facts.md#10-the-spike-of-step-0)).
 - **Why:** spec P6 and 10: guesses belong to Link, marked `heuristic`.
 - **Source:** [ruff `check_type` initializer typing][ruff-typing]; [CodeQL literal-only `getUrlPattern`][codeql-concepts-url].
 - **Enforced by:** extract's fact types in `model` have no `heuristic` field; fixtures in the `assignments` category; reviewer rejects flow-sensitive inference.
@@ -120,12 +120,16 @@ The ruff crates set the minimum Rust version (1.98 at commit `4228f4c`, ty 0.0.1
 
 #### X11. One small, closed access-path grammar
 
+*Superseded in part by [specification 6.6](../specification.md#66-packs) (owner choice, 2026-11-29): a declaration names symbols as the checker does. Step 1 of the [milestone 2 plan](../plans/milestone-2-facts.md) rewrites this rule.*
+
 - **Rule:** pack rows use the tokens `Member[a,b]`, `ReturnValue`, `Argument[i,name:]`, `Parameter[i]`, `Instance`, `Subclass`, plus Mental's `Decorates` and `WithArg[i=literal]`, and the row kinds `type`, `effect`, `slot`, `raises`, `config`. An unknown token or kind is a pack load error.
 - **Why:** CodeQL's format is proven; only slots and string-dispatched clients need additions.
 - **Source:** [CodeQL `ApiGraphModels.qll`][codeql-mad]; [CodeQL `Asyncpg.model.yml`][codeql-asyncpg].
 - **Enforced by:** parser unit tests; round-trip property test (print then parse is identity).
 
 #### X12. Effect kinds are generic
+
+*The list of kinds is replaced by the [milestone 2 plan](../plans/milestone-2-facts.md#5-records); step 1 rewrites this rule. That kinds are generic and closed stands.*
 
 - **Rule:** effect kinds are a closed enum in `model` (`db.read`, `db.write`, `tx.end`, `send:<channel>`, `http`, `file.read`, `file.write`, `clock`, `env`), never library names.
 - **Why:** `mentalc` reasons about a database write, not about SQLAlchemy.

@@ -133,6 +133,12 @@ The summary must agree with the full graph; a check enforces it.
 
 **Effect.** An action that reaches outside the function: a database read or write, a send, an HTTP call, a file access, a clock read.
 
+**Tracked field.** The stage 2 fact a state variable is derived from: the field, every test of it and every write to it.
+
+**Accessor.** A method whose whole body is one assignment of a parameter to a field, or one return of a field. A write or test through an accessor is recorded in the caller.
+
+**Setting.** A library option that the code fixes to a value and that a pack rule gives meaning. *Example:* `celery.conf.task_acks_late = True` makes delivery at-least-once.
+
 **Pending write, flush.** The two parts of a write through an ORM. A *pending write* changes an object in memory: an assignment to a mapped attribute, or `session.add`. A *flush* sends the session's pending writes to the store and ends the transaction: `session.commit()`.
 
 **Evidence.** What the code does to make a group of nodes atomic: a transaction, a lock, a conditional update (`UPDATE … WHERE status = 'PENDING'`). Atomicity is computed from evidence, never declared.

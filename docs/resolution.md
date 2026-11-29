@@ -264,7 +264,7 @@ Packs supply everything about behavior. For resolution they add three declaratio
 
 ## 7. Packages, pins and packs
 
-**Status: Proposed.**
+**Status: Proposed.** Superseded in part by [specification 6.6](specification.md#66-packs) (owner choice, 2026-11-29): a pack has one exact version and the version range belongs to its declaration; the model's `pack` records replace `packs.lock` and the `sqlalchemy@2` form; a declaration names symbols as the checker does, with no access paths; and the extractor may make the one-step pack lookup. This section and the last paragraph of section 5 are rewritten with the gate, in step 8 of the [milestone 2 plan](plans/milestone-2-facts.md).
 
 ### 7.1 Package classes
 
