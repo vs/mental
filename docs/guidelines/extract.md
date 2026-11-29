@@ -46,7 +46,7 @@ The ruff crates set the minimum Rust version (1.98 at commit `4228f4c`, ty 0.0.1
 
 #### X1. ruff's parser and ty's crates, pinned to one commit
 
-- **Rule:** parse with ruff's parser and resolve references with ty's crates, all from one pinned commit of the ruff repository. Do not use tree-sitter, stack-graphs, SCIP indexers or a language server, and do not write resolution rules of our own.
+- **Rule:** parse with ruff's parser and resolve references with ty's crates, all from one pinned commit of the ruff repository. Do not use tree-sitter, stack-graphs, SCIP indexers or a language server, and do not write resolution rules of our own. The one exception is the pack lookup of [X9](#x9-extract-never-guesses).
 - **Why:** a typed, CPython-shaped AST makes a missing case a compile error; ty works on the same syntax tree, in process, and resolved 88.5% of calls on five projects, agreeing with Pyrefly on 99.7% of the sites both answer ([type checkers as libraries](../research/type-checkers-as-libraries/report.md)). The alternatives are untyped, archived, or need another program installed. What these crates pull in (salsa, rayon, rand; 242 crates at ty 0.0.105) is accepted in this crate only, the one exception to [G16](README.md#g16-banned-weight).
 - **Source:** [ruff versioning policy][ruff-versioning]; [ruff parser `lib.rs`][ruff-parser]; [stack-graphs README][sg-readme].
 - **Enforced by:** tidy tests `extract_ruff_ty_pinned` and `banned_crates`.
@@ -104,7 +104,7 @@ The ruff crates set the minimum Rust version (1.98 at commit `4228f4c`, ty 0.0.1
 
 #### X9. Extract never guesses
 
-- **Rule:** no heuristic edges, no name-similarity matching, no "most likely" type. A site's target is what the type checker answers; anything it does not answer is `unresolved`, and `extract` adds no inference of its own on top.
+- **Rule:** no heuristic edges, no name-similarity matching, no "most likely" type. A site's target is what the type checker answers; anything it does not answer is `unresolved`, and `extract` adds no inference of its own on top. One exception, the **pack lookup**: where the checker has no type for a receiver, `extract` may go one step, from the name to the definition the checker finds for it, and take the type a pack rule gives that definition (the function a slot decorates, a parameter a slot binds, a name assigned from a call a rule describes, an attribute a rule describes). It then asks the checker for the member on that type. One step only: no flow through calls, branches or reassignment, and a name with two definitions stays `unresolved` (owner choice, 2026-11-29; [spike](../plans/milestone-2-facts.md#10-the-spike-of-step-0)).
 - **Why:** spec P6 and 10: guesses belong to Link, marked `heuristic`.
 - **Source:** [ruff `check_type` initializer typing][ruff-typing]; [CodeQL literal-only `getUrlPattern`][codeql-concepts-url].
 - **Enforced by:** extract's fact types in `model` have no `heuristic` field; fixtures in the `assignments` category; reviewer rejects flow-sensitive inference.

@@ -43,6 +43,7 @@ Settled with the owner on 2026-11-29.
 | D9 | How fine are obligations? | One for each operand of a condition, and one for each loop, `except` handler and exit (`return` before the end, `raise`, `break`, `continue`). An exception a call may raise with no handler in the function belongs to the library's pack | `report is None` and `report.status != PENDING` are different facts, and the second is the guard the duplicate claim gets past |
 | D10 | Does the gate accept gaps? | Not yet. It works out which gaps count, groups them by root cause and fails the build. `mentalc.toml` and acceptances come with experiment R3 | R3 shows what real projects need before the file is designed; report-jobs needs none |
 | D11 | Where does an ORM write happen? | In two places. An assignment to a mapped attribute, or `session.add`, is a **pending write**. `session.commit()` is a **flush**: it sends the session's pending writes and ends the transaction | the duplicate claim lies between the read, the test and the commit, so the model needs all three positions |
+| D12 | How does a pack close a site the checker cannot type? | By a lookup of our own, limited to one step: from the receiver's name to its definition, where a `type` rule of a pack gives the type; the member is then asked of the checker. No stubs are handed to ty. The extractor's rule against inference of its own is relaxed to exactly this ([X9](../guidelines/extract.md#x9-extract-never-guesses)) | the spike: stubs close 6 of report-jobs' 7 sites and replace whole modules; the lookup closes all 7 and leaves ty's view of the libraries as it is ([section 10](#10-the-spike-of-step-0)) |
 
 ## 4. Packs
 
@@ -141,7 +142,7 @@ Each step is one pull request that leaves every gate green, with its tests in th
 
 | # | Step | Ends with |
 |---|---|---|
-| 0 | A spike, before any production code: how does a pack's knowledge close the 7 unresolved sites? ty cannot type `generate_report.delay`, `s3.put_object`, `self.retry` or `celery.conf`. Two candidates: give ty stubs generated from the declaration's `type` rows, or look a member up on the type a row names, in our own code. Measured on the 7 sites and on rq's unresolved sites | a go on one mechanism, written into the guidelines; the fields of the `type` row |
+| 0 | A spike, before any production code: how does a pack's knowledge close the 7 unresolved sites? ty cannot type `generate_report.delay`, `s3.put_object`, `self.retry` or `celery.conf`. Two candidates: give ty stubs generated from the declaration's `type` rows, or look a member up on the type a row names, in our own code. Measured on the 7 sites and on rq's unresolved sites | Done for report-jobs, 2026-11-29: the lookup of D12, written into the guidelines ([section 10](#10-the-spike-of-step-0)). Open: the measure on rq, and with it the fields of the `type` row |
 | 1 | The specification: the record fields of section 5 and the row fields of section 4, corrected by step 0 | the owner's yes |
 | 2 | `model`: the fact kinds, the `pack` and `rule` records, their IDs; the format version goes to 2 | ID tables, round-trip properties, the format snapshot |
 | 3 | The reference, by hand: every fact record of report-jobs, then of report-jobs-java, with anchors. `model/tests/reference.rs` checks the new files of both | both references pass form and anchors; counts written into this plan |
