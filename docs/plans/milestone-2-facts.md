@@ -1,0 +1,163 @@
+# Implementation plan: milestone 2, facts
+
+**Status:** proposed, 2026-11-29. The decisions of [section 3](#3-decisions) were settled with the owner on 2026-11-29; the record fields, the declaration format, the store layout and the steps are proposed here and not yet agreed. **Specifies:** the second half of [stage 2](../specification.md#6-stage-2-from-code-to-facts): packs, facts and the gate. **Rules it follows:** the [guidelines](../guidelines/README.md) and the [testing playbook](../guidelines/testing.md). **Research:** [where packs are kept](../research/pack-repositories/report.md).
+
+## 1. Goal
+
+After milestone 1, `mentalc build` says what every reference points to. Milestone 2 says what the code does: where the system is entered, what reaches outside, which stored values the code depends on, and every branch a summary will later have to mention. What a library call means comes from a **pack**, which `mentalc` generates and keeps in a store.
+
+**Done when,** in `examples/report-jobs` after `uv sync`:
+
+1. `mentalc build` writes fact records equal to the hand-written reference: 6 entry points (2 routes, 2 tasks, 1 schedule, 1 command), 2 tracked fields (`Report.status`, `Report.updated_at`), every obligation, every effect, the call graph, and 4 configuration reads of which `WEBHOOK_URL` alone is optional. The gate finds no counting gap, and the build exits 0.
+2. The 7 sites that milestone 1 left unresolved (three `generate_report.delay`, `s3.put_object`, `self.retry` and two `celery.conf` writes) are each closed by a pack.
+3. With one declaration taken out of `mentalc` (Celery's), the gate fails with `pack-missing`, names the package, the entry points it can affect and the fix, and exits 1.
+4. With a declaration that names a symbol the installed version does not have, the build fails with `declaration-symbol-missing`, names the symbol and the version, and exits 1.
+5. A second build generates no pack: it reads each from a store. With the user store emptied, the project store alone is enough. Both builds write the same bytes.
+6. `examples/report-jobs-java` has the same kinds of fact records, written by hand, and they pass the checks of form and anchors.
+7. Every gate of the guidelines is green on the three crates.
+
+## 2. Scope
+
+| In | Out (and where it goes) |
+|---|---|
+| In `model`: the fact kinds `entry`, `effect`, `field`, `obligation`, `call`, `config`, the `pack` record of a model, and the records a pack holds | `port`, `state_var`, `machine`, `move` and every other stage 3 kind (milestone 3) |
+| In `extract`: reading a declaration, checking it against the installed library, generating a pack; the six facts for Python | declarations and packs for Java (D1); packs built from a library's source and documentation ([Later](../specification.md#151-later)) |
+| In `mentalc`: the project store and the user store; the gate: which gaps count, grouped by root cause | remote stores, signatures, packs for a range of versions, a `mentalc pack` command (with publishing) |
+| Declarations for what report-jobs' code reaches: FastAPI, Celery, SQLAlchemy, boto3, botocore, requests, click, kombu, pydantic and the standard library | Redis and Postgres: they are outside systems the interpreter needs, not libraries the extractor reads (milestone 5) |
+| | `mentalc.toml`, acceptances and assumption records (D9); the other stored copies of one fact (experiment A1) |
+
+## 3. Decisions
+
+Settled with the owner on 2026-11-29.
+
+| # | Question | Decision | Why |
+|---|---|---|---|
+| D1 | Does the Java reference grow too? | Yes. The fact records of this milestone are written by hand for report-jobs and for report-jobs-java. `mentalc` builds only the Python one; the Java records are checked for form and anchors | the record kinds must fit Spring's annotations and JPA while they are cheap to change |
+| D2 | Are facts their own records? | Yes. Stage 2 writes fact records that say what the code shows; stage 3 derives `port`, `state_var` and the rest from them | each milestone's reference stays as it is when the next one changes |
+| D3 | What is a pack? | A model, in the model's own format, that only `mentalc` writes. Nothing depends on the encoding: packs are read and written through `model` alone, and the format may become binary | one format; a public pack comes from running `mentalc` |
+| D4 | What is a pack generated from? | In this milestone, a short hand-written **declaration** per library, which `mentalc` checks symbol by symbol against the installed code. Building full packs from a library's source and documentation is Later | the smallest step that keeps D3; the hand-written part is only what a symbol means |
+| D5 | Does a pack say which format it is in? | Yes, and so does a model. `mentalc` refuses a format it does not know and names the fix | the format will change |
+| D6 | Where are packs kept? | In stores that share one layout, read in order: the project store, then the user store, then, later, remotes. This milestone builds the first two. Five things are fixed now: a pack's coordinates, the layout, a recorded origin, the model's record of each pack it used, and that a published pack never changes ([research](../research/pack-repositories/report.md)) | a remote later is the same tree over HTTP, with no change of format |
+| D7 | What is the project store? | `.mental/packs/`, an ignored, per-project cache. No pack is committed to a repository. A build writes each pack it generates to the user store and to the project store | a project's `.mental/` is complete on its own |
+| D8 | Which stored fields are tracked? | A field that code tests, in a condition or a query filter, and that changes after its row is created. In report-jobs: `Report.status` and `Report.updated_at` | only a field that changes and is tested can make a race; a field only tested is a key, one only written is output |
+| D9 | How fine are obligations? | One for each operand of a condition, and one for each loop, `except` handler and exit (`return` before the end, `raise`, `break`, `continue`). An exception a call may raise with no handler in the function belongs to the library's pack | `report is None` and `report.status != PENDING` are different facts, and the second is the guard the duplicate claim gets past |
+| D10 | Does the gate accept gaps? | Not yet. It works out which gaps count, groups them by root cause and fails the build. `mentalc.toml` and acceptances come with experiment R3 | R3 shows what real projects need before the file is designed; report-jobs needs none |
+| D11 | Where does an ORM write happen? | In two places. An assignment to a mapped attribute, or `session.add`, is a **pending write**. `session.commit()` is a **flush**: it sends the session's pending writes and ends the transaction | the duplicate claim lies between the read, the test and the commit, so the model needs all three positions |
+
+## 4. Packs
+
+### Declarations
+
+A declaration is a TOML file in the `mentalc` repository, `packs/<ecosystem>/<package>.toml`, compiled into the binary. It names symbols as the type checker names them (module and qualified name) and says what each is. It is the only hand-written part of a pack.
+
+```toml
+package = "celery"
+versions = ">=5.3, <6"      # the versions this declaration was written for
+closed = false              # true: the rows list every effect and slot of the package
+
+[[slot]]                    # registers an entry point
+symbol = "celery.app.base:Celery.task"
+kind = "task"
+
+[[effect]]                  # reaches outside
+symbol = "celery.app.task:Task.delay"
+kind = "send"
+raises = ["kombu.exceptions:OperationalError"]
+```
+
+A declaration may instead say `inert = true`: the package has no effect on anything the model tracks and calls nothing back. The row kinds are a closed list: `slot`, `effect`, `store` (a base class or call whose instances are stored), `type` (what a decorator, call or attribute gives, where the checker cannot tell) and `config` (a read of the environment). The fields of each are fixed in step 1, after the spike of step 0.
+
+### Generation
+
+For each package that the repository's sites refer to, `mentalc` finds its declaration, checks that the pinned version lies in `versions`, and asks the type checker for every symbol in it. A symbol the installed version does not have fails the build (`declaration-symbol-missing`). What comes out is the pack: a `pack` record and one `rule` record per row, each with the symbol as the checker resolved it. A package with no declaration is of class `unknown` ([resolution, section 7](../resolution.md#7-packages-pins-and-packs)).
+
+### Coordinates and the store
+
+A pack's **coordinates** are its ecosystem, package, exact version, the pack format's version, and the **generator**: a hash of the declaration and of the `mentalc` version. The standard library is the package `stdlib` of the ecosystem `python`, at the interpreter's version.
+
+```text
+<store>/<ecosystem>/<package>/<version>/<format>-<generator>/
+  format.json      the pack format's version
+  pack.jsonl       one record: coordinates, class, closed
+  rule.jsonl       one record per row
+  origin.json      generated here, or copied from which store; not part of the digest
+```
+
+- **Two stores.** The project store is `.mental/packs/`. The user store is `~/.mental/packs/`, or `$MENTAL_HOME/packs/` when that is set.
+- **Lookup.** The project store, then the user store, then generation. A pack found only in the user store is copied to the project store; a generated pack is written to both.
+- **Digest.** A pack's digest is the SHA-256 of `format.json`, `pack.jsonl` and `rule.jsonl` in that order. The model holds one `pack` record per pack it used, with coordinates and digest. Where the pack came from differs between two builds of one commit, so it stays in `origin.json` and out of the model.
+- **Never changed.** A stored pack is written whole, beside its place, and moved in; it is never rewritten. Other content means another generator hash, so other coordinates. A stored pack whose files do not read is `pack-invalid`, with the fix of deleting that directory.
+
+## 5. Records
+
+Proposed. Each is written by hand for both examples in step 3, and what the writing shows is brought back here and into the specification before any struct exists.
+
+| Kind | ID | Fields |
+|---|---|---|
+| `pack` | `reports/unit:reports/pack:celery` | `pin`; `version`; `format`; `generator`; `digest`; `class`: `modelled` or `inert`; `closed` |
+| `entry` | `…/entry:task-app-tasks-generate-report` | `kind`: `route`, `task`, `schedule` or `command`; `handler`: the function's definition, or for a schedule the task entry it starts; `site`: the decorator or write that registers it; by kind: `method` and `path`, the task's `name`, the schedule's `every`, the command's `name` and group |
+| `effect` | `…/effect:app-tasks-generate-report-s-commit-0` (the slug of its site) | `site`; `in`: the function's definition; `kind`: `read`, `write`, `flush`, `send`, `request`, `clock` or `random`; `pending` on a write held until a flush; `on`: what it touches as the code names it (a mapped class, a bucket or URL from a configuration read, a task); `raises` |
+| `field` | `…/field:app-models-report-status` | `owner`: the class's definition; `name`; `tests`: the obligations and effects that test it; `writes`: the effects that write it; `implicit`: the rule by which the library writes it, as `onupdate` does |
+| `obligation` | `…/ob:app-tasks-generate-report-condition-report-is-none` | `in`; `kind`: `condition`, `loop`, `handler` or `exit` |
+| `call` | `…/call:app-api-create-report-to-app-tasks-generate-report` | `from`; `to`; `sites` |
+| `config` | `…/config:webhook-url` | `name`; `required`; `sites` |
+
+- **Sources.** A fact that rests on a pack names it as its `source`, with the pack's version; the others name the extractor.
+- **IDs of obligations** follow the rule for sites: the function, the kind and the text as written, with a counter only where two of them give one slug. The specification's rule that only sites are counted is widened to obligations.
+- **In a pack:** `pack` (coordinates, class, closed) and `rule` (`kind`, `symbol`, and the fields of the declaration's row). A pack's IDs start at the package: `celery/rule:celery-app-task-task-delay`.
+- **The Java reference** names in `source` the packs its facts assume. No such pack exists yet, and no check reads the name.
+
+## 6. Diagnostics
+
+| Code | Severity | Means | Fix text |
+|---|---|---|---|
+| `pack-missing` | error | a counting call or escape goes into a package with no declaration | add a declaration for the package, or say that it is inert |
+| `site-unresolved` | error | a counting site has no target | by reason: add the annotation, the pack row or the missing input |
+| `declaration-version` | error | the pinned version lies outside the declaration's `versions` | pin a version in the range, or extend the declaration after checking it |
+| `declaration-symbol-missing` | error | the installed version has no such symbol | correct the declaration for this version |
+| `pack-invalid` | error | a stored pack does not read, or is in an unknown format | delete the named directory and build again |
+| `config-optional` | warning | a configuration read has a default | none needed; the model will carry both cases |
+
+The gate prints one diagnostic per root cause, largest effect first, with its sites and the entry points it can reach.
+
+## 7. Layout
+
+```text
+packs/python/  fastapi.toml  celery.toml  sqlalchemy.toml  …      declarations, compiled into mentalc
+model/    src/  record/fact.rs  record/pack.rs
+extract/  src/  pack.rs  pack/declaration.rs  pack/generate.rs    a declaration + the checker -> a pack
+                python/obligations.rs  python/entries.rs  python/effects.rs  python/fields.rs
+                python/calls.rs  python/config.rs                 sites + packs -> facts
+                gate.rs                                           facts + sites -> counting gaps by root cause
+mentalc/  src/  store.rs                                          the two stores: the file-system edge of packs
+examples/report-jobs/model/  examples/report-jobs-java/model/     the fact records, by hand
+```
+
+No new dependency is expected beyond a SHA-256 crate; step 5 records the reason when it adds it.
+
+## 8. Steps
+
+Each step is one pull request that leaves every gate green, with its tests in the same change.
+
+| # | Step | Ends with |
+|---|---|---|
+| 0 | A spike, before any production code: how does a pack's knowledge close the 7 unresolved sites? ty cannot type `generate_report.delay`, `s3.put_object`, `self.retry` or `celery.conf`. Two candidates: give ty stubs generated from the declaration's `type` rows, or look a member up on the type a row names, in our own code. Measured on the 7 sites and on rq's unresolved sites | a go on one mechanism, written into the guidelines; the fields of the `type` row |
+| 1 | The specification: the record fields of section 5 and the row fields of section 4, corrected by step 0 | the owner's yes |
+| 2 | `model`: the fact kinds, the `pack` and `rule` records, their IDs; the format version goes to 2 | ID tables, round-trip properties, the format snapshot |
+| 3 | The reference, by hand: every fact record of report-jobs, then of report-jobs-java, with anchors. `model/tests/reference.rs` checks the new files of both | both references pass form and anchors; counts written into this plan |
+| 4 | Obligations: `extract::python::obligations`, from the syntax tree alone | report-jobs' obligations equal the reference; a fixture per construct |
+| 5 | Packs: declarations for the packages of section 2; `extract::pack` reads, checks and generates; `mentalc::store` keeps the two stores | goals 4 and 5; every read and write failure forced in a test |
+| 6 | Entry points, configuration reads and the call graph | equal to the reference; goal 2 for the sites they close |
+| 7 | Effects and tracked fields, with pending writes and flushes | equal to the reference; goal 2 complete |
+| 8 | The gate: reachability from entry points, counting gaps, root causes. `mentalc build` runs it and prints the fact totals | goals 1 and 3 |
+| 9 | Measured on rq and full-stack-fastapi-template: facts per kind, counting gaps per root cause. Experiment R3 starts from here | findings; no new production code expected |
+
+## 9. Risks
+
+- **The spike can fail both ways.** If neither mechanism closes the 7 sites, packs need value tracking of our own, which the extractor's rules exclude so far. That would come back to the owner before step 1.
+- **Declarations are claims.** The check proves that a symbol exists in the installed version, not that "this call writes" is true. A wrong row gives a wrong model with no diagnostic. Later, packs built from source replace the claim.
+- **`closed = false` everywhere may gate too much.** A call into a modelled package that matches no row is a gap. report-jobs must pass; how many such gaps real projects have is what step 9 and R3 measure.
+- **The reference is large again.** `generate_report` alone has about 13 obligations and 10 effects, and the Java twin doubles the writing.
+- **Counters shift,** now for obligations as for sites: a second identical condition earlier in a function renumbers the later one.
+- **The user store is shared state.** Two builds may write one pack at once; writing beside the place and moving in must leave a whole pack whoever wins. The tests must never touch the real `~/.mental`.
+- **`updated_at` rests on a pack rule.** D8's second field is written only by SQLAlchemy's `onupdate`. If the declaration cannot express that, the count of tracked fields is 1 and the rule goes back to the owner.
