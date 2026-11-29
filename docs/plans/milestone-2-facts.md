@@ -20,7 +20,7 @@ After milestone 1, `mentalc build` says what every reference points to. Mileston
 
 | In | Out (and where it goes) |
 |---|---|
-| In `model`: the fact kinds `entry`, `effect`, `field`, `obligation`, `call`, `config`, the `pack` record of a model, and the records a pack holds | `port`, `state_var`, `machine`, `move` and every other stage 3 kind (milestone 3) |
+| In `model`: the fact kinds `entry`, `effect`, `field`, `obligation`, `call`, `config`, `setting`, the `pack` record of a model, and the records a pack holds | `port`, `state_var`, `machine`, `move` and every other stage 3 kind (milestone 3) |
 | In `extract`: reading a declaration, checking it against the installed library, generating a pack; the six facts for Python | declarations and packs for Java (D1); packs built from a library's source and documentation ([Later](../specification.md#151-later)) |
 | In `mentalc`: the project store and the user store; the gate: which gaps count, grouped by root cause | remote stores, signatures, packs for a range of versions, a `mentalc pack` command (with publishing) |
 | Declarations for what report-jobs' code reaches: FastAPI, Celery, SQLAlchemy, boto3, botocore, requests, click, kombu, pydantic and the standard library | Redis and Postgres: they are outside systems the interpreter needs, not libraries the extractor reads (milestone 5) |
@@ -44,6 +44,8 @@ Settled with the owner on 2026-11-29.
 | D10 | Does the gate accept gaps? | Not yet. It works out which gaps count, groups them by root cause and fails the build. `mentalc.toml` and acceptances come with experiment R3 | R3 shows what real projects need before the file is designed; report-jobs needs none |
 | D11 | Where does an ORM write happen? | In two places. An assignment to a mapped attribute, or `session.add`, is a **pending write**. `session.commit()` is a **flush**: it sends the session's pending writes and ends the transaction | the duplicate claim lies between the read, the test and the commit, so the model needs all three positions |
 | D12 | How does a pack close a site the checker cannot type? | By a lookup of our own, limited to one step: from the receiver's name to its definition, where a `type` rule of a pack gives the type; the member is then asked of the checker. No stubs are handed to ty. The extractor's rule against inference of its own is relaxed to exactly this ([X9](../guidelines/extract.md#x9-extract-never-guesses)) | the spike: stubs close 6 of report-jobs' 7 sites and replace whole modules; the lookup closes all 7 and leaves ty's view of the libraries as it is ([section 10](#10-the-spike-of-step-0)) |
+| D13 | Where does a write or test through an accessor belong? | In the caller. A method whose whole body is one assignment of a parameter to a field, or one return of a field, is an **accessor**; an effect or test through it is recorded at the call, with the accessor in `through`. The call record stays | stage 3 needs the written value and the write's position, and both are in the caller ([sample](milestone-2-sample.md)) |
+| D14 | Where do library settings go? | Into a seventh fact, `setting`: a library option the code fixes to a value, with its name, value, site and the pack rule that gives it meaning. Only options a rule names become settings | `task_acks_late = True` makes delivery at-least-once and `expire_on_commit=False` decides what a later read is; neither is an entry point, an effect or a configuration read |
 
 ## 4. Packs
 
@@ -97,11 +99,12 @@ Proposed. Each is written by hand for both examples in step 3, and what the writ
 |---|---|---|
 | `pack` | `reports/unit:reports/pack:celery` | `pin`; `version`; `format`; `generator`; `digest`; `class`: `modelled` or `inert`; `closed` |
 | `entry` | `…/entry:task-app-tasks-generate-report` | `kind`: `route`, `task`, `schedule` or `command`; `handler`: the function's definition, or for a schedule the task entry it starts; `site`: the decorator or write that registers it; by kind: `method` and `path`, the task's `name`, the schedule's `every`, the command's `name` and group |
-| `effect` | `…/effect:app-tasks-generate-report-s-commit-0` (the slug of its site) | `site`; `in`: the function's definition; `kind`: `read`, `write`, `flush`, `send`, `request`, `clock` or `random`; `pending` on a write held until a flush; `on`: what it touches as the code names it (a mapped class, a bucket or URL from a configuration read, a task); `raises` |
+| `effect` | `…/effect:app-tasks-generate-report-callee-s-commit-0` (the slug of its site) | `site`; `through`: the accessor, when there is one; `in`: the function's definition; `kind`: `read`, `write`, `flush`, `send`, `request`, `clock` or `random`; `pending` on a write held until a flush; `on`: what it touches as the code names it (a mapped class, a bucket or URL from a configuration read, a task); `raises` |
 | `field` | `…/field:app-models-report-status` | `owner`: the class's definition; `name`; `tests`: the obligations and effects that test it; `writes`: the effects that write it; `implicit`: the rule by which the library writes it, as `onupdate` does |
 | `obligation` | `…/ob:app-tasks-generate-report-condition-report-is-none` | `in`; `kind`: `condition`, `loop`, `handler` or `exit` |
 | `call` | `…/call:app-api-create-report-to-app-tasks-generate-report` | `from`; `to`; `sites` |
 | `config` | `…/config:webhook-url` | `name`; `required`; `sites` |
+| `setting` | `…/setting:celery-task-acks-late` | `name`; `value` as written; `site`; `rule` |
 
 - **Sources.** A fact that rests on a pack names it as its `source`, with the pack's version; the others name the extractor.
 - **IDs of obligations** follow the rule for sites: the function, the kind and the text as written, with a counter only where two of them give one slug. The specification's rule that only sites are counted is widened to obligations.

@@ -285,7 +285,10 @@ From the resolved sites and its own walk of each function, the extractor writes:
 | **effects** | each call that reaches outside: a database read or write, a send, an HTTP call, a file, a clock. The pack says what each does. An ORM write is two facts: the assignment to a mapped attribute, or `session.add`, is a **pending write**, and `session.commit()` is a **flush** that sends the session's pending writes and ends the transaction (owner choice, 2026-11-29) |
 | **state variables** | each stored field that code tests, in a condition or a query filter, and that changes after its row is created, with every test and write. A field only tested is a key; one only written is output. In report-jobs: `Report.status` and `Report.updated_at`, which the library writes on every update (owner choice, 2026-11-29). The other stored copies of the same fact are experiment A1 |
 | **entry points** | routes, tasks, schedules, commands, through pack **slots** |
+| **settings** | each library option the code fixes to a value that a pack rule names, such as `task_acks_late = True` or `expire_on_commit=False` (owner choice, 2026-11-29) |
 | **configuration reads** | each environment variable or setting the code reads, and whether the read has a default |
+
+A write or test through an **accessor**, a method whose whole body is one assignment of a parameter to a field or one return of a field, is recorded at the call, in the caller, and names the accessor (owner choice, 2026-11-29).
 
 Extractors never guess. A fact carries an anchor, and output is deterministic.
 
@@ -394,7 +397,7 @@ Anchors live apart from the records, in `anchors.jsonl`, so moving code without 
 | Written by | Kinds |
 |---|---|
 | Stage 1 | `build_unit`, `pin` ([5.1](#51-records)) |
-| Stage 2 | `site` (a reference site with its outcome); the facts `entry`, `effect`, `field`, `obligation`, `call`, `config`, from which stage 3 derives its records; `pack` (a pack the build used) ([milestone 2 plan](plans/milestone-2-facts.md)) |
+| Stage 2 | `site` (a reference site with its outcome); the facts `entry`, `effect`, `field`, `obligation`, `call`, `config`, `setting`, from which stage 3 derives its records; `pack` (a pack the build used) ([milestone 2 plan](plans/milestone-2-facts.md)) |
 | Stage 3 | `entity`, `port`, `state_var`, `machine`, `predicate`, `behavior` at full detail, `move` ([8](#8-stage-3-the-mechanical-model)) |
 | Stage 4 | names on the above; `characteristic` with its input classes; `behavior` summaries; `term` ([9](#9-stage-4-what-the-llm-adds)) |
 | Stage 5 | `wire`, actor and stub entities, `assumption` ([10](#10-stage-5-link-load-close)) |
