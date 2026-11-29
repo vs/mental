@@ -41,6 +41,9 @@ flate = "flate"
 # Madhusudan, Nam, POPL 2005), cited in the decompilers research.
 Rever = "Rever"
 Nam = "Nam"
+# Reacher, the call-path search tool (LaToza and Myers), cited in the model
+# viewer research.
+Reacher = "Reacher"
 # PROGRES, the graph rewriting language (Schürr), cited in the decompilers research.
 PROGRES = "PROGRES"
 # A level-of-detail field, a variable in a research script, "mis-cited",
