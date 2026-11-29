@@ -14,7 +14,7 @@
 - the structural, reference and anchor checks;
 - the `Diagnostic` record that every tool reports with.
 
-**It never:** touches the file system, the clock or the network (callers pass strings in and get strings out); knows about Python, packs, LLMs, tasks or repairs; runs a model. It depends on no workspace crate.
+**It never:** touches the file system, the clock or the network (callers pass strings in and get strings out); knows about Python, any library, LLMs, tasks or repairs (it holds the records of packs and their IDs, and nothing of what a pack says); runs a model. It depends on no workspace crate.
 
 ## Module layout
 
@@ -24,7 +24,7 @@ model/
     lib.rs          the public surface and FORMAT_VERSION
     id.rs           Id, Kind, the slug alphabet, slugify        (+ id/tests.rs)
     record.rs       the Record trait (fn id(&self) -> &Id) and the Model struct
-    record/         build.rs  structure.rs  state.rs  behavior.rs  above.rs (term, level, ...)
+    record/         build.rs  site.rs  fact.rs  structure.rs  state.rs  behavior.rs  above.rs (term, level, ...)
     anchor.rs
     guard.rs        Expr, parse, Display, the Logic trait, eval, the partition check
     jsonl.rs        read(&str) and write(&[T]) -> String

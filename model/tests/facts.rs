@@ -144,6 +144,11 @@ fn effects() -> Vec<Effect> {
         },
         effect("shop-tasks-ship-callee-s-commit", EffectKind::Flush),
         Effect {
+            within: definition("shop.tasks", ""),
+            source: from_pack("stdlib"),
+            ..effect("shop-tasks-callee-datetime-now", EffectKind::Clock)
+        },
+        Effect {
             on: Some(Touched::Entry(in_unit("entry:task-shop-tasks-ship"))),
             raises: BTreeSet::from([
                 External {
@@ -244,8 +249,9 @@ fn entries_of_every_kind() {
 #[test]
 fn effects_of_every_kind() {
     let text = jsonl::write(&effects());
-    assert_eq!(jsonl::read::<Effect>(&text).unwrap().len(), 8);
+    assert_eq!(jsonl::read::<Effect>(&text).unwrap().len(), 9);
     insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/effect:shop-tasks-callee-datetime-now","site":"shop/unit:shop/site:shop-tasks-callee-datetime-now","in":{"module":"shop.tasks"},"kind":"clock","source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-datetime-utcnow","site":"shop/unit:shop/site:shop-tasks-ship-callee-datetime-utcnow","in":{"module":"shop.tasks","name":"ship"},"kind":"clock","source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-order-set-status","site":"shop/unit:shop/site:shop-tasks-ship-callee-order-set-status","in":{"module":"shop.tasks","name":"ship"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"status"}},"values":[{"member":{"module":"shop.models","name":"Status.FAILED"}},{"member":{"module":"shop.models","name":"Status.SHIPPED"}},{"literal":"None"}],"through":{"module":"shop.models","name":"Order.set_status"},"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-requests-post","site":"shop/unit:shop/site:shop-tasks-ship-callee-requests-post","in":{"module":"shop.tasks","name":"ship"},"kind":"request","on":{"config":"shop/unit:shop/config:webhook-url"},"timeout":10000,"source":{"pack":{"id":"shop/unit:shop/pack:requests"}}}

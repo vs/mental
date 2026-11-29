@@ -75,8 +75,8 @@ An effect's slug is the slug of its site.
  "site":"reports/unit:reports/site:app-reporttasks-generatereport-callee-report-setstatus-0",
  "in":{"module":"app","name":"ReportTasks.generateReport"},"kind":"write","pending":true,
  "on":{"store":{"class":{"module":"app","name":"Report"},"field":"status"}},
- "through":{"module":"app","name":"Report.setStatus"},
  "values":[{"member":{"module":"app","name":"ReportStatus.RUNNING"}}],
+ "through":{"module":"app","name":"Report.setStatus"},
  "source":{"pack":{"id":"reports/unit:reports/pack:jakarta-persistence-jakarta-persistence-api"}}}
 ```
 

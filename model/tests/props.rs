@@ -1,11 +1,277 @@
 //! Round trips of canonical JSONL through the public API.
 
-use mental_model::{Anchor, Code, Diagnostic, Id, Lines, Location, jsonl};
+use std::collections::BTreeSet;
+
+use mental_model::{
+    Anchor, Call, Code, Config, Definition, Diagnostic, Effect, EffectKind, Entry, EntryKind,
+    External, Field, Id, Lines, Location, Obligation, ObligationKind, PackClass, PackUse, Package,
+    Setting, Source, Touched, Written, jsonl,
+};
 use proptest::prelude::*;
 
 fn id() -> impl Strategy<Value = Id> {
     "[a-z]{1,3}(/(unit|pin|site|entry|effect|field|ob|call|config|setting|pack|rule):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
         .prop_map(|text| Id::parse(&text).expect("the pattern makes only IDs"))
+}
+
+/// A definition, the module itself included: its name is then empty and left out.
+fn definition() -> impl Strategy<Value = Definition> {
+    ("[a-z.]{1,8}", "[A-Za-z_.]{0,8}").prop_map(|(module, name)| Definition { module, name })
+}
+
+fn external() -> impl Strategy<Value = External> {
+    (prop::option::of(id()), definition()).prop_map(|(pin, at)| External {
+        package: pin.map_or(Package::Stdlib, Package::Pin),
+        module: at.module,
+        name: at.name,
+    })
+}
+
+fn source() -> impl Strategy<Value = Source> {
+    prop::option::of((id(), any::<bool>())).prop_map(|pack| match pack {
+        Some((id, unchecked)) => Source::Pack { id, unchecked },
+        None => Source::Extractor,
+    })
+}
+
+fn ids() -> impl Strategy<Value = BTreeSet<Id>> {
+    prop::collection::btree_set(id(), 0..3)
+}
+
+fn text() -> impl Strategy<Value = String> {
+    any::<String>()
+}
+
+fn entry_kind() -> impl Strategy<Value = EntryKind> {
+    let optional = || prop::option::of(text());
+    prop_oneof![
+        (definition(), text(), text()).prop_map(|(handler, method, path)| EntryKind::Route {
+            handler,
+            method,
+            path
+        }),
+        (
+            definition(),
+            optional(),
+            optional(),
+            any::<bool>(),
+            any::<Option<u32>>(),
+            any::<Option<u64>>()
+        )
+            .prop_map(|(handler, name, queue, bound, max_retries, retry_delay)| {
+                EntryKind::Task {
+                    handler,
+                    name,
+                    queue,
+                    bound,
+                    max_retries,
+                    retry_delay,
+                }
+            }),
+        (id(), text(), any::<u64>()).prop_map(|(starts, name, every)| EntryKind::Schedule {
+            starts,
+            name,
+            every
+        }),
+        (definition(), text(), optional()).prop_map(|(handler, name, group)| {
+            EntryKind::Command {
+                handler,
+                name,
+                group,
+            }
+        }),
+    ]
+}
+
+fn entry() -> impl Strategy<Value = Entry> {
+    (id(), entry_kind(), id(), source()).prop_map(|(id, kind, site, source)| Entry {
+        id,
+        kind,
+        site,
+        source,
+    })
+}
+
+fn touched() -> impl Strategy<Value = Touched> {
+    prop_oneof![
+        (definition(), prop::option::of(text()))
+            .prop_map(|(class, field)| Touched::Store { class, field }),
+        id().prop_map(Touched::Config),
+        id().prop_map(Touched::Entry),
+    ]
+}
+
+fn written() -> impl Strategy<Value = Written> {
+    prop_oneof![
+        definition().prop_map(Written::Member),
+        text().prop_map(Written::Literal),
+    ]
+}
+
+fn effect() -> impl Strategy<Value = Effect> {
+    let kind = prop::sample::select(vec![
+        EffectKind::Read,
+        EffectKind::Write,
+        EffectKind::Flush,
+        EffectKind::Send,
+        EffectKind::Request,
+        EffectKind::Clock,
+        EffectKind::Random,
+    ]);
+    (
+        (id(), id(), definition(), kind, any::<bool>()),
+        prop::option::of(touched()),
+        prop::collection::btree_set(written(), 0..3),
+        prop::option::of(definition()),
+        prop::collection::btree_set(external(), 0..3),
+        any::<Option<u64>>(),
+        source(),
+    )
+        .prop_map(
+            |((id, site, within, kind, pending), on, values, through, raises, timeout, source)| {
+                Effect {
+                    id,
+                    site,
+                    within,
+                    kind,
+                    pending,
+                    on,
+                    values,
+                    through,
+                    raises,
+                    timeout,
+                    source,
+                }
+            },
+        )
+}
+
+fn field() -> impl Strategy<Value = Field> {
+    (
+        id(),
+        definition(),
+        text(),
+        ids(),
+        ids(),
+        prop::option::of(id()),
+        source(),
+    )
+        .prop_map(|(id, owner, name, tests, writes, implicit, source)| Field {
+            id,
+            owner,
+            name,
+            tests,
+            writes,
+            implicit,
+            source,
+        })
+}
+
+fn obligation() -> impl Strategy<Value = Obligation> {
+    let kind = prop::sample::select(vec![
+        ObligationKind::Condition,
+        ObligationKind::Loop,
+        ObligationKind::Handler,
+        ObligationKind::Exit,
+    ]);
+    (id(), definition(), kind, source()).prop_map(|(id, within, kind, source)| Obligation {
+        id,
+        within,
+        kind,
+        source,
+    })
+}
+
+fn call() -> impl Strategy<Value = Call> {
+    (id(), definition(), definition(), ids(), source()).prop_map(|(id, from, to, sites, source)| {
+        Call {
+            id,
+            from,
+            to,
+            sites,
+            source,
+        }
+    })
+}
+
+fn config() -> impl Strategy<Value = Config> {
+    (id(), text(), any::<bool>(), ids(), source()).prop_map(
+        |(id, name, required, sites, source)| Config {
+            id,
+            name,
+            required,
+            sites,
+            source,
+        },
+    )
+}
+
+fn setting() -> impl Strategy<Value = Setting> {
+    (id(), text(), text(), id(), id(), source()).prop_map(
+        |(id, name, value, site, rule, source)| Setting {
+            id,
+            name,
+            value,
+            site,
+            rule,
+            source,
+        },
+    )
+}
+
+fn pack_use() -> impl Strategy<Value = PackUse> {
+    let class = prop::sample::select(vec![PackClass::Modelled, PackClass::Inert]);
+    (
+        (id(), prop::option::of(id()), text(), text(), text()),
+        (any::<u32>(), text(), text(), class, any::<bool>()),
+        source(),
+    )
+        .prop_map(
+            |(
+                (id, pin, ecosystem, package, version),
+                (format, generator, digest, class, closed),
+                source,
+            )| PackUse {
+                id,
+                pin,
+                ecosystem,
+                package,
+                version,
+                format,
+                generator,
+                digest,
+                class,
+                closed,
+                source,
+            },
+        )
+}
+
+/// Records written and read back are the same records, sorted.
+macro_rules! reads_back_sorted {
+    ($($test:ident: $strategy:ident => $record:ty;)*) => {
+        proptest! {
+            $(
+                #[test]
+                fn $test(records in prop::collection::vec($strategy(), 0..5)) {
+                    let mut sorted = records.clone();
+                    sorted.sort();
+                    prop_assert_eq!(jsonl::read::<$record>(&jsonl::write(&records)), Ok(sorted));
+                }
+            )*
+        }
+    };
+}
+
+reads_back_sorted! {
+    entries_read_back_sorted: entry => Entry;
+    effects_read_back_sorted: effect => Effect;
+    fields_read_back_sorted: field => Field;
+    obligations_read_back_sorted: obligation => Obligation;
+    calls_read_back_sorted: call => Call;
+    configs_read_back_sorted: config => Config;
+    settings_read_back_sorted: setting => Setting;
+    pack_uses_read_back_sorted: pack_use => PackUse;
 }
 
 fn lines() -> impl Strategy<Value = Lines> {
