@@ -100,7 +100,7 @@ In the Git example the repository is an entity even though it is "just a directo
 
 **Store.** An entity that holds data which outlives a single interaction: a table, a queue, a bucket, a file, a cache.
 
-**State variable.** The part of a store that behavior depends on. *Example:* `reports.status`, one value per row, read to decide whether to work and written in four handlers. A column that nothing branches on is data, not a state variable.
+**State variable.** A stored field that code tests, in a condition or a query filter, and that changes after its row is created. *Example:* `reports.status`, one value per row, read to decide whether to work and written in four handlers. A field that is only tested is a key, and one that is only written is output; neither is a state variable.
 
 **Lifecycle machine.** The legal changes of one state variable: its values, the allowed moves between them, and the node that performs each move. It is derived from the write sites and the tests the code makes before them, so it states what the code relies on. *Example:* `PENDING → RUNNING → DONE`, `RUNNING → FAILED`, `RUNNING → PENDING` on retry. A write that is not a legal move is an **illegal write**.
 
@@ -129,9 +129,17 @@ The summary must agree with the full graph; a check enforces it.
 
 **Characteristic and input class.** A characteristic is one way the input of a port can vary, such as "the date range". Its input classes are the groups of values that behave differently: "at most 366 days", "longer than 366 days", "malformed". The model reasons about classes, never about individual values.
 
-**Obligation.** A branch, an exception path or an outside effect that the extractors found in a handler's code. A compiled behavior must mention every obligation; otherwise the coverage check fails. Obligations are how the tools know an LLM-written summary left nothing out.
+**Obligation.** Something the extractors found in a function's code that a summary must mention: each operand of a condition, each loop, each `except` handler, each exit (`return` before the end, `raise`, `break`, `continue`) and each outside effect. A compiled behavior must mention every obligation; otherwise the coverage check fails. Obligations are how the tools know an LLM-written summary left nothing out.
 
 **Effect.** An action that reaches outside the function: a database read or write, a send, an HTTP call, a file access, a clock read.
+
+**Tracked field.** The stage 2 fact a state variable is derived from: the field, every test of it and every write to it.
+
+**Accessor.** A method whose whole body is one assignment of a parameter to a field, or one return of a field. A write or test through an accessor is recorded in the caller.
+
+**Setting.** A library option that the code fixes to a value and that a pack rule gives meaning. *Example:* `celery.conf.task_acks_late = True` makes delivery at-least-once.
+
+**Pending write, flush.** The two parts of a write through an ORM. A *pending write* changes an object in memory: an assignment to a mapped attribute, or `session.add`. A *flush* sends the session's pending writes to the store and ends the transaction: `session.commit()`.
 
 **Evidence.** What the code does to make a group of nodes atomic: a transaction, a lock, a conditional update (`UPDATE … WHERE status = 'PENDING'`). Atomicity is computed from evidence, never declared.
 
@@ -211,7 +219,11 @@ The summary must agree with the full graph; a check enforces it.
 
 **Mechanical model.** The model as it stands after stage 3, from facts alone: entities, ports, full behaviors, predicates with the code's own expressions, machines, moves with verdicts. It is complete and hard to read. The interpreter runs it; the LLM only names and summarizes over it.
 
-**Pack.** A ready-made model of a library, framework, runtime or outside system. Its behaviors use the same record format as the model of your code; what the extractor reads from it (types, effects, slots, raised exceptions) is written as rows in CodeQL's models-as-data style. A pack says what `session.commit()` does, how Celery retries, how Postgres behaves. Packs are data and never execute.
+**Pack.** A model of a library, framework, runtime or outside system, in the same format as the model of your code. Only `mentalc` writes a pack. A pack says what `session.commit()` does, how Celery retries, how Postgres behaves. Packs are data and never execute.
+
+**Declaration.** The short hand-written file a pack is generated from in version one: a library's symbols, each with what it is (a slot, an effect, a store, a type, a configuration read), or the statement that the package is inert. `mentalc` checks each symbol against the installed library.
+
+**Pack store.** A directory of packs laid out by their *coordinates*: ecosystem, package, exact version, format version and a hash of what generated the pack. The *project store* is `.mental/packs/`; the *user store* is shared by all projects on the machine. A stored pack never changes.
 
 **Compile unit.** The piece of work given to the LLM for a summary: one provided port, with its full behavior, its obligations, pack summaries of what it calls and the relevant glossary terms.
 
