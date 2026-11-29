@@ -93,7 +93,7 @@ A pack's **coordinates** are its ecosystem, package, exact version, the pack for
 
 ## 5. Records
 
-Proposed. Each is written by hand for both examples in step 3, and what the writing shows is brought back here and into the specification before any struct exists.
+Agreed in outline on 2026-11-29, on a [sample](milestone-2-sample.md) of both references written by hand: a write carries its `values`; a task and a queue listener are both the kind `task`; an entry's fields differ by library; a `request` carries its `timeout`. Each kind is written by hand for both examples in step 3, and what the writing still shows is brought back here and into the specification before any struct exists.
 
 | Kind | ID | Fields |
 |---|---|---|

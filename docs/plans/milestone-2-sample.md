@@ -1,6 +1,6 @@
 # Milestone 2: a sample of the reference
 
-**Status:** for review, 2026-11-29. A sample written by hand to settle the record fields of the [milestone 2 plan](milestone-2-facts.md#5-records) before the whole reference is written. It covers one function in each example: `generate_report` in [`tasks.py`](../../examples/report-jobs/src/app/tasks.py) and `generateReport` in [`ReportTasks.java`](../../examples/report-jobs-java/src/main/java/app/ReportTasks.java). Nothing here is in the reference yet, and no test reads it.
+**Status:** agreed with the owner, 2026-11-29: the seven points of [section 7](#7-what-the-sample-showed) stand as written. A sample written by hand to settle the record fields of the [milestone 2 plan](milestone-2-facts.md#5-records) before the whole reference is written. It covers one function in each example: `generate_report` in [`tasks.py`](../../examples/report-jobs/src/app/tasks.py) and `generateReport` in [`ReportTasks.java`](../../examples/report-jobs-java/src/main/java/app/ReportTasks.java). Nothing here is in the reference yet, and no test reads it.
 
 IDs are shown without their prefix `reports/unit:reports/`. A stored record is one line; the examples below are wrapped to fit the page. Every record also gets an anchor (file, lines, quote); the tables give the line instead.
 
@@ -162,7 +162,7 @@ The Java twins are `field:app-report-status`, tested through `getStatus()` and w
 
 ## 7. What the sample showed
 
-Seven points where the proposed fields did not fit, each with what the sample does about it. Each needs a yes or a change.
+Seven points where the proposed fields did not fit, each with what the sample does about it. The owner agreed to all seven on 2026-11-29; points 1 and 5 are decisions D13 and D14 of the plan.
 
 1. **A Java write goes through a setter.** `report.setStatus(RUNNING)` is a call to the repository's own method, and the assignment is in `Report.setStatus`, where the value is a parameter. The sample puts the write at the call, where the value is known, and names the setter in `through`. Decided, 2026-11-29 (plan D13): a method whose whole body is one assignment of a parameter to a field, or one return of a field, is an **accessor**, and an effect or test through it belongs to the caller. The call record stays.
 2. **Written values.** Stage 3 builds the lifecycle machine from the values written, so a write carries `values`: the enum members or literals it can write, both for a conditional expression. A value that is neither (`report.url = f"…"`) has none.
