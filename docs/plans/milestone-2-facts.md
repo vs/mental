@@ -142,7 +142,7 @@ Each step is one pull request that leaves every gate green, with its tests in th
 
 | # | Step | Ends with |
 |---|---|---|
-| 0 | A spike, before any production code: how does a pack's knowledge close the 7 unresolved sites? ty cannot type `generate_report.delay`, `s3.put_object`, `self.retry` or `celery.conf`. Two candidates: give ty stubs generated from the declaration's `type` rows, or look a member up on the type a row names, in our own code. Measured on the 7 sites and on rq's unresolved sites | Done for report-jobs, 2026-11-29: the lookup of D12, written into the guidelines ([section 10](#10-the-spike-of-step-0)). Open: the measure on rq, and with it the fields of the `type` row |
+| 0 | A spike, before any production code: how does a pack's knowledge close the 7 unresolved sites? ty cannot type `generate_report.delay`, `s3.put_object`, `self.retry` or `celery.conf`. Two candidates: give ty stubs generated from the declaration's `type` rows, or look a member up on the type a row names, in our own code. Measured on the 7 sites and on rq's unresolved sites | Done for report-jobs, 2026-11-29: the lookup of D12, written into the guidelines ([section 10](#10-the-spike-of-step-0)). Measured on rq the same day: at most 2% of its unresolved sites. The fields of the `type` row are fixed in step 1 |
 | 1 | The specification: the record fields of section 5 and the row fields of section 4, corrected by step 0 | the owner's yes |
 | 2 | `model`: the fact kinds, the `pack` and `rule` records, their IDs; the format version goes to 2 | ID tables, round-trip properties, the format snapshot |
 | 3 | The reference, by hand: every fact record of report-jobs, then of report-jobs-java, with anchors. `model/tests/reference.rs` checks the new files of both | both references pass form and anchors; counts written into this plan |
@@ -165,7 +165,7 @@ Each step is one pull request that leaves every gate green, with its tests in th
 
 ## 10. The spike of step 0
 
-Run on 2026-11-29 with the ty 0.0.105 command line and `reveal_type`, on a copy of report-jobs' source against its environment. It measured the first candidate; the second was worked through by hand on the 7 sites and is not built. rq was not measured.
+Run on 2026-11-29 with the ty 0.0.105 command line and `reveal_type`, on a copy of report-jobs' source against its environment. It measured the first candidate; the second was worked through by hand on the 7 sites and is not built. rq was measured afterwards from recorded answers, below.
 
 **With no stubs,** ty gives `Unknown` for `generate_report`, `generate_report.delay`, `celery.conf`, `s3` and `s3.put_object`, and `Celery.task(...) -> Unknown`. It does know that `celery` is a `Celery`.
 
@@ -184,3 +184,16 @@ Two costs showed:
 - **6 of 7.** The seventh needs the second candidate anyway, or an annotation in the user's code.
 
 **Candidate 2, a lookup of our own.** Where ty has no type for a receiver, `mentalc` goes from the name to its definition, which ty finds whatever the type, and takes the type from a `type` row there: the function a slot decorates (`generate_report` is a `Task`), the first parameter of a bound task (`self` is a `Task`), a name assigned from a call a row describes (`s3`), an attribute a row describes (`Celery.conf`). The member is then looked up on that type by its qualified name, the same question the declaration check asks. By hand, this closes all 7. It is one step from a name to its definition, with no flow through calls or branches, but it is value tracking of our own, which the extractor's rules exclude so far.
+
+**On rq** (commit `5351724`, tests left out), from the answers of ty recorded in the [type-checker experiment](../research/type-checkers-as-libraries/experiments/README.md): ty leaves 478 calls and attribute accesses without a target. A throwaway script sorted them by where the receiver's first name is defined.
+
+| Where the name comes from | Sites | Can a pack rule type it in one step? |
+|---|---|---|
+| an unannotated parameter of a plain function | 142 | no: no library is involved |
+| `self` or `cls`, then an attribute chain | 69 | no: more than one step |
+| a loop, unpacking or `except` variable | 58 | no |
+| an unannotated parameter of a decorated function | 57 | no: all 57 are click commands, but the parameter read is `cli_config`, which rq's own decorator `pass_cli_config` supplies |
+| a name assigned once from a call | 54 | a few: most calls are rq's own functions or go through an untyped `self.connection`; about 6 are a library's call results |
+| no receiver, an annotated parameter whose member is untyped, and the rest | 98 | no |
+
+So on rq the lookup closes at most about 10 of 478 sites, some 2%. Stubs would do no better: the unresolved sites of a library like rq come from its own untyped code, not from a framework's idioms. The lookup is the right size for what it is for, the decorators, clients and settings objects of a framework, as in report-jobs. What it leaves is what the gate will meet on real projects, and what experiment R3 measures: for a counting site, the fix is an annotation in the project's code or, later, an acceptance.
