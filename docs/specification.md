@@ -268,7 +268,7 @@ A gap **counts** when it can reach the model: it lies in code reachable from an 
 3. An acceptance that matches nothing fails the build.
 4. The resolution rate is reported and never gates: one unresolved decorator matters more than a hundred unresolved calls in a script (F-U5).
 
-Rules 2 and 3 need entry points, which milestone 2 adds. In milestone 1 a missing input and a missing module (an import found neither under a root nor in the environment) fail the build, unless the import is **guarded**: it sits in a `try` with a handler that names `ImportError` or `ModuleNotFoundError`, alone or in a tuple. The lock leaves the module out, so the handler's fallback is what runs; a guarded import keeps `unresolved: missing_module` and gives the warning `module-optional` in place of the error. The guard covers the `try` body and the class bodies in it, not a `def` there, which runs later, nor the handlers, `else` or `finally`. A bare `except:` or `except Exception:` is no guard (F-B4, owner choice 2026-11-23); every other unresolved site keeps its outcome in `site.jsonl` and is counted in the resolution report.
+Rule 2's failure needs entry points, which milestone 2 adds; that milestone accepts no gap yet, so there is no `mentalc.toml` in it and every counting gap fails the build. Acceptances and rule 3 come with experiment R3, which measures what real projects need (owner choice, 2026-11-29). In milestone 1 a missing input and a missing module (an import found neither under a root nor in the environment) fail the build, unless the import is **guarded**: it sits in a `try` with a handler that names `ImportError` or `ModuleNotFoundError`, alone or in a tuple. The lock leaves the module out, so the handler's fallback is what runs; a guarded import keeps `unresolved: missing_module` and gives the warning `module-optional` in place of the error. The guard covers the `try` body and the class bodies in it, not a `def` there, which runs later, nor the handlers, `else` or `finally`. A bare `except:` or `except Exception:` is no guard (F-B4, owner choice 2026-11-23); every other unresolved site keeps its outcome in `site.jsonl` and is counted in the resolution report.
 
 A failed gate prints one diagnostic per root cause, largest effect first, each with the sites, the ports it can affect and the fix. Under the agent backend the agent sees the same text, can supply the input with its own tools, and builds again.
 
@@ -281,9 +281,9 @@ From the resolved sites and its own walk of each function, the extractor writes:
 | Fact | How |
 |---|---|
 | **call graph** | one edge per distinct pair of repository functions; calls into packs become effects or slots; unresolved calls are counted apart |
-| **obligations** | every branch, loop and exception path of a function. An LLM summary must later mention each one |
-| **effects** | each call that reaches outside: a database read or write, a send, an HTTP call, a file, a clock. The pack says that `session.commit()` writes |
-| **state variables** | each persistent value that code branches on, with every read and write site, and the other stored copies of the same fact |
+| **obligations** | what an LLM summary must later mention: each operand of a condition (`report is None` and `report.status != PENDING` are two), each loop, each `except` handler and each exit (`return` before the end, `raise`, `break`, `continue`). An exception a call may raise with no handler in the function belongs to the library's pack (owner choice, 2026-11-29) |
+| **effects** | each call that reaches outside: a database read or write, a send, an HTTP call, a file, a clock. The pack says what each does. An ORM write is two facts: the assignment to a mapped attribute, or `session.add`, is a **pending write**, and `session.commit()` is a **flush** that sends the session's pending writes and ends the transaction (owner choice, 2026-11-29) |
+| **state variables** | each stored field that code tests, in a condition or a query filter, and that changes after its row is created, with every test and write. A field only tested is a key; one only written is output. In report-jobs: `Report.status` and `Report.updated_at`, which the library writes on every update (owner choice, 2026-11-29). The other stored copies of the same fact are experiment A1 |
 | **entry points** | routes, tasks, schedules, commands, through pack **slots** |
 | **configuration reads** | each environment variable or setting the code reads, and whether the read has a default |
 
@@ -291,13 +291,16 @@ Extractors never guess. A fact carries an anchor, and output is deterministic.
 
 ### 6.6 Packs
 
-**Status: Decided** for the format; hand-written for version one.
+**Status: Decided** (owner choice, 2026-11-29). The record fields are proposed in the [milestone 2 plan](plans/milestone-2-facts.md).
 
-A **pack** is a model of a library, framework, runtime or outside system. The repository says `session.commit()`; the pack says that this writes rows and ends a transaction.
+A **pack** is a model of a library, framework, runtime or outside system. The repository says `session.commit()`; the pack says that this sends the session's pending writes and ends a transaction.
 
-- What the extractor reads from a pack is **rows** in CodeQL's models-as-data style: a package, a type or function named by a closed access-path grammar, and what it is (a type, an effect, a slot, a raised exception, a config binding).
-- What the interpreter needs (behaviors, channel rules, known mechanisms) are records in the model's format.
-- Packs are declarative data and never execute. A pack is keyed by package and version.
+- **A pack is a model.** It is in the model's own format and only `mentalc` writes it; a public pack comes from running `mentalc`. Packs are read and written through the `model` crate alone, so the encoding can change, to a binary one for instance. A pack states the version of the format it is in, as a model does, and `mentalc` refuses a format it does not know and names the fix.
+- **Generated from a declaration.** In version one a pack is generated from a short hand-written **declaration** per library: symbols named as the type checker names them, each with what it is (a slot, an effect, a store, a type, a configuration read), or the statement that the package is inert. `mentalc` checks every symbol against the installed code, and one the pinned version does not have fails the build. A declaration is a claim about meaning; the check proves only that the symbol exists.
+- **Kept in stores.** A pack's **coordinates** are its ecosystem, package, exact version, format version and a hash of what generated it. Stores share one layout of plain files and are read in order: the project store (`.mental/packs/`, never committed), the user store, then generation. Remote stores come later, as the same layout over HTTP ([research](research/pack-repositories/report.md)). Each stored pack records where it came from, and a stored pack never changes: other content has other coordinates.
+- **The model names its packs.** A model holds one record per pack it used, with coordinates and content hash, so every result can say what it rests on.
+- What the interpreter needs (behaviors, channel rules, known mechanisms) are records of the same format, added by the milestone that runs the model.
+- Packs are data and never execute.
 - Framework behavior stays in the pack: request validation (a 422) and unhandled exceptions (a 500) belong to FastAPI's pack, not to the handler (F-S1, F-S8).
 - The SQLAlchemy pack must model session configuration: with expiry on commit, a later attribute read is a read of the store (F-S14).
 
@@ -391,7 +394,7 @@ Anchors live apart from the records, in `anchors.jsonl`, so moving code without 
 | Written by | Kinds |
 |---|---|
 | Stage 1 | `build_unit`, `pin` ([5.1](#51-records)) |
-| Stage 2 | `site` (a reference site with its outcome) |
+| Stage 2 | `site` (a reference site with its outcome); the facts `entry`, `effect`, `field`, `obligation`, `call`, `config`, from which stage 3 derives its records; `pack` (a pack the build used) ([milestone 2 plan](plans/milestone-2-facts.md)) |
 | Stage 3 | `entity`, `port`, `state_var`, `machine`, `predicate`, `behavior` at full detail, `move` ([8](#8-stage-3-the-mechanical-model)) |
 | Stage 4 | names on the above; `characteristic` with its input classes; `behavior` summaries; `term` ([9](#9-stage-4-what-the-llm-adds)) |
 | Stage 5 | `wire`, actor and stub entities, `assumption` ([10](#10-stage-5-link-load-close)) |
@@ -404,6 +407,7 @@ The fields of each kind are fixed in the implementation plan of the milestone th
 ```text
 .mental/                       not committed
   model/                       one sorted JSONL file per record kind, plus format.json
+  packs/                       the project store: every pack this build used
   anchors.jsonl                record ID → file, lines, quote
   diagnostics.jsonl            gaps, findings, assumptions, failed checks
   resolution.json              the resolution report: outcomes per site kind, root causes
@@ -658,7 +662,7 @@ Products (Mental for Claude Code, Mental for Codex, Mental Desktop) are thin she
 | Input | one repository, its working tree |
 | Stack | Python: FastAPI, Celery, SQLAlchemy, boto3, click; Redis, Postgres; uv |
 | First target | `examples/report-jobs` |
-| Packs | hand-written for the stack above |
+| Packs | generated by `mentalc` from hand-written declarations for the stack above |
 | LLM backends | `agent`, `api`, `replay` |
 | Interpreter | concrete runs, bounded-exhaustive search, replay |
 | Debugger | the terminal debugger and MCP tools |
@@ -670,7 +674,7 @@ Products (Mental for Claude Code, Mental for Codex, Mental Desktop) are thin she
 | # | Milestone | Done when | LLM |
 |---|---|---|---|
 | 1 | **Resolve a simple project.** The workspace, IDs, diagnostics, canonical JSONL, the stage 1 readers; parse, list sites, resolve with ty, the resolution report | `mentalc build` on report-jobs writes one build unit with a pin for each package in `uv.lock` other than the project itself and, with no environment, reports that gap with its fix; with the environment, every site has the outcome the reference gives it and its write receivers resolve to `Report`; a missing module fails the build and names the fix ([plan](plans/milestone-1-build-model.md)). Done, 2026-11-23 | no |
-| 2 | **Facts.** Packs for the first stack; obligations, effects, state variables, entry points; the gate | 6 entry points (2 routes, 2 tasks, 1 schedule, 1 command), 2 state variables, every branch listed, `WEBHOOK_URL` reported as an optional configuration read | no |
+| 2 | **Facts.** Packs for the first stack; obligations, effects, state variables, entry points; the gate | 6 entry points (2 routes, 2 tasks, 1 schedule, 1 command), 2 state variables, every branch listed, `WEBHOOK_URL` reported as an optional configuration read; the same facts written by hand for report-jobs-java ([plan](plans/milestone-2-facts.md)) | no |
 | 3 | **Mechanical model.** Stage 3 records, moves with verdicts, the static checks | the four findings of report-jobs are predicted, with no LLM and no interpreter | no |
 | 4 | **LLM.** The task protocol, `agent`, `api` and `replay` backends, ledger, cache, the four tasks and their checks | every port has a named summary that passes coverage, guard algebra and summary agreement | yes |
 | 5 | **Run.** Link, load, close; `mentalvm` with concrete runs, search, replay, the minimizer | search confirms the duplicate claim with a witness; after the fix a fresh search is clean | no |
@@ -693,6 +697,7 @@ Resolution outcomes per site kind and root causes per repository; LLM calls and 
 | **Properties and proof** | property records, sound and unbounded verdicts, export to TLA+ |
 | **What-if beyond edits** | variation points and experiment files that add hypothetical records ("put a load balancer in front of the API") |
 | **Other ladder strategies** | `fixed`, `llm-ladder`, `documented`; project-specific levels; a pack's own levels below effect ([11.6](#116-below-the-code)) |
+| **Full packs** | packs built by `mentalc` from a library's source code and documentation, replacing the hand-written declarations library by library; remote pack stores, signatures and packs for a range of versions ([6.6](#66-packs)) |
 | **Build-tool models** | a model of each build tool written from its documentation and checked against the tool's own output |
 | **Reading commits without a checkout; several repositories; sharing models; a pack registry** | — |
 | **Deployment** | artifacts, launches, configuration inputs and replica counts, read from Dockerfiles and compose files; the chain from source to running process, checked against a deployed artifact's digest; a space of alternative deployments |
