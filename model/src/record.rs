@@ -8,10 +8,10 @@ mod site;
 
 pub use build::{BuildUnit, Lock, Origin, Pin, Python, PythonFrom};
 pub use fact::{
-    Call, Config, Definition, Effect, EffectKind, Entry, EntryKind, External, Field, Obligation,
-    ObligationKind, PackClass, PackUse, Setting, Touched, Written,
+    Call, Config, Effect, EffectKind, Entry, EntryKind, Field, Obligation, ObligationKind,
+    PackClass, PackUse, Setting, Touched, Written,
 };
-pub use site::{Checker, Outcome, Package, Reason, Site, SiteKind};
+pub use site::{Checker, Definition, External, Outcome, Package, Reason, Site, SiteKind};
 
 use serde::{Deserialize, Serialize};
 

@@ -59,22 +59,32 @@ impl SiteKind {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Outcome {
     /// A definition in the repository.
-    Resolved {
-        module: String,
-        /// The qualified name in the module; empty for the module itself.
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        name: String,
-    },
+    Resolved(Definition),
     /// A definition outside the repository, where the checker found it.
-    External {
-        package: Package,
-        module: String,
-        /// The qualified name in the module; empty for the module itself.
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        name: String,
-    },
+    External(External),
     /// The checker cannot say.
     Unresolved { reason: Reason },
+}
+
+/// A definition in the repository, by where the checker found it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    pub module: String,
+    /// The qualified name in the module; empty for the module itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+}
+
+/// A definition outside the repository, where the checker found it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct External {
+    pub package: Package,
+    pub module: String,
+    /// The qualified name in the module; empty for the module itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
 }
 
 /// The package an external definition belongs to.

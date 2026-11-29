@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Checker, Id, Package, Source};
+use crate::{Checker, Definition, External, Id, Package, Source};
 
 fn site(slug: &str, kind: SiteKind, outcome: Outcome) -> Site {
     Site {
@@ -16,15 +16,15 @@ fn site(slug: &str, kind: SiteKind, outcome: Outcome) -> Site {
 
 #[test]
 fn sites_are_counted_by_kind_and_reason() {
-    let resolved = Outcome::Resolved {
+    let resolved = Outcome::Resolved(Definition {
         module: "shop".to_owned(),
         name: "f".to_owned(),
-    };
-    let external = Outcome::External {
+    });
+    let external = Outcome::External(External {
         package: Package::Stdlib,
         module: "os".to_owned(),
         name: String::new(),
-    };
+    });
     let no_type = Outcome::Unresolved {
         reason: Reason::NoType,
     };

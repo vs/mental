@@ -9,7 +9,7 @@ mod system;
 use std::collections::BTreeSet;
 use std::fmt;
 
-use mental_model::{BuildUnit, Outcome, Package, Pin, Reason, SiteKind};
+use mental_model::{BuildUnit, Definition, External, Outcome, Package, Pin, Reason, SiteKind};
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
@@ -375,15 +375,15 @@ impl Resolver {
             .search_path(&self.db)
             .expect("a module found from a file is not a namespace package, which has no file");
         if search_path.is_first_party() {
-            (Outcome::Resolved { module, name }, definition)
+            (Outcome::Resolved(Definition { module, name }), definition)
         } else if search_path.is_standard_library() {
             let package = Package::Stdlib;
             (
-                Outcome::External {
+                Outcome::External(External {
                     package,
                     module,
                     name,
-                },
+                }),
                 definition,
             )
         } else if search_path.is_site_packages() {
@@ -401,11 +401,11 @@ impl Resolver {
             };
             let package = Package::Pin(pin.clone());
             (
-                Outcome::External {
+                Outcome::External(External {
                     package,
                     module,
                     name,
-                },
+                }),
                 definition,
             )
         } else {

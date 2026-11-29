@@ -10,8 +10,8 @@ use std::process::Command;
 
 use mental_extract::{DistRecord, Environment, PythonFile, ResolveError, Sites, extract_sites};
 use mental_model::{
-    Anchor, BuildUnit, Code, Diagnostic, Id, Origin, Outcome, Package, Pin, Python, PythonFrom,
-    Reason, Site, SiteKind, Source, jsonl,
+    Anchor, BuildUnit, Code, Definition, Diagnostic, External, Id, Origin, Outcome, Package, Pin,
+    Python, PythonFrom, Reason, Site, SiteKind, Source, jsonl,
 };
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{Decorator, ExceptHandler, Expr, PySourceType, Stmt};
@@ -158,12 +158,12 @@ fn build(project: &Project) -> Result<(Sites, Vec<Diagnostic>), ResolveError> {
 /// or `unresolved:<reason>`.
 fn written(outcome: &Outcome) -> String {
     match outcome {
-        Outcome::Resolved { module, name } => format!("resolved:{module}:{name}"),
-        Outcome::External {
+        Outcome::Resolved(Definition { module, name }) => format!("resolved:{module}:{name}"),
+        Outcome::External(External {
             package,
             module,
             name,
-        } => {
+        }) => {
             let package = match package {
                 Package::Pin(pin) => pin.as_str().rsplit_once(':').expect("a pin ID").1,
                 Package::Stdlib => "stdlib",

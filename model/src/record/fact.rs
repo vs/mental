@@ -7,28 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Id;
 use crate::record::Source;
-use crate::record::site::Package;
-
-/// A definition in the repository, as a site's outcome names it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Definition {
-    pub module: String,
-    /// The qualified name in the module; empty for the module itself.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub name: String,
-}
-
-/// A definition outside the repository, where the checker found it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct External {
-    pub package: Package,
-    pub module: String,
-    /// The qualified name in the module; empty for the module itself.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub name: String,
-}
+use crate::record::site::{Definition, External};
 
 /// A place where the system is entered: one line of `entry.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

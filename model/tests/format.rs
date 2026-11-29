@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Anchor, BuildUnit, Checker, Id, Lines, Lock, Origin, Outcome, Package, Pin, Python, PythonFrom,
-    Reason, Site, SiteKind, Source, jsonl,
+    Anchor, BuildUnit, Checker, Definition, External, Id, Lines, Lock, Origin, Outcome, Package,
+    Pin, Python, PythonFrom, Reason, Site, SiteKind, Source, jsonl,
 };
 
 fn id(text: &str) -> Id {
@@ -85,9 +85,11 @@ fn sites() -> Vec<Site> {
         },
         source: Source::Extractor,
     };
-    let resolved = |module: &str, name: &str| Outcome::Resolved {
-        module: module.to_owned(),
-        name: name.to_owned(),
+    let resolved = |module: &str, name: &str| {
+        Outcome::Resolved(Definition {
+            module: module.to_owned(),
+            name: name.to_owned(),
+        })
     };
     let unresolved = |reason| Outcome::Unresolved { reason };
     vec![
@@ -99,11 +101,11 @@ fn sites() -> Vec<Site> {
         site(
             "shop-api-create-decorator-app-post",
             SiteKind::Decorator,
-            Outcome::External {
+            Outcome::External(External {
                 package: Package::Pin(id("shop/unit:shop/pin:fastapi")),
                 module: "fastapi.applications".to_owned(),
                 name: "FastAPI.post".to_owned(),
-            },
+            }),
         ),
         site(
             "shop-api-create-callee-s-commit-0",
@@ -128,11 +130,11 @@ fn sites() -> Vec<Site> {
         site(
             "shop-api-create-handler-type-timeout",
             SiteKind::HandlerType,
-            Outcome::External {
+            Outcome::External(External {
                 package: Package::Stdlib,
                 module: "builtins".to_owned(),
                 name: "TimeoutError".to_owned(),
-            },
+            }),
         ),
     ]
 }
