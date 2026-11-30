@@ -1,8 +1,9 @@
-import type { ProjectFile } from "./core.js";
+import type { Project, Source } from "../contract/project.js";
+import type { Revision } from "../contract/revision.js";
 
 /** A project's files, with where it lies and its revision when they are known. */
 type Loaded = {
-  files: ProjectFile[];
+  files: Source[];
   dir: string | null;
   revision: string | null;
 };
@@ -31,8 +32,7 @@ export function serverSource(base: string): ProjectSource {
     },
     revision: async (signal) => {
       const answer = await ask(`${base}/api/revision`, signal);
-      if (!isRecord(answer) || typeof answer.revision !== "string")
-        throw unreadable("revision");
+      if (!isRevision(answer)) throw unreadable("revision");
       return answer.revision;
     },
   };
@@ -73,7 +73,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function isFile(value: unknown): value is ProjectFile {
+function isRevision(value: unknown): value is Revision {
+  return isRecord(value) && typeof value.revision === "string";
+}
+
+function isFile(value: unknown): value is Source {
   return (
     isRecord(value) &&
     typeof value.path === "string" &&
@@ -81,9 +85,7 @@ function isFile(value: unknown): value is ProjectFile {
   );
 }
 
-function isProject(
-  value: unknown,
-): value is { files: ProjectFile[]; dir: string; revision: string } {
+function isProject(value: unknown): value is Project {
   return (
     isRecord(value) &&
     typeof value.dir === "string" &&
@@ -113,7 +115,7 @@ export function folderSource(folder: DirectoryLike): ProjectSource {
           "the folder has no `.mental/model/`; run `mentalc build` in it first, then drop it again",
         );
       });
-      const files: ProjectFile[] = [];
+      const files: Source[] = [];
       for (const path of [
         ...model.map((name) => `.mental/model/${name}`),
         ".mental/anchors.jsonl",

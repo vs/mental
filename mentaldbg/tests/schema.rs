@@ -23,7 +23,7 @@ fn committed(which: &str) -> serde_json::Value {
 
 #[test]
 fn f7_schema_is_current() {
-    for which in ["snapshot", "project"] {
+    for which in ["snapshot", "project", "revision"] {
         let printed: serde_json::Value = serde_json::from_str(&printed(which)).unwrap();
         assert!(
             printed == committed(which),
@@ -71,6 +71,6 @@ fn f7_an_unknown_schema_is_bad_usage() {
     assert!(
         error
             .to_string()
-            .contains("possible values: snapshot, project")
+            .contains("possible values: snapshot, project, revision")
     );
 }

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Snapshot } from "../src/contract/snapshot.js";
-import type { ProjectFile } from "../src/core/core.js";
+import type { Source } from "../src/contract/project.js";
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -18,10 +18,10 @@ export function repositoryFile(path: string): string {
  * out as `.mental/`, an empty `diagnostics.jsonl`, and every file an anchor
  * names. The same layout as mentaldbg's `tests/reference` helper.
  */
-export function project(example: Example): ProjectFile[] {
+export function project(example: Example): Source[] {
   const read = (path: string) => repositoryFile(`examples/${example}/${path}`);
   const anchors = read("model/anchors.jsonl");
-  const files: ProjectFile[] = [
+  const files: Source[] = [
     { path: ".mental/model/format.json", text: '{"version":2}\n' },
     { path: ".mental/diagnostics.jsonl", text: "" },
     { path: ".mental/anchors.jsonl", text: anchors },

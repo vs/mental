@@ -33,6 +33,7 @@ description = "Write the viewer's contract from mentaldbg's types"
 run = [
   "cargo run --quiet -p mental-mentaldbg -- schema snapshot > viewer/src/contract/snapshot.schema.json",
   "cargo run --quiet -p mental-mentaldbg -- schema project > viewer/src/contract/project.schema.json",
+  "cargo run --quiet -p mental-mentaldbg -- schema revision > viewer/src/contract/revision.schema.json",
   "pnpm --dir viewer install --frozen-lockfile",
   "pnpm --dir viewer contract",
   # The core as WebAssembly, in a target folder of its own; the cargo home

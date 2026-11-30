@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from "vitest";
 import type { Snapshot } from "../src/contract/snapshot.js";
-import { answer, type ProjectFile, startCore } from "../src/core/core.js";
+import type { Source } from "../src/contract/project.js";
+import { answer, startCore } from "../src/core/core.js";
 import {
   coreModule,
   type Example,
@@ -12,7 +13,7 @@ beforeAll(() => {
   startCore(coreModule());
 });
 
-function snapshot(files: readonly ProjectFile[]): Snapshot {
+function snapshot(files: readonly Source[]): Snapshot {
   const reply = answer({ id: 1, files });
   if ("error" in reply) {
     throw new Error(reply.error);
@@ -20,7 +21,7 @@ function snapshot(files: readonly ProjectFile[]): Snapshot {
   return reply.snapshot;
 }
 
-function error(files: readonly ProjectFile[]): string {
+function error(files: readonly Source[]): string {
   const reply = answer({ id: 1, files });
   return "error" in reply ? reply.error : "no error";
 }

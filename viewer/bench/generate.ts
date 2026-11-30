@@ -1,4 +1,4 @@
-import type { ProjectFile } from "../src/core/core.js";
+import type { Source } from "../src/contract/project.js";
 import { project } from "../tests/reference.js";
 
 type Anchor = {
@@ -34,8 +34,8 @@ function lines(text: string): string[] {
 export function generate(
   sites: number,
   files: number,
-  model: ProjectFile[] = project("report-jobs"),
-): ProjectFile[] {
+  model: Source[] = project("report-jobs"),
+): Source[] {
   if (sites % files !== 0) {
     throw new Error(`${sites} sites do not share evenly into ${files} files`);
   }
@@ -61,7 +61,7 @@ export function generate(
   const kept = anchors.filter((anchor) => !anchor.id.includes("/site:"));
   const made: Anchor[] = [];
   const siteLines: string[] = [];
-  const sources: ProjectFile[] = [];
+  const sources: Source[] = [];
   const perFile = sites / files;
   for (let file = 0; file < files; file += 1) {
     const name = `f${String(file).padStart(4, "0")}`;

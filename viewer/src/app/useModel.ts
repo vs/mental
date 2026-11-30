@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Snapshot } from "../contract/snapshot.js";
-import type { ProjectFile } from "../core/core.js";
+import type { Source } from "../contract/project.js";
 import type { ProjectSource } from "../core/source.js";
 import { type Loaded, reload } from "../state/reload.js";
 import type { Key, Store } from "../state/store.js";
@@ -10,7 +10,7 @@ import type { ViewState } from "../state/view.js";
 const EVERY_MS = 1000;
 
 /** Builds a snapshot, as the core in its worker does. */
-export type Build = (files: readonly ProjectFile[]) => Promise<Snapshot>;
+export type Build = (files: readonly Source[]) => Promise<Snapshot>;
 
 export type Model = {
   loaded: Loaded | null;

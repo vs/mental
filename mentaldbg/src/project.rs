@@ -17,3 +17,13 @@ pub struct Project {
     /// name, each by its path relative to `dir`.
     pub files: Vec<Source>,
 }
+
+/// What `serve` answers at `/api/revision`: the revision alone, so a viewer
+/// can tell a change without reading every file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct Revision {
+    /// The same revision `Project` carries.
+    pub revision: String,
+}

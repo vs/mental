@@ -15,7 +15,7 @@ mod wasm;
 
 #[cfg(feature = "cli")]
 pub use cli::{Cli, Command, Contract, run};
-pub use project::Project;
+pub use project::{Project, Revision};
 pub use snapshot::{
     Edge, Field, File, Node, NodeAnchor, NodeDiagnostic, NodeKind, Severity, Snapshot,
     SnapshotError, Source, Status, snapshot,

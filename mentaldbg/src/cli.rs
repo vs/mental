@@ -7,7 +7,7 @@ use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use schemars::{JsonSchema, schema_for};
 
-use crate::{Project, Snapshot};
+use crate::{Project, Revision, Snapshot};
 
 /// Shows a model that `mentalc` built.
 #[derive(Debug, Parser)]
@@ -47,6 +47,8 @@ pub enum Contract {
     Snapshot,
     /// What `serve` hands over: a project's files.
     Project,
+    /// What `serve` answers when asked whether the files changed.
+    Revision,
 }
 
 /// Runs `cli` and prints to `out`.
@@ -60,6 +62,7 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> anyhow::Result<()> {
             let schema = match of {
                 Contract::Snapshot => schema::<Snapshot>(),
                 Contract::Project => schema::<Project>(),
+                Contract::Revision => schema::<Revision>(),
             };
             out.write_all(schema.as_bytes())
                 .context("cannot write the schema")

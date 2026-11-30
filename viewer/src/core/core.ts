@@ -1,8 +1,6 @@
+import type { Source } from "../contract/project.js";
 import type { Snapshot } from "../contract/snapshot.js";
 import { initSync, snapshot_json } from "./pkg/mentaldbg.js";
-
-/** One file of a project, by its path relative to the project directory. */
-export type ProjectFile = { path: string; text: string };
 
 /** What the core says when a project's files give no snapshot. */
 export class CoreError extends Error {
@@ -10,7 +8,7 @@ export class CoreError extends Error {
 }
 
 /** A request to the worker: build the snapshot of these files. */
-export type Ask = { id: number; files: readonly ProjectFile[] };
+export type Ask = { id: number; files: readonly Source[] };
 
 /** The worker's reply to the ask with the same id. */
 export type Reply =

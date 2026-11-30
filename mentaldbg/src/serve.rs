@@ -14,7 +14,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use anyhow::{Context, bail};
 use mental_model::{Anchor, jsonl};
 
-use crate::{Project, Source};
+use crate::{Project, Revision, Source};
 
 /// The longest request head read; the viewer's are well under 2 KiB.
 const HEAD_LIMIT: usize = 16 * 1024;
@@ -226,7 +226,9 @@ fn answer(request: &Request, dir: &Path, ui: &Path, port: u16) -> Answer {
             Ok(project) => json(&project),
             Err(error) => text(500, &format!("{error:#}")),
         },
-        "/api/revision" => json(&serde_json::json!({ "revision": revision(dir) })),
+        "/api/revision" => json(&Revision {
+            revision: revision(dir),
+        }),
         _ => ui_file(ui, path),
     }
 }

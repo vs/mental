@@ -1,5 +1,6 @@
 import type { Snapshot } from "../contract/snapshot.js";
-import { type Ask, CoreError, type ProjectFile, type Reply } from "./core.js";
+import type { Source } from "../contract/project.js";
+import { type Ask, CoreError, type Reply } from "./core.js";
 
 /** What the client needs of a worker; a test hands it a fake. */
 export type WorkerLike = {
@@ -14,7 +15,7 @@ export type WorkerLike = {
 /** Builds snapshots in `worker`, one ask at a time or many at once. */
 export function coreClient(
   worker: WorkerLike,
-): (files: readonly ProjectFile[]) => Promise<Snapshot> {
+): (files: readonly Source[]) => Promise<Snapshot> {
   const waiting = new Map<
     number,
     {
