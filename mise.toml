@@ -29,7 +29,7 @@ run = "jactionlint"
 run = "python3 .claude/alpha/checks/secret_scan.py betterleaks dir --no-banner --no-color --config .betterleaks.toml"
 
 [tasks."check:vulns"]
-run = "osv-scanner scan source --no-ignore ."
+run = "osv-scanner scan source --no-ignore . viewer"
 
 [tasks."check:typos"]
 run = "typos"
@@ -64,6 +64,14 @@ run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps
 dir = "mentalc"
 run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
 
+[tasks."check:component:mentaldbg"]
+dir = "mentaldbg"
+run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
+
+[tasks."check:component:viewer"]
+dir = "viewer"
+run = ["pnpm install", "pnpm biome format .", "pnpm biome lint --error-on-warnings .", "pnpm tsc --noEmit", "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .", "pnpm vitest run"]
+
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
 depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:review-dates"]
@@ -74,4 +82,4 @@ depends = ["check:vulns", "check:links-online", "check:review-dates"]
 
 [tasks.check]
 description = "Run the pull-request checks and every component's checks"
-depends = ["ci", "check:component:model", "check:component:extract", "check:component:mentalc"]
+depends = ["ci", "check:component:model", "check:component:extract", "check:component:mentalc", "check:component:mentaldbg", "check:component:viewer"]
