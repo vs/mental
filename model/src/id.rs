@@ -51,7 +51,9 @@ impl Kind {
         Kind::Rule,
     ];
 
-    fn prefix(self) -> &'static str {
+    /// The kind's word in an ID, before the colon of a segment.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Kind::Unit => "unit",
             Kind::Pin => "pin",
@@ -69,7 +71,7 @@ impl Kind {
     }
 
     fn from_prefix(prefix: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|kind| kind.prefix() == prefix)
+        Kind::ALL.into_iter().find(|kind| kind.as_str() == prefix)
     }
 }
 
@@ -135,7 +137,22 @@ impl Id {
 
     #[must_use]
     pub fn child(&self, kind: Kind, slug: &Slug) -> Id {
-        Id(format!("{}/{}:{}", self.0, kind.prefix(), slug.0))
+        Id(format!("{}/{}:{}", self.0, kind.as_str(), slug.0))
+    }
+
+    /// The ID this one lies under; `None` for a system.
+    #[must_use]
+    pub fn parent(&self) -> Option<Id> {
+        let (parent, _) = self.0.rsplit_once('/')?;
+        Some(Id(parent.to_owned()))
+    }
+
+    /// The kind its last segment names; `None` for a system.
+    #[must_use]
+    pub fn kind(&self) -> Option<Kind> {
+        let (_, segment) = self.0.rsplit_once('/')?;
+        let (prefix, _) = segment.split_once(':')?;
+        Kind::from_prefix(prefix)
     }
 
     #[must_use]
@@ -195,7 +212,7 @@ impl fmt::Display for IdError {
             }
             IdReason::MissingKind => format!("`{shown}` has no kind; write it as `<kind>:<slug>`"),
             IdReason::UnknownKind => {
-                let kinds: Vec<&str> = Kind::ALL.into_iter().map(Kind::prefix).collect();
+                let kinds: Vec<&str> = Kind::ALL.into_iter().map(Kind::as_str).collect();
                 format!(
                     "`{shown}` is not a kind; the kinds are {}",
                     kinds.join(", ")

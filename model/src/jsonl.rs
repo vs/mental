@@ -14,8 +14,59 @@ pub const FORMAT_VERSION: u32 = 2;
 /// The text of `model/format.json`, which names [`FORMAT_VERSION`].
 #[must_use]
 pub fn format_json() -> String {
-    format!("{{\"version\":{FORMAT_VERSION}}}\n")
+    written_format(FORMAT_VERSION)
 }
+
+fn written_format(version: u32) -> String {
+    format!("{{\"version\":{version}}}\n")
+}
+
+/// Checks the text of `model/format.json` against [`FORMAT_VERSION`].
+///
+/// # Errors
+///
+/// When the text names no version, or another one.
+pub fn read_format(text: &str) -> Result<(), FormatError> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Format {
+        version: u32,
+    }
+    let Ok(Format { version }) = serde_json::from_str(text) else {
+        return Err(FormatError::NotAFormatFile);
+    };
+    if text != written_format(version) {
+        return Err(FormatError::NotAFormatFile);
+    }
+    if version == FORMAT_VERSION {
+        Ok(())
+    } else {
+        Err(FormatError::Version { found: version })
+    }
+}
+
+/// Why a `format.json` is not this build's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatError {
+    NotAFormatFile,
+    Version { found: u32 },
+}
+
+impl fmt::Display for FormatError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let problem = match self {
+            FormatError::NotAFormatFile => {
+                "`format.json` does not name a format version".to_owned()
+            }
+            FormatError::Version { found } => format!(
+                "the model is in format version {found} and this build reads version {FORMAT_VERSION}"
+            ),
+        };
+        write!(f, "{problem}; run `mentalc build` to write the model again")
+    }
+}
+
+impl std::error::Error for FormatError {}
 
 /// The file of `records`, sorted.
 pub fn write<T: Serialize + Ord>(records: &[T]) -> String {

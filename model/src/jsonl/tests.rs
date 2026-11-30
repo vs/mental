@@ -151,3 +151,48 @@ fn an_escape_serde_would_not_write_is_not_canonical() {
         "line 1, column 77: the line differs here from how the record is written"
     );
 }
+
+#[test]
+fn read_format_accepts_what_format_json_writes() {
+    assert_eq!(read_format(&format_json()), Ok(()));
+}
+
+#[test]
+fn read_format_rejects_another_version() {
+    let error = read_format("{\"version\":1}\n").unwrap_err();
+    assert_eq!(error, FormatError::Version { found: 1 });
+    assert_eq!(
+        error.to_string(),
+        "the model is in format version 1 and this build reads version 2; \
+         run `mentalc build` to write the model again"
+    );
+}
+
+#[test]
+fn read_format_rejects_other_text() {
+    for text in [
+        "",
+        "{}",
+        "{\"version\":\"1\"}",
+        "{\"version\":1,\"x\":0}",
+        "[1]",
+    ] {
+        assert_eq!(
+            read_format(text),
+            Err(FormatError::NotAFormatFile),
+            "{text:?}"
+        );
+    }
+    assert_eq!(
+        FormatError::NotAFormatFile.to_string(),
+        "`format.json` does not name a format version; \
+         run `mentalc build` to write the model again"
+    );
+}
+
+proptest::proptest! {
+    #[test]
+    fn read_format_never_panics(text in proptest::prelude::any::<String>()) {
+        let _ = read_format(&text);
+    }
+}
