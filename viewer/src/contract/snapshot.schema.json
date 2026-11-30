@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Snapshot",
+  "description": "Everything a viewer knows about one model.",
+  "type": "object",
+  "properties": {
+    "edges": {
+      "description": "Sorted by `from`, then `to`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Edge"
+      }
+    },
+    "nodes": {
+      "description": "Sorted by key.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Node"
+      }
+    },
+    "root": {
+      "description": "The key of the system's node, the root of the tree.",
+      "type": "string"
+    },
+    "sources": {
+      "description": "The text of each file a node is anchored in, sorted by path.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Source"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": ["root", "nodes", "edges", "sources"],
+  "$defs": {
+    "Edge": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["from", "to"]
+    },
+    "Field": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["name", "value"]
+    },
+    "Node": {
+      "description": "One node of the tree. A record's node has the record's ID as its key; a\nderived node's key holds a `#`, which no ID can.",
+      "type": "object",
+      "properties": {
+        "anchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodeAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "derived": {
+          "description": "The node stands for no record of the model.",
+          "type": "boolean"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeDiagnostic"
+          }
+        },
+        "fields": {
+          "description": "The record's fields, for a details panel.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Field"
+          }
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/NodeKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "parent": {
+          "description": "`None` for the system alone.",
+          "type": ["string", "null"]
+        },
+        "unresolved": {
+          "description": "Why a site is unresolved, as the model writes the reason.",
+          "type": ["string", "null"]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["key", "kind", "label", "derived", "fields", "diagnostics"]
+    },
+    "NodeAnchor": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "path": {
+          "type": "string"
+        },
+        "quote": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["path", "lines", "quote", "status"]
+    },
+    "NodeDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The code's name, as the model writes it.",
+          "type": "string"
+        },
+        "lines": {
+          "description": "The lines of the file it is about, when it names a place.",
+          "type": ["array", "null"],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "message": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["code", "severity", "message"]
+    },
+    "NodeKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": ["system", "unit", "pin", "site"]
+        },
+        {
+          "description": "A source file that anchors or diagnostics name.",
+          "type": "string",
+          "const": "file"
+        },
+        {
+          "description": "A module of the repository that a site resolves into.",
+          "type": "string",
+          "const": "module"
+        },
+        {
+          "description": "The standard library, as a build unit's sites reach it.",
+          "type": "string",
+          "const": "stdlib"
+        },
+        {
+          "description": "A definition a site names: a module and a qualified name.",
+          "type": "string",
+          "const": "target"
+        }
+      ]
+    },
+    "Severity": {
+      "type": "string",
+      "enum": ["error", "warning"]
+    },
+    "Source": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["path", "text"]
+    },
+    "Status": {
+      "description": "Whether an anchor's quote stands where the anchor says.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "exact"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["state"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "maxItems": 2,
+              "minItems": 2
+            },
+            "state": {
+              "type": "string",
+              "const": "moved"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["state", "lines"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "broken"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["state"]
+        }
+      ]
+    }
+  }
+}

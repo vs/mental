@@ -120,6 +120,7 @@ Three properties of this order:
 | `mentalc check` | re-runs the static checks on an existing model without calling an LLM |
 | `mentalc task next`, `mentalc task submit` | the task protocol of the `agent` backend ([9.3](#93-llm-backends)); also offered as MCP tools by `mentalc mcp` |
 | `mentalvm run`, `explore`, `replay`, `check` | one run; a bounded search; a stored schedule replayed; the checks that need the interpreter |
+| `mentaldbg schema snapshot`, `mentaldbg schema project` | prints the JSON Schema of the snapshot, or of a project's files as `serve` hands them over; `mise run generate` writes the viewer's TypeScript types from it |
 
 Every command has a `--json` form. `--offline` forbids every LLM call: answers come from the cache only, and a miss is an error. Human-written input is TOML, tool output is JSON or JSONL.
 

@@ -60,3 +60,10 @@ Log every dependency added, with the reason.
 | knip | viewer | Unused files, exports and dependencies | 2026-11-30 |
 | dependency-cruiser | viewer | Circular and undeclared imports | 2026-11-30 |
 | @swc/core | viewer | Parses TypeScript sources for dependency-cruiser | 2026-11-30 |
+| serde | mentaldbg | Derives the JSON form of the snapshot, the contract the viewer reads | 2026-11-30 |
+| serde_json | mentaldbg | Writes the snapshot and the schema as JSON, and names a code or a reason as the model writes it | 2026-11-30 |
+| proptest | mentaldbg (dev) | The property test that no input makes the snapshot core panic | 2026-11-30 |
+| schemars | mentaldbg (`cli` feature) | Writes the JSON Schema of the snapshot and the project payload from their Rust types, so the viewer's TypeScript types are generated and never copied | 2026-11-30 |
+| clap | mentaldbg (`cli` feature) | The command line, derived from typed structs, as in mentalc | 2026-11-30 |
+| anyhow | mentaldbg (`cli` feature) | Adds what failed and how to fix it to each error the binary reports | 2026-11-30 |
+| json-schema-to-typescript | viewer (dev) | Generates the viewer's TypeScript types from the JSON Schema that mentaldbg prints | 2026-11-30 |

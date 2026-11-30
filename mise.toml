@@ -19,8 +19,20 @@ typos = "1.52.0"
 rumdl = "0.3.2"
 lychee = "0.24.2"
 "github:agent-sh/agnix" = "0.61.0"
+# `generate` runs the viewer's contract script, in CI's repository job too.
+node = "26.13.1"
+pnpm = "12.21.0"
 
 [tasks]
+
+[tasks.generate]
+description = "Write the viewer's contract from mentaldbg's types"
+run = [
+  "cargo run --quiet -p mental-mentaldbg -- schema snapshot > viewer/src/contract/snapshot.schema.json",
+  "cargo run --quiet -p mental-mentaldbg -- schema project > viewer/src/contract/project.schema.json",
+  "pnpm --dir viewer install --frozen-lockfile",
+  "pnpm --dir viewer contract",
+]
 
 [tasks."check:actions"]
 run = "jactionlint"
@@ -74,7 +86,7 @@ run = ["pnpm install", "pnpm biome format .", "pnpm biome lint --error-on-warnin
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
-depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:review-dates"]
+depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:review-dates", "generate"]
 
 [tasks.scheduled]
 description = "Run the repository checks CI runs on a schedule"

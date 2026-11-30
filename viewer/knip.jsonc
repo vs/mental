@@ -1,6 +1,8 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": ["tests/**/*.{ts,tsx}"],
+  // The contract is generated from mentaldbg's types (`mise run generate`)
+  // and is the viewer's typed boundary, whether or not code imports it yet.
+  "entry": ["tests/**/*.{ts,tsx}", "src/contract/*.ts"],
   "project": ["**/*.{ts,tsx}", "!**/*.config.{ts,mts}"],
   // Knip can't see that dependency-cruiser loads @swc/core: its config's
   // `parser: "swc"` is how it reads TypeScript 7 sources.

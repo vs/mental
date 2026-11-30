@@ -35,6 +35,9 @@ anyhow = "1.0.104"
 insta-cmd = "0.7.0"
 # Temporary project directories for the CLI and file-system tests (mentalc, dev).
 tempfile = "3.27.0"
+# Writes the JSON Schema of the snapshot from its Rust types, so the viewer's
+# TypeScript types are generated and never copied (mentaldbg, `cli` feature).
+schemars = "1.2.3"
 # Reads `pyproject.toml` and `uv.lock`, with the byte spans that anchor each
 # record; without its default writer, which nothing here uses (extract).
 toml = { version = "1.2.1", default-features = false, features = ["std", "serde", "parse"] }
