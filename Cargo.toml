@@ -41,9 +41,9 @@ schemars = "1.2.3"
 # Exports the snapshot core to JavaScript, so the viewer runs it in a
 # browser worker (mentaldbg, `wasm` feature).
 wasm-bindgen = "0.2.130"
-# A small blocking HTTP server for `mentaldbg serve` on localhost, which
-# keeps the workspace free of an async runtime; no TLS (mentaldbg, `cli`).
-tiny_http = { version = "0.12.0", default-features = false }
+# Parses the head of each request `mentaldbg serve` reads; the server
+# itself is std threads, with no async runtime (mentaldbg, `cli`).
+httparse = "1.10.1"
 # Reads `pyproject.toml` and `uv.lock`, with the byte spans that anchor each
 # record; without its default writer, which nothing here uses (extract).
 toml = { version = "1.2.1", default-features = false, features = ["std", "serde", "parse"] }

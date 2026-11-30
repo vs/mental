@@ -66,7 +66,7 @@ Log every dependency added, with the reason.
 | schemars | mentaldbg (`cli` feature) | Writes the JSON Schema of the snapshot and the project payload from their Rust types, so the viewer's TypeScript types are generated and never copied | 2026-11-30 |
 | clap | mentaldbg (`cli` feature) | The command line, derived from typed structs, as in mentalc | 2026-11-30 |
 | anyhow | mentaldbg (`cli` feature) | Adds what failed and how to fix it to each error the binary reports | 2026-11-30 |
-| tiny_http | mentaldbg (`cli` feature) | A small blocking HTTP server for `mentaldbg serve` on 127.0.0.1, which keeps the workspace free of an async runtime; no TLS features | 2026-11-30 |
+| httparse | mentaldbg (`cli` feature) | Parses the head of each request `mentaldbg serve` reads, the widely fuzzed parser rather than one of our own; the server around it is std threads with no async runtime. It replaced tiny_http, whose thread pool could leave a browser's keep-alive connection unserved | 2026-11-30 |
 | tempfile | mentaldbg (dev) | Temporary project directories for the `serve` tests | 2026-11-30 |
 | wasm-bindgen | mentaldbg (`wasm` feature) | Exports the snapshot core to JavaScript, so the viewer runs it in a browser worker | 2026-11-30 |
 | wasm-bindgen CLI 0.2.130 | repository (mise) | Writes the JavaScript glue of the core's WebAssembly build in `mise run generate`; its version must equal the crate's | 2026-11-30 |

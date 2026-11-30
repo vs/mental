@@ -5,16 +5,23 @@
 //! browser.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Component, Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::thread;
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
 use mental_model::{Anchor, jsonl};
-use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::{Project, Source};
+
+/// The longest request head read; the viewer's are well under 2 KiB.
+const HEAD_LIMIT: usize = 16 * 1024;
+/// How long a client may take to send its request.
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a client may take to read its answer, the largest file included.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The files of `.mental/` the core reads, by their path in the project.
 const MODEL_FILES: [&str; 6] = [
@@ -59,44 +66,161 @@ pub fn serve(dir: &Path, port: u16, ui: &Path, out: &mut dyn Write) -> anyhow::R
         .local_addr()
         .context("cannot read the port the system gave")?
         .port();
-    let server = Server::from_listener(listener, None)
-        .map_err(|error| anyhow::anyhow!("{error}"))
-        .context("cannot start the server")?;
     writeln!(out, "http://127.0.0.1:{port}/")
         .and_then(|()| out.flush())
         .context("cannot print the URL")?;
-    for request in server.incoming_requests() {
-        let answer = answer(&request, &dir, ui, port);
-        // A client that left before its answer costs nothing but its answer.
-        let _ = request.respond(answer);
+    // One thread per connection and one request per connection: a client
+    // that reads slowly, or keeps a connection open, holds up no other.
+    // A connection that failed before it was accepted is the client's loss.
+    for mut stream in listener.incoming().flatten() {
+        let (dir, ui) = (dir.clone(), ui.to_path_buf());
+        thread::spawn(move || {
+            // A client that left, or never finished asking, gets nothing.
+            let _ = stream
+                .set_read_timeout(Some(READ_TIMEOUT))
+                .and_then(|()| stream.set_write_timeout(Some(WRITE_TIMEOUT)))
+                .and_then(|()| exchange(&mut stream, &dir, &ui, port));
+        });
     }
     Ok(())
 }
 
-type Answer = Response<io::Cursor<Vec<u8>>>;
+/// One request of a connection and its answer, then the connection closes.
+fn exchange(stream: &mut (impl Read + Write), dir: &Path, ui: &Path, port: u16) -> io::Result<()> {
+    let answer = match read_request(stream)? {
+        Ok(request) => answer(&request, dir, ui, port),
+        Err(problem) => text(400, problem),
+    };
+    answer.write_to(stream)
+}
+
+/// What `serve` needs of a request.
+#[derive(Debug, PartialEq, Eq)]
+struct Request {
+    method: String,
+    path: String,
+    host: Option<String>,
+    origin: Option<String>,
+}
+
+/// The request at the start of `reader`, or what is wrong with it.
+///
+/// # Errors
+///
+/// When reading fails, as when the client takes too long.
+fn read_request(reader: &mut impl Read) -> io::Result<Result<Request, &'static str>> {
+    let mut head = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        let read = reader.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(Err("the request ended before its head did"));
+        }
+        head.extend_from_slice(&chunk[..read]);
+        let within = &head[..head.len().min(HEAD_LIMIT)];
+        if let Some(start) = within.windows(4).position(|end| end == b"\r\n\r\n") {
+            return Ok(parse(&within[..start + 4]));
+        }
+        if head.len() >= HEAD_LIMIT {
+            return Ok(Err("the request's head is longer than 16 KiB"));
+        }
+    }
+}
+
+/// A complete request head, parsed by httparse.
+fn parse(head: &[u8]) -> Result<Request, &'static str> {
+    let mut headers = [httparse::EMPTY_HEADER; 64];
+    let mut request = httparse::Request::new(&mut headers);
+    match request.parse(head) {
+        Ok(httparse::Status::Complete(_)) => {}
+        Ok(httparse::Status::Partial) | Err(_) => return Err("the request's head does not read"),
+    }
+    // A Host or Origin that does not read is refused, never taken as absent:
+    // an absent Origin passes the origin check.
+    let header = |name: &str| {
+        request
+            .headers
+            .iter()
+            .find(|header| header.name.eq_ignore_ascii_case(name))
+            .map(|header| String::from_utf8(header.value.to_vec()))
+            .transpose()
+            .map_err(|_| "the request's Host or Origin is not UTF-8")
+    };
+    let (host, origin) = (header("Host")?, header("Origin")?);
+    Ok(Request {
+        method: request
+            .method
+            .expect("httparse gives a complete head its method")
+            .to_owned(),
+        path: request
+            .path
+            .expect("httparse gives a complete head its path")
+            .to_owned(),
+        host,
+        origin,
+    })
+}
+
+/// An answer: its status, its type, and its body.
+#[derive(Debug, PartialEq, Eq)]
+struct Answer {
+    status: u16,
+    content_type: &'static str,
+    /// The answer changes with the project, so no cache keeps it.
+    fresh: bool,
+    body: Vec<u8>,
+}
+
+impl Answer {
+    fn write_to(&self, out: &mut impl Write) -> io::Result<()> {
+        let reason = match self.status {
+            200 => "OK",
+            400 => "Bad Request",
+            403 => "Forbidden",
+            404 => "Not Found",
+            405 => "Method Not Allowed",
+            _ => "Internal Server Error",
+        };
+        let cache = if self.fresh {
+            "Cache-Control: no-store\r\n"
+        } else {
+            ""
+        };
+        write!(
+            out,
+            "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{cache}Connection: close\r\n\r\n",
+            self.status,
+            self.content_type,
+            self.body.len(),
+        )?;
+        out.write_all(&self.body)?;
+        out.flush()
+    }
+}
 
 /// The answer to one request.
 fn answer(request: &Request, dir: &Path, ui: &Path, port: u16) -> Answer {
-    let header = |name: &'static str| {
-        request
-            .headers()
-            .iter()
-            .find(|header| header.field.equiv(name))
-            .map(|header| header.value.as_str())
-    };
-    if !header("Host").is_some_and(|host| allowed_host(host, port)) {
+    if !request
+        .host
+        .as_deref()
+        .is_some_and(|host| allowed_host(host, port))
+    {
         return text(
             403,
             "mentaldbg serve only answers on 127.0.0.1 and localhost",
         );
     }
-    if header("Origin").is_some_and(|origin| !allowed_origin(origin, port)) {
+    if request
+        .origin
+        .as_deref()
+        .is_some_and(|origin| !allowed_origin(origin, port))
+    {
         return text(403, "mentaldbg serve answers only its own pages");
     }
-    if *request.method() != Method::Get {
+    if request.method != "GET" {
         return text(405, "mentaldbg serve answers only GET");
     }
-    let path = request.url().split(['?', '#']).next().unwrap_or_default();
+    let path = request.path.split(['?', '#']).next().unwrap_or_default();
     match path {
         "/api/project" => match project(dir) {
             Ok(project) => json(&project),
@@ -225,9 +349,12 @@ fn ui_file(ui: &Path, path: &str) -> Answer {
         };
     };
     match fs::read(&full) {
-        Ok(bytes) => {
-            Response::from_data(bytes).with_header(header("Content-Type", content_type(&full)))
-        }
+        Ok(body) => Answer {
+            status: 200,
+            content_type: content_type(&full),
+            fresh: false,
+            body,
+        },
         Err(_) => text(404, "not found"),
     }
 }
@@ -247,20 +374,21 @@ fn content_type(path: &Path) -> &'static str {
 }
 
 fn json<T: serde::Serialize>(value: &T) -> Answer {
-    let body = serde_json::to_vec(value).expect("a project is written as JSON");
-    Response::from_data(body)
-        .with_header(header("Content-Type", "application/json"))
-        .with_header(header("Cache-Control", "no-store"))
+    Answer {
+        status: 200,
+        content_type: "application/json",
+        fresh: true,
+        body: serde_json::to_vec(value).expect("a project is written as JSON"),
+    }
 }
 
 fn text(status: u16, message: &str) -> Answer {
-    Response::from_string(message)
-        .with_status_code(status)
-        .with_header(header("Content-Type", "text/plain; charset=utf-8"))
-}
-
-fn header(name: &str, value: &str) -> Header {
-    Header::from_bytes(name, value).expect("header names and values here are ASCII")
+    Answer {
+        status,
+        content_type: "text/plain; charset=utf-8",
+        fresh: false,
+        body: message.as_bytes().to_vec(),
+    }
 }
 
 #[cfg(test)]

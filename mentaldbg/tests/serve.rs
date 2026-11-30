@@ -1,4 +1,6 @@
-//! `mentaldbg serve`, run as the binary users get, asked over HTTP.
+//! `mentaldbg serve`, asked over HTTP: run in this process through the
+//! command line's `run`, so its coverage is recorded, and once as the binary
+//! users get.
 
 mod reference;
 
@@ -7,22 +9,38 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
-use std::{fs, os::unix::fs::symlink};
+use std::{fs, os::unix::fs::symlink, thread};
 
-use mentaldbg::Project;
+use clap::Parser;
+use mentaldbg::{Cli, Project};
 use tempfile::TempDir;
 
-/// A running `mentaldbg serve`, stopped when dropped.
+/// A running `mentaldbg serve`. One in this process runs until the tests
+/// end; the binary is stopped when dropped.
 struct Server {
-    child: Child,
+    child: Option<Child>,
     port: u16,
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
+}
+
+/// The port in the URL that is the first line `serve` prints.
+fn port(out: impl Read) -> u16 {
+    let mut line = String::new();
+    BufReader::new(out)
+        .read_line(&mut line)
+        .expect("the server prints its URL");
+    line.strip_prefix("http://127.0.0.1:")
+        .and_then(|rest| rest.strip_suffix("/\n"))
+        .and_then(|port| port.parse().ok())
+        .unwrap_or_else(|| panic!("the first line is the URL, not {line:?}"))
 }
 
 /// An answer: its status code, its headers as written, its body.
@@ -34,6 +52,26 @@ struct Answer {
 
 impl Server {
     fn start(dir: &Path, ui: &Path) -> Server {
+        let cli = Cli::parse_from([
+            "mentaldbg".as_ref(),
+            "serve".as_ref(),
+            dir.as_os_str(),
+            "--ui".as_ref(),
+            ui.as_os_str(),
+        ]);
+        let (out, mut into) = std::io::pipe().expect("a pipe can be made");
+        thread::spawn(move || {
+            if let Err(error) = mentaldbg::run(&cli, &mut into) {
+                let _ = writeln!(into, "{error:#}");
+            }
+        });
+        Server {
+            child: None,
+            port: port(out),
+        }
+    }
+
+    fn start_binary(dir: &Path, ui: &Path) -> Server {
         let mut child = Command::new(env!("CARGO_BIN_EXE_mentaldbg"))
             .arg("serve")
             .arg(dir)
@@ -43,16 +81,11 @@ impl Server {
             .stderr(Stdio::piped())
             .spawn()
             .expect("the binary starts");
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().expect("stdout is piped"))
-            .read_line(&mut line)
-            .expect("the server prints its URL");
-        let port = line
-            .strip_prefix("http://127.0.0.1:")
-            .and_then(|rest| rest.strip_suffix("/\n"))
-            .and_then(|port| port.parse().ok())
-            .unwrap_or_else(|| panic!("the first line is the URL, not {line:?}"));
-        Server { child, port }
+        let port = port(child.stdout.take().expect("stdout is piped"));
+        Server {
+            child: Some(child),
+            port,
+        }
     }
 
     fn host(&self) -> String {
@@ -337,6 +370,36 @@ fn f5_a_model_file_that_is_not_text_is_a_server_error() {
         "{}",
         answer.body
     );
+    assert_eq!(server.get("/api/revision", "").status, 200);
+}
+
+#[test]
+fn f5_a_client_that_does_not_read_delays_no_other() {
+    let (dir, ui) = (report_jobs(), ui());
+    write(ui.path(), "assets/big.js", &"x".repeat(32 << 20));
+    let server = Server::start(dir.path(), ui.path());
+    let mut stalled = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    write!(
+        stalled,
+        "GET /assets/big.js HTTP/1.0\r\nHost: {}\r\n\r\n",
+        server.host()
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let started = std::time::Instant::now();
+    assert_eq!(server.get("/api/revision", "").status, 200);
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the answer took {:?} behind a client that does not read",
+        started.elapsed()
+    );
+    drop(stalled);
+}
+
+#[test]
+fn f5_the_binary_prints_its_url_and_answers() {
+    let (dir, ui) = (report_jobs(), ui());
+    let server = Server::start_binary(dir.path(), ui.path());
     assert_eq!(server.get("/api/revision", "").status, 200);
 }
 
