@@ -1002,6 +1002,12 @@ dependencies = [
 [[package]]
 name = "mental-mentaldbg"
 version = "0.1.0"
+dependencies = [
+ "mental-model",
+ "proptest",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "mental-model"

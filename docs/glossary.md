@@ -313,6 +313,10 @@ The summary must agree with the full graph; a check enforces it.
 
 **Focus.** What is currently selected in a session: an entity, a step, a field. The focus is what the agent receives as context.
 
+**Snapshot.** Everything a viewer knows about one model: a tree of nodes for its records and for what they point at, the edges between them, and the text of the anchored files. `mentaldbg`'s core makes it from the files of `.mental/`.
+
+**Derived node.** A node of a snapshot that stands for no record: the system, a source file, a module, the standard library, or a target a site names. It is always shown as derived.
+
 **View state.** Everything about how a run is shown and nothing about what it computes: zoom, collapsed parts, pins, the active lens. View state never changes a model or a run.
 
 **Zoom axes.** Four independent ways to see more detail. *Space:* open an entity. *Time:* expand a macro step. *Layers:* open a message's nesting. *Data:* go deeper into one message's content.

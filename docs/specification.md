@@ -83,7 +83,8 @@ Nothing here is final. A measured result overrules any sentence in this document
 | **`mentaldbg`** | debug and show | a model and runs | saved runs and view state | changes the model |
 
 - The tools talk through files in a specified format ([7.5](#75-storage)), so each can be built and tested alone.
-- All three are written in Rust in one workspace. `mentalc` and `mentalvm` never depend on each other.
+- All three are written in Rust in one workspace. `mentalc` and `mentalvm` never depend on each other, and `mentaldbg` depends on neither.
+- **`mentaldbg` begins as the viewer's core** (owner choice, 2026-11-29): a library with no I/O that turns a model's files and the source files its anchors name into a **snapshot**, natively and as WebAssembly ([13](#13-mentaldbg-and-the-viewer)). The debugger grows around it.
 - **Checks that need a run belong to `mentalvm`.** `mentalc` runs only static checks. `mentalvm check` runs the ones that need the interpreter and adds its diagnostics to the same file.
 - The LLM is a setting of the compiler: by default the user's own coding agent answers `mentalc`'s tasks ([9.3](#93-llm-backends)).
 - **The product's primary name is `mentalvm`** (owner choice, 2026-11-26): it is the name of the website, at `mentalvm.dev`, `mentalvm.app` or `mentalvm.ai`, and the one the product is published under. "Mental" stays the name of the product family (Mental for Claude Code, Mental for Codex, Mental Desktop) and of the project in these docs; `mentalvm` is the name it is published under. `mentalc` and `mentaldbg` keep their jobs and names as tools of it. Which of the three is used is not settled; none was registered on 2026-11-26.
@@ -707,7 +708,14 @@ A **run file** is small JSON: the model's hash, the binding, the bounds, the sch
 - **The session** is one loaded model with its runs, breakpoints and focus. The terminal, the coding agent (through MCP tools) and the viewer attach to the same session.
 - **The terminal debugger** navigates the model by ID like a file system (`cd reports/worker`, `ls`, `show`), runs a scenario, breaks on a state condition, steps forwards and backwards, flips a choice, and shows the same run at another level. Every command also works one at a time with `--json`; every listing has a limit and a cursor.
 - **A view shows a cut, not a level:** high everywhere, opened where something is wrong, with support steps folded behind a count. Nothing ever hides an error, an assumption or a non-atomic move.
-- **The viewer** is designed after the terminal debugger works, in its own study ([trace visualization](research/trace-visualization/report.md), [script rendering](research/script-rendering/report.md)). Its fixed requirements: zoom in space, time, message layers and data; values shown as classes; an example value always labelled as an example; a hypothetical record never shown as fact.
+- **The snapshot** is everything a viewer knows about one model, made by `mentaldbg`'s core ([specification](alpha/features/2026-11-29-model-viewer/specification.md)):
+  - **One tree of nodes.** A record's node has the record's ID as its key. A derived node stands for what no record describes and says so; its key holds a `#`, which no ID can. Derived nodes are the system, a source file, a module of the repository, the standard library, and a target that a site names.
+  - **Where nodes lie.** A build unit lies under the system; a pin and a file under their build unit; a site under the file its anchor names. An external target lies under its pin or under the standard library, and a repository target under its module.
+  - **Edges** run from a site to the target it resolves to. An unresolved site has no edge and carries its reason.
+  - **Each node carries** its fields, its anchor with a status ([7.3](#73-anchors)) and its diagnostics. A diagnostic that names no record goes to the file it names, else to the system.
+  - **The text** of every anchored file is in the snapshot, so code shows with no further read.
+  - **A model that does not read gives no snapshot:** a missing file, another format version, a line that is not canonical, or a record that needs one the model lacks stops it, with the file and the fix.
+- **The viewer's trace half** is designed after the terminal debugger works, in its own study ([trace visualization](research/trace-visualization/report.md), [script rendering](research/script-rendering/report.md)). Its fixed requirements: zoom in space, time, message layers and data; values shown as classes; an example value always labelled as an example; a hypothetical record never shown as fact.
 
 Products (Mental for Claude Code, Mental for Codex, Mental Desktop) are thin shells over the three tools and never contain their own compiler, interpreter or format.
 
