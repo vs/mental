@@ -65,11 +65,11 @@ test("f8_closed_unit_shows_files_pins_stdlib_modules", async () => {
   expect(new Set(kinds)).toEqual(new Set(["file", "pin", "stdlib", "module"]));
   expect(unit.boxes).toHaveLength(7 + 40 + 1 + 3);
   expect(unit.boxes.every((box) => !box.open)).toBe(true);
-  const pairs = unit.wires.map((wire) => `${wire.from} ${wire.to}`);
+  const pairs = unit.bundles.map((bundle) => `${bundle.from} ${bundle.to}`);
   expect(new Set(pairs).size).toBe(pairs.length);
-  expect(unit.wires.reduce((sum, wire) => sum + wire.count, 0)).toBe(133);
-  const tasksToSqlalchemy = unit.wires.find(
-    (wire) => wire.from === TASKS && wire.to === `${UNIT}/pin:sqlalchemy`,
+  expect(unit.bundles.reduce((sum, bundle) => sum + bundle.count, 0)).toBe(133);
+  const tasksToSqlalchemy = unit.bundles.find(
+    (bundle) => bundle.from === TASKS && bundle.to === `${UNIT}/pin:sqlalchemy`,
   );
   expect(tasksToSqlalchemy?.count).toBeGreaterThan(1);
   expect(tasksToSqlalchemy?.points).toHaveLength(2);
@@ -101,7 +101,7 @@ test("f8_opening_a_file_moves_nothing_else", async () => {
   const sites = laidOut(after, TASKS).boxes;
   expect(sites.length).toBe(store.children(TASKS).length);
   expect(sites.every((box) => store.node(box.key)?.kind === "site")).toBe(true);
-  expect(laidOut(after, TASKS).wires).toEqual([]);
+  expect(laidOut(after, TASKS).bundles).toEqual([]);
 });
 
 test("a closed box's container is dropped and a reopened one is kept", async () => {
@@ -168,14 +168,14 @@ test("a box ELK leaves without a size fails its container", async () => {
   });
 });
 
-test("a wire ELK leaves unrouted fails its container", async () => {
+test("a bundle ELK leaves unrouted fails its container", async () => {
   const noSection = await unitAfter((laid) => ({
     ...laid,
     edges: (laid.edges ?? []).map(({ sections: _, ...edge }) => edge),
   }));
   expect(noSection).toMatchObject({
     key: UNIT,
-    failed: expect.stringMatching(/^ELK left the wire .* unrouted$/),
+    failed: expect.stringMatching(/^ELK left the bundle .* unrouted$/),
   });
   const noEdges = await unitAfter(({ edges: _, ...laid }) => laid);
   expect(noEdges).toMatchObject({ failed: expect.stringMatching(/unrouted$/) });
@@ -212,7 +212,7 @@ test("a container ELK gives no children is empty", async () => {
     height: 48,
     boxes: [],
     ports: [],
-    wires: [],
+    bundles: [],
   });
 });
 
@@ -350,16 +350,18 @@ async function sceneOf(store: Store, view: ViewState) {
   return mapStage(store, view, rowLayout(), null);
 }
 
-test("f9_folding_keeps_wires_between_visible_boxes", async () => {
+test("f9_folding_keeps_bundles_between_visible_boxes", async () => {
   await fc.assert(
     fc.asyncProperty(models, async ({ store, view }) => {
       for (const container of shown(await sceneOf(store, view)).values()) {
         const boxes = new Set(container.boxes.map((box) => box.key));
-        for (const wire of container.wires) {
+        for (const bundle of container.bundles) {
           expect(
-            boxes.has(wire.from) && boxes.has(wire.to) && wire.from !== wire.to,
+            boxes.has(bundle.from) &&
+              boxes.has(bundle.to) &&
+              bundle.from !== bundle.to,
           ).toBe(true);
-          expect(wire.count).toBeGreaterThan(0);
+          expect(bundle.count).toBeGreaterThan(0);
         }
       }
     }),
@@ -372,7 +374,7 @@ test("f9_folding_keeps_counts", async () => {
       const containers = shown(await sceneOf(store, view));
       const drawn = [...containers.values()].reduce(
         (sum, container) =>
-          sum + container.wires.reduce((n, wire) => n + wire.count, 0),
+          sum + container.bundles.reduce((n, bundle) => n + bundle.count, 0),
         0,
       );
       const closed = [...containers.values()].flatMap((container) =>

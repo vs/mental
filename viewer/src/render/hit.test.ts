@@ -24,7 +24,7 @@ const scene: PlacedScene = {
         height: 200,
         boxes: [box("s/a", 0, 0, true), box("s/b", 300, 0)],
         ports: [],
-        wires: [],
+        bundles: [],
       },
     ],
     [
@@ -54,7 +54,7 @@ const scene: PlacedScene = {
           },
         ],
         ports: [],
-        wires: [],
+        bundles: [],
       },
     ],
     ["s/a/two", { key: "s/a/two", failed: "x", boxes: 3 }],

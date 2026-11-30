@@ -39,7 +39,7 @@ const group: Style = {
 /** What no record stands for: inset and muted, so it never reads as fact. */
 const derived: Style = { ...raised, fill: color.inset, text: color.muted };
 
-/** The default skin: the design language, as plain boxes and hairline wires. */
+/** The default skin: the design language, as plain boxes and hairline bundles. */
 export const defaultSkin: Skin = {
   name: "plain",
   background: color.background,
@@ -61,14 +61,14 @@ export const defaultSkin: Skin = {
       text: color.accentText,
     },
     dimmed: { ...raised, fill: color.background, text: color.line },
-    wire: {
+    bundle: {
       ...raised,
       stroke: color.line,
       strokeWidth: 1.5,
       text: color.muted,
       fontSize: 10,
     },
-    "wire-focus": {
+    "bundle-focus": {
       ...raised,
       stroke: color.accent,
       strokeWidth: 2,

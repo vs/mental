@@ -9,10 +9,10 @@ import type {
   Point,
   Port,
   Stage,
-  Wire,
+  Bundle,
 } from "./scene.js";
 
-/** How ELK lays out one container: in layers, left to right, wires at right angles. */
+/** How ELK lays out one container: in layers, left to right, bundles at right angles. */
 const OPTIONS = {
   "elk.algorithm": "layered",
   "elk.direction": "RIGHT",
@@ -25,12 +25,12 @@ const OPTIONS = {
 /** Set on each box, which is where ELK reads it: a port keeps the side it names. */
 const BOX_OPTIONS = { "elk.portConstraints": "FIXED_SIDE" };
 
-/** The edges drawn as one wire, by the wire's id. */
+/** The edges drawn as one bundle, by the bundle's id. */
 type Bundles = ReadonlyMap<string, { from: Key; to: Key; count: number }>;
 
 /**
  * The map stage: each shown container is laid out once, on its own, with
- * its children as boxes and the edges between them as wires. A box's size
+ * its children as boxes and the edges between them as bundles. A box's size
  * depends on the model alone, and an open box shows its container scaled to
  * fit it, so opening a box moves nothing else.
  */
@@ -71,7 +71,7 @@ async function place(
   layout: Layout,
 ): Promise<Container> {
   const children = store.children(key);
-  const bundles = wires(store, key);
+  const bundles = bundlesOf(store, key);
   const graph: ElkNode = {
     id: key,
     layoutOptions: OPTIONS,
@@ -95,11 +95,11 @@ async function place(
 }
 
 /**
- * The wires of `key`'s container: each edge whose two ends lie under two
+ * The bundles of `key`'s container: each edge whose two ends lie under two
  * different children of `key` joins those children; the edges between one
- * pair are one wire.
+ * pair are one bundle.
  */
-function wires(store: Store, key: Key): Bundles {
+function bundlesOf(store: Store, key: Key): Bundles {
   const bundles = new Map<string, { from: Key; to: Key; count: number }>();
   for (const edge of store.out(key)) {
     const from = childOn(store, key, edge.from);
@@ -168,11 +168,11 @@ export function containerOf(
   });
   const portIds = new Set(ports.map((port) => port.id));
   const routes = new Map((laid.edges ?? []).map((edge) => [edge.id, edge]));
-  const wireList: Wire[] = [...bundles].map(([id, bundle]) => {
+  const routed: Bundle[] = [...bundles].map(([id, bundle]) => {
     const edge = routes.get(id);
     const section = edge?.sections?.[0];
     if (edge === undefined || section === undefined) {
-      throw new Error(`ELK left the wire ${id} unrouted`);
+      throw new Error(`ELK left the bundle ${id} unrouted`);
     }
     const points: [Point, ...Point[]] = [
       section.startPoint,
@@ -190,7 +190,7 @@ export function containerOf(
     };
   });
   const { width, height } = placed(laid);
-  return { key, width, height, boxes, ports, wires: wireList };
+  return { key, width, height, boxes, ports, bundles: routed };
 }
 
 /** A shape's place and size; ELK gives every shape both. */

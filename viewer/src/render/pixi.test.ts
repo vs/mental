@@ -34,7 +34,7 @@ const items: DrawItem[] = [
       { x: 0, y: 0 },
       { x: 5, y: 0 },
     ],
-    style: "wire",
+    style: "bundle",
   },
   { kind: "frame", container: "s/a", parent: "s", x: 14, y: 42, scale: 0.5 },
   {

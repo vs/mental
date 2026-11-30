@@ -30,8 +30,8 @@ export type Port = {
   side: "north" | "east" | "south" | "west";
 };
 
-/** Edges between two boxes of one container, drawn as one wire. */
-export type Wire = {
+/** Edges between two boxes of one container, drawn as one bundle. */
+export type Bundle = {
   id: string;
   from: Key;
   to: Key;
@@ -49,7 +49,7 @@ export type Container =
       height: number;
       boxes: Box[];
       ports: Port[];
-      wires: Wire[];
+      bundles: Bundle[];
     }
   | { key: Key; failed: string; boxes: number };
 

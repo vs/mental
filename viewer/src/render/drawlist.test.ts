@@ -88,7 +88,7 @@ function sceneWith(open: boolean): PlacedScene {
           box("s/d", 800),
         ],
         ports: [{ id: "p", box: "s/b", x: 300, y: 50, side: "west" }],
-        wires: [
+        bundles: [
           { id: "w", from: "s/a", to: "s/b", count: 2, points: WIRE_POINTS },
         ],
       },
@@ -111,7 +111,7 @@ function sceneWith(open: boolean): PlacedScene {
         },
       ],
       ports: [],
-      wires: [],
+      bundles: [],
     });
   }
   return { root: "s", containers };
@@ -142,7 +142,7 @@ test("f10_draw_list_names_styles_only", () => {
       container: "s",
       id: "w",
       points: WIRE_POINTS,
-      style: "wire",
+      style: "bundle",
     },
   ]);
   expect(items).toContainEqual({
@@ -151,7 +151,7 @@ test("f10_draw_list_names_styles_only", () => {
     x: 204,
     y: 36,
     text: "2",
-    style: "wire",
+    style: "bundle",
   });
   expect(items).toContainEqual({
     kind: "rect",
@@ -176,7 +176,9 @@ test("f10_draw_list_names_styles_only", () => {
 test("f10_focus_and_dimmed_styles", () => {
   const plain = drawList(sceneWith(false), store, view("s/b"), null);
   expect(styleOf(plain, "s/b")).toBe("focus");
-  expect(plain.find((item) => item.kind === "line")?.style).toBe("wire-focus");
+  expect(plain.find((item) => item.kind === "line")?.style).toBe(
+    "bundle-focus",
+  );
   const traced = drawList(
     sceneWith(false),
     store,
@@ -253,13 +255,13 @@ test("f10_derived_nodes_use_derived_style", () => {
   expect(styleOf(items, "s/d")).toBe("moved");
 });
 
-test("a wire of one edge has no count", () => {
+test("a bundle of one edge has no count", () => {
   const scene = sceneWith(false);
   const root = scene.containers.get("s");
   if (root === undefined || "failed" in root) throw new Error("no root");
   const single = {
     ...root,
-    wires: root.wires.map((wire) => ({ ...wire, count: 1 })),
+    bundles: root.bundles.map((bundle) => ({ ...bundle, count: 1 })),
   };
   const items = drawList(
     { ...scene, containers: new Map([["s", single]]) },
@@ -270,7 +272,7 @@ test("a wire of one edge has no count", () => {
   expect(
     items.filter(
       (item) =>
-        item.kind === "text" && item.text === "1" && item.style === "wire",
+        item.kind === "text" && item.text === "1" && item.style === "bundle",
     ),
   ).toEqual([]);
   expect(items.filter((item) => item.kind === "line")).toHaveLength(1);
@@ -336,7 +338,7 @@ test("a container that failed is noted in its open box and draws nothing inside"
   expect(frames({ root: "s", containers: rootFailed }).size).toBe(0);
 });
 
-test("report-jobs draws every box of the unit and its wires", () => {
+test("report-jobs draws every box of the unit and its bundles", () => {
   const reportJobs = index(snapshotOf("report-jobs"));
   const unit = "reports/unit:reports";
   const scene: PlacedScene = {
@@ -360,7 +362,7 @@ test("report-jobs draws every box of the unit and its wires", () => {
             },
           ],
           ports: [],
-          wires: [],
+          bundles: [],
         },
       ],
       [
@@ -381,7 +383,7 @@ test("report-jobs draws every box of the unit and its wires", () => {
             },
           ],
           ports: [],
-          wires: [],
+          bundles: [],
         },
       ],
     ]),

@@ -261,10 +261,10 @@ How each is taken:
 - The page's numbers come from the `picture-drawn` mark the picture leaves after each draw. That is the time the draw is handed to PixiJS, which renders on its next frame, at most 16.7 ms later.
 - The frame time is the gap between animation frames while synthetic pointer moves pan the picture. 16.8 ms is the display's 60 Hz interval plus timestamp jitter: no frame took two intervals.
 
-**The first picture misses its target, and ELK is the reason.** For 3.7 of the 4.4 s the page takes to load, the main thread is idle, waiting on a worker. The core takes 60 ms of that. The rest is ELK laying out the unit's container, 546 boxes and 1,891 wires, in one pass: 5.3 s in Node, about 3.5 s in Chrome's worker. The first picture waits for every shown container, so the system's own one-box container waits behind the unit. Ways to bring it under 1 s, for the owner to choose:
+**The first picture misses its target, and ELK is the reason.** For 3.7 of the 4.4 s the page takes to load, the main thread is idle, waiting on a worker. The core takes 60 ms of that. The rest is ELK laying out the unit's container, 546 boxes and 1,891 bundles, in one pass: 5.3 s in Node, about 3.5 s in Chrome's worker. The first picture waits for every shown container, so the system's own one-box container waits behind the unit. Ways to bring it under 1 s, for the owner to choose:
 
 - Draw each container as its layout arrives.
-- Lay out a large container with a cheaper ELK algorithm, or route its wires afterwards.
+- Lay out a large container with a cheaper ELK algorithm, or route its bundles afterwards.
 - Keep layouts across reloads, keyed by the container's contents.
 - Measure elk-rs, from section 3.
 

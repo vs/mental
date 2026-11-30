@@ -85,7 +85,7 @@ export function frames(scene: PlacedScene): Map<Key, Frame> {
 }
 
 /**
- * The draw list of a scene: each container's wires, then its boxes with
+ * The draw list of a scene: each container's bundles, then its boxes with
  * their labels, ports and problem markers, then the containers of its open
  * boxes. With `related`, what lies outside it is dimmed.
  */
@@ -102,28 +102,28 @@ export function drawList(
   const walk = (key: Key) => {
     const container = scene.containers.get(key);
     if (container === undefined || "failed" in container) return;
-    for (const wire of container.wires) {
+    for (const bundle of container.bundles) {
       const style: StyleName =
-        dimmed(wire.from) || dimmed(wire.to)
+        dimmed(bundle.from) || dimmed(bundle.to)
           ? "dimmed"
-          : focusPath.has(wire.from) || focusPath.has(wire.to)
-            ? "wire-focus"
-            : "wire";
+          : focusPath.has(bundle.from) || focusPath.has(bundle.to)
+            ? "bundle-focus"
+            : "bundle";
       items.push({
         kind: "line",
         container: key,
-        id: wire.id,
-        points: wire.points,
+        id: bundle.id,
+        points: bundle.points,
         style,
       });
-      const [start] = wire.points;
-      if (wire.count > 1) {
+      const [start] = bundle.points;
+      if (bundle.count > 1) {
         items.push({
           kind: "text",
           container: key,
           x: start.x + 4,
           y: start.y - 14,
-          text: `${wire.count}`,
+          text: `${bundle.count}`,
           style,
         });
       }

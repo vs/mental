@@ -88,7 +88,7 @@ const scene: PlacedScene = {
           },
         ],
         ports: [],
-        wires: [],
+        bundles: [],
       },
     ],
   ]),

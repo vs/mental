@@ -317,6 +317,12 @@ The summary must agree with the full graph; a check enforces it.
 
 **Derived node.** A node of a snapshot that stands for no record: the system, a source file, a module, the standard library, or a target a site names. It is always shown as derived.
 
+**Stage provider.** In the viewer, what turns a snapshot and a view state into a placed scene. The map stage, which lays each container out with ELK, is the first. Not a stage of a build.
+
+**Placed scene.** What a stage provider gives the renderer: for each shown container, its boxes, ports and bundles with positions, in the container's own coordinates. A skin draws it and never sees the snapshot.
+
+**Bundle.** In a placed scene, the snapshot's edges between two boxes of one container, drawn as one line with their count. Not a wire, which joins two ports.
+
 **View state.** Everything about how a run is shown and nothing about what it computes: zoom, collapsed parts, pins, the active lens. View state never changes a model or a run.
 
 **Zoom axes.** Four independent ways to see more detail. *Space:* open an entity. *Time:* expand a macro step. *Layers:* open a message's nesting. *Data:* go deeper into one message's content.
@@ -352,4 +358,4 @@ The summary must agree with the full graph; a check enforces it.
 | **`mentalvm`** | the interpreter, in a command or a tool's job; the product, in its website and published name | `mentalc`, the compiler, which is not the product's name |
 | **Task** | a request from `mentalc` to an LLM | a Celery task (always "Celery task") |
 | **Check** | a rule that an answer or the model must pass | a test in the repository |
-| **Stage** | one of the six parts of a build | the *stage* kind of level (a subject moving to its next stage) |
+| **Stage** | one of the six parts of a build | the *stage* kind of level (a subject moving to its next stage); the viewer's *stage provider*, which places a snapshot as a scene |

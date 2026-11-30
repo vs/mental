@@ -41,11 +41,11 @@ test("f8_elk_lays_out_report_jobs", async () => {
       b.y + b.height <= a.y;
     expect(apart, `${a.key} and ${b.key} overlap`).toBe(true);
   }
-  for (const wire of unit.wires) {
-    expect(wire.points.length).toBeGreaterThanOrEqual(2);
-    for (const [p, q] of wire.points
+  for (const bundle of unit.bundles) {
+    expect(bundle.points.length).toBeGreaterThanOrEqual(2);
+    for (const [p, q] of bundle.points
       .slice(1)
-      .map((q, i) => [wire.points[i], q] as const)) {
+      .map((q, i) => [bundle.points[i], q] as const)) {
       const straight = (a = 0, b = 0) => Math.abs(a - b) < 1e-6;
       expect(straight(p?.x, q.x) || straight(p?.y, q.y), "orthogonal").toBe(
         true,
@@ -118,13 +118,13 @@ test("f8_ports_lie_on_boundaries", async () => {
       p.y <= box.y + box.height;
     expect(within && (onX || onY), `${p.id} on its box's edge`).toBe(true);
   }
-  for (const wire of container.wires) {
-    const start = container.ports.find((p) => p.id === wire.fromPort);
-    const end = container.ports.find((p) => p.id === wire.toPort);
-    expect(wire.points[0]).toEqual({ x: start?.x, y: start?.y });
-    expect(wire.points.at(-1)).toEqual({ x: end?.x, y: end?.y });
+  for (const bundle of container.bundles) {
+    const start = container.ports.find((p) => p.id === bundle.fromPort);
+    const end = container.ports.find((p) => p.id === bundle.toPort);
+    expect(bundle.points[0]).toEqual({ x: start?.x, y: start?.y });
+    expect(bundle.points.at(-1)).toEqual({ x: end?.x, y: end?.y });
   }
-  expect(container.wires.map((w) => w.count).sort()).toEqual([1, 2]);
+  expect(container.bundles.map((w) => w.count).sort()).toEqual([1, 2]);
 });
 
 test("layout_times_out", async () => {
