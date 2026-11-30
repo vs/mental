@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Snapshot } from "../src/contract/snapshot.js";
 import type { ProjectFile } from "../src/core/core.js";
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -47,6 +48,14 @@ export function project(example: Example): ProjectFile[] {
     files.push({ path, text: read(path) });
   }
   return files;
+}
+
+/**
+ * The snapshot of an example, as mentaldbg's golden file holds it; the core
+ * gives the same bytes (`tests/core.test.ts`).
+ */
+export function snapshotOf(example: Example): Snapshot {
+  return JSON.parse(repositoryFile(`mentaldbg/tests/golden/${example}.json`));
 }
 
 /** The core as WebAssembly, as `mise run generate` built it. */
