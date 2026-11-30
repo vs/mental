@@ -69,6 +69,8 @@ fn a_text_that_is_no_selector_is_rejected_whole() {
         "decorated:path",
         "arg:0 ",
         "arg:4294967296",
+        "param:01",
+        "origin:arg:01",
     ] {
         assert_eq!(
             check(text),
