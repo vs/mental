@@ -27,6 +27,7 @@
   --accent-text: #9a4310;
   --warning: #886914;
   --danger: #b7493f;
+  --info: #2c6ebd;
   --heading: "Fixel Display", system-ui, sans-serif;
   --prose: "Fixel Text", system-ui, sans-serif;
   --mono: "Cascadia Mono", "SF Mono", ui-monospace, monospace;
@@ -462,9 +463,11 @@ button {
   color: var(--accent-text);
 }
 
+/* Warning and danger mark a moved or broken anchor here, so code takes
+   colors with no status meaning. */
 .tok-string,
 .tok-string2 {
-  color: var(--warning);
+  color: var(--info);
 }
 
 .tok-comment {
@@ -475,7 +478,8 @@ button {
 .tok-number,
 .tok-bool,
 .tok-atom {
-  color: var(--danger);
+  color: var(--text);
+  font-weight: 600;
 }
 
 .tok-definition {
