@@ -179,7 +179,7 @@ The summary must agree with the full graph; a check enforces it.
 
 ## How a record is known
 
-**Anchor.** The link from a record to the code that justifies it: file, line range and the quoted text. A record without an anchor cannot be shown as fact.
+**Anchor.** The link from a record to the code that justifies it: file, line range and the quoted text. A record without an anchor cannot be shown as fact. Checked against the file as it is, an anchor is *exact* (its lines hold the quote), *moved* (the quote stands at other lines) or *broken* (the quote is gone).
 
 **Provenance.** How a record is known. Five values:
 

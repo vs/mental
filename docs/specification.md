@@ -441,6 +441,14 @@ Rules:
 
 Anchors live apart from the records, in `anchors.jsonl`, so moving code without changing it touches only that file (F-S9). An anchor has the record's `id`, a `path` relative to the project directory, the `lines` as `[first, last]` counted from 1, and the `quote` the record rests on. Its status, `exact`, `moved` or `broken`, is not stored: the anchor check works it out against the files as they are. A record with a broken anchor fails the anchor check.
 
+The check compares whole lines, without a `\r` at their end:
+
+- **exact:** the anchored lines hold the quote;
+- **moved:** they do not, and the quote stands elsewhere in the file. With several copies, it has moved to the one whose first line is nearest the anchor's, the earlier on a tie;
+- **broken:** the quote is nowhere in the file, or the file is gone.
+
+A quote that repeats in a file and whose anchored lines still hold a copy reads as exact; no check on text can tell the copies apart.
+
 ### 7.4 Record kinds
 
 | Written by | Kinds |
