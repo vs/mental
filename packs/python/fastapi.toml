@@ -1,0 +1,33 @@
+# Stopgap: a hand-written declaration, until mentalc builds full packs from
+# a library's own source and documentation (specification 6.6).
+package = "fastapi"
+versions = ">=0.100"
+closed = true
+
+[[slot]]
+symbol = "fastapi.applications:FastAPI.get"
+entry = "route"
+handler = "decorated"
+method = "GET"
+path = "arg:0"
+
+[[slot]]
+symbol = "fastapi.applications:FastAPI.post"
+entry = "route"
+handler = "decorated"
+method = "POST"
+path = "arg:0"
+
+[[slot]]
+symbol = "fastapi.applications:FastAPI.put"
+entry = "route"
+handler = "decorated"
+method = "PUT"
+path = "arg:0"
+
+[[slot]]
+symbol = "fastapi.applications:FastAPI.delete"
+entry = "route"
+handler = "decorated"
+method = "DELETE"
+path = "arg:0"

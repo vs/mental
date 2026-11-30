@@ -1,0 +1,81 @@
+use super::*;
+
+/// Parses `text` directly and through serde, which must agree, and returns
+/// `ok` or the error message.
+#[track_caller]
+fn check(text: &str) -> String {
+    let json = serde_json::to_string(text).unwrap();
+    match (
+        text.parse::<Selector>(),
+        serde_json::from_str::<Selector>(&json),
+    ) {
+        (Ok(selector), Ok(through_serde)) => {
+            assert_eq!(selector, through_serde);
+            assert_eq!(selector.to_string(), text);
+            assert_eq!(serde_json::to_string(&selector).unwrap(), json);
+            "ok".to_owned()
+        }
+        (Err(error), Err(through_serde)) => {
+            assert_eq!(through_serde.to_string(), error.to_string());
+            error.to_string()
+        }
+        (direct, through_serde) => panic!("parse gave {direct:?}, serde gave {through_serde:?}"),
+    }
+}
+
+#[test]
+fn every_selector_reads_back_as_written() {
+    for text in [
+        "arg:0",
+        "arg:12",
+        "kw:default_retry_delay",
+        "kw:Bucket",
+        "receiver",
+        "origin:arg:0",
+        "decorated",
+        "decorated:name",
+        "param:0",
+        "result",
+        "assigned",
+        "key",
+        "item:task",
+        "kw:_x1",
+    ] {
+        assert_eq!(check(text), "ok", "{text}");
+    }
+}
+
+#[test]
+fn a_text_that_is_no_selector_is_rejected_whole() {
+    for text in [
+        "",
+        "arg",
+        "arg:",
+        "arg:01",
+        "arg:-1",
+        "arg:+1",
+        "arg:x",
+        "arg:99999999999",
+        "kw:",
+        "kw:1x",
+        "kw:a-b",
+        "kw:a b",
+        "item:",
+        "origin:arg:",
+        "origin:0",
+        "param:",
+        "Receiver",
+        "decorated:path",
+        "arg:0 ",
+    ] {
+        assert_eq!(
+            check(text),
+            format!(
+                "`{text}` is not a selector; the selectors are arg:<i>, kw:<name>, receiver, \
+                 origin:arg:<i>, decorated, decorated:name, param:<i>, result, assigned, key \
+                 and item:<key>"
+            ),
+            "{text}"
+        );
+    }
+}

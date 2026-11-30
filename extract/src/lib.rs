@@ -4,9 +4,11 @@
 
 mod anchor;
 mod build;
+mod pack;
 mod python;
 
 pub use build::{BuildModel, Member, ProjectFiles, Root, Workspace, build_model, workspace};
+pub use pack::{DeclarationError, Declared, Versions, VersionsError, read_declaration};
 pub use python::{
     DistRecord, Environment, Obligations, PythonFile, ResolveError, Sites, extract_obligations,
     extract_sites,

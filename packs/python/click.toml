@@ -1,0 +1,12 @@
+# Stopgap: a hand-written declaration, until mentalc builds full packs from
+# a library's own source and documentation (specification 6.6).
+package = "click"
+versions = ">=8.0, <9"
+closed = true
+
+[[slot]]
+symbol = "click.core:Group.command"
+entry = "command"
+handler = "decorated"
+name = "decorated:name"
+group = "receiver"
