@@ -74,6 +74,13 @@ Log every dependency added, with the reason.
 | wasm32-unknown-unknown | rust toolchain target | The target the core is built for as WebAssembly | 2026-11-30 |
 | elkjs | viewer | Lays out each container's boxes and wires: the only free layout engine with ports, nesting and orthogonal routing ([research](features/2026-11-29-model-viewer/research.md)); EPL-2.0, shipped unmodified with its notice in `viewer/THIRD-PARTY.md` | 2026-11-30 |
 | pixi.js | viewer | Draws the placed scene with WebGPU, else WebGL, behind the viewer's own draw list, so a later renderer replaces it without touching the stage or the skins (owner choice in the spec) | 2026-11-30 |
+| react, react-dom | viewer | The panels around the picture: tree, search, breadcrumb, details and code (owner choice in the spec) | 2026-11-30 |
+| @lezer/common, @lezer/highlight, @lezer/python, @lezer/java | viewer | Highlights the code panel's Python and Java with no editor in the page, about 35 kB per language | 2026-11-30 |
+| @fontsource/cascadia-mono | viewer | Cascadia Mono Medium, the design language's face for code, IDs and labels, served with the viewer (OFL-1.1) | 2026-11-30 |
+| Fixel Display SemiBold, Fixel Text Regular | viewer (files) | The design language's heading and prose faces, from MacPaw's repository at commit `514fd02`, with their OFL-1.1 licence in `viewer/src/app/fonts/`; no package publishes them | 2026-11-30 |
+| @vitejs/plugin-react | viewer (dev) | Builds the React panels with Vite | 2026-11-30 |
+| @types/react, @types/react-dom | viewer (dev) | React's types, for the strict type check | 2026-11-30 |
+| @testing-library/react, @testing-library/dom | viewer (dev) | Tests the panels through what a person sees and does: roles, names, keys | 2026-11-30 |
 | jsdom | viewer (dev) | A DOM for the tests of what runs in the page: the canvas mount's pointer and wheel handling | 2026-11-30 |
 | vite | viewer (dev) | Builds the viewer and resolves its worker scripts by URL (`?url`); its client types type those imports | 2026-11-30 |
 | fast-check | viewer (dev) | Property tests of the view state's URL round trip and, later, of folding | 2026-11-30 |

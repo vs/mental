@@ -33,3 +33,41 @@ export function hit(scene: PlacedScene, point: Point): Key | null {
   look(scene.root, point);
   return found;
 }
+
+/** Where the box of `key` is, in the root container's coordinates; `null` when it is not shown. */
+export function locate(
+  scene: PlacedScene,
+  key: Key,
+): { x: number; y: number; width: number; height: number } | null {
+  const placed = frames(scene);
+  const find = (
+    container: Key,
+    x: number,
+    y: number,
+    scale: number,
+  ): ReturnType<typeof locate> => {
+    const shown = scene.containers.get(container);
+    if (shown === undefined || "failed" in shown) return null;
+    for (const box of shown.boxes) {
+      if (box.key === key) {
+        return {
+          x: x + box.x * scale,
+          y: y + box.y * scale,
+          width: box.width * scale,
+          height: box.height * scale,
+        };
+      }
+      const frame = placed.get(box.key);
+      if (frame === undefined) continue;
+      const inner = find(
+        box.key,
+        x + frame.x * scale,
+        y + frame.y * scale,
+        scale * frame.scale,
+      );
+      if (inner !== null) return inner;
+    }
+    return null;
+  };
+  return find(scene.root, 0, 0, 1);
+}

@@ -122,11 +122,23 @@ function childOn(store: Store, container: Key, key: Key): Key | undefined {
 /** A box's size, from the model alone: its label, and room for what it holds. */
 function size(store: Store, node: Node): { width: number; height: number } {
   const width = Math.min(320, Math.max(96, node.label.length * 7 + 24));
-  const inside = store.children(node.key).length;
-  if (inside === 0) return { width, height: 32 };
-  const side = Math.ceil(Math.sqrt(inside));
-  return { width: Math.max(width, 64 + side * 40), height: 40 + side * 24 };
+  const children = store.children(node.key);
+  if (children.length === 0) return { width, height: 32 };
+  // About the area its container takes once laid out: each child with
+  // ELK's spacing around it, in a shape somewhat wider than tall.
+  const area = children.reduce((sum, child) => {
+    const inner = size(store, child);
+    return sum + (inner.width + 48) * (inner.height + 24);
+  }, 0);
+  const side = Math.sqrt(area);
+  return {
+    width: Math.max(width, Math.round(side * 1.25)),
+    height: Math.round(side / 1.25) + HEADER,
+  };
 }
+
+/** Room at the top of an open box for its label; the renderer's frames leave the same. */
+const HEADER = 22;
 
 /**
  * The container ELK laid out, in its own coordinates. A shape or an edge

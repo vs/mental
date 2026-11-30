@@ -6,6 +6,10 @@ The viewer ships these packages as their authors publish them, unmodified. Each 
 |---|---|---|---|---|
 | elkjs | 0.12.2 | EPL-2.0 OR GPL-3.0-or-later, used under EPL-2.0 | [github.com/kieler/elkjs](https://github.com/kieler/elkjs) | `elk-api.js` in the viewer's script and `elk-worker.min.js` as a file of its own, both unmodified |
 | pixi.js | 8.23.0 | MIT | [github.com/pixijs/pixijs](https://github.com/pixijs/pixijs) | bundled into the viewer's script, unmodified |
+| react, react-dom | 19.3.1 | MIT | [github.com/facebook/react](https://github.com/facebook/react) | bundled into the viewer's script, unmodified |
+| @lezer/common, @lezer/highlight, @lezer/python, @lezer/java | see `pnpm-lock.yaml` | MIT | [github.com/lezer-parser](https://github.com/lezer-parser) | bundled into the viewer's script, unmodified |
+| Cascadia Mono (@fontsource/cascadia-mono) | 5.3.0 | OFL-1.1 | [github.com/microsoft/cascadia-code](https://github.com/microsoft/cascadia-code) | font files beside the viewer, unmodified |
+| Fixel Display, Fixel Text | commit `514fd02` | OFL-1.1 | [github.com/MacPaw/Fixel](https://github.com/MacPaw/Fixel) | font files beside the viewer, unmodified; the licence is `src/app/fonts/Fixel-OFL.txt` |
 
 ## elkjs
 

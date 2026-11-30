@@ -13,7 +13,12 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
     "@swc/core": "^1.16.22",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
     "@vitest/coverage-v8": "^5.1.2",
     "dependency-cruiser": "^18.9.0",
     "fast-check": "^4.11.0",
@@ -26,7 +31,14 @@
   },
   "packageManager": "pnpm@12.21.0",
   "dependencies": {
+    "@fontsource/cascadia-mono": "5.3.0",
+    "@lezer/common": "^1.5.7",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/java": "^1.2.1",
+    "@lezer/python": "^1.1.20",
     "elkjs": "0.12.2",
-    "pixi.js": "^8.23.0"
+    "pixi.js": "^8.23.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

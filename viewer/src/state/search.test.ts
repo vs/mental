@@ -1,7 +1,11 @@
 import { expect, test } from "vitest";
 import { snapshotOf } from "../../tests/reference.js";
-import { search } from "./search.js";
-import { index } from "./store.js";
+import { search as searchNodes } from "./search.js";
+import { index, type Key, type Store } from "./store.js";
+
+function search(store: Store, query: string, limit: number): Key[] {
+  return searchNodes(store, query, limit).map((node) => node.key);
+}
 
 const store = index(snapshotOf("report-jobs"));
 const UNIT = "reports/unit:reports";

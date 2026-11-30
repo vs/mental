@@ -41,6 +41,15 @@ run = [
   "wasm-bindgen --target web --out-dir viewer/src/core/pkg target/wasm/wasm32-unknown-unknown/release/mentaldbg.wasm",
 ]
 
+[tasks.viewer]
+description = "Build report-jobs' model and the viewer, then serve them on 127.0.0.1"
+depends = ["generate"]
+run = [
+  "cd examples/report-jobs && uv sync --locked && cargo run --quiet -p mental-mentalc -- build",
+  "pnpm --dir viewer exec vite build",
+  "cargo run --quiet -p mental-mentaldbg -- serve examples/report-jobs --ui viewer/dist",
+]
+
 [tasks."check:actions"]
 run = "jactionlint"
 

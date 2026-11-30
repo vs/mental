@@ -191,3 +191,14 @@ test("a view mounted twice keeps its own state", async () => {
   first.destroy();
   expect(second.click(5, 5)).toEqual({ x: 5, y: 5 });
 });
+
+test("centerOn brings a scene rectangle to the middle, at the zoom it has", async () => {
+  const canvas = withParent();
+  Object.defineProperty(canvas, "clientWidth", { value: 400 });
+  Object.defineProperty(canvas, "clientHeight", { value: 200 });
+  const { view, click, wheel } = await mounted(canvas);
+  wheel(-500 * Math.log(2));
+  view.centerOn({ x: 100, y: 50, width: 20, height: 10 });
+  expect(click(200, 100)?.x).toBeCloseTo(110);
+  expect(click(200, 100)?.y).toBeCloseTo(55);
+});

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { PlacedScene } from "../stage/scene.js";
-import { hit } from "./hit.js";
+import { hit, locate } from "./hit.js";
 
 const box = (key: string, x: number, y: number, open = false) => ({
   key,
@@ -79,6 +79,30 @@ test("hit_misses_outside", () => {
         containers: new Map([["s", { key: "s", failed: "x", boxes: 2 }]]),
       },
       { x: 0, y: 0 },
+    ),
+  ).toBeNull();
+});
+
+test("locate finds a box through the frames of open boxes", () => {
+  expect(locate(scene, "s/b")).toEqual({
+    x: 300,
+    y: 0,
+    width: 200,
+    height: 100,
+  });
+  const scale = Math.min(1, (200 - 8) / 192, (100 - 22 - 4) / 78);
+  const inner = locate(scene, "s/a/two");
+  expect(inner?.x).toBeCloseTo((200 - 192 * scale) / 2 + 100 * scale);
+  expect(inner?.y).toBeCloseTo(22);
+  expect(inner?.width).toBeCloseTo(50 * scale);
+  expect(locate(scene, "s/missing")).toBeNull();
+  expect(
+    locate(
+      {
+        root: "s",
+        containers: new Map([["s", { key: "s", failed: "x", boxes: 2 }]]),
+      },
+      "s/a",
     ),
   ).toBeNull();
 });
