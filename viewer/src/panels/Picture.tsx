@@ -43,6 +43,8 @@ export function Picture({ scene, store, view, related, onPick }: Props) {
   useEffect(() => {
     if (drawing === null || scene === null) return;
     drawing.draw(drawList(scene, store, view, related));
+    // For profiles and `mise run viewer:bench`: when each picture is drawn.
+    performance.mark("picture-drawn");
   }, [drawing, scene, store, view, related]);
 
   // Apart from drawing: a parent passes a new handler on every render.

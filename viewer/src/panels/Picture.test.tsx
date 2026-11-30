@@ -178,6 +178,36 @@ test("a new pick handler alone does not redraw, and picks reach the newest", asy
   expect(latest).toHaveBeenCalledWith("s/a");
 });
 
+test("each drawn picture leaves a mark for profiles and the bench", async () => {
+  performance.clearMarks("picture-drawn");
+  render(
+    <Picture
+      scene={null}
+      store={store}
+      view={view("s")}
+      related={null}
+      onPick={() => {}}
+    />,
+  );
+  await act(async () => {});
+  expect(performance.getEntriesByName("picture-drawn")).toHaveLength(0);
+  cleanup();
+  render(
+    <Picture
+      scene={scene}
+      store={store}
+      view={view("s")}
+      related={null}
+      onPick={() => {}}
+    />,
+  );
+  await act(async () => {});
+  expect(performance.getEntriesByName("picture-drawn")).toHaveLength(
+    canvas.drawn.length,
+  );
+  expect(canvas.drawn.length).toBeGreaterThan(0);
+});
+
 test("a system whose layout failed brings nothing into view", async () => {
   const failed: PlacedScene = {
     root: "s",

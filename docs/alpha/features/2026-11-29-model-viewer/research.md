@@ -242,3 +242,30 @@ Inside A, two further choices:
 
 - **Drawing.** Our own SVG renderer over ELK's geometry keeps the scene (boxes, ports, polylines) as data, which is what a GPU player later draws; pan, zoom, hit testing and folding are ours to write and test. React Flow or JointJS give those on day one, and are replaced whole when the player comes.
 - **Layout.** elkjs in a worker is mature and slow, with no way to cancel. elk-rs is fast by its own figures, could lay out natively in the server, and is nine months old with one author. Both speak ELK JSON, so the choice can be measured on a real model and changed later. Either way ELK's licence, EPL-2.0, is a weak copyleft that this repository, "All rights reserved", has to carry a notice for.
+
+## 6. Measured
+
+`mise run viewer:bench` on 2026-11-30: an Apple M2 Max, macOS 27.2.1, Chrome 158.0.8127.37 drawing through ANGLE on Metal (WebGPU present), Node 26.13.1. The model is generated from report-jobs' sites under new names: 5,000 sites in 500 files, one unit, 40 pins, every anchor `exact` (`viewer/bench/generate.ts`). Three runs:
+
+| Measure | Target | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| `snapshot` natively, median of 5 | 500 ms | 22.4 ms | 21.9 ms | 23.2 ms |
+| The core as WebAssembly in Node's V8, median of 5 | 1,500 ms | 60.8 ms | 61.4 ms | 63.1 ms |
+| Navigation to the first picture | 1,000 ms | 3,803 ms | 3,874 ms | 3,838 ms |
+| A click in the tree to the new focus drawn, median of 5 | 100 ms | 15.4 ms | 14.9 ms | 15.5 ms |
+| Frame time while panning, 99th percentile of 300 | 16.7 ms | 16.8 ms | 16.8 ms | 16.8 ms |
+
+How each is taken:
+
+- The core is timed in Node's V8, the engine Chrome runs, because the page loads it inside a worker in a bundled chunk it does not expose.
+- The page's numbers come from the `picture-drawn` mark the picture leaves after each draw. That is the time the draw is handed to PixiJS, which renders on its next frame, at most 16.7 ms later.
+- The frame time is the gap between animation frames while synthetic pointer moves pan the picture. 16.8 ms is the display's 60 Hz interval plus timestamp jitter: no frame took two intervals.
+
+**The first picture misses its target, and ELK is the reason.** For 3.7 of the 4.4 s the page takes to load, the main thread is idle, waiting on a worker. The core takes 60 ms of that. The rest is ELK laying out the unit's container, 546 boxes and 1,891 wires, in one pass: 5.3 s in Node, about 3.5 s in Chrome's worker. The first picture waits for every shown container, so the system's own one-box container waits behind the unit. Ways to bring it under 1 s, for the owner to choose:
+
+- Draw each container as its layout arrives.
+- Lay out a large container with a cheaper ELK algorithm, or route its wires afterwards.
+- Keep layouts across reloads, keyed by the container's contents.
+- Measure elk-rs, from section 3.
+
+The bench also found a bug, which was fixed: the picture redrew every second with nothing changed. The revision poll re-rendered the app, and the picture's draw depended on the pick handler, a new function on each render. Each redraw rebuilt every label's texture on the GPU, a frame of about 400 ms. Before the fix, panning's 99th percentile was 417 ms.

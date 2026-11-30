@@ -758,7 +758,7 @@ Products (Mental for Claude Code, Mental for Codex, Mental Desktop) are thin she
 | 6 | **Levels.** Step classes, the step map, names, charters, the pair check | the race is shown at the goal level as "delivered twice" and its cause at the move level | names |
 | 7 | **Debugger.** Sessions, the terminal debugger, MCP tools | a person and an agent step the witness together | no |
 
-The viewer follows milestone 7.
+The viewer's model half does not wait for these milestones: it shows the model as far as the milestones have built it, and a kind a milestone adds gets its mapping in the snapshot then ([specification](alpha/features/2026-11-29-model-viewer/specification.md); `mise run viewer`). Its trace half follows milestone 7.
 
 ### 14.3 What to measure along the way
 
@@ -779,7 +779,7 @@ Resolution outcomes per site kind and root causes per repository; LLM calls and 
 | **Reading commits without a checkout; several repositories; sharing models; a pack registry** | — |
 | **Deployment** | artifacts, launches, configuration inputs and replica counts, read from Dockerfiles and compose files; the chain from source to running process, checked against a deployed artifact's digest; a space of alternative deployments |
 | **Observed traces** | aligning logs and tracing data with model steps |
-| **The viewer; the desktop product; more languages** | Java's sites are decided ([6.7](#67-java-sites)) and [`examples/report-jobs-java`](../examples/report-jobs-java/) has its reference; its build model and checker are open |
+| **The viewer's trace half; the desktop product; more languages** | The model half is built ([13](#13-mentaldbg-and-the-viewer)). On a generated model of 5,000 sites its first picture takes 3.8 s against a 1 s target, held up by laying out a 546-box container ([measured](alpha/features/2026-11-29-model-viewer/research.md#6-measured)). Java's sites are decided ([6.7](#67-java-sites)) and [`examples/report-jobs-java`](../examples/report-jobs-java/) has its reference; its build model and checker are open |
 
 ### 15.2 Experiments
 

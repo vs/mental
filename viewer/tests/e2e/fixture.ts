@@ -7,7 +7,38 @@ import { fileURLToPath } from "node:url";
 import { test as base, type Page } from "@playwright/test";
 import { project } from "../reference.js";
 
-const repository = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+export const repository = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../..",
+);
+
+/**
+ * `mentaldbg serve` on `dir` with the built viewer, and how to stop it. The
+ * binary is built by `mise run viewer:e2e` or `viewer:bench`, so the tests
+ * do not wait on cargo.
+ */
+export async function serve(
+  dir: string,
+): Promise<{ url: string; stop: () => void }> {
+  const server = spawn(
+    join(repository, "target/debug/mentaldbg"),
+    ["serve", dir, "--ui", join(repository, "viewer/dist")],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const url = await new Promise<string>((resolve, reject) => {
+    server.once("exit", (code) =>
+      reject(new Error(`mentaldbg serve exited with ${code}`)),
+    );
+    createInterface({ input: server.stdout }).once("line", resolve);
+  });
+  return { url, stop: () => server.kill() };
+}
+
+/** Writes `text` at `path` under `dir`, making its folders. */
+export function writeUnder(dir: string, path: string, text: string): void {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), text);
+}
 
 /** A copy of report-jobs with its reference model as `.mental/`, served on 127.0.0.1. */
 export type Served = {
@@ -20,25 +51,11 @@ export const test = base.extend<{ served: Served }>({
   // Playwright reads this parameter as a pattern to learn what a fixture needs.
   served: async ({ baseURL: _none }, use) => {
     const dir = mkdtempSync(join(tmpdir(), "mental-viewer-"));
-    const write = (path: string, text: string) => {
-      mkdirSync(dirname(join(dir, path)), { recursive: true });
-      writeFileSync(join(dir, path), text);
-    };
+    const write = (path: string, text: string) => writeUnder(dir, path, text);
     for (const file of project("report-jobs")) write(file.path, file.text);
-    // Built by `mise run viewer:e2e`, so the tests do not wait on cargo.
-    const server = spawn(
-      join(repository, "target/debug/mentaldbg"),
-      ["serve", dir, "--ui", join(repository, "viewer/dist")],
-      { stdio: ["ignore", "pipe", "inherit"] },
-    );
-    const url = await new Promise<string>((resolve, reject) => {
-      server.once("exit", (code) =>
-        reject(new Error(`mentaldbg serve exited with ${code}`)),
-      );
-      createInterface({ input: server.stdout }).once("line", resolve);
-    });
-    await use({ url, dir, write });
-    server.kill();
+    const server = await serve(dir);
+    await use({ url: server.url, dir, write });
+    server.stop();
     rmSync(dir, { recursive: true, force: true });
   },
 });

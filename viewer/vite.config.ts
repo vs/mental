@@ -8,6 +8,6 @@ export default defineConfig({
   base: "./",
   build: { outDir: "dist", emptyOutDir: true, target: "es2022" },
   worker: { format: "es" },
-  // The end-to-end tests run in a browser through Playwright, not here.
-  test: { exclude: [...configDefaults.exclude, "tests/e2e/**"] },
+  // The end-to-end tests and the bench run in a browser through Playwright.
+  test: { exclude: [...configDefaults.exclude, "tests/e2e/**", "bench/**"] },
 });
