@@ -1000,6 +1000,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mental-mentaldbg"
+version = "0.1.0"
+
+[[package]]
 name = "mental-model"
 version = "0.1.0"
 dependencies = [
