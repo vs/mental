@@ -65,12 +65,18 @@ Mental compiles a repository into a model of the system that you can run: play a
 
 ## Stack rules
 
-### rust (model, extract, mentalc)
+### rust (model, extract, mentalc, mentaldbg)
 
 - **rust:cargo-for-dependencies**: Declare each dependency once, in `[workspace.dependencies]` of the root Cargo.toml, and name it in a member with `foo.workspace = true`; add and remove them with cargo commands where cargo supports it, never by copying versions into a member.
 - **rust:typed-boundaries**: Parse external input (arguments, environment, files, JSON) into typed structs at the boundary (clap and serde derives); don't pass `serde_json::Value` or raw strings inward.
 - **rust:errors-with-context**: A library returns its own error enum; a binary adds context to each error it passes up, saying what failed and how to fix it. `expect()` only for an invariant, with a message naming it.
 - **rust:tests-beside-code**: Put a module's unit tests in a `tests.rs` file beside it (`#[cfg(test)] mod tests;`), not inline, and behavior through the public API in `tests/`.
+
+### typescript (viewer)
+
+- **typescript:top-level-imports**: Import at the top of the file only: no `await import()` and no `import("pkg").Type` in types.
+- **typescript:unknown-at-boundaries**: External data (JSON, request bodies, environment) enters as `unknown` and is narrowed by a schema or a type guard, never by `as`.
+- **typescript:pnpm-for-dependencies**: Add and remove dependencies with `pnpm add` and `pnpm remove`, and don't approve a dependency's install scripts (`pnpm approve-builds`) without asking the user.
 
 ## Commands
 
@@ -119,6 +125,36 @@ Code: `mentalc/**/*.rs`. Tests: `mentalc/tests/**/*.rs`, `mentalc/**/tests.rs`. 
 | structure | `cargo machete` |
 | run | `cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc -- build` |
 
+### mentaldbg (rust, `mentaldbg/`)
+
+Code: `mentaldbg/**/*.rs`. Tests: `mentaldbg/tests/**/*.rs`, `mentaldbg/**/tests.rs`. Not checked: `mentaldbg/**/.*/**`, `mentaldbg/**/target/**`.
+
+| Step | Command |
+|---|---|
+| setup | `cargo fetch` |
+| test | `cargo test` |
+| lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
+| format | `cargo fmt` |
+| format_check | `cargo fmt --check` |
+| typecheck | `cargo check --all-targets` |
+| structure | `cargo machete` |
+| run | add when the entry point exists |
+
+### viewer (typescript, `viewer/`)
+
+Code: `viewer/**/*.ts`, `viewer/**/*.tsx`. Tests: `viewer/tests/**/*.ts`, `viewer/tests/**/*.tsx`, `viewer/**/*.test.ts`, `viewer/**/*.test.tsx`. Not checked: `viewer/**/.*/**`, `viewer/**/node_modules/**`, `viewer/**/dist/**`, `viewer/**/build/**`, `viewer/**/coverage/**`, `viewer/**/*.config.ts`, `viewer/**/*.config.mts`.
+
+| Step | Command |
+|---|---|
+| setup | `pnpm install` |
+| test | `pnpm vitest run` |
+| lint | `pnpm biome lint --error-on-warnings .` |
+| format | `pnpm biome format --write .` |
+| format_check | `pnpm biome format .` |
+| typecheck | `pnpm tsc --noEmit` |
+| structure | `pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .` |
+| run | add when the entry point exists |
+
 Not code: `examples/`, `docs/research/*/experiments/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
 
 Run every check: `mise run check` (CI runs the same checks).
@@ -135,7 +171,7 @@ The hooks leave the full test suites to one checkpoint: before your work reaches
 
 ## Commits
 
-Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: model, extract, mentalc, mentalvm, spec, research, plans, guidelines, examples, resolution, glossary, findings, report-jobs, or another area it touches, enforced by the commit-msg hook. Work on a short-lived branch and open a pull request into main; don't commit to main directly.
+Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: model, extract, mentalc, mentalvm, mentaldbg, viewer, spec, research, plans, guidelines, examples, resolution, glossary, findings, report-jobs, or another area it touches, enforced by the commit-msg hook. Work on a short-lived branch and open a pull request into main; don't commit to main directly.
 
 ## Docs
 
