@@ -107,7 +107,7 @@ export function App({ source: served, build, layout }: Props) {
   return (
     <div className="app">
       <header className="app-top">
-        <span className="app-name">Mental</span>
+        <h1 className="app-name">Mental</h1>
         {loaded !== null && (
           <>
             <Search

@@ -79,6 +79,7 @@ button {
 }
 
 .app-name {
+  margin: 0;
   font: 600 15px var(--heading);
   letter-spacing: -0.025em;
 }

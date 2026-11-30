@@ -85,3 +85,5 @@ Log every dependency added, with the reason.
 | vite | viewer (dev) | Builds the viewer and resolves its worker scripts by URL (`?url`); its client types type those imports | 2026-11-30 |
 | fast-check | viewer (dev) | Property tests of the view state's URL round trip and, later, of folding | 2026-11-30 |
 | json-schema-to-typescript | viewer (dev) | Generates the viewer's TypeScript types from the JSON Schema that mentaldbg prints | 2026-11-30 |
+| @playwright/test | viewer (dev) | Drives the built viewer through the real `mentaldbg serve` in the machine's Chrome (`mise run viewer:e2e`), with no browser download | 2026-11-30 |
+| @axe-core/playwright | viewer (dev) | Checks the running viewer for accessibility problems in the end-to-end tests (F15) | 2026-11-30 |

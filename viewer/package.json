@@ -11,7 +11,9 @@
     "contract": "json2ts --no-additionalProperties -i src/contract/snapshot.schema.json -o src/contract/snapshot.ts && json2ts --no-additionalProperties -i src/contract/project.schema.json -o src/contract/project.ts && biome format --write src/contract"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@biomejs/biome": "^2.6.9",
+    "@playwright/test": "^1.65.1",
     "@swc/core": "^1.16.22",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",

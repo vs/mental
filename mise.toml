@@ -50,6 +50,15 @@ run = [
   "cargo run --quiet -p mental-mentaldbg -- serve examples/report-jobs --ui viewer/dist",
 ]
 
+[tasks."viewer:e2e"]
+description = "Drive the built viewer through the real mentaldbg serve, in this machine's Chrome"
+depends = ["generate"]
+run = [
+  "cargo build --quiet -p mental-mentaldbg",
+  "pnpm --dir viewer exec vite build",
+  "pnpm --dir viewer exec playwright test",
+]
+
 [tasks."check:actions"]
 run = "jactionlint"
 
