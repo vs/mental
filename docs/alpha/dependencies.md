@@ -66,4 +66,8 @@ Log every dependency added, with the reason.
 | schemars | mentaldbg (`cli` feature) | Writes the JSON Schema of the snapshot and the project payload from their Rust types, so the viewer's TypeScript types are generated and never copied | 2026-11-30 |
 | clap | mentaldbg (`cli` feature) | The command line, derived from typed structs, as in mentalc | 2026-11-30 |
 | anyhow | mentaldbg (`cli` feature) | Adds what failed and how to fix it to each error the binary reports | 2026-11-30 |
+| wasm-bindgen | mentaldbg (`wasm` feature) | Exports the snapshot core to JavaScript, so the viewer runs it in a browser worker | 2026-11-30 |
+| wasm-bindgen CLI 0.2.130 | repository (mise) | Writes the JavaScript glue of the core's WebAssembly build in `mise run generate`; its version must equal the crate's | 2026-11-30 |
+| node 26.13.1, pnpm 12.21.0 | repository (mise) | `mise run generate` writes the viewer's contract in CI's repository job, which has no Node of its own | 2026-11-30 |
+| wasm32-unknown-unknown | rust toolchain target | The target the core is built for as WebAssembly | 2026-11-30 |
 | json-schema-to-typescript | viewer (dev) | Generates the viewer's TypeScript types from the JSON Schema that mentaldbg prints | 2026-11-30 |

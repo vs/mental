@@ -8,6 +8,8 @@
 mod cli;
 mod project;
 mod snapshot;
+#[cfg(feature = "wasm")]
+mod wasm;
 
 #[cfg(feature = "cli")]
 pub use cli::{Cli, Command, Contract, run};
@@ -16,3 +18,5 @@ pub use snapshot::{
     Edge, Field, File, Node, NodeAnchor, NodeDiagnostic, NodeKind, Severity, Snapshot,
     SnapshotError, Source, Status, snapshot,
 };
+#[cfg(feature = "wasm")]
+pub use wasm::snapshot_json;

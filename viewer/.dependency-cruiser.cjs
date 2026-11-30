@@ -30,7 +30,8 @@ module.exports = {
   options: {
     doNotFollow: { path: "node_modules" },
     exclude: {
-      path: "(^|/)(\\.[^/]+|node_modules|dist|build|coverage)/|\\.config\\.m?ts$",
+      // src/core/pkg is mentaldbg's core and its glue, written by wasm-bindgen.
+      path: "(^|/)(\\.[^/]+|node_modules|dist|build|coverage)/|\\.config\\.m?ts$|^src/core/pkg/",
     },
     // dependency-cruiser reads TypeScript through the typescript package only
     // up to 6.x; swc reads every version, so no import goes unseen.

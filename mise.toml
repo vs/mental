@@ -22,6 +22,9 @@ lychee = "0.24.2"
 # `generate` runs the viewer's contract script, in CI's repository job too.
 node = "26.13.1"
 pnpm = "12.21.0"
+# Writes the JavaScript glue of mentaldbg's WebAssembly core; its version
+# must equal the wasm-bindgen crate's in Cargo.lock.
+"github:wasm-bindgen/wasm-bindgen" = "0.2.130"
 
 [tasks]
 
@@ -32,6 +35,10 @@ run = [
   "cargo run --quiet -p mental-mentaldbg -- schema project > viewer/src/contract/project.schema.json",
   "pnpm --dir viewer install --frozen-lockfile",
   "pnpm --dir viewer contract",
+  # The core as WebAssembly, in a target folder of its own; the cargo home
+  # is remapped so the bytes are the same on every machine.
+  'CARGO_TARGET_DIR=target/wasm RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" cargo build --quiet --release --lib -p mental-mentaldbg --target wasm32-unknown-unknown --no-default-features --features wasm',
+  "wasm-bindgen --target web --out-dir viewer/src/core/pkg target/wasm/wasm32-unknown-unknown/release/mentaldbg.wasm",
 ]
 
 [tasks."check:actions"]
