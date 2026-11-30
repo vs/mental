@@ -237,7 +237,7 @@ pub fn snapshot(files: &[File<'_>]) -> Result<Snapshot, SnapshotError> {
         tree.site(site)?;
     }
     for diagnostic in &diagnostics {
-        tree.diagnostic(diagnostic, &root, first);
+        tree.diagnostic(diagnostic, &root, &units, first);
     }
 
     let nodes: Vec<Node> = tree.nodes.into_values().collect();
@@ -435,8 +435,15 @@ impl Tree<'_> {
     }
 
     /// Puts a diagnostic on the node of the record it names, else on the
-    /// node of the file it names, else on the system.
-    fn diagnostic(&mut self, diagnostic: &Diagnostic, root: &str, first: &BuildUnit) {
+    /// node of the file it names, under the unit whose folder holds it (the
+    /// first unit when none does), else on the system.
+    fn diagnostic(
+        &mut self,
+        diagnostic: &Diagnostic,
+        root: &str,
+        units: &[BuildUnit],
+        first: &BuildUnit,
+    ) {
         let named = diagnostic
             .id
             .as_ref()
@@ -444,7 +451,7 @@ impl Tree<'_> {
             .filter(|id| self.nodes.contains_key(*id));
         let key = match (named, &diagnostic.at) {
             (Some(id), _) => id.to_owned(),
-            (None, Some(at)) => self.file(first.id.as_str(), &at.path),
+            (None, Some(at)) => self.file(holder(units, first, &at.path).id.as_str(), &at.path),
             (None, None) => root.to_owned(),
         };
         let severity = match diagnostic.code.severity() {
@@ -462,6 +469,22 @@ impl Tree<'_> {
                 lines: diagnostic.at.as_ref().map(|at| at.lines.into()),
             });
     }
+}
+
+/// The unit whose folder holds `path`, the deepest when folders nest; the
+/// first unit when none does.
+fn holder<'a>(units: &'a [BuildUnit], first: &'a BuildUnit, path: &str) -> &'a BuildUnit {
+    let holds = |dir: &str| {
+        dir == "."
+            || path
+                .strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    units
+        .iter()
+        .filter(|unit| holds(&unit.dir))
+        .max_by_key(|unit| if unit.dir == "." { 0 } else { unit.dir.len() })
+        .unwrap_or(first)
 }
 
 /// A node that stands for no record.

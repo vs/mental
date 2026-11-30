@@ -355,6 +355,68 @@ fn f1_diagnostic_goes_to_record_file_or_system() {
 }
 
 #[test]
+fn f1_a_placed_diagnostic_goes_to_the_unit_whose_folder_holds_it() {
+    // In ID order, as the model holds them: the first unit is `api`, and
+    // the workspace root's `.` holds whatever no member does.
+    let units = [
+        r#"{"id":"shop/unit:api","dir":"api","roots":["."],"source":"extractor"}"#,
+        r#"{"id":"shop/unit:shop","dir":".","roots":["."],"source":"extractor"}"#,
+        r#"{"id":"shop/unit:worker","dir":"worker","roots":["."],"source":"extractor"}"#,
+    ];
+    let diagnostics = [
+        r#"{"code":"syntax-error","at":{"path":"api/x.py","lines":[1,1]},"message":"in api"}"#,
+        r#"{"code":"syntax-error","at":{"path":"worker/src/jobs.py","lines":[1,1]},"message":"in worker"}"#,
+        r#"{"code":"syntax-error","at":{"path":"workers/y.py","lines":[1,1]},"message":"in the root"}"#,
+    ];
+    let snapshot = Model {
+        units: &units,
+        diagnostics: &diagnostics,
+        ..Model::default()
+    }
+    .snapshot()
+    .unwrap();
+    for (key, message) in [
+        ("shop/unit:worker#file:worker/src/jobs.py", "in worker"),
+        ("shop/unit:api#file:api/x.py", "in api"),
+        ("shop/unit:shop#file:workers/y.py", "in the root"),
+    ] {
+        assert_eq!(
+            node(&snapshot, key).diagnostics[0].message,
+            message,
+            "{key}"
+        );
+    }
+    assert!(
+        !snapshot
+            .nodes
+            .iter()
+            .any(|node| node.key == "shop/unit:shop#file:worker/src/jobs.py"),
+        "the root unit, first, took worker's file"
+    );
+}
+
+#[test]
+fn f1_a_placed_diagnostic_no_unit_holds_goes_to_the_first() {
+    let units = [
+        r#"{"id":"shop/unit:api","dir":"api","roots":["."],"source":"extractor"}"#,
+        r#"{"id":"shop/unit:worker","dir":"worker","roots":["."],"source":"extractor"}"#,
+    ];
+    let diagnostics =
+        [r#"{"code":"syntax-error","at":{"path":"tools/z.py","lines":[1,1]},"message":"outside"}"#];
+    let snapshot = Model {
+        units: &units,
+        diagnostics: &diagnostics,
+        ..Model::default()
+    }
+    .snapshot()
+    .unwrap();
+    assert_eq!(
+        node(&snapshot, "shop/unit:api#file:tools/z.py").diagnostics[0].message,
+        "outside"
+    );
+}
+
+#[test]
 fn f2_anchor_status_is_carried() {
     let anchors = [
         anchor("shop/unit:shop", "pyproject.toml", 1, "[project]"),
