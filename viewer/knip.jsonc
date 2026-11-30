@@ -4,7 +4,7 @@
   "entry": ["tests/**/*.{ts,tsx}", "bench/*.spec.ts", "src/core/worker.ts"],
   // The generated contract exports each type its schema names, the inner
   // ones used by the outer; an unused contract file is still reported.
-  "ignoreExportsUsedInFile": { "interface": true, "type": true },
+  "ignoreIssues": { "src/contract/*.ts": ["types"] },
   "project": ["**/*.{ts,tsx}", "!**/*.config.{ts,mts}"],
   // Knip can't see that dependency-cruiser loads @swc/core: its config's
   // `parser: "swc"` is how it reads TypeScript 7 sources.
