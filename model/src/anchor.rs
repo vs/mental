@@ -21,18 +21,6 @@ impl Lines {
     }
 }
 
-impl Lines {
-    #[must_use]
-    pub fn first(self) -> u32 {
-        self.first
-    }
-
-    #[must_use]
-    pub fn last(self) -> u32 {
-        self.last
-    }
-}
-
 impl TryFrom<[u32; 2]> for Lines {
     type Error = &'static str;
 

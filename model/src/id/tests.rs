@@ -329,7 +329,7 @@ fn kind_is_the_last_prefix() {
 
 #[test]
 fn every_kind_has_its_own_name() {
-    let mut names: Vec<&str> = Kind::ALL.into_iter().map(Kind::as_str).collect();
+    let mut names: Vec<&str> = Kind::ALL.into_iter().map(Kind::prefix).collect();
     assert_eq!(names[..3], ["unit", "pin", "site"]);
     names.sort_unstable();
     names.dedup();

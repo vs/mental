@@ -83,7 +83,7 @@ fn anchor(first: u32, last: u32, quote: &str) -> Anchor {
 fn status(first: u32, last: u32, quote: &str, text: &str) -> String {
     match anchor(first, last, quote).status(Some(text)) {
         AnchorStatus::Exact => "exact".to_owned(),
-        AnchorStatus::Moved(lines) => format!("moved to {}-{}", lines.first(), lines.last()),
+        AnchorStatus::Moved(lines) => format!("moved to {}-{}", lines.first, lines.last),
         AnchorStatus::Broken => "broken".to_owned(),
     }
 }
@@ -168,7 +168,7 @@ proptest::proptest! {
             .collect();
         let quoted: Vec<&str> = lines[from..to].iter().map(String::as_str).collect();
         let holds = |place: Lines| {
-            shifted.get(place.first() as usize - 1..place.last() as usize) == Some(&quoted[..])
+            shifted.get(place.first as usize - 1..place.last as usize) == Some(&quoted[..])
         };
         let copies = shifted.windows(quoted.len()).filter(|window| *window == quoted).count();
         let there = Lines::new(first + added, last + added).unwrap();
