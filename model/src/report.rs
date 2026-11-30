@@ -29,8 +29,8 @@ pub struct Tally {
 impl Tally {
     fn count(&mut self, outcome: &Outcome) {
         match outcome {
-            Outcome::Resolved { .. } => self.resolved += 1,
-            Outcome::External { .. } => self.external += 1,
+            Outcome::Resolved(_) => self.resolved += 1,
+            Outcome::External(_) => self.external += 1,
             Outcome::Unresolved { reason } => *self.unresolved.entry(*reason).or_default() += 1,
         }
     }

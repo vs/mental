@@ -14,7 +14,8 @@ pub use anchor::{Anchor, Lines};
 pub use diagnostic::{Code, Diagnostic, Location, Severity};
 pub use id::{Id, IdError, IdReason, Kind, Slug, slugify};
 pub use record::{
-    BuildUnit, Checker, Lock, Origin, Outcome, Package, Pin, Python, PythonFrom, Reason, Site,
-    SiteKind, Source,
+    BuildUnit, Call, Checker, Config, Definition, Effect, EffectKind, Entry, EntryKind, External,
+    Field, Lock, Obligation, ObligationKind, Origin, Outcome, PackClass, PackUse, Package, Pin,
+    Python, PythonFrom, Reason, Setting, Site, SiteKind, Source, Touched, Written,
 };
 pub use report::{Resolution, Tally};

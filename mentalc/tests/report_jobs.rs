@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use insta_cmd::assert_cmd_snapshot;
-use mental_model::{Outcome, Site, SiteKind, jsonl};
+use mental_model::{Definition, Outcome, Site, SiteKind, jsonl};
 use tempfile::TempDir;
 
 const SITE_PACKAGES: &str = "lib/python3.12/site-packages";
@@ -108,10 +108,10 @@ fn r1_report_jobs_builds_to_its_reference_twice_alike() {
     for outcome in status_writes {
         assert_eq!(
             *outcome,
-            Outcome::Resolved {
+            Outcome::Resolved(Definition {
                 module: "app.models".to_owned(),
                 name: "Report".to_owned(),
-            }
+            })
         );
     }
     let files = [

@@ -385,7 +385,7 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | X8 Conservation | principle:extractors-never-guess | oracle test |
 | X9 Extract never guesses | principle:extractors-never-guess | fixtures; reviewer |
 | X10 No library names in Rust | tidy:extract_no_library_names | |
-| X11 Closed access-path grammar | reviewer | parser tests; round-trip property |
+| X11 Closed set of rule kinds | reviewer | parser tests; the symbol check |
 | X12 Generic effect kinds | reviewer | serde rejects unknown values |
 | X13 Exhaustive obligation match | clippy:wildcard_enum_match_arm (module attribute) | |
 | X14 Exception-edge economy | reviewer | fixtures; snapshots |

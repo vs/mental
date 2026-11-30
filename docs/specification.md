@@ -292,20 +292,53 @@ A write or test through an **accessor**, a method whose whole body is one assign
 
 Extractors never guess. A fact carries an anchor, and output is deterministic.
 
+**Fact records.** Each fact is a record under its build unit. A definition is written as in a site's outcome, by `module` and `name`. A field the code gives no value for is left out.
+
+| Kind | ID | Fields |
+|---|---|---|
+| `entry` | `…/entry:task-app-tasks-generate-report`: the kind and the handler's name; a schedule takes its own name | `kind`, one of four, each holding its own fields: `route` with `handler`, `method` and `path`; `task` with `handler`, `name`, `queue`, `bound`, `max_retries` and `retry_delay`; `schedule` with `starts` (the entry it starts), `name` and `every`; `command` with `handler`, `name` and `group`. Then `site`: the decorator or write that registers it |
+| `effect` | `…/effect:app-tasks-generate-report-callee-s-commit-0`: the slug of its site | `site`; `in`: the function's definition; `kind`: `read`, `write`, `flush`, `send`, `request`, `clock` or `random`; `pending`, on a write held until a flush; `on`: what it touches, one of `store` (the mapped `class`, with `field` when one attribute is touched), `config` (the configuration read that names a bucket or a URL) or `entry` (the entry point a send starts); `values`: what a write can write, each a `member` of an enum or a `literal` as written; `through`: the accessor's definition; `raises`: the exceptions the rule names, as external targets; `timeout` |
+| `field` | `…/field:app-models-report-status`: the owner and the attribute | `owner`: the class's definition; `name`; `tests`: the obligations and effects that test it; `writes`: the effects that write it; `implicit`: the pack rule by which the library writes it |
+| `obligation` | `…/ob:app-tasks-generate-report-condition-report-is-none`: the function, the kind and the text as written | `in`; `kind`: `condition`, `loop`, `handler` or `exit` |
+| `call` | `…/call:app-api-create-report-to-app-tasks-generate-report` | `from`; `to`; `sites` |
+| `config` | `…/config:webhook-url`: the name read | `name`; `required`; `sites` |
+| `setting` | `…/setting:celery-task-acks-late`: the package and the option | `name`; `value`, as written; `site`; `rule`: the pack rule that gives it meaning |
+| `pack` | `…/pack:celery`: the package | `pin`, left out for the standard library; `ecosystem`; `package`; `version`; `format`; `generator`; `digest`; `class`: `modelled` or `inert`; `closed` |
+
+Every fact has a `source`: `extractor`, or `pack` with the `id` of the model's `pack` record, and with `unchecked` when it rests on a member of a pack type ([6.6](#66-packs)). Durations (`every`, `retry_delay`, `timeout`) are whole milliseconds. Sets are sorted. Obligations are counted as sites are: two in one function with one slug get their order, from 0.
+
 ### 6.6 Packs
 
-**Status: Decided** (owner choice, 2026-11-29). The record fields are proposed in the [milestone 2 plan](plans/milestone-2-facts.md).
+**Status: Decided** (owner choice, 2026-11-29).
 
 A **pack** is a model of a library, framework, runtime or outside system. The repository says `session.commit()`; the pack says that this sends the session's pending writes and ends a transaction.
 
 - **A pack is a model.** It is in the model's own format and only `mentalc` writes it; a public pack comes from running `mentalc`. Packs are read and written through the `model` crate alone, so the encoding can change, to a binary one for instance. A pack states the version of the format it is in, as a model does, and `mentalc` refuses a format it does not know and names the fix.
-- **Generated from a declaration.** In version one a pack is generated from a short hand-written **declaration** per library: symbols named as the type checker names them, each with what it is (a slot, an effect, a store, a type, a configuration read), or the statement that the package is inert. `mentalc` checks every symbol against the installed code, and one the pinned version does not have fails the build. A declaration is a claim about meaning; the check proves only that the symbol exists.
+- **Generated from a declaration.** In version one a pack is generated from a short hand-written **declaration** per library: symbols named as the type checker names them, each with what it is (a slot, an effect, a store, a type, a configuration read), or the statement that the package is inert. `mentalc` checks every symbol against the installed code, and one the pinned version does not have fails the build. Where a library builds a type at run time, as boto3 builds a client, a rule gives a **pack type** that the pack defines, chosen by a literal argument, and names its members; those members are not in the code and so are not checked (owner choice, 2026-11-30). A declaration is a claim about meaning; the check proves only that the symbol exists.
 - **Kept in stores.** A pack's **coordinates** are its ecosystem, package, exact version, format version and a hash of what generated it. Stores share one layout of plain files and are read in order: the project store (`.mental/packs/`, never committed), the user store, then generation. Remote stores come later, as the same layout over HTTP ([research](research/pack-repositories/report.md)). Each stored pack records where it came from, and a stored pack never changes: other content has other coordinates.
 - **The model names its packs.** A model holds one record per pack it used, with coordinates and content hash, so every result can say what it rests on.
 - What the interpreter needs (behaviors, channel rules, known mechanisms) are records of the same format, added by the milestone that runs the model.
 - Packs are data and never execute.
 - Framework behavior stays in the pack: request validation (a 422) and unhandled exceptions (a 500) belong to FastAPI's pack, not to the handler (F-S1, F-S8).
 - The SQLAlchemy pack must model session configuration: with expiry on commit, a later attribute read is a read of the store (F-S14).
+
+**In a pack** there are two kinds of record, with IDs that start at the package:
+
+| Kind | ID | Fields |
+|---|---|---|
+| `pack` | `celery` | `ecosystem`; `package`; `version`; `generator`; `class`; `closed`. The format's version is in the pack's `format.json` |
+| `rule` | `celery/rule:celery-app-task-task-delay`: the symbol | `kind`; `symbol`: a definition, or a pack type and its `member`; and by kind, below |
+
+| Rule kind | Says | Fields |
+|---|---|---|
+| `slot` | the symbol registers an entry point | `entry`: the entry's kind; which arguments give the entry's fields |
+| `effect` | a call of the symbol reaches outside | `effect`: the effect's kind; `pending`; what names its target; `raises`; which argument is the timeout |
+| `store` | instances of the symbol's subclasses are stored | which declarations in the class are fields, and which are written by the library |
+| `type` | what the checker cannot tell: what the symbol's call, decoration or attribute gives, or what a slot binds a parameter to | `gives`: a definition or a pack type; `when`: a literal argument |
+| `config` | a call of the symbol reads the environment | which argument is the name; whether a missing value fails |
+| `setting` | the symbol is an option whose value changes behavior | the option's name |
+
+How a rule points at an argument, a receiver or a parameter is a closed list of selectors, fixed with the first declarations (step 5 of the [plan](plans/milestone-2-facts.md)); no fact record depends on it.
 
 Version one: FastAPI, Celery, SQLAlchemy, boto3 (S3), requests, click, Redis, Postgres.
 
@@ -379,11 +412,13 @@ The model is a flat set of **records** that refer to each other by ID. Every rec
 | behavior, case, node | `reports/worker/beh:generate-report`, `…/case:skip`, `…/n:claim` |
 | build unit, pin | `reports/unit:reports`, `reports/unit:reports/pin:sqlalchemy` |
 | site | `reports/unit:reports/site:app-tasks-generate-report-callee-s-commit-0` |
+| fact | `reports/unit:reports/entry:task-app-tasks-generate-report`, `…/effect:…`, `…/field:…`, `…/ob:…`, `…/call:…`, `…/config:…`, `…/setting:…`, `…/pack:celery` ([6.5](#65-facts)) |
+| pack, rule (in a pack) | `celery`, `celery/rule:celery-app-task-task-delay` |
 
 Rules:
 
 - The root slug is the system's name: the project's name in `pyproject.toml`.
-- Slugs are ASCII `[a-z0-9]+(-[a-z0-9]+)*` with at least one letter, made from a code name by one function: ASCII letters lowercased, digits kept, and each run of other characters made one hyphen, with none at either end, so `app.tasks.generate_report` becomes `app-tasks-generate-report` and `SQLAlchemy` becomes `sqlalchemy`. A name with no ASCII letter has no slug. No counters and no positions; a collision is resolved by adding another code name. The one exception is reference sites, which are counted within a group ([6.1](#61-parse-and-list-sites)).
+- Slugs are ASCII `[a-z0-9]+(-[a-z0-9]+)*` with at least one letter, made from a code name by one function: ASCII letters lowercased, digits kept, and each run of other characters made one hyphen, with none at either end, so `app.tasks.generate_report` becomes `app-tasks-generate-report` and `SQLAlchemy` becomes `sqlalchemy`. A name with no ASCII letter has no slug. No counters and no positions; a collision is resolved by adding another code name. The exceptions are reference sites and obligations, which are counted within a group ([6.1](#61-parse-and-list-sites), [6.5](#65-facts)).
 - An ID has one canonical text form; a non-canonical ID is rejected, never normalized. Stored references are always full IDs.
 - Every ID is unique across the model.
 - **A move is identified** by its function and the order of its closing site in that function, never by a line number (F-L9).

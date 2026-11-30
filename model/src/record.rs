@@ -3,17 +3,33 @@
 //! by ID, as [`crate::jsonl`] requires.
 
 mod build;
+mod fact;
 mod site;
 
 pub use build::{BuildUnit, Lock, Origin, Pin, Python, PythonFrom};
-pub use site::{Checker, Outcome, Package, Reason, Site, SiteKind};
+pub use fact::{
+    Call, Config, Effect, EffectKind, Entry, EntryKind, Field, Obligation, ObligationKind,
+    PackClass, PackUse, Setting, Touched, Written,
+};
+pub use site::{Checker, Definition, External, Outcome, Package, Reason, Site, SiteKind};
 
 use serde::{Deserialize, Serialize};
 
+use crate::Id;
+
 /// What made a record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Source {
     /// The extractor, from the project's files.
     Extractor,
+    /// A rule of a pack the build used.
+    Pack {
+        /// The `pack` ID of the model's record of that pack.
+        id: Id,
+        /// The rule names a member of a pack type, which no installed code
+        /// defines, so nothing checked that it exists.
+        #[serde(default, skip_serializing_if = "fact::is_false")]
+        unchecked: bool,
+    },
 }

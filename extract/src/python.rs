@@ -174,10 +174,10 @@ pub fn extract_sites(
 /// called, and the callee is not in the repository, so outside code may
 /// call it.
 fn escapes(argument: &resolve::Checked, call: &resolve::Checked) -> bool {
-    let outside = !matches!(call.outcome, Outcome::Resolved { .. });
+    let outside = !matches!(call.outcome, Outcome::Resolved(_));
     let callable = match argument.outcome {
-        Outcome::Resolved { .. } => argument.definition,
-        Outcome::External { .. } => false,
+        Outcome::Resolved(_) => argument.definition,
+        Outcome::External(_) => false,
         Outcome::Unresolved { .. } => !argument.uncallable,
     };
     outside && callable

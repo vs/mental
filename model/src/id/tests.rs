@@ -92,7 +92,7 @@ fn a_segment_below_the_root_needs_a_kind() {
 fn an_unknown_kind_is_rejected_with_the_known_ones() {
     assert_eq!(
         check("reports/store:report"),
-        "invalid ID `reports/store:report` at byte 8: `store` is not a kind; the kinds are unit, pin, site"
+        "invalid ID `reports/store:report` at byte 8: `store` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, pack, rule"
     );
 }
 
@@ -200,7 +200,16 @@ fn ids_are_built_from_slugs() {
         [
             "reports/unit:sqlalchemy",
             "reports/pin:sqlalchemy",
-            "reports/site:sqlalchemy"
+            "reports/site:sqlalchemy",
+            "reports/entry:sqlalchemy",
+            "reports/effect:sqlalchemy",
+            "reports/field:sqlalchemy",
+            "reports/ob:sqlalchemy",
+            "reports/call:sqlalchemy",
+            "reports/config:sqlalchemy",
+            "reports/setting:sqlalchemy",
+            "reports/pack:sqlalchemy",
+            "reports/rule:sqlalchemy"
         ]
     );
 }

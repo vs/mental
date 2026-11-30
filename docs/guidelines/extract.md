@@ -17,14 +17,15 @@ extract/
   src/
     lib.rs          pub fn build_model(inputs) and pub fn extract(files, build model, packs) -> (Facts, Vec<Diagnostic>)
     build.rs        build files as strings -> the build model (build/ holds one reader per format)
-    pack.rs         pack rows and the access-path grammar (pack/ for submodules if needed)
+    pack.rs         a declaration + the checker -> a pack (pack/declaration.rs, pack/generate.rs)
     python.rs       the per-language entry point
     python/
       parse.rs      ruff parse_unchecked -> parsed file + syntax diagnostics   (per file)
       sites.rs      parsed file -> reference sites                              (per file)
       resolve.rs    sites + the build unit's roots, version and environment -> outcomes, by ty   (the only cross-file stage)
-      flow.rs       one function -> obligations with labeled edges              (per function)
-      facts.rs      Resolved + function walks + packs -> calls, effects, writes, entry points
+      obligations.rs  one function -> obligations                               (per function)
+      entries.rs  effects.rs  fields.rs  calls.rs  config.rs  settings.rs     sites + packs -> facts
+    gate.rs         facts + sites -> counting gaps by root cause
   tests/            fixtures/<category>/<case>.py, fixtures/report_jobs.py, public-API tests
 ```
 
@@ -104,7 +105,7 @@ The ruff crates set the minimum Rust version (1.98 at commit `4228f4c`, ty 0.0.1
 
 #### X9. Extract never guesses
 
-- **Rule:** no heuristic edges, no name-similarity matching, no "most likely" type. A site's target is what the type checker answers; anything it does not answer is `unresolved`, and `extract` adds no inference of its own on top. One exception, the **pack lookup**: where the checker has no type for a receiver, `extract` may go one step, from the name to the definition the checker finds for it, and take the type a pack rule gives that definition (the function a slot decorates, a parameter a slot binds, a name assigned from a call a rule describes, an attribute a rule describes). It then asks the checker for the member on that type. A member that exists only at run time, as a boto3 client's methods do, is open in the plan. One step only: no flow through calls, branches or reassignment, and a name with two definitions stays `unresolved` (owner choice, 2026-11-29; [spike](../plans/milestone-2-facts.md#10-the-spike-of-step-0)).
+- **Rule:** no heuristic edges, no name-similarity matching, no "most likely" type. A site's target is what the type checker answers; anything it does not answer is `unresolved`, and `extract` adds no inference of its own on top. One exception, the **pack lookup**: where the checker has no type for a receiver, `extract` may go one step, from the name to the definition the checker finds for it, and take the type a pack rule gives that definition (the function a slot decorates, a parameter a slot binds, a name assigned from a call a rule describes, an attribute a rule describes). It then asks the checker for the member on that type. Where the rule gives a **pack type**, one the pack defines because the library builds it at run time (a boto3 client), the member is matched against the pack's rules by name and the checker is not asked. One step only: no flow through calls, branches or reassignment, and a name with two definitions stays `unresolved` (owner choice, 2026-11-29; [spike](../plans/milestone-2-facts.md#10-the-spike-of-step-0)).
 - **Why:** spec P6 and 10: guesses belong to Link, marked `heuristic`.
 - **Source:** [ruff `check_type` initializer typing][ruff-typing]; [CodeQL literal-only `getUrlPattern`][codeql-concepts-url].
 - **Enforced by:** extract's fact types in `model` have no `heuristic` field; fixtures in the `assignments` category; reviewer rejects flow-sensitive inference.
@@ -118,20 +119,16 @@ The ruff crates set the minimum Rust version (1.98 at commit `4228f4c`, ty 0.0.1
 - **Source:** [CodeQL models-as-data][codeql-mad]; [ruff `fastapi/rules/mod.rs`][ruff-fastapi].
 - **Enforced by:** tidy test `extract_no_library_names` (fails on `fastapi|celery|sqlalchemy|boto|click|redis|requests|kombu|pydantic` outside tests).
 
-#### X11. One small, closed access-path grammar
+#### X11. One small, closed set of rule kinds
 
-*Superseded in part by [specification 6.6](../specification.md#66-packs) (owner choice, 2026-11-29): a declaration names symbols as the checker does. Step 1 of the [milestone 2 plan](../plans/milestone-2-facts.md) rewrites this rule.*
-
-- **Rule:** pack rows use the tokens `Member[a,b]`, `ReturnValue`, `Argument[i,name:]`, `Parameter[i]`, `Instance`, `Subclass`, plus Mental's `Decorates` and `WithArg[i=literal]`, and the row kinds `type`, `effect`, `slot`, `raises`, `config`. An unknown token or kind is a pack load error.
-- **Why:** CodeQL's format is proven; only slots and string-dispatched clients need additions.
+- **Rule:** a declaration names symbols as the type checker names them, by module and qualified name, and each row is one of the kinds `slot`, `effect`, `store`, `type`, `config`, `setting`. How a row points at an argument, a receiver or a parameter is a closed list of selectors. A member of a pack type is the one symbol not in the code. An unknown kind or selector is a load error (owner choice, 2026-11-29 and 2026-11-30; it replaces the access-path grammar).
+- **Why:** a symbol in the checker's own form can be checked against the installed library; an access path needs value tracking of our own to match ([specification 6.6](../specification.md#66-packs)).
 - **Source:** [CodeQL `ApiGraphModels.qll`][codeql-mad]; [CodeQL `Asyncpg.model.yml`][codeql-asyncpg].
-- **Enforced by:** parser unit tests; round-trip property test (print then parse is identity).
+- **Enforced by:** parser unit tests; the symbol check of pack generation.
 
 #### X12. Effect kinds are generic
 
-*The list of kinds is replaced by the [milestone 2 plan](../plans/milestone-2-facts.md#5-records); step 1 rewrites this rule. That kinds are generic and closed stands.*
-
-- **Rule:** effect kinds are a closed enum in `model` (`db.read`, `db.write`, `tx.end`, `send:<channel>`, `http`, `file.read`, `file.write`, `clock`, `env`), never library names.
+- **Rule:** effect kinds are a closed enum in `model` (`read`, `write`, `flush`, `send`, `request`, `clock`, `random`), never library names. What an effect touches is in its `on`, not in its kind.
 - **Why:** `mentalc` reasons about a database write, not about SQLAlchemy.
 - **Source:** [CodeQL concepts][codeql-concepts].
 - **Enforced by:** serde rejects unknown values ([M9](model.md#m9-unknown-data-is-an-error)).

@@ -15,16 +15,56 @@ pub enum Kind {
     Pin,
     /// A reference site: `reports/unit:reports/site:app-tasks-generate-report-callee-s-commit-0`.
     Site,
+    /// An entry point: `reports/unit:reports/entry:task-app-tasks-generate-report`.
+    Entry,
+    /// An effect, named by its site: `reports/unit:reports/effect:app-tasks-generate-report-callee-s-commit-0`.
+    Effect,
+    /// A tracked field: `reports/unit:reports/field:app-models-report-status`.
+    Field,
+    /// An obligation: `reports/unit:reports/ob:app-tasks-generate-report-condition-report-is-none`.
+    Obligation,
+    /// A call edge: `reports/unit:reports/call:app-api-create-report-to-app-tasks-generate-report`.
+    Call,
+    /// A configuration read: `reports/unit:reports/config:webhook-url`.
+    Config,
+    /// A library setting: `reports/unit:reports/setting:celery-task-acks-late`.
+    Setting,
+    /// A pack the build used: `reports/unit:reports/pack:celery`.
+    Pack,
+    /// A rule of a pack, under the package: `celery/rule:celery-app-task-task-delay`.
+    Rule,
 }
 
 impl Kind {
-    const ALL: [Kind; 3] = [Kind::Unit, Kind::Pin, Kind::Site];
+    const ALL: [Kind; 12] = [
+        Kind::Unit,
+        Kind::Pin,
+        Kind::Site,
+        Kind::Entry,
+        Kind::Effect,
+        Kind::Field,
+        Kind::Obligation,
+        Kind::Call,
+        Kind::Config,
+        Kind::Setting,
+        Kind::Pack,
+        Kind::Rule,
+    ];
 
     fn prefix(self) -> &'static str {
         match self {
             Kind::Unit => "unit",
             Kind::Pin => "pin",
             Kind::Site => "site",
+            Kind::Entry => "entry",
+            Kind::Effect => "effect",
+            Kind::Field => "field",
+            Kind::Obligation => "ob",
+            Kind::Call => "call",
+            Kind::Config => "config",
+            Kind::Setting => "setting",
+            Kind::Pack => "pack",
+            Kind::Rule => "rule",
         }
     }
 
