@@ -25,6 +25,8 @@ Software developers first: people who change concurrent or distributed systems a
 
 These parts of the specification stay open until you settle them. Until then their principles are off.
 
+- UI: `/alpha:update UI`
+- Accessibility: `/alpha:update accessibility`
 - Performance: `/alpha:update performance`
 - Auth: `/alpha:update auth`
 
@@ -35,10 +37,12 @@ These parts of the specification stay open until you settle them. Until then the
 | model | Owns the record format: IDs, records, guards, the canonical JSONL text, the well-formedness checks and the diagnostic type that every other crate reads and writes. | - |
 | extract | Turns build files and Python source into the build model and facts (sites and outcomes from ty, call graph, obligations, effects, state variables, entry points), with no I/O of its own (ty reads the roots and the environment) and no LLM. | model |
 | mentalc | Owns the build: reads the repository at its one I/O edge, runs the six stages, asks LLM backends for judgment, checks every answer and writes .mental/ with its cache and ledger. | model, extract |
+| mentaldbg | Shows a model: its core turns the files of .mental/ and the anchored source into a snapshot, natively and as WebAssembly, with no I/O; its serve command hands a project's files to the viewer on localhost. | model |
+| viewer | Draws a snapshot in the browser: runs the core in a worker, indexes the snapshot, places it with a stage provider, draws it in a skin and shows the tree, details and code beside the picture. | mentaldbg |
 
 ## Contracts
 
-Interfaces between components are defined once, as other, in `model/src/id.rs`, `model/src/record.rs`, `model/src/record/**`, `model/src/anchor.rs`, `model/src/guard.rs`, `model/src/diagnostic.rs`, `model/src/jsonl.rs`. Changes there are reviewed as risky.
+Interfaces between components are defined once, as other, in `model/src/id.rs`, `model/src/record.rs`, `model/src/record/**`, `model/src/anchor.rs`, `model/src/guard.rs`, `model/src/diagnostic.rs`, `model/src/jsonl.rs`, `mentaldbg/src/snapshot.rs`, `viewer/src/contract/**`. Changes there are reviewed as risky.
 
 ## Errors
 
@@ -49,6 +53,8 @@ Every error a user sees says what went wrong and how to fix it.
 | model | exceptions | Typed exceptions whose message says how to fix the problem. |
 | extract | exceptions | Typed exceptions whose message says how to fix the problem. |
 | mentalc | message-and-exit-code | A message on stderr and a non-zero exit code. |
+| mentaldbg | message-and-exit-code | A message on stderr and a non-zero exit code. |
+| viewer | user-message | A message next to the problem, saying how to fix it. |
 
 Categories:
 

@@ -48,3 +48,15 @@ Log every dependency added, with the reason.
 | ty_python_core | extract | The program file a semantic model is built for; from git at ruff commit `4228f4c`, the commit of ty 0.0.105 | 2026-11-20 |
 | ty_module_resolver | extract | Which module a definition's file is and whether it lies in a root, the standard library or `site-packages`; from git at ruff commit `4228f4c`, the commit of ty 0.0.105 | 2026-11-20 |
 | blake3 | mentalc | The generator hash of a pack, over its declaration and the source `mentalc` is built from (also a build dependency, for that source hash), and a pack's digest ([G7](../guidelines/README.md#g7-stable-hashes), [mentalc allowlist](../guidelines/mentalc.md#dependency-allowlist)) | 2026-12-01 |
+| rustfmt | mentaldbg | Formatting (a toolchain component) | 2026-11-30 |
+| clippy | mentaldbg | Linting, with the pedantic group (a toolchain component) | 2026-11-30 |
+| cargo-llvm-cov | mentaldbg | Coverage of the lines and branches a pull request changes, run on the dated nightly the kit pins (a kit release moves the date, and `alpha update` brings it in) | 2026-11-30 |
+| cargo-machete | mentaldbg | Unused dependencies | 2026-11-30 |
+| typescript | viewer | Type checking and compilation | 2026-11-30 |
+| vitest | viewer | Test runner | 2026-11-30 |
+| @vitest/coverage-v8 | viewer | Coverage of the lines a pull request changes | 2026-11-30 |
+| @biomejs/biome | viewer | Linting and formatting | 2026-11-30 |
+| @types/node | viewer | Node.js type definitions | 2026-11-30 |
+| knip | viewer | Unused files, exports and dependencies | 2026-11-30 |
+| dependency-cruiser | viewer | Circular and undeclared imports | 2026-11-30 |
+| @swc/core | viewer | Parses TypeScript sources for dependency-cruiser | 2026-11-30 |

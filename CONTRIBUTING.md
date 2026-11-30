@@ -19,6 +19,8 @@ Then set up each component:
 - `model`: `cd model && cargo fetch`
 - `extract`: `cd extract && cargo fetch`
 - `mentalc`: `cd mentalc && cargo fetch`
+- `mentaldbg`: `cd mentaldbg && cargo fetch`
+- `viewer`: `cd viewer && pnpm install`
 
 ## Components
 
@@ -29,6 +31,8 @@ Layout: monorepo.
 | model | model | library | rust | nontrivial_logic |
 | extract | extract | library | rust | nontrivial_logic |
 | mentalc | mentalc | cli | rust | network_calls, nontrivial_logic |
+| mentaldbg | mentaldbg | cli | rust | nontrivial_logic |
+| viewer | viewer | frontend | typescript | has_ui, network_calls, nontrivial_logic |
 
 Components communicate with each other; keep their contract explicit.
 
@@ -37,6 +41,7 @@ Not code: `examples/`, `docs/research/*/experiments/`, `extract/tests/fixtures/`
 ### Tool choices
 
 - rust: rustfmt, clippy, cargo-llvm-cov, cargo-machete. Commands: `cargo fetch`, `cargo test`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo fmt`, `cargo fmt --check`, `cargo check --all-targets`, `cargo machete`. Its components form one workspace at the repository root (`Cargo.toml`, `clippy.toml`, `rust-toolchain.toml`, one lockfile); each command covers the component it runs in
+- typescript: typescript, vitest, @vitest/coverage-v8, @biomejs/biome, @types/node, knip, dependency-cruiser, @swc/core. Commands: `pnpm install`, `pnpm vitest run`, `pnpm biome lint --error-on-warnings .`, `pnpm biome format --write .`, `pnpm biome format .`, `pnpm tsc --noEmit`, `pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .`
 
 ## Checks
 
@@ -67,7 +72,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 Conventional commits: `type(scope): description`.
 
 - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `perf`, `ci`, `revert`
-- Scopes: `model`, `extract`, `mentalc`, `mentalvm`, `spec`, `research`, `plans`, `guidelines`, `examples`, `resolution`, `glossary`, `findings`, `report-jobs`, or another area the commit touches
+- Scopes: `model`, `extract`, `mentalc`, `mentalvm`, `mentaldbg`, `viewer`, `spec`, `research`, `plans`, `guidelines`, `examples`, `resolution`, `glossary`, `findings`, `report-jobs`, or another area the commit touches
 - The description is at most 50 characters, imperative, with no trailing period; it may start lowercase, e.g. with the symbol it changes.
 - Body lines wrap at 72 characters.
 
@@ -78,6 +83,8 @@ Conventional commits: `type(scope): description`.
 | model | unit, contract |
 | extract | unit, contract |
 | mentalc | unit, integration, end-to-end, contract |
+| mentaldbg | unit, integration, contract |
+| viewer | unit, end-to-end, contract |
 
 Unit tests sit in a `tests.rs` beside the module they test (`#[cfg(test)] mod tests;`), and behavior through the public API in `<crate>/tests/*.rs`, one file per level or area ([T1](docs/guidelines/testing.md#t1-where-tests-live)); Cargo finds no test in a deeper folder of `tests/`.
 
@@ -129,6 +136,8 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | model | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | extract | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | mentalc | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| mentaldbg | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| viewer | `pnpm install`, `pnpm biome format .`, `pnpm biome lint --error-on-warnings .`, `pnpm tsc --noEmit`, `pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .`, `pnpm vitest run` |
 
 ### Artifacts and hosting
 
@@ -137,6 +146,8 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | model | none | - |
 | extract | none | - |
 | mentalc | binary | - |
+| mentaldbg | binary | - |
+| viewer | static-site | - |
 
 ### Environments
 
@@ -173,6 +184,7 @@ Claude can't edit these. Lockfiles change only through the package manager; chan
 - `**/*.pem`
 - `**/*.key`
 - `Cargo.lock`
+- `viewer/pnpm-lock.yaml`
 
 ## Exceptions
 
