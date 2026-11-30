@@ -20,7 +20,11 @@
     "json-schema-to-typescript": "^16.0.0",
     "knip": "^6.49.0",
     "typescript": "^7.0.2",
+    "vite": "^8.4.0",
     "vitest": "^5.1.2"
   },
-  "packageManager": "pnpm@12.21.0"
+  "packageManager": "pnpm@12.21.0",
+  "dependencies": {
+    "elkjs": "0.12.2"
+  }
 }

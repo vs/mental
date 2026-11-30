@@ -53,9 +53,9 @@ test("a URL names the focus, the open nodes and the trace", () => {
 });
 
 test("f11_url_round_trips", () => {
-  const keys = store
-    .children(UNIT)
-    .concat(store.children(TASKS), ["reports", UNIT]);
+  const keys = [...store.children(UNIT), ...store.children(TASKS)]
+    .map((node) => node.key)
+    .concat(["reports", UNIT]);
   fc.assert(
     fc.property(
       fc.constantFrom(...keys),

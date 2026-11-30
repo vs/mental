@@ -12,14 +12,14 @@ const SESSION_COMMIT = `${SQLALCHEMY}#target:sqlalchemy.orm.session:Session.comm
 test("the tree follows each node's parent", () => {
   const store = index(snapshotOf("report-jobs"));
   expect(store.root).toBe("reports");
-  expect(store.children("reports")).toEqual([UNIT]);
+  expect(store.children("reports").map((node) => node.key)).toEqual([UNIT]);
   expect(store.node(COMMIT)?.label).toBe("callee s.commit()");
   expect(store.node("missing")).toBeUndefined();
   expect(store.ancestors(COMMIT)).toEqual([TASKS, UNIT, "reports"]);
   expect(store.ancestors("reports")).toEqual([]);
   expect(store.children(COMMIT)).toEqual([]);
   expect(store.children("missing")).toEqual([]);
-  expect(store.children(UNIT)).toContain(SQLALCHEMY);
+  expect(store.children(UNIT).map((node) => node.key)).toContain(SQLALCHEMY);
 });
 
 test("out and into reach through containers", () => {

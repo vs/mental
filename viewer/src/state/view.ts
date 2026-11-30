@@ -12,7 +12,10 @@ export type ViewState = {
 export function initialView(store: Store): ViewState {
   return {
     focus: store.root,
-    open: new Set([store.root, ...store.children(store.root)]),
+    open: new Set([
+      store.root,
+      ...store.children(store.root).map((node) => node.key),
+    ]),
     trace: null,
   };
 }

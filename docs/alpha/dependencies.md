@@ -72,5 +72,7 @@ Log every dependency added, with the reason.
 | wasm-bindgen CLI 0.2.130 | repository (mise) | Writes the JavaScript glue of the core's WebAssembly build in `mise run generate`; its version must equal the crate's | 2026-11-30 |
 | node 26.13.1, pnpm 12.21.0 | repository (mise) | `mise run generate` writes the viewer's contract in CI's repository job, which has no Node of its own | 2026-11-30 |
 | wasm32-unknown-unknown | rust toolchain target | The target the core is built for as WebAssembly | 2026-11-30 |
+| elkjs | viewer | Lays out each container's boxes and wires: the only free layout engine with ports, nesting and orthogonal routing ([research](features/2026-11-29-model-viewer/research.md)); EPL-2.0, shipped unmodified with its notice in `viewer/THIRD-PARTY.md` | 2026-11-30 |
+| vite | viewer (dev) | Builds the viewer and resolves its worker scripts by URL (`?url`); its client types type those imports | 2026-11-30 |
 | fast-check | viewer (dev) | Property tests of the view state's URL round trip and, later, of folding | 2026-11-30 |
 | json-schema-to-typescript | viewer (dev) | Generates the viewer's TypeScript types from the JSON Schema that mentaldbg prints | 2026-11-30 |

@@ -10,7 +10,7 @@ export interface Store {
   readonly nodes: readonly Node[];
   node(key: Key): Node | undefined;
   /** In the snapshot's order: by key. */
-  children(key: Key): readonly Key[];
+  children(key: Key): readonly Node[];
   /** Nearest first, the root last; none for the root. */
   ancestors(key: Key): readonly Key[];
   /** The edges from `key` or anything under it. */
@@ -27,13 +27,10 @@ export interface Store {
 
 export function index(snapshot: Snapshot): Store {
   const nodes = new Map(snapshot.nodes.map((node) => [node.key, node]));
-  const children = new Map<Key, Key[]>();
+  const children = new Map<Key, Node[]>();
   for (const node of snapshot.nodes) {
     if (node.parent != null) {
-      children.set(node.parent, [
-        ...(children.get(node.parent) ?? []),
-        node.key,
-      ]);
+      children.set(node.parent, [...(children.get(node.parent) ?? []), node]);
     }
   }
   const sources = new Map(
