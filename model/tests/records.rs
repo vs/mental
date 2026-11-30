@@ -230,3 +230,13 @@ fn an_unknown_pack_class_is_rejected() {
         "line 1, column 156: unknown variant `unknown`, expected `modelled` or `inert`"
     );
 }
+
+#[test]
+fn a_schedule_runs_an_entry_or_a_handler() {
+    assert_eq!(
+        check::<Entry>(
+            r#"{"id":"shop/unit:shop/entry:schedule-sweep","kind":{"schedule":{"runs":{"function":"sweep"},"every":60000}},"site":"shop/unit:shop/site:shop-sweep-decorator-scheduled","source":"extractor"}"#
+        ),
+        "line 1, column 82: unknown variant `function`, expected `entry` or `handler`"
+    );
+}
