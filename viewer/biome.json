@@ -4,6 +4,7 @@
       "**",
       "!**/node_modules",
       "!**/dist",
+      "!**/coverage",
       "!**/pnpm-lock.yaml",
       "!**/.claude",
       "!**/*.md",
