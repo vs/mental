@@ -17,7 +17,7 @@ required-features = ["cli"]
 [features]
 default = ["cli"]
 # The command line: `schema`. The core builds without it, for WebAssembly.
-cli = ["dep:anyhow", "dep:clap", "dep:schemars"]
+cli = ["dep:anyhow", "dep:clap", "dep:schemars", "dep:tiny_http"]
 # The core's entry point for the browser, built with `--no-default-features`.
 wasm = ["dep:wasm-bindgen"]
 
@@ -28,6 +28,7 @@ clap = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
+tiny_http = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 
 [lints]
@@ -35,3 +36,4 @@ workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+tempfile.workspace = true

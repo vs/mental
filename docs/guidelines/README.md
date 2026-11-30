@@ -68,7 +68,7 @@ Decided by the owner on 2026-11-18, in the [milestone 1 plan](../plans/milestone
 | `extract` | none of its own (`mentalc` hands it file contents; ty reads the roots and the environment, read-only) |
 | `mentalc` | `main.rs`, `cli.rs`, `repo.rs`, `store.rs`, `cache.rs`, `ledger.rs`, `backend/api.rs`, and the build script `mentalc/build.rs` with the `source.rs` it compiles |
 | `mentalvm` | `main.rs` |
-| `mentaldbg` | `main.rs` |
+| `mentaldbg` | `main.rs`, `serve.rs` |
 
 Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixture files.
 

@@ -7,6 +7,8 @@
 #[cfg(feature = "cli")]
 mod cli;
 mod project;
+#[cfg(feature = "cli")]
+mod serve;
 mod snapshot;
 #[cfg(feature = "wasm")]
 mod wasm;

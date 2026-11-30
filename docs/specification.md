@@ -120,6 +120,7 @@ Three properties of this order:
 | `mentalc check` | re-runs the static checks on an existing model without calling an LLM |
 | `mentalc task next`, `mentalc task submit` | the task protocol of the `agent` backend ([9.3](#93-llm-backends)); also offered as MCP tools by `mentalc mcp` |
 | `mentalvm run`, `explore`, `replay`, `check` | one run; a bounded search; a stored schedule replayed; the checks that need the interpreter |
+| `mentaldbg serve [DIR] [--port N] [--ui DIR]` | serves the viewer and the project's files on 127.0.0.1 and prints the URL to open; see [13](#13-mentaldbg-and-the-viewer) |
 | `mentaldbg schema snapshot`, `mentaldbg schema project` | prints the JSON Schema of the snapshot, or of a project's files as `serve` hands them over; `mise run generate` writes the viewer's TypeScript types from it |
 
 Every command has a `--json` form. `--offline` forbids every LLM call: answers come from the cache only, and a miss is an error. Human-written input is TOML, tool output is JSON or JSONL.
@@ -716,6 +717,13 @@ A **run file** is small JSON: the model's hash, the binding, the bounds, the sch
   - **Each node carries** its fields, its anchor with a status ([7.3](#73-anchors)) and its diagnostics. A diagnostic that names no record goes to the file it names, else to the system.
   - **The text** of every anchored file is in the snapshot, so code shows with no further read.
   - **A model that does not read gives no snapshot:** a missing file, another format version, a line that is not canonical, or a record that needs one the model lacks stops it, with the file and the fix.
+- **`mentaldbg serve`** hands one project's files to the viewer and builds no snapshot itself: the core does that in the browser, as it does for a folder dropped on the page.
+  - It listens on 127.0.0.1 only, answers only requests whose `Host` is `127.0.0.1:<port>` or `localhost:<port>` and whose `Origin`, when there is one, is a page of its own, and answers only `GET`.
+  - `/api/project` gives the files of `.mental/` the core reads and every file an anchor names, by path, with the project's absolute directory and a **revision**.
+  - An anchored file is read only when its path is relative, holds only plain names and, links followed, lies inside the project; one that is absent, outside or not text is left out, so its anchors are broken.
+  - `/api/revision` gives the revision alone: one line per served file with its length and modification time, so a rebuild and an edit of an anchored file both change it.
+  - Every other path is a file of the built viewer, `/` being its `index.html`; a name that starts with a dot is never served.
+  - With no `.mental/`, no viewer folder, or a port that is taken, it exits 2 and says what to run.
 - **The viewer's trace half** is designed after the terminal debugger works, in its own study ([trace visualization](research/trace-visualization/report.md), [script rendering](research/script-rendering/report.md)). Its fixed requirements: zoom in space, time, message layers and data; values shown as classes; an example value always labelled as an example; a hypothetical record never shown as fact.
 
 Products (Mental for Claude Code, Mental for Codex, Mental Desktop) are thin shells over the three tools and never contain their own compiler, interpreter or format.

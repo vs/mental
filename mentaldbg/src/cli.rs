@@ -1,6 +1,7 @@
 //! The command line of `mentaldbg`.
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -16,13 +17,26 @@ pub struct Cli {
     pub command: Command,
 }
 
-#[derive(Clone, Copy, Debug, Subcommand)]
+#[derive(Clone, Debug, Subcommand)]
 pub enum Command {
     /// Prints the JSON Schema of what the viewer is handed, which its
     /// TypeScript types are generated from.
     Schema {
         #[arg(value_enum)]
         of: Contract,
+    },
+    /// Serves the viewer and the project's model on 127.0.0.1, and prints
+    /// the URL to open.
+    Serve {
+        /// The project directory, which holds `.mental/`.
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// The port; 0 takes any free one.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// The built viewer; by default `viewer/dist` of this repository.
+        #[arg(long)]
+        ui: Option<PathBuf>,
     },
 }
 
@@ -39,15 +53,22 @@ pub enum Contract {
 ///
 /// # Errors
 ///
-/// When the output cannot be written.
+/// When the output cannot be written, or `serve` cannot start.
 pub fn run(cli: &Cli, out: &mut dyn Write) -> anyhow::Result<()> {
-    let Command::Schema { of } = cli.command;
-    let schema = match of {
-        Contract::Snapshot => schema::<Snapshot>(),
-        Contract::Project => schema::<Project>(),
-    };
-    out.write_all(schema.as_bytes())
-        .context("cannot write the schema")
+    match &cli.command {
+        Command::Schema { of } => {
+            let schema = match of {
+                Contract::Snapshot => schema::<Snapshot>(),
+                Contract::Project => schema::<Project>(),
+            };
+            out.write_all(schema.as_bytes())
+                .context("cannot write the schema")
+        }
+        Command::Serve { dir, port, ui } => {
+            let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../viewer/dist");
+            crate::serve::serve(dir, *port, ui.as_deref().unwrap_or(&built), out)
+        }
+    }
 }
 
 fn schema<T: JsonSchema>() -> String {
