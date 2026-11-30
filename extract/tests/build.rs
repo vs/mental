@@ -292,7 +292,10 @@ fn report_jobs_equals_its_reference() {
     let build_anchors: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
         .unwrap()
         .into_iter()
-        .filter(|anchor| !anchor.id.as_str().contains("/site:"))
+        .filter(|anchor| {
+            let kind = anchor.id.as_str().rsplit('/').next();
+            kind.is_some_and(|kind| kind.starts_with("unit:") || kind.starts_with("pin:"))
+        })
         .collect();
     assert_eq!(jsonl::write(&model.anchors), jsonl::write(&build_anchors));
     assert_eq!(diagnostics, []);

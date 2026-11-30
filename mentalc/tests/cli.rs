@@ -82,7 +82,10 @@ fn build_without_an_environment() {
     let build_anchors: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
         .unwrap()
         .into_iter()
-        .filter(|anchor| !anchor.id.as_str().contains("/site:"))
+        .filter(|anchor| {
+            let kind = anchor.id.as_str().rsplit('/').next();
+            kind.is_some_and(|kind| kind.starts_with("unit:") || kind.starts_with("pin:"))
+        })
         .collect();
     assert_eq!(written(&dir, "anchors.jsonl"), jsonl::write(&build_anchors));
     assert_eq!(written(&dir, "model/format.json"), "{\"version\":1}\n");

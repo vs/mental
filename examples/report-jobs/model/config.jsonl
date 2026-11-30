@@ -1,0 +1,4 @@
+{"id":"reports/unit:reports/config:celery-broker-url","name":"CELERY_BROKER_URL","required":true,"source":{"pack":{"id":"reports/unit:reports/pack:stdlib"}}}
+{"id":"reports/unit:reports/config:database-url","name":"DATABASE_URL","required":true,"source":{"pack":{"id":"reports/unit:reports/pack:stdlib"}}}
+{"id":"reports/unit:reports/config:reports-bucket","name":"REPORTS_BUCKET","required":true,"source":{"pack":{"id":"reports/unit:reports/pack:stdlib"}}}
+{"id":"reports/unit:reports/config:webhook-url","name":"WEBHOOK_URL","required":false,"sites":["reports/unit:reports/site:app-tasks-callee-os-environ-get"],"source":{"pack":{"id":"reports/unit:reports/pack:stdlib"}}}

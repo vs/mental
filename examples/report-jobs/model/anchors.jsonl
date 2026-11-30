@@ -1,4 +1,71 @@
 {"id":"reports/unit:reports","path":"pyproject.toml","lines":[2,2],"quote":"name = \"reports\""}
+{"id":"reports/unit:reports/config:celery-broker-url","path":"src/app/tasks.py","lines":[14,14],"quote":"celery = Celery(\"reports\", broker=os.environ[\"CELERY_BROKER_URL\"])"}
+{"id":"reports/unit:reports/config:database-url","path":"src/app/db.py","lines":[6,6],"quote":"engine = create_engine(os.environ[\"DATABASE_URL\"])"}
+{"id":"reports/unit:reports/config:reports-bucket","path":"src/app/tasks.py","lines":[21,21],"quote":"BUCKET = os.environ[\"REPORTS_BUCKET\"]"}
+{"id":"reports/unit:reports/config:webhook-url","path":"src/app/tasks.py","lines":[22,22],"quote":"WEBHOOK_URL = os.environ.get(\"WEBHOOK_URL\")"}
+{"id":"reports/unit:reports/effect:app-api-create-report-callee-generate-report-delay","path":"src/app/api.py","lines":[33,33],"quote":"        generate_report.delay(report.id)"}
+{"id":"reports/unit:reports/effect:app-api-create-report-callee-s-add","path":"src/app/api.py","lines":[30,30],"quote":"        s.add(report)"}
+{"id":"reports/unit:reports/effect:app-api-create-report-callee-s-commit","path":"src/app/api.py","lines":[31,31],"quote":"        s.commit()"}
+{"id":"reports/unit:reports/effect:app-api-create-report-callee-s-query-filter-by-one-or-none","path":"src/app/api.py","lines":[25,25],"quote":"        existing = s.query(Report).filter_by(idempotency_key=idempotency_key).one_or_none()"}
+{"id":"reports/unit:reports/effect:app-api-create-report-callee-uuid-uuid4","path":"src/app/api.py","lines":[28,28],"quote":"        report = Report(id=str(uuid.uuid4()), idempotency_key=idempotency_key,"}
+{"id":"reports/unit:reports/effect:app-api-get-report-callee-s-get","path":"src/app/api.py","lines":[42,42],"quote":"        report = s.get(Report, report_id)"}
+{"id":"reports/unit:reports/effect:app-cli-retry-callee-generate-report-delay","path":"src/app/cli.py","lines":[24,24],"quote":"    generate_report.delay(report_id)"}
+{"id":"reports/unit:reports/effect:app-cli-retry-callee-s-commit","path":"src/app/cli.py","lines":[23,23],"quote":"        s.commit()"}
+{"id":"reports/unit:reports/effect:app-cli-retry-callee-s-get","path":"src/app/cli.py","lines":[17,17],"quote":"        report = s.get(Report, report_id)"}
+{"id":"reports/unit:reports/effect:app-cli-retry-write-receiver-report-status","path":"src/app/cli.py","lines":[22,22],"quote":"        report.status = ReportStatus.PENDING"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-callee-requests-post","path":"src/app/tasks.py","lines":[62,62],"quote":"        requests.post(WEBHOOK_URL, json={\"id\": report_id, \"status\": \"DONE\"}, timeout=10)"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-commit-0","path":"src/app/tasks.py","lines":[32,32],"quote":"        s.commit()"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-commit-1","path":"src/app/tasks.py","lines":[52,52],"quote":"            s.commit()"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-commit-2","path":"src/app/tasks.py","lines":[59,59],"quote":"        s.commit()"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-get","path":"src/app/tasks.py","lines":[28,28],"quote":"        report = s.get(Report, report_id)"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all","path":"src/app/tasks.py","lines":[38,40],"quote":"            orders = (s.query(Order)\n                      .filter(Order.created.between(report.start, report.end))\n                      .order_by(Order.id).offset(page * 1000).limit(1000).all())"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-callee-s3-put-object","path":"src/app/tasks.py","lines":[48,48],"quote":"            s3.put_object(Bucket=BUCKET, Key=key, Body=buf.getvalue())"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-callee-self-retry","path":"src/app/tasks.py","lines":[54,54],"quote":"                raise self.retry(exc=exc)"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-0","path":"src/app/tasks.py","lines":[31,31],"quote":"        report.status = ReportStatus.RUNNING"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-1","path":"src/app/tasks.py","lines":[50,50],"quote":"            report.status = (ReportStatus.FAILED if self.request.retries >= self.max_retries"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-2","path":"src/app/tasks.py","lines":[57,57],"quote":"        report.status = ReportStatus.DONE"}
+{"id":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-url","path":"src/app/tasks.py","lines":[58,58],"quote":"        report.url = f\"s3://{BUCKET}/{key}\""}
+{"id":"reports/unit:reports/effect:app-tasks-requeue-stuck-callee-datetime-utcnow","path":"src/app/tasks.py","lines":[67,67],"quote":"    cutoff = datetime.utcnow() - timedelta(minutes=15)"}
+{"id":"reports/unit:reports/effect:app-tasks-requeue-stuck-callee-generate-report-delay","path":"src/app/tasks.py","lines":[75,75],"quote":"        generate_report.delay(report.id)"}
+{"id":"reports/unit:reports/effect:app-tasks-requeue-stuck-callee-s-commit","path":"src/app/tasks.py","lines":[73,73],"quote":"        s.commit()"}
+{"id":"reports/unit:reports/effect:app-tasks-requeue-stuck-callee-s-query-filter-all","path":"src/app/tasks.py","lines":[69,70],"quote":"        stuck = s.query(Report).filter(Report.status == ReportStatus.RUNNING,\n                                       Report.updated_at < cutoff).all()"}
+{"id":"reports/unit:reports/effect:app-tasks-requeue-stuck-write-receiver-report-status","path":"src/app/tasks.py","lines":[72,72],"quote":"            report.status = ReportStatus.PENDING"}
+{"id":"reports/unit:reports/entry:command-app-cli-retry","path":"src/app/cli.py","lines":[13,13],"quote":"@reportctl.command()"}
+{"id":"reports/unit:reports/entry:route-app-api-create-report","path":"src/app/api.py","lines":[20,20],"quote":"@app.post(\"/reports\", status_code=202)"}
+{"id":"reports/unit:reports/entry:route-app-api-get-report","path":"src/app/api.py","lines":[39,39],"quote":"@app.get(\"/reports/{report_id}\")"}
+{"id":"reports/unit:reports/entry:schedule-requeue-stuck","path":"src/app/tasks.py","lines":[16,16],"quote":"celery.conf.beat_schedule = {"}
+{"id":"reports/unit:reports/entry:task-app-tasks-generate-report","path":"src/app/tasks.py","lines":[25,25],"quote":"@celery.task(bind=True, max_retries=3, default_retry_delay=30)"}
+{"id":"reports/unit:reports/entry:task-app-tasks-requeue-stuck","path":"src/app/tasks.py","lines":[65,65],"quote":"@celery.task"}
+{"id":"reports/unit:reports/field:app-models-report-status","path":"src/app/models.py","lines":[23,23],"quote":"    status = Column(Enum(ReportStatus), nullable=False, default=ReportStatus.PENDING)"}
+{"id":"reports/unit:reports/field:app-models-report-updated-at","path":"src/app/models.py","lines":[25,25],"quote":"    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())"}
+{"id":"reports/unit:reports/ob:app-api-create-report-condition-existing","path":"src/app/api.py","lines":[26,26],"quote":"        if existing:"}
+{"id":"reports/unit:reports/ob:app-api-create-report-condition-req-end-req-start-days-366","path":"src/app/api.py","lines":[22,22],"quote":"    if (req.end - req.start).days > 366:"}
+{"id":"reports/unit:reports/ob:app-api-create-report-exit-raise-0","path":"src/app/api.py","lines":[23,23],"quote":"        raise HTTPException(400, \"date range longer than 366 days\")"}
+{"id":"reports/unit:reports/ob:app-api-create-report-exit-raise-1","path":"src/app/api.py","lines":[35,35],"quote":"        raise HTTPException(503, \"queue unavailable\")"}
+{"id":"reports/unit:reports/ob:app-api-create-report-exit-return","path":"src/app/api.py","lines":[27,27],"quote":"            return {\"id\": existing.id, \"status\": existing.status.value}"}
+{"id":"reports/unit:reports/ob:app-api-create-report-handler-operationalerror","path":"src/app/api.py","lines":[34,34],"quote":"    except OperationalError:"}
+{"id":"reports/unit:reports/ob:app-api-get-report-condition-report-is-none","path":"src/app/api.py","lines":[43,43],"quote":"        if report is None:"}
+{"id":"reports/unit:reports/ob:app-api-get-report-exit-raise","path":"src/app/api.py","lines":[44,44],"quote":"            raise HTTPException(404, \"not found\")"}
+{"id":"reports/unit:reports/ob:app-cli-condition-name-main","path":"src/app/cli.py","lines":[28,28],"quote":"if __name__ == \"__main__\":"}
+{"id":"reports/unit:reports/ob:app-cli-retry-condition-report-is-none","path":"src/app/cli.py","lines":[18,18],"quote":"        if report is None:"}
+{"id":"reports/unit:reports/ob:app-cli-retry-condition-report-status-reportstatus-failed","path":"src/app/cli.py","lines":[20,20],"quote":"        if report.status != ReportStatus.FAILED:"}
+{"id":"reports/unit:reports/ob:app-cli-retry-exit-raise-0","path":"src/app/cli.py","lines":[19,19],"quote":"            raise click.ClickException(\"no such report\")"}
+{"id":"reports/unit:reports/ob:app-cli-retry-exit-raise-1","path":"src/app/cli.py","lines":[21,21],"quote":"            raise click.ClickException(f\"report is {report.status.value}, not FAILED\")"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-condition-not-orders","path":"src/app/tasks.py","lines":[41,41],"quote":"            if not orders:"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-is-none","path":"src/app/tasks.py","lines":[29,29],"quote":"        if report is None or report.status != ReportStatus.PENDING:"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-0","path":"src/app/tasks.py","lines":[29,29],"quote":"        if report is None or report.status != ReportStatus.PENDING:"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-1","path":"src/app/tasks.py","lines":[53,53],"quote":"            if report.status == ReportStatus.PENDING:"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-condition-self-request-retries-self-max-retries","path":"src/app/tasks.py","lines":[50,50],"quote":"            report.status = (ReportStatus.FAILED if self.request.retries >= self.max_retries"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-condition-webhook-url","path":"src/app/tasks.py","lines":[61,61],"quote":"    if WEBHOOK_URL:"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-exit-break","path":"src/app/tasks.py","lines":[42,42],"quote":"                break"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-exit-raise","path":"src/app/tasks.py","lines":[54,54],"quote":"                raise self.retry(exc=exc)"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-exit-return-0","path":"src/app/tasks.py","lines":[30,30],"quote":"            return"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-exit-return-1","path":"src/app/tasks.py","lines":[55,55],"quote":"            return"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-handler-clienterror","path":"src/app/tasks.py","lines":[49,49],"quote":"        except ClientError as exc:"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-loop-for-o-in-orders","path":"src/app/tasks.py","lines":[43,43],"quote":"            writer.writerows((o.id, o.created, o.total_cents) for o in orders)"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-loop-while-true","path":"src/app/tasks.py","lines":[37,37],"quote":"        while True:"}
+{"id":"reports/unit:reports/ob:app-tasks-requeue-stuck-loop-for-report-in-stuck-0","path":"src/app/tasks.py","lines":[71,71],"quote":"        for report in stuck:"}
+{"id":"reports/unit:reports/ob:app-tasks-requeue-stuck-loop-for-report-in-stuck-1","path":"src/app/tasks.py","lines":[74,74],"quote":"    for report in stuck:"}
 {"id":"reports/unit:reports/pin:amqp","path":"uv.lock","lines":[6,7],"quote":"name = \"amqp\"\nversion = \"5.4.2\""}
 {"id":"reports/unit:reports/pin:annotated-doc","path":"uv.lock","lines":[18,19],"quote":"name = \"annotated-doc\"\nversion = \"0.0.7\""}
 {"id":"reports/unit:reports/pin:annotated-types","path":"uv.lock","lines":[27,28],"quote":"name = \"annotated-types\"\nversion = \"0.8.0\""}
@@ -39,6 +106,8 @@
 {"id":"reports/unit:reports/pin:uvicorn","path":"uv.lock","lines":[802,803],"quote":"name = \"uvicorn\"\nversion = \"0.54.0\""}
 {"id":"reports/unit:reports/pin:vine","path":"uv.lock","lines":[815,816],"quote":"name = \"vine\"\nversion = \"5.1.0\""}
 {"id":"reports/unit:reports/pin:wcwidth","path":"uv.lock","lines":[824,825],"quote":"name = \"wcwidth\"\nversion = \"0.9.4\""}
+{"id":"reports/unit:reports/setting:celery-task-acks-late","path":"src/app/tasks.py","lines":[15,15],"quote":"celery.conf.task_acks_late = True"}
+{"id":"reports/unit:reports/setting:sqlalchemy-expire-on-commit","path":"src/app/db.py","lines":[7,7],"quote":"Session = sessionmaker(bind=engine, expire_on_commit=False)"}
 {"id":"reports/unit:reports/site:app-api-callee-fastapi","path":"src/app/api.py","lines":[12,12],"quote":"app = FastAPI()"}
 {"id":"reports/unit:reports/site:app-api-create-report-callee-generate-report-delay","path":"src/app/api.py","lines":[33,33],"quote":"        generate_report.delay(report.id)"}
 {"id":"reports/unit:reports/site:app-api-create-report-callee-header","path":"src/app/api.py","lines":[21,21],"quote":"def create_report(req: ReportRequest, idempotency_key: str = Header(...)):"}
