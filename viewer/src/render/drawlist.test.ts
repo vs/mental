@@ -57,7 +57,7 @@ const snapshot: Snapshot = {
 };
 const store = index(snapshot);
 
-const WIRE_POINTS: [Point, ...Point[]] = [
+const BUNDLE_POINTS: [Point, ...Point[]] = [
   { x: 200, y: 50 },
   { x: 250, y: 50 },
   { x: 300, y: 50 },
@@ -89,7 +89,7 @@ function sceneWith(open: boolean): PlacedScene {
         ],
         ports: [{ id: "p", box: "s/b", x: 300, y: 50, side: "west" }],
         bundles: [
-          { id: "w", from: "s/a", to: "s/b", count: 2, points: WIRE_POINTS },
+          { id: "w", from: "s/a", to: "s/b", count: 2, points: BUNDLE_POINTS },
         ],
       },
     ],
@@ -141,7 +141,7 @@ test("f10_draw_list_names_styles_only", () => {
       kind: "line",
       container: "s",
       id: "w",
-      points: WIRE_POINTS,
+      points: BUNDLE_POINTS,
       style: "bundle",
     },
   ]);
