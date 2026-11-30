@@ -139,7 +139,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Setting.** A library option that the code fixes to a value and that a pack rule gives meaning. *Example:* `celery.conf.task_acks_late = True` makes delivery at-least-once.
 
-**Pending write, flush.** The two parts of a write through an ORM. A *pending write* changes an object in memory: an assignment to a mapped attribute, or `session.add`. A *flush* sends the session's pending writes to the store and ends the transaction: `session.commit()`.
+**Pending write, flush.** The two parts of a write through an ORM. A *pending write* changes an object in memory: an assignment to a mapped attribute, or `session.add`. An assignment in a constructor to the object's own fields builds the object and is none. A *flush* sends the session's pending writes to the store and ends the transaction: `session.commit()`.
 
 **Evidence.** What the code does to make a group of nodes atomic: a transaction, a lock, a conditional update (`UPDATE … WHERE status = 'PENDING'`). Atomicity is computed from evidence, never declared.
 

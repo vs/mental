@@ -46,7 +46,8 @@ fn fixtures(dir: &Path, found: &mut Vec<PathBuf>) {
 }
 
 /// Parsing and listing see one file and no checker, so every prefix of
-/// every fixture is listed without a panic and with each syntax error.
+/// every fixture is listed, sites and obligations, without a panic and
+/// with each syntax error.
 #[test]
 fn no_prefix_of_a_fixture_panics_and_each_syntax_error_is_reported() {
     let mut found = Vec::new();
@@ -60,6 +61,7 @@ fn no_prefix_of_a_fixture_panics_and_each_syntax_error_is_reported() {
             let prefix = &text[..end];
             let (module, diagnostics) = parse::parse("fixture.py", prefix);
             sites::sites("fixture", &module.body);
+            obligations::obligations("fixture", prefix, &module.body);
             let errors = ruff_python_parser::parse_unchecked_source(
                 prefix,
                 ruff_python_ast::PySourceType::Python,

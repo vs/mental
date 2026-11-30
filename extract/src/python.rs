@@ -1,6 +1,7 @@
 //! Stage 2 for Python: parse each file, list its reference sites, resolve
 //! each with the type checker, and give each its ID within the build unit.
 
+mod obligations;
 mod parse;
 mod resolve;
 mod sites;
@@ -8,8 +9,8 @@ mod sites;
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{
-    Anchor, BuildUnit, Checker, Code, Diagnostic, Kind, Outcome, Pin, Reason, Site, SiteKind, Slug,
-    Source, slugify,
+    Anchor, BuildUnit, Checker, Code, Diagnostic, Kind, Obligation, Outcome, Pin, Reason, Site,
+    SiteKind, Slug, Source, slugify,
 };
 use ruff_text_size::{TextRange, TextSize};
 
@@ -100,26 +101,12 @@ pub fn extract_sites(
         }
     }
     found.sort_by(|a, b| a.position().cmp(&b.position()));
-    let mut group_sizes: BTreeMap<String, usize> = BTreeMap::new();
-    for site in &found {
-        *group_sizes.entry(group(site.slug.as_str())).or_default() += 1;
-    }
-    let mut next_in_group: BTreeMap<String, usize> = BTreeMap::new();
+    let slugs = counted(found.iter().map(|site| &site.slug));
     let mut sites = Sites {
         sites: Vec::new(),
         anchors: Vec::new(),
     };
-    for site in found {
-        let key = group(site.slug.as_str());
-        let slug = if group_sizes[&key] > 1 {
-            let next = next_in_group.entry(key).or_default();
-            let order = *next;
-            *next += 1;
-            slugify(&format!("{}-{order}", site.slug.as_str()))
-                .expect("a slug with a counter appended is a slug")
-        } else {
-            site.slug
-        };
+    for (site, slug) in found.into_iter().zip(slugs) {
         let id = unit.id.child(Kind::Site, &slug);
         if site.outcome
             == (Outcome::Unresolved {
@@ -201,9 +188,91 @@ impl Found<'_> {
     }
 }
 
-/// The group a site's slug counts in: the slug without its trailing
-/// segments made only of digits, so `s.commit()` and `s.commit_0()` share
-/// one and a counter never repeats a name.
+/// The obligations of a build unit, with the anchor of each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Obligations {
+    pub obligations: Vec<Obligation>,
+    pub anchors: Vec<Anchor>,
+}
+
+/// Lists what a summary of each function of the unit's files must mention:
+/// each operand of a condition, each loop, each `except` clause and each
+/// exit. It reads the syntax tree alone; a file that does not parse gives
+/// the obligations of the tree the parser recovered, and its errors are
+/// reported by [`extract_sites`].
+///
+/// # Panics
+///
+/// When a file is not a `.py` file under one of the unit's roots: `mentalc`
+/// passes only those.
+#[must_use]
+pub fn extract_obligations(unit: &BuildUnit, files: &[PythonFile]) -> Obligations {
+    let mut found = Vec::new();
+    for file in files {
+        let (module, _) = parse::parse(file.path, file.text);
+        let module_name = module_name(file.path, &unit.roots);
+        for listed in obligations::obligations(&module_name, file.text, &module.body) {
+            let scope = match listed.within.name.as_str() {
+                "" => listed.within.module.clone(),
+                name => format!("{}.{name}", listed.within.module),
+            };
+            let words = format!("{scope} {} {}", listed.kind.as_str(), listed.words);
+            let slug = slugify(&words).expect("an obligation's words hold its kind's name");
+            found.push((file, listed, slug));
+        }
+    }
+    found.sort_by_key(|(file, listed, _)| (file.path, listed.range.start(), listed.range.end()));
+    let slugs = counted(found.iter().map(|(_, _, slug)| slug));
+    let mut obligations = Obligations {
+        obligations: Vec::new(),
+        anchors: Vec::new(),
+    };
+    for ((file, listed, _), slug) in found.into_iter().zip(slugs) {
+        let id = unit.id.child(Kind::Obligation, &slug);
+        obligations.anchors.push(crate::anchor::anchor(
+            id.clone(),
+            file.path,
+            file.text,
+            listed.range.into(),
+        ));
+        obligations.obligations.push(Obligation {
+            id,
+            within: listed.within,
+            kind: listed.kind,
+            source: Source::Extractor,
+        });
+    }
+    obligations.obligations.sort();
+    obligations.anchors.sort();
+    obligations
+}
+
+/// The slugs of records listed in order, each of a group of two or more
+/// with its order in the group appended, counted from 0.
+fn counted<'s>(slugs: impl Iterator<Item = &'s Slug> + Clone) -> Vec<Slug> {
+    let mut group_sizes: BTreeMap<String, usize> = BTreeMap::new();
+    for slug in slugs.clone() {
+        *group_sizes.entry(group(slug.as_str())).or_default() += 1;
+    }
+    let mut next_in_group: BTreeMap<String, usize> = BTreeMap::new();
+    slugs
+        .map(|slug| {
+            let key = group(slug.as_str());
+            if group_sizes[&key] == 1 {
+                return slug.clone();
+            }
+            let next = next_in_group.entry(key).or_default();
+            let order = *next;
+            *next += 1;
+            slugify(&format!("{}-{order}", slug.as_str()))
+                .expect("a slug with a counter appended is a slug")
+        })
+        .collect()
+}
+
+/// The group a slug counts in: the slug without its trailing segments made
+/// only of digits, so `s.commit()` and `s.commit_0()` share one and a
+/// counter never repeats a name.
 fn group(slug: &str) -> String {
     let mut segments: Vec<&str> = slug.split('-').collect();
     while segments
