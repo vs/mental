@@ -14,7 +14,7 @@ use mental_model::{
 };
 use serde::Deserialize;
 
-pub use versions::{Versions, VersionsError};
+pub use versions::Versions;
 
 /// A declaration, read and given its rules.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,15 +64,20 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
         file: file.to_owned(),
         reason,
     };
-    let toml: Toml = toml::from_str(text).map_err(|error| fail(error.message().to_owned()))?;
+    let toml: Toml = toml::from_str(text).map_err(|error| {
+        let line = error
+            .span()
+            .map_or(1, |span| text[..span.start].matches('\n').count() + 1);
+        fail(format!("line {line}: {}", error.message()))
+    })?;
     let versions = toml
         .versions
         .parse::<Versions>()
         .map_err(|error| fail(error.to_string()))?;
     let package = slugify(&toml.package)
-        .filter(|slug| slug.as_str() == toml.package || toml.package == "stdlib")
+        .filter(|slug| slug.as_str() == toml.package)
         .ok_or_else(|| fail(format!("`{}` is no normalized package name", toml.package)))?;
-    let rows = toml.rows().map_err(&fail)?;
+    let rows = toml.rows().map_err(fail)?;
     if toml.inert && !rows.is_empty() {
         return Err(fail(
             "an inert package has no rules; drop `inert` or the rules".to_owned(),
@@ -93,7 +98,7 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
         let id = root.child(Kind::Rule, &slug);
         if !ids.insert(id.clone()) {
             return Err(fail(format!(
-                "two rules have the ID `{id}`; give one of them another symbol, member or target"
+                "two rules have the ID `{id}`; give one of them another symbol, member, target or type"
             )));
         }
         rules.push(Rule {
@@ -317,7 +322,7 @@ impl Toml {
                 word: "type",
                 symbol: symbol(&typed.symbol)?,
                 member: typed.member.clone(),
-                discriminator: typed.to.to_string(),
+                discriminator: format!("{} {}", typed.to, symbol_words(&symbol(&typed.gives)?)),
                 kind: RuleKind::Type {
                     gives: symbol(&typed.gives)?,
                     to: typed.to.clone(),

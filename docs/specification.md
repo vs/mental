@@ -328,7 +328,7 @@ A **pack** is a model of a library, framework, runtime or outside system. The re
 | Kind | ID | Fields |
 |---|---|---|
 | `pack` | `celery` | `ecosystem`; `package`; `version`; `generator`; `class`; `closed`. The format's version is in the pack's `format.json` |
-| `rule` | `celery/rule:effect-celery-app-task-task-delay`: the rule's kind, its symbol, its member, and for a `type` rule its target, or a setting with no member its name | `symbol`: a `definition`, or a `pack-type`; `member`, a member the library makes at run time, which no installed code defines; `kind`, below |
+| `rule` | `celery/rule:effect-celery-app-task-task-delay`: the rule's kind, its symbol, its member, and for a `type` rule its target and the type it gives, or a setting with no member its name | `symbol`: a `definition`, or a `pack-type`; `member`, a member the library makes at run time, which no installed code defines; `kind`, below |
 
 | Rule kind | Says | Fields |
 |---|---|---|
@@ -416,7 +416,7 @@ The model is a flat set of **records** that refer to each other by ID. Every rec
 | build unit, pin | `reports/unit:reports`, `reports/unit:reports/pin:sqlalchemy` |
 | site | `reports/unit:reports/site:app-tasks-generate-report-callee-s-commit-0` |
 | fact | `reports/unit:reports/entry:task-app-tasks-generate-report`, `…/effect:…`, `…/field:…`, `…/ob:…`, `…/call:…`, `…/config:…`, `…/setting:…`, `…/pack:celery` ([6.5](#65-facts)) |
-| pack, rule (in a pack) | `celery`, `celery/rule:celery-app-task-task-delay` |
+| pack, rule (in a pack) | `celery`, `celery/rule:effect-celery-app-task-task-delay` |
 
 Rules:
 

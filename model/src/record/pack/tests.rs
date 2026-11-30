@@ -40,6 +40,7 @@ fn every_selector_reads_back_as_written() {
         "key",
         "item:task",
         "kw:_x1",
+        "arg:4294967295",
     ] {
         assert_eq!(check(text), "ok", "{text}");
     }
@@ -67,6 +68,7 @@ fn a_text_that_is_no_selector_is_rejected_whole() {
         "Receiver",
         "decorated:path",
         "arg:0 ",
+        "arg:4294967296",
     ] {
         assert_eq!(
             check(text),

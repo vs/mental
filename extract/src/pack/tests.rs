@@ -45,7 +45,7 @@ fn a_declaration_with_one_rule_of_each_kind_reads() {
          lib/rule:slot-lib-app-app-task\n\
          lib/rule:slot-lib-cli-group-command\n\
          lib/rule:store-lib-orm-base\n\
-         lib/rule:type-lib-client-result"
+         lib/rule:type-lib-client-result-client"
     );
 }
 
@@ -62,18 +62,31 @@ fn an_inert_package_reads_and_takes_no_rules() {
 }
 
 #[test]
-fn two_rules_on_one_symbol_are_told_apart_by_their_target_or_they_collide() {
+fn two_rules_on_one_symbol_are_told_apart_by_their_target_and_type_or_they_collide() {
+    let client = |gives: &str, equals: &str| {
+        format!(
+            "[[type]]\nsymbol = \"lib:client\"\ngives = \"{gives}\"\nto = \"result\"\nwhen = {{ from = \"arg:0\", equals = \"{equals}\" }}\n"
+        )
+    };
+    assert_eq!(
+        check(&format!(
+            "{HEAD}{}{}",
+            client("@s3-client", "s3"),
+            client("@sqs-client", "sqs")
+        )),
+        "lib/rule:type-lib-client-result-s3-client\nlib/rule:type-lib-client-result-sqs-client"
+    );
     let typed = |to: &str| {
         format!("[[type]]\nsymbol = \"lib:task\"\ngives = \"lib:Task\"\nto = \"{to}\"\n")
     };
     assert_eq!(
         check(&format!("{HEAD}{}{}", typed("decorated"), typed("param:0"))),
-        "lib/rule:type-lib-task-decorated\nlib/rule:type-lib-task-param-0"
+        "lib/rule:type-lib-task-decorated-lib-task\nlib/rule:type-lib-task-param-0-lib-task"
     );
     assert_eq!(
         check(&format!("{HEAD}{}{}", typed("result"), typed("result"))),
-        "two rules have the ID `lib/rule:type-lib-task-result`; give one of them another symbol, \
-         member or target"
+        "two rules have the ID `lib/rule:type-lib-task-result-lib-task`; give one of them another \
+         symbol, member, target or type"
     );
 }
 
@@ -186,6 +199,16 @@ fn the_package_is_a_normalized_name() {
 }
 
 #[test]
+fn a_toml_error_names_its_line() {
+    assert_eq!(
+        check(&format!(
+            "{HEAD}[[effect]]\nsymbol = \"lib:f\"\neffect = \"read\"\n[[effect]]\nsymbol = \"lib:g\"\n"
+        )),
+        "line 6: missing field `effect`"
+    );
+}
+
+#[test]
 fn what_toml_or_its_fields_reject_is_reported() {
     assert_eq!(
         check("package = \"lib\"\nversions = \"5\"\n"),
@@ -194,21 +217,21 @@ fn what_toml_or_its_fields_reject_is_reported() {
     );
     assert_eq!(
         check(&format!("{HEAD}color = 1\n")),
-        "unknown field `color`, expected one of `package`, `versions`, `closed`, `inert`, \
+        "line 3: unknown field `color`, expected one of `package`, `versions`, `closed`, `inert`, \
          `slot`, `effect`, `store`, `type`, `config`, `setting`"
     );
     assert_eq!(
         check(&format!(
             "{HEAD}[[effect]]\nsymbol = \"lib:f\"\neffect = \"db.write\"\n"
         )),
-        "unknown variant `db.write`, expected one of `read`, `write`, `flush`, `send`, \
+        "line 5: unknown variant `db.write`, expected one of `read`, `write`, `flush`, `send`, \
          `request`, `clock`, `random`"
     );
     assert_eq!(
         check(&format!(
             "{HEAD}[[config]]\nsymbol = \"lib:f\"\naccess = \"call\"\nname = \"args:0\"\nrequired = true\n"
         )),
-        "`args:0` is not a selector; the selectors are arg:<i>, kw:<name>, receiver, \
+        "line 6: `args:0` is not a selector; the selectors are arg:<i>, kw:<name>, receiver, \
          origin:arg:<i>, decorated, decorated:name, param:<i>, result, assigned, key and \
          item:<key>"
     );
