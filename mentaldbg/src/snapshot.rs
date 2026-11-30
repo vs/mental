@@ -524,10 +524,10 @@ fn last_slug(id: &Id) -> String {
 
 /// A value the model writes as one word, such as a code or a reason.
 fn written<T: Serialize>(value: &T) -> String {
-    match serde_json::to_value(value) {
-        Ok(serde_json::Value::String(word)) => word,
-        Ok(_) | Err(_) => unreachable!("codes and reasons are written as one string"),
-    }
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|written| written.as_str().map(str::to_owned))
+        .expect("codes and reasons are written as one string")
 }
 
 fn unit_fields(unit: &BuildUnit) -> Vec<Field> {

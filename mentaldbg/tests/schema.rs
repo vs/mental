@@ -53,6 +53,19 @@ fn f7_schema_names_the_snapshot_fields() {
 }
 
 #[test]
+fn f7_the_binary_prints_the_schema_and_exits_0() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_mentaldbg"))
+        .args(["schema", "project"])
+        .output()
+        .expect("the binary runs");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        printed("project")
+    );
+}
+
+#[test]
 fn f7_an_unknown_schema_is_bad_usage() {
     let error = Cli::try_parse_from(["mentaldbg", "schema", "other"]).unwrap_err();
     assert!(
