@@ -73,6 +73,8 @@ Log every dependency added, with the reason.
 | node 26.13.1, pnpm 12.21.0 | repository (mise) | `mise run generate` writes the viewer's contract in CI's repository job, which has no Node of its own | 2026-11-30 |
 | wasm32-unknown-unknown | rust toolchain target | The target the core is built for as WebAssembly | 2026-11-30 |
 | elkjs | viewer | Lays out each container's boxes and wires: the only free layout engine with ports, nesting and orthogonal routing ([research](features/2026-11-29-model-viewer/research.md)); EPL-2.0, shipped unmodified with its notice in `viewer/THIRD-PARTY.md` | 2026-11-30 |
+| pixi.js | viewer | Draws the placed scene with WebGPU, else WebGL, behind the viewer's own draw list, so a later renderer replaces it without touching the stage or the skins (owner choice in the spec) | 2026-11-30 |
+| jsdom | viewer (dev) | A DOM for the tests of what runs in the page: the canvas mount's pointer and wheel handling | 2026-11-30 |
 | vite | viewer (dev) | Builds the viewer and resolves its worker scripts by URL (`?url`); its client types type those imports | 2026-11-30 |
 | fast-check | viewer (dev) | Property tests of the view state's URL round trip and, later, of folding | 2026-11-30 |
 | json-schema-to-typescript | viewer (dev) | Generates the viewer's TypeScript types from the JSON Schema that mentaldbg prints | 2026-11-30 |

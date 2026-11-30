@@ -5,6 +5,7 @@ The viewer ships these packages as their authors publish them, unmodified. Each 
 | Package | Version | Licence | Source | Shipped as |
 |---|---|---|---|---|
 | elkjs | 0.12.2 | EPL-2.0 OR GPL-3.0-or-later, used under EPL-2.0 | [github.com/kieler/elkjs](https://github.com/kieler/elkjs) | `elk-api.js` in the viewer's script and `elk-worker.min.js` as a file of its own, both unmodified |
+| pixi.js | 8.23.0 | MIT | [github.com/pixijs/pixijs](https://github.com/pixijs/pixijs) | bundled into the viewer's script, unmodified |
 
 ## elkjs
 

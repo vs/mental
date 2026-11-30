@@ -162,7 +162,7 @@ export function containerOf(
     if (edge === undefined || section === undefined) {
       throw new Error(`ELK left the wire ${id} unrouted`);
     }
-    const points: Point[] = [
+    const points: [Point, ...Point[]] = [
       section.startPoint,
       ...(section.bendPoints ?? []),
       section.endPoint,
@@ -174,7 +174,7 @@ export function containerOf(
       ...bundle,
       ...(fromPort === undefined ? {} : { fromPort }),
       ...(toPort === undefined ? {} : { toPort }),
-      points: points.map(({ x, y }) => ({ x, y })),
+      points,
     };
   });
   const { width, height } = placed(laid);

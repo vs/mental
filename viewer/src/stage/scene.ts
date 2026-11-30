@@ -38,7 +38,8 @@ export type Wire = {
   fromPort?: string;
   toPort?: string;
   count: number;
-  points: Point[];
+  /** From the first box to the second; never empty. */
+  points: [Point, ...Point[]];
 };
 
 export type Container =
