@@ -350,11 +350,11 @@ fn a_setting_names_its_rule() {
         name: "task_acks_late".to_owned(),
         value: "True".to_owned(),
         site: in_unit("site:shop-tasks-write-receiver-celery-conf-task-acks-late"),
-        rule: id("celery/rule:celery-app-utils-settings-task-acks-late"),
+        rule: id("celery/rule:setting-celery-app-base-celery-conf-task-acks-late"),
         source: from_pack("celery"),
     }]);
     assert_eq!(jsonl::read::<Setting>(&text).unwrap().len(), 1);
-    insta::assert_snapshot!(text, @r#"{"id":"shop/unit:shop/setting:celery-task-acks-late","name":"task_acks_late","value":"True","site":"shop/unit:shop/site:shop-tasks-write-receiver-celery-conf-task-acks-late","rule":"celery/rule:celery-app-utils-settings-task-acks-late","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}"#);
+    insta::assert_snapshot!(text, @r#"{"id":"shop/unit:shop/setting:celery-task-acks-late","name":"task_acks_late","value":"True","site":"shop/unit:shop/site:shop-tasks-write-receiver-celery-conf-task-acks-late","rule":"celery/rule:setting-celery-app-base-celery-conf-task-acks-late","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}"#);
 }
 
 #[test]

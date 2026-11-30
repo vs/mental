@@ -410,7 +410,9 @@ fn pack() -> impl Strategy<Value = Pack> {
 
 proptest! {
     #[test]
-    fn an_accepted_selector_displays_back_to_its_text(text in "[a-z:_0-9]{0,16}") {
+    fn an_accepted_selector_displays_back_to_its_text(
+        text in "(arg:|origin:arg:|param:|kw:|item:|decorated:?|receiver|result|assigned|key)[A-Za-z0-9_:+-]{0,4}"
+    ) {
         if let Ok(selector) = text.parse::<Selector>() {
             prop_assert_eq!(selector.to_string(), text);
         }

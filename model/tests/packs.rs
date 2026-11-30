@@ -23,8 +23,8 @@ const RULES: &str = r#"{"id":"lib/rule:config-os-environ","symbol":{"definition"
 {"id":"lib/rule:slot-lib-cli-group-command","symbol":{"definition":{"module":"lib.cli","name":"Group.command"}},"kind":{"slot":{"command":{"handler":"decorated","name":"decorated:name","group":"receiver"}}},"source":"extractor"}
 {"id":"lib/rule:slot-lib-cli-group-run","symbol":{"definition":{"module":"lib.cli","name":"Group.run"}},"kind":{"slot":{"command":{"handler":"decorated","name":"arg:0"}}},"source":"extractor"}
 {"id":"lib/rule:store-lib-orm-base","symbol":{"definition":{"module":"lib.orm","name":"base"}},"kind":{"store":{"field":{"module":"lib.orm","name":"Column"},"written_by":"kw:onupdate"}},"source":"extractor"}
-{"id":"lib/rule:type-lib-client-result","symbol":{"definition":{"module":"lib","name":"client"}},"kind":{"type":{"gives":{"pack-type":"s3-client"},"to":"result","when":{"from":"arg:0","equals":"s3"}}},"source":"extractor"}
-{"id":"lib/rule:type-lib-task-param-0","symbol":{"definition":{"module":"lib","name":"task"}},"kind":{"type":{"gives":{"definition":{"module":"lib.task","name":"Task"}},"to":"param:0","when":{"from":"kw:bind"}}},"source":"extractor"}
+{"id":"lib/rule:type-lib-client-result-s3-client","symbol":{"definition":{"module":"lib","name":"client"}},"kind":{"type":{"gives":{"pack-type":"s3-client"},"to":"result","when":{"from":"arg:0","equals":"s3"}}},"source":"extractor"}
+{"id":"lib/rule:type-lib-task-param-0-lib-task-task","symbol":{"definition":{"module":"lib","name":"task"}},"kind":{"type":{"gives":{"definition":{"module":"lib.task","name":"Task"}},"to":"param:0","when":{"from":"kw:bind"}}},"source":"extractor"}
 "#;
 
 #[test]

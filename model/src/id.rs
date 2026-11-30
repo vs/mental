@@ -31,7 +31,7 @@ pub enum Kind {
     Setting,
     /// A pack the build used: `reports/unit:reports/pack:celery`.
     Pack,
-    /// A rule of a pack, under the package: `celery/rule:celery-app-task-task-delay`.
+    /// A rule of a pack, under the package: `celery/rule:effect-celery-app-task-task-delay`.
     Rule,
 }
 

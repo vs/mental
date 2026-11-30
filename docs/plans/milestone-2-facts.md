@@ -109,7 +109,7 @@ Agreed in outline on 2026-11-29, on a [sample](milestone-2-sample.md) of both re
 
 - **Sources.** A fact that rests on a pack names the model's `pack` record as its `source`, and that record holds the version; the others name the extractor.
 - **IDs of obligations** follow the rule for sites: the function, the kind and the text as written, with a counter only where two of them give one slug. The specification's rule that only sites are counted is widened to obligations.
-- **In a pack:** `pack` (coordinates, class, closed) and `rule` (`kind`, `symbol`, and the fields of the declaration's row). A pack's IDs start at the package: `celery/rule:celery-app-task-task-delay`.
+- **In a pack:** `pack` (coordinates, class, closed) and `rule` (`kind`, `symbol`, and the fields of the declaration's row). A pack's IDs start at the package: `celery/rule:effect-celery-app-task-task-delay`.
 - **The Java reference** names in `source` the packs its facts assume. No such pack exists yet, and no check reads the name.
 
 ## 6. Diagnostics
