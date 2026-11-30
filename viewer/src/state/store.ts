@@ -54,18 +54,20 @@ export function index(snapshot: Snapshot): Store {
       problems.set(at, (problems.get(at) ?? 0) + count);
     }
   }
-  const reached = (end: "from" | "to") => {
-    const memo = new Map<Key, readonly Edge[]>();
-    return (key: Key): readonly Edge[] => {
-      const known = memo.get(key);
-      if (known !== undefined) return known;
-      const edges = snapshot.edges.filter(
-        (edge) => edge[end] === key || ancestors(edge[end]).includes(key),
-      );
-      memo.set(key, edges);
-      return edges;
-    };
+  // Each edge is filed under both its ends and all their ancestors, once.
+  const out = new Map<Key, Edge[]>();
+  const into = new Map<Key, Edge[]>();
+  const file = (under: Map<Key, Edge[]>, end: Key, edge: Edge) => {
+    for (const at of [end, ...ancestors(end)]) {
+      const edges = under.get(at);
+      if (edges === undefined) under.set(at, [edge]);
+      else edges.push(edge);
+    }
   };
+  for (const edge of snapshot.edges) {
+    file(out, edge.from, edge);
+    file(into, edge.to, edge);
+  }
 
   return {
     root: snapshot.root,
@@ -73,8 +75,8 @@ export function index(snapshot: Snapshot): Store {
     node: (key) => nodes.get(key),
     children: (key) => children.get(key) ?? [],
     ancestors,
-    out: reached("from"),
-    into: reached("to"),
+    out: (key) => out.get(key) ?? [],
+    into: (key) => into.get(key) ?? [],
     source: (path) => sources.get(path),
     problems: (key) => problems.get(key) ?? 0,
   };

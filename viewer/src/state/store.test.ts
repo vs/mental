@@ -118,3 +118,55 @@ test("f9_problems_counts_all_three_kinds", () => {
 test("report-jobs has its seven unresolved sites as problems", () => {
   expect(index(snapshotOf("report-jobs")).problems("reports")).toBe(7);
 });
+
+/** A model of 5,000 sites in 500 files, each site calling into one of 40 pins. */
+function large(): Snapshot {
+  const unit = "big/unit:big";
+  const node = (key: string, kind: Node["kind"], parent: string): Node => ({
+    key,
+    kind,
+    parent,
+    label: key,
+    derived: kind !== "site" && kind !== "pin",
+    diagnostics: [],
+    fields: [],
+  });
+  const nodes: Node[] = [
+    { ...node("big", "system", ""), parent: null },
+    node(unit, "unit", "big"),
+  ];
+  const edges: Snapshot["edges"] = [];
+  for (let pin = 0; pin < 40; pin += 1) {
+    nodes.push(node(`${unit}/pin:p${pin}`, "pin", unit));
+    nodes.push(
+      node(`${unit}/pin:p${pin}#target:t`, "target", `${unit}/pin:p${pin}`),
+    );
+  }
+  for (let file = 0; file < 500; file += 1) {
+    const path = `${unit}#file:f${file}.py`;
+    nodes.push(node(path, "file", unit));
+    for (let slot = 0; slot < 10; slot += 1) {
+      const site = `${unit}/site:f${file}-s${slot}`;
+      nodes.push(node(site, "site", path));
+      edges.push({
+        from: site,
+        to: `${unit}/pin:p${(file + slot) % 40}#target:t`,
+      });
+    }
+  }
+  return { root: "big", nodes, edges, sources: [] };
+}
+
+test("every node's edges on a 5,000-site model take well under a second", () => {
+  const store = index(large());
+  const started = performance.now();
+  let reached = 0;
+  for (const node of store.nodes) {
+    reached += store.out(node.key).length + store.into(node.key).length;
+  }
+  const took = performance.now() - started;
+  // Each edge counts at both its ends and at every ancestor of each: four
+  // keys from a site to the system, four from a target.
+  expect(reached).toBe(5000 * (4 + 4));
+  expect(took).toBeLessThan(1000);
+});
