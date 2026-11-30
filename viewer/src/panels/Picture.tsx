@@ -43,11 +43,16 @@ export function Picture({ scene, store, view, related, onPick }: Props) {
   useEffect(() => {
     if (drawing === null || scene === null) return;
     drawing.draw(drawList(scene, store, view, related));
+  }, [drawing, scene, store, view, related]);
+
+  // Apart from drawing: a parent passes a new handler on every render.
+  useEffect(() => {
+    if (drawing === null || scene === null) return;
     drawing.onPick((point) => {
       const key = hit(scene, point);
       if (key !== null) onPick(key);
     });
-  }, [drawing, scene, store, view, related, onPick]);
+  }, [drawing, scene, onPick]);
 
   // A new focus is brought into view once its box is laid out; the system,
   // which has no box, brings the whole scene.

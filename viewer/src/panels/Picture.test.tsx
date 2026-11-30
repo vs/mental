@@ -158,6 +158,26 @@ test("the picture draws the scene, centres a new focus once, and picks what is c
   expect(screen.getByLabelText("Picture of the model").tagName).toBe("CANVAS");
 });
 
+test("a new pick handler alone does not redraw, and picks reach the newest", async () => {
+  const first = vi.fn();
+  const latest = vi.fn();
+  const props = {
+    scene,
+    store,
+    view: view("s"),
+    related: null,
+  } as const;
+  const { rerender } = render(<Picture {...props} onPick={first} />);
+  await act(async () => {});
+  const drawn = canvas.drawn.length;
+  rerender(<Picture {...props} onPick={latest} />);
+  await act(async () => {});
+  expect(canvas.drawn).toHaveLength(drawn);
+  canvas.pick({ x: 20, y: 20 });
+  expect(first).not.toHaveBeenCalled();
+  expect(latest).toHaveBeenCalledWith("s/a");
+});
+
 test("a system whose layout failed brings nothing into view", async () => {
   const failed: PlacedScene = {
     root: "s",
