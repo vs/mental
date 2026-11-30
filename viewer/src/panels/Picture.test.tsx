@@ -27,7 +27,7 @@ vi.mock("../render/mount.js", () => ({
     return {
       draw: (items) => canvas.drawn.push([...items]),
       onPick: (pick) => (canvas.pick = pick),
-      centerOn: (area) => canvas.centered.push(area),
+      bringIntoView: (area) => canvas.centered.push(area),
       destroy: () => (canvas.destroyed += 1),
     };
   },
@@ -147,12 +147,33 @@ test("the picture draws the scene, centres a new focus once, and picks what is c
     />,
   );
   await act(async () => {});
-  expect(canvas.centered).toHaveLength(1);
+  expect(canvas.centered).toEqual([
+    { x: 10, y: 10, width: 100, height: 40 },
+    { x: 0, y: 0, width: 300, height: 100 },
+  ]);
   canvas.pick({ x: 20, y: 20 });
   expect(onPick).toHaveBeenCalledWith("s/a");
   canvas.pick({ x: 200, y: 90 });
   expect(onPick).toHaveBeenCalledTimes(1);
   expect(screen.getByLabelText("Picture of the model").tagName).toBe("CANVAS");
+});
+
+test("a system whose layout failed brings nothing into view", async () => {
+  const failed: PlacedScene = {
+    root: "s",
+    containers: new Map([["s", { key: "s", failed: "x", boxes: 1 }]]),
+  };
+  render(
+    <Picture
+      scene={failed}
+      store={store}
+      view={view("s")}
+      related={null}
+      onPick={() => {}}
+    />,
+  );
+  await act(async () => {});
+  expect(canvas.centered).toEqual([]);
 });
 
 test("picture_says_when_unsupported", async () => {

@@ -9,8 +9,16 @@ export type Mounted = {
   draw(items: readonly DrawItem[]): void;
   /** Calls `pick` with the scene point under a click that did not drag. */
   onPick(pick: (point: Point) => void): void;
-  /** Pans, at the zoom it has, so that this scene rectangle is in the middle. */
-  centerOn(area: { x: number; y: number; width: number; height: number }): void;
+  /**
+   * Puts this scene rectangle in the middle, zooming out just enough when it
+   * does not fit; it never zooms in.
+   */
+  bringIntoView(area: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }): void;
   destroy(): void;
 };
 
@@ -106,8 +114,17 @@ export async function mount(
         child.destroy({ children: true });
       world.addChild(toPixi(items, skin));
     },
-    centerOn: (area) => {
-      const scale = world.scale.x;
+    bringIntoView: (area) => {
+      const room = 0.9;
+      const scale = Math.max(
+        ZOOM_MIN,
+        Math.min(
+          world.scale.x,
+          (canvas.clientWidth * room) / area.width,
+          (canvas.clientHeight * room) / area.height,
+        ),
+      );
+      world.scale.set(scale);
       world.position.set(
         canvas.clientWidth / 2 - (area.x + area.width / 2) * scale,
         canvas.clientHeight / 2 - (area.y + area.height / 2) * scale,

@@ -192,13 +192,31 @@ test("a view mounted twice keeps its own state", async () => {
   expect(second.click(5, 5)).toEqual({ x: 5, y: 5 });
 });
 
-test("centerOn brings a scene rectangle to the middle, at the zoom it has", async () => {
+test("bringIntoView brings a scene rectangle to the middle, at the zoom it has", async () => {
   const canvas = withParent();
   Object.defineProperty(canvas, "clientWidth", { value: 400 });
   Object.defineProperty(canvas, "clientHeight", { value: 200 });
   const { view, click, wheel } = await mounted(canvas);
   wheel(-500 * Math.log(2));
-  view.centerOn({ x: 100, y: 50, width: 20, height: 10 });
+  view.bringIntoView({ x: 100, y: 50, width: 20, height: 10 });
   expect(click(200, 100)?.x).toBeCloseTo(110);
   expect(click(200, 100)?.y).toBeCloseTo(55);
+  // Still zoomed in by two: 100 screen pixels are 50 scene units.
+  expect((click(300, 100)?.x ?? 0) - (click(200, 100)?.x ?? 0)).toBeCloseTo(50);
+});
+
+test("bringIntoView zooms out just enough for what does not fit, down to the floor", async () => {
+  const canvas = withParent();
+  Object.defineProperty(canvas, "clientWidth", { value: 400 });
+  Object.defineProperty(canvas, "clientHeight", { value: 200 });
+  const { view, click } = await mounted(canvas);
+  view.bringIntoView({ x: 0, y: 0, width: 1800, height: 90 });
+  expect(click(200, 100)?.x).toBeCloseTo(900);
+  expect((click(300, 100)?.x ?? 0) - (click(200, 100)?.x ?? 0)).toBeCloseTo(
+    500,
+  );
+  view.bringIntoView({ x: 0, y: 0, width: 10_000_000, height: 10 });
+  expect((click(201, 100)?.x ?? 0) - (click(200, 100)?.x ?? 0)).toBeCloseTo(
+    1 / 0.05,
+  );
 });

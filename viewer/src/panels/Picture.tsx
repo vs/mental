@@ -49,15 +49,17 @@ export function Picture({ scene, store, view, related, onPick }: Props) {
     });
   }, [drawing, scene, store, view, related, onPick]);
 
-  // A new focus is brought to the middle once its box is laid out.
+  // A new focus is brought into view once its box is laid out; the system,
+  // which has no box, brings the whole scene.
   const centered = useRef<Key | null>(null);
   useEffect(() => {
     if (drawing === null || scene === null || centered.current === view.focus)
       return;
-    const area = locate(scene, view.focus);
+    const area =
+      view.focus === scene.root ? whole(scene) : locate(scene, view.focus);
     if (area === null) return;
     centered.current = view.focus;
-    drawing.centerOn(area);
+    drawing.bringIntoView(area);
   }, [drawing, scene, view.focus]);
 
   return (
@@ -71,4 +73,11 @@ export function Picture({ scene, store, view, related, onPick }: Props) {
       )}
     </div>
   );
+}
+
+/** The root container's extent; nothing when its layout failed. */
+function whole(scene: PlacedScene) {
+  const root = scene.containers.get(scene.root);
+  if (root === undefined || "failed" in root) return null;
+  return { x: 0, y: 0, width: root.width, height: root.height };
 }

@@ -20,7 +20,7 @@ vi.mock("../render/mount.js", () => ({
   mount: async (): Promise<Mounted> => ({
     draw: () => (canvas.drawn += 1),
     onPick: (pick) => (canvas.pick = pick),
-    centerOn: () => {},
+    bringIntoView: () => {},
     destroy: () => {},
   }),
 }));
