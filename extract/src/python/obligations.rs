@@ -4,7 +4,7 @@
 
 use mental_model::{Definition, ObligationKind};
 use ruff_python_ast::visitor::{self, Visitor};
-use ruff_python_ast::{Comprehension, ExceptHandler, Expr, MatchCase, Stmt};
+use ruff_python_ast::{Comprehension, Decorator, ExceptHandler, Expr, MatchCase, Stmt, TypeParams};
 use ruff_text_size::{Ranged, TextLen, TextRange};
 
 /// An obligation before it has an ID.
@@ -127,9 +127,25 @@ impl Walk<'_> {
         self.list(ObligationKind::Exit, keyword, stmt.range());
     }
 
-    fn function(&mut self, name: &str, walk: impl FnOnce(&mut Self)) {
+    /// Walks a `def` or `class` in its own scope: its decorators and type
+    /// parameters, then the rest of its header, then its body.
+    fn definition(
+        &mut self,
+        name: &str,
+        decorators: &[Decorator],
+        type_params: Option<&TypeParams>,
+        header: impl FnOnce(&mut Self),
+        body: (&[Stmt], bool),
+    ) {
         self.scope.push(name.to_owned());
-        walk(self);
+        for decorator in decorators {
+            self.visit_decorator(decorator);
+        }
+        if let Some(params) = type_params {
+            self.visit_type_params(params);
+        }
+        header(self);
+        self.block(body.0, body.1);
         self.scope.pop();
     }
 }
@@ -138,25 +154,29 @@ impl<'a> Visitor<'a> for Walk<'_> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         let at_end = self.at_end;
         match stmt {
-            Stmt::FunctionDef(def) => self.function(&def.name, |walk| {
-                for decorator in &def.decorator_list {
-                    walk.visit_decorator(decorator);
-                }
-                walk.visit_parameters(&def.parameters);
-                if let Some(returns) = &def.returns {
-                    walk.visit_annotation(returns);
-                }
-                walk.block(&def.body, true);
-            }),
-            Stmt::ClassDef(class) => self.function(&class.name, |walk| {
-                for decorator in &class.decorator_list {
-                    walk.visit_decorator(decorator);
-                }
-                if let Some(arguments) = &class.arguments {
-                    walk.visit_arguments(arguments);
-                }
-                walk.block(&class.body, false);
-            }),
+            Stmt::FunctionDef(def) => self.definition(
+                &def.name,
+                &def.decorator_list,
+                def.type_params.as_deref(),
+                |walk| {
+                    walk.visit_parameters(&def.parameters);
+                    if let Some(returns) = &def.returns {
+                        walk.visit_annotation(returns);
+                    }
+                },
+                (&def.body, true),
+            ),
+            Stmt::ClassDef(class) => self.definition(
+                &class.name,
+                &class.decorator_list,
+                class.type_params.as_deref(),
+                |walk| {
+                    if let Some(arguments) = &class.arguments {
+                        walk.visit_arguments(arguments);
+                    }
+                },
+                (&class.body, false),
+            ),
             Stmt::If(branch) => {
                 self.condition(&branch.test);
                 self.visit_expr(&branch.test);

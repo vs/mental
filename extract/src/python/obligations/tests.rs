@@ -129,7 +129,6 @@ fn raise_break_and_continue_are_always_exits() {
 
 #[test]
 fn a_match_case_is_a_condition_and_so_are_its_guards() {
-    // The `return` ends the last statement's case, so it is the end.
     assert_eq!(
         check(
             "def f(v):\n    match v:\n        case 1 | 2 if v and ok:\n            return 0\n        case _:\n            pass\n"
@@ -161,5 +160,39 @@ fn a_header_over_several_lines_ends_with_its_iterable() {
     assert_eq!(
         check("def f(xs):\n    for x in (\n        xs\n    ):\n        pass\n"),
         "loop m.f for x in (\n        xs @2-3"
+    );
+}
+
+#[test]
+fn set_and_dict_comprehensions_have_loops_and_conditions() {
+    assert_eq!(
+        check("def f(xs, ks):\n    a = {x for x in xs}\n    return {k: 1 for k in ks if k}\n"),
+        "loop m.f for x in xs @2\nloop m.f for k in ks @3\ncondition m.f k @3"
+    );
+}
+
+#[test]
+fn a_condition_in_an_annotation_or_a_type_parameter_is_found() {
+    assert_eq!(
+        check(
+            "def f[T = (int if FAST else str)]() -> (A if B else C):\n    pass\nclass K[U = (D if E else F)]:\n    pass\n"
+        ),
+        "condition m.f FAST @1\ncondition m.f B @1\ncondition m.K E @3"
+    );
+}
+
+#[test]
+fn a_return_in_a_finally_or_a_for_else_at_the_end_is_the_end() {
+    assert_eq!(
+        check("def f(xs):\n    try:\n        g()\n    finally:\n        return 1\n"),
+        ""
+    );
+    assert_eq!(
+        check("def f(xs):\n    for x in xs:\n        pass\n    else:\n        return 1\n"),
+        "loop m.f for x in xs @2"
+    );
+    assert_eq!(
+        check("def f(xs):\n    for x in xs:\n        pass\n    else:\n        return 1\n    g()\n"),
+        "loop m.f for x in xs @2\nexit m.f return @5"
     );
 }

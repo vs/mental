@@ -61,3 +61,58 @@ fn identical_obligations_in_one_function_are_counted_in_order() {
         ]
     );
 }
+
+/// Slugs that end in digits count in the group without them, as sites do:
+/// `a`, `a > 1` and `1 if a else 2` share the group of `a`, and `case _`
+/// shares that of `case 1 | 2`.
+#[test]
+fn the_control_flow_fixture_lists_each_construct() {
+    let unit = jsonl::read::<BuildUnit>(
+        "{\"id\":\"fx/unit:fx\",\"dir\":\".\",\"roots\":[\".\"],\"source\":\"extractor\"}\n",
+    )
+    .unwrap()
+    .remove(0);
+    let path = "control_flow/branches.py";
+    let text = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(path),
+    )
+    .expect("the fixture reads");
+    let found = extract_obligations(&unit, &[PythonFile { path, text: &text }]);
+    let ids: Vec<&str> = found
+        .obligations
+        .iter()
+        .map(|ob| {
+            ob.id
+                .as_str()
+                .strip_prefix("fx/unit:fx/ob:control-flow-branches-branches-")
+                .expect("every obligation is in the function")
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "condition-1",
+            "condition-1-2-0",
+            "condition-a-0",
+            "condition-a-1-1",
+            "condition-a-2",
+            "condition-b-0",
+            "condition-b-1",
+            "condition-b-2",
+            "condition-item",
+            "condition-not-a",
+            "condition-y",
+            "exit-break",
+            "exit-continue",
+            "exit-return-0",
+            "exit-return-1",
+            "exit-return-2",
+            "handler",
+            "loop-for-item-in-items",
+            "loop-for-y-in-items",
+            "loop-while-a",
+        ]
+    );
+}
