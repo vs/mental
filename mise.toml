@@ -94,10 +94,13 @@ run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps
 
 [tasks."check:component:mentaldbg"]
 dir = "mentaldbg"
+# `generate` rewrites the contract and the core these tests read.
+depends = ["generate"]
 run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
 
 [tasks."check:component:viewer"]
 dir = "viewer"
+depends = ["generate"]
 run = ["pnpm install", "pnpm biome format .", "pnpm biome lint --error-on-warnings .", "pnpm tsc --noEmit", "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .", "pnpm vitest run"]
 
 [tasks.ci]
