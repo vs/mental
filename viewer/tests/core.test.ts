@@ -2,6 +2,7 @@ import { beforeAll, expect, test } from "vitest";
 import type { Snapshot } from "../src/contract/snapshot.js";
 import type { Source } from "../src/contract/project.js";
 import { answer, startCore } from "../src/core/core.js";
+import { snapshot_json } from "../src/core/pkg/mentaldbg.js";
 import {
   coreModule,
   type Example,
@@ -59,4 +60,12 @@ test("a reply carries its ask's id", () => {
   expect(ok.id).toBe(7);
   expect("snapshot" in ok && ok.snapshot.root).toBe("reports");
   expect(answer({ id: 8, files: [] }).id).toBe(8);
+});
+
+test("the core refuses files that are not a list of paths and texts", () => {
+  for (const json of ["[", '{"path":"a"}', '[{"path":"a"}]']) {
+    expect(() => snapshot_json(json)).toThrow(
+      /^the files handed to the core do not read: /,
+    );
+  }
 });
