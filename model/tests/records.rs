@@ -167,7 +167,7 @@ fn an_effect_touches_one_known_thing() {
         check::<Effect>(
             r#"{"id":"shop/unit:shop/effect:shop-run-callee-s-get","site":"shop/unit:shop/site:shop-run-callee-s-get","in":{"module":"shop","name":"run"},"kind":"read","on":{"table":"orders"},"source":"extractor"}"#
         ),
-        "line 1, column 166: unknown variant `table`, expected one of `store`, `config`, `entry`"
+        "line 1, column 166: unknown variant `table`, expected one of `store`, `config`, `entry`, `named`"
     );
 }
 

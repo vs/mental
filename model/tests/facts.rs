@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use mental_model::{
     Call, Config, Definition, Effect, EffectKind, Entry, EntryKind, External, Field, Id,
-    Obligation, ObligationKind, PackClass, PackUse, Package, Setting, Source, Touched, Written,
-    jsonl,
+    Obligation, ObligationKind, PackClass, PackUse, Package, Runs, Setting, Source, Touched,
+    Written, jsonl,
 };
 
 fn id(text: &str) -> Id {
@@ -78,12 +78,22 @@ fn entries() -> Vec<Entry> {
         entry(
             "schedule-sweep",
             EntryKind::Schedule {
-                starts: in_unit("entry:task-shop-tasks-ship"),
-                name: "sweep".to_owned(),
+                runs: Runs::Entry(in_unit("entry:task-shop-tasks-ship")),
+                name: Some("sweep".to_owned()),
                 every: 300_000,
             },
             "shop-tasks-write-receiver-celery-conf-beat-schedule",
             from_pack("celery"),
+        ),
+        entry(
+            "schedule-shop-beat-sweep",
+            EntryKind::Schedule {
+                runs: Runs::Handler(definition("shop", "Beat.sweep")),
+                name: None,
+                every: 60_000,
+            },
+            "shop-beat-sweep-decorator-scheduled",
+            from_pack("spring-context"),
         ),
         entry(
             "command-shop-cli-retry",
@@ -186,6 +196,14 @@ fn effects() -> Vec<Effect> {
             source: from_pack("stdlib"),
             ..effect("shop-tasks-ship-callee-uuid-uuid4", EffectKind::Random)
         },
+        Effect {
+            on: Some(Touched::Named("orders".to_owned())),
+            source: from_pack("spring-rabbit"),
+            ..effect(
+                "shop-queue-send-callee-rabbit-convertandsend",
+                EffectKind::Send,
+            )
+        },
     ]
 }
 
@@ -235,12 +253,13 @@ fn obligations() -> Vec<Obligation> {
 #[test]
 fn entries_of_every_kind() {
     let text = jsonl::write(&entries());
-    assert_eq!(jsonl::read::<Entry>(&text).unwrap().len(), 6);
+    assert_eq!(jsonl::read::<Entry>(&text).unwrap().len(), 7);
     insta::assert_snapshot!(text, @r#"
     {"id":"shop/unit:shop/entry:command-shop-cli-retry","kind":{"command":{"handler":{"module":"shop.cli","name":"retry"},"name":"retry","group":"shopctl"}},"site":"shop/unit:shop/site:shop-cli-retry-decorator-shopctl-command","source":{"pack":{"id":"shop/unit:shop/pack:click"}}}
     {"id":"shop/unit:shop/entry:command-shop-main","kind":{"command":{"handler":{"module":"shop.__main__","name":"main"},"name":"main"}},"site":"shop/unit:shop/site:shop-main-main-decorator-click-command","source":{"pack":{"id":"shop/unit:shop/pack:click"}}}
     {"id":"shop/unit:shop/entry:route-shop-api-create","kind":{"route":{"handler":{"module":"shop.api","name":"create"},"method":"POST","path":"/orders"}},"site":"shop/unit:shop/site:shop-api-create-decorator-app-post","source":{"pack":{"id":"shop/unit:shop/pack:fastapi"}}}
-    {"id":"shop/unit:shop/entry:schedule-sweep","kind":{"schedule":{"starts":"shop/unit:shop/entry:task-shop-tasks-ship","name":"sweep","every":300000}},"site":"shop/unit:shop/site:shop-tasks-write-receiver-celery-conf-beat-schedule","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}
+    {"id":"shop/unit:shop/entry:schedule-shop-beat-sweep","kind":{"schedule":{"runs":{"handler":{"module":"shop","name":"Beat.sweep"}},"every":60000}},"site":"shop/unit:shop/site:shop-beat-sweep-decorator-scheduled","source":{"pack":{"id":"shop/unit:shop/pack:spring-context"}}}
+    {"id":"shop/unit:shop/entry:schedule-sweep","kind":{"schedule":{"runs":{"entry":"shop/unit:shop/entry:task-shop-tasks-ship"},"name":"sweep","every":300000}},"site":"shop/unit:shop/site:shop-tasks-write-receiver-celery-conf-beat-schedule","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}
     {"id":"shop/unit:shop/entry:task-shop-listener-receive","kind":{"task":{"handler":{"module":"shop","name":"Listener.receive"},"queue":"orders"}},"site":"shop/unit:shop/site:shop-listener-receive-decorator-rabbitlistener","source":{"pack":{"id":"shop/unit:shop/pack:spring-rabbit"}}}
     {"id":"shop/unit:shop/entry:task-shop-tasks-ship","kind":{"task":{"handler":{"module":"shop.tasks","name":"ship"},"name":"shop.tasks.ship","bound":true,"max_retries":3,"retry_delay":30000}},"site":"shop/unit:shop/site:shop-tasks-ship-decorator-celery-task","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}
     "#);
@@ -249,8 +268,9 @@ fn entries_of_every_kind() {
 #[test]
 fn effects_of_every_kind() {
     let text = jsonl::write(&effects());
-    assert_eq!(jsonl::read::<Effect>(&text).unwrap().len(), 9);
+    assert_eq!(jsonl::read::<Effect>(&text).unwrap().len(), 10);
     insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/effect:shop-queue-send-callee-rabbit-convertandsend","site":"shop/unit:shop/site:shop-queue-send-callee-rabbit-convertandsend","in":{"module":"shop.tasks","name":"ship"},"kind":"send","on":{"named":"orders"},"source":{"pack":{"id":"shop/unit:shop/pack:spring-rabbit"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-callee-datetime-now","site":"shop/unit:shop/site:shop-tasks-callee-datetime-now","in":{"module":"shop.tasks"},"kind":"clock","source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-datetime-utcnow","site":"shop/unit:shop/site:shop-tasks-ship-callee-datetime-utcnow","in":{"module":"shop.tasks","name":"ship"},"kind":"clock","source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-order-set-status","site":"shop/unit:shop/site:shop-tasks-ship-callee-order-set-status","in":{"module":"shop.tasks","name":"ship"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"status"}},"values":[{"member":{"module":"shop.models","name":"Status.FAILED"}},{"member":{"module":"shop.models","name":"Status.SHIPPED"}},{"literal":"None"}],"through":{"module":"shop.models","name":"Order.set_status"},"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
@@ -300,23 +320,26 @@ fn a_call_between_two_functions() {
 
 #[test]
 fn configuration_reads_required_and_optional() {
-    let config = |slug: &str, name: &str, required| Config {
+    let config = |slug: &str, name: &str, required, sites| Config {
         id: in_unit(&format!("config:{slug}")),
         name: name.to_owned(),
         required,
-        sites: BTreeSet::from([in_unit(&format!(
-            "site:shop-tasks-callee-os-environ-{slug}"
-        ))]),
+        sites,
         source: from_pack("stdlib"),
     };
     let text = jsonl::write(&[
-        config("bucket", "BUCKET", true),
-        config("webhook-url", "WEBHOOK_URL", false),
+        config("bucket", "BUCKET", true, BTreeSet::new()),
+        config(
+            "webhook-url",
+            "WEBHOOK_URL",
+            false,
+            BTreeSet::from([in_unit("site:shop-tasks-callee-os-environ-get")]),
+        ),
     ]);
     assert_eq!(jsonl::read::<Config>(&text).unwrap().len(), 2);
     insta::assert_snapshot!(text, @r#"
-    {"id":"shop/unit:shop/config:bucket","name":"BUCKET","required":true,"sites":["shop/unit:shop/site:shop-tasks-callee-os-environ-bucket"],"source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
-    {"id":"shop/unit:shop/config:webhook-url","name":"WEBHOOK_URL","required":false,"sites":["shop/unit:shop/site:shop-tasks-callee-os-environ-webhook-url"],"source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
+    {"id":"shop/unit:shop/config:bucket","name":"BUCKET","required":true,"source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
+    {"id":"shop/unit:shop/config:webhook-url","name":"WEBHOOK_URL","required":false,"sites":["shop/unit:shop/site:shop-tasks-callee-os-environ-get"],"source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
     "#);
 }
 

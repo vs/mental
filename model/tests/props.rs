@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use mental_model::{
     Anchor, Call, Code, Config, Definition, Diagnostic, Effect, EffectKind, Entry, EntryKind,
     External, Field, Id, Lines, Location, Obligation, ObligationKind, PackClass, PackUse, Package,
-    Setting, Source, Touched, Written, jsonl,
+    Runs, Setting, Source, Touched, Written, jsonl,
 };
 use proptest::prelude::*;
 
@@ -42,6 +42,13 @@ fn text() -> impl Strategy<Value = String> {
     any::<String>()
 }
 
+fn runs() -> impl Strategy<Value = Runs> {
+    prop_oneof![
+        id().prop_map(Runs::Entry),
+        definition().prop_map(Runs::Handler),
+    ]
+}
+
 fn entry_kind() -> impl Strategy<Value = EntryKind> {
     let optional = || prop::option::of(text());
     prop_oneof![
@@ -68,8 +75,8 @@ fn entry_kind() -> impl Strategy<Value = EntryKind> {
                     retry_delay,
                 }
             }),
-        (id(), text(), any::<u64>()).prop_map(|(starts, name, every)| EntryKind::Schedule {
-            starts,
+        (runs(), optional(), any::<u64>()).prop_map(|(runs, name, every)| EntryKind::Schedule {
+            runs,
             name,
             every
         }),
@@ -98,6 +105,7 @@ fn touched() -> impl Strategy<Value = Touched> {
             .prop_map(|(class, field)| Touched::Store { class, field }),
         id().prop_map(Touched::Config),
         id().prop_map(Touched::Entry),
+        text().prop_map(Touched::Named),
     ]
 }
 

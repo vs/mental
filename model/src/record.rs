@@ -9,7 +9,7 @@ mod site;
 pub use build::{BuildUnit, Lock, Origin, Pin, Python, PythonFrom};
 pub use fact::{
     Call, Config, Effect, EffectKind, Entry, EntryKind, Field, Obligation, ObligationKind,
-    PackClass, PackUse, Setting, Touched, Written,
+    PackClass, PackUse, Runs, Setting, Touched, Written,
 };
 pub use site::{Checker, Definition, External, Outcome, Package, Reason, Site, SiteKind};
 
