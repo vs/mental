@@ -1,0 +1,44 @@
+# Stopgap: a hand-written declaration, until mentalc builds full packs from
+# a library's own source and documentation (specification 6.6). The rest of
+# the standard library tracks nothing the model holds.
+package = "stdlib"
+versions = ">=3.12"
+closed = true
+
+[[config]]
+symbol = "os:environ"
+access = "subscript"
+name = "key"
+required = true
+
+[[config]]
+symbol = "os:_Environ.get"
+access = "call"
+name = "arg:0"
+required = false
+
+[[config]]
+symbol = "os:getenv"
+access = "call"
+name = "arg:0"
+required = false
+
+[[effect]]
+symbol = "datetime:datetime.now"
+effect = "clock"
+
+[[effect]]
+symbol = "datetime:datetime.utcnow"
+effect = "clock"
+
+[[effect]]
+symbol = "time:time"
+effect = "clock"
+
+[[effect]]
+symbol = "uuid:uuid4"
+effect = "random"
+
+[[effect]]
+symbol = "random:Random.random"
+effect = "random"

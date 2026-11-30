@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Anchor, Call, Code, Config, Definition, Diagnostic, Effect, EffectKind, Entry, EntryKind,
-    External, Field, Id, Lines, Location, Obligation, ObligationKind, PackClass, PackUse, Package,
-    Runs, Setting, Source, Touched, Written, jsonl,
+    Access, Anchor, Call, Code, Config, Definition, Diagnostic, Effect, EffectKind, Entry,
+    EntryKind, External, Field, Id, Lines, Location, Measure, Obligation, ObligationKind, Pack,
+    PackClass, PackUse, Package, Rule, RuleKind, Runs, Selector, Setting, Slot, Source, Symbol,
+    Touched, Unit, When, Written, jsonl,
 };
 use proptest::prelude::*;
 
@@ -255,6 +256,174 @@ fn pack_use() -> impl Strategy<Value = PackUse> {
         )
 }
 
+fn selector() -> impl Strategy<Value = Selector> {
+    let name = "[A-Za-z_][A-Za-z0-9_]{0,6}";
+    prop_oneof![
+        any::<u32>().prop_map(Selector::Arg),
+        name.prop_map(Selector::Kw),
+        Just(Selector::Receiver),
+        any::<u32>().prop_map(Selector::Origin),
+        Just(Selector::Decorated),
+        Just(Selector::DecoratedName),
+        any::<u32>().prop_map(Selector::Param),
+        Just(Selector::Result),
+        Just(Selector::Assigned),
+        Just(Selector::Key),
+        name.prop_map(Selector::Item),
+    ]
+}
+
+fn measure() -> impl Strategy<Value = Measure> {
+    (selector(), prop::sample::select(vec![Unit::S, Unit::Ms]))
+        .prop_map(|(from, unit)| Measure { from, unit })
+}
+
+fn symbol() -> impl Strategy<Value = Symbol> {
+    prop_oneof![
+        definition().prop_map(Symbol::Definition),
+        "[a-z][a-z0-9]{0,4}".prop_map(Symbol::PackType),
+    ]
+}
+
+fn slot() -> impl Strategy<Value = Slot> {
+    let maybe = || prop::option::of(selector());
+    prop_oneof![
+        (selector(), text(), selector()).prop_map(|(handler, method, path)| Slot::Route {
+            handler,
+            method,
+            path
+        }),
+        (
+            selector(),
+            maybe(),
+            maybe(),
+            maybe(),
+            maybe(),
+            prop::option::of(measure())
+        )
+            .prop_map(|(handler, name, queue, bound, max_retries, retry_delay)| {
+                Slot::Task {
+                    handler,
+                    name,
+                    queue,
+                    bound,
+                    max_retries,
+                    retry_delay,
+                }
+            }),
+        (selector(), selector(), selector(), measure()).prop_map(|(each, name, runs, every)| {
+            Slot::Schedule {
+                each,
+                name,
+                runs,
+                every,
+            }
+        }),
+        (selector(), selector(), maybe()).prop_map(|(handler, name, group)| Slot::Command {
+            handler,
+            name,
+            group
+        }),
+    ]
+}
+
+fn rule_kind() -> impl Strategy<Value = RuleKind> {
+    let effect = prop::sample::select(vec![
+        EffectKind::Read,
+        EffectKind::Write,
+        EffectKind::Flush,
+        EffectKind::Send,
+        EffectKind::Request,
+        EffectKind::Clock,
+        EffectKind::Random,
+    ]);
+    let when =
+        (selector(), prop::option::of(text())).prop_map(|(from, equals)| When { from, equals });
+    let access = prop::sample::select(vec![Access::Call, Access::Subscript]);
+    prop_oneof![
+        slot().prop_map(RuleKind::Slot),
+        (
+            effect,
+            any::<bool>(),
+            prop::option::of(selector()),
+            prop::collection::btree_set(definition(), 0..3),
+            prop::option::of(measure())
+        )
+            .prop_map(|(effect, pending, on, raises, timeout)| RuleKind::Effect {
+                effect,
+                pending,
+                on,
+                raises,
+                timeout,
+            }),
+        (definition(), prop::option::of(selector()))
+            .prop_map(|(field, written_by)| RuleKind::Store { field, written_by }),
+        (symbol(), selector(), prop::option::of(when))
+            .prop_map(|(gives, to, when)| RuleKind::Type { gives, to, when }),
+        (access, selector(), any::<bool>()).prop_map(|(access, name, required)| {
+            RuleKind::Config {
+                access,
+                name,
+                required,
+            }
+        }),
+        (text(), selector()).prop_map(|(name, value)| RuleKind::Setting { name, value }),
+    ]
+}
+
+fn rule() -> impl Strategy<Value = Rule> {
+    (
+        id(),
+        symbol(),
+        prop::option::of(text()),
+        rule_kind(),
+        source(),
+    )
+        .prop_map(|(id, symbol, member, kind, source)| Rule {
+            id,
+            symbol,
+            member,
+            kind,
+            source,
+        })
+}
+
+fn pack() -> impl Strategy<Value = Pack> {
+    let class = prop::sample::select(vec![PackClass::Modelled, PackClass::Inert]);
+    (
+        (id(), text(), text(), text(), text()),
+        (class, any::<bool>(), source()),
+    )
+        .prop_map(
+            |((id, ecosystem, package, version, generator), (class, closed, source))| Pack {
+                id,
+                ecosystem,
+                package,
+                version,
+                generator,
+                class,
+                closed,
+                source,
+            },
+        )
+}
+
+proptest! {
+    #[test]
+    fn an_accepted_selector_displays_back_to_its_text(
+        text in "(arg:|origin:arg:|param:|kw:|item:|decorated:?|receiver|result|assigned|key)(0|[1-9]|[a-z_]|[A-Z+:-]){0,4}"
+    ) {
+        if let Ok(selector) = text.parse::<Selector>() {
+            prop_assert_eq!(selector.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn a_selector_reads_back_from_its_text(selector in selector()) {
+        prop_assert_eq!(selector.to_string().parse::<Selector>(), Ok(selector));
+    }
+}
+
 /// Records written and read back are the same records, sorted.
 macro_rules! reads_back_sorted {
     ($($test:ident: $strategy:ident => $record:ty;)*) => {
@@ -280,6 +449,8 @@ reads_back_sorted! {
     configs_read_back_sorted: config => Config;
     settings_read_back_sorted: setting => Setting;
     pack_uses_read_back_sorted: pack_use => PackUse;
+    packs_read_back_sorted: pack => Pack;
+    rules_read_back_sorted: rule => Rule;
 }
 
 fn lines() -> impl Strategy<Value = Lines> {

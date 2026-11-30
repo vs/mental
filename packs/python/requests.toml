@@ -1,0 +1,29 @@
+# Stopgap: a hand-written declaration, until mentalc builds full packs from
+# a library's own source and documentation (specification 6.6).
+package = "requests"
+versions = ">=2.28, <3"
+closed = true
+
+[[effect]]
+symbol = "requests.api:get"
+effect = "request"
+on = "arg:0"
+timeout = { from = "kw:timeout", unit = "s" }
+
+[[effect]]
+symbol = "requests.api:post"
+effect = "request"
+on = "arg:0"
+timeout = { from = "kw:timeout", unit = "s" }
+
+[[effect]]
+symbol = "requests.api:put"
+effect = "request"
+on = "arg:0"
+timeout = { from = "kw:timeout", unit = "s" }
+
+[[effect]]
+symbol = "requests.api:delete"
+effect = "request"
+on = "arg:0"
+timeout = { from = "kw:timeout", unit = "s" }

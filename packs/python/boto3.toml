@@ -1,0 +1,32 @@
+# Stopgap: a hand-written declaration, until mentalc builds full packs from
+# a library's own source and documentation (specification 6.6).
+package = "boto3"
+versions = ">=1.30, <2"
+closed = true
+
+[[type]]
+symbol = "boto3:client"
+gives = "@s3-client"
+to = "result"
+when = { from = "arg:0", equals = "s3" }
+
+[[effect]]
+symbol = "@s3-client"
+member = "put_object"
+effect = "write"
+on = "kw:Bucket"
+raises = ["botocore.exceptions:ClientError"]
+
+[[effect]]
+symbol = "@s3-client"
+member = "get_object"
+effect = "read"
+on = "kw:Bucket"
+raises = ["botocore.exceptions:ClientError"]
+
+[[effect]]
+symbol = "@s3-client"
+member = "delete_object"
+effect = "write"
+on = "kw:Bucket"
+raises = ["botocore.exceptions:ClientError"]

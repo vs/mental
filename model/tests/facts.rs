@@ -227,7 +227,9 @@ fn fields() -> Vec<Field> {
             name: "updated_at".to_owned(),
             tests: BTreeSet::new(),
             writes: BTreeSet::new(),
-            implicit: Some(id("sqlalchemy/rule:sqlalchemy-sql-schema-column-onupdate")),
+            implicit: Some(id(
+                "sqlalchemy/rule:store-sqlalchemy-orm-decl-api-declarative-base",
+            )),
             source: from_pack("sqlalchemy"),
         },
     ]
@@ -289,7 +291,7 @@ fn tracked_fields() {
     assert_eq!(jsonl::read::<Field>(&text).unwrap().len(), 2);
     insta::assert_snapshot!(text, @r#"
     {"id":"shop/unit:shop/field:shop-models-order-status","owner":{"module":"shop.models","name":"Order"},"name":"status","tests":["shop/unit:shop/effect:shop-tasks-sweep-callee-s-query-filter-all","shop/unit:shop/ob:shop-tasks-ship-condition-order-status-status-paid"],"writes":["shop/unit:shop/effect:shop-tasks-ship-callee-order-set-status"],"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
-    {"id":"shop/unit:shop/field:shop-models-order-updated-at","owner":{"module":"shop.models","name":"Order"},"name":"updated_at","implicit":"sqlalchemy/rule:sqlalchemy-sql-schema-column-onupdate","source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    {"id":"shop/unit:shop/field:shop-models-order-updated-at","owner":{"module":"shop.models","name":"Order"},"name":"updated_at","implicit":"sqlalchemy/rule:store-sqlalchemy-orm-decl-api-declarative-base","source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
     "#);
 }
 
@@ -350,11 +352,11 @@ fn a_setting_names_its_rule() {
         name: "task_acks_late".to_owned(),
         value: "True".to_owned(),
         site: in_unit("site:shop-tasks-write-receiver-celery-conf-task-acks-late"),
-        rule: id("celery/rule:celery-app-utils-settings-task-acks-late"),
+        rule: id("celery/rule:setting-celery-app-base-celery-conf-task-acks-late"),
         source: from_pack("celery"),
     }]);
     assert_eq!(jsonl::read::<Setting>(&text).unwrap().len(), 1);
-    insta::assert_snapshot!(text, @r#"{"id":"shop/unit:shop/setting:celery-task-acks-late","name":"task_acks_late","value":"True","site":"shop/unit:shop/site:shop-tasks-write-receiver-celery-conf-task-acks-late","rule":"celery/rule:celery-app-utils-settings-task-acks-late","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}"#);
+    insta::assert_snapshot!(text, @r#"{"id":"shop/unit:shop/setting:celery-task-acks-late","name":"task_acks_late","value":"True","site":"shop/unit:shop/site:shop-tasks-write-receiver-celery-conf-task-acks-late","rule":"celery/rule:setting-celery-app-base-celery-conf-task-acks-late","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}"#);
 }
 
 #[test]

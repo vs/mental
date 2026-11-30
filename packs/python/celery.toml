@@ -1,0 +1,57 @@
+# Stopgap: a hand-written declaration, until mentalc builds full packs from
+# a library's own source and documentation (specification 6.6).
+package = "celery"
+versions = ">=5.3, <6"
+closed = true
+
+[[slot]]
+symbol = "celery.app.base:Celery.task"
+entry = "task"
+handler = "decorated"
+name = "decorated"
+bound = "kw:bind"
+max_retries = "kw:max_retries"
+retry_delay = { from = "kw:default_retry_delay", unit = "s" }
+
+[[slot]]
+symbol = "celery.app.base:Celery.conf"
+member = "beat_schedule"
+entry = "schedule"
+each = "assigned"
+name = "key"
+runs = "item:task"
+every = { from = "item:schedule", unit = "s" }
+
+[[type]]
+symbol = "celery.app.base:Celery.task"
+gives = "celery.app.task:Task"
+to = "decorated"
+
+[[type]]
+symbol = "celery.app.base:Celery.task"
+gives = "celery.app.task:Task"
+to = "param:0"
+when = { from = "kw:bind", equals = "True" }
+
+[[effect]]
+symbol = "celery.app.task:Task.delay"
+effect = "send"
+on = "receiver"
+raises = ["kombu.exceptions:OperationalError"]
+
+[[effect]]
+symbol = "celery.app.task:Task.apply_async"
+effect = "send"
+on = "receiver"
+raises = ["kombu.exceptions:OperationalError"]
+
+[[effect]]
+symbol = "celery.app.task:Task.retry"
+effect = "send"
+on = "receiver"
+raises = ["celery.exceptions:Retry"]
+
+[[setting]]
+symbol = "celery.app.base:Celery.conf"
+member = "task_acks_late"
+value = "assigned"

@@ -120,7 +120,7 @@ Only the tests and writes inside the sampled function are listed; the whole refe
  "source":{"pack":{"id":"reports/unit:reports/pack:sqlalchemy"}}}
 {"id":"reports/unit:reports/field:app-models-report-updated-at",
  "owner":{"module":"app.models","name":"Report"},"name":"updated_at",
- "implicit":"sqlalchemy/rule:sqlalchemy-sql-schema-column-onupdate",
+ "implicit":"sqlalchemy/rule:store-sqlalchemy-orm-decl-api-declarative-base",
  "source":{"pack":{"id":"reports/unit:reports/pack:sqlalchemy"}}}
 ```
 

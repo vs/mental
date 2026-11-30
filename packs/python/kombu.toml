@@ -1,0 +1,5 @@
+# Stopgap: a hand-written declaration, until mentalc builds full packs from
+# a library's own source and documentation (specification 6.6).
+package = "kombu"
+versions = ">=5, <6"
+inert = true

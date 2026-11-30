@@ -1,0 +1,60 @@
+# Stopgap: a hand-written declaration, until mentalc builds full packs from
+# a library's own source and documentation (specification 6.6).
+package = "sqlalchemy"
+versions = ">=2.0, <2.1"
+closed = true
+
+[[store]]
+symbol = "sqlalchemy.orm.decl_api:declarative_base"
+field = "sqlalchemy.sql.schema:Column"
+written_by = "kw:onupdate"
+
+[[effect]]
+symbol = "sqlalchemy.orm.session:Session.get"
+effect = "read"
+on = "arg:0"
+
+[[effect]]
+symbol = "sqlalchemy.orm.query:Query.all"
+effect = "read"
+on = "origin:arg:0"
+
+[[effect]]
+symbol = "sqlalchemy.orm.query:Query.first"
+effect = "read"
+on = "origin:arg:0"
+
+[[effect]]
+symbol = "sqlalchemy.orm.query:Query.one"
+effect = "read"
+on = "origin:arg:0"
+
+[[effect]]
+symbol = "sqlalchemy.orm.query:Query.one_or_none"
+effect = "read"
+on = "origin:arg:0"
+
+[[effect]]
+symbol = "sqlalchemy.orm.session:Session.add"
+effect = "write"
+pending = true
+on = "arg:0"
+
+[[effect]]
+symbol = "sqlalchemy.orm.session:Session.delete"
+effect = "write"
+pending = true
+on = "arg:0"
+
+[[effect]]
+symbol = "sqlalchemy.orm.session:Session.commit"
+effect = "flush"
+
+[[effect]]
+symbol = "sqlalchemy.orm.session:Session.flush"
+effect = "flush"
+
+[[setting]]
+symbol = "sqlalchemy.orm.session:sessionmaker"
+name = "expire_on_commit"
+value = "kw:expire_on_commit"
