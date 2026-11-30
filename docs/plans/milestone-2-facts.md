@@ -1,6 +1,6 @@
 # Implementation plan: milestone 2, facts
 
-**Status:** proposed, 2026-11-29. The decisions of [section 3](#3-decisions) were settled with the owner on 2026-11-29; the record fields were agreed in outline the same day on a [sample](milestone-2-sample.md); the declaration format, the store layout and the steps are proposed here and not yet agreed. **Specifies:** the second half of [stage 2](../specification.md#6-stage-2-from-code-to-facts): packs, facts and the gate. **Rules it follows:** the [guidelines](../guidelines/README.md) and the [testing playbook](../guidelines/testing.md). Step 1 rewrote [X11](../guidelines/extract.md#x11-one-small-closed-set-of-rule-kinds), [X12](../guidelines/extract.md#x12-effect-kinds-are-generic) and the extractor's module layout to what sections 4, 5 and 7 say. **Research:** [where packs are kept](../research/pack-repositories/report.md).
+**Status:** in work: steps 0 to 3 are done, 2026-11-30. The decisions of [section 3](#3-decisions) were settled with the owner on 2026-11-29; the record fields were agreed in outline the same day on a [sample](milestone-2-sample.md); the declaration format, the store layout and the steps are proposed here and not yet agreed. **Specifies:** the second half of [stage 2](../specification.md#6-stage-2-from-code-to-facts): packs, facts and the gate. **Rules it follows:** the [guidelines](../guidelines/README.md) and the [testing playbook](../guidelines/testing.md). Step 1 rewrote [X11](../guidelines/extract.md#x11-one-small-closed-set-of-rule-kinds), [X12](../guidelines/extract.md#x12-effect-kinds-are-generic) and the extractor's module layout to what sections 4, 5 and 7 say. **Research:** [where packs are kept](../research/pack-repositories/report.md).
 
 ## 1. Goal
 
@@ -149,7 +149,7 @@ Each step is one pull request that leaves every gate green, with its tests in th
 | 0 | A spike, before any production code: how does a pack's knowledge close the 7 unresolved sites? ty cannot type `generate_report.delay`, `s3.put_object`, `self.retry` or `celery.conf`. Two candidates: give ty stubs generated from the declaration's `type` rows, or look a member up on the type a row names, in our own code. Measured on the 7 sites and on rq's unresolved sites | Done for report-jobs, 2026-11-29: the lookup of D12, written into the guidelines ([section 10](#10-the-spike-of-step-0)). Measured on rq the same day: at most 2% of its unresolved sites. The fields of the `type` row are fixed in step 1 |
 | 1 | Done, 2026-11-30: the record fields and the rule kinds are in the specification ([6.5](../specification.md#65-facts), [6.6](../specification.md#66-packs)); [X11](../guidelines/extract.md#x11-one-small-closed-set-of-rule-kinds), [X12](../guidelines/extract.md#x12-effect-kinds-are-generic) and the extractor's module layout are rewritten to match. A sixth rule kind, `setting`, came with D14. The selectors of a rule are fixed with the first declarations, in step 5. The owner was shown the fields with the three changes step 2 made to the sample's form (an entry's fields inside its `kind`, durations in whole milliseconds, a source that names the pack's record) and asked for the merge | the owner's yes, 2026-11-30 |
 | 2 | Done, 2026-11-30: `model` has the seven fact kinds and the model's `pack` record (`model/src/record/fact.rs`), their ID kinds and the kind `rule`, and a `source` that names a pack. A site's outcome and a fact share one `Definition` and one `External`, so the two cannot drift. An entry's `kind` holds the fields of its kind, and durations are whole milliseconds. Left for later steps: the records inside a pack come with the declarations in step 5, and the format version goes to 2 in the step where `mentalc build` first writes a fact | ID tables, round-trip properties for every fact kind (`model/tests/props.rs`), the format snapshot (`model/tests/facts.rs`), a rejection per closed list (`model/tests/records.rs`) |
-| 3 | The reference, by hand: every fact record of report-jobs, then of report-jobs-java, with anchors. `model/tests/reference.rs` checks the new files of both | both references pass form and anchors; counts written into this plan |
+| 3 | Done, 2026-11-30: every fact record of both examples written by hand, with anchors ([section 11](#11-the-reference-of-step-3)). A throwaway script only laid the hand-written tables out as JSON lines and copied the quoted lines. `model/tests/reference.rs` reads the new files strictly and checks that every fact names only records of its reference, that an effect carries its site's slug, and report-jobs' counts of goal 1. The `pack` records are not written yet: their two hashes cannot be written by hand, so they come with step 5 | both references pass form, anchors and the reference check |
 | 4 | Obligations: `extract::python::obligations`, from the syntax tree alone | report-jobs' obligations equal the reference; a fixture per construct |
 | 5 | Packs: declarations for the packages of section 2; `extract::pack` reads, checks and generates; `mentalc::store` keeps the two stores | goals 4 and 5; every read and write failure forced in a test |
 | 6 | Entry points, configuration reads, settings and the call graph | equal to the reference; goal 2 for the sites they close |
@@ -203,3 +203,30 @@ Two costs showed:
 | no receiver, an annotated parameter whose member is untyped, and the rest | 98 | no |
 
 So on rq the lookup closes at most about 10 of 478 sites, some 2%. Stubs would do no better: the unresolved sites of a library like rq come from its own untyped code, not from a framework's idioms. The lookup is the right size for what it is for, the decorators, clients and settings objects of a framework, as in report-jobs. What it leaves is what the gate will meet on real projects, and what experiment R3 measures: for a counting site, the fix is an annotation in the project's code or, later, an acceptance.
+
+## 11. The reference of step 3
+
+| Kind | report-jobs | report-jobs-java |
+|---|---|---|
+| `entry` | 6: 2 routes, 2 tasks, 1 schedule, 1 command | 5: 2 routes, 1 task, 1 schedule, 1 command |
+| `effect` | 27 | 23 |
+| `field` | 2: `status`, `updated_at` | 2: `status`, `updatedAt` |
+| `obligation` | 28 | 26 |
+| `call` | 0 | 25 |
+| `config` | 4, `WEBHOOK_URL` optional | 2, `reports.webhook-url` optional |
+| `setting` | 2: `task_acks_late`, `expire_on_commit` | 0 |
+
+What writing it changed, all now in the specification and the structs:
+
+- **A schedule runs one of two things.** Celery's schedule starts a task with a message; Spring's `@Scheduled` calls its method. An entry of kind `schedule` has `runs`: an `entry` or a `handler`. So the Java twin has one entry fewer.
+- **A send can name its target by a literal.** `rabbit.convertAndSend("reports", …)` names a queue, not an entry point; matching the queue to its listener is linking, a later stage. An effect's `on` gained `named`.
+- **A configuration read need not be a site.** `os.environ["X"]` is a subscript, and a site is a call, a decorator or one of five other kinds. Three of report-jobs' four reads have no site, so `sites` may be empty and the anchor gives the place.
+- **A call's target is a function.** report-jobs has no call from one of its functions to another: every call goes to a library, to a class, or is a send. A call that names a class (`Report(…)`, `new ReportView(…)`) is no edge, and neither is a call to a method the repository only declares (a Spring Data query method). A call through an accessor (`report.setStatus(…)`) is an edge and an effect both, as D13 says.
+- **An exit's slug is its keyword.** `exit-return-0`, `exit-raise`, `exit-throw-1`; the text after the keyword adds nothing a counter does not.
+
+Left open, for the step that meets it:
+
+- **An insert has no write in Java.** The constructor's five assignments to its own fields (`this.status = status`) build the object and are no effects, in either language. `s.add(report)` is a pending write and `s.commit()` its flush; `reports.save(report)` on a new object is both at once, and the reference records it as a `flush` like every other `save`. Stage 3 needs the first value of `status` from somewhere: the constructor call, or a rule on `save`. Milestone 3 decides.
+- **The first value of a tracked field.** `Report(…, status=ReportStatus.PENDING)` creates the row with a value, and no fact records it.
+- **Rule IDs are predictions.** `implicit` and a setting's `rule` name rules that step 5 writes; their slugs are corrected there.
+- **Java has no settings and two configuration reads.** The listener's acknowledge mode is left at its default, and `DATABASE_URL` and `BROKER_URL` are read in `application.properties`, not in Java code.

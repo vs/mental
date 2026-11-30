@@ -1,0 +1,2 @@
+{"id":"reports/unit:reports/config:reports-bucket","name":"reports.bucket","required":true,"sites":["reports/unit:reports/site:app-reporttasks-init-decorator-value-0"],"source":{"pack":{"id":"reports/unit:reports/pack:org-springframework-spring-beans"}}}
+{"id":"reports/unit:reports/config:reports-webhook-url","name":"reports.webhook-url","required":false,"sites":["reports/unit:reports/site:app-reporttasks-init-decorator-value-1"],"source":{"pack":{"id":"reports/unit:reports/pack:org-springframework-spring-beans"}}}

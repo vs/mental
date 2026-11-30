@@ -167,7 +167,7 @@ fn an_effect_touches_one_known_thing() {
         check::<Effect>(
             r#"{"id":"shop/unit:shop/effect:shop-run-callee-s-get","site":"shop/unit:shop/site:shop-run-callee-s-get","in":{"module":"shop","name":"run"},"kind":"read","on":{"table":"orders"},"source":"extractor"}"#
         ),
-        "line 1, column 166: unknown variant `table`, expected one of `store`, `config`, `entry`"
+        "line 1, column 166: unknown variant `table`, expected one of `store`, `config`, `entry`, `named`"
     );
 }
 
@@ -228,5 +228,15 @@ fn an_unknown_pack_class_is_rejected() {
             r#"{"id":"shop/unit:shop/pack:celery","ecosystem":"python","package":"celery","version":"5.4.0","format":1,"generator":"9f2c","digest":"a41b","class":"unknown","source":"extractor"}"#
         ),
         "line 1, column 156: unknown variant `unknown`, expected `modelled` or `inert`"
+    );
+}
+
+#[test]
+fn a_schedule_runs_an_entry_or_a_handler() {
+    assert_eq!(
+        check::<Entry>(
+            r#"{"id":"shop/unit:shop/entry:schedule-sweep","kind":{"schedule":{"runs":{"function":"sweep"},"every":60000}},"site":"shop/unit:shop/site:shop-sweep-decorator-scheduled","source":"extractor"}"#
+        ),
+        "line 1, column 82: unknown variant `function`, expected `entry` or `handler`"
     );
 }

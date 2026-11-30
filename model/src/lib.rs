@@ -16,6 +16,6 @@ pub use id::{Id, IdError, IdReason, Kind, Slug, slugify};
 pub use record::{
     BuildUnit, Call, Checker, Config, Definition, Effect, EffectKind, Entry, EntryKind, External,
     Field, Lock, Obligation, ObligationKind, Origin, Outcome, PackClass, PackUse, Package, Pin,
-    Python, PythonFrom, Reason, Setting, Site, SiteKind, Source, Touched, Written,
+    Python, PythonFrom, Reason, Runs, Setting, Site, SiteKind, Source, Touched, Written,
 };
 pub use report::{Resolution, Tally};

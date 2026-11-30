@@ -12,7 +12,7 @@ The Java twin of [report-jobs](../report-jobs/): the same system, with the same 
 | Operator tool | [`ReportCtl.java`](src/main/java/app/ReportCtl.java) | `reportctl retry` re-queues a `FAILED` report. |
 | Data | [`Report.java`](src/main/java/app/Report.java), [`Order.java`](src/main/java/app/Order.java) and their repositories | Tables `reports` (with the `status` column) and `orders`. |
 | Deployment | [`src/docker-compose.yml`](src/docker-compose.yml) | `api`, `worker` ×2, `beat`, RabbitMQ and Postgres, each a profile of one jar. |
-| Reference model | [`model/`](model/) | The hand-written records a build is compared against: the build unit, its 130 pins and 251 sites, and their anchors. Tests only read it. |
+| Reference model | [`model/`](model/) | The hand-written records a build is compared against: the build unit, its 130 pins and 251 sites, the facts of milestone 2 (5 entry points, 23 effects, 26 obligations, 2 tracked fields, 25 calls, 2 configuration reads) and their anchors. Tests only read it. |
 
 ## Where it differs from report-jobs
 

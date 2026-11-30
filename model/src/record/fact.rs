@@ -48,11 +48,12 @@ pub enum EntryKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_delay: Option<u64>,
     },
-    /// A timer that starts another entry point.
+    /// A timer.
     Schedule {
-        /// The entry it starts.
-        starts: Id,
-        name: String,
+        runs: Runs,
+        /// The name the code gives the schedule.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         every: u64,
     },
     /// A command of a command line.
@@ -62,6 +63,16 @@ pub enum EntryKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<String>,
     },
+}
+
+/// What a schedule runs when it fires.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Runs {
+    /// Another entry point, which it starts with a message. Holds an `entry` ID.
+    Entry(Id),
+    /// A function it calls.
+    Handler(Definition),
 }
 
 /// A call or write that reaches outside the function: one line of
@@ -125,6 +136,8 @@ pub enum Touched {
     Config(Id),
     /// The entry point a send starts. Holds an `entry` ID.
     Entry(Id),
+    /// A queue, bucket or address the code names by a literal.
+    Named(String),
 }
 
 /// A value a write can write.
@@ -202,7 +215,9 @@ pub struct Config {
     pub name: String,
     /// The code fails without it.
     pub required: bool,
-    /// The `site` IDs of the reads.
+    /// The `site` IDs of the reads; a read that is no site, such as a
+    /// subscript, has only its anchor.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sites: BTreeSet<Id>,
     pub source: Source,
 }
