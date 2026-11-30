@@ -182,7 +182,8 @@ pub struct Obligation {
     pub source: Source,
 }
 
-/// What a summary must mention. The kind's word is also in an obligation's ID.
+/// What a summary must mention. Written as [`ObligationKind::as_str`],
+/// which is also the kind's word in an obligation's ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ObligationKind {
@@ -193,6 +194,18 @@ pub enum ObligationKind {
     Handler,
     /// A `return` before the end, a `raise`, a `break` or a `continue`.
     Exit,
+}
+
+impl ObligationKind {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ObligationKind::Condition => "condition",
+            ObligationKind::Loop => "loop",
+            ObligationKind::Handler => "handler",
+            ObligationKind::Exit => "exit",
+        }
+    }
 }
 
 /// One repository function calling another: one line of `call.jsonl`.

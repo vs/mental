@@ -7,4 +7,7 @@ mod build;
 mod python;
 
 pub use build::{BuildModel, Member, ProjectFiles, Root, Workspace, build_model, workspace};
-pub use python::{DistRecord, Environment, PythonFile, ResolveError, Sites, extract_sites};
+pub use python::{
+    DistRecord, Environment, Obligations, PythonFile, ResolveError, Sites, extract_obligations,
+    extract_sites,
+};
