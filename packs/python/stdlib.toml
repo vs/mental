@@ -40,5 +40,5 @@ symbol = "uuid:uuid4"
 effect = "random"
 
 [[effect]]
-symbol = "random:Random.random"
+symbol = "_random:Random.random"
 effect = "random"
