@@ -217,3 +217,17 @@ fn a_unit_with_no_python_version_cannot_be_checked() {
         })
     );
 }
+
+#[test]
+fn a_unit_with_no_environment_cannot_be_checked() {
+    let unit = BuildUnit {
+        environment: None,
+        ..unit()
+    };
+    assert_eq!(
+        generate(&unit, &sites(), &[GREET]),
+        Err(ResolveError::Unprepared {
+            missing: "environment"
+        })
+    );
+}
