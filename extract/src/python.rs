@@ -1,5 +1,7 @@
 //! Stage 2 for Python: parse each file, list its reference sites, resolve
-//! each with the type checker, and give each its ID within the build unit.
+//! each with the type checker, and give each its ID within the build unit;
+//! check the declarations of the packages the sites reach with the same
+//! checker, and generate their packs.
 
 mod obligations;
 mod parse;
@@ -7,12 +9,15 @@ mod resolve;
 mod sites;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 use mental_model::{
-    Anchor, BuildUnit, Checker, Code, Diagnostic, Kind, Obligation, Outcome, Pin, Reason, Site,
-    SiteKind, Slug, Source, slugify,
+    Anchor, BuildUnit, Checker, Code, Definition, Diagnostic, Kind, Obligation, Outcome, Package,
+    Pin, Reason, Site, SiteKind, Slug, Source, slugify,
 };
-use ruff_text_size::{TextRange, TextSize};
+use ruff_text_size::{TextLen, TextRange, TextSize};
+
+use crate::pack::{self, Declared, Generated, Installed};
 
 pub use resolve::ResolveError;
 
@@ -62,7 +67,7 @@ pub struct Sites {
 ///
 /// When the project directory is relative or has a `..` segment, the build
 /// unit records no environment or Python version, or ty cannot check that
-/// version, open the project, or find one of `files`.
+/// version or open the project.
 ///
 /// # Panics
 ///
@@ -81,7 +86,7 @@ pub fn extract_sites(
         let (module, problems) = parse::parse(file.path, file.text);
         diagnostics.extend(problems);
         let listed = sites::sites(&module_name(file.path, &unit.roots), &module.body);
-        let checked = resolver.check(file, &listed)?;
+        let checked = resolver.check(file, &listed);
         for (site, check) in listed.iter().zip(&checked) {
             if let Some(call) = site.call
                 && !escapes(check, &checked[call])
@@ -186,6 +191,124 @@ impl Found<'_> {
     fn position(&self) -> (&str, TextSize, TextSize) {
         (self.file.path, self.range.start(), self.range.end())
     }
+}
+
+/// A declaration, with the hash of what generates a pack from it.
+#[derive(Clone, Copy, Debug)]
+pub struct Declaration<'a> {
+    pub declared: &'a Declared,
+    pub generator: &'a str,
+}
+
+/// The file that names each definition the declarations name, so the
+/// checker can be asked for it; under `.mental/`, which `mentalc` owns, so
+/// it stands for no file of the repository.
+const SYMBOLS: &str = ".mental/symbols.py";
+
+/// Generates the pack of each package the unit's sites reach that has a
+/// declaration: it checks that the installed version lies in the
+/// declaration's versions, and asks ty for every definition the declaration
+/// names. A version outside the range gives a `declaration-version`, and a
+/// definition ty does not find where the declaration says, or a rule's
+/// symbol it finds in another package, a `declaration-symbol-missing`; a
+/// package with either gets no pack.
+///
+/// # Errors
+///
+/// As [`extract_sites`].
+///
+/// # Panics
+///
+/// When a site names a pin that is not in `pins`: `mentalc` passes the pins
+/// the sites were resolved with.
+pub fn generate_packs(
+    unit: &BuildUnit,
+    pins: &[Pin],
+    environment: &Environment,
+    sites: &[Site],
+    declarations: &[Declaration],
+) -> Result<(Vec<Generated>, Vec<Diagnostic>), ResolveError> {
+    let python = unit.python.as_ref().ok_or(ResolveError::Unprepared {
+        missing: "Python version",
+    })?;
+    let reached: BTreeSet<&Package> = sites
+        .iter()
+        .filter_map(|site| match &site.outcome {
+            Outcome::External(external) => Some(&external.package),
+            Outcome::Resolved(_) | Outcome::Unresolved { .. } => None,
+        })
+        .collect();
+    let mut chosen = Vec::new();
+    for package in reached {
+        let (name, installed) = match package {
+            Package::Pin(id) => {
+                let pin = pins
+                    .iter()
+                    .find(|pin| pin.id == *id)
+                    .expect("a site names only the pins it was resolved with");
+                let installed = Installed {
+                    package,
+                    version: &pin.version,
+                    record: id,
+                };
+                (pin.package.as_str(), installed)
+            }
+            Package::Stdlib => {
+                let installed = Installed {
+                    package,
+                    version: &python.version,
+                    record: &unit.id,
+                };
+                ("stdlib", installed)
+            }
+        };
+        if let Some(declaration) = declarations
+            .iter()
+            .find(|declaration| declaration.declared.package == name)
+        {
+            chosen.push((declaration, installed));
+        }
+    }
+    let asked: BTreeSet<&Definition> = chosen
+        .iter()
+        .flat_map(|(declaration, _)| pack::named(declaration.declared).map(|(at, _)| at))
+        .collect();
+    let mut text = String::new();
+    let mut asks = Vec::new();
+    for (index, at) in asked.iter().enumerate() {
+        writeln!(text, "import {} as _{index}", at.module).expect("a String takes any text");
+        let line = format!("_{index}.{}", at.name);
+        let last = line
+            .rfind('.')
+            .expect("an alias and a name have a dot between")
+            + 1;
+        asks.push(text.text_len() + line[..last].text_len());
+        text.push_str(&line);
+        text.push('\n');
+    }
+    let file = PythonFile {
+        path: SYMBOLS,
+        text: &text,
+    };
+    let resolver = resolve::Resolver::new(unit, pins, environment, &[file])?;
+    let found: BTreeMap<&Definition, BTreeSet<Outcome>> = asked
+        .into_iter()
+        .zip(resolver.declarations(&file, &asks))
+        .collect();
+    let mut packs = Vec::new();
+    let mut diagnostics = Vec::new();
+    for (declaration, installed) in chosen {
+        match pack::generate(
+            declaration.declared,
+            &installed,
+            declaration.generator,
+            &found,
+        ) {
+            Ok(generated) => packs.push(generated),
+            Err(problems) => diagnostics.extend(problems),
+        }
+    }
+    Ok((packs, diagnostics))
 }
 
 /// The obligations of a build unit, with the anchor of each.

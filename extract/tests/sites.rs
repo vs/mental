@@ -1,14 +1,18 @@
 //! The reference sites of Python files and their outcomes: every fixture in
 //! `tests/fixtures/` against the `# $ kind=slug@outcome` expectations on
 //! its lines, an independent count of every site, and report-jobs against
-//! its hand-written reference.
+//! its hand-written reference; with report-jobs' own environment, every
+//! declaration of `packs/` checked into its pack.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use mental_extract::{DistRecord, Environment, PythonFile, ResolveError, Sites, extract_sites};
+use mental_extract::{
+    Declaration, DistRecord, Environment, PythonFile, ResolveError, Sites, extract_sites,
+    generate_packs, read_declaration,
+};
 use mental_model::{
     Anchor, BuildUnit, Code, Definition, Diagnostic, External, Id, Origin, Outcome, Package, Pin,
     Python, PythonFrom, Reason, Site, SiteKind, Source, jsonl,
@@ -443,18 +447,24 @@ fn an_environment_that_is_not_there_is_an_error() {
 }
 
 #[test]
-fn a_file_that_is_not_on_disk_is_an_error() {
+fn a_file_no_longer_on_disk_is_checked_as_it_was_read() {
     let mut project = fixtures();
     project
         .files
-        .push(("gone/missing.py".to_owned(), "x = 1\n".to_owned()));
-    let error = build(&project).unwrap_err();
-    assert!(matches!(error, ResolveError::File { .. }), "{error:?}");
-    assert!(
-        error
-            .to_string()
-            .starts_with("the type checker could not read `gone/missing.py`: "),
-        "{error}"
+        .push(("gone/missing.py".to_owned(), "import os\n".to_owned()));
+    let (sites, _) = build(&project).unwrap();
+    let gone = sites
+        .anchors
+        .iter()
+        .position(|anchor| anchor.path == "gone/missing.py")
+        .expect("the file that is gone has its site");
+    assert_eq!(
+        sites.sites[gone].outcome,
+        Outcome::External(External {
+            package: Package::Stdlib,
+            module: "os".to_owned(),
+            name: String::new(),
+        })
     );
 }
 
@@ -652,4 +662,66 @@ fn report_jobs_resolves_to_its_reference_twice_alike() {
         .collect();
     assert_eq!(jsonl::write(&sites.anchors), jsonl::write(&anchors));
     assert_eq!(build(&project).unwrap(), (sites, diagnostics));
+}
+
+#[test]
+fn every_declaration_checks_against_report_jobs_into_its_pack() {
+    let Some(project) = report_jobs() else {
+        return;
+    };
+    let (sites, _) = build(&project).unwrap();
+    let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packs/python");
+    let declared: Vec<_> = fs::read_dir(&packs)
+        .expect("packs/python reads")
+        .map(|entry| entry.expect("an entry of packs/python reads").path())
+        .map(|path| {
+            let text = fs::read_to_string(&path).expect("a declaration reads");
+            read_declaration(path.to_str().expect("a path is UTF-8"), &text).unwrap()
+        })
+        .collect();
+    let declarations: Vec<Declaration> = declared
+        .iter()
+        .map(|declared| Declaration {
+            declared,
+            generator: "g",
+        })
+        .collect();
+    let records: Vec<DistRecord> = project
+        .records
+        .iter()
+        .map(|(dist_info, text)| DistRecord { dist_info, text })
+        .collect();
+    let environment = Environment {
+        project_dir: project.dir.to_str().expect("the project path is UTF-8"),
+        records: &records,
+    };
+    let (generated, diagnostics) = generate_packs(
+        &project.unit,
+        &project.pins,
+        &environment,
+        &sites.sites,
+        &declarations,
+    )
+    .unwrap();
+    assert_eq!(diagnostics, []);
+    let mut packs: Vec<String> = generated
+        .iter()
+        .map(|generated| format!("{} {}", generated.pack.package, generated.pack.version))
+        .collect();
+    packs.sort();
+    assert_eq!(
+        packs,
+        [
+            "boto3 1.44.6",
+            "botocore 1.44.6",
+            "celery 5.7.0",
+            "click 8.5.1",
+            "fastapi 0.165.0",
+            "kombu 5.7.0",
+            "pydantic 2.14.3",
+            "requests 2.34.2",
+            "sqlalchemy 2.0.58",
+            "stdlib 3.12",
+        ]
+    );
 }

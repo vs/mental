@@ -17,3 +17,4 @@ All notable changes, newest first. Versions follow semantic versioning.
 - `extract`: a name or attribute with no declaration handed to an outside call is no escape when ty types it with a type that cannot be called, as `logging.getLogger(__name__)` hands over a `str`.
 - `mentalc build`: a missing module whose import a handler of `ImportError` or `ModuleNotFoundError` guards is the warning `module-optional`, not the error `module-missing`, so the build goes on.
 - `extract`: `self` and `cls` in a method resolve to the method's class, at write receivers and calls of `cls`; they were `not_found`.
+- `extract`: `generate_packs` checks declarations into packs, each with its generator hash; a held file no longer on disk is checked as `mentalc` read it, so the error for a file ty cannot find is gone.

@@ -37,7 +37,7 @@ use packages::Packages;
 /// The version of ty that the pinned ruff commit builds.
 pub(super) const TY_VERSION: &str = "0.0.105";
 
-/// Why ty could not be set up for a build unit, or read one of its files.
+/// Why ty could not be set up for a build unit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResolveError {
     /// The build unit records no environment, or no Python version, so the
@@ -50,8 +50,6 @@ pub enum ResolveError {
     PythonVersion { version: String, reason: String },
     /// ty could not open the project.
     Project(String),
-    /// ty could not find a file `mentalc` read.
-    File { path: String, reason: String },
 }
 
 impl fmt::Display for ResolveError {
@@ -76,11 +74,6 @@ impl fmt::Display for ResolveError {
                 f,
                 "the type checker could not open the project: {reason}; check that the project \
                  directory and its environment are readable"
-            ),
-            ResolveError::File { path, reason } => write!(
-                f,
-                "the type checker could not read `{path}`: {reason}; build again once the file \
-                 is in place"
             ),
         }
     }
@@ -151,22 +144,39 @@ impl Resolver {
     }
 
     /// The outcome of each site of `file`, in the order listed.
-    pub(super) fn check(
-        &self,
-        file: &PythonFile,
-        sites: &[Listed],
-    ) -> Result<Vec<Checked>, ResolveError> {
-        let path = self.project.join(file.path);
-        let found = system_path_to_file(&self.db, &path).map_err(|error| ResolveError::File {
-            path: file.path.to_owned(),
-            reason: error.to_string(),
-        })?;
-        let program = self.db.program_file(found);
+    pub(super) fn check(&self, file: &PythonFile, sites: &[Listed]) -> Vec<Checked> {
+        let program = self.program(file);
         let model = SemanticModel::new(&self.db, program);
-        Ok(sites
+        sites
             .iter()
             .map(|site| self.site(program, &model, site))
-            .collect())
+            .collect()
+    }
+
+    /// For each offset of `asks` in `file`, the outcome of every
+    /// declaration ty finds for the name there.
+    pub(super) fn declarations(
+        &self,
+        file: &PythonFile,
+        asks: &[TextSize],
+    ) -> Vec<BTreeSet<Outcome>> {
+        let program = self.program(file);
+        asks.iter()
+            .map(|ask| {
+                self.targets(goto_declaration(&self.db, program, *ask))
+                    .into_iter()
+                    .map(|(outcome, _)| outcome)
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// `file`, which the system holds as text, so ty finds it whether or
+    /// not it is still on disk.
+    fn program(&self, file: &PythonFile) -> ProgramFile<'_> {
+        let found = system_path_to_file(&self.db, self.project.join(file.path))
+            .expect("the checker is asked only about files its system holds, which all exist");
+        self.db.program_file(found)
     }
 
     fn site(&self, program: ProgramFile, model: &SemanticModel, site: &Listed) -> Checked {

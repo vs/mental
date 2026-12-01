@@ -25,6 +25,15 @@ fn a_held_file_reads_as_held_and_others_from_disk() {
 }
 
 #[test]
+fn a_held_file_exists_though_no_disk_holds_it() {
+    let (system, dir) = system();
+    let held = dir.join("held.py");
+    assert!(system.path_exists(&held));
+    assert!(system.path_metadata(&held).unwrap().file_type().is_file());
+    assert!(!std::path::Path::new(held.as_str()).exists());
+}
+
+#[test]
 fn paths_are_looked_up_on_disk() {
     let (system, dir) = system();
     let manifest = dir.join("Cargo.toml");

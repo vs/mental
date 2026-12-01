@@ -54,3 +54,9 @@ fn a_range_that_is_not_canonical_is_rejected() {
          == or != and a release of dotted numbers"
     );
 }
+
+#[test]
+fn a_range_is_written_as_it_reads() {
+    let text = ">=5.3, <=6, >1, <2.0.1, ==0, !=10.2";
+    assert_eq!(range(text).to_string(), text);
+}
