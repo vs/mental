@@ -190,6 +190,7 @@ fn each_definition_not_found_where_declared_is_reported_with_what_was_found() {
             BTreeSet::from([external(&other_pin(), "lib.app:App.conf")]),
         ),
         ("lib.orm:Column", BTreeSet::from([unpinned])),
+        ("lib:make", BTreeSet::from([external(&pin(), "lib:made")])),
     ];
     let head = "the declaration `packs/python/lib.toml` names";
     let tail = "correct the declaration for this version";
@@ -218,6 +219,10 @@ fn each_definition_not_found_where_declared_is_reported_with_what_was_found() {
             format!(
                 "{head} `lib.orm:Column`, which lib 1.0 does not define there: the type checker \
                  finds it in a file no pinned package installed; {tail}"
+            ),
+            format!(
+                "{head} `lib:make`, which lib 1.0 does not define there: the type checker finds \
+                 `lib:made`; {tail}"
             ),
         ]
     );
