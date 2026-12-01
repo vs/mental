@@ -343,6 +343,8 @@ A field that comes from the code holds a **selector**, a closed list: `arg:<i>` 
 
 **The stopgap's declarations** are TOML files in `packs/python/`, one per package and compiled into `mentalc`: the package, the `versions` they were written for, `closed` or `inert`, and one table per rule, `[[slot]]`, `[[effect]]` and so on, with the fields above (owner choice, 2026-11-30). The user store is `~/.mental/packs/`, or `$MENTAL_HOME/packs/` when that is set (owner choice, 2026-11-30).
 
+**The check of a declaration.** A build checks the declaration of each package its sites reach, at the version installed: the pin's version, or for the standard library the unit's Python version. A version outside the declaration's `versions` is the error `declaration-version`. Each definition the declaration names (a rule's symbol, the exceptions it raises, a store's `field`, the definition a `type` rule gives) is asked of the type checker, which must find it at exactly that module and qualified name; a rule's own symbol must also lie in the declared package. Anything else is the error `declaration-symbol-missing`, which names the definition, the version and what the checker found instead. A declaration names a definition where it is defined, as a site's outcome names it: `random.Random.random` is inherited, and typeshed defines it as `_random:Random.random`. A pack's **generator** is the blake3 hash of its declaration's text and the `mentalc` version.
+
 Version one: FastAPI, Celery, SQLAlchemy, boto3 (S3), requests, click, Redis, Postgres.
 
 ### 6.7 Java sites

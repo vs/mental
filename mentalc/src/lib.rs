@@ -1,17 +1,22 @@
 //! Compiles a repository's working tree into a model of the system: the
 //! build model of the project in one directory and, when it has no gap, its
-//! reference sites with their outcomes, written to `.mental/`.
+//! reference sites with their outcomes, written to `.mental/`, and the
+//! check of the declaration of each package the sites reach.
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod build;
 mod cli;
+mod packs;
 mod repo;
 
 use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::Context;
-use mental_extract::{DistRecord, Environment, PythonFile, Sites, build_model, extract_sites};
+use mental_extract::{
+    Declaration, DistRecord, Environment, PythonFile, Sites, build_model, extract_sites,
+    generate_packs,
+};
 
 pub use cli::{Cli, Command};
 
@@ -43,12 +48,25 @@ impl Status {
 /// is not UTF-8 or a symbolic link to source it does not follow, a project
 /// directory whose path is not UTF-8, or a type checker that cannot open
 /// the project or its environment.
+///
+/// # Panics
+///
+/// When a declaration compiled into `mentalc` does not read, which its
+/// tests rule out.
 pub fn run(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Status> {
     let Command::Build { json } = cli.command;
     let tree = repo::read(dir)?;
     let members = tree.members();
     let (model, diagnostics) = build_model(&tree.files(&members));
     let stage_two = if build::ready(&diagnostics) {
+        let shipped = packs::shipped();
+        let declarations: Vec<Declaration> = shipped
+            .iter()
+            .map(|shipped| Declaration {
+                declared: &shipped.declared,
+                generator: &shipped.generator,
+            })
+            .collect();
         let project_dir = tree.path.as_str();
         let mut found = (
             Sites {
@@ -79,8 +97,13 @@ pub fn run(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Status>
                 project_dir,
                 records: &records,
             };
-            let (sites, problems) = extract_sites(unit, &model.pins, &environment, &files)
-                .with_context(|| format!("cannot resolve the reference sites of `{}`", unit.id))?;
+            let failed = || format!("cannot run the type checker on `{}`", unit.id);
+            let (sites, problems) =
+                extract_sites(unit, &model.pins, &environment, &files).with_context(failed)?;
+            let (_packs, declaration_problems) =
+                generate_packs(unit, &model.pins, &environment, &sites.sites, &declarations)
+                    .with_context(failed)?;
+            found.1.extend(declaration_problems);
             found.0.sites.extend(sites.sites);
             found.0.anchors.extend(sites.anchors);
             found.1.extend(problems);

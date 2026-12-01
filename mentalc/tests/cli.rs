@@ -33,6 +33,22 @@ fn sync(dir: &TempDir) {
     .expect("`.venv/` is writable");
 }
 
+/// Installs a distribution `<name>-<version>` in the copy's environment,
+/// as `uv sync` would: its files, and a `RECORD` that lists them.
+fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
+    let site_packages = dir.path().join(".venv/lib/python3.12/site-packages");
+    for (path, text) in files {
+        let file = site_packages.join(path);
+        fs::create_dir_all(file.parent().expect("an installed file is in a folder"))
+            .expect("site-packages is writable");
+        fs::write(file, text).expect("site-packages is writable");
+    }
+    let record: Vec<String> = files.iter().map(|(path, _)| format!("{path},,")).collect();
+    let dist_info = site_packages.join(format!("{dist}.dist-info"));
+    fs::create_dir(&dist_info).expect("the distribution is not installed yet");
+    fs::write(dist_info.join("RECORD"), record.join("\n")).expect("site-packages is writable");
+}
+
 /// Every file a build with both stages writes.
 const FILES: [&str; 7] = [
     "model/format.json",
@@ -164,7 +180,7 @@ fn an_environment_with_no_site_packages_fails_the_tool() {
     ----- stdout -----
 
     ----- stderr -----
-    error: cannot resolve the reference sites of `reports/unit:reports`: the type checker could not open the project: Failed to discover the site-packages directory; check that the project directory and its environment are readable
+    error: cannot run the type checker on `reports/unit:reports`: the type checker could not open the project: Failed to discover the site-packages directory; check that the project directory and its environment are readable
     ");
 }
 
@@ -229,5 +245,57 @@ fn an_unknown_command_is_bad_usage() {
     Usage: mentalc <COMMAND>
 
     For more information, try '--help'.
+    ");
+}
+
+/// Goal 4 of milestone 2: celery 5.7.0, as installed here, has no
+/// `Task.retry`, which Celery's declaration names, so the build fails and
+/// says which symbol and which version.
+#[test]
+fn a_declared_symbol_the_installed_version_lacks_fails_the_build() {
+    let dir = report_jobs();
+    sync(&dir);
+    install(
+        &dir,
+        "celery-5.7.0",
+        &[
+            ("celery/__init__.py", ""),
+            ("celery/app/__init__.py", ""),
+            (
+                "celery/app/base.py",
+                "class Celery:\n    def task(self): ...\n    @property\n    def conf(self): ...\n",
+            ),
+            (
+                "celery/app/task.py",
+                "class Task:\n    def delay(self): ...\n    def apply_async(self): ...\n",
+            ),
+            ("celery/exceptions.py", "class Retry(Exception): ...\n"),
+        ],
+    );
+    install(
+        &dir,
+        "kombu-5.7.0",
+        &[
+            ("kombu/__init__.py", ""),
+            (
+                "kombu/exceptions.py",
+                "class OperationalError(Exception): ...\n",
+            ),
+        ],
+    );
+    fs::create_dir_all(dir.path().join("src/app")).expect("`src/` is writable");
+    fs::write(
+        dir.path().join("src/app/tasks.py"),
+        "from celery.app.task import Task\n",
+    )
+    .expect("`src/app/` is writable");
+    assert_cmd_snapshot!(mentalc(&dir, &["build"]), @r"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    error[declaration-symbol-missing] reports/unit:reports/pin:celery: the declaration `packs/python/celery.toml` names `celery.app.task:Task.retry`, which celery 5.7.0 does not define there: the type checker finds nothing by that name; correct the declaration for this version
+    wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, unresolved 0)
+
+    ----- stderr -----
     ");
 }
