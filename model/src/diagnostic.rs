@@ -10,6 +10,12 @@ use crate::{Id, Lines};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Code {
+    /// A declaration names a symbol the installed version of its package
+    /// does not define where the declaration says.
+    DeclarationSymbolMissing,
+    /// The pinned version of a package lies outside the versions its
+    /// declaration was written for.
+    DeclarationVersion,
     /// The project has no `.venv`.
     EnvironmentMissing,
     /// The `uv.lock` locks one package more than once, such as at one
@@ -48,7 +54,9 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 11] = [
+    pub const ALL: [Code; 13] = [
+        Code::DeclarationSymbolMissing,
+        Code::DeclarationVersion,
         Code::EnvironmentMissing,
         Code::LockAmbiguous,
         Code::LockInvalid,
@@ -65,7 +73,9 @@ impl Code {
     #[must_use]
     pub fn severity(self) -> Severity {
         match self {
-            Code::EnvironmentMissing
+            Code::DeclarationSymbolMissing
+            | Code::DeclarationVersion
+            | Code::EnvironmentMissing
             | Code::LockAmbiguous
             | Code::LockInvalid
             | Code::LockMissing

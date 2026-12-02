@@ -54,7 +54,7 @@ Structural and anchor checks come from `model` ([M12](model.md#m12-checking-is-o
 | Kind | Crates |
 |---|---|
 | workspace | `model`, `extract` |
-| normal | `serde`, `serde_json`, `toml` (config, packs), `blake3` (cache keys, prompt hashes), `clap` (derive), `thiserror` (typed errors of cache, ledger, backends), `anyhow` (context at the binary layer), `ureq` (blocking HTTP with rustls, `api` backend), `schemars` (answer schemas) |
+| normal | `serde`, `serde_json`, `toml` (config, packs), `blake3` (cache keys, prompt hashes, a pack's generator hash and digest), `clap` (derive), `thiserror` (typed errors of cache, ledger, backends), `anyhow` (context at the binary layer), `ureq` (blocking HTTP with rustls, `api` backend), `schemars` (answer schemas) |
 | dev | `insta` (with `json`, `filters`, `redactions`), `insta-cmd`, `proptest`, `tempfile`; `model` with the `testkit` feature |
 
 Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `salsa`, `comemo`, `mockall`, `assert_cmd`, `wiremock` ([G16](README.md#g16-banned-weight)).

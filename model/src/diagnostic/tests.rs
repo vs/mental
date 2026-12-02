@@ -28,7 +28,9 @@ fn every_code_has_a_stable_name_and_a_severity() {
         .collect();
     assert_eq!(
         lines.join("\n"),
-        r#"Error {"code":"environment-missing","message":"m"}
+        r#"Error {"code":"declaration-symbol-missing","message":"m"}
+Error {"code":"declaration-version","message":"m"}
+Error {"code":"environment-missing","message":"m"}
 Error {"code":"lock-ambiguous","message":"m"}
 Error {"code":"lock-invalid","message":"m"}
 Error {"code":"lock-missing","message":"m"}

@@ -1,5 +1,5 @@
-//! The declarations that ship in `packs/`: each reads, is named after its
-//! package, and holds every rule report-jobs' reference names.
+//! The declarations that ship in `packs/` hold every rule report-jobs'
+//! reference names; `mentalc`'s tests check that each reads.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -27,33 +27,6 @@ fn declarations() -> Vec<(String, String)> {
         .collect();
     found.sort();
     found
-}
-
-#[test]
-fn every_declaration_reads_and_is_named_after_its_package() {
-    let names: Vec<String> = declarations()
-        .into_iter()
-        .map(|(file, text)| {
-            let declared = read_declaration(&file, &text).unwrap_or_else(|error| panic!("{error}"));
-            assert_eq!(file, format!("{}.toml", declared.package));
-            declared.package
-        })
-        .collect();
-    assert_eq!(
-        names,
-        [
-            "boto3",
-            "botocore",
-            "celery",
-            "click",
-            "fastapi",
-            "kombu",
-            "pydantic",
-            "requests",
-            "sqlalchemy",
-            "stdlib"
-        ]
-    );
 }
 
 #[test]

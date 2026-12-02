@@ -70,6 +70,29 @@ impl FromStr for Versions {
     }
 }
 
+impl fmt::Display for Versions {
+    /// The range as a declaration writes it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let clauses: Vec<String> = self
+            .0
+            .iter()
+            .map(|(op, release)| {
+                let word = match op {
+                    Op::AtLeast => ">=",
+                    Op::AtMost => "<=",
+                    Op::Above => ">",
+                    Op::Below => "<",
+                    Op::Equal => "==",
+                    Op::NotEqual => "!=",
+                };
+                let numbers: Vec<String> = release.iter().map(u64::to_string).collect();
+                format!("{word}{}", numbers.join("."))
+            })
+            .collect();
+        f.write_str(&clauses.join(", "))
+    }
+}
+
 impl Versions {
     /// Whether `version` meets every clause. Its release is its leading
     /// dotted numbers, missing parts counted as 0.

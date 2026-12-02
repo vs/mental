@@ -17,7 +17,7 @@ extract/
   src/
     lib.rs          pub fn build_model(inputs) and pub fn extract(files, build model, packs) -> (Facts, Vec<Diagnostic>)
     build.rs        build files as strings -> the build model (build/ holds one reader per format)
-    pack.rs         a declaration + the checker -> a pack (pack/declaration.rs, pack/generate.rs)
+    pack.rs         a declaration -> its rules; pack/generate.rs: + what the checker found -> a pack
     python.rs       the per-language entry point
     python/
       parse.rs      ruff parse_unchecked -> parsed file + syntax diagnostics   (per file)

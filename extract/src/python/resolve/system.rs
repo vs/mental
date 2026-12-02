@@ -1,24 +1,28 @@
 //! ty's view of the machine: it reads the repository's files as `mentalc`
-//! read them and the environment from disk, and sees no environment
-//! variable, command, user configuration, cache or write (X5).
+//! read them, and files of our own making, such as the one that names a
+//! declaration's symbols, as if on disk; it reads the environment from
+//! disk, and sees no environment variable, command, user configuration,
+//! cache or write (X5).
 
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 
+use ruff_db::file_revision::FileRevision;
 use ruff_db::system::walk_directory::WalkDirectoryBuilder;
 use ruff_db::system::{
-    DirectoryEntry, Metadata, OsSystem, System, SystemPath, SystemPathBuf, SystemVirtualPath,
-    WhichError, WhichResult, WritableSystem,
+    DirectoryEntry, FileType, Metadata, OsSystem, System, SystemPath, SystemPathBuf,
+    SystemVirtualPath, WhichError, WhichResult, WritableSystem,
 };
 use ruff_notebook::{Notebook, NotebookError};
 
 #[derive(Debug, Clone)]
 pub(super) struct ReadOnly {
     os: OsSystem,
-    /// The text of each repository file, by absolute path, as `mentalc`
-    /// read it, so ty and the site walk see the same bytes.
+    /// The text of each file it holds, by absolute path: a repository
+    /// file as `mentalc` read it, so ty and the site walk see the same
+    /// bytes, or a file of our own making that is on no disk.
     files: Arc<BTreeMap<SystemPathBuf, String>>,
 }
 
@@ -33,6 +37,9 @@ impl ReadOnly {
 
 impl System for ReadOnly {
     fn path_metadata(&self, path: &SystemPath) -> io::Result<Metadata> {
+        if self.files.contains_key(path) {
+            return Ok(Metadata::new(FileRevision::new(0), None, FileType::File));
+        }
         self.os.path_metadata(path)
     }
     fn canonicalize_path(&self, path: &SystemPath) -> io::Result<SystemPathBuf> {
@@ -63,7 +70,7 @@ impl System for ReadOnly {
         self.os.read_virtual_path_to_notebook(path)
     }
     fn path_exists(&self, path: &SystemPath) -> bool {
-        self.os.path_exists(path)
+        self.files.contains_key(path) || self.os.path_exists(path)
     }
     fn current_directory(&self) -> &SystemPath {
         self.os.current_directory()
