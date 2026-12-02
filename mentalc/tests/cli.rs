@@ -50,19 +50,25 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
 }
 
 /// Every file a build with both stages writes.
-const FILES: [&str; 7] = [
+const FILES: [&str; 8] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
     "model/site.jsonl",
+    "model/pack.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
     "resolution.json",
 ];
 
+/// `mentalc` with `args` in `dir`, whose `.home` is the Mental folder, so
+/// that no test reads or writes the user's own store.
 fn mentalc(dir: &TempDir, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mentalc"));
-    command.args(args).current_dir(dir.path());
+    command
+        .args(args)
+        .current_dir(dir.path())
+        .env("MENTAL_HOME", dir.path().join(".home"));
     command
 }
 
@@ -159,9 +165,9 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let gone = ["model/site.jsonl", "resolution.json"]
+    let gone = ["model/site.jsonl", "model/pack.jsonl", "resolution.json"]
         .map(|path| dir.path().join(".mental").join(path).exists());
-    assert_eq!(gone, [false, false]);
+    assert_eq!(gone, [false, false, false]);
 }
 
 /// An environment ty cannot use fails the tool, not the project.
@@ -297,5 +303,135 @@ fn a_declared_symbol_the_installed_version_lacks_fails_the_build() {
     wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, unresolved 0)
 
     ----- stderr -----
+    ");
+}
+
+/// A copy of report-jobs with an environment and one file, which imports
+/// from the standard library.
+fn importing_os() -> TempDir {
+    let dir = report_jobs();
+    sync(&dir);
+    fs::write(dir.path().join("src/main.py"), "import os\n").expect("`src/` is writable");
+    dir
+}
+
+/// The standard library's pack in the store at `store`, as a path from
+/// `dir`: `<store>/python/stdlib/3.12/<format>-<generator>`.
+fn stdlib_pack(dir: &TempDir, store: &str) -> String {
+    let versions = format!("{store}/python/stdlib/3.12");
+    let names: Vec<String> = fs::read_dir(dir.path().join(&versions))
+        .expect("the store holds the standard library's pack")
+        .map(|entry| {
+            let entry = entry.expect("the store's folder reads");
+            entry
+                .file_name()
+                .into_string()
+                .expect("a pack's folder name is UTF-8")
+        })
+        .collect();
+    let [name] = names.as_slice() else {
+        panic!("one pack of the standard library is kept, not {names:?}");
+    };
+    format!("{versions}/{name}")
+}
+
+/// Every file of `.mental/` but the stores.
+fn model(dir: &TempDir) -> Vec<String> {
+    FILES.map(|path| written(dir, path)).to_vec()
+}
+
+/// Goal 5 of milestone 2: a pack generated once is read from a store from
+/// then on, and the model is the same bytes whichever store it came from.
+#[test]
+fn a_second_build_reads_each_pack_from_a_store() {
+    let dir = importing_os();
+    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    let first = model(&dir);
+    let used = &first[4];
+    assert!(
+        used.starts_with(
+            "{\"id\":\"reports/unit:reports/pack:stdlib\",\"ecosystem\":\"python\",\
+             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":1,\"generator\":\""
+        ) && used.ends_with("\"class\":\"modelled\",\"closed\":true,\"source\":\"extractor\"}\n"),
+        "{used}"
+    );
+    let in_project = stdlib_pack(&dir, ".mental/packs");
+    let in_home = stdlib_pack(&dir, ".home/packs");
+    let origin =
+        |pack: &str| fs::read_to_string(dir.path().join(pack).join("origin.json")).unwrap();
+    assert_eq!(origin(&in_project), "{\"from\":\"generated\"}\n");
+    assert_eq!(origin(&in_home), "{\"from\":\"generated\"}\n");
+
+    fs::remove_dir_all(dir.path().join(".mental/packs")).unwrap();
+    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert_eq!(model(&dir), first);
+    assert_eq!(origin(&in_project), "{\"from\":\"user\"}\n");
+
+    fs::remove_dir_all(dir.path().join(".home")).unwrap();
+    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert_eq!(model(&dir), first, "the project store alone is enough");
+    assert!(!dir.path().join(".home").exists());
+
+    fs::write(dir.path().join(&in_project).join("rule.jsonl"), "").unwrap();
+    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert_ne!(
+        written(&dir, "model/pack.jsonl"),
+        *used,
+        "the stored pack, not a generated one, is used"
+    );
+}
+
+#[test]
+fn a_stored_pack_that_does_not_read_fails_the_build() {
+    let dir = importing_os();
+    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    let pack = stdlib_pack(&dir, ".mental/packs");
+    fs::write(dir.path().join(&pack).join("pack.jsonl"), "{}\n").unwrap();
+    let output = mentalc(&dir, &["build"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "error[pack-invalid] reports/unit:reports: the stored pack `{pack}` does not read: \
+             `pack.jsonl`, line 1, column 2: missing field `id`; delete that folder and build \
+             again\n\
+             wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, \
+             unresolved 0)\n"
+        )
+    );
+    assert_eq!(written(&dir, "model/pack.jsonl"), "");
+}
+
+/// With no `MENTAL_HOME`, or an empty one, the Mental folder is `~/.mental`.
+#[test]
+fn the_user_store_is_in_home_unless_mental_home_is_set() {
+    let dir = importing_os();
+    for mental_home in [None, Some("")] {
+        let mut command = mentalc(&dir, &["build"]);
+        command.env("HOME", dir.path().join(".user"));
+        match mental_home {
+            None => command.env_remove("MENTAL_HOME"),
+            Some(value) => command.env("MENTAL_HOME", value),
+        };
+        assert!(command.status().unwrap().success());
+        stdlib_pack(&dir, ".user/.mental/packs");
+        fs::remove_dir_all(dir.path().join(".user")).unwrap();
+        fs::remove_dir_all(dir.path().join(".mental/packs")).unwrap();
+    }
+    assert!(!dir.path().join(".home").exists());
+}
+
+#[test]
+fn with_no_home_there_is_no_user_store() {
+    let dir = importing_os();
+    let mut command = mentalc(&dir, &["build"]);
+    command.env_remove("MENTAL_HOME").env_remove("HOME");
+    assert_cmd_snapshot!(command, @r"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: neither MENTAL_HOME nor HOME is set, so there is no user store of packs; set MENTAL_HOME to a folder mentalc may write to
     ");
 }

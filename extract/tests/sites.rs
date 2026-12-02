@@ -11,7 +11,7 @@ use std::process::Command;
 
 use mental_extract::{
     Declaration, DistRecord, Environment, PythonFile, ResolveError, Sites, extract_sites,
-    generate_packs, read_declaration,
+    generate_packs, reached_packs, read_declaration,
 };
 use mental_model::{
     Anchor, BuildUnit, Code, Definition, Diagnostic, External, Id, Origin, Outcome, Package, Pin,
@@ -695,20 +695,15 @@ fn every_declaration_checks_against_report_jobs_into_its_pack() {
         project_dir: project.dir.to_str().expect("the project path is UTF-8"),
         records: &records,
     };
-    let (generated, diagnostics) = generate_packs(
-        &project.unit,
-        &project.pins,
-        &environment,
-        &sites.sites,
-        &declarations,
-    )
-    .unwrap();
-    assert_eq!(diagnostics, []);
-    let mut packs: Vec<String> = generated
-        .iter()
-        .map(|generated| format!("{} {}", generated.pack.package, generated.pack.version))
+    let reached = reached_packs(&project.unit, &project.pins, &sites.sites, &declarations).unwrap();
+    let packs: Vec<String> = generate_packs(&project.unit, &project.pins, &environment, &reached)
+        .unwrap()
+        .into_iter()
+        .map(|generated| {
+            let generated = generated.unwrap();
+            format!("{} {}", generated.pack.package, generated.pack.version)
+        })
         .collect();
-    packs.sort();
     assert_eq!(
         packs,
         [

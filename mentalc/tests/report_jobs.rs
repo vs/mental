@@ -1,5 +1,6 @@
 //! The acceptance of milestone 1 on report-jobs with its environment
-//! (goals 2 to 4): the real `mentalc` on a copy of the project whose `.venv`
+//! (goals 2 to 4), and goal 5 of milestone 2, packs read back from a store:
+//! the real `mentalc` on a copy of the project whose `.venv`
 //! links to report-jobs' own. `uv sync` makes that environment; these tests
 //! run when `RUN_SLOW_TESTS` is set. CI cannot make it yet (CONTRIBUTING.md,
 //! Exceptions).
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use insta_cmd::assert_cmd_snapshot;
-use mental_model::{Anchor, Definition, Outcome, Site, SiteKind, jsonl};
+use mental_model::{Anchor, Definition, Outcome, PackUse, Site, SiteKind, jsonl};
 use tempfile::TempDir;
 
 const SITE_PACKAGES: &str = "lib/python3.12/site-packages";
@@ -59,9 +60,13 @@ fn report_jobs(venv: impl FnOnce(&Path)) -> TempDir {
     dir
 }
 
+/// `mentalc build` in `dir`, whose `.home` is the Mental folder.
 fn mentalc(dir: &TempDir) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mentalc"));
-    command.arg("build").current_dir(dir.path());
+    command
+        .arg("build")
+        .current_dir(dir.path())
+        .env("MENTAL_HOME", dir.path().join(".home"));
     command
 }
 
@@ -71,7 +76,8 @@ fn written(dir: &TempDir, path: &str) -> String {
 
 /// Goals 2 and 4: every site has the outcome the reference gives it, every
 /// `report.status = …` resolves to `Report`, and a second build writes the
-/// same bytes.
+/// same bytes; it reads every pack from the project store alone (goal 5 of
+/// milestone 2).
 #[test]
 fn r1_report_jobs_builds_to_its_reference_twice_alike() {
     let Some(venv) = environment() else {
@@ -126,15 +132,44 @@ fn r1_report_jobs_builds_to_its_reference_twice_alike() {
             })
         );
     }
+    let packs: Vec<String> = jsonl::read::<PackUse>(&written(&dir, "model/pack.jsonl"))
+        .unwrap()
+        .iter()
+        .map(|pack| {
+            let pin = pack.pin.as_ref().map_or("", |pin| pin.as_str());
+            format!("{} {} {pin}", pack.package, pack.version)
+        })
+        .collect();
+    assert_eq!(
+        packs,
+        [
+            "boto3 1.44.6 reports/unit:reports/pin:boto3",
+            "botocore 1.44.6 reports/unit:reports/pin:botocore",
+            "celery 5.7.0 reports/unit:reports/pin:celery",
+            "click 8.5.1 reports/unit:reports/pin:click",
+            "fastapi 0.165.0 reports/unit:reports/pin:fastapi",
+            "kombu 5.7.0 reports/unit:reports/pin:kombu",
+            "pydantic 2.14.3 reports/unit:reports/pin:pydantic",
+            "requests 2.34.2 reports/unit:reports/pin:requests",
+            "sqlalchemy 2.0.58 reports/unit:reports/pin:sqlalchemy",
+            "stdlib 3.12 ",
+        ]
+    );
     let files = [
         "model/site.jsonl",
+        "model/pack.jsonl",
         "anchors.jsonl",
         "diagnostics.jsonl",
         "resolution.json",
     ];
     let first = files.map(|path| written(&dir, path));
+    fs::remove_dir_all(dir.path().join(".home")).unwrap();
     assert!(mentalc(&dir).status().unwrap().success());
     assert_eq!(files.map(|path| written(&dir, path)), first);
+    assert!(
+        !dir.path().join(".home").exists(),
+        "the second build generated no pack"
+    );
 }
 
 /// Goal 3: with one package taken out of the environment, its import is a

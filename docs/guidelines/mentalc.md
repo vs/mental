@@ -21,11 +21,13 @@
 ```text
 mentalc/
   src/
-    main.rs           thin: parse args, call run, report the error chain           [edge: stdio, exit]
-    lib.rs            pub fn run(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Status>
+    main.rs           thin: parse args, find the Mental folder, call run, report    [edge: stdio, env, exit]
+    lib.rs            pub fn run(cli: &Cli, dir: &Path, home: &Path, out: &mut dyn Write) -> anyhow::Result<Status>
     cli.rs            clap derive; human and JSON rendering                         [edge: stdout]
     config.rs         mentalc.toml -> Config (role -> backend and LLM, repair cap)
     repo.rs           RepoSnapshot: reads files, writes `.mental/`                  [edge: fs]
+    store.rs          the project store and the user store of packs                [edge: fs]
+    packs.rs          the declarations compiled in; a pack's place, files and digest
     build.rs          the pipeline: one function, phases in spec order
     stage/            gate.rs mechanical.rs vocabulary.rs name.rs summarize.rs group.rs
                       link.rs load.rs close.rs levels.rs  (each a pure function; LLM stages have plan and apply)
@@ -41,7 +43,7 @@ mentalc/
     backend/api.rs    the api backend: HTTP to the LLM API                          [edge: network]
     backend/replay.rs answers only from stored answers, read through cache.rs
     mcp.rs            serve(reader: impl BufRead, writer: impl Write)
-  packs/              hand-written TOML packs (spec 6.6), embedded with include_str!
+  build.rs            the build script: hashes the source into a pack's generator     [edge: fs]
   prompts/            <role>/<name>.md templates, embedded with include_str!
   prompts.lock        template -> (version, blake3 hash)
   tests/              cli.rs  mcp.rs  report_jobs.rs  fixtures/<repo>/answers/

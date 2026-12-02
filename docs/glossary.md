@@ -227,7 +227,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Selector.** Where a pack rule takes a value from the code at a site it matches, written as text from a closed list. *Example:* `arg:0` (the first argument), `kw:timeout` (a keyword argument), `receiver` (the object the symbol is a member of).
 
-**Pack store.** A directory of packs laid out by their *coordinates*: ecosystem, package, exact version, format version and a hash of what generated the pack. The *project store* is `.mental/packs/`; the *user store* is shared by all projects on the machine. A stored pack never changes.
+**Pack store.** A directory of packs laid out by their *coordinates*: ecosystem, package, exact version, format version and a hash of what generated the pack. The *project store* is `.mental/packs/`; the *user store*, `packs/` in the *Mental folder* (`$MENTAL_HOME`, else `~/.mental`), is shared by all projects on the machine. A stored pack never changes. A pack's *generator* is the hash of the source `mentalc` was built from and of the declaration; its *digest* is the hash of its files.
 
 **Compile unit.** The piece of work given to the LLM for a summary: one provided port, with its full behavior, its obligations, pack summaries of what it calls and the relevant glossary terms.
 
