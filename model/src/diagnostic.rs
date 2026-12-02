@@ -35,6 +35,9 @@ pub enum Code {
     /// guards names a module found neither under a root nor in the
     /// environment, so the handler runs instead.
     ModuleOptional,
+    /// A pack in a store does not read, or is in a format this build does
+    /// not read.
+    PackInvalid,
     /// The `pyproject.toml` does not read, has no `[project]` name, or its
     /// name has no ASCII letter to name the system with.
     ProjectInvalid,
@@ -54,7 +57,7 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 13] = [
+    pub const ALL: [Code; 14] = [
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
         Code::EnvironmentMissing,
@@ -64,6 +67,7 @@ impl Code {
         Code::LockVersionUnknown,
         Code::ModuleMissing,
         Code::ModuleOptional,
+        Code::PackInvalid,
         Code::ProjectInvalid,
         Code::ProjectMissing,
         Code::PythonVersionUnknown,
@@ -81,6 +85,7 @@ impl Code {
             | Code::LockMissing
             | Code::LockVersionUnknown
             | Code::ModuleMissing
+            | Code::PackInvalid
             | Code::ProjectInvalid
             | Code::ProjectMissing
             | Code::PythonVersionUnknown => Severity::Error,
