@@ -9,6 +9,10 @@ mod build;
 mod cli;
 mod packs;
 mod repo;
+/// Compiled into the build script, which hashes the source with it; here
+/// only for its tests.
+#[cfg(test)]
+mod source;
 mod store;
 
 use std::io::{self, Write};

@@ -28,6 +28,7 @@ mentalc/
     repo.rs           RepoSnapshot: reads files, writes `.mental/`                  [edge: fs]
     store.rs          the project store and the user store of packs                [edge: fs]
     packs.rs          the declarations compiled in; a pack's place, files and digest
+    source.rs         the hash of the Rust source, compiled into build.rs           [edge: fs]
     build.rs          the pipeline: one function, phases in spec order
     stage/            gate.rs mechanical.rs vocabulary.rs name.rs summarize.rs group.rs
                       link.rs load.rs close.rs levels.rs  (each a pure function; LLM stages have plan and apply)
