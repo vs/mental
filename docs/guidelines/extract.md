@@ -27,8 +27,8 @@ extract/
       obligations.rs  one function -> obligations                               (per function)
       facts.rs      what the fact stages share: rules by symbol, selector values, the pack lookup, one walk
       lookup.rs     the pack lookup across a unit: types rules give, stored classes and fields, members
+      gate.rs       sites + facts -> counting gaps by root cause, from what each entry point reaches
       entries.rs  effects.rs  fields.rs  calls.rs  config.rs  settings.rs     sites + packs -> facts
-    gate.rs         facts + sites -> counting gaps by root cause
   tests/            fixtures/<category>/<case>.py, fixtures/report_jobs.py, public-API tests
 ```
 

@@ -235,7 +235,7 @@ fn a_duration_is_read_in_whole_milliseconds() {
     assert_eq!(decimal("x.5", 3), None);
 }
 
-const LIB: &str = "package = \"lib\"\nversions = \">=1\"\n\
+const LIB: &str = "package = \"lib\"\nversions = \">=1\"\nclosed = true\n\
      [[config]]\nsymbol = \"lib:read\"\naccess = \"call\"\nname = \"arg:0\"\nrequired = false\n\
      [[setting]]\nsymbol = \"lib:App.conf\"\nmember = \"acks\"\nvalue = \"assigned\"\n\
      [[effect]]\nsymbol = \"@made\"\nmember = \"put\"\neffect = \"write\"\n";

@@ -39,9 +39,11 @@ Error {"code":"lock-version-unknown","message":"m"}
 Error {"code":"module-missing","message":"m"}
 Warning {"code":"module-optional","message":"m"}
 Error {"code":"pack-invalid","message":"m"}
+Error {"code":"pack-missing","message":"m"}
 Error {"code":"project-invalid","message":"m"}
 Error {"code":"project-missing","message":"m"}
 Error {"code":"python-version-unknown","message":"m"}
+Error {"code":"site-unresolved","message":"m"}
 Warning {"code":"syntax-error","message":"m"}"#
     );
 }

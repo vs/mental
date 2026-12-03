@@ -118,6 +118,7 @@ fn stage_two(
         facts: Facts::default(),
         packs: Vec::new(),
         diagnostics: Vec::new(),
+        causes: Vec::new(),
     };
     for unit in &model.units {
         let others: Vec<&str> = model
@@ -158,6 +159,9 @@ fn stage_two(
             })
             .collect();
         let (facts, problems) = analysis.facts(&used);
+        found
+            .causes
+            .extend(analysis.gate(&facts, &model.pins, &reached));
         let obligations = extract_obligations(unit, &files);
         found.sites.sites.extend(sites.sites.iter().cloned());
         found.sites.anchors.extend(sites.anchors.iter().cloned());

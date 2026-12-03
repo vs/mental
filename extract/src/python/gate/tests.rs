@@ -1,0 +1,575 @@
+use mental_model::{Call, Checker, Config, External, Source};
+
+use super::*;
+
+fn at(module: &str, name: &str) -> Definition {
+    Definition {
+        module: module.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+fn id(text: &str) -> Id {
+    Id::parse(&format!("app/unit:app/{text}")).unwrap()
+}
+
+fn site(slug: &str, kind: SiteKind, outcome: Outcome) -> Site {
+    Site {
+        id: id(&format!("site:{slug}")),
+        kind,
+        outcome,
+        checker: Checker {
+            name: "ty".to_owned(),
+            version: "0".to_owned(),
+        },
+        source: Source::Extractor,
+    }
+}
+
+fn unresolved(reason: Reason) -> Outcome {
+    Outcome::Unresolved { reason }
+}
+
+fn external(pin: &str) -> Outcome {
+    Outcome::External(External {
+        package: Package::Pin(id(&format!("pin:{pin}"))),
+        module: pin.to_owned(),
+        name: "thing".to_owned(),
+    })
+}
+
+fn task(slug: &str, handler: Definition) -> Entry {
+    Entry {
+        id: id(&format!("entry:{slug}")),
+        kind: EntryKind::Task {
+            handler,
+            name: None,
+            queue: None,
+            bound: false,
+            max_retries: None,
+            retry_delay: None,
+        },
+        site: id("site:registered"),
+        source: Source::Extractor,
+    }
+}
+
+/// The diagnostics of the gate over `sites`, each in its scope with its
+/// binding's definition, given `facts`.
+fn run(sites: &[(Site, Definition, Option<&str>, Option<&str>)], facts: &Facts) -> Vec<String> {
+    let seen: Vec<Seen> = sites
+        .iter()
+        .map(|(site, within, _, bound)| Seen {
+            site,
+            within,
+            binding: None,
+            bound: *bound,
+        })
+        .collect();
+    let functions = BTreeSet::from([
+        at("app.api", "handle"),
+        at("app.api", "helper"),
+        at("app.jobs", "work"),
+        at("app.jobs", "unused"),
+        at("app.jobs", "unused.inner"),
+        at("app.api", "Store.__init__"),
+        at("app.db", "setup"),
+    ]);
+    let packages = BTreeMap::from([
+        (Package::Pin(id("pin:lib")), ("lib".to_owned(), true)),
+        (Package::Pin(id("pin:raw")), ("raw".to_owned(), false)),
+        (Package::Stdlib, ("stdlib".to_owned(), false)),
+    ]);
+    let binding = |one: &Seen| {
+        sites
+            .iter()
+            .find(|(site, ..)| site.id == one.site.id)
+            .and_then(|(_, _, binding, _)| binding.map(str::to_owned))
+    };
+    let unit = Id::parse("app/unit:app").unwrap();
+    let known = Known {
+        unit: &unit,
+        functions: &functions,
+        facts,
+        packages: &packages,
+        binding: &binding,
+    };
+    let mut gaps = gate(&seen, &known);
+    gaps.sort_by(RootCause::order);
+    gaps.into_iter()
+        .map(|gap| gap.diagnostic)
+        .map(|diagnostic| {
+            format!(
+                "{:?} {}: {}",
+                diagnostic.code,
+                diagnostic.id.unwrap(),
+                diagnostic.message
+            )
+        })
+        .collect()
+}
+
+/// A route handled by `app.api:handle`, which calls `helper`, and a task
+/// `app.jobs:work` that a schedule starts; `app.api` imports `app.db`.
+fn facts() -> Facts {
+    let route = Entry {
+        id: id("entry:route"),
+        kind: EntryKind::Route {
+            handler: at("app.api", "handle"),
+            method: "GET".to_owned(),
+            path: "/".to_owned(),
+        },
+        site: id("site:route"),
+        source: Source::Extractor,
+    };
+    let schedule = Entry {
+        id: id("entry:schedule"),
+        kind: EntryKind::Schedule {
+            runs: Runs::Entry(id("entry:work")),
+            name: None,
+            every: 1,
+        },
+        site: id("site:schedule"),
+        source: Source::Extractor,
+    };
+    let lost = Entry {
+        id: id("entry:lost"),
+        kind: EntryKind::Schedule {
+            runs: Runs::Entry(id("entry:nowhere")),
+            name: None,
+            every: 1,
+        },
+        site: id("site:lost"),
+        source: Source::Extractor,
+    };
+    let timer = Entry {
+        id: id("entry:timer"),
+        kind: EntryKind::Schedule {
+            runs: Runs::Handler(at("app.jobs", "work")),
+            name: None,
+            every: 1,
+        },
+        site: id("site:timer"),
+        source: Source::Extractor,
+    };
+    Facts {
+        entries: vec![
+            route,
+            task("work", at("app.jobs", "work")),
+            schedule,
+            lost,
+            timer,
+        ],
+        calls: vec![
+            Call {
+                id: id("call:handle-helper"),
+                from: at("app.api", "handle"),
+                to: at("app.api", "helper"),
+                sites: BTreeSet::new(),
+                source: Source::Extractor,
+            },
+            Call {
+                id: id("call:db-setup"),
+                from: at("app.db", ""),
+                to: at("app.db", "setup"),
+                sites: BTreeSet::new(),
+                source: Source::Extractor,
+            },
+            Call {
+                id: id("call:helper-handle"),
+                from: at("app.api", "helper"),
+                to: at("app.api", "handle"),
+                sites: BTreeSet::new(),
+                source: Source::Extractor,
+            },
+        ],
+        configs: vec![Config {
+            id: id("config:home"),
+            name: "HOME".to_owned(),
+            required: true,
+            sites: BTreeSet::from([id("site:closed")]),
+            source: Source::Extractor,
+        }],
+        ..Facts::default()
+    }
+}
+
+/// A site of each place the gate tells apart: in a reached function, at
+/// module level of an imported module, in a function nothing reaches, on a
+/// decorator of one, in a module nothing imports, closed by a fact, into
+/// a declared package, and resolved.
+type Scattered = (Site, Definition, Option<&'static str>, Option<&'static str>);
+
+fn scattered() -> Vec<Scattered> {
+    reached().into_iter().chain(unreached()).collect()
+}
+
+/// Sites an entry point reaches: through imports, a class's constructor and
+/// call edges.
+fn reached() -> Vec<Scattered> {
+    let db_import = site(
+        "import-db",
+        SiteKind::Import,
+        Outcome::Resolved(at("app.db", "")),
+    );
+    let api_import = site(
+        "import-api",
+        SiteKind::Import,
+        Outcome::Resolved(at("app.api", "handle")),
+    );
+    vec![
+        (db_import, at("app.api", ""), None, None),
+        (api_import, at("app.db", ""), None, None),
+        (
+            site(
+                "setup-callee",
+                SiteKind::Callee,
+                unresolved(Reason::Dynamic),
+            ),
+            at("app.db", "setup"),
+            None,
+            None,
+        ),
+        (
+            site(
+                "store",
+                SiteKind::Callee,
+                Outcome::Resolved(at("app.api", "Store")),
+            ),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+        (
+            site(
+                "plain",
+                SiteKind::Callee,
+                Outcome::Resolved(at("app.api", "Plain")),
+            ),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+        (
+            site("store-init", SiteKind::Callee, unresolved(Reason::NoType)),
+            at("app.api", "Store.__init__"),
+            Some("app.api:Store.__init__.conn"),
+            None,
+        ),
+        (
+            site(
+                "helper-missing",
+                SiteKind::Callee,
+                unresolved(Reason::NotFound),
+            ),
+            at("app.api", "helper"),
+            Some("app.api:helper.x"),
+            None,
+        ),
+        (
+            site(
+                "helper-callee",
+                SiteKind::Callee,
+                unresolved(Reason::NoType),
+            ),
+            at("app.api", "helper"),
+            Some("app.api:helper.x"),
+            None,
+        ),
+        (
+            site(
+                "helper-callee-again",
+                SiteKind::Callee,
+                unresolved(Reason::NoType),
+            ),
+            at("app.api", "helper"),
+            Some("app.api:helper.x"),
+            None,
+        ),
+        (
+            site("db-module", SiteKind::Callee, unresolved(Reason::NotFound)),
+            at("app.db", ""),
+            None,
+            None,
+        ),
+    ]
+}
+
+/// Sites the gate leaves out: in a function nothing reaches (a decorator
+/// there counts by its module), in a module nothing imports, closed by a
+/// fact, into a declared package, and resolved.
+fn unreached() -> Vec<Scattered> {
+    vec![
+        (
+            site(
+                "unused-callee",
+                SiteKind::Callee,
+                unresolved(Reason::NoType),
+            ),
+            at("app.jobs", "unused"),
+            None,
+            None,
+        ),
+        (
+            site(
+                "unused-decorator",
+                SiteKind::Decorator,
+                unresolved(Reason::Dynamic),
+            ),
+            at("app.jobs", "unused.inner"),
+            None,
+            None,
+        ),
+        (
+            site("elsewhere", SiteKind::Callee, unresolved(Reason::NoType)),
+            at("app.other", ""),
+            None,
+            None,
+        ),
+        (
+            site("closed", SiteKind::Callee, unresolved(Reason::NoType)),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+        (
+            site("declared", SiteKind::Callee, external("lib")),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+        (
+            site(
+                "resolved",
+                SiteKind::Callee,
+                Outcome::Resolved(at("app.api", "helper")),
+            ),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+    ]
+}
+
+#[test]
+fn a_gap_counts_where_an_entry_point_reaches_it() {
+    let sites = scattered();
+    let route = "`app/unit:app/entry:route`";
+    let jobs = "`app/unit:app/entry:schedule`, `app/unit:app/entry:timer`, \
+                `app/unit:app/entry:work`";
+    let fix_no_type = "annotate it with its type, or give it one by a rule in the declaration \
+                       of the library it comes from";
+    let fix_not_found = "check that it names something the code or the environment defines";
+    assert_eq!(
+        run(&sites, &facts()),
+        [
+            format!(
+                "SiteUnresolved app/unit:app/site:helper-callee: the type checker cannot follow \
+                 `app.api:helper.x` (no type) at `app/unit:app/site:helper-callee`, \
+                 `app/unit:app/site:helper-callee-again`; it can affect the entry points \
+                 {route}; {fix_no_type}"
+            ),
+            format!(
+                "SiteUnresolved app/unit:app/site:unused-decorator: the site has no target \
+                 (dynamic) at `app/unit:app/site:unused-decorator`; it can affect the entry \
+                 points {jobs}; write it with a name the type checker can follow"
+            ),
+            format!(
+                "SiteUnresolved app/unit:app/site:db-module: the site has no target (not found) \
+                 at `app/unit:app/site:db-module`; it can affect the entry points {route}; \
+                 {fix_not_found}"
+            ),
+            format!(
+                "SiteUnresolved app/unit:app/site:helper-missing: the type checker cannot follow \
+                 `app.api:helper.x` (not found) at `app/unit:app/site:helper-missing`; it can \
+                 affect the entry points {route}; {fix_not_found}"
+            ),
+            format!(
+                "SiteUnresolved app/unit:app/site:setup-callee: the site has no target \
+                 (dynamic) at `app/unit:app/site:setup-callee`; it can affect the entry points \
+                 {route}; write it with a name the type checker can follow"
+            ),
+            format!(
+                "SiteUnresolved app/unit:app/site:store-init: the type checker cannot follow \
+                 `app.api:Store.__init__.conn` (no type) at `app/unit:app/site:store-init`; it \
+                 can affect the entry points {route}; {fix_no_type}"
+            ),
+        ],
+        "largest effect first: most sites, then most entry points"
+    );
+}
+
+#[test]
+fn a_package_with_no_declaration_is_one_gap_with_its_sites_by_kind() {
+    let sites = [
+        (
+            site("import-raw", SiteKind::Import, external("raw")),
+            at("app.api", ""),
+            None,
+            None,
+        ),
+        (
+            site("raw-call", SiteKind::Callee, external("raw")),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+        (
+            site("raw-call-again", SiteKind::Callee, external("raw")),
+            at("app.api", "helper"),
+            None,
+            None,
+        ),
+        (
+            site(
+                "os",
+                SiteKind::Callee,
+                Outcome::External(External {
+                    package: Package::Stdlib,
+                    module: "os".to_owned(),
+                    name: "getcwd".to_owned(),
+                }),
+            ),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+    ];
+    assert_eq!(
+        run(&sites, &facts()),
+        [
+            "PackMissing app/unit:app/pin:raw: `raw` has no declaration in mentalc, so the 3 \
+             sites an entry point can reach in it are unknown (callee 2, import 1); it can \
+             affect the entry points `app/unit:app/entry:route`; add a declaration for `raw` to \
+             mentalc, or declare it inert",
+            "PackMissing app/unit:app: `stdlib` has no declaration in mentalc, so the 1 sites an \
+             entry point can reach in it are unknown (callee 1); it can affect the entry points \
+             `app/unit:app/entry:route`; add a declaration for `stdlib` to mentalc, or declare \
+             it inert",
+        ]
+    );
+}
+
+#[test]
+fn what_follows_a_missing_module_is_its_gap_already() {
+    let sites = [
+        (
+            site(
+                "import-gone",
+                SiteKind::Import,
+                unresolved(Reason::MissingModule),
+            ),
+            at("app.api", ""),
+            None,
+            Some("gone"),
+        ),
+        (
+            site(
+                "import-gone-in-helper",
+                SiteKind::Import,
+                unresolved(Reason::MissingModule),
+            ),
+            at("app.api", "helper"),
+            None,
+            Some("lost"),
+        ),
+        (
+            site("gone-call", SiteKind::Callee, unresolved(Reason::NoType)),
+            at("app.api", "handle"),
+            Some("app.api:gone"),
+            None,
+        ),
+        (
+            site("lost-call", SiteKind::Callee, unresolved(Reason::NoType)),
+            at("app.api", "helper"),
+            Some("app.api:helper.lost"),
+            None,
+        ),
+        (
+            site("ambiguous", SiteKind::Callee, unresolved(Reason::Ambiguous)),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+        (
+            site(
+                "unreachable",
+                SiteKind::Callee,
+                unresolved(Reason::Unreachable),
+            ),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+    ];
+    let fixes: Vec<String> = run(&sites, &facts())
+        .into_iter()
+        .map(|line| line.rsplit("; ").next().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        fixes,
+        [
+            "give it one definition, or annotate it with its type",
+            "fix what makes it unreachable, or remove the code",
+        ]
+    );
+}
+
+#[test]
+fn every_reason_but_a_missing_module_has_its_words() {
+    let words: Vec<&str> = [
+        Reason::NoType,
+        Reason::NotFound,
+        Reason::Ambiguous,
+        Reason::Dynamic,
+        Reason::Unreachable,
+    ]
+    .into_iter()
+    .map(|reason| Why::of(reason).unwrap().word())
+    .collect();
+    assert_eq!(
+        words,
+        [
+            "no type",
+            "not found",
+            "ambiguous",
+            "dynamic",
+            "unreachable"
+        ]
+    );
+    assert_eq!(Why::of(Reason::MissingModule), None);
+}
+
+#[test]
+fn gaps_are_ordered_by_sites_then_entry_points_then_diagnostic() {
+    let gap = |slug: &str, sites, entries| RootCause {
+        diagnostic: Diagnostic {
+            id: Some(id(&format!("site:{slug}"))),
+            code: Code::SiteUnresolved,
+            at: None,
+            message: String::new(),
+        },
+        sites,
+        entries,
+    };
+    let mut gaps = [
+        gap("a", 1, 1),
+        gap("b", 1, 3),
+        gap("c", 2, 1),
+        gap("d", 1, 1),
+    ];
+    gaps.sort_by(RootCause::order);
+    let order: Vec<String> = gaps
+        .iter()
+        .map(|gap| gap.diagnostic.id.as_ref().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "app/unit:app/site:c",
+            "app/unit:app/site:b",
+            "app/unit:app/site:a",
+            "app/unit:app/site:d"
+        ]
+    );
+}

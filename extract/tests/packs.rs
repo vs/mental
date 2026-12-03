@@ -147,10 +147,10 @@ fn lines(result: (Vec<Generated>, Vec<Diagnostic>)) -> Vec<String> {
     packs.chain(diagnostics).collect()
 }
 
-const GREET: &str = "package = \"greet\"\nversions = \">=1, <2\"\n\
+const GREET: &str = "package = \"greet\"\nversions = \">=1, <2\"\nclosed = true\n\
      [[effect]]\nsymbol = \"greet:hello\"\neffect = \"send\"\nraises = [\"builtins:ValueError\"]\n";
 
-const STDLIB: &str = "package = \"stdlib\"\nversions = \">=3.12\"\n\
+const STDLIB: &str = "package = \"stdlib\"\nversions = \">=3.12\"\nclosed = true\n\
      [[config]]\nsymbol = \"os:getenv\"\naccess = \"call\"\nname = \"arg:0\"\nrequired = false\n\
      [[config]]\nsymbol = \"os:environ\"\naccess = \"subscript\"\nname = \"key\"\nrequired = true\n";
 
@@ -211,10 +211,10 @@ fn a_declaration_of_each_reached_package_is_checked_into_its_pack() {
 
 #[test]
 fn each_symbol_not_where_declared_is_reported_and_fails_its_pack() {
-    let greet = "package = \"greet\"\nversions = \">=1\"\n\
+    let greet = "package = \"greet\"\nversions = \">=1\"\nclosed = true\n\
          [[effect]]\nsymbol = \"greet:goodbye\"\neffect = \"send\"\n\
          [[effect]]\nsymbol = \"greet:hello\"\neffect = \"send\"\nraises = [\"stray:thing\"]\n";
-    let stdlib = "package = \"stdlib\"\nversions = \">=3.12\"\n\
+    let stdlib = "package = \"stdlib\"\nversions = \">=3.12\"\nclosed = true\n\
          [[effect]]\nsymbol = \"random:Random.random\"\neffect = \"random\"\n";
     let head = "DeclarationSymbolMissing";
     let tail = "correct the declaration for this version";

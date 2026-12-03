@@ -8,7 +8,15 @@ fn check(source: &str) -> String {
     assert_eq!(parsed.errors(), []);
     sites("m", &parsed.syntax().body)
         .iter()
-        .map(|site| format!("{} {} {}", site.kind.as_str(), site.scope, site.name))
+        .map(|site| {
+            let within = &site.within;
+            let scope = if within.name.is_empty() {
+                within.module.clone()
+            } else {
+                format!("{}.{}", within.module, within.name)
+            };
+            format!("{} {scope} {}", site.kind.as_str(), site.name)
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }

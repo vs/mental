@@ -39,18 +39,26 @@ pub(crate) fn print_text(out: &mut dyn Write, built: &Built) -> io::Result<()> {
         return writeln!(out, "wrote nothing: there is no build unit");
     }
     let (units, pins) = (built.units, built.pins);
-    match &built.sites {
-        None => writeln!(out, "wrote .mental/ (build units: {units}, pins: {pins})"),
-        Some(sites) => {
+    match (&built.sites, &built.facts) {
+        (Some(sites), Some(facts)) => {
             let (resolved, external, unresolved) =
                 (sites.resolved, sites.external, sites.unresolved_total());
             let all = resolved + external + unresolved;
             writeln!(
                 out,
                 "wrote .mental/ (build units: {units}, pins: {pins}, sites: {all}: resolved \
-                 {resolved}, external {external}, unresolved {unresolved})"
+                 {resolved}, external {external}, unresolved {unresolved}; facts: entries {}, \
+                 effects {}, fields {}, calls {}, configs {}, settings {}, obligations {})",
+                facts.entries,
+                facts.effects,
+                facts.fields,
+                facts.calls,
+                facts.configs,
+                facts.settings,
+                facts.obligations
             )
         }
+        _ => writeln!(out, "wrote .mental/ (build units: {units}, pins: {pins})"),
     }
 }
 

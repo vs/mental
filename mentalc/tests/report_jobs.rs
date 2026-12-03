@@ -88,7 +88,7 @@ fn r1_report_jobs_builds_to_its_reference() {
     exit_code: 0
     ----- stdout -----
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, obligations 28)
 
     ----- stderr -----
     ");
@@ -233,7 +233,7 @@ fn r1_a_package_missing_from_the_environment_fails_the_build() {
     ----- stdout -----
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
     error[module-missing] reports/unit:reports/site:app-tasks-import-requests: the import `requests` names a module that is neither under a root nor in the environment; run `uv sync`, or add the package that provides it with `uv add`
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 103, unresolved 9)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 103, unresolved 9; facts: entries 6, effects 26, fields 2, calls 0, configs 4, settings 2, obligations 28)
 
     ----- stderr -----
     ");

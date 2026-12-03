@@ -11,5 +11,5 @@ pub use build::{BuildModel, Member, ProjectFiles, Root, Workspace, build_model, 
 pub use pack::{DeclarationError, Declared, Generated, Installed, read_declaration};
 pub use python::{
     Analysis, Declaration, DistRecord, Environment, Facts, Obligations, PythonFile, Reached,
-    ResolveError, Sites, UsedPack, analyse, extract_obligations, reached_packs,
+    ResolveError, RootCause, Sites, UsedPack, analyse, extract_obligations, reached_packs,
 };
