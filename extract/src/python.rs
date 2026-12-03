@@ -475,7 +475,7 @@ impl Analysis<'_> {
                 effects.add(&effect.id.clone(), effect, file, range);
             }
         }
-        let tests = self.field_tests(&contexts, &syntaxes, &lookup, &queries);
+        let tests = self.field_tests(&contexts, &syntaxes, &lookup, &effects, &queries);
         effects.finish(&mut found.effects, &mut found.anchors);
         for (field, file, range) in fields::tracked(&self.unit.id, &lookup, &found.effects, &tests)
         {
@@ -551,13 +551,14 @@ impl Analysis<'_> {
 
     /// What tests each stored field: each condition that reads it, and each
     /// read of a stored class among `queries` whose query filters on it;
-    /// a query is a read's file, ID, call and class. A call site has one
-    /// effect at most, so each query's effect is kept.
+    /// a query is a read's file, ID, call and class, and one whose effect
+    /// shares its ID with another, so is not kept, tests nothing.
     fn field_tests(
         &self,
         contexts: &[facts::Context],
         syntaxes: &[facts::Syntax],
         lookup: &lookup::Lookup,
+        effects: &facts::Kept<Effect>,
         queries: &[(
             usize,
             mental_model::Id,
@@ -576,7 +577,7 @@ impl Analysis<'_> {
                 tests.extend(read.into_iter().map(|field| (field, obligation.id.clone())));
             }
         }
-        for (index, id, call, class) in queries {
+        for (index, id, call, class) in queries.iter().filter(|query| effects.holds(&query.1)) {
             let filtered =
                 fields::filtered(&contexts[*index], lookup, &syntaxes[*index], call, class);
             tests.extend(filtered.into_iter().map(|field| (field, id.clone())));

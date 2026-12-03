@@ -305,6 +305,11 @@ impl<T> Kept<T> {
         }
     }
 
+    /// Whether a record with the ID `id` is kept so far.
+    pub(super) fn holds(&self, id: &Id) -> bool {
+        self.by_id.get(id).is_some_and(Option::is_some)
+    }
+
     /// The records kept so far.
     pub(super) fn records(&self) -> impl Iterator<Item = &T> {
         self.by_id.values().flatten().map(|(record, _)| record)
