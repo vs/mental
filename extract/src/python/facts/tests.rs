@@ -459,3 +459,28 @@ class Z:
     );
     assert_eq!(functions, ["K.m", "K.m.inner", "generic"]);
 }
+
+#[test]
+fn of_two_facts_with_one_id_neither_is_kept() {
+    let file = PythonFile {
+        path: "m.py",
+        text: "a\nb\n",
+    };
+    let id = |slug: &str| Id::parse(&format!("app/unit:app/config:{slug}")).unwrap();
+    let mut kept = Kept::new();
+    kept.add(&id("one"), 1, &file, TextRange::default());
+    kept.add(&id("two"), 2, &file, TextRange::default());
+    kept.add(&id("two"), 3, &file, TextRange::default());
+    kept.add(&id("two"), 4, &file, TextRange::default());
+    assert!(kept.holds(&id("one")));
+    assert!(
+        !kept.holds(&id("two")),
+        "a third record does not bring it back"
+    );
+    assert!(!kept.holds(&id("three")));
+    assert_eq!(kept.records().copied().collect::<Vec<_>>(), [1]);
+    let (mut records, mut anchors) = (Vec::new(), Vec::new());
+    kept.finish(&mut records, &mut anchors);
+    assert_eq!(records, [1]);
+    assert_eq!(anchors.len(), 1);
+}
