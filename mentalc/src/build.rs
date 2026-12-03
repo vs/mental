@@ -159,3 +159,6 @@ pub(crate) fn build(
         diagnostics,
     }
 }
+
+#[cfg(test)]
+mod tests;
