@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use mental_extract::{
-    Analysis, Declaration, DistRecord, Environment, Generated, PythonFile, ResolveError, Sites,
-    UsedPack, analyse, reached_packs, read_declaration,
+    Analysis, Declaration, Declared, DistRecord, Environment, Generated, PythonFile, Reached,
+    ResolveError, Sites, UsedPack, analyse, reached_packs, read_declaration,
 };
 use mental_model::{
     Anchor, BuildUnit, Code, Definition, Diagnostic, External, Id, Origin, Outcome, Package, Pin,
@@ -668,7 +668,11 @@ fn report_jobs_resolves_to_its_reference_twice_alike() {
 
 /// Runs `test` on report-jobs opened with every declaration of `packs/`,
 /// and the pack generated from each declaration its sites reach.
-fn with_report_jobs_packs(project: &Project, check: impl FnOnce(&Analysis, &[Generated])) {
+fn with_report_jobs_packs(
+    project: &Project,
+    leave_out: Option<&str>,
+    check: impl FnOnce(&Analysis, &[Reached], &[Generated]),
+) {
     let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packs/python");
     let declared: Vec<_> = fs::read_dir(&packs)
         .expect("packs/python reads")
@@ -678,6 +682,7 @@ fn with_report_jobs_packs(project: &Project, check: impl FnOnce(&Analysis, &[Gen
             read_declaration(path.to_str().expect("a path is UTF-8"), &text)
                 .expect("every declaration reads")
         })
+        .filter(|declared: &Declared| Some(declared.package.as_str()) != leave_out)
         .collect();
     let declarations: Vec<Declaration> = declared
         .iter()
@@ -720,7 +725,7 @@ fn with_report_jobs_packs(project: &Project, check: impl FnOnce(&Analysis, &[Gen
         .into_iter()
         .map(|generated| generated.expect("every declaration checks"))
         .collect();
-    check(&analysis, &generated);
+    check(&analysis, &reached, &generated);
 }
 
 /// Every declaration checks against report-jobs' environment.
@@ -729,7 +734,7 @@ fn every_declaration_checks_against_report_jobs_into_its_pack() {
     let Some(project) = report_jobs() else {
         return;
     };
-    with_report_jobs_packs(&project, |_, generated| {
+    with_report_jobs_packs(&project, None, |_, _, generated| {
         let packs: Vec<String> = generated
             .iter()
             .map(|generated| format!("{} {}", generated.pack.package, generated.pack.version))
@@ -760,27 +765,83 @@ fn report_jobs_facts_equal_the_reference() {
     let Some(project) = report_jobs() else {
         return;
     };
-    with_report_jobs_packs(&project, |analysis, generated| {
+    with_report_jobs_packs(&project, None, |analysis, reached, generated| {
         check_report_jobs_facts(&project, analysis, generated);
+        let records = pack_records(generated);
+        let facts = analysis.facts(&used(&records, generated));
+        assert_eq!(
+            analysis.gate(&facts.0, &project.pins, reached),
+            [],
+            "goal 1: the gate finds no counting gap"
+        );
     });
 }
 
-fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[Generated]) {
-    let records: Vec<Id> = generated
+/// Goal 3: with Celery's declaration left out, the gate fails with a
+/// `pack-missing` that names Celery, the entry points it can affect and
+/// the fix.
+#[test]
+fn without_celerys_declaration_the_gate_fails_with_pack_missing() {
+    let Some(project) = report_jobs() else {
+        return;
+    };
+    with_report_jobs_packs(&project, Some("celery"), |analysis, reached, generated| {
+        let records = pack_records(generated);
+        let (facts, _) = analysis.facts(&used(&records, generated));
+        let gaps = analysis.gate(&facts, &project.pins, reached);
+        let missing: Vec<&Diagnostic> = gaps
+            .iter()
+            .filter(|gap| gap.code == Code::PackMissing)
+            .collect();
+        assert_eq!(missing.len(), 1, "{gaps:#?}");
+        assert_eq!(
+            missing[0].id.as_ref().map(Id::as_str),
+            Some("reports/unit:reports/pin:celery")
+        );
+        println!("{}", missing[0].message);
+        assert!(
+            missing[0]
+                .message
+                .starts_with("`celery` has no declaration in mentalc")
+        );
+        assert!(
+            missing[0]
+                .message
+                .contains("`reports/unit:reports/entry:route-app-api-create-report`"),
+            "{}",
+            missing[0].message
+        );
+        assert!(
+            missing[0]
+                .message
+                .ends_with("add a declaration for `celery` to mentalc, or declare it inert")
+        );
+    });
+}
+
+/// The ID the model gives the record of each generated pack.
+fn pack_records(generated: &[Generated]) -> Vec<Id> {
+    generated
         .iter()
-        .map(|generated| {
-            Id::parse(&format!(
-                "reports/unit:reports/pack:{}",
-                generated.pack.package
-            ))
-            .expect("a pack's ID")
+        .map(|pack| {
+            Id::parse(&format!("reports/unit:reports/pack:{}", pack.pack.package))
+                .expect("a pack's ID")
         })
-        .collect();
-    let used: Vec<UsedPack> = records
+        .collect()
+}
+
+/// Each generated pack, with its record's ID among `records`.
+fn used<'a>(records: &'a [Id], generated: &'a [Generated]) -> Vec<UsedPack<'a>> {
+    records
         .iter()
         .zip(generated)
         .map(|(record, pack)| UsedPack { record, pack })
-        .collect();
+        .collect()
+}
+
+fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[Generated]) {
+    let records = pack_records(generated);
+    let used = used(&records, generated);
     let (facts, diagnostics) = analysis.facts(&used);
     let reference = |name: &str| {
         fs::read_to_string(project.dir.join("model").join(name)).expect("the reference has it")

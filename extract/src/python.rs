@@ -9,6 +9,7 @@ mod effects;
 mod entries;
 mod facts;
 mod fields;
+mod gate;
 mod lookup;
 mod obligations;
 mod parse;
@@ -86,6 +87,12 @@ struct Located<'a> {
     path: &'a str,
     range: TextRange,
     kind: SiteKind,
+    /// The function, class or module that holds the site.
+    within: Definition,
+    /// Where ty is asked what the binding the site goes through is.
+    binding: Option<TextSize>,
+    /// For an import, the name it binds.
+    bound: Option<String>,
 }
 
 /// Opens the unit's files in ty, with a file that names every definition
@@ -138,6 +145,9 @@ pub fn analyse<'a>(
                 guarded: site.guarded,
                 slug: slugify(&words).expect("a site's words hold its kind's name"),
                 outcome: check.outcome.clone(),
+                within: site.within.clone(),
+                binding: site.binding,
+                bound: site.bound.clone(),
             });
         }
     }
@@ -150,33 +160,7 @@ pub fn analyse<'a>(
     let mut located = Vec::new();
     for (site, slug) in found.into_iter().zip(slugs) {
         let id = unit.id.child(Kind::Site, &slug);
-        if site.outcome
-            == (Outcome::Unresolved {
-                reason: Reason::MissingModule,
-            })
-        {
-            let (code, fix) = if site.guarded {
-                (
-                    Code::ModuleOptional,
-                    "the handler that guards it runs instead; add the package with `uv add` if the code needs it",
-                )
-            } else {
-                (
-                    Code::ModuleMissing,
-                    "run `uv sync`, or add the package that provides it with `uv add`",
-                )
-            };
-            problems.push(Diagnostic {
-                id: Some(id.clone()),
-                code,
-                at: None,
-                message: format!(
-                    "the import `{}` names a module that is neither under a root nor in the \
-                     environment; {fix}",
-                    site.written
-                ),
-            });
-        }
+        problems.extend(missing_module(&site, &id));
         let (path, text) = (site.file.path, site.file.text);
         sites.anchors.push(crate::anchor::anchor(
             id.clone(),
@@ -188,6 +172,9 @@ pub fn analyse<'a>(
             path,
             range: site.range,
             kind: site.kind,
+            within: site.within,
+            binding: site.binding,
+            bound: site.bound,
         });
         sites.sites.push(Site {
             id,
@@ -208,6 +195,40 @@ pub fn analyse<'a>(
         sites,
         located,
         problems,
+    })
+}
+
+/// The `module-missing`, or the `module-optional` when a handler of a
+/// failed import guards it, of `site`, whose ID is `id`, when it imports a
+/// module that is nowhere.
+fn missing_module(site: &Found, id: &mental_model::Id) -> Option<Diagnostic> {
+    if site.outcome
+        != (Outcome::Unresolved {
+            reason: Reason::MissingModule,
+        })
+    {
+        return None;
+    }
+    let (code, fix) = if site.guarded {
+        (
+            Code::ModuleOptional,
+            "the handler that guards it runs instead; add the package with `uv add` if the code needs it",
+        )
+    } else {
+        (
+            Code::ModuleMissing,
+            "run `uv sync`, or add the package that provides it with `uv add`",
+        )
+    };
+    Some(Diagnostic {
+        id: Some(id.clone()),
+        code,
+        at: None,
+        message: format!(
+            "the import `{}` names a module that is neither under a root nor in the \
+             environment; {fix}",
+            site.written
+        ),
     })
 }
 
@@ -234,6 +255,9 @@ struct Found<'a> {
     guarded: bool,
     slug: Slug,
     outcome: Outcome,
+    within: Definition,
+    binding: Option<TextSize>,
+    bound: Option<String>,
 }
 
 impl Found<'_> {
@@ -640,6 +664,84 @@ fn first(mut answers: Vec<BTreeSet<Outcome>>) -> BTreeSet<Outcome> {
     answers
         .pop()
         .expect("ty answers each offset it is asked about")
+}
+
+impl Analysis<'_> {
+    /// The gate (specification 6.4): a diagnostic per root cause of the
+    /// counting gaps among the unit's sites, given its `facts`, the `pins`
+    /// it was opened with and the packages with a declaration it
+    /// `reached`. A gap whose package has no declaration is `pack-missing`;
+    /// one that is unresolved is `site-unresolved`, grouped by the binding
+    /// it goes through.
+    ///
+    /// # Panics
+    ///
+    /// When a file is not a `.py` file under one of the unit's roots, as
+    /// [`analyse`].
+    #[must_use]
+    pub fn gate(&self, facts: &Facts, pins: &[Pin], reached: &[Reached]) -> Vec<Diagnostic> {
+        let functions: BTreeSet<Definition> = self
+            .files
+            .iter()
+            .flat_map(|file| {
+                let tree = parse::parse(file.path, file.text).0;
+                let module = module_name(file.path, &self.unit.roots);
+                facts::Syntax::of(&module, &tree.body)
+                    .functions
+                    .into_keys()
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let declared: BTreeSet<&Package> = reached
+            .iter()
+            .map(|reached| reached.installed.package)
+            .collect();
+        let packages: BTreeMap<Package, (String, bool)> = pins
+            .iter()
+            .map(|pin| (Package::Pin(pin.id.clone()), pin.package.clone()))
+            .chain([(Package::Stdlib, "stdlib".to_owned())])
+            .map(|(package, name)| {
+                let known = declared.contains(&package);
+                (package, (name, known))
+            })
+            .collect();
+        let seen: Vec<gate::Seen> = self
+            .located
+            .iter()
+            .zip(&self.sites.sites)
+            .map(|(located, site)| gate::Seen {
+                site,
+                within: &located.within,
+                binding: located.binding.map(|at| (located.path, at)),
+                bound: located.bound.as_deref(),
+            })
+            .collect();
+        let binding = |one: &gate::Seen| -> Option<String> {
+            let (path, at) = one.binding?;
+            let file = self.files.iter().find(|file| file.path == path)?;
+            let found = first(self.resolver.declarations(file, &[at]));
+            let mut found = found.into_iter();
+            let at = match (found.next(), found.next()) {
+                (Some(Outcome::Resolved(at)), None) => at,
+                (Some(Outcome::External(external)), None) => Definition {
+                    module: external.module,
+                    name: external.name,
+                },
+                _ => return None,
+            };
+            Some(format!("{}:{}", at.module, at.name))
+        };
+        gate::gate(
+            &seen,
+            &gate::Known {
+                unit: &self.unit.id,
+                functions: &functions,
+                facts,
+                packages: &packages,
+                binding: &binding,
+            },
+        )
+    }
 }
 
 /// The file that names each definition the declarations name, so the

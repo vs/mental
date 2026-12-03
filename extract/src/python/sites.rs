@@ -3,7 +3,7 @@
 //! checker what that name is. Every name or attribute handed to a call is
 //! listed as an escape candidate; resolution keeps the escapes among them.
 
-use mental_model::SiteKind;
+use mental_model::{Definition, SiteKind};
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{Arguments, Decorator, ExceptHandler, Expr, Stmt};
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -15,6 +15,16 @@ pub(super) struct Listed {
     /// holds the site; a site in the header of a `def` or `class` belongs
     /// to it.
     pub(super) scope: String,
+    /// That scope as a definition: its module and the classes and functions
+    /// in it, empty for the module itself.
+    pub(super) within: Definition,
+    /// Where to ask what the binding the site goes through is: the last
+    /// name of the object an attribute is taken of, else the site's own
+    /// name; a site an unknown type leaves open is closed by giving that
+    /// binding one.
+    pub(super) binding: Option<TextSize>,
+    /// For an import, the name it binds in its scope.
+    pub(super) bound: Option<String>,
     pub(super) name: String,
     pub(super) range: TextRange,
     /// Where the checker is asked: the start of the last name the site is
@@ -52,12 +62,26 @@ struct Walk {
 }
 
 impl Walk {
+    /// The scope walked, as a definition.
+    fn within(&self) -> Definition {
+        Definition {
+            module: self.scope[0].clone(),
+            name: self.scope[1..].join("."),
+        }
+    }
+
     /// Lists a site written as `expr`, asking for its last name; returns its index.
     fn list(&mut self, kind: SiteKind, expr: &Expr, range: TextRange) -> usize {
         let (ask, receiver) = asked(expr);
+        let binding = expr
+            .as_attribute_expr()
+            .map_or(ask, |attribute| asked(&attribute.value).0);
         self.push(Listed {
             kind,
             scope: self.scope.join("."),
+            within: self.within(),
+            binding,
+            bound: None,
             name: written(expr),
             range,
             ask,
@@ -87,11 +111,26 @@ impl Walk {
         }
     }
 
-    fn import(&mut self, name: String, alias: &ruff_python_ast::Alias, module: Option<TextSize>) {
+    /// Lists the import of `alias` as `name`, binding `bound` unless the
+    /// alias renames it.
+    fn import(
+        &mut self,
+        name: String,
+        alias: &ruff_python_ast::Alias,
+        bound: &str,
+        module: Option<TextSize>,
+    ) {
         let ask = (alias.name.as_str() != "*").then(|| last_segment(&alias.name));
+        let bound = alias
+            .asname
+            .as_ref()
+            .map_or(bound, |asname| asname.as_str());
         self.push(Listed {
             kind: SiteKind::Import,
             scope: self.scope.join("."),
+            within: self.within(),
+            binding: None,
+            bound: Some(bound.to_owned()),
             name,
             range: alias.range(),
             ask,
@@ -130,14 +169,20 @@ impl<'a> Visitor<'a> for Walk {
             self.scope.pop();
         } else if let Stmt::Import(import) = stmt {
             for alias in &import.names {
-                self.import(alias.name.to_string(), alias, None);
+                let first = alias.name.as_str().split('.').next().unwrap_or_default();
+                self.import(alias.name.to_string(), alias, first, None);
             }
         } else if let Stmt::ImportFrom(import) = stmt {
             let module = import.module.as_ref();
             let written = module.map_or("", |module| module.as_str());
             let asked = module.map(last_segment);
             for alias in &import.names {
-                self.import(format!("{written}.{}", alias.name), alias, asked);
+                self.import(
+                    format!("{written}.{}", alias.name),
+                    alias,
+                    alias.name.as_str(),
+                    asked,
+                );
             }
         } else {
             visitor::walk_stmt(self, stmt);

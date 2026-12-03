@@ -147,7 +147,7 @@ fn build_with_an_environment_runs_both_stages() {
     success: true
     exit_code: 0
     ----- stdout -----
-    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)
 
     ----- stderr -----
     ");
@@ -311,7 +311,7 @@ fn a_declared_symbol_the_installed_version_lacks_fails_the_build() {
     exit_code: 1
     ----- stdout -----
     error[declaration-symbol-missing] reports/unit:reports/pin:celery: the declaration `packs/python/celery.toml` names `celery.app.task:Task.retry`, which celery 5.7.0 does not define there: the type checker finds nothing by that name; correct the declaration for this version
-    wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, unresolved 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)
 
     ----- stderr -----
     ");
@@ -407,7 +407,7 @@ fn a_stored_pack_that_does_not_read_fails_the_build() {
              `pack.jsonl`, line 1, column 2: missing field `id`; delete that folder and build \
              again\n\
              wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, \
-             unresolved 0)\n"
+             unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)\n"
         )
     );
     assert_eq!(written(&dir, "model/pack.jsonl"), "");

@@ -18,6 +18,18 @@ pub(crate) struct StageTwo {
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
+/// How many facts of each kind a build found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Totals {
+    pub(crate) entries: usize,
+    pub(crate) effects: usize,
+    pub(crate) fields: usize,
+    pub(crate) calls: usize,
+    pub(crate) configs: usize,
+    pub(crate) settings: usize,
+    pub(crate) obligations: usize,
+}
+
 pub(crate) struct Built {
     /// Each file of `.mental/`, by its path in it, with its text. A file
     /// with no text is removed: with no build unit that is every file, and
@@ -28,6 +40,8 @@ pub(crate) struct Built {
     pub(crate) pins: usize,
     /// How the sites resolved, when stage 2 ran.
     pub(crate) sites: Option<Tally>,
+    /// How many facts of each kind stage 2 found, when it ran.
+    pub(crate) facts: Option<Totals>,
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
@@ -76,14 +90,23 @@ pub(crate) fn build(
             jsonl::write(&found.facts.fields),
             jsonl::write(&found.obligations.obligations),
         ];
-        (files, resolution)
+        let totals = Totals {
+            entries: found.facts.entries.len(),
+            effects: found.facts.effects.len(),
+            fields: found.facts.fields.len(),
+            calls: found.facts.calls.len(),
+            configs: found.facts.configs.len(),
+            settings: found.facts.settings.len(),
+            obligations: found.obligations.obligations.len(),
+        };
+        (files, resolution, totals)
     });
     diagnostics.sort();
     let written = !model.units.is_empty();
     let file = |path, text: String| (path, written.then_some(text));
-    let (stage_two_files, resolution) = match found {
-        Some((files, resolution)) => (files.map(Some), Some(resolution)),
-        None => (Default::default(), None),
+    let (stage_two_files, resolution, facts) = match found {
+        Some((files, resolution, totals)) => (files.map(Some), Some(resolution), Some(totals)),
+        None => (Default::default(), None, None),
     };
     let [
         sites,
@@ -120,6 +143,7 @@ pub(crate) fn build(
         units: model.units.len(),
         pins: model.pins.len(),
         sites: resolution.map(|resolution| resolution.all),
+        facts,
         diagnostics,
     }
 }

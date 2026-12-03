@@ -186,11 +186,7 @@ The package is written as a [package URL](https://github.com/package-url/purl-sp
 
 ### 5.3 From import name to package
 
-`import yaml` names a module; the package is `PyYAML`. The mapping comes from evidence, in this order:
-
-1. a pack that declares the import names it covers;
-2. the observed environment: the installed distribution whose `RECORD` or `top_level.txt` provides the top-level name ([section 6.3](#63-rung-2-the-observed-environment));
-3. no mapping. The import is `External` with package `unknown-distribution` and the top-level module name, and it raises a gap that asks for an environment or a pack.
+`import yaml` names a module; the package is `PyYAML`. The mapping comes from the observed environment alone ([section 6.3](#63-rung-2-the-observed-environment)): the type checker finds the file that defines the name, and the pin whose distribution's `RECORD` lists that file is its package. A name defined in a file that no pinned package installed leaves its site unresolved, and a module nothing provides is `module-missing`. A declaration names the package it describes, not the modules it provides.
 
 Equality of names (`import requests` is distribution `requests`) is **not** evidence: it is a guess that happens to be right often.
 
@@ -260,79 +256,44 @@ An environment that already exists on the machine is evidence of what is install
 
 ### 6.4 Rung 3: packs
 
-Packs supply everything about behavior. For resolution they add three declarations ([section 7.4](#74-what-a-pack-declares-for-resolution)): which import names a package provides, which versions the pack was written for, and whether the pack is closed.
+Packs supply everything about behavior. For resolution a declaration adds two things ([section 7.4](#74-what-a-declaration-states)): which versions it was written for, and whether its pack is closed or the package inert. Which package provides a module comes from the environment ([section 5.3](#53-from-import-name-to-package)).
 
 ## 7. Packages, pins and packs
 
-**Status: Proposed.** Superseded in part by [specification 6.6](specification.md#66-packs) (owner choice, 2026-11-29): a pack has one exact version and the version range belongs to its declaration; the model's `pack` records replace `packs.lock` and the `sqlalchemy@2` form; a declaration names symbols as the checker does, with no access paths; and the extractor may make the one-step pack lookup. This section and the last paragraph of section 5 are rewritten with the gate, in step 8 of the [milestone 2 plan](plans/milestone-2-facts.md).
+**Status: Decided** for milestone 2 ([specification 6.6](specification.md#66-packs), owner choice 2026-11-29; rewritten with the gate in step 8 of the [milestone 2 plan](plans/milestone-2-facts.md)).
 
 ### 7.1 Package classes
 
-Every package the repository references is in one class.
+Every package a counting site reaches is in one class, set by its declaration.
 
-| Class | Means | A call into it becomes | An escape into it becomes |
-|---|---|---|---|
-| **modelled** | a pack describes it | the effect, slot or type the matching row gives; with no matching row in a **closed** pack, nothing | a port, if a slot row matches; nothing in a closed pack otherwise |
-| **inert** | declared to have no effects on anything the model tracks and to call nothing back | nothing | nothing |
-| **unknown** | neither | a gap | a gap |
+| Class | Means | A site into it becomes |
+|---|---|---|
+| **modelled** | a declaration describes it, and its pack is generated | the fact a rule gives it; with no matching rule in a **closed** pack, nothing |
+| **inert** | the declaration says `inert = true`: it has no effect on anything the model tracks and calls nothing back | nothing |
+| **unknown** | `mentalc` has no declaration for it | a gap: `pack-missing`, one per package, when an entry point reaches the site |
 
-The class is what turns thousands of sites into a short list. A repository uses tens of packages; each is classified once.
-
-**Closed and open packs.** A pack is **closed** when its author states that its rows list every effect and every slot of the package, so anything else in the package does nothing the model tracks. A pack that is not closed covers only what its rows name, and a call that matches no row is a gap. Closedness is a claim, and it is recorded as one: records that rest on "no row matched in a closed pack" name the pack as their source.
-
-**Inert packages** come from two places: a pack whose whole content is the statement that the package is inert (most of the standard library, pure computation libraries), and an acceptance in the project's own configuration ([section 10](#10-assumptions-how-an-accepted-gap-enters-the-model)).
+A repository uses tens of packages, and each is classified once. **Closed** is a claim of the declaration's author that its rules list every effect and slot of the package, and the facts that rest on "no rule matched" name the pack as their source. Every declaration `mentalc` ships is closed or inert; an open one, where a call that matches no rule would be a gap, comes with the first package that needs it.
 
 ### 7.2 Pins
 
-Each referenced package gets one line in `.mental/deps.jsonl`:
-
-```json
-{"package":"pkg:pypi/sqlalchemy","pin":"declared","version":"2.0.58","source":"registry",
- "evidence":{"file":"uv.lock","quote":"version = \"2.0.58\""},
- "imports":["sqlalchemy"],"imports_from":"pack","class":"modelled","pack":"sqlalchemy@2"}
-{"package":"pkg:pypi/botocore","pin":"declared","version":"1.44.6","source":"registry",
- "evidence":{"file":"uv.lock","quote":"version = \"1.44.6\""},
- "imports":["botocore"],"imports_from":"pack","class":"modelled","pack":"botocore@1"}
-```
-
-| `pin` | Means | Provenance of what follows from it |
-|---|---|---|
-| `declared` | an exact version or commit in a committed file | `attested` |
-| `observed` | an exact version in the environment on this machine | `observed` |
-| `ranged` | only a range is stated, such as `>=2.0,<3` | by the version-class rule below |
-| `unpinned` | nothing states a version | by the version-class rule below |
-
-`source` is `registry`, `git` (with the URL and commit), `url`, `path` or `stdlib`. The file is build output beside the model, like `packs.lock`. It is not a set of model records: removing it would not change what the interpreter computes (P10).
+A package is a **pin** of the build unit, from its `uv.lock`, at one exact version ([specification 5](specification.md#5-stage-1-the-build-model)), or the standard library at the unit's Python version. A site's external target names the pin, and the pin holds the version, so the identity of a symbol does not change when the version does (P9). There is no `deps.jsonl`: the model's `pin` records hold what it would.
 
 ### 7.3 From pin to pack
 
-A pack states the range of versions it was written for. Let *P* be what is known about the package's version: one version, a set of versions, a range, or everything.
+A declaration states the `versions` it was written for. A pin whose version lies in that range gets the pack generated for that exact version, with each symbol the declaration names checked against the installed code; a version outside it is `declaration-version`, and a symbol the version lacks is `declaration-symbol-missing` ([specification 6.6](specification.md#66-packs)). A pack's coordinates are its ecosystem, package, exact version, format and the hash of what generated it; the model's `pack` record names it with its digest, and the stores keep it. A package from `git`, a URL or a path gets the pack of its version like any other: whether a fork behaves like the release is not checked.
 
-| Situation | Result |
-|---|---|
-| *P* lies inside one pack's range | the pack applies; the pin's rank passes on to the records |
-| *P* is a range or unknown, and every pack for the package behaves the same over *P* | the pack applies; nothing depends on the missing pin |
-| *P* is a range or unknown and crosses a boundary between packs | a gap: the version decides behavior and is not known |
-| *P* is exact and outside every pack's range | a gap: the pack was not written for this version |
-| the package comes from `git`, `url` or `path` and the pack was written for the registry release | the pack applies with a warning that names the source: a fork may differ |
+Ranges, sliding versions and packs for a range of versions come later, as [Later](specification.md#151-later) says; what this section proposed for them before (a pack per boundary, a gap when a range crosses one) is the starting point then.
 
-This is R5 at work. **A sliding version is a problem only when it slides across a pack boundary.** A Maven `SNAPSHOT`, a `latest` image tag or an unpinned requirement needs no resolving at all when one pack covers every version it can mean. When it does cross a boundary, the gap names the two packs and the missing pin, and the fix is the pin.
-
-Exact pins are still recorded whenever they are known, for three later uses: showing the user what was assumed, generating packs from pinned artifacts, and linking repositories by identity.
-
-### 7.4 What a pack declares for resolution
-
-In addition to its rows and records (specification, section 7):
+### 7.4 What a declaration states
 
 | Field | Meaning |
 |---|---|
-| `package` | the package URL it describes |
-| `imports` | the top-level import names the package provides |
-| `versions` | the version range the pack was written for |
-| `class` | `modelled` or `inert` |
-| `closed` | whether the rows list every effect and slot (modelled packs only) |
+| `package` | the normalized name of the package, or `stdlib` |
+| `versions` | the range it was written for |
+| `closed` or `inert` | whether its rules list every effect and slot, or the package does nothing the model tracks |
+| one table per rule | `slot`, `effect`, `store`, `type`, `config` or `setting`, each about a symbol the type checker names ([specification 6.6](specification.md#66-packs)) |
 
-The standard library is a closed pack: rows for the modules that reach outside (files, sockets, subprocesses, the clock, the environment, threads), and everything else inert.
+The standard library's declaration is closed: rules for what reaches outside (the environment, the clock, randomness), and everything else does nothing the model tracks.
 
 ## 8. Gaps
 

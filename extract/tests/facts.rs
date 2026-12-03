@@ -171,11 +171,13 @@ fn dir() -> PathBuf {
 
 /// The facts of `files` and their diagnostics, with [`FRAME`]'s pack.
 fn analysed(files: &[(&str, &str)]) -> (Facts, Vec<Diagnostic>) {
-    analysed_with(files, FRAME, true)
+    let (facts, problems, _) = analysed_with(files, FRAME, true);
+    (facts, problems)
 }
 
-/// The facts of `files` and their diagnostics, with the pack of
-/// `declaration`: generated, when `checked`, else its rules as written.
+/// The facts of `files`, their diagnostics and the gate's, with the pack
+/// of `declaration`: generated, when `checked`, else its rules as written.
+/// `greet` is pinned with no declaration.
 /// The files are written to a project whose `.venv` links to the fixtures'
 /// environment: ty finds a module by listing its folder, so it must be on
 /// disk.
@@ -183,7 +185,7 @@ fn analysed_with(
     files: &[(&str, &str)],
     declaration: &str,
     checked: bool,
-) -> (Facts, Vec<Diagnostic>) {
+) -> (Facts, Vec<Diagnostic>, Vec<Diagnostic>) {
     let project = TempDir::new().expect("a temporary directory can be made");
     for (path, text) in files {
         fs::write(project.path().join(path), text).expect("the project is writable");
@@ -202,19 +204,29 @@ fn analysed_with(
         environment: Some(".venv".to_owned()),
         source: Source::Extractor,
     };
-    let pins = [Pin {
-        id: Id::parse("fx/unit:fx/pin:frame").expect("a pin ID"),
-        package: "frame".to_owned(),
+    let pin = |name: &str| Pin {
+        id: Id::parse(&format!("fx/unit:fx/pin:{name}")).expect("a pin ID"),
+        package: name.to_owned(),
         version: "1.0".to_owned(),
         origin: Origin::Registry("https://pypi.org/simple".to_owned()),
         source: Source::Extractor,
-    }];
-    let record = fs::read_to_string(dir().join(SITE_PACKAGES).join("frame-1.0.dist-info/RECORD"))
-        .expect("frame is installed");
-    let records = [DistRecord {
-        dist_info: "frame-1.0.dist-info",
-        text: &record,
-    }];
+    };
+    let pins = [pin("frame"), pin("greet")];
+    let read = |dist: &str| {
+        fs::read_to_string(dir().join(SITE_PACKAGES).join(dist).join("RECORD"))
+            .expect("the package is installed")
+    };
+    let (frame, greet) = (read("frame-1.0.dist-info"), read("greet-1.0.dist-info"));
+    let records = [
+        DistRecord {
+            dist_info: "frame-1.0.dist-info",
+            text: &frame,
+        },
+        DistRecord {
+            dist_info: "greet-1.0.dist-info",
+            text: &greet,
+        },
+    ];
     let environment = Environment {
         project_dir: project
             .path()
@@ -266,7 +278,9 @@ fn analysed_with(
             pack,
         })
         .collect();
-    analysis.facts(&used)
+    let (facts, problems) = analysis.facts(&used);
+    let gaps = analysis.gate(&facts, &pins, &reached);
+    (facts, problems, gaps)
 }
 
 /// The facts of `files` and their diagnostics, one per line, each fact
@@ -708,7 +722,7 @@ fn an_exception_no_package_defines_is_left_out() {
     let declaration = "package = \"frame\"\nversions = \">=1\"\n\
          [[effect]]\nsymbol = \"frame:now\"\neffect = \"clock\"\nraises = [\"app:Oops\"]\n";
     let app = "from frame import now\n\n\nclass Oops(Exception):\n    pass\n\n\nnow()\n";
-    let (facts, _) = analysed_with(&[("app.py", app)], declaration, false);
+    let (facts, _, _) = analysed_with(&[("app.py", app)], declaration, false);
     let effects: Vec<String> = jsonl::write(&facts.effects)
         .lines()
         .map(str::to_owned)
@@ -717,6 +731,67 @@ fn an_exception_no_package_defines_is_left_out() {
         effects,
         [
             r#"{"id":"fx/unit:fx/effect:app-callee-now","site":"fx/unit:fx/site:app-callee-now","in":{"module":"app"},"kind":"clock","source":{"pack":{"id":"fx/unit:fx/pack:frame"}}}"#
+        ]
+    );
+}
+
+/// The gate reports what an entry point reaches, one diagnostic per root
+/// cause, and leaves what follows a missing module to its own error.
+#[test]
+fn the_gate_reports_each_root_cause_an_entry_point_reaches() {
+    let app = r#"import greet
+import gone
+from frame import App, nothing
+
+app = App()
+
+
+@app.route("/r")
+def handle(thing):
+    greet.hello()
+    thing.go()
+    thing.stop()
+    gone.call()
+    helper()
+
+
+def helper():
+    undefined()
+
+
+def unused(other):
+    other.never()
+"#;
+    let (_, _, gaps) = analysed_with(&[("app.py", app)], FRAME, true);
+    let gaps: Vec<String> = gaps
+        .into_iter()
+        .map(|gap| format!("{:?} {}", gap.code, gap.message.replace("fx/unit:fx/", "")))
+        .collect();
+    let route = "it can affect the entry points `entry:route-app-handle`";
+    assert_eq!(
+        gaps,
+        [
+            format!(
+                "PackMissing `greet` has no declaration in mentalc, so the 2 sites an entry point \
+                 can reach in it are unknown (callee 1, import 1); {route}; add a declaration for \
+                 `greet` to mentalc, or declare it inert"
+            ),
+            format!(
+                "SiteUnresolved the type checker cannot follow `app:handle.thing` (no type) at \
+                 `site:app-handle-callee-thing-go`, `site:app-handle-callee-thing-stop`; {route}; \
+                 annotate it with its type, or give it one by a rule in the declaration of the \
+                 library it comes from"
+            ),
+            format!(
+                "SiteUnresolved the site has no target (not found) at \
+                 `site:app-helper-callee-undefined`; {route}; check that it names something the \
+                 code or the environment defines"
+            ),
+            format!(
+                "SiteUnresolved the site has no target (not found) at \
+                 `site:app-import-frame-nothing`; {route}; check that it names something the \
+                 code or the environment defines"
+            ),
         ]
     );
 }
