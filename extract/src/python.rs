@@ -30,7 +30,7 @@ use ruff_text_size::{TextLen, TextRange, TextSize};
 use crate::pack::{self, Declared, Generated, Installed};
 
 pub use facts::UsedPack;
-pub use gate::Gap;
+pub use gate::RootCause;
 pub use resolve::ResolveError;
 
 /// One Python file of a build unit, as read from the project directory.
@@ -681,7 +681,7 @@ impl Analysis<'_> {
     /// When a file is not a `.py` file under one of the unit's roots, as
     /// [`analyse`].
     #[must_use]
-    pub fn gate(&self, facts: &Facts, pins: &[Pin], reached: &[Reached]) -> Vec<Gap> {
+    pub fn gate(&self, facts: &Facts, pins: &[Pin], reached: &[Reached]) -> Vec<RootCause> {
         let functions: BTreeSet<Definition> = self
             .files
             .iter()

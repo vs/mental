@@ -10,6 +10,6 @@ mod python;
 pub use build::{BuildModel, Member, ProjectFiles, Root, Workspace, build_model, workspace};
 pub use pack::{DeclarationError, Declared, Generated, Installed, read_declaration};
 pub use python::{
-    Analysis, Declaration, DistRecord, Environment, Facts, Gap, Obligations, PythonFile, Reached,
-    ResolveError, Sites, UsedPack, analyse, extract_obligations, reached_packs,
+    Analysis, Declaration, DistRecord, Environment, Facts, Obligations, PythonFile, Reached,
+    ResolveError, RootCause, Sites, UsedPack, analyse, extract_obligations, reached_packs,
 };

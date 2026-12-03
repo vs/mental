@@ -4,8 +4,8 @@ use mental_model::{BuildUnit, Code, Id, Source};
 
 use super::*;
 
-fn gap(slug: &str, sites: usize, entries: usize) -> Gap {
-    Gap {
+fn cause(slug: &str, sites: usize, entries: usize) -> RootCause {
+    RootCause {
         diagnostic: Diagnostic {
             id: Some(Id::parse(&format!("app/unit:app/site:{slug}")).unwrap()),
             code: Code::SiteUnresolved,
@@ -17,7 +17,8 @@ fn gap(slug: &str, sites: usize, entries: usize) -> Gap {
     }
 }
 
-/// The gaps of two build units, each unit's in its own order, are printed
+/// The root causes of two build units' gaps, each unit's in its own order,
+/// are printed
 /// largest effect first across both, and written sorted.
 #[test]
 fn the_gaps_of_every_unit_print_largest_first_and_are_written_sorted() {
@@ -47,10 +48,10 @@ fn the_gaps_of_every_unit_print_largest_first_and_are_written_sorted() {
         facts: Facts::default(),
         packs: Vec::new(),
         diagnostics: Vec::new(),
-        gaps: vec![
-            gap("a-small", 1, 1),
-            gap("b-large", 3, 1),
-            gap("c-wide", 1, 2),
+        causes: vec![
+            cause("a-small", 1, 1),
+            cause("b-large", 3, 1),
+            cause("c-wide", 1, 2),
         ],
     };
     let built = build(model, Vec::new(), Some(stage_two));

@@ -95,7 +95,7 @@ fn run(sites: &[(Site, Definition, Option<&str>, Option<&str>)], facts: &Facts) 
         binding: &binding,
     };
     let mut gaps = gate(&seen, &known);
-    gaps.sort_by(Gap::order);
+    gaps.sort_by(RootCause::order);
     gaps.into_iter()
         .map(|gap| gap.diagnostic)
         .map(|diagnostic| {
@@ -542,7 +542,7 @@ fn every_reason_but_a_missing_module_has_its_words() {
 
 #[test]
 fn gaps_are_ordered_by_sites_then_entry_points_then_diagnostic() {
-    let gap = |slug: &str, sites, entries| Gap {
+    let gap = |slug: &str, sites, entries| RootCause {
         diagnostic: Diagnostic {
             id: Some(id(&format!("site:{slug}"))),
             code: Code::SiteUnresolved,
@@ -558,7 +558,7 @@ fn gaps_are_ordered_by_sites_then_entry_points_then_diagnostic() {
         gap("c", 2, 1),
         gap("d", 1, 1),
     ];
-    gaps.sort_by(Gap::order);
+    gaps.sort_by(RootCause::order);
     let order: Vec<String> = gaps
         .iter()
         .map(|gap| gap.diagnostic.id.as_ref().unwrap().to_string())

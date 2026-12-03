@@ -3,7 +3,7 @@
 //! into the model's files and the diagnostics. It reads and writes
 //! nothing; `repo` and `store` do.
 
-use mental_extract::{BuildModel, Facts, Gap, Obligations, Sites};
+use mental_extract::{BuildModel, Facts, Obligations, RootCause, Sites};
 use mental_model::{Diagnostic, PackUse, Resolution, Severity, Tally, jsonl};
 
 use crate::Status;
@@ -17,7 +17,7 @@ pub(crate) struct StageTwo {
     pub(crate) packs: Vec<PackUse>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     /// The gate's root causes of every build unit.
-    pub(crate) gaps: Vec<Gap>,
+    pub(crate) causes: Vec<RootCause>,
 }
 
 /// How many facts of each kind a build found.
@@ -77,10 +77,10 @@ pub(crate) fn build(
     stage_two: Option<StageTwo>,
 ) -> Built {
     let mut anchors = model.anchors;
-    let mut gaps = Vec::new();
+    let mut causes = Vec::new();
     let found = stage_two.map(|found| {
         diagnostics.extend(found.diagnostics);
-        gaps = found.gaps;
+        causes = found.causes;
         anchors.extend(found.sites.anchors);
         anchors.extend(found.obligations.anchors);
         anchors.extend(found.facts.anchors);
@@ -108,12 +108,12 @@ pub(crate) fn build(
         (files, resolution, totals)
     });
     diagnostics.sort();
-    gaps.sort_by(Gap::order);
-    let gaps: Vec<Diagnostic> = gaps.into_iter().map(|gap| gap.diagnostic).collect();
-    let mut written_diagnostics: Vec<&Diagnostic> = diagnostics.iter().chain(&gaps).collect();
+    causes.sort_by(RootCause::order);
+    let causes: Vec<Diagnostic> = causes.into_iter().map(|cause| cause.diagnostic).collect();
+    let mut written_diagnostics: Vec<&Diagnostic> = diagnostics.iter().chain(&causes).collect();
     written_diagnostics.sort();
     let diagnostics_file = jsonl::write(&written_diagnostics);
-    diagnostics.extend(gaps);
+    diagnostics.extend(causes);
     let written = !model.units.is_empty();
     let file = |path, text: String| (path, written.then_some(text));
     let (stage_two_files, resolution, facts) = match found {

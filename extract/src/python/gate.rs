@@ -48,7 +48,7 @@ type Gaps<'a> = Vec<(&'a Seen<'a>, BTreeSet<&'a Id>)>;
 
 /// A root cause of counting gaps, with how large its effect is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Gap {
+pub struct RootCause {
     pub diagnostic: Diagnostic,
     /// How many counting sites it covers.
     pub sites: usize,
@@ -56,11 +56,11 @@ pub struct Gap {
     pub entries: usize,
 }
 
-impl Gap {
+impl RootCause {
     /// The order gaps are printed in: largest effect first, most sites and
     /// then most entry points, then by the diagnostic.
     #[must_use]
-    pub fn order(&self, other: &Gap) -> std::cmp::Ordering {
+    pub fn order(&self, other: &RootCause) -> std::cmp::Ordering {
         (other.sites, other.entries)
             .cmp(&(self.sites, self.entries))
             .then_with(|| self.diagnostic.cmp(&other.diagnostic))
@@ -68,7 +68,7 @@ impl Gap {
 }
 
 /// The counting gaps among `seen`, one per root cause.
-pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<Gap> {
+pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<RootCause> {
     let reach = Reach::new(seen, known);
     let closed: BTreeSet<&Id> = known
         .facts
@@ -135,7 +135,7 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<Gap> {
         .map(|((cause, why), sites)| (site_unresolved(&cause, why, &sites), effect(&sites)));
     missing
         .chain(unresolved)
-        .map(|(diagnostic, (sites, entries))| Gap {
+        .map(|(diagnostic, (sites, entries))| RootCause {
             diagnostic,
             sites,
             entries,
