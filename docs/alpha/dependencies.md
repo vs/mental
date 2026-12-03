@@ -35,7 +35,7 @@ Log every dependency added, with the reason.
 | anyhow | mentalc | Adds what failed and how to fix it to each error the binary reports ([G9](../guidelines/README.md#g9-errors-by-layer)) | 2026-11-19 |
 | serde_json | mentalc | Names a diagnostic's code in the text `mentalc` prints | 2026-11-19 |
 | insta-cmd | mentalc (dev) | Runs the built `mentalc` and snapshots its exit code, stdout and stderr ([C22](../guidelines/mentalc.md#c22-cli-snapshots-are-few-and-filtered)) | 2026-11-19 |
-| tempfile | mentalc (dev) | Temporary project directories for the CLI and file-system fault tests ([T12](../guidelines/testing.md#t12-inject-faults-through-seams-that-already-exist)) | 2026-11-19 |
+| tempfile | mentalc (dev), extract (dev) | Temporary project directories for the CLI and file-system fault tests, and for extract's tests of facts, whose files ty must find on disk ([T12](../guidelines/testing.md#t12-inject-faults-through-seams-that-already-exist)) | 2026-11-19 |
 | ruff_python_parser | extract | Parses each Python file into ruff's typed, CPython-shaped syntax tree, recovering from syntax errors ([X1](../guidelines/extract.md#x1-ruffs-parser-and-tys-crates-pinned-to-one-commit), [X4](../guidelines/extract.md#x4-always-parse_unchecked)); from git at ruff commit `4228f4c`, the commit of ty 0.0.105 | 2026-11-19 |
 | ruff_python_ast | extract | The syntax tree and its visitor, which the site walk runs on; same commit | 2026-11-19 |
 | ruff_text_size | extract | The byte ranges of syntax nodes, which anchor each site; same commit | 2026-11-19 |

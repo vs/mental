@@ -1,8 +1,9 @@
 //! The build: stage 1's model and, when stage 1 found no error, stage 2's
-//! sites and the packs they reach, assembled into the model's files and the
-//! diagnostics. It reads and writes nothing; `repo` and `store` do.
+//! sites, the packs they reach, the facts and the obligations, assembled
+//! into the model's files and the diagnostics. It reads and writes
+//! nothing; `repo` and `store` do.
 
-use mental_extract::{BuildModel, Sites};
+use mental_extract::{BuildModel, Facts, Obligations, Sites};
 use mental_model::{Diagnostic, PackUse, Resolution, Severity, Tally, jsonl};
 
 use crate::Status;
@@ -10,6 +11,8 @@ use crate::Status;
 /// What stage 2 found in every build unit.
 pub(crate) struct StageTwo {
     pub(crate) sites: Sites,
+    pub(crate) obligations: Obligations,
+    pub(crate) facts: Facts,
     /// The model's record of each pack the build used.
     pub(crate) packs: Vec<PackUse>,
     pub(crate) diagnostics: Vec<Diagnostic>,
@@ -56,25 +59,43 @@ pub(crate) fn build(
     stage_two: Option<StageTwo>,
 ) -> Built {
     let mut anchors = model.anchors;
-    let (sites, packs, resolution) = match stage_two {
-        Some(found) => {
-            diagnostics.extend(found.diagnostics);
-            anchors.extend(found.sites.anchors);
-            let resolution = Resolution::of(&found.sites.sites);
-            (Some(found.sites.sites), Some(found.packs), Some(resolution))
-        }
-        None => (None, None, None),
-    };
+    let found = stage_two.map(|found| {
+        diagnostics.extend(found.diagnostics);
+        anchors.extend(found.sites.anchors);
+        anchors.extend(found.obligations.anchors);
+        anchors.extend(found.facts.anchors);
+        let resolution = Resolution::of(&found.sites.sites);
+        let files = [
+            jsonl::write(&found.sites.sites),
+            jsonl::write(&found.packs),
+            jsonl::write(&found.facts.entries),
+            jsonl::write(&found.facts.calls),
+            jsonl::write(&found.facts.configs),
+            jsonl::write(&found.facts.settings),
+            jsonl::write(&found.obligations.obligations),
+        ];
+        (files, resolution)
+    });
     diagnostics.sort();
     let written = !model.units.is_empty();
     let file = |path, text: String| (path, written.then_some(text));
+    let (stage_two_files, resolution) = match found {
+        Some((files, resolution)) => (files.map(Some), Some(resolution)),
+        None => (Default::default(), None),
+    };
+    let [sites, packs, entries, calls, configs, settings, obligations] = stage_two_files;
     Built {
         files: vec![
             file("model/format.json", jsonl::format_json()),
             file("model/build_unit.jsonl", jsonl::write(&model.units)),
             file("model/pin.jsonl", jsonl::write(&model.pins)),
-            ("model/site.jsonl", sites.as_deref().map(jsonl::write)),
-            ("model/pack.jsonl", packs.as_deref().map(jsonl::write)),
+            ("model/site.jsonl", sites),
+            ("model/pack.jsonl", packs),
+            ("model/entry.jsonl", entries),
+            ("model/call.jsonl", calls),
+            ("model/config.jsonl", configs),
+            ("model/setting.jsonl", settings),
+            ("model/obligation.jsonl", obligations),
             file("anchors.jsonl", jsonl::write(&anchors)),
             file("diagnostics.jsonl", jsonl::write(&diagnostics)),
             (

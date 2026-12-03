@@ -2,7 +2,8 @@
 //! `tests/fixtures/` against the `# $ kind=slug@outcome` expectations on
 //! its lines, an independent count of every site, and report-jobs against
 //! its hand-written reference; with report-jobs' own environment, every
-//! declaration of `packs/` checked into its pack.
+//! declaration of `packs/` checked into its pack, and the facts those packs
+//! give equal to the reference.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -10,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use mental_extract::{
-    Declaration, DistRecord, Environment, PythonFile, ResolveError, Sites, extract_sites,
-    generate_packs, reached_packs, read_declaration,
+    Analysis, Declaration, DistRecord, Environment, Generated, PythonFile, ResolveError, Sites,
+    UsedPack, analyse, reached_packs, read_declaration,
 };
 use mental_model::{
     Anchor, BuildUnit, Code, Definition, Diagnostic, External, Id, Origin, Outcome, Package, Pin,
@@ -135,7 +136,8 @@ fn build(project: &Project) -> Result<(Sites, Vec<Diagnostic>), ResolveError> {
         project_dir: project.dir.to_str().expect("the project path is UTF-8"),
         records: &records,
     };
-    let (sites, diagnostics) = extract_sites(&project.unit, &project.pins, &environment, &files)?;
+    let analysis = analyse(&project.unit, &project.pins, &environment, &files, &[])?;
+    let (sites, diagnostics) = (analysis.sites().clone(), analysis.problems().to_vec());
     let ids: BTreeSet<&Id> = sites.sites.iter().map(|site| &site.id).collect();
     assert_eq!(ids.len(), sites.sites.len(), "every site has its own ID");
     let anchored: Vec<&Id> = sites.anchors.iter().map(|anchor| &anchor.id).collect();
@@ -664,19 +666,17 @@ fn report_jobs_resolves_to_its_reference_twice_alike() {
     assert_eq!(build(&project).unwrap(), (sites, diagnostics));
 }
 
-#[test]
-fn every_declaration_checks_against_report_jobs_into_its_pack() {
-    let Some(project) = report_jobs() else {
-        return;
-    };
-    let (sites, _) = build(&project).unwrap();
+/// Runs `test` on report-jobs opened with every declaration of `packs/`,
+/// and the pack generated from each declaration its sites reach.
+fn with_report_jobs_packs(project: &Project, check: impl FnOnce(&Analysis, &[Generated])) {
     let packs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packs/python");
     let declared: Vec<_> = fs::read_dir(&packs)
         .expect("packs/python reads")
         .map(|entry| entry.expect("an entry of packs/python reads").path())
         .map(|path| {
             let text = fs::read_to_string(&path).expect("a declaration reads");
-            read_declaration(path.to_str().expect("a path is UTF-8"), &text).unwrap()
+            read_declaration(path.to_str().expect("a path is UTF-8"), &text)
+                .expect("every declaration reads")
         })
         .collect();
     let declarations: Vec<Declaration> = declared
@@ -695,28 +695,134 @@ fn every_declaration_checks_against_report_jobs_into_its_pack() {
         project_dir: project.dir.to_str().expect("the project path is UTF-8"),
         records: &records,
     };
-    let reached = reached_packs(&project.unit, &project.pins, &sites.sites, &declarations).unwrap();
-    let packs: Vec<String> = generate_packs(&project.unit, &project.pins, &environment, &reached)
-        .unwrap()
+    let files: Vec<PythonFile> = project
+        .files
+        .iter()
+        .map(|(path, text)| PythonFile { path, text })
+        .collect();
+    let analysis = analyse(
+        &project.unit,
+        &project.pins,
+        &environment,
+        &files,
+        &declarations,
+    )
+    .expect("ty opens report-jobs");
+    let reached = reached_packs(
+        &project.unit,
+        &project.pins,
+        &analysis.sites().sites,
+        &declarations,
+    )
+    .expect("report-jobs has its Python version");
+    let generated: Vec<Generated> = analysis
+        .generate_packs(&reached)
         .into_iter()
+        .map(|generated| generated.expect("every declaration checks"))
+        .collect();
+    check(&analysis, &generated);
+}
+
+/// Every declaration checks against report-jobs' environment.
+#[test]
+fn every_declaration_checks_against_report_jobs_into_its_pack() {
+    let Some(project) = report_jobs() else {
+        return;
+    };
+    with_report_jobs_packs(&project, |_, generated| {
+        let packs: Vec<String> = generated
+            .iter()
+            .map(|generated| format!("{} {}", generated.pack.package, generated.pack.version))
+            .collect();
+        assert_eq!(
+            packs,
+            [
+                "boto3 1.44.6",
+                "botocore 1.44.6",
+                "celery 5.7.0",
+                "click 8.5.1",
+                "fastapi 0.165.0",
+                "kombu 5.7.0",
+                "pydantic 2.14.3",
+                "requests 2.34.2",
+                "sqlalchemy 2.0.58",
+                "stdlib 3.12",
+            ]
+        );
+    });
+}
+
+/// Goal 1 of milestone 2 for the facts of step 6, and goal 2 for the
+/// sites they close: the entry points, settings, configuration reads and
+/// calls of report-jobs equal the reference, each with its anchor.
+#[test]
+fn report_jobs_facts_equal_the_reference() {
+    let Some(project) = report_jobs() else {
+        return;
+    };
+    with_report_jobs_packs(&project, |analysis, generated| {
+        check_report_jobs_facts(&project, analysis, generated);
+    });
+}
+
+fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[Generated]) {
+    let records: Vec<Id> = generated
+        .iter()
         .map(|generated| {
-            let generated = generated.unwrap();
-            format!("{} {}", generated.pack.package, generated.pack.version)
+            Id::parse(&format!(
+                "reports/unit:reports/pack:{}",
+                generated.pack.package
+            ))
+            .expect("a pack's ID")
+        })
+        .collect();
+    let used: Vec<UsedPack> = records
+        .iter()
+        .zip(generated)
+        .map(|(record, pack)| UsedPack { record, pack })
+        .collect();
+    let (facts, diagnostics) = analysis.facts(&used);
+    let reference = |name: &str| {
+        fs::read_to_string(project.dir.join("model").join(name)).expect("the reference has it")
+    };
+    assert_eq!(jsonl::write(&facts.entries), reference("entry.jsonl"));
+    assert_eq!(jsonl::write(&facts.settings), reference("setting.jsonl"));
+    assert_eq!(jsonl::write(&facts.configs), reference("config.jsonl"));
+    assert_eq!(jsonl::write(&facts.calls), reference("call.jsonl"));
+    let kinds = ["/entry:", "/setting:", "/config:", "/call:"];
+    let anchors: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
+        .expect("the reference's anchors are canonical")
+        .into_iter()
+        .filter(|anchor| kinds.iter().any(|kind| anchor.id.as_str().contains(kind)))
+        .collect();
+    assert_eq!(jsonl::write(&facts.anchors), jsonl::write(&anchors));
+    let codes: Vec<(Code, &str)> = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let id = diagnostic.id.as_ref().map_or("", Id::as_str);
+            (diagnostic.code, id)
         })
         .collect();
     assert_eq!(
-        packs,
-        [
-            "boto3 1.44.6",
-            "botocore 1.44.6",
-            "celery 5.7.0",
-            "click 8.5.1",
-            "fastapi 0.165.0",
-            "kombu 5.7.0",
-            "pydantic 2.14.3",
-            "requests 2.34.2",
-            "sqlalchemy 2.0.58",
-            "stdlib 3.12",
-        ]
+        codes,
+        [(
+            Code::ConfigOptional,
+            "reports/unit:reports/config:webhook-url"
+        )]
+    );
+    let closed: BTreeSet<&str> = facts
+        .entries
+        .iter()
+        .map(|entry| entry.site.as_str())
+        .chain(facts.settings.iter().map(|setting| setting.site.as_str()))
+        .filter(|site| site.contains("celery-conf"))
+        .collect();
+    assert_eq!(
+        closed,
+        BTreeSet::from([
+            "reports/unit:reports/site:app-tasks-write-receiver-celery-conf-beat-schedule",
+            "reports/unit:reports/site:app-tasks-write-receiver-celery-conf-task-acks-late",
+        ]),
+        "a pack closes the two writes to `celery.conf`, which ty cannot type"
     );
 }
