@@ -56,8 +56,8 @@ impl std::error::Error for DeclarationError {}
 /// # Errors
 ///
 /// When the TOML does not read into a declaration, a symbol or version
-/// range is malformed, an inert package has rules, a setting has no name,
-/// or two rules get one ID.
+/// range is malformed, an inert package has rules, the declaration is
+/// neither closed nor inert, a setting has no name, or two rules get one ID.
 ///
 /// # Panics
 ///
@@ -84,6 +84,13 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
     if toml.inert && !rows.is_empty() {
         return Err(fail(
             "an inert package has no rules; drop `inert` or the rules".to_owned(),
+        ));
+    }
+    if !toml.closed && !toml.inert {
+        return Err(fail(
+            "say `closed = true` when the rules list every effect and slot of the package, or \
+             `inert = true` when it has none: a declaration that is neither is not read yet"
+                .to_owned(),
         ));
     }
     let root = Id::root(&package);

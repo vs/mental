@@ -7,7 +7,7 @@ use super::*;
 use crate::pack::{Generated, read_declaration};
 use crate::python::facts::{Rules, UsedPack};
 
-const LIB: &str = "package = \"lib\"\nversions = \">=1\"\n\
+const LIB: &str = "package = \"lib\"\nversions = \">=1\"\nclosed = true\n\
      [[setting]]\nsymbol = \"lib:App.conf\"\nmember = \"acks\"\nvalue = \"assigned\"\n\
      [[setting]]\nsymbol = \"lib:make\"\nname = \"level\"\nvalue = \"kw:level\"\n";
 

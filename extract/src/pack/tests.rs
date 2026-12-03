@@ -17,12 +17,16 @@ fn check(text: &str) -> String {
     }
 }
 
-const HEAD: &str = "package = \"lib\"\nversions = \">=1\"\n";
+/// A closed declaration's head, before its rules.
+const HEAD: &str = "package = \"lib\"\nversions = \">=1\"\nclosed = true\n";
+
+/// A declaration's head that says neither closed nor inert.
+const OPEN: &str = "package = \"lib\"\nversions = \">=1\"\n";
 
 #[test]
 fn a_declaration_with_one_rule_of_each_kind_reads() {
     let text = format!(
-        "{HEAD}closed = true\n\
+        "{HEAD}\
          [[slot]]\nsymbol = \"lib.app:App.route\"\nentry = \"route\"\nhandler = \"decorated\"\nmethod = \"GET\"\npath = \"arg:0\"\n\
          [[slot]]\nsymbol = \"lib.app:App.task\"\nentry = \"task\"\nhandler = \"decorated\"\nretry_delay = {{ from = \"kw:delay\", unit = \"s\" }}\n\
          [[slot]]\nsymbol = \"lib.app:App.conf\"\nmember = \"beat\"\nentry = \"schedule\"\neach = \"assigned\"\nname = \"key\"\nruns = \"item:task\"\nevery = {{ from = \"item:every\", unit = \"ms\" }}\n\
@@ -51,11 +55,11 @@ fn a_declaration_with_one_rule_of_each_kind_reads() {
 
 #[test]
 fn an_inert_package_reads_and_takes_no_rules() {
-    let declared = read_declaration("lib.toml", &format!("{HEAD}inert = true\n")).unwrap();
+    let declared = read_declaration("lib.toml", &format!("{OPEN}inert = true\n")).unwrap();
     assert!(declared.inert && !declared.closed && declared.rules.is_empty());
     assert_eq!(
         check(&format!(
-            "{HEAD}inert = true\n[[effect]]\nsymbol = \"lib:f\"\neffect = \"clock\"\n"
+            "{OPEN}inert = true\n[[effect]]\nsymbol = \"lib:f\"\neffect = \"clock\"\n"
         )),
         "an inert package has no rules; drop `inert` or the rules"
     );
@@ -192,10 +196,13 @@ fn a_setting_needs_a_name_or_a_member() {
 #[test]
 fn the_package_is_a_normalized_name() {
     assert_eq!(
-        check("package = \"SQLAlchemy\"\nversions = \">=1\"\n"),
+        check("package = \"SQLAlchemy\"\nversions = \">=1\"\nclosed = true\n"),
         "`SQLAlchemy` is no normalized package name"
     );
-    assert_eq!(check("package = \"stdlib\"\nversions = \">=3.12\"\n"), "");
+    assert_eq!(
+        check("package = \"stdlib\"\nversions = \">=3.12\"\ninert = true\n"),
+        ""
+    );
 }
 
 #[test]
@@ -204,7 +211,7 @@ fn a_toml_error_names_its_line() {
         check(&format!(
             "{HEAD}[[effect]]\nsymbol = \"lib:f\"\neffect = \"read\"\n[[effect]]\nsymbol = \"lib:g\"\n"
         )),
-        "line 6: missing field `effect`"
+        "line 7: missing field `effect`"
     );
 }
 
@@ -217,21 +224,21 @@ fn what_toml_or_its_fields_reject_is_reported() {
     );
     assert_eq!(
         check(&format!("{HEAD}color = 1\n")),
-        "line 3: unknown field `color`, expected one of `package`, `versions`, `closed`, `inert`, \
+        "line 4: unknown field `color`, expected one of `package`, `versions`, `closed`, `inert`, \
          `slot`, `effect`, `store`, `type`, `config`, `setting`"
     );
     assert_eq!(
         check(&format!(
             "{HEAD}[[effect]]\nsymbol = \"lib:f\"\neffect = \"db.write\"\n"
         )),
-        "line 5: unknown variant `db.write`, expected one of `read`, `write`, `flush`, `send`, \
+        "line 6: unknown variant `db.write`, expected one of `read`, `write`, `flush`, `send`, \
          `request`, `clock`, `random`"
     );
     assert_eq!(
         check(&format!(
             "{HEAD}[[config]]\nsymbol = \"lib:f\"\naccess = \"call\"\nname = \"args:0\"\nrequired = true\n"
         )),
-        "line 6: `args:0` is not a selector; the selectors are arg:<i>, kw:<name>, receiver, \
+        "line 7: `args:0` is not a selector; the selectors are arg:<i>, kw:<name>, receiver, \
          origin:arg:<i>, decorated, decorated:name, param:<i>, result, assigned, key and \
          item:<key>"
     );
@@ -247,5 +254,16 @@ fn a_declaration_error_names_its_file_and_the_fix() {
              `packs/` are part of mentalc",
             error.reason
         )
+    );
+}
+
+#[test]
+fn a_declaration_says_whether_it_is_closed_or_inert() {
+    assert_eq!(
+        check(&format!(
+            "{OPEN}[[effect]]\nsymbol = \"lib:f\"\neffect = \"clock\"\n"
+        )),
+        "say `closed = true` when the rules list every effect and slot of the package, or \
+         `inert = true` when it has none: a declaration that is neither is not read yet"
     );
 }

@@ -272,7 +272,7 @@ Every package a counting site reaches is in one class, set by its declaration.
 | **inert** | the declaration says `inert = true`: it has no effect on anything the model tracks and calls nothing back | nothing |
 | **unknown** | `mentalc` has no declaration for it | a gap: `pack-missing`, one per package, when an entry point reaches the site |
 
-A repository uses tens of packages, and each is classified once. **Closed** is a claim of the declaration's author that its rules list every effect and slot of the package, and the facts that rest on "no rule matched" name the pack as their source. Every declaration `mentalc` ships is closed or inert; an open one, where a call that matches no rule would be a gap, comes with the first package that needs it.
+A repository uses tens of packages, and each is classified once. **Closed** is a claim of the declaration's author that its rules list every effect and slot of the package, and the facts that rest on "no rule matched" name the pack as their source. A declaration must say it is closed or inert, and one that says neither does not read: an open one, where a call that matches no rule would be a gap, comes with the first package that needs it.
 
 ### 7.2 Pins
 

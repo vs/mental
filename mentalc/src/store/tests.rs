@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 
-const DECLARATION: &str = "package = \"lib\"\nversions = \">=1\"\n\
+const DECLARATION: &str = "package = \"lib\"\nversions = \">=1\"\nclosed = true\n\
      [[config]]\nsymbol = \"lib:getenv\"\naccess = \"call\"\nname = \"arg:0\"\nrequired = false\n";
 
 /// Where the pack of [`DECLARATION`] at 1.0 is kept in a store.
