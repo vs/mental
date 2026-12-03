@@ -142,7 +142,7 @@ viewer/                 a new TypeScript component
 | No second skin and no second stage ship; a test skin proves the boundary | Claude | nobody asked for one yet |
 | Back and forward are the browser's own history: a new focus is a history entry, an opened box or a trace replaces the current one | Claude, while building | the browser's buttons and keys work with no history of our own |
 | The picture brings a new focus into view, zooming out only when it does not fit, and the system's whole scene on opening | Claude, while building | on the real model a focus could lie off screen, and the system has no box to centre |
-| The end-to-end tests run under `mise run viewer:e2e`, outside CI | Claude, while building; **waits for the owner's yes** | CI's generated viewer job has neither a browser nor Rust; recorded in CONTRIBUTING's Exceptions table |
+| The end-to-end tests run under `mise run viewer:e2e`, outside CI | Claude, while building; the owner's yes, 2026-12-03 | CI's generated viewer job has neither a browser nor Rust; recorded in CONTRIBUTING's Exceptions table |
 | F6's drop is tested under jsdom, not in a browser | Claude, while building | Playwright cannot hand a page a dropped directory with its handles |
 | The picture leaves a `picture-drawn` mark after each draw | Claude, while building | the bench reads the page's times from it, and DevTools profiles show it |
 | The first picture's miss of its 1 s target on 5,000 sites is reported, not fixed | Claude, while building; **the fix is the owner's to choose** | ELK lays out a 546-box container in one pass in about 3.5 s; [research](research.md#6-measured) lists the ways out |
