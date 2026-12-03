@@ -30,6 +30,7 @@ use ruff_text_size::{TextLen, TextRange, TextSize};
 use crate::pack::{self, Declared, Generated, Installed};
 
 pub use facts::UsedPack;
+pub use gate::Gap;
 pub use resolve::ResolveError;
 
 /// One Python file of a build unit, as read from the project directory.
@@ -669,7 +670,7 @@ fn first(mut answers: Vec<BTreeSet<Outcome>>) -> BTreeSet<Outcome> {
 
 impl Analysis<'_> {
     /// The gate (specification 6.4): a diagnostic per root cause of the
-    /// counting gaps among the unit's sites, given its `facts`, the `pins`
+    /// counting gaps among the unit's sites, with the size of its effect, given its `facts`, the `pins`
     /// it was opened with and the packages with a declaration it
     /// `reached`. A gap whose package has no declaration is `pack-missing`;
     /// one that is unresolved is `site-unresolved`, grouped by the binding
@@ -680,7 +681,7 @@ impl Analysis<'_> {
     /// When a file is not a `.py` file under one of the unit's roots, as
     /// [`analyse`].
     #[must_use]
-    pub fn gate(&self, facts: &Facts, pins: &[Pin], reached: &[Reached]) -> Vec<Diagnostic> {
+    pub fn gate(&self, facts: &Facts, pins: &[Pin], reached: &[Reached]) -> Vec<Gap> {
         let functions: BTreeSet<Definition> = self
             .files
             .iter()

@@ -9,7 +9,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use mental_extract::{
-    Declaration, DistRecord, Environment, Facts, Generated, PythonFile, UsedPack, analyse,
+    Declaration, DistRecord, Environment, Facts, Gap, Generated, PythonFile, UsedPack, analyse,
     reached_packs, read_declaration,
 };
 use mental_model::{
@@ -280,7 +280,9 @@ fn analysed_with(
         })
         .collect();
     let (facts, problems) = analysis.facts(&used);
-    let gaps = analysis.gate(&facts, &pins, &reached);
+    let mut gaps = analysis.gate(&facts, &pins, &reached);
+    gaps.sort_by(Gap::order);
+    let gaps = gaps.into_iter().map(|gap| gap.diagnostic).collect();
     (facts, problems, gaps)
 }
 

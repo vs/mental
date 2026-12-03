@@ -73,6 +73,7 @@ fn run(sites: &[(Site, Definition, Option<&str>, Option<&str>)], facts: &Facts) 
         at("app.jobs", "unused"),
         at("app.jobs", "unused.inner"),
         at("app.api", "Store.__init__"),
+        at("app.db", "setup"),
     ]);
     let packages = BTreeMap::from([
         (Package::Pin(id("pin:lib")), ("lib".to_owned(), true)),
@@ -93,8 +94,10 @@ fn run(sites: &[(Site, Definition, Option<&str>, Option<&str>)], facts: &Facts) 
         packages: &packages,
         binding: &binding,
     };
-    gate(&seen, &known)
-        .into_iter()
+    let mut gaps = gate(&seen, &known);
+    gaps.sort_by(Gap::order);
+    gaps.into_iter()
+        .map(|gap| gap.diagnostic)
         .map(|diagnostic| {
             format!(
                 "{:?} {}: {}",
@@ -166,6 +169,13 @@ fn facts() -> Facts {
                 source: Source::Extractor,
             },
             Call {
+                id: id("call:db-setup"),
+                from: at("app.db", ""),
+                to: at("app.db", "setup"),
+                sites: BTreeSet::new(),
+                source: Source::Extractor,
+            },
+            Call {
                 id: id("call:helper-handle"),
                 from: at("app.api", "helper"),
                 to: at("app.api", "handle"),
@@ -210,6 +220,16 @@ fn reached() -> Vec<Scattered> {
     vec![
         (db_import, at("app.api", ""), None, None),
         (api_import, at("app.db", ""), None, None),
+        (
+            site(
+                "setup-callee",
+                SiteKind::Callee,
+                unresolved(Reason::Dynamic),
+            ),
+            at("app.db", "setup"),
+            None,
+            None,
+        ),
         (
             site(
                 "store",
@@ -365,6 +385,11 @@ fn a_gap_counts_where_an_entry_point_reaches_it() {
                  affect the entry points {route}; {fix_not_found}"
             ),
             format!(
+                "SiteUnresolved app/unit:app/site:setup-callee: the site has no target \
+                 (dynamic) at `app/unit:app/site:setup-callee`; it can affect the entry points \
+                 {route}; write it with a name the type checker can follow"
+            ),
+            format!(
                 "SiteUnresolved app/unit:app/site:store-init: the type checker cannot follow \
                  `app.api:Store.__init__.conn` (no type) at `app/unit:app/site:store-init`; it \
                  can affect the entry points {route}; {fix_no_type}"
@@ -513,4 +538,38 @@ fn every_reason_but_a_missing_module_has_its_words() {
         ]
     );
     assert_eq!(Why::of(Reason::MissingModule), None);
+}
+
+#[test]
+fn gaps_are_ordered_by_sites_then_entry_points_then_diagnostic() {
+    let gap = |slug: &str, sites, entries| Gap {
+        diagnostic: Diagnostic {
+            id: Some(id(&format!("site:{slug}"))),
+            code: Code::SiteUnresolved,
+            at: None,
+            message: String::new(),
+        },
+        sites,
+        entries,
+    };
+    let mut gaps = [
+        gap("a", 1, 1),
+        gap("b", 1, 3),
+        gap("c", 2, 1),
+        gap("d", 1, 1),
+    ];
+    gaps.sort_by(Gap::order);
+    let order: Vec<String> = gaps
+        .iter()
+        .map(|gap| gap.diagnostic.id.as_ref().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "app/unit:app/site:c",
+            "app/unit:app/site:b",
+            "app/unit:app/site:a",
+            "app/unit:app/site:d"
+        ]
+    );
 }

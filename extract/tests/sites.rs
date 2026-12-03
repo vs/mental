@@ -791,6 +791,7 @@ fn without_celerys_declaration_the_gate_fails_with_pack_missing() {
         let gaps = analysis.gate(&facts, &project.pins, reached);
         let missing: Vec<&Diagnostic> = gaps
             .iter()
+            .map(|gap| &gap.diagnostic)
             .filter(|gap| gap.code == Code::PackMissing)
             .collect();
         assert_eq!(missing.len(), 1, "{gaps:#?}");

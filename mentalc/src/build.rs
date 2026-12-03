@@ -3,7 +3,7 @@
 //! into the model's files and the diagnostics. It reads and writes
 //! nothing; `repo` and `store` do.
 
-use mental_extract::{BuildModel, Facts, Obligations, Sites};
+use mental_extract::{BuildModel, Facts, Gap, Obligations, Sites};
 use mental_model::{Diagnostic, PackUse, Resolution, Severity, Tally, jsonl};
 
 use crate::Status;
@@ -16,8 +16,8 @@ pub(crate) struct StageTwo {
     /// The model's record of each pack the build used.
     pub(crate) packs: Vec<PackUse>,
     pub(crate) diagnostics: Vec<Diagnostic>,
-    /// The gate's diagnostics, largest effect first.
-    pub(crate) gaps: Vec<Diagnostic>,
+    /// The gate's root causes of every build unit.
+    pub(crate) gaps: Vec<Gap>,
 }
 
 /// How many facts of each kind a build found.
@@ -108,6 +108,8 @@ pub(crate) fn build(
         (files, resolution, totals)
     });
     diagnostics.sort();
+    gaps.sort_by(Gap::order);
+    let gaps: Vec<Diagnostic> = gaps.into_iter().map(|gap| gap.diagnostic).collect();
     let mut written_diagnostics: Vec<&Diagnostic> = diagnostics.iter().chain(&gaps).collect();
     written_diagnostics.sort();
     let diagnostics_file = jsonl::write(&written_diagnostics);

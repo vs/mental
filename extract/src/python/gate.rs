@@ -1,5 +1,5 @@
 //! The gate of stage 2 (specification 6.4): which gaps count, grouped by
-//! root cause, largest effect first. A gap is a site no fact closes that is unresolved, or that
+//! root cause, each with the size of its effect. A gap is a site no fact closes that is unresolved, or that
 //! goes into a package with no declaration. It counts when an entry point
 //! can reach it: it lies in a function reachable from the entry's handler
 //! along call edges, or at module or class level, or on a decorator, base
@@ -46,8 +46,29 @@ pub(super) struct Known<'a> {
 /// can reach it.
 type Gaps<'a> = Vec<(&'a Seen<'a>, BTreeSet<&'a Id>)>;
 
-/// The diagnostics of the counting gaps among `seen`, one per root cause.
-pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<Diagnostic> {
+/// A root cause of counting gaps, with how large its effect is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gap {
+    pub diagnostic: Diagnostic,
+    /// How many counting sites it covers.
+    pub sites: usize,
+    /// How many entry points can reach them.
+    pub entries: usize,
+}
+
+impl Gap {
+    /// The order gaps are printed in: largest effect first, most sites and
+    /// then most entry points, then by the diagnostic.
+    #[must_use]
+    pub fn order(&self, other: &Gap) -> std::cmp::Ordering {
+        (other.sites, other.entries)
+            .cmp(&(self.sites, self.entries))
+            .then_with(|| self.diagnostic.cmp(&other.diagnostic))
+    }
+}
+
+/// The counting gaps among `seen`, one per root cause.
+pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<Gap> {
     let reach = Reach::new(seen, known);
     let closed: BTreeSet<&Id> = known
         .facts
@@ -112,11 +133,13 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<Diagnosti
     let unresolved = unresolved
         .into_iter()
         .map(|((cause, why), sites)| (site_unresolved(&cause, why, &sites), effect(&sites)));
-    let mut found: Vec<(Diagnostic, (usize, usize))> = missing.chain(unresolved).collect();
-    found.sort_by(|(a, a_effect), (b, b_effect)| b_effect.cmp(a_effect).then_with(|| a.cmp(b)));
-    found
-        .into_iter()
-        .map(|(diagnostic, _)| diagnostic)
+    missing
+        .chain(unresolved)
+        .map(|(diagnostic, (sites, entries))| Gap {
+            diagnostic,
+            sites,
+            entries,
+        })
         .collect()
 }
 
@@ -252,7 +275,8 @@ impl Why {
 
 /// What each entry point reaches: the functions along call edges from its
 /// handler, a class's call reaching its `__init__`, and their modules with
-/// every module they import.
+/// every module they import. shortcut: an `__init__` a class only inherits
+/// is not reached; follow its bases when a project needs it.
 struct Reach<'a> {
     by_entry: Vec<(&'a Id, BTreeSet<&'a Definition>, BTreeSet<&'a str>)>,
 }
@@ -289,25 +313,7 @@ impl<'a> Reach<'a> {
             .iter()
             .filter_map(|entry| {
                 let handler = handler(entry, entries)?;
-                let mut functions = BTreeSet::from([handler]);
-                let mut next = vec![handler];
-                while let Some(at) = next.pop() {
-                    for to in edges.get(at).into_iter().flatten() {
-                        if functions.insert(to) {
-                            next.push(to);
-                        }
-                    }
-                }
-                let mut modules: BTreeSet<&str> =
-                    functions.iter().map(|at| at.module.as_str()).collect();
-                let mut next: Vec<&str> = modules.iter().copied().collect();
-                while let Some(module) = next.pop() {
-                    for imported in imports.get(module).into_iter().flatten() {
-                        if modules.insert(imported) {
-                            next.push(imported);
-                        }
-                    }
-                }
+                let (functions, modules) = reached(handler, &edges, &imports, known.functions);
                 Some((&entry.id, functions, modules))
             })
             .collect();
@@ -332,6 +338,46 @@ impl<'a> Reach<'a> {
             })
             .map(|(id, _, _)| *id)
             .collect()
+    }
+}
+
+/// What `handler` reaches: the functions along `edges` from it, their
+/// modules with every module they `imports`, and what the code at module
+/// or class level of those modules calls when it is loaded, in turn.
+fn reached<'a>(
+    handler: &'a Definition,
+    edges: &BTreeMap<&'a Definition, Vec<&'a Definition>>,
+    imports: &BTreeMap<&'a str, BTreeSet<&'a str>>,
+    functions: &BTreeSet<Definition>,
+) -> (BTreeSet<&'a Definition>, BTreeSet<&'a str>) {
+    let mut found = BTreeSet::from([handler]);
+    let mut modules: BTreeSet<&str> = BTreeSet::new();
+    let mut next = vec![handler];
+    loop {
+        while let Some(at) = next.pop() {
+            for to in edges.get(at).into_iter().flatten() {
+                if found.insert(to) {
+                    next.push(to);
+                }
+            }
+        }
+        let mut pending: Vec<&str> = found.iter().map(|at| at.module.as_str()).collect();
+        while let Some(module) = pending.pop() {
+            if modules.insert(module) {
+                pending.extend(imports.get(module).into_iter().flatten());
+            }
+        }
+        next = edges
+            .keys()
+            .filter(|from| !functions.contains(**from) && modules.contains(from.module.as_str()))
+            .flat_map(|from| &edges[from])
+            .filter(|to| !found.contains(*to))
+            .copied()
+            .collect();
+        if next.is_empty() {
+            return (found, modules);
+        }
+        found.extend(&next);
     }
 }
 
