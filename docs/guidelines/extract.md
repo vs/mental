@@ -15,15 +15,17 @@
 ```text
 extract/
   src/
-    lib.rs          pub fn build_model(inputs) and pub fn extract(files, build model, packs) -> (Facts, Vec<Diagnostic>)
+    lib.rs          pub fn build_model(inputs); pub fn analyse(unit, files, declarations) -> Analysis, whose
+                    sites(), generate_packs(reached) and facts(packs) share one ty database per unit
     build.rs        build files as strings -> the build model (build/ holds one reader per format)
     pack.rs         a declaration -> its rules; pack/generate.rs: + what the checker found -> a pack
-    python.rs       the per-language entry point
+    python.rs       the per-language entry point: Analysis, which opens a unit in ty once
     python/
       parse.rs      ruff parse_unchecked -> parsed file + syntax diagnostics   (per file)
       sites.rs      parsed file -> reference sites                              (per file)
       resolve.rs    sites + the build unit's roots, version and environment -> outcomes, by ty   (the only cross-file stage)
       obligations.rs  one function -> obligations                               (per function)
+      facts.rs      what the fact stages share: rules by symbol, selector values, the pack lookup, one walk
       entries.rs  effects.rs  fields.rs  calls.rs  config.rs  settings.rs     sites + packs -> facts
     gate.rs         facts + sites -> counting gaps by root cause
   tests/            fixtures/<category>/<case>.py, fixtures/report_jobs.py, public-API tests

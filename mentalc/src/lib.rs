@@ -1,8 +1,8 @@
 //! Compiles a repository's working tree into a model of the system: the
 //! build model of the project in one directory and, when it has no gap, its
-//! reference sites with their outcomes and the pack of each package the
-//! sites reach, found in a store or generated from its declaration, written
-//! to `.mental/`.
+//! reference sites with their outcomes, the pack of each package the sites
+//! reach, found in a store or generated from its declaration, and the facts
+//! and obligations of its code, written to `.mental/`.
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod build;
@@ -20,10 +20,10 @@ use std::path::Path;
 
 use anyhow::Context;
 use mental_extract::{
-    Declaration, DistRecord, Environment, PythonFile, Reached, Sites, build_model, extract_sites,
-    generate_packs, reached_packs,
+    Analysis, BuildModel, Declaration, DistRecord, Environment, Facts, Generated, Obligations,
+    PythonFile, Reached, Sites, UsedPack, analyse, build_model, extract_obligations, reached_packs,
 };
-use mental_model::{BuildUnit, Diagnostic, PackUse, Pin};
+use mental_model::{BuildUnit, Diagnostic, PackUse};
 
 use crate::build::StageTwo;
 use crate::store::{Found, Stores};
@@ -70,60 +70,7 @@ pub fn run(cli: &Cli, dir: &Path, home: &Path, out: &mut dyn Write) -> anyhow::R
     let members = tree.members();
     let (model, diagnostics) = build_model(&tree.files(&members));
     let stage_two = if build::ready(&diagnostics) {
-        let shipped = packs::shipped();
-        let declarations: Vec<Declaration> = shipped
-            .iter()
-            .map(|shipped| Declaration {
-                declared: &shipped.declared,
-                generator: &shipped.generator,
-            })
-            .collect();
-        let project_dir = tree.path.as_str();
-        let stores = Stores::new(dir, home);
-        let mut found = StageTwo {
-            sites: Sites {
-                sites: Vec::new(),
-                anchors: Vec::new(),
-            },
-            packs: Vec::new(),
-            diagnostics: Vec::new(),
-        };
-        for unit in &model.units {
-            let others: Vec<&str> = model
-                .units
-                .iter()
-                .filter(|other| other.id != unit.id)
-                .map(|other| other.dir.as_str())
-                .collect();
-            let sources = repo::read_sources(dir, unit, &others)?;
-            let files: Vec<PythonFile> = sources
-                .files
-                .iter()
-                .map(|(path, text)| PythonFile { path, text })
-                .collect();
-            let records: Vec<DistRecord> = sources
-                .records
-                .iter()
-                .map(|(dist_info, text)| DistRecord { dist_info, text })
-                .collect();
-            let environment = Environment {
-                project_dir,
-                records: &records,
-            };
-            let failed = || format!("cannot run the type checker on `{}`", unit.id);
-            let (sites, problems) =
-                extract_sites(unit, &model.pins, &environment, &files).with_context(failed)?;
-            let reached = reached_packs(unit, &model.pins, &sites.sites, &declarations)
-                .expect("the sites were extracted, so the unit has its Python version");
-            let (packs, pack_problems) =
-                packs_of(&stores, unit, &model.pins, &environment, &reached, failed)?;
-            found.sites.sites.extend(sites.sites);
-            found.sites.anchors.extend(sites.anchors);
-            found.packs.extend(packs);
-            found.diagnostics.extend(problems);
-            found.diagnostics.extend(pack_problems);
-        }
-        Some(found)
+        Some(stage_two(dir, home, &tree.path, &model)?)
     } else {
         None
     };
@@ -142,38 +89,123 @@ pub fn run(cli: &Cli, dir: &Path, home: &Path, out: &mut dyn Write) -> anyhow::R
     }
 }
 
+/// Stage 2 of every build unit of `model`, in the project in `dir`, whose
+/// path is `project_dir`: its sites, packs, facts and obligations.
+fn stage_two(
+    dir: &Path,
+    home: &Path,
+    project_dir: &str,
+    model: &BuildModel,
+) -> anyhow::Result<StageTwo> {
+    let shipped = packs::shipped();
+    let declarations: Vec<Declaration> = shipped
+        .iter()
+        .map(|shipped| Declaration {
+            declared: &shipped.declared,
+            generator: &shipped.generator,
+        })
+        .collect();
+    let stores = Stores::new(dir, home);
+    let mut found = StageTwo {
+        sites: Sites {
+            sites: Vec::new(),
+            anchors: Vec::new(),
+        },
+        obligations: Obligations {
+            obligations: Vec::new(),
+            anchors: Vec::new(),
+        },
+        facts: Facts::default(),
+        packs: Vec::new(),
+        diagnostics: Vec::new(),
+    };
+    for unit in &model.units {
+        let others: Vec<&str> = model
+            .units
+            .iter()
+            .filter(|other| other.id != unit.id)
+            .map(|other| other.dir.as_str())
+            .collect();
+        let sources = repo::read_sources(dir, unit, &others)?;
+        let files: Vec<PythonFile> = sources
+            .files
+            .iter()
+            .map(|(path, text)| PythonFile { path, text })
+            .collect();
+        let records: Vec<DistRecord> = sources
+            .records
+            .iter()
+            .map(|(dist_info, text)| DistRecord { dist_info, text })
+            .collect();
+        let environment = Environment {
+            project_dir,
+            records: &records,
+        };
+        let analysis = analyse(unit, &model.pins, &environment, &files, &declarations)
+            .with_context(|| format!("cannot run the type checker on `{}`", unit.id))?;
+        let sites = analysis.sites();
+        let reached = reached_packs(unit, &model.pins, &sites.sites, &declarations)
+            .expect("the sites were extracted, so the unit has its Python version");
+        found
+            .diagnostics
+            .extend(analysis.problems().iter().cloned());
+        let packs = packs_of(&stores, unit, &analysis, &reached, &mut found.diagnostics)?;
+        let used: Vec<UsedPack> = packs
+            .iter()
+            .map(|(record, pack)| UsedPack {
+                record: &record.id,
+                pack,
+            })
+            .collect();
+        let (facts, problems) = analysis.facts(&used);
+        let obligations = extract_obligations(unit, &files);
+        found.sites.sites.extend(sites.sites.iter().cloned());
+        found.sites.anchors.extend(sites.anchors.iter().cloned());
+        found
+            .obligations
+            .obligations
+            .extend(obligations.obligations);
+        found.obligations.anchors.extend(obligations.anchors);
+        found.facts.entries.extend(facts.entries);
+        found.facts.calls.extend(facts.calls);
+        found.facts.configs.extend(facts.configs);
+        found.facts.settings.extend(facts.settings);
+        found.facts.anchors.extend(facts.anchors);
+        found
+            .packs
+            .extend(packs.into_iter().map(|(record, _)| record));
+        found.diagnostics.extend(problems);
+    }
+    Ok(found)
+}
+
 /// The pack of each of `reached`, from a store or else generated and kept
-/// in both stores, as the model's record of it; and the problems of the
-/// packs that could not be had. `failed` says that the checker failed.
+/// in both stores, with the model's record of it; the problems of the
+/// packs that could not be had go to `problems`.
 fn packs_of(
     stores: &Stores,
     unit: &BuildUnit,
-    pins: &[Pin],
-    environment: &Environment,
+    analysis: &Analysis,
     reached: &[Reached],
-    failed: impl Fn() -> String,
-) -> anyhow::Result<(Vec<PackUse>, Vec<Diagnostic>)> {
+    problems: &mut Vec<Diagnostic>,
+) -> anyhow::Result<Vec<(PackUse, Generated)>> {
     let mut used = Vec::new();
-    let mut problems = Vec::new();
     let mut missing = Vec::new();
     for reached in reached {
         match stores.find(reached)? {
-            Found::Pack(pack) => used.push(packs::used(&unit.id, reached, &pack)),
+            Found::Pack(pack) => used.push((packs::used(&unit.id, reached, &pack), pack)),
             Found::Invalid(problem) => problems.push(problem),
             Found::Missing => missing.push(*reached),
         }
     }
-    if !missing.is_empty() {
-        let generated = generate_packs(unit, pins, environment, &missing).with_context(failed)?;
-        for (reached, generated) in missing.iter().zip(generated) {
-            match generated {
-                Ok(pack) => {
-                    stores.keep(reached, &pack)?;
-                    used.push(packs::used(&unit.id, reached, &pack));
-                }
-                Err(found) => problems.extend(found),
+    for (reached, generated) in missing.iter().zip(analysis.generate_packs(&missing)) {
+        match generated {
+            Ok(pack) => {
+                stores.keep(reached, &pack)?;
+                used.push((packs::used(&unit.id, reached, &pack), pack));
             }
+            Err(found) => problems.extend(found),
         }
     }
-    Ok((used, problems))
+    Ok(used)
 }

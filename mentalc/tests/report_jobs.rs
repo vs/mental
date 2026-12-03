@@ -74,12 +74,11 @@ fn written(dir: &TempDir, path: &str) -> String {
     fs::read_to_string(dir.path().join(".mental").join(path)).expect("the build wrote it")
 }
 
-/// Goals 2 and 4: every site has the outcome the reference gives it, every
-/// `report.status = …` resolves to `Report`, and a second build writes the
-/// same bytes; it reads every pack from the project store alone (goal 5 of
-/// milestone 2).
+/// Goals 2 and 4: every site has the outcome the reference gives it, and
+/// every `report.status = …` resolves to `Report`; with milestone 2's
+/// facts and obligations equal to the reference.
 #[test]
-fn r1_report_jobs_builds_to_its_reference_twice_alike() {
+fn r1_report_jobs_builds_to_its_reference() {
     let Some(venv) = environment() else {
         return;
     };
@@ -88,12 +87,22 @@ fn r1_report_jobs_builds_to_its_reference_twice_alike() {
     success: true
     exit_code: 0
     ----- stdout -----
+    warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
     wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7)
 
     ----- stderr -----
     ");
     let reference = |name: &str| fs::read_to_string(example().join("model").join(name)).unwrap();
-    for name in ["build_unit.jsonl", "pin.jsonl", "site.jsonl"] {
+    for name in [
+        "build_unit.jsonl",
+        "pin.jsonl",
+        "site.jsonl",
+        "entry.jsonl",
+        "call.jsonl",
+        "config.jsonl",
+        "setting.jsonl",
+        "obligation.jsonl",
+    ] {
         assert_eq!(
             written(&dir, &format!("model/{name}")),
             reference(name),
@@ -106,14 +115,21 @@ fn r1_report_jobs_builds_to_its_reference_twice_alike() {
         .filter(|anchor| {
             let kind = anchor.id.as_str().rsplit('/').next();
             kind.is_some_and(|kind| {
-                ["unit:", "pin:", "site:"]
-                    .iter()
-                    .any(|built| kind.starts_with(built))
+                [
+                    "unit:", "pin:", "site:", "entry:", "call:", "config:", "setting:", "ob:",
+                ]
+                .iter()
+                .any(|built| kind.starts_with(built))
             })
         })
         .collect();
     assert_eq!(written(&dir, "anchors.jsonl"), jsonl::write(&built_so_far));
-    assert_eq!(written(&dir, "diagnostics.jsonl"), "");
+    assert_eq!(
+        written(&dir, "diagnostics.jsonl"),
+        "{\"id\":\"reports/unit:reports/config:webhook-url\",\"code\":\"config-optional\",\
+         \"message\":\"every read of `WEBHOOK_URL` has a default, so the model carries both the \
+         case where it is set and the case where it is not; nothing needs fixing\"}\n"
+    );
     let sites: Vec<Site> = jsonl::read(&written(&dir, "model/site.jsonl")).unwrap();
     let status_writes: Vec<&Outcome> = sites
         .iter()
@@ -132,6 +148,17 @@ fn r1_report_jobs_builds_to_its_reference_twice_alike() {
             })
         );
     }
+}
+
+/// A second build writes the same bytes, reading every pack from the
+/// project store alone (goal 5 of milestone 2).
+#[test]
+fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
+    let Some(venv) = environment() else {
+        return;
+    };
+    let dir = report_jobs(|link| symlink(&venv, link).unwrap());
+    assert!(mentalc(&dir).status().unwrap().success());
     let packs: Vec<String> = jsonl::read::<PackUse>(&written(&dir, "model/pack.jsonl"))
         .unwrap()
         .iter()
@@ -158,6 +185,10 @@ fn r1_report_jobs_builds_to_its_reference_twice_alike() {
     let files = [
         "model/site.jsonl",
         "model/pack.jsonl",
+        "model/entry.jsonl",
+        "model/config.jsonl",
+        "model/setting.jsonl",
+        "model/obligation.jsonl",
         "anchors.jsonl",
         "diagnostics.jsonl",
         "resolution.json",
@@ -195,6 +226,7 @@ fn r1_a_package_missing_from_the_environment_fails_the_build() {
     success: false
     exit_code: 1
     ----- stdout -----
+    warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
     error[module-missing] reports/unit:reports/site:app-tasks-import-requests: the import `requests` names a module that is neither under a root nor in the environment; run `uv sync`, or add the package that provides it with `uv add`
     wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 103, unresolved 9)
 

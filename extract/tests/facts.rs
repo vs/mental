@@ -1,0 +1,403 @@
+//! Facts through the public API, against the fixtures' environment, where
+//! `frame` 1.0 is pinned and installed: an app with routes, tasks, commands
+//! and a `conf`, an `environ` and two functions. A declaration of `frame`
+//! gives the rules; the facts are rendered one per line.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use mental_extract::{
+    Declaration, DistRecord, Environment, Facts, PythonFile, UsedPack, analyse, reached_packs,
+    read_declaration,
+};
+use mental_model::{BuildUnit, Diagnostic, Id, Origin, Pin, Python, PythonFrom, Source, jsonl};
+use tempfile::TempDir;
+
+const SITE_PACKAGES: &str = ".venv/lib/python3.12/site-packages";
+
+const FRAME: &str = r#"package = "frame"
+versions = ">=1"
+
+[[slot]]
+symbol = "frame:App.route"
+entry = "route"
+handler = "decorated"
+method = "POST"
+path = "arg:0"
+
+[[slot]]
+symbol = "frame:App.task"
+entry = "task"
+handler = "decorated"
+name = "decorated"
+bound = "kw:bound"
+max_retries = "kw:retries"
+retry_delay = { from = "kw:delay", unit = "s" }
+
+[[slot]]
+symbol = "frame:App.job"
+entry = "task"
+handler = "decorated"
+
+[[type]]
+symbol = "frame:App.task"
+gives = "frame:Conf"
+to = "decorated"
+
+[[slot]]
+symbol = "frame:App.command"
+entry = "command"
+handler = "decorated"
+name = "decorated:name"
+group = "receiver"
+
+[[slot]]
+symbol = "frame:App.conf"
+member = "schedule"
+entry = "schedule"
+each = "assigned"
+name = "key"
+runs = "item:task"
+every = { from = "item:every", unit = "s" }
+
+[[slot]]
+symbol = "frame:App.conf"
+member = "timers"
+entry = "schedule"
+each = "assigned"
+name = "item:label"
+runs = "item:task"
+every = { from = "item:every", unit = "ms" }
+
+[[setting]]
+symbol = "frame:App.conf"
+member = "acks"
+value = "assigned"
+
+[[setting]]
+symbol = "frame:make"
+name = "level"
+value = "kw:level"
+
+[[config]]
+symbol = "frame:read"
+access = "call"
+name = "arg:0"
+required = false
+
+[[config]]
+symbol = "frame:environ"
+access = "subscript"
+name = "key"
+required = true
+"#;
+
+fn dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+/// The facts of `files` and their diagnostics. The files are written to a
+/// project whose `.venv` links to the fixtures' environment: ty finds a
+/// module by listing its folder, so it must be on disk.
+fn analysed(files: &[(&str, &str)]) -> (Facts, Vec<Diagnostic>) {
+    let project = TempDir::new().expect("a temporary directory can be made");
+    for (path, text) in files {
+        fs::write(project.path().join(path), text).expect("the project is writable");
+    }
+    symlink(dir().join(".venv"), project.path().join(".venv")).expect("the project is writable");
+    let unit = BuildUnit {
+        id: Id::parse("fx/unit:fx").expect("a unit ID"),
+        dir: ".".to_owned(),
+        roots: BTreeSet::from([".".to_owned()]),
+        python: Some(Python {
+            version: "3.12".to_owned(),
+            from: PythonFrom::PythonVersionFile,
+        }),
+        requires_python: None,
+        lock: None,
+        environment: Some(".venv".to_owned()),
+        source: Source::Extractor,
+    };
+    let pins = [Pin {
+        id: Id::parse("fx/unit:fx/pin:frame").expect("a pin ID"),
+        package: "frame".to_owned(),
+        version: "1.0".to_owned(),
+        origin: Origin::Registry("https://pypi.org/simple".to_owned()),
+        source: Source::Extractor,
+    }];
+    let record = fs::read_to_string(dir().join(SITE_PACKAGES).join("frame-1.0.dist-info/RECORD"))
+        .expect("frame is installed");
+    let records = [DistRecord {
+        dist_info: "frame-1.0.dist-info",
+        text: &record,
+    }];
+    let environment = Environment {
+        project_dir: project
+            .path()
+            .to_str()
+            .expect("the temporary path is UTF-8"),
+        records: &records,
+    };
+    let declared = read_declaration("frame.toml", FRAME).expect("the declaration reads");
+    let declarations = [Declaration {
+        declared: &declared,
+        generator: "g",
+    }];
+    let files: Vec<PythonFile> = files
+        .iter()
+        .map(|(path, text)| PythonFile { path, text })
+        .collect();
+    let analysis =
+        analyse(&unit, &pins, &environment, &files, &declarations).expect("ty opens the project");
+    let reached = reached_packs(&unit, &pins, &analysis.sites().sites, &declarations)
+        .expect("the unit has its Python version");
+    let generated: Vec<_> = analysis
+        .generate_packs(&reached)
+        .into_iter()
+        .map(|generated| generated.expect("the declaration checks"))
+        .collect();
+    let record = Id::parse("fx/unit:fx/pack:frame").expect("a pack ID");
+    let used: Vec<UsedPack> = generated
+        .iter()
+        .map(|pack| UsedPack {
+            record: &record,
+            pack,
+        })
+        .collect();
+    analysis.facts(&used)
+}
+
+/// The facts of `files` and their diagnostics, one per line, each fact
+/// with the first line of its anchor.
+fn facts(files: &[(&str, &str)]) -> Vec<String> {
+    let (facts, diagnostics) = analysed(files);
+    let anchored = |id: &Id| {
+        let anchor = facts
+            .anchors
+            .iter()
+            .find(|anchor| anchor.id == *id)
+            .expect("every fact has an anchor");
+        let first = anchor.quote.lines().next().expect("a quote has a line");
+        format!(
+            "  @{}:{} {}",
+            anchor.path,
+            <[u32; 2]>::from(anchor.lines)[0],
+            first.trim()
+        )
+    };
+    let records = [
+        (
+            jsonl::write(&facts.entries),
+            facts
+                .entries
+                .iter()
+                .map(|entry| &entry.id)
+                .collect::<Vec<_>>(),
+        ),
+        (
+            jsonl::write(&facts.settings),
+            facts.settings.iter().map(|setting| &setting.id).collect(),
+        ),
+        (
+            jsonl::write(&facts.configs),
+            facts.configs.iter().map(|config| &config.id).collect(),
+        ),
+        (
+            jsonl::write(&facts.calls),
+            facts.calls.iter().map(|call| &call.id).collect(),
+        ),
+    ];
+    let mut lines = Vec::new();
+    for (text, ids) in &records {
+        for (line, id) in text.lines().zip(ids) {
+            lines.push(
+                line.replace("fx/unit:fx/", "")
+                    .replace(",\"source\":{\"pack\":{\"id\":\"pack:frame\"}}", ""),
+            );
+            lines.push(anchored(id));
+        }
+    }
+    let ids: usize = records.iter().map(|(_, ids)| ids.len()).sum();
+    assert_eq!(facts.anchors.len(), ids, "one anchor per fact");
+    for diagnostic in diagnostics {
+        lines.push(format!("{:?} {}", diagnostic.code, diagnostic.message));
+    }
+    lines
+}
+
+#[test]
+fn slots_register_routes_tasks_commands_and_timers() {
+    let app = r#"from frame import App
+
+app = App()
+app.conf.schedule = {
+    "tick": {"task": "app.work", "every": 1.5},
+    "lost": {"task": "app.nowhere", "every": 1},
+    "slow": {"task": "app.work", "every": "never"},
+    7: {"task": "app.work", "every": 1},
+    **extra,
+}
+app.conf.other = {"x": {"task": "app.work", "every": 1}}
+app.conf.schedule = "not a table"
+app.conf.acks = True
+app.conf.timers = {"t": {"task": "app.work", "every": 5}, "n": {"task": "app.work", "every": 7, "label": "named"}}
+
+
+@app.route("/items")
+def create():
+    pass
+
+
+@app.task(bound=True, retries=2, delay=0.5)
+def work():
+    pass
+
+
+@app.task
+def plain():
+    pass
+
+
+@app.task(retries=limit)
+def guessed():
+    pass
+
+
+@app.route(PATH)
+def nameless():
+    pass
+
+
+@app.command
+def run():
+    pass
+
+
+@app.job
+def queued():
+    pass
+
+
+@app.task(delay=later)
+def late():
+    pass
+
+
+@app.conf
+def odd():
+    pass
+
+
+@staticmethod
+def undecorated_by_frame():
+    pass
+"#;
+    let found = facts(&[("app.py", app)]);
+    let timers = "  @app.py:14 app.conf.timers = {\"t\": {\"task\": \"app.work\", \"every\": 5}, \"n\": {\"task\": \"app.work\", \"every\": 7, \"label\": \"named\"}}";
+    let expected = [
+        r#"{"id":"entry:command-app-run","kind":{"command":{"handler":{"module":"app","name":"run"},"name":"run","group":"app"}},"site":"site:app-run-decorator-app-command"}"#,
+        "  @app.py:42 @app.command",
+        r#"{"id":"entry:route-app-create","kind":{"route":{"handler":{"module":"app","name":"create"},"method":"POST","path":"/items"}},"site":"site:app-create-decorator-app-route"}"#,
+        "  @app.py:17 @app.route(\"/items\")",
+        r#"{"id":"entry:schedule-app-work","kind":{"schedule":{"runs":{"entry":"entry:task-app-work"},"every":5}},"site":"site:app-write-receiver-app-conf-timers"}"#,
+        timers,
+        r#"{"id":"entry:schedule-named","kind":{"schedule":{"runs":{"entry":"entry:task-app-work"},"name":"named","every":7}},"site":"site:app-write-receiver-app-conf-timers"}"#,
+        timers,
+        r#"{"id":"entry:schedule-tick","kind":{"schedule":{"runs":{"entry":"entry:task-app-work"},"name":"tick","every":1500}},"site":"site:app-write-receiver-app-conf-schedule-0"}"#,
+        "  @app.py:4 app.conf.schedule = {",
+        r#"{"id":"entry:task-app-plain","kind":{"task":{"handler":{"module":"app","name":"plain"},"name":"app.plain"}},"site":"site:app-plain-decorator-app-task"}"#,
+        "  @app.py:27 @app.task",
+        r#"{"id":"entry:task-app-queued","kind":{"task":{"handler":{"module":"app","name":"queued"}}},"site":"site:app-queued-decorator-app-job"}"#,
+        "  @app.py:47 @app.job",
+        r#"{"id":"entry:task-app-work","kind":{"task":{"handler":{"module":"app","name":"work"},"name":"app.work","bound":true,"max_retries":2,"retry_delay":500}},"site":"site:app-work-decorator-app-task"}"#,
+        "  @app.py:22 @app.task(bound=True, retries=2, delay=0.5)",
+        r#"{"id":"setting:frame-acks","name":"acks","value":"True","site":"site:app-write-receiver-app-conf-acks","rule":"frame/rule:setting-frame-app-conf-acks"}"#,
+        "  @app.py:13 app.conf.acks = True",
+    ];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn settings_are_kept_as_written_from_writes_and_arguments() {
+    let app = r"from frame import App, make
+
+app = App()
+app.conf.acks = True
+app.conf.acks = False
+app.conf.unruled = 1
+app.conf()
+LEVEL = make(level=3 + 1)
+NONE = make(other=1)
+";
+    let found = facts(&[("app.py", app)]);
+    let expected = [
+        r#"{"id":"setting:frame-acks","name":"acks","value":"True","site":"site:app-write-receiver-app-conf-acks-0","rule":"frame/rule:setting-frame-app-conf-acks"}"#,
+        "  @app.py:4 app.conf.acks = True",
+        r#"{"id":"setting:frame-level","name":"level","value":"3 + 1","site":"site:app-callee-make-0","rule":"frame/rule:setting-frame-make-level"}"#,
+        "  @app.py:8 LEVEL = make(level=3 + 1)",
+    ];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn configuration_reads_are_one_record_per_name() {
+    let app = r#"import frame
+from frame import App, environ, make, read
+
+URL = read("URL", "http://localhost")
+HOME = environ["HOME"]
+AGAIN = read("HOME")
+DYNAMIC = read(URL)
+environ["SET"] = "x"
+first = [1][0]
+frame.environ["DEEP"]
+make(level=1)
+App().conf["x"]
+read["X"]
+environ[URL]
+read("_1")
+"#;
+    let found = facts(&[("app.py", app)]);
+    let expected = [
+        r#"{"id":"setting:frame-level","name":"level","value":"1","site":"site:app-callee-make","rule":"frame/rule:setting-frame-make-level"}"#,
+        "  @app.py:11 make(level=1)",
+        r#"{"id":"config:deep","name":"DEEP","required":true}"#,
+        "  @app.py:10 frame.environ[\"DEEP\"]",
+        r#"{"id":"config:home","name":"HOME","required":true,"sites":["site:app-callee-read-1"]}"#,
+        "  @app.py:5 HOME = environ[\"HOME\"]",
+        r#"{"id":"config:url","name":"URL","required":false,"sites":["site:app-callee-read-0"]}"#,
+        "  @app.py:4 URL = read(\"URL\", \"http://localhost\")",
+        "ConfigOptional every read of `URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing",
+    ];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn a_call_of_a_repository_function_is_an_edge_and_of_a_class_none() {
+    let lib = "def helper():\n    pass\n\n\nclass Thing:\n    def run(self):\n        helper()\n        helper()\n";
+    let app = r#"from lib import Thing, helper
+
+helper()
+
+
+def main():
+    helper()
+    thing = Thing()
+    thing.run()
+    print("done")
+"#;
+    let found = facts(&[("app.py", app), ("lib.py", lib)]);
+    let expected = [
+        r#"{"id":"call:app-main-to-lib-helper","from":{"module":"app","name":"main"},"to":{"module":"lib","name":"helper"},"sites":["site:app-main-callee-helper"],"source":"extractor"}"#,
+        "  @app.py:7 helper()",
+        r#"{"id":"call:app-main-to-lib-thing-run","from":{"module":"app","name":"main"},"to":{"module":"lib","name":"Thing.run"},"sites":["site:app-main-callee-thing-run"],"source":"extractor"}"#,
+        "  @app.py:9 thing.run()",
+        r#"{"id":"call:app-to-lib-helper","from":{"module":"app"},"to":{"module":"lib","name":"helper"},"sites":["site:app-callee-helper"],"source":"extractor"}"#,
+        "  @app.py:3 helper()",
+        r#"{"id":"call:lib-thing-run-to-lib-helper","from":{"module":"lib","name":"Thing.run"},"to":{"module":"lib","name":"helper"},"sites":["site:lib-thing-run-callee-helper-0","site:lib-thing-run-callee-helper-1"],"source":"extractor"}"#,
+        "  @lib.py:7 helper()",
+    ];
+    assert_eq!(found, expected);
+}

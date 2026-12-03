@@ -7,8 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mental_extract::{
-    Declaration, DistRecord, Environment, Generated, ResolveError, generate_packs, reached_packs,
-    read_declaration,
+    Declaration, DistRecord, Environment, Generated, PythonFile, ResolveError, analyse,
+    reached_packs, read_declaration,
 };
 use mental_model::{
     BuildUnit, Checker, Code, Diagnostic, External, Id, Origin, Outcome, Package, Pin, Python,
@@ -115,10 +115,12 @@ fn generate(
         })
         .collect();
     let pins = [greet()];
+    let files: [PythonFile; 0] = [];
+    let analysis = analyse(unit, &pins, &environment, &files, &declarations)?;
     let reached = reached_packs(unit, &pins, sites, &declarations)?;
     let mut packs = Vec::new();
     let mut diagnostics = Vec::new();
-    for generated in generate_packs(unit, &pins, &environment, &reached)? {
+    for generated in analysis.generate_packs(&reached) {
         match generated {
             Ok(generated) => packs.push(generated),
             Err(problems) => diagnostics.extend(problems),

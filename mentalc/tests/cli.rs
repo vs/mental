@@ -50,12 +50,17 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
 }
 
 /// Every file a build with both stages writes.
-const FILES: [&str; 8] = [
+const FILES: [&str; 13] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
     "model/site.jsonl",
     "model/pack.jsonl",
+    "model/entry.jsonl",
+    "model/call.jsonl",
+    "model/config.jsonl",
+    "model/setting.jsonl",
+    "model/obligation.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
     "resolution.json",
@@ -110,7 +115,7 @@ fn build_without_an_environment() {
         })
         .collect();
     assert_eq!(written(&dir, "anchors.jsonl"), jsonl::write(&build_anchors));
-    assert_eq!(written(&dir, "model/format.json"), "{\"version\":1}\n");
+    assert_eq!(written(&dir, "model/format.json"), "{\"version\":2}\n");
     assert_eq!(
         written(&dir, "diagnostics.jsonl"),
         "{\"id\":\"reports/unit:reports\",\"code\":\"environment-missing\",\"message\":\"the project has no environment (`.venv/pyvenv.cfg`); run `uv sync` to make it\"}\n"
@@ -165,9 +170,13 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let gone = ["model/site.jsonl", "model/pack.jsonl", "resolution.json"]
-        .map(|path| dir.path().join(".mental").join(path).exists());
-    assert_eq!(gone, [false, false, false]);
+    let left: Vec<&str> = FILES[3..10]
+        .iter()
+        .copied()
+        .chain(["resolution.json"])
+        .filter(|path| dir.path().join(".mental").join(path).exists())
+        .collect();
+    assert_eq!(left, Vec::<&str>::new());
 }
 
 /// An environment ty cannot use fails the tool, not the project.
@@ -351,7 +360,7 @@ fn a_second_build_reads_each_pack_from_a_store() {
     assert!(
         used.starts_with(
             "{\"id\":\"reports/unit:reports/pack:stdlib\",\"ecosystem\":\"python\",\
-             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":1,\"generator\":\""
+             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":2,\"generator\":\""
         ) && used.ends_with("\"class\":\"modelled\",\"closed\":true,\"source\":\"extractor\"}\n"),
         "{used}"
     );

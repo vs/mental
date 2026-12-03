@@ -3,22 +3,28 @@
 //! check the declarations of the packages the sites reach with the same
 //! checker, and generate their packs.
 
+mod calls;
+mod config;
+mod entries;
+mod facts;
 mod obligations;
 mod parse;
 mod resolve;
+mod settings;
 mod sites;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use mental_model::{
-    Anchor, BuildUnit, Checker, Code, Definition, Diagnostic, Kind, Obligation, Outcome, Package,
-    Pin, Reason, Site, SiteKind, Slug, Source, slugify,
+    Anchor, BuildUnit, Call, Checker, Code, Config, Definition, Diagnostic, Entry, Kind,
+    Obligation, Outcome, Package, Pin, Reason, Setting, Site, SiteKind, Slug, Source, slugify,
 };
 use ruff_text_size::{TextLen, TextRange, TextSize};
 
 use crate::pack::{self, Declared, Generated, Installed};
 
+pub use facts::UsedPack;
 pub use resolve::ResolveError;
 
 /// One Python file of a build unit, as read from the project directory.
@@ -57,11 +63,33 @@ pub struct Sites {
     pub anchors: Vec<Anchor>,
 }
 
-/// Lists every reference site of the unit's files and resolves it with ty.
-/// A file that does not parse gives a `syntax-error` per error, and the
-/// sites of the tree the parser recovered; an import of a module that is
-/// nowhere gives a `module-missing`, or a `module-optional` when a handler
-/// of a failed import guards it.
+/// A build unit opened in the type checker: its sites, resolved, and the
+/// checker kept open for the declarations' symbols and the facts, so each
+/// unit is checked once.
+pub struct Analysis<'a> {
+    unit: &'a BuildUnit,
+    files: &'a [PythonFile<'a>],
+    resolver: resolve::Resolver,
+    symbols: Symbols,
+    sites: Sites,
+    /// Each site with where it is written, in the order of `sites`.
+    located: Vec<Located<'a>>,
+    problems: Vec<Diagnostic>,
+}
+
+/// A site's place in its file, for the facts that rest on it.
+struct Located<'a> {
+    path: &'a str,
+    range: TextRange,
+    kind: SiteKind,
+}
+
+/// Opens the unit's files in ty, with a file that names every definition
+/// `declarations` name, and lists and resolves every reference site. A file
+/// that does not parse gives a `syntax-error` per error, and the sites of
+/// the tree the parser recovered; an import of a module that is nowhere
+/// gives a `module-missing`, or a `module-optional` when a handler of a
+/// failed import guards it.
 ///
 /// # Errors
 ///
@@ -73,18 +101,22 @@ pub struct Sites {
 ///
 /// When a file is not a `.py` file under one of the unit's roots: `mentalc`
 /// passes only those.
-pub fn extract_sites(
-    unit: &BuildUnit,
+pub fn analyse<'a>(
+    unit: &'a BuildUnit,
     pins: &[Pin],
     environment: &Environment,
-    files: &[PythonFile],
-) -> Result<(Sites, Vec<Diagnostic>), ResolveError> {
-    let resolver = resolve::Resolver::new(unit, pins, environment, files)?;
-    let mut diagnostics = Vec::new();
+    files: &'a [PythonFile<'a>],
+    declarations: &[Declaration],
+) -> Result<Analysis<'a>, ResolveError> {
+    let symbols = Symbols::new(declarations);
+    let mut opened = files.to_vec();
+    opened.push(symbols.file());
+    let resolver = resolve::Resolver::new(unit, pins, environment, &opened)?;
+    let mut problems = Vec::new();
     let mut found = Vec::new();
     for file in files {
-        let (module, problems) = parse::parse(file.path, file.text);
-        diagnostics.extend(problems);
+        let (module, file_problems) = parse::parse(file.path, file.text);
+        problems.extend(file_problems);
         let listed = sites::sites(&module_name(file.path, &unit.roots), &module.body);
         let checked = resolver.check(file, &listed);
         for (site, check) in listed.iter().zip(&checked) {
@@ -111,6 +143,7 @@ pub fn extract_sites(
         sites: Vec::new(),
         anchors: Vec::new(),
     };
+    let mut located = Vec::new();
     for (site, slug) in found.into_iter().zip(slugs) {
         let id = unit.id.child(Kind::Site, &slug);
         if site.outcome
@@ -129,7 +162,7 @@ pub fn extract_sites(
                     "run `uv sync`, or add the package that provides it with `uv add`",
                 )
             };
-            diagnostics.push(Diagnostic {
+            problems.push(Diagnostic {
                 id: Some(id.clone()),
                 code,
                 at: None,
@@ -147,6 +180,11 @@ pub fn extract_sites(
             text,
             site.range.into(),
         ));
+        located.push(Located {
+            path,
+            range: site.range,
+            kind: site.kind,
+        });
         sites.sites.push(Site {
             id,
             kind: site.kind,
@@ -158,7 +196,15 @@ pub fn extract_sites(
             source: Source::Extractor,
         });
     }
-    Ok((sites, diagnostics))
+    Ok(Analysis {
+        unit,
+        files,
+        resolver,
+        symbols,
+        sites,
+        located,
+        problems,
+    })
 }
 
 /// Whether a name handed to a call escapes: it is a repository `def` or
@@ -200,11 +246,6 @@ pub struct Declaration<'a> {
     pub generator: &'a str,
 }
 
-/// The file that names each definition the declarations name, so the
-/// checker can be asked for it; under `.mental/`, which `mentalc` owns, so
-/// it stands for no file of the repository.
-const SYMBOLS: &str = ".mental/symbols.py";
-
 /// A package the unit's sites reach that has a declaration, at the version
 /// installed: what its pack is found in a store by, or generated for.
 #[derive(Clone, Copy, Debug)]
@@ -219,7 +260,7 @@ pub struct Reached<'a> {
 ///
 /// # Errors
 ///
-/// When the unit has no Python version, as [`extract_sites`].
+/// When the unit has no Python version, as [`analyse`].
 ///
 /// # Panics
 ///
@@ -278,64 +319,225 @@ pub fn reached_packs<'a>(
     Ok(reached)
 }
 
-/// Generates the pack of each of `reached`, in its order: it checks that
-/// the installed version lies in the declaration's versions, and asks ty
-/// for every definition the declaration names. A version outside the range
-/// gives a `declaration-version`, and a definition ty does not find where
-/// the declaration says, or a rule's symbol it finds in another package, a
-/// `declaration-symbol-missing`, in place of the pack.
-///
-/// # Errors
-///
-/// As [`extract_sites`].
-///
-/// # Panics
-///
-/// Never on its input: it asks the checker only about the file of names it
-/// writes itself, and only at a name.
-pub fn generate_packs(
-    unit: &BuildUnit,
-    pins: &[Pin],
-    environment: &Environment,
-    reached: &[Reached],
-) -> Result<Vec<Result<Generated, Vec<Diagnostic>>>, ResolveError> {
-    let asked: BTreeSet<&Definition> = reached
-        .iter()
-        .flat_map(|reached| pack::named(reached.declaration.declared).map(|(at, _)| at))
-        .collect();
-    let mut text = String::new();
-    let mut asks = Vec::new();
-    for (index, at) in asked.iter().enumerate() {
-        writeln!(text, "import {} as _{index}", at.module).expect("a String takes any text");
-        let line = format!("_{index}.{}", at.name);
-        let last = line
-            .rfind('.')
-            .expect("an alias and a name have a dot between")
-            + 1;
-        asks.push(text.text_len() + line[..last].text_len());
-        text.push_str(&line);
-        text.push('\n');
+impl Analysis<'_> {
+    /// The unit's reference sites, with their outcomes and anchors.
+    #[must_use]
+    pub fn sites(&self) -> &Sites {
+        &self.sites
     }
-    let file = PythonFile {
-        path: SYMBOLS,
-        text: &text,
-    };
-    let resolver = resolve::Resolver::new(unit, pins, environment, &[file])?;
-    let found: BTreeMap<&Definition, BTreeSet<Outcome>> = asked
-        .into_iter()
-        .zip(resolver.declarations(&file, &asks))
-        .collect();
-    Ok(reached
-        .iter()
-        .map(|reached| {
-            pack::generate(
-                reached.declaration.declared,
-                &reached.installed,
-                reached.declaration.generator,
-                &found,
-            )
-        })
-        .collect())
+
+    /// What listing and resolving the sites found wrong in the unit's files.
+    #[must_use]
+    pub fn problems(&self) -> &[Diagnostic] {
+        &self.problems
+    }
+
+    /// Generates the pack of each of `reached`, in its order: it checks
+    /// that the installed version lies in the declaration's versions, and
+    /// asks ty for every definition the declaration names. A version
+    /// outside the range gives a `declaration-version`, and a definition ty
+    /// does not find where the declaration says, or a rule's symbol it
+    /// finds in another package, a `declaration-symbol-missing`, in place of
+    /// the pack.
+    ///
+    /// # Panics
+    ///
+    /// When a declaration of `reached` was not among those the unit was
+    /// opened with: its symbols were not written for the checker.
+    #[must_use]
+    pub fn generate_packs(&self, reached: &[Reached]) -> Vec<Result<Generated, Vec<Diagnostic>>> {
+        let asked: BTreeSet<&Definition> = reached
+            .iter()
+            .flat_map(|reached| pack::named(reached.declaration.declared).map(|(at, _)| at))
+            .collect();
+        let asks: Vec<TextSize> =
+            asked
+                .iter()
+                .map(|at| {
+                    *self.symbols.asks.get(*at).expect(
+                        "the unit was opened with the declarations of every reached package",
+                    )
+                })
+                .collect();
+        let found: BTreeMap<&Definition, BTreeSet<Outcome>> = asked
+            .into_iter()
+            .zip(self.resolver.declarations(&self.symbols.file(), &asks))
+            .collect();
+        reached
+            .iter()
+            .map(|reached| {
+                pack::generate(
+                    reached.declaration.declared,
+                    &reached.installed,
+                    reached.declaration.generator,
+                    &found,
+                )
+            })
+            .collect()
+    }
+}
+
+/// What a build unit's code does, as far as this stage finds it: its entry
+/// points, calls between its functions, configuration reads and settings,
+/// with the anchor of each.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Facts {
+    pub entries: Vec<Entry>,
+    pub calls: Vec<Call>,
+    pub configs: Vec<Config>,
+    pub settings: Vec<Setting>,
+    pub anchors: Vec<Anchor>,
+}
+
+impl Analysis<'_> {
+    /// The unit's facts, from its sites, its syntax and the rules of
+    /// `packs`. A configuration read with a default gives a
+    /// `config-optional`. Where two facts would have one ID, the one
+    /// written first is kept.
+    ///
+    /// # Panics
+    ///
+    /// When a file is not a `.py` file under one of the unit's roots, as
+    /// [`analyse`].
+    #[must_use]
+    pub fn facts(&self, packs: &[UsedPack]) -> (Facts, Vec<Diagnostic>) {
+        let rules = facts::Rules::new(packs);
+        let parsed: Vec<_> = self
+            .files
+            .iter()
+            .map(|file| {
+                (
+                    file,
+                    module_name(file.path, &self.unit.roots),
+                    parse::parse(file.path, file.text).0,
+                )
+            })
+            .collect();
+        let syntaxes: Vec<_> = parsed
+            .iter()
+            .map(|(_, module, tree)| facts::Syntax::of(module, &tree.body))
+            .collect();
+        let functions: BTreeSet<Definition> = syntaxes
+            .iter()
+            .flat_map(|syntax| syntax.functions.iter().cloned())
+            .collect();
+        let mut found = Facts::default();
+        let mut scheduled = Vec::new();
+        let mut reads = Vec::new();
+        let mut made = Vec::new();
+        for ((file, _, _), syntax) in parsed.iter().zip(&syntaxes) {
+            let declared = |at: TextSize| {
+                self.resolver
+                    .declarations(file, &[at])
+                    .pop()
+                    .expect("ty answers each offset it is asked about")
+            };
+            let context = facts::Context {
+                unit: &self.unit.id,
+                text: file.text,
+                rules: &rules,
+                sites: self
+                    .located
+                    .iter()
+                    .zip(&self.sites.sites)
+                    .filter(|(located, _)| located.path == file.path)
+                    .map(|(located, site)| {
+                        let key = (
+                            located.range.start(),
+                            located.range.end(),
+                            located.kind.as_str(),
+                        );
+                        (key, (&site.id, &site.outcome))
+                    })
+                    .collect(),
+                declared: &declared,
+            };
+            let (entries, timers) = entries::entries(&context, syntax);
+            for (entry, range) in entries {
+                facts::keep(
+                    &mut found.entries,
+                    &mut found.anchors,
+                    entry,
+                    |entry| &entry.id,
+                    file,
+                    range,
+                );
+            }
+            scheduled.extend(timers.into_iter().map(|timer| (*file, timer)));
+            for (setting, range) in settings::settings(&context, syntax) {
+                facts::keep(
+                    &mut found.settings,
+                    &mut found.anchors,
+                    setting,
+                    |setting| &setting.id,
+                    file,
+                    range,
+                );
+            }
+            reads.extend(
+                config::reads(&context, syntax)
+                    .into_iter()
+                    .map(|read| (*file, read)),
+            );
+            made.extend(
+                calls::calls(&context, syntax, &functions)
+                    .into_iter()
+                    .map(|call| (*file, call)),
+            );
+        }
+        entries::schedules(scheduled, &self.unit.id, &mut found);
+        let problems = config::records(reads, &self.unit.id, &mut found);
+        calls::edges(made, &self.unit.id, &mut found);
+        found.entries.sort();
+        found.calls.sort();
+        found.configs.sort();
+        found.settings.sort();
+        found.anchors.sort();
+        (found, problems)
+    }
+}
+
+/// The file that names each definition the declarations name, so the
+/// checker can be asked for it, with where it is asked for each. It is
+/// under `.mental/`, which `mentalc` owns, so it stands for no file of the
+/// repository, and is never written.
+struct Symbols {
+    text: String,
+    asks: BTreeMap<Definition, TextSize>,
+}
+
+impl Symbols {
+    const PATH: &'static str = ".mental/symbols.py";
+
+    /// Each definition as `import <module> as _<i>` and `_<i>.<name>`,
+    /// asked at the last segment of the name.
+    fn new(declarations: &[Declaration]) -> Symbols {
+        let named: BTreeSet<&Definition> = declarations
+            .iter()
+            .flat_map(|declaration| pack::named(declaration.declared).map(|(at, _)| at))
+            .collect();
+        let mut text = String::new();
+        let mut asks = BTreeMap::new();
+        for (index, at) in named.into_iter().enumerate() {
+            writeln!(text, "import {} as _{index}", at.module).expect("a String takes any text");
+            let line = format!("_{index}.{}", at.name);
+            let last = line
+                .rfind('.')
+                .expect("an alias and a name have a dot between")
+                + 1;
+            asks.insert(at.clone(), text.text_len() + line[..last].text_len());
+            text.push_str(&line);
+            text.push('\n');
+        }
+        Symbols { text, asks }
+    }
+
+    fn file(&self) -> PythonFile<'_> {
+        PythonFile {
+            path: Symbols::PATH,
+            text: &self.text,
+        }
+    }
 }
 
 /// The obligations of a build unit, with the anchor of each.

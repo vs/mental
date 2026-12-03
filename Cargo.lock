@@ -976,6 +976,7 @@ dependencies = [
  "ruff_ranged_value",
  "ruff_text_size",
  "serde",
+ "tempfile",
  "toml",
  "ty_ide",
  "ty_module_resolver",
