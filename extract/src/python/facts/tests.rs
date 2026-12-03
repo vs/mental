@@ -103,6 +103,25 @@ fn a_call_gives_its_arguments_and_a_named_receiver() {
 }
 
 #[test]
+fn the_origin_of_a_chain_is_its_first_call() {
+    for (text, origin) in [
+        ("s.query(Item).filter(x).all()", "Item"),
+        ("Query(Item, s).all()", "Item"),
+        ("s.all(Item)", "Item"),
+    ] {
+        let Expr::Call(call) = expr(text) else {
+            panic!("a call");
+        };
+        let found = select(&"origin:arg:0".parse().unwrap(), &Place::Call(&call), text);
+        assert_eq!(
+            found.map(|value| value.written(text)).as_deref(),
+            Some(origin),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn a_write_gives_what_it_assigns_and_its_receiver() {
     let text = "app.conf.acks = True";
     let tree = module(text);
@@ -400,5 +419,43 @@ class Box[U: limit()]:
         .collect();
     assert_eq!(reads, ["os.environ[\"A\"]"]);
     let functions: Vec<&str> = syntax.functions.keys().map(|at| at.name.as_str()).collect();
+    let bindings = "\
+import a.b
+import c as d
+from e import f as g
+
+def h(i, /, j, *k, l, **m):
+    for n in []:
+        pass
+    with o() as p:
+        pass
+    try:
+        pass
+    except E as q:
+        pass
+    except F:
+        pass
+    match r:
+        case [s, *t]:
+            pass
+        case {**u}:
+            pass
+    (v := 1)
+    w, x = 1, 2
+    y += 1
+
+class Z:
+    pass
+";
+    let tree = module(bindings);
+    let walked = Syntax::of("m", &tree.body);
+    let bound: Vec<&str> = walked.bound.iter().map(|at| at.name.as_str()).collect();
+    assert_eq!(
+        bound,
+        [
+            "a", "d", "g", "h", "h.i", "h.j", "h.l", "h.k", "h.m", "h.n", "h.p", "h.q", "h.s",
+            "h.t", "h.u", "h.v", "h.w", "h.x", "h.y", "Z",
+        ]
+    );
     assert_eq!(functions, ["K.m", "K.m.inner", "generic"]);
 }

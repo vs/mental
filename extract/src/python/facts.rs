@@ -130,7 +130,11 @@ pub(super) fn select<'a>(selector: &Selector, place: &Place<'a>, text: &str) -> 
             .map(|keyword| Value::Expr(&keyword.value)),
         (Selector::Origin(index), Place::Call(call)) => {
             let mut origin = *call;
-            while let Some(inner) = origin.func.as_attribute_expr()?.value.as_call_expr() {
+            while let Some(inner) = origin
+                .func
+                .as_attribute_expr()
+                .and_then(|attribute| attribute.value.as_call_expr())
+            {
                 origin = inner;
             }
             origin
@@ -403,6 +407,10 @@ pub(super) struct Syntax<'a> {
     pub(super) assigned: Vec<(Definition, &'a Expr, TextRange)>,
     /// Each class, by its definition.
     pub(super) classes: Vec<(&'a StmtClassDef, Definition)>,
+    /// Each binding of a name, by the name's definition: an assignment, a
+    /// target of a loop, `with`, `except` or pattern, a parameter, an
+    /// import, a `def` or a `class`.
+    pub(super) bound: Vec<Definition>,
     /// Each attribute the code reads.
     pub(super) attributes: Vec<&'a ExprAttribute>,
     /// Each call, with the function, class or module that makes it.
@@ -440,6 +448,17 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Records a binding of `name` in the scope walked.
+    fn bind(&mut self, name: &str) {
+        let mut at = self.within();
+        at.name = if at.name.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{}.{name}", at.name)
+        };
+        self.found.bound.push(at);
+    }
+
     /// Records `target = value`, written in the statement at `range`.
     fn assign(&mut self, target: &'a Expr, value: &'a Expr, range: TextRange) {
         if let Expr::Attribute(attribute) = target {
@@ -460,6 +479,7 @@ impl<'a> Visitor<'a> for Walk<'a> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         match stmt {
             Stmt::FunctionDef(def) => {
+                self.bind(def.name.as_str());
                 for decorator in &def.decorator_list {
                     self.visit_decorator(decorator);
                 }
@@ -471,6 +491,15 @@ impl<'a> Visitor<'a> for Walk<'a> {
                     self.visit_annotation(returns);
                 }
                 self.scope.push(def.name.to_string());
+                let parameters = &def.parameters;
+                let named = parameters
+                    .iter_non_variadic_params()
+                    .map(|parameter| &parameter.parameter)
+                    .chain(parameters.vararg.as_deref())
+                    .chain(parameters.kwarg.as_deref());
+                for parameter in named {
+                    self.bind(parameter.name.as_str());
+                }
                 let at = self.within();
                 self.found.functions.insert(at.clone(), def);
                 if !def.decorator_list.is_empty() {
@@ -480,6 +509,7 @@ impl<'a> Visitor<'a> for Walk<'a> {
                 self.scope.pop();
             }
             Stmt::ClassDef(class) => {
+                self.bind(class.name.as_str());
                 for decorator in &class.decorator_list {
                     self.visit_decorator(decorator);
                 }
@@ -530,7 +560,42 @@ impl<'a> Visitor<'a> for Walk<'a> {
         }
     }
 
+    fn visit_alias(&mut self, alias: &'a ruff_python_ast::Alias) {
+        let name = alias.asname.as_ref().unwrap_or(&alias.name);
+        let first = name.as_str().split('.').next().unwrap_or_default();
+        self.bind(first);
+    }
+
+    fn visit_except_handler(&mut self, handler: &'a ruff_python_ast::ExceptHandler) {
+        let ruff_python_ast::ExceptHandler::ExceptHandler(clause) = handler;
+        if let Some(name) = &clause.name {
+            self.bind(name.as_str());
+        }
+        visitor::walk_except_handler(self, handler);
+    }
+
+    fn visit_pattern(&mut self, pattern: &'a ruff_python_ast::Pattern) {
+        let name = if let ruff_python_ast::Pattern::MatchAs(capture) = pattern {
+            capture.name.as_ref()
+        } else if let ruff_python_ast::Pattern::MatchStar(star) = pattern {
+            star.name.as_ref()
+        } else if let ruff_python_ast::Pattern::MatchMapping(mapping) = pattern {
+            mapping.rest.as_ref()
+        } else {
+            None
+        };
+        if let Some(name) = name {
+            self.bind(name.as_str());
+        }
+        visitor::walk_pattern(self, pattern);
+    }
+
     fn visit_expr(&mut self, expr: &'a Expr) {
+        if let Expr::Name(name) = expr
+            && name.ctx.is_store()
+        {
+            self.bind(name.id.as_str());
+        }
         if let Expr::Call(call) = expr {
             self.found.calls.push((call, self.within()));
         } else if let Expr::Subscript(subscript) = expr

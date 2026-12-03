@@ -554,11 +554,13 @@ class Item(Base):
     stamp = Column(str, onupdate=now)
     note = Column(str)
     key = Column(str)
+    label: str = Column(str)
     NAME = "item"
     made = Plain()
     when = now()
 
     def __init__(self, state, other: "Item"):
+        local = 1
         self.state = state
         other.state = "copied"
 
@@ -601,11 +603,32 @@ def work(self, item_id):
     item.note = frame.environ
     item.state.other()
     frame.missing()
+    item.label = "x"
+
+
+def export():
+    files = client("files")
+    files.put(Bucket=BUCKET)
+    with backup() as files:
+        files.put(Bucket=BUCKET)
+
+
+def send(files):
+    files.put(Bucket=BUCKET)
 
 
 @app.task
 def plain(self):
     self.retry()
+
+
+@app.task
+def again():
+    pass
+
+
+again = None
+again.delay()
 "#;
 
 /// The lines of [`facts`] but those of entry points and configuration
@@ -630,43 +653,45 @@ fn effects_are_found_through_rules_and_the_types_rules_give() {
     let found = effects_and_fields(&[("app.py", STORE_APP), ("lib.py", lib)]);
     let expected = [
         r#"{"id":"effect:app-item-callee-now","site":"site:app-item-callee-now","in":{"module":"app","name":"Item"},"kind":"clock"}"#,
-        "  @app.py:29 when = now()",
+        "  @app.py:30 when = now()",
         r#"{"id":"effect:app-item-init-write-receiver-other-state","site":"site:app-item-init-write-receiver-other-state","in":{"module":"app","name":"Item.__init__"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"},"field":"state"}},"values":[{"literal":"\"copied\""}]}"#,
-        "  @app.py:33 other.state = \"copied\"",
+        "  @app.py:35 other.state = \"copied\"",
         r#"{"id":"effect:app-work-callee-files-put-0","site":"site:app-work-callee-files-put-0","in":{"module":"app","name":"work"},"kind":"write","on":{"config":"config:bucket"},"source":{"pack":{"id":"pack:frame","unchecked":true}}}"#,
-        "  @app.py:57 files.put(Bucket=BUCKET)",
+        "  @app.py:59 files.put(Bucket=BUCKET)",
         r#"{"id":"effect:app-work-callee-files-put-1","site":"site:app-work-callee-files-put-1","in":{"module":"app","name":"work"},"kind":"write","source":{"pack":{"id":"pack:frame","unchecked":true}}}"#,
-        "  @app.py:69 files.put()",
+        "  @app.py:71 files.put()",
         r#"{"id":"effect:app-work-callee-now-0","site":"site:app-work-callee-now-0","in":{"module":"app","name":"work"},"kind":"clock"}"#,
-        "  @app.py:53 item.state = Status.DONE if now() else \"late\"",
+        "  @app.py:55 item.state = Status.DONE if now() else \"late\"",
         r#"{"id":"effect:app-work-callee-now-1","site":"site:app-work-callee-now-1","in":{"module":"app","name":"work"},"kind":"clock"}"#,
-        "  @app.py:63 stale = s.query(Item).filter(Item.stamp < now()).filter_by(key=\"k\").all()",
+        "  @app.py:65 stale = s.query(Item).filter(Item.stamp < now()).filter_by(key=\"k\").all()",
         r#"{"id":"effect:app-work-callee-post-0","site":"site:app-work-callee-post-0","in":{"module":"app","name":"work"},"kind":"request","on":{"config":"config:hook"},"timeout":2500}"#,
-        "  @app.py:59 post(HOOK, timeout=2.5)",
+        "  @app.py:61 post(HOOK, timeout=2.5)",
         r#"{"id":"effect:app-work-callee-post-1","site":"site:app-work-callee-post-1","in":{"module":"app","name":"work"},"kind":"request","on":{"named":"http://x"}}"#,
-        "  @app.py:60 post(\"http://x\")",
+        "  @app.py:62 post(\"http://x\")",
         r#"{"id":"effect:app-work-callee-post-2","site":"site:app-work-callee-post-2","in":{"module":"app","name":"work"},"kind":"request"}"#,
-        "  @app.py:70 post(frame.environ)",
+        "  @app.py:72 post(frame.environ)",
         r#"{"id":"effect:app-work-callee-s-add","site":"site:app-work-callee-s-add","in":{"module":"app","name":"work"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"}}}}"#,
-        "  @app.py:55 s.add(item)",
+        "  @app.py:57 s.add(item)",
         r#"{"id":"effect:app-work-callee-s-commit","site":"site:app-work-callee-s-commit","in":{"module":"app","name":"work"},"kind":"flush"}"#,
-        "  @app.py:56 s.commit()",
+        "  @app.py:58 s.commit()",
         r#"{"id":"effect:app-work-callee-s-get-0","site":"site:app-work-callee-s-get-0","in":{"module":"app","name":"work"},"kind":"read","on":{"store":{"class":{"module":"app","name":"Item"}}}}"#,
-        "  @app.py:51 item: Item = s.get(Item, item_id)",
+        "  @app.py:53 item: Item = s.get(Item, item_id)",
         r#"{"id":"effect:app-work-callee-s-get-1","site":"site:app-work-callee-s-get-1","in":{"module":"app","name":"work"},"kind":"read"}"#,
-        "  @app.py:64 s.get(Plain, 1)",
+        "  @app.py:66 s.get(Plain, 1)",
         r#"{"id":"effect:app-work-callee-s-query-filter-filter-by-all","site":"site:app-work-callee-s-query-filter-filter-by-all","in":{"module":"app","name":"work"},"kind":"read","on":{"store":{"class":{"module":"app","name":"Item"}}}}"#,
-        "  @app.py:63 stale = s.query(Item).filter(Item.stamp < now()).filter_by(key=\"k\").all()",
+        "  @app.py:65 stale = s.query(Item).filter(Item.stamp < now()).filter_by(key=\"k\").all()",
         r#"{"id":"effect:app-work-callee-self-retry","site":"site:app-work-callee-self-retry","in":{"module":"app","name":"work"},"kind":"send","on":{"entry":"entry:task-app-work"}}"#,
-        "  @app.py:62 self.retry()",
+        "  @app.py:64 self.retry()",
         r#"{"id":"effect:app-work-callee-work-delay","site":"site:app-work-callee-work-delay","in":{"module":"app","name":"work"},"kind":"send","on":{"entry":"entry:task-app-work"},"raises":[{"package":{"pin":"pin:frame"},"module":"frame","name":"Error"}]}"#,
-        "  @app.py:61 work.delay(1)",
+        "  @app.py:63 work.delay(1)",
+        r#"{"id":"effect:app-work-write-receiver-item-label","site":"site:app-work-write-receiver-item-label","in":{"module":"app","name":"work"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"},"field":"label"}},"values":[{"literal":"\"x\""}]}"#,
+        "  @app.py:76 item.label = \"x\"",
         r#"{"id":"effect:app-work-write-receiver-item-note-0","site":"site:app-work-write-receiver-item-note-0","in":{"module":"app","name":"work"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"},"field":"note"}}}"#,
-        "  @app.py:54 item.note = f\"{item_id}\"",
+        "  @app.py:56 item.note = f\"{item_id}\"",
         r#"{"id":"effect:app-work-write-receiver-item-note-1","site":"site:app-work-write-receiver-item-note-1","in":{"module":"app","name":"work"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"},"field":"note"}}}"#,
-        "  @app.py:71 item.note = frame.environ",
+        "  @app.py:73 item.note = frame.environ",
         r#"{"id":"effect:app-work-write-receiver-item-state","site":"site:app-work-write-receiver-item-state","in":{"module":"app","name":"work"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"},"field":"state"}},"values":[{"member":{"module":"app","name":"Status.DONE"}},{"literal":"\"late\""}]}"#,
-        "  @app.py:53 item.state = Status.DONE if now() else \"late\"",
+        "  @app.py:55 item.state = Status.DONE if now() else \"late\"",
         r#"{"id":"field:app-item-stamp","owner":{"module":"app","name":"Item"},"name":"stamp","tests":["effect:app-work-callee-s-query-filter-filter-by-all"],"implicit":"frame/rule:store-frame-store"}"#,
         "  @app.py:24 stamp = Column(str, onupdate=now)",
         r#"{"id":"field:app-item-state","owner":{"module":"app","name":"Item"},"name":"state","tests":["ob:app-work-condition-item-state-status-new"],"writes":["effect:app-item-init-write-receiver-other-state","effect:app-work-write-receiver-item-state"]}"#,

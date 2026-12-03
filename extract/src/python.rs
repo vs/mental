@@ -24,7 +24,7 @@ use mental_model::{
     Entry, External, Field, Kind, Obligation, ObligationKind, Outcome, Package, Pin, Reason,
     RuleKind, Setting, Site, SiteKind, Slug, Source, Touched, slugify,
 };
-use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
+use ruff_text_size::{TextLen, TextRange, TextSize};
 
 use crate::pack::{self, Declared, Generated, Installed};
 
@@ -462,12 +462,20 @@ impl Analysis<'_> {
             raised: &raised,
         };
         let mut effects = facts::Kept::new();
-        for ((file, syntax), context) in self.files.iter().zip(&syntaxes).zip(&contexts) {
-            for (effect, range) in effects::effects(context, syntax, &known) {
+        let mut queries = Vec::new();
+        for (index, ((file, syntax), context)) in
+            self.files.iter().zip(&syntaxes).zip(&contexts).enumerate()
+        {
+            for (effect, range, call) in effects::effects(context, syntax, &known) {
+                if let (Some(call), EffectKind::Read, Some(Touched::Store { class, field: None })) =
+                    (call, effect.kind, &effect.on)
+                {
+                    queries.push((index, effect.id.clone(), call, class.clone()));
+                }
                 effects.add(&effect.id.clone(), effect, file, range);
             }
         }
-        let tests = self.field_tests(&contexts, &syntaxes, &lookup, &effects);
+        let tests = self.field_tests(&contexts, &syntaxes, &lookup, &queries);
         effects.finish(&mut found.effects, &mut found.anchors);
         for (field, file, range) in fields::tracked(&self.unit.id, &lookup, &found.effects, &tests)
         {
@@ -542,13 +550,20 @@ impl Analysis<'_> {
     }
 
     /// What tests each stored field: each condition that reads it, and each
-    /// read of a stored class whose query filters on it.
+    /// read of a stored class among `queries` whose query filters on it;
+    /// a query is a read's file, ID, call and class. A call site has one
+    /// effect at most, so each query's effect is kept.
     fn field_tests(
         &self,
         contexts: &[facts::Context],
         syntaxes: &[facts::Syntax],
         lookup: &lookup::Lookup,
-        effects: &facts::Kept<Effect>,
+        queries: &[(
+            usize,
+            mental_model::Id,
+            &ruff_python_ast::ExprCall,
+            Definition,
+        )],
     ) -> Vec<(fields::FieldOf, mental_model::Id)> {
         let obligations = listed_obligations(self.unit, self.files);
         let mut tests = Vec::new();
@@ -560,22 +575,11 @@ impl Analysis<'_> {
                 let read = fields::read_in(context, lookup, syntax, *range);
                 tests.extend(read.into_iter().map(|field| (field, obligation.id.clone())));
             }
-            for effect in effects.records() {
-                if let (EffectKind::Read, Some(Touched::Store { class, field: None })) =
-                    (effect.kind, &effect.on)
-                {
-                    let call = syntax.calls.iter().find(|(call, _)| {
-                        context
-                            .site(call.range(), SiteKind::Callee)
-                            .map(|(site, _)| site)
-                            == Some(&effect.site)
-                    });
-                    if let Some((call, _)) = call {
-                        let filtered = fields::filtered(context, lookup, syntax, call, class);
-                        tests.extend(filtered.into_iter().map(|field| (field, effect.id.clone())));
-                    }
-                }
-            }
+        }
+        for (index, id, call, class) in queries {
+            let filtered =
+                fields::filtered(&contexts[*index], lookup, &syntaxes[*index], call, class);
+            tests.extend(filtered.into_iter().map(|field| (field, id.clone())));
         }
         tests
     }

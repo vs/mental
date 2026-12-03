@@ -42,6 +42,8 @@ pub(super) struct Lookup<'a> {
     /// Each name assigned once, with the file and the value.
     assigned: BTreeMap<Definition, Option<(usize, &'a Expr)>>,
     members: BTreeSet<Definition>,
+    /// Each name with one binding in its scope.
+    once_bound: BTreeSet<Definition>,
     /// Each stored class, with the store rule and its pack.
     pub(super) stores: BTreeMap<Definition, Store<'a>>,
     /// Each stored field, by its class and name.
@@ -58,16 +60,30 @@ impl<'a> Lookup<'a> {
             functions: BTreeMap::new(),
             assigned: BTreeMap::new(),
             members: BTreeSet::new(),
+            once_bound: BTreeSet::new(),
             stores: BTreeMap::new(),
             fields: BTreeMap::new(),
         };
+        let mut bindings: BTreeMap<&Definition, usize> = BTreeMap::new();
+        for at in syntaxes.iter().flat_map(|syntax| &syntax.bound) {
+            *bindings.entry(at).or_default() += 1;
+        }
+        lookup.once_bound = bindings
+            .iter()
+            .filter(|(_, count)| **count == 1)
+            .map(|(at, _)| (*at).clone())
+            .collect();
         let mut classes = Vec::new();
         for (file, syntax) in syntaxes.iter().enumerate() {
             lookup
                 .functions
                 .extend(syntax.functions.iter().map(|(at, def)| (at.clone(), *def)));
             for (at, value, _) in &syntax.assigned {
-                once(&mut lookup.assigned, at, (file, *value));
+                if lookup.once_bound.contains(at) {
+                    once(&mut lookup.assigned, at, (file, *value));
+                } else {
+                    lookup.assigned.insert(at.clone(), None);
+                }
             }
             classes.extend(syntax.classes.iter().map(|(class, at)| (file, *class, at)));
         }
@@ -88,14 +104,18 @@ impl<'a> Lookup<'a> {
         for (context, syntax) in contexts.iter().zip(syntaxes) {
             lookup.types_of(context, syntax);
         }
-        lookup.stored(contexts, &classes);
+        lookup.stored(contexts, syntaxes, &classes);
         lookup
     }
 
     /// The types the rules of `context` give its decorated functions, their
-    /// first parameters and the names it assigns from a call.
+    /// first parameters and the names it assigns from a call, each bound
+    /// once in its scope.
     fn types_of(&mut self, context: &Context<'a>, syntax: &Syntax<'a>) {
         for (def, at) in &syntax.decorated {
+            if !self.once_bound.contains(at) {
+                continue;
+            }
             for decorator in &def.decorator_list {
                 let expression = &decorator.expression;
                 let (_, rules) = context
@@ -120,7 +140,10 @@ impl<'a> Lookup<'a> {
             }
         }
         for (at, value, _) in &syntax.assigned {
-            let Some(call) = value.as_call_expr() else {
+            let Some(call) = value
+                .as_call_expr()
+                .filter(|_| self.once_bound.contains(at))
+            else {
                 continue;
             };
             let (_, rules) = context
@@ -142,10 +165,13 @@ impl<'a> Lookup<'a> {
 
     /// The stored classes among `classes`, each with its file and node, and
     /// their stored fields: a class is stored when a base is a name
-    /// assigned from a call a store rule is about, or is a stored class.
+    /// assigned from a call a store rule is about, or is a stored class;
+    /// its stored fields are the attributes its body assigns a call of the
+    /// rule's `field`, plainly or with an annotation.
     fn stored(
         &mut self,
         contexts: &[Context<'a>],
+        syntaxes: &[Syntax<'a>],
         classes: &[(usize, &'a StmtClassDef, &Definition)],
     ) {
         loop {
@@ -166,17 +192,18 @@ impl<'a> Lookup<'a> {
                 break;
             }
         }
-        for (file, class, at) in classes {
-            let Some(store) = self.stores.get(*at).copied() else {
+        for (file, _, class) in classes {
+            let Some(store) = self.stores.get(*class).copied() else {
                 continue;
             };
             let context = &contexts[*file];
-            for stmt in &class.body {
-                let Some(assign) = stmt.as_assign_stmt() else {
-                    continue;
-                };
-                let named = assign.targets[0].as_name_expr();
-                let Some((target, call)) = named.zip(assign.value.as_call_expr()) else {
+            for (at, value, range) in &syntaxes[*file].assigned {
+                let attribute = at
+                    .name
+                    .strip_prefix(&class.name)
+                    .and_then(|rest| rest.strip_prefix('.'));
+                let attribute = attribute.filter(|name| !name.contains('.'));
+                let Some((attribute, call)) = attribute.zip(value.as_call_expr()) else {
                     continue;
                 };
                 let made = context.site(call.range(), SiteKind::Callee);
@@ -195,10 +222,10 @@ impl<'a> Lookup<'a> {
                     .and_then(|selector| select(selector, &Place::Call(call), context.text))
                     .map(|_| &store.rule.id);
                 self.fields.insert(
-                    ((*at).clone(), target.id.to_string()),
+                    ((*class).clone(), attribute.to_owned()),
                     Stored {
                         file: *file,
-                        range: assign.range,
+                        range: *range,
                         implicit,
                         pack: store.pack,
                     },

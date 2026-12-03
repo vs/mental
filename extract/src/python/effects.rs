@@ -30,12 +30,13 @@ pub(super) struct Known<'a> {
     pub(super) raised: &'a BTreeMap<Definition, External>,
 }
 
-/// The effects of one file, each with the range of its site.
-pub(super) fn effects(
+/// The effects of one file, each with the range of its site and, for a
+/// call, the call.
+pub(super) fn effects<'s>(
     context: &Context,
-    syntax: &Syntax,
+    syntax: &Syntax<'s>,
     known: &Known,
-) -> Vec<(Effect, TextRange)> {
+) -> Vec<(Effect, TextRange, Option<&'s ExprCall>)> {
     let mut found = Vec::new();
     for (call, within) in &syntax.calls {
         let Some((site, outcome)) = context.site(call.range(), SiteKind::Callee) else {
@@ -93,7 +94,7 @@ pub(super) fn effects(
                         unchecked,
                     },
                 };
-                found.push((effect, call.range()));
+                found.push((effect, call.range(), Some(*call)));
             }
         }
     }
@@ -131,7 +132,7 @@ pub(super) fn effects(
                 unchecked: false,
             },
         };
-        found.push((effect, target.range()));
+        found.push((effect, target.range(), None));
     }
     found
 }
