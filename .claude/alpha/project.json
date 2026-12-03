@@ -398,6 +398,7 @@
       "path": "mentaldbg",
       "kind": "cli",
       "stack": "rust",
+      "run": "mise run viewer",
       "traits": {
         "has_ui": false,
         "deployed": false,
@@ -412,6 +413,7 @@
       "path": "viewer",
       "kind": "frontend",
       "stack": "typescript",
+      "run": "mise run viewer",
       "traits": {
         "has_ui": true,
         "deployed": false,

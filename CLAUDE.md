@@ -138,7 +138,7 @@ Code: `mentaldbg/**/*.rs`. Tests: `mentaldbg/tests/**/*.rs`, `mentaldbg/**/tests
 | format_check | `cargo fmt --check` |
 | typecheck | `cargo check --all-targets` |
 | structure | `cargo machete` |
-| run | add when the entry point exists |
+| run | `mise run viewer` |
 
 ### viewer (typescript, `viewer/`)
 
@@ -153,7 +153,7 @@ Code: `viewer/**/*.ts`, `viewer/**/*.tsx`. Tests: `viewer/tests/**/*.ts`, `viewe
 | format_check | `pnpm biome format .` |
 | typecheck | `pnpm tsc --noEmit` |
 | structure | `pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .` |
-| run | add when the entry point exists |
+| run | `mise run viewer` |
 
 Not code: `examples/`, `docs/research/*/experiments/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
 
