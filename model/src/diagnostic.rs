@@ -10,6 +10,8 @@ use crate::{Id, Lines};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Code {
+    /// Every read of a configuration value has a default.
+    ConfigOptional,
     /// A declaration names a symbol the installed version of its package
     /// does not define where the declaration says.
     DeclarationSymbolMissing,
@@ -57,7 +59,8 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 14] = [
+    pub const ALL: [Code; 15] = [
+        Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
         Code::EnvironmentMissing,
@@ -89,7 +92,7 @@ impl Code {
             | Code::ProjectInvalid
             | Code::ProjectMissing
             | Code::PythonVersionUnknown => Severity::Error,
-            Code::ModuleOptional | Code::SyntaxError => Severity::Warning,
+            Code::ConfigOptional | Code::ModuleOptional | Code::SyntaxError => Severity::Warning,
         }
     }
 }
