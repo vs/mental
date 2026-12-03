@@ -30,7 +30,7 @@ The owner wants to see a model: get an overview, move through it, follow what le
 | F13 | The code behind the focused element shows beside the picture. | Given a site focused, then the code panel shows its file with the anchored lines highlighted and in view, the anchor's status, and, through `serve`, a `vscode://file/…` link that opens the file at that line (a dropped folder gives the browser no absolute path, so there the path and line are shown as text to copy); a `moved` anchor is marked as a warning and a `broken` one as a violation, with the stored quote shown. Clicking a line that an anchor covers focuses that record. | `viewer/src/panels/Code.test.tsx::f13_*` (unit, under jsdom, since the generated CI job has no browser); `viewer/tests/e2e/navigate.spec.ts::f13_code_beside_the_picture` |
 | F14 | The viewer follows the model as it is rebuilt. | Given the viewer open through `serve`, when `.mental/` is replaced by a build, or an anchored source file is edited, then the picture shows the new state within 2 s; the focus stays when its ID still exists and moves to the nearest ancestor in the snapshot's tree that does when it does not. | `viewer/src/state/reload.test.ts::f14_*` (unit); `viewer/tests/e2e/reload.spec.ts::f14_rebuild`, `::f14_source_edit_marks_moved` |
 | F15 | Everything in the picture is also reachable without it. | Given the viewer, then every node can be reached, opened and focused in the tree panel by keyboard alone, and axe finds no violation in the panels. | `viewer/tests/e2e/panels.spec.ts::f15_keyboard_only`, `::f15_axe_finds_nothing` (end-to-end, axe) |
-| F16 | Speed is measured, on a model the size of a real project. | Given a generated model of 5,000 sites in 500 files, when `mise run viewer:bench` runs, then it reports the time to build the snapshot (native and WebAssembly), to the first picture, to change focus, and the 99th-percentile frame time while panning. Targets: 0.5 s and 1.5 s, 1 s, 100 ms, 16.7 ms. | `viewer/bench/bench.spec.ts`, `mentaldbg/examples/bench.rs` (measurement; not a CI gate, see Decisions). Measured in [research](research.md#6-measured): all met but the first picture, 3.8 s |
+| F16 | Speed is measured, on a model the size of a real project. | Given a generated model of 5,000 sites in 500 files, when `mise run viewer:bench` runs, then it reports the time to build the snapshot (native and WebAssembly), to the first picture, to the whole picture on a first visit and after a reload, to change focus, and the 99th-percentile frame time while panning. Targets: 0.5 s and 1.5 s, 1 s, none and 1 s, 100 ms, 16.7 ms. | `viewer/bench/bench.spec.ts`, `mentaldbg/examples/bench.rs` (measurement; not a CI gate, see Decisions). Measured in [research](research.md#6-measured): the first picture 0.68 s; the whole picture 3.8 s on a first visit, and after a reload 0.78 s in two runs of three and 1.3 s in the third |
 
 ## Design
 
@@ -64,7 +64,7 @@ The renderer draws a placed scene in a skin and never sees a snapshot.
 
 **View state.** The focus (one node key), the set of open nodes, the trace direction if any, the camera. The focus and the open set are in the URL.
 
-**Providers.** A stage provider is a function from snapshot and view state to placed scene; a skin is data. Both are modules of the viewer today. They take and return only plain data, so the same two contracts can later be given to other authors; nothing is built for loading them.
+**Providers.** A stage provider is a function from snapshot and view state to placed scene, which it also hands over part by part as each container is placed; a skin is data. Both are modules of the viewer today. They take and return only plain data, so the same two contracts can later be given to other authors; nothing is built for loading them.
 
 ### Where the code goes
 
@@ -110,6 +110,8 @@ viewer/                 a new TypeScript component
 | The server stops answering | each request has a 5 s timeout; the viewer keeps the picture, shows "not connected" and retries the revision check every second |
 | `.mental/` is read in the middle of a build | `mentalc` moves finished files into place, so a read sees old or new files; when the files read do not agree (a record with no anchor file, a version mismatch), the viewer keeps the last good snapshot and reads again at the next revision |
 | A layout does not finish in 10 s | the worker is stopped and started again; the container shows that it could not be laid out and how many boxes it holds, and stays closed |
+| A container is still being laid out | the rest of the picture is drawn; its open box says "laying out…" until its layout arrives |
+| The page's local storage is full when a layout is to be kept | the kept layouts are dropped and the new one is kept; one too big for the storage is used and not kept. A kept layout that does not read is dropped and laid out again |
 | The browser has neither WebGL2 nor WebGPU | the picture's place says so; the tree, details and code panels work |
 | A request to `serve` from another origin or host, or for another path | refused with 403 or 404; nothing outside the project's listed files is ever read |
 
@@ -145,7 +147,8 @@ viewer/                 a new TypeScript component
 | The end-to-end tests run under `mise run viewer:e2e`, outside CI | Claude, while building; the owner's yes, 2026-12-03 | CI's generated viewer job has neither a browser nor Rust; recorded in CONTRIBUTING's Exceptions table |
 | F6's drop is tested under jsdom, not in a browser | Claude, while building | Playwright cannot hand a page a dropped directory with its handles |
 | The picture leaves a `picture-drawn` mark after each draw | Claude, while building | the bench reads the page's times from it, and DevTools profiles show it |
-| The first picture's miss of its 1 s target on 5,000 sites is reported, not fixed | Claude, while building; **the fix is the owner's to choose** | ELK lays out a 546-box container in one pass in about 3.5 s; [research](research.md#6-measured) lists the ways out |
+| Each container is drawn as its layout arrives, and each layout is kept in the page's local storage under its graph's SHA-256 digest; the first picture is the first draw, and a reload's whole picture has the 1 s target | the owner's choice, 2026-12-03, of the ways out in [research](research.md#6-measured) | ELK lays out a 546-box container in one pass in about 3.5 s, and the first picture waited for it. The first visit to such a container still waits for its layout; a reload, or a rebuild that leaves the container as it was, does not. Storage is per origin, so a `serve` on a new port starts empty |
+| The app leaves a `scene-placed` mark when the stage has placed every container | Claude, while building | the bench times the whole picture from it |
 
 **Open product areas this feature touches**, each the owner's to settle: `/alpha:update ui`, `/alpha:update accessibility`, `/alpha:update performance`. Until then this specification's own requirements (F10, F15, F16) stand in for them. The two new components are added with `/alpha:update add the components mentaldbg (rust, cli) and viewer (typescript)`.
 

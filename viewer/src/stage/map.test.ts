@@ -55,9 +55,18 @@ function laidOut(scene: PlacedScene, key: Key) {
   return container;
 }
 
+/** Nothing to do with a scene shown before the stage finishes. */
+const ignore = () => {};
+
 test("f8_closed_unit_shows_files_pins_stdlib_modules", async () => {
   const store = index(snapshotOf("report-jobs"));
-  const scene = await mapStage(store, initialView(store), rowLayout(), null);
+  const scene = await mapStage(
+    store,
+    initialView(store),
+    rowLayout(),
+    null,
+    ignore,
+  );
   expect(scene.root).toBe("reports");
   expect([...scene.containers.keys()]).toEqual(["reports", UNIT]);
   const unit = laidOut(scene, UNIT);
@@ -82,13 +91,46 @@ test("f8_closed_unit_shows_files_pins_stdlib_modules", async () => {
   ).toBe(store.problems(TASKS));
 });
 
+test("each container is shown as soon as its layout arrives", async () => {
+  const store = index(snapshotOf("report-jobs"));
+  const row = rowLayout();
+  let releaseUnit = () => {};
+  const layout: Layout = (graph) =>
+    graph.id === UNIT
+      ? new Promise((resolve) => {
+          releaseUnit = () => resolve(row(graph));
+        })
+      : row(graph);
+  const shownScenes: PlacedScene[] = [];
+  const done = mapStage(store, initialView(store), layout, null, (scene) =>
+    shownScenes.push(scene),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(shownScenes.map((scene) => [...scene.containers.keys()])).toEqual([
+    ["reports"],
+  ]);
+  releaseUnit();
+  const scene = await done;
+  expect(shownScenes.map((scene) => [...scene.containers.keys()])).toEqual([
+    ["reports"],
+    ["reports", UNIT],
+  ]);
+  expect(shownScenes.at(-1)).toEqual(scene);
+});
+
 test("f8_opening_a_file_moves_nothing_else", async () => {
   const store = index(snapshotOf("report-jobs"));
   const layout = rowLayout();
-  const before = await mapStage(store, initialView(store), layout, null);
+  const before = await mapStage(
+    store,
+    initialView(store),
+    layout,
+    null,
+    ignore,
+  );
   const laidOutBefore = layout.graphs.length;
   const view = toggle(initialView(store), TASKS);
-  const after = await mapStage(store, view, layout, before);
+  const after = await mapStage(store, view, layout, before, ignore);
   expect(layout.graphs.length - laidOutBefore).toBe(1);
   expect(layout.graphs.at(-1)?.id).toBe(TASKS);
   const place = (box: Box) => [box.key, box.x, box.y, box.width, box.height];
@@ -116,12 +158,25 @@ test("a closed box's container is dropped and a reopened one is kept", async () 
     ),
     layout,
     null,
+    ignore,
   );
   expect(opened.containers.has(TASKS)).toBe(true);
-  const closed = await mapStage(store, initialView(store), layout, opened);
+  const closed = await mapStage(
+    store,
+    initialView(store),
+    layout,
+    opened,
+    ignore,
+  );
   expect(closed.containers.has(TASKS)).toBe(false);
   const count = layout.graphs.length;
-  await mapStage(store, toggle(initialView(store), TASKS), layout, opened);
+  await mapStage(
+    store,
+    toggle(initialView(store), TASKS),
+    layout,
+    opened,
+    ignore,
+  );
   expect(layout.graphs.length).toBe(count);
 });
 
@@ -131,13 +186,25 @@ test("f8_failed_layout_marks_the_container", async () => {
     if (graph.id === UNIT) throw new Error("the layout took longer than 10 s");
     return rowLayout()(graph);
   };
-  const scene = await mapStage(store, initialView(store), failing, null);
+  const scene = await mapStage(
+    store,
+    initialView(store),
+    failing,
+    null,
+    ignore,
+  );
   expect(scene.containers.get(UNIT)).toEqual({
     key: UNIT,
     failed: "the layout took longer than 10 s",
     boxes: 51,
   });
-  const again = await mapStage(store, initialView(store), rowLayout(), scene);
+  const again = await mapStage(
+    store,
+    initialView(store),
+    rowLayout(),
+    scene,
+    ignore,
+  );
   expect(again.containers.get(UNIT)).toEqual(scene.containers.get(UNIT));
 });
 
@@ -150,7 +217,7 @@ async function unitAfter(change: (laid: ElkNode) => ElkNode) {
     return graph.id === UNIT ? change(laid) : laid;
   };
   return (
-    await mapStage(store, initialView(store), layout, null)
+    await mapStage(store, initialView(store), layout, null, ignore)
   ).containers.get(UNIT);
 }
 
@@ -205,6 +272,7 @@ test("a container ELK gives no children is empty", async () => {
     initialView(store),
     async ({ children: _, ...graph }) => ({ ...graph, width: 48, height: 48 }),
     null,
+    ignore,
   );
   expect(empty.containers.get("s")).toEqual({
     key: "s",
@@ -223,6 +291,7 @@ test("a layout that rejects with no Error still names the failure", async () => 
     initialView(store),
     () => Promise.reject("worker gone"),
     null,
+    ignore,
   );
   expect(scene.containers.get("reports")).toEqual({
     key: "reports",
@@ -234,7 +303,7 @@ test("a layout that rejects with no Error still names the failure", async () => 
 test("a box's size depends on the model, never on the view", async () => {
   const store = index(snapshotOf("report-jobs"));
   const layout = rowLayout();
-  await mapStage(store, initialView(store), layout, null);
+  await mapStage(store, initialView(store), layout, null, ignore);
   const sizes = (graph: ElkNode | undefined) =>
     (graph?.children ?? []).map((child) => [
       child.id,
@@ -242,7 +311,13 @@ test("a box's size depends on the model, never on the view", async () => {
       child.height,
     ]);
   const first = sizes(layout.graphs.find((graph) => graph.id === UNIT));
-  await mapStage(store, toggle(initialView(store), TASKS), layout, null);
+  await mapStage(
+    store,
+    toggle(initialView(store), TASKS),
+    layout,
+    null,
+    ignore,
+  );
   const second = sizes(
     layout.graphs.filter((graph) => graph.id === UNIT).at(-1),
   );
@@ -347,7 +422,7 @@ function shown(
 }
 
 async function sceneOf(store: Store, view: ViewState) {
-  return mapStage(store, view, rowLayout(), null);
+  return mapStage(store, view, rowLayout(), null, ignore);
 }
 
 test("f9_folding_keeps_bundles_between_visible_boxes", async () => {

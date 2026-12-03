@@ -272,7 +272,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
 
 - Files: create `viewer/bench/generate.ts`, `viewer/bench/bench.spec.ts`, `viewer/bench/playwright.config.ts`, `mentaldbg/examples/bench.rs` (an example, since an ignored test is a skipped one); change `mise.toml` (task `viewer:bench`), `viewer/src/panels/Picture.tsx` (a `picture-drawn` mark per draw), `docs/alpha/features/2026-11-29-model-viewer/research.md` (a "Measured" section).
 - Interfaces: `generate(sites: number, files: number): ProjectFile[]` makes a canonical model by repeating report-jobs' sites under new names.
-- As built: the core's WebAssembly time is taken in Node's V8, since the page runs it inside a bundled worker. The bench found the picture redrawing every second (fixed in its own commit).
+- As built: the core's WebAssembly time is taken in Node's V8, since the page runs it inside a bundled worker. The bench found the picture redrawing every second (fixed in its own commit). After the owner chose how to speed up the first picture (2026-12-03), the bench also times the whole picture on a first visit and after a reload, from a `scene-placed` mark the app leaves.
 - Steps:
   1. Write the bench: 5,000 sites in 500 files; the time of `snapshot` natively and of `buildSnapshot` in Chromium; from navigation to the first picture; from a click to the new focus drawn; the 99th-percentile frame time over 300 frames of panning. Each line prints the number and its target: 0.5 s, 1.5 s, 1 s, 100 ms, 16.7 ms.
   2. Run `mise run viewer:bench` three times. Expected: five numbers each run. Write them, the machine and the date into research.md. A missed target is reported to the owner with the profile of where the time goes, not fixed here.

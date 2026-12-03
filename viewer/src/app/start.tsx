@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { coreClient } from "../core/client.js";
 import { serverSource } from "../core/source.js";
-import { browserElk, elkLayout } from "../stage/layout.js";
+import { browserElk, elkLayout, keptLayout } from "../stage/layout.js";
 import { App } from "./App.js";
 
 /** How long one container's layout may take. */
@@ -9,7 +9,8 @@ const LAYOUT_MS = 10_000;
 
 /**
  * Starts the viewer in `root`: the project of the server that sent the
- * page, the core in a worker, and ELK in a worker of its own.
+ * page, the core in a worker, and ELK in a worker of its own, its layouts
+ * kept in the page's local storage.
  */
 export function start(root: HTMLElement | null): void {
   if (root === null) {
@@ -24,7 +25,7 @@ export function start(root: HTMLElement | null): void {
     <App
       source={serverSource("")}
       build={coreClient(worker)}
-      layout={elkLayout(LAYOUT_MS, browserElk)}
+      layout={keptLayout(elkLayout(LAYOUT_MS, browserElk), localStorage)}
     />,
   );
 }

@@ -779,7 +779,7 @@ Resolution outcomes per site kind and root causes per repository; LLM calls and 
 | **Reading commits without a checkout; several repositories; sharing models; a pack registry** | — |
 | **Deployment** | artifacts, launches, configuration inputs and replica counts, read from Dockerfiles and compose files; the chain from source to running process, checked against a deployed artifact's digest; a space of alternative deployments |
 | **Observed traces** | aligning logs and tracing data with model steps |
-| **The viewer's trace half; the desktop product; more languages** | The model half is built ([13](#13-mentaldbg-and-the-viewer)). On a generated model of 5,000 sites its first picture takes 3.8 s against a 1 s target, held up by laying out a 546-box container ([measured](alpha/features/2026-11-29-model-viewer/research.md#6-measured)). Java's sites are decided ([6.7](#67-java-sites)) and [`examples/report-jobs-java`](../examples/report-jobs-java/) has its reference; its build model and checker are open |
+| **The viewer's trace half; the desktop product; more languages** | The model half is built ([13](#13-mentaldbg-and-the-viewer)). On a generated model of 5,000 sites its first picture takes 0.7 s, but the whole picture waits 3.8 s on a first visit for a 546-box container's layout; a reload uses the kept layout ([measured](alpha/features/2026-11-29-model-viewer/research.md#6-measured)). Java's sites are decided ([6.7](#67-java-sites)) and [`examples/report-jobs-java`](../examples/report-jobs-java/) has its reference; its build model and checker are open |
 
 ### 15.2 Experiments
 

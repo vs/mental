@@ -268,4 +268,19 @@ How each is taken:
 - Keep layouts across reloads, keyed by the container's contents.
 - Measure elk-rs, from section 3.
 
+**After the owner's choice (2026-12-03): each container is drawn as its layout arrives, and layouts are kept in local storage.** The same machine and model, Chrome 158.0.8127.108, three runs with the machine's load average under 5 (runs with the load above 20 were thrown away: they doubled the first visit and the frame time):
+
+| Measure | Target | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| Navigation to the first picture | 1,000 ms | 690 ms | 681 ms | 680 ms |
+| Navigation to the whole picture, first visit | none | 3,835 ms | 3,794 ms | 3,822 ms |
+| Reload to the whole picture | 1,000 ms | 778 ms | 777 ms | 1,275 ms |
+| A click in the tree to the new focus drawn, median of 5 | 100 ms | 13.2 ms | 13.9 ms | 13.5 ms |
+| Frame time while panning, 99th percentile of 300 | 16.7 ms | 16.8 ms | 16.8 ms | 16.8 ms |
+
+- The first picture is the system's container with the unit's open box saying "laying out…"; on this model that is all there is to show until the unit's layout arrives.
+- The first visit still waits 3.8 s for the unit's layout, as before.
+- A reload reads the unit's kept layout, 1.26 MB of JSON, instead of laying it out. Two runs of three met the target; the third took 1.3 s, and its profile was not taken.
+- The whole picture is the first picture drawn after the app's `scene-placed` mark, which it leaves when the stage has placed every container.
+
 The bench also found a bug, which was fixed: the picture redrew every second with nothing changed. The revision poll re-rendered the app, and the picture's draw depended on the pick handler, a new function on each render. Each redraw rebuilt every label's texture on the GPU, a frame of about 400 ms. Before the fix, panning's 99th percentile was 417 ms.

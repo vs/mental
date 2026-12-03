@@ -67,9 +67,13 @@ export function App({ source: served, build, layout }: Props) {
     let live = true;
     const kept =
       placed.current?.store === loaded.store ? placed.current.scene : null;
-    mapStage(loaded.store, loaded.view, layout, kept).then((next) => {
-      placed.current = { store: loaded.store, scene: next };
+    const show = (next: PlacedScene) => {
       if (live) setScene(next);
+    };
+    mapStage(loaded.store, loaded.view, layout, kept, show).then((next) => {
+      placed.current = { store: loaded.store, scene: next };
+      // For profiles and `mise run viewer:bench`: when every container is placed.
+      performance.mark("scene-placed");
     });
     return () => {
       live = false;

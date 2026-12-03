@@ -74,6 +74,12 @@ async function shown() {
   await act(async () => {});
 }
 
+test("the app marks when the stage has placed the whole scene", async () => {
+  performance.clearMarks("scene-placed");
+  await shown();
+  expect(performance.getEntriesByName("scene-placed")).toHaveLength(1);
+});
+
 test("the app opens on the system, with its tree, picture and details", async () => {
   await shown();
   expect(screen.getByRole("tree")).toBeTruthy();

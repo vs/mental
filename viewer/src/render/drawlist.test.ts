@@ -338,6 +338,26 @@ test("a container that failed is noted in its open box and draws nothing inside"
   expect(frames({ root: "s", containers: rootFailed }).size).toBe(0);
 });
 
+test("an open box whose container is still being laid out says so", () => {
+  const scene = sceneWith(true);
+  const containers = new Map(scene.containers);
+  containers.delete("s/a");
+  const items = drawList({ ...scene, containers }, store, view("s"), null);
+  expect(items).toContainEqual({
+    kind: "text",
+    container: "s",
+    x: 8,
+    y: 26,
+    text: "laying out…",
+    style: "derived",
+  });
+  expect(items.some((item) => item.container === "s/a")).toBe(false);
+  const closed = drawList(sceneWith(false), store, view("s"), null);
+  expect(
+    closed.some((item) => item.kind === "text" && item.text === "laying out…"),
+  ).toBe(false);
+});
+
 test("report-jobs draws every box of the unit and its bundles", () => {
   const reportJobs = index(snapshotOf("report-jobs"));
   const unit = "reports/unit:reports";

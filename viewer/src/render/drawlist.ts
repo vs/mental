@@ -163,7 +163,10 @@ export function drawList(
   return items;
 }
 
-/** One box: its rect and label, a marker when it is closed over problems, a note when its container failed. */
+/**
+ * One box: its rect and label, a marker when it is closed over problems, and
+ * when it is open, a note while its container is laid out or after that failed.
+ */
 function boxItems(
   container: Key,
   box: Box,
@@ -213,15 +216,15 @@ function boxItems(
     );
   }
   const inner = scene.containers.get(box.key);
-  if (box.open && inner !== undefined && "failed" in inner) {
-    const note = failedNote(inner);
+  if (box.open && (inner === undefined || "failed" in inner)) {
+    const note = inner === undefined ? "laying out…" : failedNote(inner);
     items.push({
       kind: "text",
       container,
       x: box.x + 8,
       y: box.y + HEADER + 4,
       text: cut(note, box.width - 16),
-      style: "problem",
+      style: inner === undefined ? "derived" : "problem",
     });
   }
   return items;

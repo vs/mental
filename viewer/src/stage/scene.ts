@@ -63,11 +63,14 @@ export type Layout = (graph: ElkNode) => Promise<ElkNode>;
 
 /**
  * A stage provider: turns a model and a view into a placed scene. It may
- * reuse what `placed`, made from the same store, already holds.
+ * reuse what `placed`, made from the same store, already holds. It hands
+ * `show` the scene so far each time a part of it is placed, the whole scene
+ * last, and resolves to the whole scene.
  */
 export type Stage = (
   store: Store,
   view: ViewState,
   layout: Layout,
   placed: PlacedScene | null,
+  show: (scene: PlacedScene) => void,
 ) => Promise<PlacedScene>;

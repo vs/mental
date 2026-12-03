@@ -6,6 +6,7 @@ import type {
   Box,
   Container,
   Layout,
+  PlacedScene,
   Point,
   Port,
   Stage,
@@ -32,18 +33,30 @@ type Bundles = ReadonlyMap<string, { from: Key; to: Key; count: number }>;
  * The map stage: each shown container is laid out once, on its own, with
  * its children as boxes and the edges between them as bundles. A box's size
  * depends on the model alone, and an open box shows its container scaled to
- * fit it, so opening a box moves nothing else.
+ * fit it, so opening a box moves nothing else. Each container is shown as
+ * its layout arrives, so a large one holds up no other.
  */
-export const mapStage: Stage = async (store, view, layout, placed) => {
+export const mapStage: Stage = async (store, view, layout, placed, show) => {
   const keys = shown(store, view);
-  const containers = await Promise.all(
-    keys.map(async (key): Promise<[Key, Container]> => {
+  const done = new Map<Key, Container>();
+  const scene = (): PlacedScene => ({
+    root: store.root,
+    containers: new Map(
+      keys.flatMap((key): [Key, Container][] => {
+        const container = done.get(key);
+        return container === undefined ? [] : [[key, container]];
+      }),
+    ),
+  });
+  await Promise.all(
+    keys.map(async (key) => {
       const kept = placed?.containers.get(key);
       const base = kept ?? (await place(store, key, layout));
-      return [key, withView(base, store, view)];
+      done.set(key, withView(base, store, view));
+      show(scene());
     }),
   );
-  return { root: store.root, containers: new Map(containers) };
+  return scene();
 };
 
 /** The containers shown: the root's, and those of open boxes in them. */

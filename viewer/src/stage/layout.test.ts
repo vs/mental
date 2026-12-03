@@ -4,14 +4,183 @@ import { afterEach, expect, test, vi } from "vitest";
 import { snapshotOf } from "../../tests/reference.js";
 import { index } from "../state/store.js";
 import { initialView } from "../state/view.js";
-import { browserElk, type Engine, elkLayout } from "./layout.js";
+import { browserElk, type Engine, elkLayout, keptLayout } from "./layout.js";
 import { containerOf, mapStage } from "./map.js";
+import type { Layout } from "./scene.js";
 
 const UNIT = "reports/unit:reports";
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** Local storage with room for `room` characters, as a browser's quota. */
+class Shelf implements Storage {
+  readonly entries = new Map<string, string>();
+  constructor(
+    private readonly room = Number.POSITIVE_INFINITY,
+    private readonly refuse: DOMException | null = null,
+  ) {}
+  get length() {
+    return this.entries.size;
+  }
+  key(index: number) {
+    return [...this.entries.keys()][index] ?? null;
+  }
+  getItem(key: string) {
+    return this.entries.get(key) ?? null;
+  }
+  setItem(key: string, value: string) {
+    if (this.refuse !== null) throw this.refuse;
+    const used = [...this.entries]
+      .filter(([name]) => name !== key)
+      .reduce((sum, [name, text]) => sum + name.length + text.length, 0);
+    if (used + key.length + value.length > this.room) {
+      throw new DOMException(
+        "the quota has been exceeded",
+        "QuotaExceededError",
+      );
+    }
+    this.entries.set(key, value);
+  }
+  removeItem(key: string) {
+    this.entries.delete(key);
+  }
+  clear() {
+    this.entries.clear();
+  }
+}
+
+/** Lays a graph out as a box 10 wide per child, counting the graphs it lays out. */
+function counted(): Layout & { laid: string[] } {
+  const laid: string[] = [];
+  const layout = async (graph: ElkNode): Promise<ElkNode> => {
+    laid.push(graph.id);
+    return { ...graph, width: 10 * (graph.children ?? []).length, height: 10 };
+  };
+  return Object.assign(layout, { laid });
+}
+
+const graph = (id: string, children = 2): ElkNode => ({
+  id,
+  children: Array.from({ length: children }, (_, at) => ({
+    id: `${id}/${at}`,
+    width: 96,
+    height: 32,
+  })),
+});
+
+/** The names on `shelf` that hold layouts. */
+const kept = (shelf: Shelf) =>
+  [...shelf.entries.keys()].filter((name) => name.startsWith("mental.layout."));
+
+test("a layout is taken from the shelf after a reload", async () => {
+  const shelf = new Shelf();
+  const first = counted();
+  const laid = await keptLayout(first, shelf)(graph("c"));
+  expect(laid).toMatchObject({ id: "c", width: 20, height: 10 });
+  const reloaded = counted();
+  await expect(keptLayout(reloaded, shelf)(graph("c"))).resolves.toEqual(laid);
+  expect(reloaded.laid).toEqual([]);
+  expect(kept(shelf)).toHaveLength(1);
+});
+
+test("a graph that changed is laid out again", async () => {
+  const shelf = new Shelf();
+  const layout = counted();
+  const keeping = keptLayout(layout, shelf);
+  await keeping(graph("c", 2));
+  await expect(keeping(graph("c", 3))).resolves.toMatchObject({ width: 30 });
+  expect(layout.laid).toEqual(["c", "c"]);
+  expect(kept(shelf)).toHaveLength(2);
+});
+
+test("a graph asked for again while it is laid out is laid out once", async () => {
+  const layout = counted();
+  const keeping = keptLayout(layout, new Shelf());
+  const [one, two] = await Promise.all([
+    keeping(graph("c")),
+    keeping(graph("c")),
+  ]);
+  expect(one).toBe(two);
+  expect(layout.laid).toEqual(["c"]);
+});
+
+test("a layout that fails is not kept", async () => {
+  const shelf = new Shelf();
+  const layout = counted();
+  let fail = true;
+  const flaky: Layout = (asked) =>
+    fail
+      ? Promise.reject(new Error("the layout took longer than 10 s"))
+      : layout(asked);
+  const keeping = keptLayout(flaky, shelf);
+  await expect(keeping(graph("c"))).rejects.toThrow("longer than 10 s");
+  expect(kept(shelf)).toEqual([]);
+  fail = false;
+  await expect(keeping(graph("c"))).resolves.toMatchObject({ width: 20 });
+  expect(layout.laid).toEqual(["c"]);
+});
+
+test("a kept layout that does not read is laid out again and replaced", async () => {
+  for (const broken of ["{", "null", '{"id":"another"}']) {
+    const shelf = new Shelf();
+    await keptLayout(counted(), shelf)(graph("c"));
+    const [name] = kept(shelf);
+    if (name === undefined) throw new Error("nothing was kept");
+    shelf.setItem(name, broken);
+    const again = counted();
+    await expect(keptLayout(again, shelf)(graph("c"))).resolves.toMatchObject({
+      width: 20,
+    });
+    expect(again.laid, broken).toEqual(["c"]);
+    expect(JSON.parse(shelf.getItem(name) ?? "")).toMatchObject({ id: "c" });
+  }
+});
+
+test("reading a kept layout fails only as JSON fails", async () => {
+  const shelf = new Shelf();
+  await keptLayout(counted(), shelf)(graph("c"));
+  vi.spyOn(JSON, "parse").mockImplementation(() => {
+    throw new RangeError("out of memory");
+  });
+  await expect(keptLayout(counted(), shelf)(graph("c"))).rejects.toThrow(
+    "out of memory",
+  );
+});
+
+test("a full shelf drops the kept layouts, and only them, to make room", async () => {
+  const one = JSON.stringify(await counted()(graph("a"))).length + 100;
+  const shelf = new Shelf(one + 120);
+  shelf.setItem("theme", "light");
+  const keeping = keptLayout(counted(), shelf);
+  await keeping(graph("a"));
+  const [first] = kept(shelf);
+  await keeping(graph("b"));
+  expect(kept(shelf)).toHaveLength(1);
+  expect(kept(shelf)).not.toContain(first);
+  expect(shelf.getItem("theme")).toBe("light");
+});
+
+test("a layout too big for the shelf is still laid out", async () => {
+  const shelf = new Shelf(10);
+  const layout = counted();
+  await expect(keptLayout(layout, shelf)(graph("c"))).resolves.toMatchObject({
+    width: 20,
+  });
+  expect(kept(shelf)).toEqual([]);
+});
+
+test("a shelf that fails other than full passes the error on", async () => {
+  const shelf = new Shelf(
+    Number.POSITIVE_INFINITY,
+    new DOMException("storage is off", "SecurityError"),
+  );
+  await expect(keptLayout(counted(), shelf)(graph("c"))).rejects.toThrow(
+    "storage is off",
+  );
 });
 
 test("f8_elk_lays_out_report_jobs", async () => {
@@ -21,6 +190,7 @@ test("f8_elk_lays_out_report_jobs", async () => {
     initialView(store),
     elkLayout(10_000, () => new ELK()),
     null,
+    () => {},
   );
   const unit = scene.containers.get(UNIT);
   if (unit === undefined || "failed" in unit)

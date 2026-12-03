@@ -17,10 +17,32 @@ function median(values: number[]): number {
   return sorted[Math.floor(sorted.length / 2)] ?? Number.NaN;
 }
 
-function report(what: string, ms: number, target: number): void {
-  const verdict = ms <= target ? "met" : "MISSED";
-  console.log(
-    `bench: ${what}: ${ms.toFixed(1)} ms (target ${target} ms, ${verdict})`,
+function report(what: string, ms: number, target?: number): void {
+  const verdict =
+    target === undefined
+      ? "no target"
+      : `target ${target} ms, ${ms <= target ? "met" : "MISSED"}`;
+  console.log(`bench: ${what}: ${ms.toFixed(1)} ms (${verdict})`);
+}
+
+/** When the page drew its whole picture: the first picture after the stage placed every container. */
+function wholePicture(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const check = () => {
+          const placed = performance.getEntriesByName("scene-placed")[0];
+          const drawn =
+            placed === undefined
+              ? undefined
+              : performance
+                  .getEntriesByName("picture-drawn")
+                  .find((mark) => mark.startTime >= placed.startTime);
+          if (drawn === undefined) setTimeout(check, 20);
+          else resolve(drawn.startTime);
+        };
+        check();
+      }),
   );
 }
 
@@ -82,6 +104,12 @@ test("the page", async ({ page }) => {
       () => performance.getEntriesByName("picture-drawn")[0]?.startTime ?? 0,
     );
     report("navigation to the first picture", first, 1000);
+    report(
+      "navigation to the whole picture, first visit",
+      await wholePicture(page),
+    );
+    await page.reload();
+    report("reload to the whole picture", await wholePicture(page), 1000);
     console.log(
       `bench: drawing with ${await page.evaluate(() => {
         const gl = document.createElement("canvas").getContext("webgl2");
