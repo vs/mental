@@ -17,9 +17,8 @@ fn cause(slug: &str, sites: usize, entries: usize) -> RootCause {
     }
 }
 
-/// The root causes of two build units' gaps, each unit's in its own order,
-/// are printed
-/// largest effect first across both, and written sorted.
+/// The root causes stage 2 collects from every build unit, in the order
+/// they come, are printed largest effect first and written sorted.
 #[test]
 fn the_gaps_of_every_unit_print_largest_first_and_are_written_sorted() {
     let model = BuildModel {
