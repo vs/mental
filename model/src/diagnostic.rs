@@ -40,6 +40,9 @@ pub enum Code {
     /// A pack in a store does not read, or is in a format this build does
     /// not read.
     PackInvalid,
+    /// A site an entry point can reach goes into a package that has no
+    /// declaration.
+    PackMissing,
     /// The `pyproject.toml` does not read, has no `[project]` name, or its
     /// name has no ASCII letter to name the system with.
     ProjectInvalid,
@@ -47,6 +50,8 @@ pub enum Code {
     ProjectMissing,
     /// Neither `.python-version` nor the environment states a Python version.
     PythonVersionUnknown,
+    /// A site an entry point can reach has no target, and no fact closes it.
+    SiteUnresolved,
     /// A file does not parse; the recovered tree is used.
     SyntaxError,
 }
@@ -59,7 +64,7 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 15] = [
+    pub const ALL: [Code; 17] = [
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
@@ -71,9 +76,11 @@ impl Code {
         Code::ModuleMissing,
         Code::ModuleOptional,
         Code::PackInvalid,
+        Code::PackMissing,
         Code::ProjectInvalid,
         Code::ProjectMissing,
         Code::PythonVersionUnknown,
+        Code::SiteUnresolved,
         Code::SyntaxError,
     ];
 
@@ -89,9 +96,11 @@ impl Code {
             | Code::LockVersionUnknown
             | Code::ModuleMissing
             | Code::PackInvalid
+            | Code::PackMissing
             | Code::ProjectInvalid
             | Code::ProjectMissing
-            | Code::PythonVersionUnknown => Severity::Error,
+            | Code::PythonVersionUnknown
+            | Code::SiteUnresolved => Severity::Error,
             Code::ConfigOptional | Code::ModuleOptional | Code::SyntaxError => Severity::Warning,
         }
     }
