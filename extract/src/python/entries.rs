@@ -11,8 +11,8 @@ use mental_model::{
 use ruff_python_ast::Expr;
 use ruff_text_size::{Ranged, TextRange};
 
-use super::facts::{Context, Place, Syntax, Value, keep, select};
-use super::{Facts, PythonFile};
+use super::PythonFile;
+use super::facts::{Context, Kept, Place, Syntax, Value, select};
 
 /// A timer, before the task it starts is known by its entry.
 pub(super) struct Scheduled {
@@ -117,12 +117,16 @@ pub(super) fn entries(
     (found, scheduled)
 }
 
-/// Each timer whose task is an entry of `found`, as an entry that starts
-/// it, added to `found`; a timer that names no task's entry registers
+/// Each timer whose task is an entry of `kept`, as an entry that starts
+/// it, added to `kept`; a timer that names no task's entry registers
 /// nothing.
-pub(super) fn schedules(scheduled: Vec<(&PythonFile, Scheduled)>, unit: &Id, found: &mut Facts) {
+pub(super) fn schedules(
+    scheduled: Vec<(&PythonFile, Scheduled)>,
+    unit: &Id,
+    kept: &mut Kept<Entry>,
+) {
     for (file, timer) in scheduled {
-        let task = found.entries.iter().find(|entry| {
+        let task = kept.records().find(|entry| {
             matches!(&entry.kind, EntryKind::Task { name: Some(name), .. } if *name == timer.runs)
         });
         let Some(task) = task else {
@@ -134,21 +138,14 @@ pub(super) fn schedules(scheduled: Vec<(&PythonFile, Scheduled)>, unit: &Id, fou
             every: timer.every,
         };
         let named = timer.name.as_deref().unwrap_or(&timer.runs);
-        let words = format!("{} {named}", kind_word(&kind));
+        let id = entry_id(unit, &format!("{} {named}", kind_word(&kind)));
         let entry = Entry {
-            id: entry_id(unit, &words),
+            id: id.clone(),
             kind,
             site: timer.site,
             source: timer.source,
         };
-        keep(
-            &mut found.entries,
-            &mut found.anchors,
-            entry,
-            |entry| &entry.id,
-            file,
-            timer.range,
-        );
+        kept.add(&id, entry, file, timer.range);
     }
 }
 

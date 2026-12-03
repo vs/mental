@@ -3,9 +3,10 @@
 //! A value is taken only as the code writes it: a literal, a name, or the
 //! function a decorator decorates; anything else gives no value.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use mental_model::{Definition, Id, Outcome, Rule, Selector, SiteKind, Symbol, Unit};
+use mental_model::{Anchor, Definition, Id, Outcome, Rule, Selector, SiteKind, Symbol, Unit};
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{
     Expr, ExprAttribute, ExprCall, ExprSubscript, Number, Stmt, StmtFunctionDef,
@@ -238,26 +239,46 @@ fn decimal(written: &str, places: u32) -> Option<u64> {
     whole.checked_mul(scale)?.checked_add(fraction)
 }
 
-/// Adds `record` and its anchor at `range` of `file`, unless a record with
-/// its ID is there: of two facts with one ID, the one written first stays.
-pub(super) fn keep<T>(
-    records: &mut Vec<T>,
-    anchors: &mut Vec<mental_model::Anchor>,
-    record: T,
-    id: impl Fn(&T) -> &Id,
-    file: &PythonFile,
-    range: TextRange,
-) {
-    if records.iter().any(|kept| id(kept) == id(&record)) {
-        return;
+/// Facts by their ID as they are found, each with its anchor. Of two with
+/// one ID, neither is kept: the extractor does not choose between them,
+/// and the sites they rest on stay open, as `celery.conf.acks` written
+/// twice does not say which value the build ends with.
+pub(super) struct Kept<T> {
+    by_id: BTreeMap<Id, Option<(T, Anchor)>>,
+}
+
+impl<T> Kept<T> {
+    pub(super) fn new() -> Kept<T> {
+        Kept {
+            by_id: BTreeMap::new(),
+        }
     }
-    anchors.push(crate::anchor::anchor(
-        id(&record).clone(),
-        file.path,
-        file.text,
-        range.into(),
-    ));
-    records.push(record);
+
+    /// Adds `record`, whose ID is `id`, anchored at `range` of `file`.
+    pub(super) fn add(&mut self, id: &Id, record: T, file: &PythonFile, range: TextRange) {
+        match self.by_id.entry(id.clone()) {
+            Entry::Vacant(vacant) => {
+                let anchor = crate::anchor::anchor(id.clone(), file.path, file.text, range.into());
+                vacant.insert(Some((record, anchor)));
+            }
+            Entry::Occupied(mut taken) => {
+                taken.insert(None);
+            }
+        }
+    }
+
+    /// The records kept so far.
+    pub(super) fn records(&self) -> impl Iterator<Item = &T> {
+        self.by_id.values().flatten().map(|(record, _)| record)
+    }
+
+    /// Moves the records kept, in the order of their IDs, and their anchors.
+    pub(super) fn finish(self, records: &mut Vec<T>, anchors: &mut Vec<Anchor>) {
+        for (record, anchor) in self.by_id.into_values().flatten() {
+            records.push(record);
+            anchors.push(anchor);
+        }
+    }
 }
 
 /// One file as the fact stages see it: its module, text and sites, the
@@ -357,18 +378,37 @@ impl<'a> Visitor<'a> for Walk<'a> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         match stmt {
             Stmt::FunctionDef(def) => {
+                for decorator in &def.decorator_list {
+                    self.visit_decorator(decorator);
+                }
+                if let Some(type_params) = &def.type_params {
+                    self.visit_type_params(type_params);
+                }
+                self.visit_parameters(&def.parameters);
+                if let Some(returns) = &def.returns {
+                    self.visit_annotation(returns);
+                }
                 self.scope.push(def.name.to_string());
                 let at = self.within();
                 self.found.functions.insert(at.clone());
                 if !def.decorator_list.is_empty() {
                     self.found.decorated.push((def, at));
                 }
-                visitor::walk_stmt(self, stmt);
+                self.visit_body(&def.body);
                 self.scope.pop();
             }
             Stmt::ClassDef(class) => {
+                for decorator in &class.decorator_list {
+                    self.visit_decorator(decorator);
+                }
+                if let Some(type_params) = &class.type_params {
+                    self.visit_type_params(type_params);
+                }
+                if let Some(arguments) = &class.arguments {
+                    self.visit_arguments(arguments);
+                }
                 self.scope.push(class.name.to_string());
-                visitor::walk_stmt(self, stmt);
+                self.visit_body(&class.body);
                 self.scope.pop();
             }
             Stmt::Assign(assign) => {

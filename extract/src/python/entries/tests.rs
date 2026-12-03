@@ -45,13 +45,12 @@ fn task(name: &str) -> Entry {
 }
 
 #[test]
-fn a_timer_starts_the_task_its_name_names_and_is_named_by_it_without_one() {
+fn a_timer_starts_the_task_its_name_names_and_two_with_one_name_start_none() {
     let file = file();
     let unit = Id::parse("app/unit:app").unwrap();
-    let mut found = Facts {
-        entries: vec![task("app.work")],
-        ..Facts::default()
-    };
+    let mut kept = Kept::new();
+    let work = task("app.work");
+    kept.add(&work.id.clone(), work, &file, TextRange::default());
     schedules(
         vec![
             (&file, timer(Some("tick"), "app.work")),
@@ -60,27 +59,24 @@ fn a_timer_starts_the_task_its_name_names_and_is_named_by_it_without_one() {
             (&file, timer(Some("tick"), "app.work")),
         ],
         &unit,
-        &mut found,
+        &mut kept,
     );
-    let ids: Vec<&str> = found
-        .entries
-        .iter()
-        .map(|entry| entry.id.as_str())
-        .collect();
+    let (mut entries, mut anchors) = (Vec::new(), Vec::new());
+    kept.finish(&mut entries, &mut anchors);
+    let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
     assert_eq!(
         ids,
         [
-            "app/unit:app/entry:task-app-work",
-            "app/unit:app/entry:schedule-tick",
             "app/unit:app/entry:schedule-app-work",
+            "app/unit:app/entry:task-app-work",
         ]
     );
-    assert_eq!(found.anchors.len(), 2, "one anchor per timer kept");
+    assert_eq!(anchors.len(), 2, "one anchor per entry kept");
     assert_eq!(
-        found.entries[1].kind,
+        entries[0].kind,
         EntryKind::Schedule {
-            runs: Runs::Entry(found.entries[0].id.clone()),
-            name: Some("tick".to_owned()),
+            runs: Runs::Entry(entries[1].id.clone()),
+            name: None,
             every: 1000,
         }
     );

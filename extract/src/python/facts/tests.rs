@@ -349,6 +349,15 @@ class K:
         def inner():
             h()
         return inner
+
+
+def generic[T: bound()](x: T = default()) -> T:
+    pass
+
+
+@shape(size())
+class Box[U: limit()]:
+    pass
 ";
     let tree = module(text);
     let syntax = Syntax::of("m", &tree.body);
@@ -369,7 +378,20 @@ class K:
         .iter()
         .map(|(call, within)| format!("{} in {}", &text[call.func.range()], within.name))
         .collect();
-    assert_eq!(calls, ["f in ", "g in K", "h in K.m.inner"]);
+    assert_eq!(
+        calls,
+        [
+            "f in ",
+            "g in K",
+            "h in K.m.inner",
+            "bound in ",
+            "default in ",
+            "shape in ",
+            "size in ",
+            "limit in ",
+        ],
+        "a call in a header runs in the scope around it"
+    );
     let reads: Vec<&str> = syntax
         .reads
         .iter()
@@ -377,5 +399,5 @@ class K:
         .collect();
     assert_eq!(reads, ["os.environ[\"A\"]"]);
     let functions: Vec<&str> = syntax.functions.iter().map(|at| at.name.as_str()).collect();
-    assert_eq!(functions, ["K.m", "K.m.inner"]);
+    assert_eq!(functions, ["K.m", "K.m.inner", "generic"]);
 }

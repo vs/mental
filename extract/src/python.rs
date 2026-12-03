@@ -392,8 +392,8 @@ pub struct Facts {
 impl Analysis<'_> {
     /// The unit's facts, from its sites, its syntax and the rules of
     /// `packs`. A configuration read with a default gives a
-    /// `config-optional`. Where two facts would have one ID, the one
-    /// written first is kept.
+    /// `config-optional`. Where two facts would have one ID, neither is
+    /// written.
     ///
     /// # Panics
     ///
@@ -422,6 +422,8 @@ impl Analysis<'_> {
             .flat_map(|syntax| syntax.functions.iter().cloned())
             .collect();
         let mut found = Facts::default();
+        let mut entries = facts::Kept::new();
+        let mut settings = facts::Kept::new();
         let mut scheduled = Vec::new();
         let mut reads = Vec::new();
         let mut made = Vec::new();
@@ -452,27 +454,13 @@ impl Analysis<'_> {
                     .collect(),
                 declared: &declared,
             };
-            let (entries, timers) = entries::entries(&context, syntax);
-            for (entry, range) in entries {
-                facts::keep(
-                    &mut found.entries,
-                    &mut found.anchors,
-                    entry,
-                    |entry| &entry.id,
-                    file,
-                    range,
-                );
+            let (registered, timers) = entries::entries(&context, syntax);
+            for (entry, range) in registered {
+                entries.add(&entry.id.clone(), entry, file, range);
             }
             scheduled.extend(timers.into_iter().map(|timer| (*file, timer)));
             for (setting, range) in settings::settings(&context, syntax) {
-                facts::keep(
-                    &mut found.settings,
-                    &mut found.anchors,
-                    setting,
-                    |setting| &setting.id,
-                    file,
-                    range,
-                );
+                settings.add(&setting.id.clone(), setting, file, range);
             }
             reads.extend(
                 config::reads(&context, syntax)
@@ -485,7 +473,9 @@ impl Analysis<'_> {
                     .map(|call| (*file, call)),
             );
         }
-        entries::schedules(scheduled, &self.unit.id, &mut found);
+        entries::schedules(scheduled, &self.unit.id, &mut entries);
+        entries.finish(&mut found.entries, &mut found.anchors);
+        settings.finish(&mut found.settings, &mut found.anchors);
         let problems = config::records(reads, &self.unit.id, &mut found);
         calls::edges(made, &self.unit.id, &mut found);
         found.entries.sort();
@@ -551,7 +541,7 @@ pub struct Obligations {
 /// each operand of a condition, each loop, each `except` clause and each
 /// exit. It reads the syntax tree alone; a file that does not parse gives
 /// the obligations of the tree the parser recovered, and its errors are
-/// reported by [`extract_sites`].
+/// reported by [`Analysis::problems`].
 ///
 /// # Panics
 ///

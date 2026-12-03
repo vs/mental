@@ -325,7 +325,6 @@ fn settings_are_kept_as_written_from_writes_and_arguments() {
 
 app = App()
 app.conf.acks = True
-app.conf.acks = False
 app.conf.unruled = 1
 app.conf()
 LEVEL = make(level=3 + 1)
@@ -333,12 +332,21 @@ NONE = make(other=1)
 ";
     let found = facts(&[("app.py", app)]);
     let expected = [
-        r#"{"id":"setting:frame-acks","name":"acks","value":"True","site":"site:app-write-receiver-app-conf-acks-0","rule":"frame/rule:setting-frame-app-conf-acks"}"#,
+        r#"{"id":"setting:frame-acks","name":"acks","value":"True","site":"site:app-write-receiver-app-conf-acks","rule":"frame/rule:setting-frame-app-conf-acks"}"#,
         "  @app.py:4 app.conf.acks = True",
         r#"{"id":"setting:frame-level","name":"level","value":"3 + 1","site":"site:app-callee-make-0","rule":"frame/rule:setting-frame-make-level"}"#,
-        "  @app.py:8 LEVEL = make(level=3 + 1)",
+        "  @app.py:7 LEVEL = make(level=3 + 1)",
     ];
     assert_eq!(found, expected);
+}
+
+/// Which of two values an option ends with is for the run to say, not
+/// the extractor: an option set twice gives no setting, and its sites stay
+/// open.
+#[test]
+fn an_option_set_twice_gives_no_setting() {
+    let app = "from frame import App, make\n\napp = App()\napp.conf.acks = True\napp.conf.acks = False\nmake(level=1)\nmake(level=2)\n";
+    assert_eq!(facts(&[("app.py", app)]), Vec::<String>::new());
 }
 
 #[test]
@@ -387,6 +395,14 @@ def main():
     thing = Thing()
     thing.run()
     print("done")
+
+
+def later(value=helper()) -> helper():
+    pass
+
+
+class Made(helper()):
+    pass
 "#;
     let found = facts(&[("app.py", app), ("lib.py", lib)]);
     let expected = [
@@ -394,7 +410,7 @@ def main():
         "  @app.py:7 helper()",
         r#"{"id":"call:app-main-to-lib-thing-run","from":{"module":"app","name":"main"},"to":{"module":"lib","name":"Thing.run"},"sites":["site:app-main-callee-thing-run"],"source":"extractor"}"#,
         "  @app.py:9 thing.run()",
-        r#"{"id":"call:app-to-lib-helper","from":{"module":"app"},"to":{"module":"lib","name":"helper"},"sites":["site:app-callee-helper"],"source":"extractor"}"#,
+        r#"{"id":"call:app-to-lib-helper","from":{"module":"app"},"to":{"module":"lib","name":"helper"},"sites":["site:app-callee-helper","site:app-later-callee-helper-0","site:app-later-callee-helper-1","site:app-made-callee-helper"],"source":"extractor"}"#,
         "  @app.py:3 helper()",
         r#"{"id":"call:lib-thing-run-to-lib-helper","from":{"module":"lib","name":"Thing.run"},"to":{"module":"lib","name":"helper"},"sites":["site:lib-thing-run-callee-helper-0","site:lib-thing-run-callee-helper-1"],"source":"extractor"}"#,
         "  @lib.py:7 helper()",

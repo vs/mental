@@ -2,12 +2,12 @@
 //! repository, from the function, class or module that makes it. A call of
 //! a class constructs an object and is no edge.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{Call, Definition, Id, Kind, Outcome, SiteKind, Source, slugify};
 use ruff_text_size::{Ranged, TextRange};
 
-use super::facts::{Context, Syntax, keep};
+use super::facts::{Context, Syntax};
 use super::{Facts, PythonFile};
 
 /// One call of a repository function, before the calls of one pair are one
@@ -53,29 +53,31 @@ pub(super) fn edges(made: Vec<(&PythonFile, Made)>, unit: &Id, found: &mut Facts
             format!("{}.{}", at.module, at.name)
         }
     };
+    let mut by_id: BTreeMap<Id, (Call, &PythonFile, TextRange)> = BTreeMap::new();
     for (file, call) in made {
         let words = format!("{} to {}", dotted(&call.from), dotted(&call.to));
         let slug = slugify(&words).expect("a call's words hold `to`");
         let id = unit.child(Kind::Call, &slug);
-        if let Some(edge) = found.calls.iter_mut().find(|edge| edge.id == id) {
-            edge.sites.insert(call.site);
-            continue;
-        }
-        let edge = Call {
-            id,
-            from: call.from,
-            to: call.to,
-            sites: BTreeSet::from([call.site]),
-            source: Source::Extractor,
-        };
-        keep(
-            &mut found.calls,
-            &mut found.anchors,
-            edge,
-            |edge| &edge.id,
-            file,
-            call.range,
-        );
+        let (edge, _, _) = by_id.entry(id.clone()).or_insert_with(|| {
+            let edge = Call {
+                id,
+                from: call.from,
+                to: call.to,
+                sites: BTreeSet::new(),
+                source: Source::Extractor,
+            };
+            (edge, file, call.range)
+        });
+        edge.sites.insert(call.site);
+    }
+    for (edge, file, range) in by_id.into_values() {
+        found.anchors.push(crate::anchor::anchor(
+            edge.id.clone(),
+            file.path,
+            file.text,
+            range.into(),
+        ));
+        found.calls.push(edge);
     }
 }
 

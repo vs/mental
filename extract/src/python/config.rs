@@ -9,7 +9,9 @@ use mental_model::{
 use ruff_text_size::{Ranged, TextRange};
 
 use super::entries::source;
-use super::facts::{Context, Place, Syntax, keep, select};
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::facts::{Context, Place, Syntax, select};
 use super::{Facts, PythonFile};
 
 /// One read, before the reads of one name are one record.
@@ -86,31 +88,33 @@ pub(super) fn records(
     unit: &Id,
     found: &mut Facts,
 ) -> Vec<Diagnostic> {
+    let mut by_id: BTreeMap<Id, (Config, &PythonFile, TextRange)> = BTreeMap::new();
     for (file, read) in reads {
         let Some(slug) = slugify(&read.name) else {
             continue;
         };
         let id = unit.child(Kind::Config, &slug);
-        if let Some(config) = found.configs.iter_mut().find(|config| config.id == id) {
-            config.required |= read.required;
-            config.sites.extend(read.site);
-            continue;
-        }
-        let config = Config {
-            id,
-            name: read.name,
-            required: read.required,
-            sites: read.site.into_iter().collect(),
-            source: read.source,
-        };
-        keep(
-            &mut found.configs,
-            &mut found.anchors,
-            config,
-            |config| &config.id,
-            file,
-            read.range,
-        );
+        let (config, _, _) = by_id.entry(id.clone()).or_insert_with(|| {
+            let config = Config {
+                id,
+                name: read.name,
+                required: false,
+                sites: BTreeSet::new(),
+                source: read.source,
+            };
+            (config, file, read.range)
+        });
+        config.required |= read.required;
+        config.sites.extend(read.site);
+    }
+    for (config, file, range) in by_id.into_values() {
+        found.anchors.push(crate::anchor::anchor(
+            config.id.clone(),
+            file.path,
+            file.text,
+            range.into(),
+        ));
+        found.configs.push(config);
     }
     found
         .configs
