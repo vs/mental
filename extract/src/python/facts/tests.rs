@@ -103,6 +103,25 @@ fn a_call_gives_its_arguments_and_a_named_receiver() {
 }
 
 #[test]
+fn the_origin_of_a_chain_is_its_first_call() {
+    for (text, origin) in [
+        ("s.query(Item).filter(x).all()", "Item"),
+        ("Query(Item, s).all()", "Item"),
+        ("s.all(Item)", "Item"),
+    ] {
+        let Expr::Call(call) = expr(text) else {
+            panic!("a call");
+        };
+        let found = select(&"origin:arg:0".parse().unwrap(), &Place::Call(&call), text);
+        assert_eq!(
+            found.map(|value| value.written(text)).as_deref(),
+            Some(origin),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn a_write_gives_what_it_assigns_and_its_receiver() {
     let text = "app.conf.acks = True";
     let tree = module(text);
@@ -303,6 +322,7 @@ fn the_lookup_goes_one_step_from_a_name_to_its_one_definition() {
         rules: &rules,
         sites: BTreeMap::new(),
         declared: &declared,
+        typed: &declared,
     };
     let ids = |found: &[(&Rule, UsedPack)]| -> Vec<String> {
         found
@@ -370,7 +390,7 @@ class Box[U: limit()]:
     let writes: Vec<&str> = syntax
         .writes
         .iter()
-        .map(|(target, _)| target.attr.as_str())
+        .map(|(target, _, _)| target.attr.as_str())
         .collect();
     assert_eq!(writes, ["b", "d", "e"]);
     let calls: Vec<String> = syntax
@@ -398,6 +418,69 @@ class Box[U: limit()]:
         .map(|read| &text[read.range()])
         .collect();
     assert_eq!(reads, ["os.environ[\"A\"]"]);
-    let functions: Vec<&str> = syntax.functions.iter().map(|at| at.name.as_str()).collect();
+    let functions: Vec<&str> = syntax.functions.keys().map(|at| at.name.as_str()).collect();
+    let bindings = "\
+import a.b
+import c as d
+from e import f as g
+
+def h(i, /, j, *k, l, **m):
+    for n in []:
+        pass
+    with o() as p:
+        pass
+    try:
+        pass
+    except E as q:
+        pass
+    except F:
+        pass
+    match r:
+        case [s, *t]:
+            pass
+        case {**u}:
+            pass
+    (v := 1)
+    w, x = 1, 2
+    y += 1
+
+class Z:
+    pass
+";
+    let tree = module(bindings);
+    let walked = Syntax::of("m", &tree.body);
+    let bound: Vec<&str> = walked.bound.iter().map(|at| at.name.as_str()).collect();
+    assert_eq!(
+        bound,
+        [
+            "a", "d", "g", "h", "h.i", "h.j", "h.l", "h.k", "h.m", "h.n", "h.p", "h.q", "h.s",
+            "h.t", "h.u", "h.v", "h.w", "h.x", "h.y", "Z",
+        ]
+    );
     assert_eq!(functions, ["K.m", "K.m.inner", "generic"]);
+}
+
+#[test]
+fn of_two_facts_with_one_id_neither_is_kept() {
+    let file = PythonFile {
+        path: "m.py",
+        text: "a\nb\n",
+    };
+    let id = |slug: &str| Id::parse(&format!("app/unit:app/config:{slug}")).unwrap();
+    let mut kept = Kept::new();
+    kept.add(&id("one"), 1, &file, TextRange::default());
+    kept.add(&id("two"), 2, &file, TextRange::default());
+    kept.add(&id("two"), 3, &file, TextRange::default());
+    kept.add(&id("two"), 4, &file, TextRange::default());
+    assert!(kept.holds(&id("one")));
+    assert!(
+        !kept.holds(&id("two")),
+        "a third record does not bring it back"
+    );
+    assert!(!kept.holds(&id("three")));
+    assert_eq!(kept.records().copied().collect::<Vec<_>>(), [1]);
+    let (mut records, mut anchors) = (Vec::new(), Vec::new());
+    kept.finish(&mut records, &mut anchors);
+    assert_eq!(records, [1]);
+    assert_eq!(anchors.len(), 1);
 }

@@ -29,7 +29,7 @@ pub(super) fn settings(context: &Context, syntax: &Syntax) -> Vec<(Setting, Text
             }
         }
     }
-    for (target, assigned) in &syntax.writes {
+    for (target, assigned, _) in &syntax.writes {
         let (site, _) = context
             .site(target.range(), SiteKind::WriteReceiver)
             .expect("every attribute assigned to is a site");

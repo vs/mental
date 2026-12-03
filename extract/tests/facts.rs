@@ -9,10 +9,12 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use mental_extract::{
-    Declaration, DistRecord, Environment, Facts, PythonFile, UsedPack, analyse, reached_packs,
-    read_declaration,
+    Declaration, DistRecord, Environment, Facts, Generated, PythonFile, UsedPack, analyse,
+    reached_packs, read_declaration,
 };
-use mental_model::{BuildUnit, Diagnostic, Id, Origin, Pin, Python, PythonFrom, Source, jsonl};
+use mental_model::{
+    BuildUnit, Diagnostic, Id, Origin, Pack, PackClass, Pin, Python, PythonFrom, Source, jsonl,
+};
 use tempfile::TempDir;
 
 const SITE_PACKAGES: &str = ".venv/lib/python3.12/site-packages";
@@ -43,8 +45,77 @@ handler = "decorated"
 
 [[type]]
 symbol = "frame:App.task"
-gives = "frame:Conf"
+gives = "frame:Task"
 to = "decorated"
+
+[[type]]
+symbol = "frame:App.task"
+gives = "frame:Task"
+to = "param:0"
+when = { from = "kw:bound", equals = "True" }
+
+[[effect]]
+symbol = "frame:Task.delay"
+effect = "send"
+on = "receiver"
+raises = ["frame:Error"]
+
+[[effect]]
+symbol = "frame:Task.retry"
+effect = "send"
+on = "receiver"
+
+[[type]]
+symbol = "frame:client"
+gives = "@bucket-client"
+to = "result"
+when = { from = "arg:0", equals = "files" }
+
+[[effect]]
+symbol = "@bucket-client"
+member = "put"
+effect = "write"
+on = "kw:Bucket"
+
+[[store]]
+symbol = "frame:store"
+field = "frame:Column"
+written_by = "kw:onupdate"
+
+[[effect]]
+symbol = "frame:Session.get"
+effect = "read"
+on = "arg:0"
+
+[[effect]]
+symbol = "frame:Session.add"
+effect = "write"
+pending = true
+on = "arg:0"
+
+[[effect]]
+symbol = "frame:Session.commit"
+effect = "flush"
+
+[[effect]]
+symbol = "frame:Query.all"
+effect = "read"
+on = "origin:arg:0"
+
+[[effect]]
+symbol = "frame:post"
+effect = "request"
+on = "arg:0"
+timeout = { from = "kw:timeout", unit = "s" }
+
+[[effect]]
+symbol = "frame:now"
+effect = "clock"
+
+[[type]]
+symbol = "frame:App.route"
+gives = "frame:Task"
+to = "result"
 
 [[slot]]
 symbol = "frame:App.command"
@@ -98,10 +169,21 @@ fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
-/// The facts of `files` and their diagnostics. The files are written to a
-/// project whose `.venv` links to the fixtures' environment: ty finds a
-/// module by listing its folder, so it must be on disk.
+/// The facts of `files` and their diagnostics, with [`FRAME`]'s pack.
 fn analysed(files: &[(&str, &str)]) -> (Facts, Vec<Diagnostic>) {
+    analysed_with(files, FRAME, true)
+}
+
+/// The facts of `files` and their diagnostics, with the pack of
+/// `declaration`: generated, when `checked`, else its rules as written.
+/// The files are written to a project whose `.venv` links to the fixtures'
+/// environment: ty finds a module by listing its folder, so it must be on
+/// disk.
+fn analysed_with(
+    files: &[(&str, &str)],
+    declaration: &str,
+    checked: bool,
+) -> (Facts, Vec<Diagnostic>) {
     let project = TempDir::new().expect("a temporary directory can be made");
     for (path, text) in files {
         fs::write(project.path().join(path), text).expect("the project is writable");
@@ -140,7 +222,7 @@ fn analysed(files: &[(&str, &str)]) -> (Facts, Vec<Diagnostic>) {
             .expect("the temporary path is UTF-8"),
         records: &records,
     };
-    let declared = read_declaration("frame.toml", FRAME).expect("the declaration reads");
+    let declared = read_declaration("frame.toml", declaration).expect("the declaration reads");
     let declarations = [Declaration {
         declared: &declared,
         generator: "g",
@@ -156,7 +238,25 @@ fn analysed(files: &[(&str, &str)]) -> (Facts, Vec<Diagnostic>) {
     let generated: Vec<_> = analysis
         .generate_packs(&reached)
         .into_iter()
-        .map(|generated| generated.expect("the declaration checks"))
+        .map(|generated| match generated {
+            Ok(generated) => generated,
+            Err(problems) => {
+                assert!(!checked, "the declaration checks: {problems:?}");
+                Generated {
+                    pack: Pack {
+                        id: Id::parse("frame").expect("a pack's ID"),
+                        ecosystem: "python".to_owned(),
+                        package: "frame".to_owned(),
+                        version: "1.0".to_owned(),
+                        generator: "g".to_owned(),
+                        class: PackClass::Modelled,
+                        closed: false,
+                        source: Source::Extractor,
+                    },
+                    rules: declared.rules.clone(),
+                }
+            }
+        })
         .collect();
     let record = Id::parse("fx/unit:fx/pack:frame").expect("a pack ID");
     let used: Vec<UsedPack> = generated
@@ -207,6 +307,14 @@ fn facts(files: &[(&str, &str)]) -> Vec<String> {
         (
             jsonl::write(&facts.calls),
             facts.calls.iter().map(|call| &call.id).collect(),
+        ),
+        (
+            jsonl::write(&facts.effects),
+            facts.effects.iter().map(|effect| &effect.id).collect(),
+        ),
+        (
+            jsonl::write(&facts.fields),
+            facts.fields.iter().map(|field| &field.id).collect(),
         ),
     ];
     let mut lines = Vec::new();
@@ -416,4 +524,199 @@ class Made(helper()):
         "  @lib.py:7 helper()",
     ];
     assert_eq!(found, expected);
+}
+
+/// An app that stores items, sends tasks and calls out, for its effects
+/// and fields.
+const STORE_APP: &str = r#"import frame
+from frame import App, Column, Session, client, environ, now, post, read, store
+
+app = App()
+files = client("files")
+other = client("other")
+BUCKET = environ["BUCKET"]
+HOOK = read("HOOK")
+Base = store()
+Other = client("files")
+
+
+class Plain:
+    pass
+
+
+class Status:
+    NEW = "NEW"
+    DONE = "DONE"
+
+
+class Item(Base):
+    state = Column(str)
+    stamp = Column(str, onupdate=now)
+    note = Column(str)
+    key = Column(str)
+    label: str = Column(str)
+    NAME = "item"
+    made = Plain()
+    when = now()
+
+    def __init__(self, state, other: "Item"):
+        local = 1
+        self.state = state
+        other.state = "copied"
+
+
+class Special(Item):
+    flag = Column(str)
+
+
+class Oops(Exception):
+    pass
+
+
+class Weird(Other):
+    pass
+
+
+@app.task(bound=True)
+def work(self, item_id):
+    s = Session()
+    item: Item = s.get(Item, item_id)
+    if item.state == Status.NEW:
+        item.state = Status.DONE if now() else "late"
+        item.note = f"{item_id}"
+    s.add(item)
+    s.commit()
+    files.put(Bucket=BUCKET)
+    other.put(Bucket=BUCKET)
+    post(HOOK, timeout=2.5)
+    post("http://x")
+    work.delay(1)
+    self.retry()
+    stale = s.query(Item).filter(Item.stamp < now()).filter_by(key="k").all()
+    s.get(Plain, 1)
+    for _ in stale:
+        pass
+    missing()
+    item.extra = 1
+    files.put()
+    post(frame.environ)
+    item.note = frame.environ
+    item.state.other()
+    frame.missing()
+    item.label = "x"
+
+
+def export():
+    files = client("files")
+    files.put(Bucket=BUCKET)
+    with backup() as files:
+        files.put(Bucket=BUCKET)
+
+
+def send(files):
+    files.put(Bucket=BUCKET)
+
+
+@app.task
+def plain(self):
+    self.retry()
+
+
+@app.task
+def again():
+    pass
+
+
+again = None
+again.delay()
+"#;
+
+/// The lines of [`facts`] but those of entry points and configuration
+/// reads, with their anchors.
+fn effects_and_fields(files: &[(&str, &str)]) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut anchor_of_skipped = false;
+    for line in facts(files) {
+        let skipped = line.starts_with("{\"id\":\"entry:") || line.starts_with("{\"id\":\"config:");
+        let skip = skipped || (anchor_of_skipped && line.starts_with("  @"));
+        anchor_of_skipped = skipped;
+        if !skip {
+            found.push(line);
+        }
+    }
+    found
+}
+
+#[test]
+fn effects_are_found_through_rules_and_the_types_rules_give() {
+    let lib = "def check(value):\n    if value:\n        return 1\n";
+    let found = effects_and_fields(&[("app.py", STORE_APP), ("lib.py", lib)]);
+    let expected = [
+        r#"{"id":"effect:app-item-callee-now","site":"site:app-item-callee-now","in":{"module":"app","name":"Item"},"kind":"clock"}"#,
+        "  @app.py:30 when = now()",
+        r#"{"id":"effect:app-item-init-write-receiver-other-state","site":"site:app-item-init-write-receiver-other-state","in":{"module":"app","name":"Item.__init__"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"},"field":"state"}},"values":[{"literal":"\"copied\""}]}"#,
+        "  @app.py:35 other.state = \"copied\"",
+        r#"{"id":"effect:app-work-callee-files-put-0","site":"site:app-work-callee-files-put-0","in":{"module":"app","name":"work"},"kind":"write","on":{"config":"config:bucket"},"source":{"pack":{"id":"pack:frame","unchecked":true}}}"#,
+        "  @app.py:59 files.put(Bucket=BUCKET)",
+        r#"{"id":"effect:app-work-callee-files-put-1","site":"site:app-work-callee-files-put-1","in":{"module":"app","name":"work"},"kind":"write","source":{"pack":{"id":"pack:frame","unchecked":true}}}"#,
+        "  @app.py:71 files.put()",
+        r#"{"id":"effect:app-work-callee-now-0","site":"site:app-work-callee-now-0","in":{"module":"app","name":"work"},"kind":"clock"}"#,
+        "  @app.py:55 item.state = Status.DONE if now() else \"late\"",
+        r#"{"id":"effect:app-work-callee-now-1","site":"site:app-work-callee-now-1","in":{"module":"app","name":"work"},"kind":"clock"}"#,
+        "  @app.py:65 stale = s.query(Item).filter(Item.stamp < now()).filter_by(key=\"k\").all()",
+        r#"{"id":"effect:app-work-callee-post-0","site":"site:app-work-callee-post-0","in":{"module":"app","name":"work"},"kind":"request","on":{"config":"config:hook"},"timeout":2500}"#,
+        "  @app.py:61 post(HOOK, timeout=2.5)",
+        r#"{"id":"effect:app-work-callee-post-1","site":"site:app-work-callee-post-1","in":{"module":"app","name":"work"},"kind":"request","on":{"named":"http://x"}}"#,
+        "  @app.py:62 post(\"http://x\")",
+        r#"{"id":"effect:app-work-callee-post-2","site":"site:app-work-callee-post-2","in":{"module":"app","name":"work"},"kind":"request"}"#,
+        "  @app.py:72 post(frame.environ)",
+        r#"{"id":"effect:app-work-callee-s-add","site":"site:app-work-callee-s-add","in":{"module":"app","name":"work"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"}}}}"#,
+        "  @app.py:57 s.add(item)",
+        r#"{"id":"effect:app-work-callee-s-commit","site":"site:app-work-callee-s-commit","in":{"module":"app","name":"work"},"kind":"flush"}"#,
+        "  @app.py:58 s.commit()",
+        r#"{"id":"effect:app-work-callee-s-get-0","site":"site:app-work-callee-s-get-0","in":{"module":"app","name":"work"},"kind":"read","on":{"store":{"class":{"module":"app","name":"Item"}}}}"#,
+        "  @app.py:53 item: Item = s.get(Item, item_id)",
+        r#"{"id":"effect:app-work-callee-s-get-1","site":"site:app-work-callee-s-get-1","in":{"module":"app","name":"work"},"kind":"read"}"#,
+        "  @app.py:66 s.get(Plain, 1)",
+        r#"{"id":"effect:app-work-callee-s-query-filter-filter-by-all","site":"site:app-work-callee-s-query-filter-filter-by-all","in":{"module":"app","name":"work"},"kind":"read","on":{"store":{"class":{"module":"app","name":"Item"}}}}"#,
+        "  @app.py:65 stale = s.query(Item).filter(Item.stamp < now()).filter_by(key=\"k\").all()",
+        r#"{"id":"effect:app-work-callee-self-retry","site":"site:app-work-callee-self-retry","in":{"module":"app","name":"work"},"kind":"send","on":{"entry":"entry:task-app-work"}}"#,
+        "  @app.py:64 self.retry()",
+        r#"{"id":"effect:app-work-callee-work-delay","site":"site:app-work-callee-work-delay","in":{"module":"app","name":"work"},"kind":"send","on":{"entry":"entry:task-app-work"},"raises":[{"package":{"pin":"pin:frame"},"module":"frame","name":"Error"}]}"#,
+        "  @app.py:63 work.delay(1)",
+        r#"{"id":"effect:app-work-write-receiver-item-label","site":"site:app-work-write-receiver-item-label","in":{"module":"app","name":"work"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"},"field":"label"}},"values":[{"literal":"\"x\""}]}"#,
+        "  @app.py:76 item.label = \"x\"",
+        r#"{"id":"effect:app-work-write-receiver-item-note-0","site":"site:app-work-write-receiver-item-note-0","in":{"module":"app","name":"work"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"},"field":"note"}}}"#,
+        "  @app.py:56 item.note = f\"{item_id}\"",
+        r#"{"id":"effect:app-work-write-receiver-item-note-1","site":"site:app-work-write-receiver-item-note-1","in":{"module":"app","name":"work"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"},"field":"note"}}}"#,
+        "  @app.py:73 item.note = frame.environ",
+        r#"{"id":"effect:app-work-write-receiver-item-state","site":"site:app-work-write-receiver-item-state","in":{"module":"app","name":"work"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"app","name":"Item"},"field":"state"}},"values":[{"member":{"module":"app","name":"Status.DONE"}},{"literal":"\"late\""}]}"#,
+        "  @app.py:55 item.state = Status.DONE if now() else \"late\"",
+        r#"{"id":"field:app-item-stamp","owner":{"module":"app","name":"Item"},"name":"stamp","tests":["effect:app-work-callee-s-query-filter-filter-by-all"],"implicit":"frame/rule:store-frame-store"}"#,
+        "  @app.py:24 stamp = Column(str, onupdate=now)",
+        r#"{"id":"field:app-item-state","owner":{"module":"app","name":"Item"},"name":"state","tests":["ob:app-work-condition-item-state-status-new"],"writes":["effect:app-item-init-write-receiver-other-state","effect:app-work-write-receiver-item-state"]}"#,
+        "  @app.py:23 state = Column(str)",
+        "ConfigOptional every read of `HOOK` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing",
+    ];
+    assert_eq!(found, expected);
+}
+
+/// An exception a rule names that no package defines, as the check of a
+/// declaration would refuse, is no exception of the effect's.
+#[test]
+fn an_exception_no_package_defines_is_left_out() {
+    let declaration = "package = \"frame\"\nversions = \">=1\"\n\
+         [[effect]]\nsymbol = \"frame:now\"\neffect = \"clock\"\nraises = [\"app:Oops\"]\n";
+    let app = "from frame import now\n\n\nclass Oops(Exception):\n    pass\n\n\nnow()\n";
+    let (facts, _) = analysed_with(&[("app.py", app)], declaration, false);
+    let effects: Vec<String> = jsonl::write(&facts.effects)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        effects,
+        [
+            r#"{"id":"fx/unit:fx/effect:app-callee-now","site":"fx/unit:fx/site:app-callee-now","in":{"module":"app"},"kind":"clock","source":{"pack":{"id":"fx/unit:fx/pack:frame"}}}"#
+        ]
+    );
 }

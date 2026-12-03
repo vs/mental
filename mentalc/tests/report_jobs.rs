@@ -101,6 +101,8 @@ fn r1_report_jobs_builds_to_its_reference() {
         "call.jsonl",
         "config.jsonl",
         "setting.jsonl",
+        "effect.jsonl",
+        "field.jsonl",
         "obligation.jsonl",
     ] {
         assert_eq!(
@@ -116,7 +118,8 @@ fn r1_report_jobs_builds_to_its_reference() {
             let kind = anchor.id.as_str().rsplit('/').next();
             kind.is_some_and(|kind| {
                 [
-                    "unit:", "pin:", "site:", "entry:", "call:", "config:", "setting:", "ob:",
+                    "unit:", "pin:", "site:", "entry:", "call:", "config:", "setting:", "effect:",
+                    "field:", "ob:",
                 ]
                 .iter()
                 .any(|built| kind.starts_with(built))
@@ -188,6 +191,8 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
         "model/entry.jsonl",
         "model/config.jsonl",
         "model/setting.jsonl",
+        "model/effect.jsonl",
+        "model/field.jsonl",
         "model/obligation.jsonl",
         "anchors.jsonl",
         "diagnostics.jsonl",

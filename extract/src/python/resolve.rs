@@ -171,6 +171,25 @@ impl Resolver {
             .collect()
     }
 
+    /// For each offset of `asks` in `file`, the outcome of every type
+    /// definition ty finds for the value there: the class of an instance,
+    /// or the class a class name names.
+    pub(super) fn type_definitions(
+        &self,
+        file: &PythonFile,
+        asks: &[TextSize],
+    ) -> Vec<BTreeSet<Outcome>> {
+        let program = self.program(file);
+        asks.iter()
+            .map(|ask| {
+                self.targets(goto_type_definition(&self.db, program, *ask))
+                    .into_iter()
+                    .map(|(outcome, _)| outcome)
+                    .collect()
+            })
+            .collect()
+    }
+
     /// `file`, which the system holds as text, so ty finds it whether or
     /// not it is still on disk.
     fn program(&self, file: &PythonFile) -> ProgramFile<'_> {

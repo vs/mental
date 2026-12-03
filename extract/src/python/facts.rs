@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use mental_model::{Anchor, Definition, Id, Outcome, Rule, Selector, SiteKind, Symbol, Unit};
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{
-    Expr, ExprAttribute, ExprCall, ExprSubscript, Number, Stmt, StmtFunctionDef,
+    Expr, ExprAttribute, ExprCall, ExprSubscript, Number, Stmt, StmtClassDef, StmtFunctionDef,
 };
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
@@ -27,20 +27,44 @@ pub struct UsedPack<'a> {
 
 /// The rules of the packs a build uses, by the definition each is about.
 pub(super) struct Rules<'a> {
-    by_symbol: BTreeMap<&'a Definition, Vec<(&'a Rule, UsedPack<'a>)>>,
+    by_symbol: BTreeMap<&'a Symbol, Vec<(&'a Rule, UsedPack<'a>)>>,
 }
 
 impl<'a> Rules<'a> {
     pub(super) fn new(packs: &[UsedPack<'a>]) -> Rules<'a> {
-        let mut by_symbol: BTreeMap<&Definition, Vec<_>> = BTreeMap::new();
+        let mut by_symbol: BTreeMap<&Symbol, Vec<_>> = BTreeMap::new();
         for used in packs {
             for rule in &used.pack.rules {
-                if let Symbol::Definition(at) = &rule.symbol {
-                    by_symbol.entry(at).or_default().push((rule, *used));
-                }
+                by_symbol
+                    .entry(&rule.symbol)
+                    .or_default()
+                    .push((rule, *used));
             }
         }
         Rules { by_symbol }
+    }
+
+    /// The rules about the member `member` of `of`, a type a rule gives: a
+    /// definition's member is a definition of its own, and a pack type's is
+    /// named by the rule.
+    pub(super) fn members(&self, of: &Symbol, member: &str) -> Vec<(&'a Rule, UsedPack<'a>)> {
+        let (symbol, named) = match of {
+            Symbol::Definition(at) => {
+                let at = Definition {
+                    module: at.module.clone(),
+                    name: format!("{}.{member}", at.name),
+                };
+                (Symbol::Definition(at), None)
+            }
+            Symbol::PackType(_) => (of.clone(), Some(member)),
+        };
+        self.by_symbol
+            .get(&symbol)
+            .into_iter()
+            .flatten()
+            .filter(|(rule, _)| rule.member.as_deref() == named)
+            .copied()
+            .collect()
     }
 
     /// The rules about what `outcome` names, when it is a library's.
@@ -48,10 +72,10 @@ impl<'a> Rules<'a> {
         let Outcome::External(external) = outcome else {
             return &[];
         };
-        let at = Definition {
+        let at = Symbol::Definition(Definition {
             module: external.module.clone(),
             name: external.name.clone(),
-        };
+        });
         self.by_symbol.get(&at).map_or(&[], Vec::as_slice)
     }
 }
@@ -104,6 +128,20 @@ pub(super) fn select<'a>(selector: &Selector, place: &Place<'a>, text: &str) -> 
             .arguments
             .find_keyword(name)
             .map(|keyword| Value::Expr(&keyword.value)),
+        (Selector::Origin(index), Place::Call(call)) => {
+            let mut origin = *call;
+            while let Some(inner) = origin
+                .func
+                .as_attribute_expr()
+                .and_then(|attribute| attribute.value.as_call_expr())
+            {
+                origin = inner;
+            }
+            origin
+                .arguments
+                .find_positional(*index as usize)
+                .map(Value::Expr)
+        }
         (Selector::Receiver, Place::Write { receiver, .. }) => named(receiver, text),
         (Selector::Receiver, Place::Decorator { expression, .. }) => {
             let called = call.map_or(*expression, |call| &*call.func);
@@ -267,6 +305,11 @@ impl<T> Kept<T> {
         }
     }
 
+    /// Whether a record with the ID `id` is kept so far.
+    pub(super) fn holds(&self, id: &Id) -> bool {
+        self.by_id.get(id).is_some_and(Option::is_some)
+    }
+
     /// The records kept so far.
     pub(super) fn records(&self) -> impl Iterator<Item = &T> {
         self.by_id.values().flatten().map(|(record, _)| record)
@@ -281,6 +324,9 @@ impl<T> Kept<T> {
     }
 }
 
+/// A file's sites, by where each is written and its kind's name.
+pub(super) type SitesAt<'a> = BTreeMap<(TextSize, TextSize, &'static str), (&'a Id, &'a Outcome)>;
+
 /// One file as the fact stages see it: its module, text and sites, the
 /// rules of the packs, and the type checker's "go to declaration".
 pub(super) struct Context<'a> {
@@ -288,9 +334,11 @@ pub(super) struct Context<'a> {
     pub(super) text: &'a str,
     pub(super) rules: &'a Rules<'a>,
     /// The file's sites, by where each is written and its kind.
-    pub(super) sites: BTreeMap<(TextSize, TextSize, &'static str), (&'a Id, &'a Outcome)>,
+    pub(super) sites: SitesAt<'a>,
     /// Every declaration ty finds for the name at an offset of the file.
     pub(super) declared: &'a dyn Fn(TextSize) -> BTreeSet<Outcome>,
+    /// Every type definition ty finds for the value at an offset.
+    pub(super) typed: &'a dyn Fn(TextSize) -> BTreeSet<Outcome>,
 }
 
 impl<'a> Context<'a> {
@@ -315,19 +363,39 @@ impl<'a> Context<'a> {
     /// the one step of the pack lookup, from a name to its definition,
     /// which ty finds whatever the name's type.
     pub(super) fn rules_of(&self, expr: &Expr) -> &[(&'a Rule, UsedPack<'a>)] {
-        let ask = if let Expr::Name(name) = expr {
-            name.range.start()
-        } else if let Expr::Attribute(attribute) = expr {
-            attribute.attr.range.start()
-        } else {
-            return &[];
-        };
-        let found = (self.declared)(ask);
-        let mut found = found.iter();
-        match (found.next(), found.next()) {
-            (Some(outcome), None) => self.rules.of(outcome),
-            _ => &[],
-        }
+        self.defined(expr)
+            .map_or(&[], |outcome| self.rules.of(&outcome))
+    }
+
+    /// What `expr`, a name or attribute, is defined as, when ty finds one
+    /// definition for it.
+    pub(super) fn defined(&self, expr: &Expr) -> Option<Outcome> {
+        one((self.declared)(asked(expr)?))
+    }
+
+    /// The class of the value `expr`, a name or attribute, is, or the class
+    /// it names, when ty finds one.
+    pub(super) fn class_of(&self, expr: &Expr) -> Option<Outcome> {
+        one((self.typed)(asked(expr)?))
+    }
+}
+
+/// Where ty is asked about `expr`: a name at its start, an attribute at
+/// its last part; nothing else is asked.
+fn asked(expr: &Expr) -> Option<TextSize> {
+    if let Expr::Name(name) = expr {
+        Some(name.range.start())
+    } else {
+        Some(expr.as_attribute_expr()?.attr.range.start())
+    }
+}
+
+/// The one outcome of `found`, when there is exactly one.
+fn one(found: BTreeSet<Outcome>) -> Option<Outcome> {
+    let mut found = found.into_iter();
+    match (found.next(), found.next()) {
+        (Some(outcome), None) => Some(outcome),
+        _ => None,
     }
 }
 
@@ -336,14 +404,26 @@ impl<'a> Context<'a> {
 pub(super) struct Syntax<'a> {
     /// Each function with decorators, by its definition.
     pub(super) decorated: Vec<(&'a StmtFunctionDef, Definition)>,
-    /// Each `<receiver>.<member> = <value>`.
-    pub(super) writes: Vec<(&'a ExprAttribute, &'a Expr)>,
+    /// Each `<receiver>.<member> = <value>`, with the function, class or
+    /// module that makes it.
+    pub(super) writes: Vec<(&'a ExprAttribute, &'a Expr, Definition)>,
+    /// Each `<name> = <value>`, by the name's definition, with the range of
+    /// the statement.
+    pub(super) assigned: Vec<(Definition, &'a Expr, TextRange)>,
+    /// Each class, by its definition.
+    pub(super) classes: Vec<(&'a StmtClassDef, Definition)>,
+    /// Each binding of a name, by the name's definition: an assignment, a
+    /// target of a loop, `with`, `except` or pattern, a parameter, an
+    /// import, a `def` or a `class`.
+    pub(super) bound: Vec<Definition>,
+    /// Each attribute the code reads.
+    pub(super) attributes: Vec<&'a ExprAttribute>,
     /// Each call, with the function, class or module that makes it.
     pub(super) calls: Vec<(&'a ExprCall, Definition)>,
     /// Each subscript the code reads.
     pub(super) reads: Vec<&'a ExprSubscript>,
-    /// Every function the file defines.
-    pub(super) functions: BTreeSet<Definition>,
+    /// Every function the file defines, by its definition.
+    pub(super) functions: BTreeMap<Definition, &'a StmtFunctionDef>,
 }
 
 impl<'a> Syntax<'a> {
@@ -365,11 +445,37 @@ struct Walk<'a> {
     found: Syntax<'a>,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
     fn within(&self) -> Definition {
         Definition {
             module: self.module.clone(),
             name: self.scope.join("."),
+        }
+    }
+
+    /// Records a binding of `name` in the scope walked.
+    fn bind(&mut self, name: &str) {
+        let mut at = self.within();
+        at.name = if at.name.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{}.{name}", at.name)
+        };
+        self.found.bound.push(at);
+    }
+
+    /// Records `target = value`, written in the statement at `range`.
+    fn assign(&mut self, target: &'a Expr, value: &'a Expr, range: TextRange) {
+        if let Expr::Attribute(attribute) = target {
+            self.found.writes.push((attribute, value, self.within()));
+        } else if let Expr::Name(name) = target {
+            let mut at = self.within();
+            at.name = if at.name.is_empty() {
+                name.id.to_string()
+            } else {
+                format!("{}.{}", at.name, name.id)
+            };
+            self.found.assigned.push((at, value, range));
         }
     }
 }
@@ -378,6 +484,7 @@ impl<'a> Visitor<'a> for Walk<'a> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         match stmt {
             Stmt::FunctionDef(def) => {
+                self.bind(def.name.as_str());
                 for decorator in &def.decorator_list {
                     self.visit_decorator(decorator);
                 }
@@ -389,8 +496,17 @@ impl<'a> Visitor<'a> for Walk<'a> {
                     self.visit_annotation(returns);
                 }
                 self.scope.push(def.name.to_string());
+                let parameters = &def.parameters;
+                let named = parameters
+                    .iter_non_variadic_params()
+                    .map(|parameter| &parameter.parameter)
+                    .chain(parameters.vararg.as_deref())
+                    .chain(parameters.kwarg.as_deref());
+                for parameter in named {
+                    self.bind(parameter.name.as_str());
+                }
                 let at = self.within();
-                self.found.functions.insert(at.clone());
+                self.found.functions.insert(at.clone(), def);
                 if !def.decorator_list.is_empty() {
                     self.found.decorated.push((def, at));
                 }
@@ -398,6 +514,7 @@ impl<'a> Visitor<'a> for Walk<'a> {
                 self.scope.pop();
             }
             Stmt::ClassDef(class) => {
+                self.bind(class.name.as_str());
                 for decorator in &class.decorator_list {
                     self.visit_decorator(decorator);
                 }
@@ -408,21 +525,19 @@ impl<'a> Visitor<'a> for Walk<'a> {
                     self.visit_arguments(arguments);
                 }
                 self.scope.push(class.name.to_string());
+                self.found.classes.push((class, self.within()));
                 self.visit_body(&class.body);
                 self.scope.pop();
             }
             Stmt::Assign(assign) => {
                 for target in &assign.targets {
-                    if let Expr::Attribute(attribute) = target {
-                        self.found.writes.push((attribute, &assign.value));
-                    }
+                    self.assign(target, &assign.value, assign.range);
                 }
                 visitor::walk_stmt(self, stmt);
             }
             Stmt::AnnAssign(assign) => {
-                if let (Expr::Attribute(attribute), Some(value)) = (&*assign.target, &assign.value)
-                {
-                    self.found.writes.push((attribute, value));
+                if let Some(value) = &assign.value {
+                    self.assign(&assign.target, value, assign.range);
                 }
                 visitor::walk_stmt(self, stmt);
             }
@@ -450,13 +565,52 @@ impl<'a> Visitor<'a> for Walk<'a> {
         }
     }
 
+    fn visit_alias(&mut self, alias: &'a ruff_python_ast::Alias) {
+        let name = alias.asname.as_ref().unwrap_or(&alias.name);
+        let first = name.as_str().split('.').next().unwrap_or_default();
+        self.bind(first);
+    }
+
+    fn visit_except_handler(&mut self, handler: &'a ruff_python_ast::ExceptHandler) {
+        let ruff_python_ast::ExceptHandler::ExceptHandler(clause) = handler;
+        if let Some(name) = &clause.name {
+            self.bind(name.as_str());
+        }
+        visitor::walk_except_handler(self, handler);
+    }
+
+    fn visit_pattern(&mut self, pattern: &'a ruff_python_ast::Pattern) {
+        let name = if let ruff_python_ast::Pattern::MatchAs(capture) = pattern {
+            capture.name.as_ref()
+        } else if let ruff_python_ast::Pattern::MatchStar(star) = pattern {
+            star.name.as_ref()
+        } else if let ruff_python_ast::Pattern::MatchMapping(mapping) = pattern {
+            mapping.rest.as_ref()
+        } else {
+            None
+        };
+        if let Some(name) = name {
+            self.bind(name.as_str());
+        }
+        visitor::walk_pattern(self, pattern);
+    }
+
     fn visit_expr(&mut self, expr: &'a Expr) {
+        if let Expr::Name(name) = expr
+            && name.ctx.is_store()
+        {
+            self.bind(name.id.as_str());
+        }
         if let Expr::Call(call) = expr {
             self.found.calls.push((call, self.within()));
         } else if let Expr::Subscript(subscript) = expr
             && subscript.ctx.is_load()
         {
             self.found.reads.push(subscript);
+        } else if let Expr::Attribute(attribute) = expr
+            && attribute.ctx.is_load()
+        {
+            self.found.attributes.push(attribute);
         }
         visitor::walk_expr(self, expr);
     }

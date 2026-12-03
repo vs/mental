@@ -72,6 +72,8 @@ pub(crate) fn build(
             jsonl::write(&found.facts.calls),
             jsonl::write(&found.facts.configs),
             jsonl::write(&found.facts.settings),
+            jsonl::write(&found.facts.effects),
+            jsonl::write(&found.facts.fields),
             jsonl::write(&found.obligations.obligations),
         ];
         (files, resolution)
@@ -83,7 +85,17 @@ pub(crate) fn build(
         Some((files, resolution)) => (files.map(Some), Some(resolution)),
         None => (Default::default(), None),
     };
-    let [sites, packs, entries, calls, configs, settings, obligations] = stage_two_files;
+    let [
+        sites,
+        packs,
+        entries,
+        calls,
+        configs,
+        settings,
+        effects,
+        fields,
+        obligations,
+    ] = stage_two_files;
     Built {
         files: vec![
             file("model/format.json", jsonl::format_json()),
@@ -95,6 +107,8 @@ pub(crate) fn build(
             ("model/call.jsonl", calls),
             ("model/config.jsonl", configs),
             ("model/setting.jsonl", settings),
+            ("model/effect.jsonl", effects),
+            ("model/field.jsonl", fields),
             ("model/obligation.jsonl", obligations),
             file("anchors.jsonl", jsonl::write(&anchors)),
             file("diagnostics.jsonl", jsonl::write(&diagnostics)),
