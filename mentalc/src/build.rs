@@ -1,17 +1,25 @@
 //! The build: stage 1's model and, when stage 1 found no error, stage 2's
-//! sites, assembled into the model's files and the diagnostics. It reads
-//! and writes nothing; `repo` does.
+//! sites and the packs they reach, assembled into the model's files and the
+//! diagnostics. It reads and writes nothing; `repo` and `store` do.
 
 use mental_extract::{BuildModel, Sites};
-use mental_model::{Diagnostic, Resolution, Severity, Tally, jsonl};
+use mental_model::{Diagnostic, PackUse, Resolution, Severity, Tally, jsonl};
 
 use crate::Status;
+
+/// What stage 2 found in every build unit.
+pub(crate) struct StageTwo {
+    pub(crate) sites: Sites,
+    /// The model's record of each pack the build used.
+    pub(crate) packs: Vec<PackUse>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+}
 
 pub(crate) struct Built {
     /// Each file of `.mental/`, by its path in it, with its text. A file
     /// with no text is removed: with no build unit that is every file, and
     /// a directory that is no project gets no `.mental/`; when stage 2 did
-    /// not run, its files.
+    /// not run, its files. The packs in `.mental/packs/` are `store`'s.
     pub(crate) files: Vec<(&'static str, Option<String>)>,
     pub(crate) units: usize,
     pub(crate) pins: usize,
@@ -45,17 +53,17 @@ pub(crate) fn ready(diagnostics: &[Diagnostic]) -> bool {
 pub(crate) fn build(
     model: BuildModel,
     mut diagnostics: Vec<Diagnostic>,
-    stage_two: Option<(Sites, Vec<Diagnostic>)>,
+    stage_two: Option<StageTwo>,
 ) -> Built {
     let mut anchors = model.anchors;
-    let (sites, resolution) = match stage_two {
-        Some((sites, found)) => {
-            diagnostics.extend(found);
-            anchors.extend(sites.anchors);
-            let resolution = Resolution::of(&sites.sites);
-            (Some(sites.sites), Some(resolution))
+    let (sites, packs, resolution) = match stage_two {
+        Some(found) => {
+            diagnostics.extend(found.diagnostics);
+            anchors.extend(found.sites.anchors);
+            let resolution = Resolution::of(&found.sites.sites);
+            (Some(found.sites.sites), Some(found.packs), Some(resolution))
         }
-        None => (None, None),
+        None => (None, None, None),
     };
     diagnostics.sort();
     let written = !model.units.is_empty();
@@ -66,6 +74,7 @@ pub(crate) fn build(
             file("model/build_unit.jsonl", jsonl::write(&model.units)),
             file("model/pin.jsonl", jsonl::write(&model.pins)),
             ("model/site.jsonl", sites.as_deref().map(jsonl::write)),
+            ("model/pack.jsonl", packs.as_deref().map(jsonl::write)),
             file("anchors.jsonl", jsonl::write(&anchors)),
             file("diagnostics.jsonl", jsonl::write(&diagnostics)),
             (

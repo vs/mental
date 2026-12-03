@@ -25,14 +25,15 @@ fn project(prepare: impl Fn(&TempDir)) -> TempDir {
     dir
 }
 
-/// `mentalc build` on `dir`, printing to `out`: the status, or what failed
-/// without the system's own words for it, which differ by platform.
+/// `mentalc build` on `dir`, printing to `out`, with the Mental folder
+/// `.home` in it: the status, or what failed without the system's own
+/// words for it, which differ by platform.
 #[track_caller]
 fn check(dir: &TempDir, out: &mut dyn Write) -> String {
     let cli = Cli {
         command: Command::Build { json: false },
     };
-    match run(&cli, dir.path(), out) {
+    match run(&cli, dir.path(), &dir.path().join(".home"), out) {
         Ok(status) => format!("{status:?}"),
         Err(error) => error.to_string(),
     }
@@ -289,11 +290,32 @@ fn names_that_are_not_utf8_fail_the_tool() {
     let cli = Cli {
         command: Command::Build { json: false },
     };
-    let error = run(&cli, &inner, &mut io::sink()).unwrap_err().to_string();
+    let error = run(&cli, &inner, &inner.join(".home"), &mut io::sink())
+        .unwrap_err()
+        .to_string();
     assert!(
         error.ends_with("is not UTF-8; build from a directory whose path is"),
         "{error}"
     );
+}
+
+/// A pack this build generated and cannot write to the project store fails
+/// the tool, once it is in the user store.
+#[test]
+fn a_pack_that_cannot_be_kept_fails_the_tool() {
+    let dir = synced(|dir| {
+        fs::write(dir.path().join("src/run.py"), "print('ok')\n").unwrap();
+        fs::create_dir(dir.path().join(".mental")).unwrap();
+        fs::write(dir.path().join(".mental/packs"), "").unwrap();
+    });
+    let error = check(&dir, &mut io::sink());
+    assert!(
+        error.starts_with("cannot write the pack `.mental/packs/python/stdlib/3.12/1-")
+            && error.ends_with("`; check that `.mental/packs` is a folder mentalc may write to"),
+        "{error}"
+    );
+    let user = dir.path().join(".home/packs/python/stdlib/3.12");
+    assert_eq!(fs::read_dir(user).unwrap().count(), 1);
 }
 
 /// A project with no `src/` has its own directory as its root: its Python
@@ -433,7 +455,13 @@ fn check_in(root: &TempDir, dir: &str) -> String {
     let cli = Cli {
         command: Command::Build { json: false },
     };
-    match run(&cli, &root.path().join("root").join(dir), &mut io::sink()) {
+    let home = root.path().join(".home");
+    match run(
+        &cli,
+        &root.path().join("root").join(dir),
+        &home,
+        &mut io::sink(),
+    ) {
         Ok(status) => format!("{status:?}"),
         Err(error) => error.to_string(),
     }
@@ -581,7 +609,8 @@ fn a_root_that_does_not_read_is_reported_from_a_member() {
         command: Command::Build { json: true },
     };
     let mut out = Vec::new();
-    let status = run(&cli, &dir.path().join("root/packages/api"), &mut out).unwrap();
+    let home = dir.path().join(".home");
+    let status = run(&cli, &dir.path().join("root/packages/api"), &home, &mut out).unwrap();
     let printed = String::from_utf8(out).unwrap();
     assert_eq!(status, Status::Failure);
     assert!(
@@ -607,7 +636,11 @@ fn a_project_below_a_folder_of_tool_settings_is_on_its_own() {
     let cli = Cli {
         command: Command::Build { json: false },
     };
-    assert_eq!(run(&cli, &svc, &mut io::sink()).unwrap(), Status::Failure);
+    let home = outer.path().join(".home");
+    assert_eq!(
+        run(&cli, &svc, &home, &mut io::sink()).unwrap(),
+        Status::Failure
+    );
     let units = fs::read_to_string(svc.join(".mental/model/build_unit.jsonl")).unwrap();
     assert!(
         units.contains(r#""lock":{"path":"uv.lock","version":1}"#),

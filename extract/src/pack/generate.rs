@@ -20,13 +20,14 @@ pub struct Generated {
 }
 
 /// The installed package a declaration is checked against.
-pub(crate) struct Installed<'a> {
+#[derive(Clone, Copy, Debug)]
+pub struct Installed<'a> {
     /// What the checker names the package as: its pin, or the standard library.
-    pub(crate) package: &'a Package,
-    pub(crate) version: &'a str,
+    pub package: &'a Package,
+    pub version: &'a str,
     /// The record a diagnostic names: the pin, or for the standard library
     /// the build unit.
-    pub(crate) record: &'a Id,
+    pub record: &'a Id,
 }
 
 /// Each definition of `declared` the checker must find, with whether it is

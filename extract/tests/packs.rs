@@ -7,7 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mental_extract::{
-    Declaration, DistRecord, Environment, Generated, ResolveError, generate_packs, read_declaration,
+    Declaration, DistRecord, Environment, Generated, ResolveError, generate_packs, reached_packs,
+    read_declaration,
 };
 use mental_model::{
     BuildUnit, Checker, Code, Diagnostic, External, Id, Origin, Outcome, Package, Pin, Python,
@@ -72,7 +73,16 @@ fn sites() -> Vec<Site> {
     ]
 }
 
-/// Generates the packs of `declarations`, by text, for `sites` of `unit`.
+/// `declarations`, by text, read.
+fn declared(declarations: &[&str]) -> Vec<mental_extract::Declared> {
+    declarations
+        .iter()
+        .map(|text| read_declaration("test.toml", text).expect("the test's declarations read"))
+        .collect()
+}
+
+/// Generates the packs of `declarations`, by text, that `sites` of `unit`
+/// reach.
 fn generate(
     unit: &BuildUnit,
     sites: &[Site],
@@ -96,10 +106,7 @@ fn generate(
         project_dir: project_dir.to_str().expect("the fixtures' path is UTF-8"),
         records: &records,
     };
-    let declared: Vec<_> = declarations
-        .iter()
-        .map(|text| read_declaration("test.toml", text).expect("the test's declarations read"))
-        .collect();
+    let declared = declared(declarations);
     let declarations: Vec<Declaration> = declared
         .iter()
         .map(|declared| Declaration {
@@ -107,7 +114,17 @@ fn generate(
             generator: "g",
         })
         .collect();
-    generate_packs(unit, &[greet()], &environment, sites, &declarations)
+    let pins = [greet()];
+    let reached = reached_packs(unit, &pins, sites, &declarations)?;
+    let mut packs = Vec::new();
+    let mut diagnostics = Vec::new();
+    for generated in generate_packs(unit, &pins, &environment, &reached)? {
+        match generated {
+            Ok(generated) => packs.push(generated),
+            Err(problems) => diagnostics.extend(problems),
+        }
+    }
+    Ok((packs, diagnostics))
 }
 
 /// What a generation gives, as one line per pack and per diagnostic.
@@ -134,6 +151,52 @@ const GREET: &str = "package = \"greet\"\nversions = \">=1, <2\"\n\
 const STDLIB: &str = "package = \"stdlib\"\nversions = \">=3.12\"\n\
      [[config]]\nsymbol = \"os:getenv\"\naccess = \"call\"\nname = \"arg:0\"\nrequired = false\n\
      [[config]]\nsymbol = \"os:environ\"\naccess = \"subscript\"\nname = \"key\"\nrequired = true\n";
+
+#[test]
+fn each_reached_package_with_a_declaration_is_listed_at_its_installed_version() {
+    let stray = Package::Pin(Id::parse("fx/unit:fx/pin:stray").unwrap());
+    let unreached = "package = \"requests\"\nversions = \">=1\"\ninert = true\n";
+    let declared = declared(&[STDLIB, unreached, GREET]);
+    let declarations: Vec<Declaration> = declared
+        .iter()
+        .map(|declared| Declaration {
+            declared,
+            generator: "g",
+        })
+        .collect();
+    let pins = [
+        greet(),
+        Pin {
+            id: Id::parse("fx/unit:fx/pin:stray").unwrap(),
+            package: "stray".to_owned(),
+            version: "2.0".to_owned(),
+            ..greet()
+        },
+    ];
+    let mut sites = sites();
+    sites.push(site("stray", stray));
+    let unit = unit();
+    let reached: Vec<String> = reached_packs(&unit, &pins, &sites, &declarations)
+        .unwrap()
+        .iter()
+        .map(|reached| {
+            format!(
+                "{} {} {} {:?}",
+                reached.declaration.declared.package,
+                reached.installed.version,
+                reached.installed.record.as_str(),
+                reached.installed.package
+            )
+        })
+        .collect();
+    assert_eq!(
+        reached,
+        [
+            "greet 1.0 fx/unit:fx/pin:greet Pin(Id(\"fx/unit:fx/pin:greet\"))",
+            "stdlib 3.12 fx/unit:fx Stdlib",
+        ]
+    );
+}
 
 #[test]
 fn a_declaration_of_each_reached_package_is_checked_into_its_pack() {

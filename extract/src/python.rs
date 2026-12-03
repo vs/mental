@@ -205,41 +205,44 @@ pub struct Declaration<'a> {
 /// it stands for no file of the repository.
 const SYMBOLS: &str = ".mental/symbols.py";
 
-/// Generates the pack of each package the unit's sites reach that has a
-/// declaration: it checks that the installed version lies in the
-/// declaration's versions, and asks ty for every definition the declaration
-/// names. A version outside the range gives a `declaration-version`, and a
-/// definition ty does not find where the declaration says, or a rule's
-/// symbol it finds in another package, a `declaration-symbol-missing`; a
-/// package with either gets no pack.
+/// A package the unit's sites reach that has a declaration, at the version
+/// installed: what its pack is found in a store by, or generated for.
+#[derive(Clone, Copy, Debug)]
+pub struct Reached<'a> {
+    pub declaration: &'a Declaration<'a>,
+    pub installed: Installed<'a>,
+}
+
+/// Each package the unit's sites reach that has a declaration, in the order
+/// of their packages: the version installed is the pin's, or for the
+/// standard library the unit's Python version.
 ///
 /// # Errors
 ///
-/// As [`extract_sites`].
+/// When the unit has no Python version, as [`extract_sites`].
 ///
 /// # Panics
 ///
 /// When a site names a pin that is not in `pins`: `mentalc` passes the pins
 /// the sites were resolved with.
-pub fn generate_packs(
-    unit: &BuildUnit,
-    pins: &[Pin],
-    environment: &Environment,
-    sites: &[Site],
-    declarations: &[Declaration],
-) -> Result<(Vec<Generated>, Vec<Diagnostic>), ResolveError> {
+pub fn reached_packs<'a>(
+    unit: &'a BuildUnit,
+    pins: &'a [Pin],
+    sites: &'a [Site],
+    declarations: &'a [Declaration<'a>],
+) -> Result<Vec<Reached<'a>>, ResolveError> {
     let python = unit.python.as_ref().ok_or(ResolveError::Unprepared {
         missing: "Python version",
     })?;
-    let reached: BTreeSet<&Package> = sites
+    let packages: BTreeSet<&Package> = sites
         .iter()
         .filter_map(|site| match &site.outcome {
             Outcome::External(external) => Some(&external.package),
             Outcome::Resolved(_) | Outcome::Unresolved { .. } => None,
         })
         .collect();
-    let mut chosen = Vec::new();
-    for package in reached {
+    let mut reached = Vec::new();
+    for package in packages {
         let (name, installed) = match package {
             Package::Pin(id) => {
                 let pin = pins
@@ -266,12 +269,39 @@ pub fn generate_packs(
             .iter()
             .find(|declaration| declaration.declared.package == name)
         {
-            chosen.push((declaration, installed));
+            reached.push(Reached {
+                declaration,
+                installed,
+            });
         }
     }
-    let asked: BTreeSet<&Definition> = chosen
+    Ok(reached)
+}
+
+/// Generates the pack of each of `reached`, in its order: it checks that
+/// the installed version lies in the declaration's versions, and asks ty
+/// for every definition the declaration names. A version outside the range
+/// gives a `declaration-version`, and a definition ty does not find where
+/// the declaration says, or a rule's symbol it finds in another package, a
+/// `declaration-symbol-missing`, in place of the pack.
+///
+/// # Errors
+///
+/// As [`extract_sites`].
+///
+/// # Panics
+///
+/// Never on its input: it asks the checker only about the file of names it
+/// writes itself, and only at a name.
+pub fn generate_packs(
+    unit: &BuildUnit,
+    pins: &[Pin],
+    environment: &Environment,
+    reached: &[Reached],
+) -> Result<Vec<Result<Generated, Vec<Diagnostic>>>, ResolveError> {
+    let asked: BTreeSet<&Definition> = reached
         .iter()
-        .flat_map(|(declaration, _)| pack::named(declaration.declared).map(|(at, _)| at))
+        .flat_map(|reached| pack::named(reached.declaration.declared).map(|(at, _)| at))
         .collect();
     let mut text = String::new();
     let mut asks = Vec::new();
@@ -295,20 +325,17 @@ pub fn generate_packs(
         .into_iter()
         .zip(resolver.declarations(&file, &asks))
         .collect();
-    let mut packs = Vec::new();
-    let mut diagnostics = Vec::new();
-    for (declaration, installed) in chosen {
-        match pack::generate(
-            declaration.declared,
-            &installed,
-            declaration.generator,
-            &found,
-        ) {
-            Ok(generated) => packs.push(generated),
-            Err(problems) => diagnostics.extend(problems),
-        }
-    }
-    Ok((packs, diagnostics))
+    Ok(reached
+        .iter()
+        .map(|reached| {
+            pack::generate(
+                reached.declaration.declared,
+                &reached.installed,
+                reached.declaration.generator,
+                &found,
+            )
+        })
+        .collect())
 }
 
 /// The obligations of a build unit, with the anchor of each.

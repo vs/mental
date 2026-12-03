@@ -15,8 +15,8 @@ use mental_model::{
 };
 use serde::Deserialize;
 
-pub use generate::Generated;
-pub(crate) use generate::{Installed, generate, named};
+pub use generate::{Generated, Installed};
+pub(crate) use generate::{generate, named};
 pub use versions::Versions;
 
 /// A declaration, read and given its rules.

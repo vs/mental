@@ -8,8 +8,8 @@ mod pack;
 mod python;
 
 pub use build::{BuildModel, Member, ProjectFiles, Root, Workspace, build_model, workspace};
-pub use pack::{DeclarationError, Declared, Generated, read_declaration};
+pub use pack::{DeclarationError, Declared, Generated, Installed, read_declaration};
 pub use python::{
-    Declaration, DistRecord, Environment, Obligations, PythonFile, ResolveError, Sites,
-    extract_obligations, extract_sites, generate_packs,
+    Declaration, DistRecord, Environment, Obligations, PythonFile, Reached, ResolveError, Sites,
+    extract_obligations, extract_sites, generate_packs, reached_packs,
 };
