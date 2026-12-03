@@ -59,7 +59,7 @@ cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc --
 cd mentaldbg
 cargo fetch
 cargo test
-# run: add the command once the entry point exists
+mise run viewer
 ```
 
 ### viewer (`viewer/`)
@@ -68,7 +68,7 @@ cargo test
 cd viewer
 pnpm install
 pnpm vitest run
-# run: add the command once the entry point exists
+mise run viewer
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.

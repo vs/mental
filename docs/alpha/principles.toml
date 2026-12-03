@@ -207,7 +207,7 @@ test = "cargo test"
 format = "cargo fmt"
 format_file = "rustfmt --edition 2024 {file}"
 lint_file = ""
-run = ""
+run = "mise run viewer"
 
 [[components.rules]]
 id = "rust:cargo-for-dependencies"
@@ -246,7 +246,7 @@ test = "pnpm vitest run"
 format = "pnpm biome format --write ."
 format_file = "pnpm biome format --write {file}"
 lint_file = "pnpm biome lint --error-on-warnings {file}"
-run = ""
+run = "mise run viewer"
 
 [[components.rules]]
 id = "typescript:top-level-imports"
