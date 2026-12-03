@@ -21,6 +21,7 @@ const SITE_PACKAGES: &str = ".venv/lib/python3.12/site-packages";
 
 const FRAME: &str = r#"package = "frame"
 versions = ">=1"
+closed = true
 
 [[slot]]
 symbol = "frame:App.route"
@@ -719,7 +720,7 @@ fn effects_are_found_through_rules_and_the_types_rules_give() {
 /// declaration would refuse, is no exception of the effect's.
 #[test]
 fn an_exception_no_package_defines_is_left_out() {
-    let declaration = "package = \"frame\"\nversions = \">=1\"\n\
+    let declaration = "package = \"frame\"\nversions = \">=1\"\nclosed = true\n\
          [[effect]]\nsymbol = \"frame:now\"\neffect = \"clock\"\nraises = [\"app:Oops\"]\n";
     let app = "from frame import now\n\n\nclass Oops(Exception):\n    pass\n\n\nnow()\n";
     let (facts, _, _) = analysed_with(&[("app.py", app)], declaration, false);

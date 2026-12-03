@@ -798,23 +798,14 @@ fn without_celerys_declaration_the_gate_fails_with_pack_missing() {
             missing[0].id.as_ref().map(Id::as_str),
             Some("reports/unit:reports/pin:celery")
         );
-        println!("{}", missing[0].message);
-        assert!(
-            missing[0]
-                .message
-                .starts_with("`celery` has no declaration in mentalc")
-        );
-        assert!(
-            missing[0]
-                .message
-                .contains("`reports/unit:reports/entry:route-app-api-create-report`"),
-            "{}",
-            missing[0].message
-        );
-        assert!(
-            missing[0]
-                .message
-                .ends_with("add a declaration for `celery` to mentalc, or declare it inert")
+        assert_eq!(
+            missing[0].message,
+            "`celery` has no declaration in mentalc, so the 4 sites an entry point can reach in \
+             it are unknown (callee 1, decorator 2, import 1); it can affect the entry points \
+             `reports/unit:reports/entry:command-app-cli-retry`, \
+             `reports/unit:reports/entry:route-app-api-create-report`, \
+             `reports/unit:reports/entry:route-app-api-get-report`; add a declaration for \
+             `celery` to mentalc, or declare it inert"
         );
     });
 }

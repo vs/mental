@@ -11,12 +11,10 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 /// A site before it has an ID or an outcome.
 pub(super) struct Listed {
     pub(super) kind: SiteKind,
-    /// The qualified name of the innermost module, class or function that
-    /// holds the site; a site in the header of a `def` or `class` belongs
-    /// to it.
-    pub(super) scope: String,
-    /// That scope as a definition: its module and the classes and functions
-    /// in it, empty for the module itself.
+    /// The innermost module, class or function that holds the site, as a
+    /// definition: its module and the classes and functions in it, empty
+    /// for the module itself; a site in the header of a `def` or `class`
+    /// belongs to it.
     pub(super) within: Definition,
     /// Where to ask what the binding the site goes through is: the last
     /// name of the object an attribute is taken of, else the site's own
@@ -78,7 +76,6 @@ impl Walk {
             .map_or(ask, |attribute| asked(&attribute.value).0);
         self.push(Listed {
             kind,
-            scope: self.scope.join("."),
             within: self.within(),
             binding,
             bound: None,
@@ -127,7 +124,6 @@ impl Walk {
             .map_or(bound, |asname| asname.as_str());
         self.push(Listed {
             kind: SiteKind::Import,
-            scope: self.scope.join("."),
             within: self.within(),
             binding: None,
             bound: Some(bound.to_owned()),

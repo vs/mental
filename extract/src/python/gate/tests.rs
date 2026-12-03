@@ -72,6 +72,7 @@ fn run(sites: &[(Site, Definition, Option<&str>, Option<&str>)], facts: &Facts) 
         at("app.jobs", "work"),
         at("app.jobs", "unused"),
         at("app.jobs", "unused.inner"),
+        at("app.api", "Store.__init__"),
     ]);
     let packages = BTreeMap::from([
         (Package::Pin(id("pin:lib")), ("lib".to_owned(), true)),
@@ -190,6 +191,12 @@ fn facts() -> Facts {
 type Scattered = (Site, Definition, Option<&'static str>, Option<&'static str>);
 
 fn scattered() -> Vec<Scattered> {
+    reached().into_iter().chain(unreached()).collect()
+}
+
+/// Sites an entry point reaches: through imports, a class's constructor and
+/// call edges.
+fn reached() -> Vec<Scattered> {
     let db_import = site(
         "import-db",
         SiteKind::Import,
@@ -203,6 +210,42 @@ fn scattered() -> Vec<Scattered> {
     vec![
         (db_import, at("app.api", ""), None, None),
         (api_import, at("app.db", ""), None, None),
+        (
+            site(
+                "store",
+                SiteKind::Callee,
+                Outcome::Resolved(at("app.api", "Store")),
+            ),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+        (
+            site(
+                "plain",
+                SiteKind::Callee,
+                Outcome::Resolved(at("app.api", "Plain")),
+            ),
+            at("app.api", "handle"),
+            None,
+            None,
+        ),
+        (
+            site("store-init", SiteKind::Callee, unresolved(Reason::NoType)),
+            at("app.api", "Store.__init__"),
+            Some("app.api:Store.__init__.conn"),
+            None,
+        ),
+        (
+            site(
+                "helper-missing",
+                SiteKind::Callee,
+                unresolved(Reason::NotFound),
+            ),
+            at("app.api", "helper"),
+            Some("app.api:helper.x"),
+            None,
+        ),
         (
             site(
                 "helper-callee",
@@ -229,6 +272,14 @@ fn scattered() -> Vec<Scattered> {
             None,
             None,
         ),
+    ]
+}
+
+/// Sites the gate leaves out: in a function nothing reaches (a decorator
+/// there counts by its module), in a module nothing imports, closed by a
+/// fact, into a declared package, and resolved.
+fn unreached() -> Vec<Scattered> {
+    vec![
         (
             site(
                 "unused-callee",
@@ -286,6 +337,9 @@ fn a_gap_counts_where_an_entry_point_reaches_it() {
     let route = "`app/unit:app/entry:route`";
     let jobs = "`app/unit:app/entry:schedule`, `app/unit:app/entry:timer`, \
                 `app/unit:app/entry:work`";
+    let fix_no_type = "annotate it with its type, or give it one by a rule in the declaration \
+                       of the library it comes from";
+    let fix_not_found = "check that it names something the code or the environment defines";
     assert_eq!(
         run(&sites, &facts()),
         [
@@ -293,20 +347,30 @@ fn a_gap_counts_where_an_entry_point_reaches_it() {
                 "SiteUnresolved app/unit:app/site:helper-callee: the type checker cannot follow \
                  `app.api:helper.x` (no type) at `app/unit:app/site:helper-callee`, \
                  `app/unit:app/site:helper-callee-again`; it can affect the entry points \
-                 {route}; annotate it with its type, or give it one by a rule in the \
-                 declaration of the library it comes from"
-            ),
-            format!(
-                "SiteUnresolved app/unit:app/site:db-module: the site has no target (not found) \
-                 at `app/unit:app/site:db-module`; it can affect the entry points {route}; check \
-                 that it names something the code or the environment defines"
+                 {route}; {fix_no_type}"
             ),
             format!(
                 "SiteUnresolved app/unit:app/site:unused-decorator: the site has no target \
                  (dynamic) at `app/unit:app/site:unused-decorator`; it can affect the entry \
                  points {jobs}; write it with a name the type checker can follow"
             ),
-        ]
+            format!(
+                "SiteUnresolved app/unit:app/site:db-module: the site has no target (not found) \
+                 at `app/unit:app/site:db-module`; it can affect the entry points {route}; \
+                 {fix_not_found}"
+            ),
+            format!(
+                "SiteUnresolved app/unit:app/site:helper-missing: the type checker cannot follow \
+                 `app.api:helper.x` (not found) at `app/unit:app/site:helper-missing`; it can \
+                 affect the entry points {route}; {fix_not_found}"
+            ),
+            format!(
+                "SiteUnresolved app/unit:app/site:store-init: the type checker cannot follow \
+                 `app.api:Store.__init__.conn` (no type) at `app/unit:app/site:store-init`; it \
+                 can affect the entry points {route}; {fix_no_type}"
+            ),
+        ],
+        "largest effect first: most sites, then most entry points"
     );
 }
 
@@ -427,17 +491,16 @@ fn what_follows_a_missing_module_is_its_gap_already() {
 }
 
 #[test]
-fn every_reason_has_its_words() {
+fn every_reason_but_a_missing_module_has_its_words() {
     let words: Vec<&str> = [
         Reason::NoType,
         Reason::NotFound,
         Reason::Ambiguous,
         Reason::Dynamic,
         Reason::Unreachable,
-        Reason::MissingModule,
     ]
     .into_iter()
-    .map(reason_word)
+    .map(|reason| Why::of(reason).unwrap().word())
     .collect();
     assert_eq!(
         words,
@@ -446,9 +509,8 @@ fn every_reason_has_its_words() {
             "not found",
             "ambiguous",
             "dynamic",
-            "unreachable",
-            "missing module"
+            "unreachable"
         ]
     );
-    assert_eq!(fix(Reason::MissingModule), fix(Reason::Unreachable));
+    assert_eq!(Why::of(Reason::MissingModule), None);
 }

@@ -16,6 +16,8 @@ pub(crate) struct StageTwo {
     /// The model's record of each pack the build used.
     pub(crate) packs: Vec<PackUse>,
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// The gate's diagnostics, largest effect first.
+    pub(crate) gaps: Vec<Diagnostic>,
 }
 
 /// How many facts of each kind a build found.
@@ -42,6 +44,8 @@ pub(crate) struct Built {
     pub(crate) sites: Option<Tally>,
     /// How many facts of each kind stage 2 found, when it ran.
     pub(crate) facts: Option<Totals>,
+    /// Every diagnostic, in the order they are printed: sorted, then the
+    /// gate's, largest effect first; `diagnostics.jsonl` holds them sorted.
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
@@ -73,8 +77,10 @@ pub(crate) fn build(
     stage_two: Option<StageTwo>,
 ) -> Built {
     let mut anchors = model.anchors;
+    let mut gaps = Vec::new();
     let found = stage_two.map(|found| {
         diagnostics.extend(found.diagnostics);
+        gaps = found.gaps;
         anchors.extend(found.sites.anchors);
         anchors.extend(found.obligations.anchors);
         anchors.extend(found.facts.anchors);
@@ -102,6 +108,10 @@ pub(crate) fn build(
         (files, resolution, totals)
     });
     diagnostics.sort();
+    let mut written_diagnostics: Vec<&Diagnostic> = diagnostics.iter().chain(&gaps).collect();
+    written_diagnostics.sort();
+    let diagnostics_file = jsonl::write(&written_diagnostics);
+    diagnostics.extend(gaps);
     let written = !model.units.is_empty();
     let file = |path, text: String| (path, written.then_some(text));
     let (stage_two_files, resolution, facts) = match found {
@@ -134,7 +144,7 @@ pub(crate) fn build(
             ("model/field.jsonl", fields),
             ("model/obligation.jsonl", obligations),
             file("anchors.jsonl", jsonl::write(&anchors)),
-            file("diagnostics.jsonl", jsonl::write(&diagnostics)),
+            file("diagnostics.jsonl", diagnostics_file),
             (
                 "resolution.json",
                 resolution.as_ref().map(Resolution::to_json),

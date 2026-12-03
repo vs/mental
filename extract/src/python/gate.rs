@@ -1,5 +1,5 @@
 //! The gate of stage 2 (specification 6.4): which gaps count, grouped by
-//! root cause. A gap is a site no fact closes that is unresolved, or that
+//! root cause, largest effect first. A gap is a site no fact closes that is unresolved, or that
 //! goes into a package with no declaration. It counts when an entry point
 //! can reach it: it lies in a function reachable from the entry's handler
 //! along call edges, or at module or class level, or on a decorator, base
@@ -69,7 +69,7 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<Diagnosti
         .filter_map(|one| Some(dotted(one.within, one.bound?)))
         .collect();
     let mut missing: BTreeMap<&Package, Gaps> = BTreeMap::new();
-    let mut unresolved: BTreeMap<String, (Reason, Gaps)> = BTreeMap::new();
+    let mut unresolved: BTreeMap<(String, Why), Gaps> = BTreeMap::new();
     for one in seen {
         if closed.contains(&one.site.id) {
             continue;
@@ -91,23 +91,33 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<Diagnosti
                         .push((one, affected));
                 }
             }
-            Outcome::Unresolved { reason } if *reason != Reason::MissingModule => {
+            Outcome::Unresolved { reason } => {
+                let Some(why) = Why::of(*reason) else {
+                    continue;
+                };
                 let cause = (known.binding)(one).unwrap_or_else(|| one.site.id.to_string());
                 if !followed.contains(&cause) {
-                    let group = unresolved.entry(cause).or_insert((*reason, Vec::new()));
-                    group.1.push((one, affected));
+                    unresolved
+                        .entry((cause, why))
+                        .or_default()
+                        .push((one, affected));
                 }
             }
-            Outcome::Unresolved { .. } | Outcome::Resolved(_) => {}
+            Outcome::Resolved(_) => {}
         }
     }
     let missing = missing
         .into_iter()
-        .map(|(package, sites)| pack_missing(known, package, &sites));
+        .map(|(package, sites)| (pack_missing(known, package, &sites), effect(&sites)));
     let unresolved = unresolved
         .into_iter()
-        .map(|(cause, (reason, sites))| site_unresolved(&cause, reason, &sites));
-    missing.chain(unresolved).collect()
+        .map(|((cause, why), sites)| (site_unresolved(&cause, why, &sites), effect(&sites)));
+    let mut found: Vec<(Diagnostic, (usize, usize))> = missing.chain(unresolved).collect();
+    found.sort_by(|(a, a_effect), (b, b_effect)| b_effect.cmp(a_effect).then_with(|| a.cmp(b)));
+    found
+        .into_iter()
+        .map(|(diagnostic, _)| diagnostic)
+        .collect()
 }
 
 /// The `pack-missing` of `package`, which the gaps `sites` go into.
@@ -140,9 +150,16 @@ fn pack_missing(known: &Known, package: &Package, sites: &Gaps) -> Diagnostic {
     }
 }
 
+/// How large the effect of the gaps `sites` is: how many sites, then how
+/// many entry points they can affect.
+fn effect(sites: &Gaps) -> (usize, usize) {
+    let entries: BTreeSet<&&Id> = sites.iter().flat_map(|(_, affected)| affected).collect();
+    (sites.len(), entries.len())
+}
+
 /// The `site-unresolved` of the gaps `sites`, which go through `cause`, a
-/// binding, or are the one site whose ID it is.
-fn site_unresolved(cause: &str, reason: Reason, sites: &Gaps) -> Diagnostic {
+/// binding, or are the one site whose ID it is, for the reason `why`.
+fn site_unresolved(cause: &str, why: Why, sites: &Gaps) -> Diagnostic {
     let (first, _) = sites[0];
     let named: Vec<String> = sites
         .iter()
@@ -159,10 +176,10 @@ fn site_unresolved(cause: &str, reason: Reason, sites: &Gaps) -> Diagnostic {
         at: None,
         message: format!(
             "{what} ({}) at {}; it can affect {}; {}",
-            reason_word(reason),
+            why.word(),
             named.join(", "),
             entries(sites),
-            fix(reason)
+            why.fix()
         ),
     }
 }
@@ -183,35 +200,59 @@ fn entries(sites: &Gaps) -> String {
     format!("the entry points {}", named.join(", "))
 }
 
-fn reason_word(reason: Reason) -> &'static str {
-    match reason {
-        Reason::NoType => "no type",
-        Reason::NotFound => "not found",
-        Reason::Ambiguous => "ambiguous",
-        Reason::Dynamic => "dynamic",
-        Reason::Unreachable => "unreachable",
-        Reason::MissingModule => "missing module",
-    }
+/// Why an unresolved site is a gap: its reason, but for a missing module,
+/// which is stage 1's error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Why {
+    NoType,
+    NotFound,
+    Ambiguous,
+    Dynamic,
+    Unreachable,
 }
 
-fn fix(reason: Reason) -> &'static str {
-    match reason {
-        Reason::NoType => {
-            "annotate it with its type, or give it one by a rule in the declaration of the \
-             library it comes from"
+impl Why {
+    fn of(reason: Reason) -> Option<Why> {
+        match reason {
+            Reason::NoType => Some(Why::NoType),
+            Reason::NotFound => Some(Why::NotFound),
+            Reason::Ambiguous => Some(Why::Ambiguous),
+            Reason::Dynamic => Some(Why::Dynamic),
+            Reason::Unreachable => Some(Why::Unreachable),
+            Reason::MissingModule => None,
         }
-        Reason::NotFound => "check that it names something the code or the environment defines",
-        Reason::Ambiguous => "give it one definition, or annotate it with its type",
-        Reason::Dynamic => "write it with a name the type checker can follow",
-        Reason::Unreachable | Reason::MissingModule => {
-            "the type checker finds that this code cannot run; fix what makes it unreachable, \
-             or remove the code"
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Why::NoType => "no type",
+            Why::NotFound => "not found",
+            Why::Ambiguous => "ambiguous",
+            Why::Dynamic => "dynamic",
+            Why::Unreachable => "unreachable",
+        }
+    }
+
+    fn fix(self) -> &'static str {
+        match self {
+            Why::NoType => {
+                "annotate it with its type, or give it one by a rule in the declaration of the \
+                 library it comes from"
+            }
+            Why::NotFound => "check that it names something the code or the environment defines",
+            Why::Ambiguous => "give it one definition, or annotate it with its type",
+            Why::Dynamic => "write it with a name the type checker can follow",
+            Why::Unreachable => {
+                "the type checker finds that this code cannot run; fix what makes it \
+                 unreachable, or remove the code"
+            }
         }
     }
 }
 
 /// What each entry point reaches: the functions along call edges from its
-/// handler, and their modules with every module they import.
+/// handler, a class's call reaching its `__init__`, and their modules with
+/// every module they import.
 struct Reach<'a> {
     by_entry: Vec<(&'a Id, BTreeSet<&'a Definition>, BTreeSet<&'a str>)>,
 }
@@ -221,6 +262,18 @@ impl<'a> Reach<'a> {
         let mut edges: BTreeMap<&Definition, Vec<&Definition>> = BTreeMap::new();
         for call in &known.facts.calls {
             edges.entry(&call.from).or_default().push(&call.to);
+        }
+        for one in seen {
+            if let (SiteKind::Callee, Outcome::Resolved(class)) = (one.site.kind, &one.site.outcome)
+            {
+                let constructor = Definition {
+                    module: class.module.clone(),
+                    name: format!("{}.__init__", class.name),
+                };
+                if let Some(constructor) = known.functions.get(&constructor) {
+                    edges.entry(one.within).or_default().push(constructor);
+                }
+            }
         }
         let mut imports: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for one in seen {

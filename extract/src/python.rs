@@ -136,7 +136,8 @@ pub fn analyse<'a>(
             {
                 continue;
             }
-            let words = format!("{} {} {}", site.scope, site.kind.as_str(), site.name);
+            let (module, name) = (&site.within.module, &site.within.name);
+            let words = format!("{module} {name} {} {}", site.kind.as_str(), site.name);
             found.push(Found {
                 file,
                 range: site.range,
@@ -718,7 +719,11 @@ impl Analysis<'_> {
             .collect();
         let binding = |one: &gate::Seen| -> Option<String> {
             let (path, at) = one.binding?;
-            let file = self.files.iter().find(|file| file.path == path)?;
+            let file = self
+                .files
+                .iter()
+                .find(|file| file.path == path)
+                .expect("a located site's path is one of the unit's files");
             let found = first(self.resolver.declarations(file, &[at]));
             let mut found = found.into_iter();
             let at = match (found.next(), found.next()) {

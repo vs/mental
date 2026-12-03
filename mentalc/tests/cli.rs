@@ -446,3 +446,55 @@ fn with_no_home_there_is_no_user_store() {
     error: neither MENTAL_HOME nor HOME is set, so there is no user store of packs; set MENTAL_HOME to a folder mentalc may write to
     ");
 }
+
+/// The gate fails the build on a gap an entry point reaches, and prints
+/// each root cause largest first; `diagnostics.jsonl` keeps them sorted.
+#[test]
+fn a_counting_gap_fails_the_build() {
+    let dir = report_jobs();
+    sync(&dir);
+    install(
+        &dir,
+        "click-8.5.1",
+        &[
+            ("click/__init__.py", ""),
+            (
+                "click/core.py",
+                "class Group:\n    def command(self, *args, **options): ...\n",
+            ),
+        ],
+    );
+    fs::create_dir_all(dir.path().join("src/app")).expect("`src/` is writable");
+    fs::write(
+        dir.path().join("src/app/cli.py"),
+        "from click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run(x, y):\n    x.go()\n    y.a()\n    y.b()\n",
+    )
+    .expect("`src/app/` is writable");
+    let output = mentalc(&dir, &["build"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let codes: Vec<&str> = stdout
+        .lines()
+        .map(|line| line.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        ["error[site-unresolved]", "error[site-unresolved]", "wrote"],
+        "{stdout}"
+    );
+    let printed: Vec<&str> = stdout.lines().take(2).collect();
+    assert!(printed[0].contains("`app.cli:run.y`"), "{stdout}");
+    assert!(printed[1].contains("`app.cli:run.x`"), "{stdout}");
+    let written = written(&dir, "diagnostics.jsonl");
+    let ids: Vec<&str> = written
+        .lines()
+        .map(|line| line.split('"').nth(3).unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "reports/unit:reports/site:app-cli-run-callee-x-go",
+            "reports/unit:reports/site:app-cli-run-callee-y-a"
+        ]
+    );
+}
