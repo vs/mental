@@ -789,7 +789,16 @@ fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[
     assert_eq!(jsonl::write(&facts.settings), reference("setting.jsonl"));
     assert_eq!(jsonl::write(&facts.configs), reference("config.jsonl"));
     assert_eq!(jsonl::write(&facts.calls), reference("call.jsonl"));
-    let kinds = ["/entry:", "/setting:", "/config:", "/call:"];
+    assert_eq!(jsonl::write(&facts.effects), reference("effect.jsonl"));
+    assert_eq!(jsonl::write(&facts.fields), reference("field.jsonl"));
+    let kinds = [
+        "/entry:",
+        "/setting:",
+        "/config:",
+        "/call:",
+        "/effect:",
+        "/field:",
+    ];
     let anchors: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
         .expect("the reference's anchors are canonical")
         .into_iter()
@@ -824,5 +833,26 @@ fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[
             "reports/unit:reports/site:app-tasks-write-receiver-celery-conf-task-acks-late",
         ]),
         "a pack closes the two writes to `celery.conf`, which ty cannot type"
+    );
+    let resting: BTreeSet<&Id> = facts
+        .entries
+        .iter()
+        .map(|entry| &entry.site)
+        .chain(facts.settings.iter().map(|setting| &setting.site))
+        .chain(facts.effects.iter().map(|effect| &effect.site))
+        .chain(facts.configs.iter().flat_map(|config| &config.sites))
+        .collect();
+    let open: Vec<&str> = analysis
+        .sites()
+        .sites
+        .iter()
+        .filter(|site| matches!(site.outcome, Outcome::Unresolved { .. }))
+        .filter(|site| !resting.contains(&site.id))
+        .map(|site| site.id.as_str())
+        .collect();
+    assert_eq!(
+        open,
+        Vec::<&str>::new(),
+        "goal 2: a pack closes every unresolved site"
     );
 }

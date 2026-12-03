@@ -303,6 +303,7 @@ fn the_lookup_goes_one_step_from_a_name_to_its_one_definition() {
         rules: &rules,
         sites: BTreeMap::new(),
         declared: &declared,
+        typed: &declared,
     };
     let ids = |found: &[(&Rule, UsedPack)]| -> Vec<String> {
         found
@@ -370,7 +371,7 @@ class Box[U: limit()]:
     let writes: Vec<&str> = syntax
         .writes
         .iter()
-        .map(|(target, _)| target.attr.as_str())
+        .map(|(target, _, _)| target.attr.as_str())
         .collect();
     assert_eq!(writes, ["b", "d", "e"]);
     let calls: Vec<String> = syntax
@@ -398,6 +399,6 @@ class Box[U: limit()]:
         .map(|read| &text[read.range()])
         .collect();
     assert_eq!(reads, ["os.environ[\"A\"]"]);
-    let functions: Vec<&str> = syntax.functions.iter().map(|at| at.name.as_str()).collect();
+    let functions: Vec<&str> = syntax.functions.keys().map(|at| at.name.as_str()).collect();
     assert_eq!(functions, ["K.m", "K.m.inner", "generic"]);
 }

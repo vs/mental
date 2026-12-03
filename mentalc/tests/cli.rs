@@ -50,7 +50,7 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
 }
 
 /// Every file a build with both stages writes.
-const FILES: [&str; 13] = [
+const FILES: [&str; 15] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
@@ -60,6 +60,8 @@ const FILES: [&str; 13] = [
     "model/call.jsonl",
     "model/config.jsonl",
     "model/setting.jsonl",
+    "model/effect.jsonl",
+    "model/field.jsonl",
     "model/obligation.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
@@ -170,7 +172,7 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let left: Vec<&str> = FILES[3..10]
+    let left: Vec<&str> = FILES[3..12]
         .iter()
         .copied()
         .chain(["resolution.json"])

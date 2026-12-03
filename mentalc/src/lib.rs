@@ -170,6 +170,8 @@ fn stage_two(
         found.facts.calls.extend(facts.calls);
         found.facts.configs.extend(facts.configs);
         found.facts.settings.extend(facts.settings);
+        found.facts.effects.extend(facts.effects);
+        found.facts.fields.extend(facts.fields);
         found.facts.anchors.extend(facts.anchors);
         found
             .packs

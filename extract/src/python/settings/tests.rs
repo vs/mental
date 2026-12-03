@@ -78,6 +78,7 @@ fn a_setting_is_the_value_written_to_a_member_or_passed_by_keyword() {
         rules: &rules,
         sites,
         declared: &declared,
+        typed: &declared,
     };
     let found: Vec<String> = settings(&context, &syntax)
         .iter()

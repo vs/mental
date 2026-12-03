@@ -64,7 +64,7 @@ pub(super) fn entries(
         }
     }
     let mut scheduled = Vec::new();
-    for (target, assigned) in &syntax.writes {
+    for (target, assigned, _) in &syntax.writes {
         let (site, _) = context
             .site(target.range(), SiteKind::WriteReceiver)
             .expect("every attribute assigned to is a site");

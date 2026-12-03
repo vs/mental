@@ -5,8 +5,11 @@
 
 mod calls;
 mod config;
+mod effects;
 mod entries;
 mod facts;
+mod fields;
+mod lookup;
 mod obligations;
 mod parse;
 mod resolve;
@@ -17,10 +20,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use mental_model::{
-    Anchor, BuildUnit, Call, Checker, Code, Config, Definition, Diagnostic, Entry, Kind,
-    Obligation, Outcome, Package, Pin, Reason, Setting, Site, SiteKind, Slug, Source, slugify,
+    Anchor, BuildUnit, Call, Checker, Code, Config, Definition, Diagnostic, Effect, EffectKind,
+    Entry, External, Field, Kind, Obligation, ObligationKind, Outcome, Package, Pin, Reason,
+    RuleKind, Setting, Site, SiteKind, Slug, Source, Touched, slugify,
 };
-use ruff_text_size::{TextLen, TextRange, TextSize};
+use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use crate::pack::{self, Declared, Generated, Installed};
 
@@ -378,16 +382,21 @@ impl Analysis<'_> {
 }
 
 /// What a build unit's code does, as far as this stage finds it: its entry
-/// points, calls between its functions, configuration reads and settings,
-/// with the anchor of each.
+/// points, calls between its functions, configuration reads, settings,
+/// effects and tracked fields, with the anchor of each.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
     pub entries: Vec<Entry>,
     pub calls: Vec<Call>,
     pub configs: Vec<Config>,
     pub settings: Vec<Setting>,
+    pub effects: Vec<Effect>,
+    pub fields: Vec<Field>,
     pub anchors: Vec<Anchor>,
 }
+
+/// What ty finds at an offset of one file.
+type Ask<'a> = Box<dyn Fn(TextSize) -> BTreeSet<Outcome> + 'a>;
 
 impl Analysis<'_> {
     /// The unit's facts, from its sites, its syntax and the rules of
@@ -402,89 +411,230 @@ impl Analysis<'_> {
     #[must_use]
     pub fn facts(&self, packs: &[UsedPack]) -> (Facts, Vec<Diagnostic>) {
         let rules = facts::Rules::new(packs);
-        let parsed: Vec<_> = self
+        let trees: Vec<_> = self
             .files
             .iter()
-            .map(|file| {
-                (
-                    file,
-                    module_name(file.path, &self.unit.roots),
-                    parse::parse(file.path, file.text).0,
-                )
+            .map(|file| parse::parse(file.path, file.text).0)
+            .collect();
+        let syntaxes: Vec<facts::Syntax> = self
+            .files
+            .iter()
+            .zip(&trees)
+            .map(|(file, tree)| {
+                facts::Syntax::of(&module_name(file.path, &self.unit.roots), &tree.body)
             })
             .collect();
-        let syntaxes: Vec<_> = parsed
+        let declared: Vec<Ask> = self
+            .files
             .iter()
-            .map(|(_, module, tree)| facts::Syntax::of(module, &tree.body))
+            .map(|file| -> Ask {
+                Box::new(move |at| first(self.resolver.declarations(file, &[at])))
+            })
             .collect();
+        let typed: Vec<Ask> = self
+            .files
+            .iter()
+            .map(|file| -> Ask {
+                Box::new(move |at| first(self.resolver.type_definitions(file, &[at])))
+            })
+            .collect();
+        let contexts: Vec<facts::Context> = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| facts::Context {
+                unit: &self.unit.id,
+                text: file.text,
+                rules: &rules,
+                sites: self.sites_of(file),
+                declared: &*declared[index],
+                typed: &*typed[index],
+            })
+            .collect();
+        let lookup = lookup::Lookup::new(&contexts, &syntaxes);
+        let mut found = Facts::default();
+        let (configs_at, problems) = self.declared_facts(&contexts, &syntaxes, &mut found);
+        let raised = self.raised(packs);
+        let known = effects::Known {
+            lookup: &lookup,
+            entries: &found.entries,
+            configs: &configs_at,
+            raised: &raised,
+        };
+        let mut effects = facts::Kept::new();
+        for ((file, syntax), context) in self.files.iter().zip(&syntaxes).zip(&contexts) {
+            for (effect, range) in effects::effects(context, syntax, &known) {
+                effects.add(&effect.id.clone(), effect, file, range);
+            }
+        }
+        let tests = self.field_tests(&contexts, &syntaxes, &lookup, &effects);
+        effects.finish(&mut found.effects, &mut found.anchors);
+        for (field, file, range) in fields::tracked(&self.unit.id, &lookup, &found.effects, &tests)
+        {
+            let file = &self.files[file];
+            found.anchors.push(crate::anchor::anchor(
+                field.id.clone(),
+                file.path,
+                file.text,
+                range.into(),
+            ));
+            found.fields.push(field);
+        }
+        found.entries.sort();
+        found.calls.sort();
+        found.configs.sort();
+        found.settings.sort();
+        found.effects.sort();
+        found.fields.sort();
+        found.anchors.sort();
+        (found, problems)
+    }
+
+    /// The entry points, settings, configuration reads and calls of the
+    /// unit, added to `found`, with the configuration read at each place,
+    /// by file and range, and the problems of the reads.
+    fn declared_facts(
+        &self,
+        contexts: &[facts::Context],
+        syntaxes: &[facts::Syntax],
+        found: &mut Facts,
+    ) -> (effects::ConfigsAt, Vec<Diagnostic>) {
         let functions: BTreeSet<Definition> = syntaxes
             .iter()
-            .flat_map(|syntax| syntax.functions.iter().cloned())
+            .flat_map(|syntax| syntax.functions.keys().cloned())
             .collect();
-        let mut found = Facts::default();
         let mut entries = facts::Kept::new();
         let mut settings = facts::Kept::new();
         let mut scheduled = Vec::new();
         let mut reads = Vec::new();
+        let mut configs_at = BTreeMap::new();
         let mut made = Vec::new();
-        for ((file, _, _), syntax) in parsed.iter().zip(&syntaxes) {
-            let declared = |at: TextSize| {
-                self.resolver
-                    .declarations(file, &[at])
-                    .pop()
-                    .expect("ty answers each offset it is asked about")
-            };
-            let context = facts::Context {
-                unit: &self.unit.id,
-                text: file.text,
-                rules: &rules,
-                sites: self
-                    .located
-                    .iter()
-                    .zip(&self.sites.sites)
-                    .filter(|(located, _)| located.path == file.path)
-                    .map(|(located, site)| {
-                        let key = (
-                            located.range.start(),
-                            located.range.end(),
-                            located.kind.as_str(),
-                        );
-                        (key, (&site.id, &site.outcome))
-                    })
-                    .collect(),
-                declared: &declared,
-            };
-            let (registered, timers) = entries::entries(&context, syntax);
+        for (index, ((file, syntax), context)) in
+            self.files.iter().zip(syntaxes).zip(contexts).enumerate()
+        {
+            let (registered, timers) = entries::entries(context, syntax);
             for (entry, range) in registered {
                 entries.add(&entry.id.clone(), entry, file, range);
             }
-            scheduled.extend(timers.into_iter().map(|timer| (*file, timer)));
-            for (setting, range) in settings::settings(&context, syntax) {
+            scheduled.extend(timers.into_iter().map(|timer| (file, timer)));
+            for (setting, range) in settings::settings(context, syntax) {
                 settings.add(&setting.id.clone(), setting, file, range);
             }
-            reads.extend(
-                config::reads(&context, syntax)
-                    .into_iter()
-                    .map(|read| (*file, read)),
-            );
+            for read in config::reads(context, syntax) {
+                if let Some(slug) = slugify(&read.name) {
+                    let at = (index, read.range.start(), read.range.end());
+                    configs_at.insert(at, self.unit.id.child(Kind::Config, &slug));
+                }
+                reads.push((file, read));
+            }
             made.extend(
-                calls::calls(&context, syntax, &functions)
+                calls::calls(context, syntax, &functions)
                     .into_iter()
-                    .map(|call| (*file, call)),
+                    .map(|call| (file, call)),
             );
         }
         entries::schedules(scheduled, &self.unit.id, &mut entries);
         entries.finish(&mut found.entries, &mut found.anchors);
         settings.finish(&mut found.settings, &mut found.anchors);
-        let problems = config::records(reads, &self.unit.id, &mut found);
-        calls::edges(made, &self.unit.id, &mut found);
-        found.entries.sort();
-        found.calls.sort();
-        found.configs.sort();
-        found.settings.sort();
-        found.anchors.sort();
-        (found, problems)
+        let problems = config::records(reads, &self.unit.id, found);
+        calls::edges(made, &self.unit.id, found);
+        (configs_at, problems)
     }
+
+    /// What tests each stored field: each condition that reads it, and each
+    /// read of a stored class whose query filters on it.
+    fn field_tests(
+        &self,
+        contexts: &[facts::Context],
+        syntaxes: &[facts::Syntax],
+        lookup: &lookup::Lookup,
+        effects: &facts::Kept<Effect>,
+    ) -> Vec<(fields::FieldOf, mental_model::Id)> {
+        let obligations = listed_obligations(self.unit, self.files);
+        let mut tests = Vec::new();
+        for ((file, syntax), context) in self.files.iter().zip(syntaxes).zip(contexts) {
+            let conditions = obligations.iter().filter(|(obligation, at, _)| {
+                at.path == file.path && obligation.kind == ObligationKind::Condition
+            });
+            for (obligation, _, range) in conditions {
+                let read = fields::read_in(context, lookup, syntax, *range);
+                tests.extend(read.into_iter().map(|field| (field, obligation.id.clone())));
+            }
+            for effect in effects.records() {
+                if let (EffectKind::Read, Some(Touched::Store { class, field: None })) =
+                    (effect.kind, &effect.on)
+                {
+                    let call = syntax.calls.iter().find(|(call, _)| {
+                        context
+                            .site(call.range(), SiteKind::Callee)
+                            .map(|(site, _)| site)
+                            == Some(&effect.site)
+                    });
+                    if let Some((call, _)) = call {
+                        let filtered = fields::filtered(context, lookup, syntax, call, class);
+                        tests.extend(filtered.into_iter().map(|field| (field, effect.id.clone())));
+                    }
+                }
+            }
+        }
+        tests
+    }
+
+    /// The sites of `file`, by where each is written and its kind.
+    fn sites_of(&self, file: &PythonFile) -> facts::SitesAt<'_> {
+        self.located
+            .iter()
+            .zip(&self.sites.sites)
+            .filter(|(located, _)| located.path == file.path)
+            .map(|(located, site)| {
+                let key = (
+                    located.range.start(),
+                    located.range.end(),
+                    located.kind.as_str(),
+                );
+                (key, (&site.id, &site.outcome))
+            })
+            .collect()
+    }
+
+    /// Each exception a rule of `packs` names, as the checker finds it.
+    fn raised(&self, packs: &[UsedPack]) -> BTreeMap<Definition, External> {
+        let named: BTreeSet<&Definition> = packs
+            .iter()
+            .flat_map(|used| &used.pack.rules)
+            .flat_map(|rule| match &rule.kind {
+                RuleKind::Effect { raises, .. } => raises.iter().collect(),
+                RuleKind::Slot(_)
+                | RuleKind::Store { .. }
+                | RuleKind::Type { .. }
+                | RuleKind::Config { .. }
+                | RuleKind::Setting { .. } => Vec::new(),
+            })
+            .collect();
+        let named: Vec<(&Definition, TextSize)> = named
+            .into_iter()
+            .filter_map(|at| Some((at, *self.symbols.asks.get(at)?)))
+            .collect();
+        let asks: Vec<TextSize> = named.iter().map(|(_, ask)| *ask).collect();
+        named
+            .into_iter()
+            .zip(self.resolver.declarations(&self.symbols.file(), &asks))
+            .filter_map(|((at, _), found)| {
+                let mut found = found.into_iter();
+                match (found.next(), found.next()) {
+                    (Some(Outcome::External(external)), None) => Some((at.clone(), external)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+}
+
+/// The one answer ty gives to the one question it was asked.
+fn first(mut answers: Vec<BTreeSet<Outcome>>) -> BTreeSet<Outcome> {
+    answers
+        .pop()
+        .expect("ty answers each offset it is asked about")
 }
 
 /// The file that names each definition the declarations name, so the
@@ -549,6 +699,29 @@ pub struct Obligations {
 /// passes only those.
 #[must_use]
 pub fn extract_obligations(unit: &BuildUnit, files: &[PythonFile]) -> Obligations {
+    let mut obligations = Obligations {
+        obligations: Vec::new(),
+        anchors: Vec::new(),
+    };
+    for (obligation, file, range) in listed_obligations(unit, files) {
+        obligations.anchors.push(crate::anchor::anchor(
+            obligation.id.clone(),
+            file.path,
+            file.text,
+            range.into(),
+        ));
+        obligations.obligations.push(obligation);
+    }
+    obligations.obligations.sort();
+    obligations.anchors.sort();
+    obligations
+}
+
+/// The obligations of the unit's files, each with its file and range.
+fn listed_obligations<'f>(
+    unit: &BuildUnit,
+    files: &'f [PythonFile<'f>],
+) -> Vec<(Obligation, &'f PythonFile<'f>, TextRange)> {
     let mut found = Vec::new();
     for file in files {
         let (module, _) = parse::parse(file.path, file.text);
@@ -565,28 +738,19 @@ pub fn extract_obligations(unit: &BuildUnit, files: &[PythonFile]) -> Obligation
     }
     found.sort_by_key(|(file, listed, _)| (file.path, listed.range.start(), listed.range.end()));
     let slugs = counted(found.iter().map(|(_, _, slug)| slug));
-    let mut obligations = Obligations {
-        obligations: Vec::new(),
-        anchors: Vec::new(),
-    };
-    for ((file, listed, _), slug) in found.into_iter().zip(slugs) {
-        let id = unit.id.child(Kind::Obligation, &slug);
-        obligations.anchors.push(crate::anchor::anchor(
-            id.clone(),
-            file.path,
-            file.text,
-            listed.range.into(),
-        ));
-        obligations.obligations.push(Obligation {
-            id,
-            within: listed.within,
-            kind: listed.kind,
-            source: Source::Extractor,
-        });
-    }
-    obligations.obligations.sort();
-    obligations.anchors.sort();
-    obligations
+    found
+        .into_iter()
+        .zip(slugs)
+        .map(|((file, listed, _), slug)| {
+            let obligation = Obligation {
+                id: unit.id.child(Kind::Obligation, &slug),
+                within: listed.within,
+                kind: listed.kind,
+                source: Source::Extractor,
+            };
+            (obligation, file, listed.range)
+        })
+        .collect()
 }
 
 /// The slugs of records listed in order, each of a group of two or more
