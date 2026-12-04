@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project",
+  "description": "The files of one project that a viewer needs, as they are now.",
+  "type": "object",
+  "properties": {
+    "dir": {
+      "description": "The project directory, absolute, for links that open a file in an editor.",
+      "type": "string"
+    },
+    "files": {
+      "description": "The files of `.mental/` the core reads and the files the anchors\nname, each by its path relative to `dir`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Source"
+      }
+    },
+    "revision": {
+      "description": "Changes whenever one of the files does.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": ["revision", "dir", "files"],
+  "$defs": {
+    "Source": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": ["path", "text"]
+    }
+  }
+}

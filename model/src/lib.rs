@@ -10,7 +10,7 @@ pub mod jsonl;
 mod record;
 mod report;
 
-pub use anchor::{Anchor, Lines};
+pub use anchor::{Anchor, AnchorStatus, Lines};
 pub use diagnostic::{Code, Diagnostic, Location, Severity};
 pub use id::{Id, IdError, IdReason, Kind, Slug, slugify};
 pub use record::{

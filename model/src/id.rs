@@ -138,6 +138,21 @@ impl Id {
         Id(format!("{}/{}:{}", self.0, kind.prefix(), slug.0))
     }
 
+    /// The ID this one lies under; `None` for a system.
+    #[must_use]
+    pub fn parent(&self) -> Option<Id> {
+        let (parent, _) = self.0.rsplit_once('/')?;
+        Some(Id(parent.to_owned()))
+    }
+
+    /// The kind its last segment names; `None` for a system.
+    #[must_use]
+    pub fn kind(&self) -> Option<Kind> {
+        let (_, segment) = self.0.rsplit_once('/')?;
+        let (prefix, _) = segment.split_once(':')?;
+        Kind::from_prefix(prefix)
+    }
+
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0

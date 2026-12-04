@@ -1,0 +1,46 @@
+{
+  "name": "mental-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "lint": "biome lint --error-on-warnings .",
+    "format": "biome format --write .",
+    "typecheck": "tsc --noEmit",
+    "contract": "json2ts --no-additionalProperties -i src/contract/snapshot.schema.json -o src/contract/snapshot.ts && json2ts --no-additionalProperties -i src/contract/project.schema.json -o src/contract/project.ts && json2ts --no-additionalProperties -i src/contract/revision.schema.json -o src/contract/revision.ts && biome format --write src/contract"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@biomejs/biome": "^2.6.9",
+    "@playwright/test": "^1.65.1",
+    "@swc/core": "^1.16.22",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "dependency-cruiser": "^18.9.0",
+    "fast-check": "^4.11.0",
+    "jsdom": "^31.0.1",
+    "json-schema-to-typescript": "^16.0.0",
+    "knip": "^6.49.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@12.21.0",
+  "dependencies": {
+    "@fontsource/cascadia-mono": "5.3.0",
+    "@lezer/common": "^1.5.7",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/java": "^1.2.1",
+    "@lezer/python": "^1.1.20",
+    "elkjs": "0.12.2",
+    "pixi.js": "^8.23.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

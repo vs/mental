@@ -8,4 +8,4 @@ useDefault = true
 
 [[allowlists]]
 description = "Lockfiles"
-paths = ["(?:^|/)Cargo\\.lock$"]
+paths = ["(?:^|/)Cargo\\.lock$", "(?:^|/)viewer/pnpm-lock\\.yaml$"]

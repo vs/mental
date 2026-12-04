@@ -25,3 +25,8 @@ examples/*/target/
 model/**/coverage.xml
 extract/**/coverage.xml
 mentalc/**/coverage.xml
+mentaldbg/**/coverage.xml
+viewer/**/node_modules/
+viewer/**/dist/
+viewer/**/coverage/
+viewer/test-results/

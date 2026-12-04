@@ -83,7 +83,8 @@ Nothing here is final. A measured result overrules any sentence in this document
 | **`mentaldbg`** | debug and show | a model and runs | saved runs and view state | changes the model |
 
 - The tools talk through files in a specified format ([7.5](#75-storage)), so each can be built and tested alone.
-- All three are written in Rust in one workspace. `mentalc` and `mentalvm` never depend on each other.
+- All three are written in Rust in one workspace. `mentalc` and `mentalvm` never depend on each other, and `mentaldbg` depends on neither.
+- **`mentaldbg` begins as the viewer's core** (owner choice, 2026-11-29): a library with no I/O that turns a model's files and the source files its anchors name into a **snapshot**, natively and as WebAssembly ([13](#13-mentaldbg-and-the-viewer)). The debugger grows around it.
 - **Checks that need a run belong to `mentalvm`.** `mentalc` runs only static checks. `mentalvm check` runs the ones that need the interpreter and adds its diagnostics to the same file.
 - The LLM is a setting of the compiler: by default the user's own coding agent answers `mentalc`'s tasks ([9.3](#93-llm-backends)).
 - **The product's primary name is `mentalvm`** (owner choice, 2026-11-26): it is the name of the website, at `mentalvm.dev`, `mentalvm.app` or `mentalvm.ai`, and the one the product is published under. "Mental" stays the name of the product family (Mental for Claude Code, Mental for Codex, Mental Desktop) and of the project in these docs; `mentalvm` is the name it is published under. `mentalc` and `mentaldbg` keep their jobs and names as tools of it. Which of the three is used is not settled; none was registered on 2026-11-26.
@@ -119,6 +120,8 @@ Three properties of this order:
 | `mentalc check` | re-runs the static checks on an existing model without calling an LLM |
 | `mentalc task next`, `mentalc task submit` | the task protocol of the `agent` backend ([9.3](#93-llm-backends)); also offered as MCP tools by `mentalc mcp` |
 | `mentalvm run`, `explore`, `replay`, `check` | one run; a bounded search; a stored schedule replayed; the checks that need the interpreter |
+| `mentaldbg serve [DIR] [--port N] [--ui DIR]` | serves the viewer and the project's files on 127.0.0.1 and prints the URL to open; see [13](#13-mentaldbg-and-the-viewer) |
+| `mentaldbg schema snapshot`, `mentaldbg schema project`, `mentaldbg schema revision` | prints the JSON Schema of the snapshot, of a project's files as `serve` hands them over, or of the revision it answers; `mise run generate` writes the viewer's TypeScript types from it |
 
 Every command has a `--json` form. `--offline` forbids every LLM call: answers come from the cache only, and a miss is an error. Human-written input is TOML, tool output is JSON or JSONL.
 
@@ -433,12 +436,21 @@ Rules:
 - The root slug is the system's name: the project's name in `pyproject.toml`.
 - Slugs are ASCII `[a-z0-9]+(-[a-z0-9]+)*` with at least one letter, made from a code name by one function: ASCII letters lowercased, digits kept, and each run of other characters made one hyphen, with none at either end, so `app.tasks.generate_report` becomes `app-tasks-generate-report` and `SQLAlchemy` becomes `sqlalchemy`. A name with no ASCII letter has no slug. No counters and no positions; a collision is resolved by adding another code name. The exceptions are reference sites and obligations, which are counted within a group ([6.1](#61-parse-and-list-sites), [6.5](#65-facts)).
 - An ID has one canonical text form; a non-canonical ID is rejected, never normalized. Stored references are always full IDs.
+- An ID gives its parent, the ID without its last segment, and its kind, the prefix of that segment. A system has neither.
 - Every ID is unique across the model.
 - **A move is identified** by its function and the order of its closing site in that function, never by a line number (F-L9).
 
 ### 7.3 Anchors
 
 Anchors live apart from the records, in `anchors.jsonl`, so moving code without changing it touches only that file (F-S9). An anchor has the record's `id`, a `path` relative to the project directory, the `lines` as `[first, last]` counted from 1, and the `quote` the record rests on. Its status, `exact`, `moved` or `broken`, is not stored: the anchor check works it out against the files as they are. A record with a broken anchor fails the anchor check.
+
+The check compares whole lines, without a `\r` at their end:
+
+- **exact:** the anchored lines hold the quote;
+- **moved:** they do not, and the quote stands elsewhere in the file. With several copies, it has moved to the one whose first line is nearest the anchor's, the earlier on a tie;
+- **broken:** the quote is nowhere in the file, or the file is gone.
+
+A quote that repeats in a file and whose anchored lines still hold a copy reads as exact; no check on text can tell the copies apart.
 
 ### 7.4 Record kinds
 
@@ -471,7 +483,7 @@ The fields of each kind are fixed in the implementation plan of the milestone th
 - **Text is the stored form.** One record per line, sorted by ID in byte order, fields in a fixed order, absent and empty fields omitted, sets sorted. Two models can be compared with ordinary text tools.
 - **Strict reading.** An unknown field, an unknown kind or a missing required field is an error, and so is a line that differs in any byte from how the record would be written, so a file that reads is written back to the same bytes.
 - **Diagnostics** are written one per line too, sorted by the record they are about, those about no record first, then by code name: an `id` when one record is the subject, a `code` such as `environment-missing`, `at` (a path and lines) for a place no record stands for, such as a syntax error, and a `message` that says what is wrong and how to fix it. The code fixes the severity: an `error` fails the command, a `warning` does not.
-- **One format version, no migrations.** A model in another format says "rebuild".
+- **One format version, no migrations.** A model in another format says "rebuild": a reader checks `model/format.json` first, and a file that is not exactly `{"version":2}` and a newline stops it with that fix.
 - **The resolution report** counts the sites of a build, as one line of JSON: for all sites and for each kind, how many are `resolved`, `external`, and `unresolved` by reason. Milestone 1 has no root causes to add, since it fills in no `cause`. `mentalc build` prints the totals in its last line, with the facts once stage 2 has run: `wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, obligations 28)`.
 - **Stage 2 only after stage 1.** `mentalc build` resolves sites only when the build model has no error, as the build stops at the first stage that fails; a build that stops there removes the `site.jsonl` and `resolution.json` of an earlier build.
 - **Written whole or not at all.** `mentalc build` writes every file of `.mental/` beside its place before it moves any into place, so a build that fails to write keeps the earlier model. A build that finds no build unit (no `pyproject.toml`, or one that does not read) writes no `.mental/`, and removes a model an earlier build left there.
@@ -698,7 +710,21 @@ A **run file** is small JSON: the model's hash, the binding, the bounds, the sch
 - **The session** is one loaded model with its runs, breakpoints and focus. The terminal, the coding agent (through MCP tools) and the viewer attach to the same session.
 - **The terminal debugger** navigates the model by ID like a file system (`cd reports/worker`, `ls`, `show`), runs a scenario, breaks on a state condition, steps forwards and backwards, flips a choice, and shows the same run at another level. Every command also works one at a time with `--json`; every listing has a limit and a cursor.
 - **A view shows a cut, not a level:** high everywhere, opened where something is wrong, with support steps folded behind a count. Nothing ever hides an error, an assumption or a non-atomic move.
-- **The viewer** is designed after the terminal debugger works, in its own study ([trace visualization](research/trace-visualization/report.md), [script rendering](research/script-rendering/report.md)). Its fixed requirements: zoom in space, time, message layers and data; values shown as classes; an example value always labelled as an example; a hypothetical record never shown as fact.
+- **The snapshot** is everything a viewer knows about one model, made by `mentaldbg`'s core ([specification](alpha/features/2026-11-29-model-viewer/specification.md)):
+  - **One tree of nodes.** A record's node has the record's ID as its key. A derived node stands for what no record describes and says so; its key holds a `#`, which no ID can. Derived nodes are the system, a source file, a module of the repository, the standard library, and a target that a site names.
+  - **Where nodes lie.** A build unit lies under the system; a pin and a file under their build unit; a site under the file its anchor names. An external target lies under its pin or under the standard library, and a repository target under its module.
+  - **Edges** run from a site to the target it resolves to. An unresolved site has no edge and carries its reason.
+  - **Each node carries** its fields, its anchor with a status ([7.3](#73-anchors)) and its diagnostics. A diagnostic that names no record goes to the file it names, else to the system.
+  - **The text** of every anchored file is in the snapshot, so code shows with no further read.
+  - **A model that does not read gives no snapshot:** a missing file, another format version, a line that is not canonical, or a record that needs one the model lacks stops it, with the file and the fix.
+- **`mentaldbg serve`** hands one project's files to the viewer and builds no snapshot itself: the core does that in the browser, as it does for a folder dropped on the page.
+  - It listens on 127.0.0.1 only, answers only requests whose `Host` is `127.0.0.1:<port>` or `localhost:<port>` and whose `Origin`, when there is one, is a page of its own, and answers only `GET`.
+  - `/api/project` gives the files of `.mental/` the core reads and every file an anchor names, by path, with the project's absolute directory and a **revision**.
+  - An anchored file is read only when its path is relative, holds only plain names and, links followed, lies inside the project; one that is absent, outside or not text is left out, so its anchors are broken.
+  - `/api/revision` gives the revision alone: one line per served file with its length and modification time, so a rebuild and an edit of an anchored file both change it.
+  - Every other path is a file of the built viewer, `/` being its `index.html`; a name that starts with a dot is never served.
+  - With no `.mental/`, no viewer folder, or a port that is taken, it exits 2 and says what to run.
+- **The viewer's trace half** is designed after the terminal debugger works, in its own study ([trace visualization](research/trace-visualization/report.md), [script rendering](research/script-rendering/report.md)). Its fixed requirements: zoom in space, time, message layers and data; values shown as classes; an example value always labelled as an example; a hypothetical record never shown as fact.
 
 Products (Mental for Claude Code, Mental for Codex, Mental Desktop) are thin shells over the three tools and never contain their own compiler, interpreter or format.
 
@@ -732,7 +758,7 @@ Products (Mental for Claude Code, Mental for Codex, Mental Desktop) are thin she
 | 6 | **Levels.** Step classes, the step map, names, charters, the pair check | the race is shown at the goal level as "delivered twice" and its cause at the move level | names |
 | 7 | **Debugger.** Sessions, the terminal debugger, MCP tools | a person and an agent step the witness together | no |
 
-The viewer follows milestone 7.
+The viewer's model half does not wait for these milestones: it shows the model as far as the milestones have built it, and a kind a milestone adds gets its mapping in the snapshot then ([specification](alpha/features/2026-11-29-model-viewer/specification.md); `mise run viewer`). Its trace half follows milestone 7.
 
 ### 14.3 What to measure along the way
 
@@ -753,7 +779,7 @@ Resolution outcomes per site kind and root causes per repository; LLM calls and 
 | **Reading commits without a checkout; several repositories; sharing models; a pack registry** | — |
 | **Deployment** | artifacts, launches, configuration inputs and replica counts, read from Dockerfiles and compose files; the chain from source to running process, checked against a deployed artifact's digest; a space of alternative deployments |
 | **Observed traces** | aligning logs and tracing data with model steps |
-| **The viewer; the desktop product; more languages** | Java's sites are decided ([6.7](#67-java-sites)) and [`examples/report-jobs-java`](../examples/report-jobs-java/) has its reference; its build model and checker are open |
+| **The viewer's trace half; the desktop product; more languages** | The model half is built ([13](#13-mentaldbg-and-the-viewer)). On a generated model of 5,000 sites its first picture takes 0.7 s, but the whole picture waits 3.8 s on a first visit for a 546-box container's layout; a reload uses the kept layout ([measured](alpha/features/2026-11-29-model-viewer/research.md#6-measured)). Java's sites are decided ([6.7](#67-java-sites)) and [`examples/report-jobs-java`](../examples/report-jobs-java/) has its reference; its build model and checker are open |
 
 ### 15.2 Experiments
 

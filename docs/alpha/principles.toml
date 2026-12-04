@@ -12,16 +12,16 @@ name = "Mental"
 slug = "mental"
 
 [review]
-risk_paths = ["**/migrations/**", "**/*.proto", "**/openapi*.yaml", "**/openapi*.yml", "**/openapi*.json", "**/auth/**", "**/security/**", ".github/**", "docs/alpha/principles.toml", "model/src/id.rs", "model/src/record.rs", "model/src/record/**", "model/src/guard.rs", "docs/specification.md", "examples/*/model/**", "model/src/anchor.rs", "model/src/diagnostic.rs", "model/src/jsonl.rs", "docs/alpha/design-language.md"]
+risk_paths = ["**/migrations/**", "**/*.proto", "**/openapi*.yaml", "**/openapi*.yml", "**/openapi*.json", "**/auth/**", "**/security/**", ".github/**", "docs/alpha/principles.toml", "model/src/id.rs", "model/src/record.rs", "model/src/record/**", "model/src/guard.rs", "docs/specification.md", "examples/*/model/**", "model/src/anchor.rs", "model/src/diagnostic.rs", "model/src/jsonl.rs", "mentaldbg/src/snapshot.rs", "viewer/src/contract/**", "docs/alpha/design-language.md"]
 
 [protected]
-paths = ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "Cargo.lock"]
+paths = ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "Cargo.lock", "viewer/pnpm-lock.yaml"]
 extra = []
 
 [git]
 convention = "conventional"
 types = ["feat", "fix", "docs", "style", "refactor", "test", "build", "chore", "perf", "ci", "revert"]
-scopes = ["model", "extract", "mentalc", "mentalvm", "spec", "research", "plans", "guidelines", "examples", "resolution", "glossary", "findings", "report-jobs"]
+scopes = ["model", "extract", "mentalc", "mentalvm", "mentaldbg", "viewer", "spec", "research", "plans", "guidelines", "examples", "resolution", "glossary", "findings", "report-jobs"]
 branching = "feature-branches"
 
 [docs_map]
@@ -185,6 +185,81 @@ rule = "A library returns its own error enum; a binary adds context to each erro
 id = "rust:tests-beside-code"
 rule = "Put a module's unit tests in a `tests.rs` file beside it (`#[cfg(test)] mod tests;`), not inline, and behavior through the public API in `tests/`."
 
+[[components]]
+name = "mentaldbg"
+path = "mentaldbg"
+kind = "cli"
+stack = "rust"
+manifests = ["mentaldbg/Cargo.toml", "Cargo.toml"]
+lockfiles = ["Cargo.lock"]
+source_globs = ["mentaldbg/**/*.rs"]
+test_globs = ["mentaldbg/tests/**/*.rs", "mentaldbg/**/tests.rs"]
+exclude_globs = ["mentaldbg/**/.*/**", "mentaldbg/**/target/**"]
+workspace = ["Cargo.toml", "clippy.toml", "rust-toolchain.toml"]
+
+[components.commands]
+setup = "cargo fetch"
+format_check = "cargo fmt --check"
+lint = "cargo clippy --all-targets --no-deps -- -D warnings"
+typecheck = "cargo check --all-targets"
+structure = "cargo machete"
+test = "cargo test"
+format = "cargo fmt"
+format_file = "rustfmt --edition 2024 {file}"
+lint_file = ""
+run = "mise run viewer"
+
+[[components.rules]]
+id = "rust:cargo-for-dependencies"
+rule = "Declare each dependency once, in `[workspace.dependencies]` of the root Cargo.toml, and name it in a member with `foo.workspace = true`; add and remove them with cargo commands where cargo supports it, never by copying versions into a member."
+
+[[components.rules]]
+id = "rust:typed-boundaries"
+rule = "Parse external input (arguments, environment, files, JSON) into typed structs at the boundary (clap and serde derives); don't pass `serde_json::Value` or raw strings inward."
+
+[[components.rules]]
+id = "rust:errors-with-context"
+rule = "A library returns its own error enum; a binary adds context to each error it passes up, saying what failed and how to fix it. `expect()` only for an invariant, with a message naming it."
+
+[[components.rules]]
+id = "rust:tests-beside-code"
+rule = "Put a module's unit tests in a `tests.rs` file beside it (`#[cfg(test)] mod tests;`), not inline, and behavior through the public API in `tests/`."
+
+[[components]]
+name = "viewer"
+path = "viewer"
+kind = "frontend"
+stack = "typescript"
+manifests = ["viewer/package.json"]
+lockfiles = ["viewer/pnpm-lock.yaml"]
+source_globs = ["viewer/**/*.ts", "viewer/**/*.tsx"]
+test_globs = ["viewer/tests/**/*.ts", "viewer/tests/**/*.tsx", "viewer/**/*.test.ts", "viewer/**/*.test.tsx"]
+exclude_globs = ["viewer/**/.*/**", "viewer/**/node_modules/**", "viewer/**/dist/**", "viewer/**/build/**", "viewer/**/coverage/**", "viewer/**/*.config.ts", "viewer/**/*.config.mts"]
+
+[components.commands]
+setup = "pnpm install"
+format_check = "pnpm biome format ."
+lint = "pnpm biome lint --error-on-warnings ."
+typecheck = "pnpm tsc --noEmit"
+structure = "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs ."
+test = "pnpm vitest run"
+format = "pnpm biome format --write ."
+format_file = "pnpm biome format --write {file}"
+lint_file = "pnpm biome lint --error-on-warnings {file}"
+run = "mise run viewer"
+
+[[components.rules]]
+id = "typescript:top-level-imports"
+rule = "Import at the top of the file only: no `await import()` and no `import(\"pkg\").Type` in types."
+
+[[components.rules]]
+id = "typescript:unknown-at-boundaries"
+rule = "External data (JSON, request bodies, environment) enters as `unknown` and is narrowed by a schema or a type guard, never by `as`."
+
+[[components.rules]]
+id = "typescript:pnpm-for-dependencies"
+rule = "Add and remove dependencies with `pnpm add` and `pnpm remove`, and don't approve a dependency's install scripts (`pnpm approve-builds`) without asking the user."
+
 [[principles]]
 id = "simplest-architecture"
 title = "Simplest sufficient architecture"
@@ -194,7 +269,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -210,7 +285,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -226,7 +301,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer", "hook:stop_checks"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -242,7 +317,7 @@ applies = ["exhaustive_testing"]
 core = false
 checked_by = ["reviewer", "ci:diff-coverage"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -274,7 +349,7 @@ applies = ["design_language"]
 core = false
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -291,7 +366,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer", "hook:stop_checks"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -307,7 +382,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -323,7 +398,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -339,7 +414,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer", "hook:stop_checks"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -355,7 +430,7 @@ applies = ["nontrivial_logic"]
 core = false
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -371,7 +446,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer", "hook:stop_checks"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -387,7 +462,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -403,7 +478,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer", "ci:tree"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -419,7 +494,7 @@ applies = ["communicating_components"]
 core = false
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -435,7 +510,7 @@ applies = ["multi_component", "domain_jargon"]
 core = false
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -451,7 +526,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -467,7 +542,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -499,7 +574,7 @@ applies = ["network_calls"]
 core = false
 checked_by = ["reviewer"]
 active = true
-components = ["mentalc"]
+components = ["mentalc", "viewer"]
 override = ""
 
 [principles.params]
@@ -579,7 +654,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer", "hook:stop_checks", "ci:secrets"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -595,7 +670,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer", "hook:stop_checks"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -611,7 +686,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer", "hook:commit_msg"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -627,7 +702,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -643,7 +718,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer", "hook:guard_paths"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -659,7 +734,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -675,7 +750,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -691,7 +766,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -707,7 +782,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -723,7 +798,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -739,7 +814,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -755,7 +830,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -771,7 +846,7 @@ applies = ["always"]
 core = true
 checked_by = ["reviewer", "hook:stop_checks"]
 active = true
-components = ["model", "extract", "mentalc"]
+components = ["model", "extract", "mentalc", "mentaldbg", "viewer"]
 override = ""
 
 [principles.params]
@@ -925,7 +1000,7 @@ stop = false
 [[repo_checks]]
 id = "vulns"
 command = "mise run check:vulns"
-globs = ["Cargo.lock"]
+globs = ["Cargo.lock", "viewer/pnpm-lock.yaml"]
 stop = false
 
 [[repo_checks]]

@@ -2,3 +2,5 @@
 channel = "1.99.1"
 components = ["rustfmt", "clippy", "llvm-tools-preview"]
 profile = "minimal"
+# mentaldbg's core runs in the viewer as WebAssembly.
+targets = ["wasm32-unknown-unknown"]

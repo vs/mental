@@ -288,4 +288,50 @@ proptest! {
             None => prop_assert!(!code_name.bytes().any(|b| b.is_ascii_alphabetic())),
         }
     }
+
+    #[test]
+    fn parent_then_child_round_trips(id in valid_id()) {
+        match (id.parent(), id.kind()) {
+            (Some(parent), Some(kind)) => {
+                let slug = id.as_str().rsplit(':').next().unwrap();
+                prop_assert_eq!(parent.child(kind, &slugify(slug).unwrap()), id);
+            }
+            (None, None) => prop_assert!(!id.as_str().contains('/')),
+            (parent, kind) => prop_assert!(false, "parent {:?}, kind {:?}", parent, kind),
+        }
+    }
+}
+
+#[test]
+fn parent_of_site_is_its_unit() {
+    let site = Id::parse("reports/unit:reports/site:app-api-callee-fastapi").unwrap();
+    let unit = site.parent().unwrap();
+    assert_eq!(unit.as_str(), "reports/unit:reports");
+    assert_eq!(unit.parent().unwrap().as_str(), "reports");
+}
+
+#[test]
+fn parent_of_system_is_none() {
+    assert_eq!(Id::parse("reports").unwrap().parent(), None);
+}
+
+#[test]
+fn kind_is_the_last_prefix() {
+    let kind = |text: &str| Id::parse(text).unwrap().kind();
+    assert_eq!(kind("reports"), None);
+    assert_eq!(kind("reports/unit:reports"), Some(Kind::Unit));
+    assert_eq!(kind("reports/unit:reports/pin:sqlalchemy"), Some(Kind::Pin));
+    assert_eq!(
+        kind("celery/rule:celery-app-task-task-delay"),
+        Some(Kind::Rule)
+    );
+}
+
+#[test]
+fn every_kind_has_its_own_name() {
+    let mut names: Vec<&str> = Kind::ALL.into_iter().map(Kind::prefix).collect();
+    assert_eq!(names[..3], ["unit", "pin", "site"]);
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), Kind::ALL.len());
 }
