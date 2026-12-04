@@ -52,6 +52,8 @@ mise run check
 
 `mise install` installs the pinned tools; `mise run check` runs every component's checks and the repository checks below, the same as CI.
 
+`mise run generate` writes the viewer's contract and its WebAssembly core, `viewer/src/core/pkg/`, and CI fails when it changes them; `mise run check`, `mise run viewer` and the other viewer tasks run it first. Cargo mixes the build host into the core's bytes, so the committed core is the one `x86_64-unknown-linux-gnu` builds: CI builds it there, and any other machine builds it in the pinned Rust image under Docker, which these tasks then need. Under emulation, as on Apple silicon, the first build takes several minutes; later ones reuse `target/wasm`.
+
 The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:<name>`: a name in the table is that check, and `ci:tree` is when every CI job ends by checking that the checks left the tree unchanged; `ci:diff-coverage` is when a pull request's job fails when its tests cover less of the changed lines than `testing.diff_coverage`.
 
 | Check | What it checks | Runs |

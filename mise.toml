@@ -36,9 +36,25 @@ run = [
   "cargo run --quiet -p mental-mentaldbg -- schema revision > viewer/src/contract/revision.schema.json",
   "pnpm --dir viewer install --frozen-lockfile",
   "pnpm --dir viewer contract",
-  # The core as WebAssembly, in a target folder of its own; the cargo home
-  # is remapped so the bytes are the same on every machine.
-  'CARGO_TARGET_DIR=target/wasm RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" cargo build --quiet --release --lib -p mental-mentaldbg --target wasm32-unknown-unknown --no-default-features --features wasm',
+  # The core as WebAssembly, in a target folder of its own, with the cargo
+  # home remapped out of its bytes. Cargo also mixes the host into its crate
+  # hashes, so the committed bytes are x86_64-unknown-linux-gnu's, as CI
+  # builds them: any other host builds in the pinned Rust image.
+  '''
+  build="cargo build --quiet --release --lib -p mental-mentaldbg --target wasm32-unknown-unknown --no-default-features --features wasm"
+  host=$(rustc -vV | sed -n 's/^host: //p')
+  if [ "$host" = "x86_64-unknown-linux-gnu" ]; then
+    CARGO_TARGET_DIR=target/wasm RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" $build
+  elif command -v docker >/dev/null; then
+    docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
+      -v mental-cargo-registry:/usr/local/cargo/registry -v mental-rustup-1.99.1:/usr/local/rustup \
+      -e CARGO_TARGET_DIR=target/wasm -e RUSTFLAGS=--remap-path-prefix=/usr/local/cargo=/cargo \
+      rust:1.99.1@sha256:3ddd9771c00ed2c214d75ba497ad28691ebeaf2279476068dd191cf39b4be033 $build
+  else
+    echo "building the viewer's core on $host needs Docker, since its bytes must equal CI's x86_64-unknown-linux-gnu build; install Docker and run the task again" >&2
+    exit 1
+  fi
+  ''',
   "wasm-bindgen --target web --out-dir viewer/src/core/pkg target/wasm/wasm32-unknown-unknown/release/mentaldbg.wasm",
 ]
 

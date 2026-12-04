@@ -72,6 +72,7 @@ Log every dependency added, with the reason.
 | wasm-bindgen CLI 0.2.130 | repository (mise) | Writes the JavaScript glue of the core's WebAssembly build in `mise run generate`; its version must equal the crate's | 2026-11-30 |
 | node 26.13.1, pnpm 12.21.0 | repository (mise) | `mise run generate` writes the viewer's contract in CI's repository job, which has no Node of its own | 2026-11-30 |
 | wasm32-unknown-unknown | rust toolchain target | The target the core is built for as WebAssembly | 2026-11-30 |
+| rust:1.99.1 image, linux/amd64, pinned by digest | repository (`mise run generate`, Docker) | Builds the core on a host other than `x86_64-unknown-linux-gnu`: cargo mixes the host into the core's bytes, and CI checks the committed core against its own build there | 2026-12-04 |
 | elkjs | viewer | Lays out each container's boxes and wires: the only free layout engine with ports, nesting and orthogonal routing ([research](features/2026-11-29-model-viewer/research.md)); EPL-2.0, shipped unmodified with its notice in `viewer/THIRD-PARTY.md` | 2026-11-30 |
 | pixi.js | viewer | Draws the placed scene with WebGPU, else WebGL, behind the viewer's own draw list, so a later renderer replaces it without touching the stage or the skins (owner choice in the spec) | 2026-11-30 |
 | react, react-dom | viewer | The panels around the picture: tree, search, breadcrumb, details and code (owner choice in the spec) | 2026-11-30 |
