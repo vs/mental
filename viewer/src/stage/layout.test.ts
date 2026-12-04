@@ -1,5 +1,6 @@
 import type { ElkNode } from "elkjs/lib/elk-api.js";
 import ELK from "elkjs/lib/elk.bundled.js";
+import fc from "fast-check";
 import { afterEach, expect, test, vi } from "vitest";
 import { snapshotOf } from "../../tests/reference.js";
 import { index } from "../state/store.js";
@@ -125,7 +126,7 @@ test("a layout that fails is not kept", async () => {
 });
 
 test("a kept layout that does not read is laid out again and replaced", async () => {
-  for (const broken of ["{", "null", '{"id":"another"}']) {
+  for (const broken of ["{", "null", "5", "{}", '{"id":"another"}']) {
     const shelf = new Shelf();
     await keptLayout(counted(), shelf)(graph("c"));
     const [name] = kept(shelf);
@@ -138,6 +139,35 @@ test("a kept layout that does not read is laid out again and replaced", async ()
     expect(again.laid, broken).toEqual(["c"]);
     expect(JSON.parse(shelf.getItem(name) ?? "")).toMatchObject({ id: "c" });
   }
+});
+
+test("whatever text is kept, the graph's layout comes back and a broken one is replaced", async () => {
+  const name = await (async () => {
+    const shelf = new Shelf();
+    await keptLayout(counted(), shelf)(graph("c"));
+    return kept(shelf)[0] ?? "";
+  })();
+  const texts = fc.oneof(
+    fc.string(),
+    fc.json(),
+    fc.constantFrom("5", "{}", '"c"', '{"id":"c"}', '{"id":"c","width":7}'),
+  );
+  await fc.assert(
+    fc.asyncProperty(texts, async (text) => {
+      const shelf = new Shelf();
+      shelf.setItem(name, text);
+      const layout = counted();
+      const laid = await keptLayout(layout, shelf)(graph("c"));
+      expect(laid.id).toBe("c");
+      if (layout.laid.length === 0) {
+        expect(laid).toEqual(JSON.parse(text));
+        expect(shelf.getItem(name)).toBe(text);
+      } else {
+        expect(layout.laid).toEqual(["c"]);
+        expect(shelf.getItem(name)).toBe(JSON.stringify(laid));
+      }
+    }),
+  );
 });
 
 test("reading a kept layout fails only as JSON fails", async () => {

@@ -117,8 +117,8 @@ function keep(shelf: Storage, name: string, text: string): void {
   };
   if (stored()) return;
   const names = Array.from({ length: shelf.length }, (_, at) => shelf.key(at));
-  for (const old of names) {
-    if (old?.startsWith(KEPT)) shelf.removeItem(old);
+  for (const old of names.filter((name) => name !== null)) {
+    if (old.startsWith(KEPT)) shelf.removeItem(old);
   }
   stored();
 }
