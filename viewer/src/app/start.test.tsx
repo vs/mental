@@ -36,6 +36,42 @@ test("the page starts the viewer in its #root, with the core and ELK in workers"
   ]);
 });
 
+/** Runs `body` with `localStorage` throwing `error` when read. */
+async function storageThrowing(error: Error, body: () => Promise<void>) {
+  const kept = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get: () => {
+      throw error;
+    },
+  });
+  try {
+    await body();
+  } finally {
+    if (kept !== undefined)
+      Object.defineProperty(globalThis, "localStorage", kept);
+  }
+}
+
+test("a browser that blocks the site's data still starts the viewer, keeping no layouts", async () => {
+  await storageThrowing(
+    new DOMException("the site's data is blocked", "SecurityError"),
+    async () => {
+      const root = document.createElement("div");
+      document.body.append(root);
+      await act(async () => start(root));
+      expect(root.textContent).toMatch(/Loading the model/);
+      root.remove();
+    },
+  );
+});
+
+test("local storage failing other than blocked passes the error on", async () => {
+  await storageThrowing(new TypeError("broken"), async () => {
+    expect(() => start(document.createElement("div"))).toThrow("broken");
+  });
+});
+
 test("a page with no #root says so and how to fix it", () => {
   expect(() => start(null)).toThrow(
     "the page has no element with the id `root` to show the viewer in; rebuild it with `mise run viewer`",

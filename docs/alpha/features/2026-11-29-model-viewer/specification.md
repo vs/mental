@@ -112,6 +112,7 @@ viewer/                 a new TypeScript component
 | A layout does not finish in 10 s | the worker is stopped and started again; the container shows that it could not be laid out and how many boxes it holds, and stays closed |
 | A container is still being laid out | the rest of the picture is drawn; its open box says "laying out…" until its layout arrives |
 | The page's local storage is full when a layout is to be kept | the kept layouts are dropped and the new one is kept; one too big for the storage is used and not kept. A kept layout that does not read is dropped and laid out again |
+| The browser blocks the site's data, so local storage cannot be read | the viewer starts as usual and keeps no layouts: each container is laid out on every visit |
 | The browser has neither WebGL2 nor WebGPU | the picture's place says so; the tree, details and code panels work |
 | A request to `serve` from another origin or host, or for another path | refused with 403 or 404; nothing outside the project's listed files is ever read |
 
