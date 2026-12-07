@@ -104,13 +104,13 @@ Research reports:
 |---|---|
 | What is the idea underneath? | [2. Principles](docs/specification.md#2-principles) |
 | What does a build do, stage by stage? | [4. The build at a glance](docs/specification.md#4-the-build-at-a-glance) |
-| How does `mentalc` learn how a project is built? | [5. The build model](docs/specification.md#5-stage-1-the-build-model) |
-| How are references in the code resolved? | [6. From code to facts](docs/specification.md#6-stage-2-from-code-to-facts) |
-| What is a model made of? | [7. The model](docs/specification.md#7-the-model) |
-| What is known without an LLM? | [8. The mechanical model](docs/specification.md#8-stage-3-the-mechanical-model) |
-| What does the LLM do? | [9. What the LLM adds](docs/specification.md#9-stage-4-what-the-llm-adds) |
-| How does one system look at different heights? | [11. Levels](docs/specification.md#11-stage-6-levels) |
-| How is the model run, and how are bugs found? | [12. `mentalvm`](docs/specification.md#12-mentalvm-running-the-model) |
-| What do people and agents see? | [13. `mentaldbg` and the viewer](docs/specification.md#13-mentaldbg-and-the-viewer) |
-| What is built first? | [14. Version one](docs/specification.md#14-version-one-scope-and-milestones) and the [milestone 1 plan](docs/plans/milestone-1-build-model.md) |
-| What is undecided? | [15. Later, experiments and open questions](docs/specification.md#15-later-experiments-and-open-questions) |
+| How does `mentalc` learn how a project is built? | [5. The build model](docs/specification/05-build-model.md#5-stage-1-the-build-model) |
+| How are references in the code resolved? | [6. From code to facts](docs/specification/06-sites.md#6-stage-2-from-code-to-facts) |
+| What is a model made of? | [7. The model](docs/specification/07-model.md#7-the-model) |
+| What is known without an LLM? | [8. The mechanical model](docs/specification/08-mechanical-model.md#8-stage-3-the-mechanical-model) |
+| What does the LLM do? | [9. What the LLM adds](docs/specification/09-llm.md#9-stage-4-what-the-llm-adds) |
+| How does one system look at different heights? | [11. Levels](docs/specification/11-levels.md#11-stage-6-levels) |
+| How is the model run, and how are bugs found? | [12. `mentalvm`](docs/specification/12-mentalvm.md#12-mentalvm-running-the-model) |
+| What do people and agents see? | [13. `mentaldbg` and the viewer](docs/specification/13-mentaldbg.md#13-mentaldbg-and-the-viewer) |
+| What is built first? | [14. Version one](docs/specification/14-version-one.md#14-version-one-scope-and-milestones) and the [milestone 1 plan](docs/plans/milestone-1-build-model.md) |
+| What is undecided? | [15. Later, experiments and open questions](docs/specification/15-later.md#15-later-experiments-and-open-questions) |

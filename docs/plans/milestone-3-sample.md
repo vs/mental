@@ -1,6 +1,6 @@
 # Milestone 3: a sample of the stage 3 records
 
-**Status:** proposed, 2026-12-07, pending the owner's yes (milestone 3 step 1). A sample written by hand to settle the fields of the stage 3 records, and the stage 2 fields they need, before the whole reference is written, as [milestone 2's sample](milestone-2-sample.md) did for the facts. It covers [report-jobs](../../examples/report-jobs/src/app/): `generate_report` as one behavior with every node and edge, its claim and `requeue_stuck`'s write as moves, `Report.status` with its machine, the predicates `generate_report` decides, the port `POST /reports`, the entities and the store `reports`, the insert of `s.add(report)`, and the four findings the checks predict; then [report-jobs-java](../../examples/report-jobs-java/src/main/java/app/)'s worker. The whole reference, written from it by the specification's rules, is in each example's `model/` folder (milestone 3 step 3); where the two differ, the reference is what the rules give. The fields it settles are in [specification 6.5, 6.6, 7.2, 8.1 to 8.3](../specification.md#83-records).
+**Status:** proposed, 2026-12-07, pending the owner's yes (milestone 3 step 1). A sample written by hand to settle the fields of the stage 3 records, and the stage 2 fields they need, before the whole reference is written, as [milestone 2's sample](milestone-2-sample.md) did for the facts. It covers [report-jobs](../../examples/report-jobs/src/app/): `generate_report` as one behavior with every node and edge, its claim and `requeue_stuck`'s write as moves, `Report.status` with its machine, the predicates `generate_report` decides, the port `POST /reports`, the entities and the store `reports`, the insert of `s.add(report)`, and the four findings the checks predict; then [report-jobs-java](../../examples/report-jobs-java/src/main/java/app/)'s worker. The whole reference, written from it by the specification's rules, is in each example's `model/` folder (milestone 3 step 3); where the two differ, the reference is what the rules give. The fields it settles are in [specification 6.5, 6.6, 7.2, 8.1 to 8.3](../specification/08-mechanical-model.md#83-records).
 
 **How it is written.** A stored record is one line with full IDs; the lines below are wrapped, and they shorten IDs by two prefixes: `U/` stands for `reports/unit:reports/`, and inside a behavior's or a move's record `B/` stands for that behavior's own ID. Line numbers are those of the files linked above.
 
@@ -350,7 +350,7 @@ In a copy with `s.get(Report, report_id, with_for_update=True)`, the read has `l
 
 ## 7. The four findings
 
-What the checks of [specification 8.2](../specification.md#82-static-checks) write to `diagnostics.jsonl`, each a warning, in the order stored. A line has `id` (the subject), `code` and `message`.
+What the checks of [specification 8.2](../specification/08-mechanical-model.md#82-static-checks) write to `diagnostics.jsonl`, each a warning, in the order stored. A line has `id` (the subject), `code` and `message`.
 
 | `id` | `code` | `message` |
 |---|---|---|
@@ -401,7 +401,7 @@ The same kinds, with Java's differences. `generateReport`, `ReportTasks.java` li
 | 20–22 | `callee-report-setstatus-2`, `callee-report-seturl`, `callee-reports-save-2` | | 81–83 |
 | 23–24 | `condition-webhookurl-isempty`, `callee-http-post-uri-body-retrieve-tobodilessentity` (`request`) | | 85–86 |
 
-The call node has an edge that leaves on `org.springframework.amqp.AmqpException`, which `ReportQueue.delay`'s send raises and nothing there handles. The send itself is in no behavior, by the shortcut of [specification 8.3](../specification.md#83-records): stage 3 sees none of `ReportQueue.delay`'s four callers send.
+The call node has an edge that leaves on `org.springframework.amqp.AmqpException`, which `ReportQueue.delay`'s send raises and nothing there handles. The send itself is in no behavior, by the shortcut of [specification 8.3](../specification/08-mechanical-model.md#83-records): stage 3 sees none of `ReportQueue.delay`'s four callers send.
 
 ```json
 {"id":"reports/worker/beh:generatereport/move:callee-reports-save-0","closes":"B/n:callee-reports-save-0",

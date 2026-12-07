@@ -1,6 +1,6 @@
 # Plan: a Java twin of report-jobs and its reference model
 
-**Status:** built, 2026-11-27. The example, its hand-written reference model and both checks exist. The site rules are in the [specification](../specification.md#67-java-sites) (owner choice, 2026-11-27). The pin rules of section 3 are **Proposed**: they come into the specification with the plan that reads a Maven project. Nothing here chooses how `mentalc` would read Java. The choice between an index and a thin tool on javac stays open ([R4](../research/scip-indexers/report.md)).
+**Status:** built, 2026-11-27. The example, its hand-written reference model and both checks exist. The site rules are in the [specification](../specification/06-packs.md#67-java-sites) (owner choice, 2026-11-27). The pin rules of section 3 are **Proposed**: they come into the specification with the plan that reads a Maven project. Nothing here chooses how `mentalc` would read Java. The choice between an index and a thin tool on javac stays open ([R4](../research/scip-indexers/report.md)).
 
 ## 1. Goal
 
@@ -38,7 +38,7 @@ Plugins are not pins: they build the project, and no reference points to them.
 
 ## 4. Sites
 
-The site rules are in the specification, [6.7](../specification.md#67-java-sites) (owner choice, 2026-11-27): which sites a Java file has, their scopes and names, and the target each is asked for. The checker is `{"name": "javac", "version": "25"}`, the JDK's feature version.
+The site rules are in the specification, [6.7](../specification/06-packs.md#67-java-sites) (owner choice, 2026-11-27): which sites a Java file has, their scopes and names, and the target each is asked for. The checker is `{"name": "javac", "version": "25"}`, the JDK's feature version.
 
 None of report-jobs-java's sites is unresolved. Python's sites are unresolved for reasons such as `no_type`; Java's checker types everything that compiles. Which reasons code that does not compile gets ([F-I7](../findings.md#i-scip-indexes-experiment-r4)) is for the plan that reads Java.
 

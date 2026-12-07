@@ -1,6 +1,6 @@
 # Implementation plan: milestone 3, the mechanical model
 
-**Status:** proposed, 2026-12-07. The decisions of [section 3](#3-decisions) were settled with the owner on 2026-12-07 and are in the specification; step 0a is built. The records of [section 4](#4-records) and the steps after step 0 are a proposal: the record fields go to the owner in step 1, as in milestone 2. **Specifies:** [stage 3](../../../specification.md#8-stage-3-the-mechanical-model): entities, ports, state variables, machines, predicates, full behaviors, moves with verdicts, and the static checks. **Rules it follows:** the [guidelines](../../../guidelines/README.md) and the [testing playbook](../../../guidelines/testing.md). **Research:** [how PyCharm, Pyright and ty handle the gaps of F-B9](../../../research/build-gaps-prior-art/report.md); the prior art each decision follows is named beside it and listed in [section 12](#12-sources).
+**Status:** proposed, 2026-12-07. The decisions of [section 3](#3-decisions) were settled with the owner on 2026-12-07 and are in the specification; step 0a is built. The records of [section 4](#4-records) and the steps after step 0 are a proposal: the record fields go to the owner in step 1, as in milestone 2. **Specifies:** [stage 3](../../../specification/08-mechanical-model.md#8-stage-3-the-mechanical-model): entities, ports, state variables, machines, predicates, full behaviors, moves with verdicts, and the static checks. **Rules it follows:** the [guidelines](../../../guidelines/README.md) and the [testing playbook](../../../guidelines/testing.md). **Research:** [how PyCharm, Pyright and ty handle the gaps of F-B9](../../../research/build-gaps-prior-art/report.md); the prior art each decision follows is named beside it and listed in [section 12](#12-sources).
 
 ## 1. Goal
 
@@ -48,7 +48,7 @@ Settled with the owner on 2026-12-07, each after a look at how existing analysis
 
 ## 4. Records
 
-A proposal, to be worked out on a hand-written sample of both references and agreed with the owner in step 1, as milestone 2's were. The kinds and what each is built from are in [specification 8](../../../specification.md#8-stage-3-the-mechanical-model); their IDs are in [specification 7.2](../../../specification.md#72-semantic-ids). What the decisions above already fix:
+A proposal, to be worked out on a hand-written sample of both references and agreed with the owner in step 1, as milestone 2's were. The kinds and what each is built from are in [specification 8](../../../specification/08-mechanical-model.md#8-stage-3-the-mechanical-model); their IDs are in [specification 7.2](../../../specification/07-model.md#72-semantic-ids). What the decisions above already fix:
 
 | Record | Change |
 |---|---|

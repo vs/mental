@@ -110,14 +110,14 @@ alpha's docs (the specification, the principles, the dependency log) live in `do
 
 | When these change | Update |
 |---|---|
-| `model/src/lib.rs`, `model/src/id.rs`, `model/src/record.rs`, `model/src/record/**`, `model/src/anchor.rs`, `model/src/guard.rs`, `model/src/diagnostic.rs` | `docs/specification.md`, `docs/glossary.md` |
-| `extract/src/lib.rs`, `extract/src/build.rs`, `extract/src/build/**` | `docs/specification.md`, `docs/glossary.md` |
-| `extract/src/python/resolve.rs`, `extract/src/pack.rs`, `extract/src/pack/**` | `docs/resolution.md`, `docs/specification.md` |
-| `mentalc/src/cli.rs`, `mentalc/src/mcp.rs`, `mentalc/src/config.rs` | `docs/specification.md`, `docs/glossary.md` |
+| `model/src/lib.rs`, `model/src/id.rs`, `model/src/record.rs`, `model/src/record/**`, `model/src/anchor.rs`, `model/src/guard.rs`, `model/src/diagnostic.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
+| `extract/src/lib.rs`, `extract/src/build.rs`, `extract/src/build/**` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
+| `extract/src/python/resolve.rs`, `extract/src/pack.rs`, `extract/src/pack/**` | `docs/resolution.md`, `docs/specification.md`, `docs/specification/**` |
+| `mentalc/src/cli.rs`, `mentalc/src/mcp.rs`, `mentalc/src/config.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 | `model/Cargo.toml` | `docs/guidelines/model.md` |
 | `extract/Cargo.toml` | `docs/guidelines/extract.md` |
 | `mentalc/Cargo.toml` | `docs/guidelines/mentalc.md` |
-| `mentalc/src/build.rs`, `mentalc/src/repo.rs`, `extract/src/python/sites.rs` | `docs/specification.md`, `docs/glossary.md` |
+| `mentalc/src/build.rs`, `mentalc/src/repo.rs`, `extract/src/python/sites.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 
 The Stop hook blocks a change to these paths that leaves the docs untouched.
 

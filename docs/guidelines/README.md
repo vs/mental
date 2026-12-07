@@ -56,7 +56,7 @@ Also decided by the owner on 2026-11-14, when these guidelines were accepted:
 - `mentalvm`'s `clap` and `anyhow` sit behind a default `cli` feature, so its core builds for WebAssembly without them;
 - CI adds nextest, `cargo insta test --check` and `cargo fuzz build`;
 - any duplicate ID in a model is an error, even when the two lines are identical ([M6](model.md#m6-identity-is-the-key));
-- the format rules of the [specification](../specification.md#7-the-model): full IDs only, `equals` on enum predicates, one format version, one file per kind, no stored kind.
+- the format rules of the [specification](../specification/07-model.md#7-the-model): full IDs only, `equals` on enum predicates, one format version, one file per kind, no stored kind.
 
 Decided by the owner on 2026-11-18, in the [milestone 1 plan](../plans/milestone-1-build-model.md#3-decisions): ty reads the roots and the environment from disk itself, read-only, inside `extract/src/python/resolve.rs`. It is the one exception to `extract` doing no I/O, and it is not an edge of our own code.
 

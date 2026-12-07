@@ -1,6 +1,6 @@
 # Implementation plan: milestone 1, resolve a simple project
 
-**Status:** done, 2026-11-23: every step is built and every goal is met. Its decisions were settled with the owner and written into the specification on 2026-11-18. **Specifies:** [stage 1](../specification.md#5-stage-1-the-build-model) and the first half of [stage 2](../specification.md#6-stage-2-from-code-to-facts): parse, list sites, resolve. **Rules it follows:** the [guidelines](../guidelines/README.md) and the [testing playbook](../guidelines/testing.md).
+**Status:** done, 2026-11-23: every step is built and every goal is met. Its decisions were settled with the owner and written into the specification on 2026-11-18. **Specifies:** [stage 1](../specification/05-build-model.md#5-stage-1-the-build-model) and the first half of [stage 2](../specification/06-sites.md#6-stage-2-from-code-to-facts): parse, list sites, resolve. **Rules it follows:** the [guidelines](../guidelines/README.md) and the [testing playbook](../guidelines/testing.md).
 
 ## 1. Goal
 
@@ -23,7 +23,7 @@ A standard project is what `uv init` makes: a `pyproject.toml`, a `uv.lock`, a `
 | In `model`: semantic IDs, slugs, diagnostics, canonical JSONL, anchors, three record kinds: `build_unit`, `pin`, `site` | every other record kind; guards |
 | In `extract`: readers for `pyproject.toml`, `uv.lock`, `.python-version` and an environment's `pyvenv.cfg`; parse with ruff; list all seven kinds of site; resolve with ty | requirements files, `pylock.toml`, Poetry and PDM locks; obligations, effects, entry points (the facts milestone) |
 | In `mentalc`: reading the working tree, `mentalc build`, `--json`, exit codes, the resolution report | `mentalc.toml`, `mentalc init`, acceptances, the reachability part of the gate (it needs entry points), the LLM loop, MCP |
-| | Dockerfiles, compose files, artifacts, launches, configuration inputs, replica counts: [Later](../specification.md#151-later) |
+| | Dockerfiles, compose files, artifacts, launches, configuration inputs, replica counts: [Later](../specification/15-later.md#151-later) |
 
 ## 3. Decisions
 

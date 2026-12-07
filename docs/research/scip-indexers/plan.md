@@ -1,6 +1,6 @@
 # Experiment plan: SCIP indexers as the checker behind `extract`
 
-**Status: Experiment, run 2026-11-26, both runs** ([report](report.md)). **Date:** 2026-11-25. Experiment **R4** of the [specification](../../specification.md#152-experiments) (owner choice, 2026-11-26).
+**Status: Experiment, run 2026-11-26, both runs** ([report](report.md)). **Date:** 2026-11-25. Experiment **R4** of the [specification](../../specification/15-later.md#152-experiments) (owner choice, 2026-11-26).
 
 ## Question
 
@@ -42,7 +42,7 @@ Both sides of this part are built and run, so its results can become findings.
    - a Gradle project with several modules;
    - a project that relies on an annotation processor such as Lombok, so some code exists only after generation.
 2. **Indexes.** Run `scip-java index` on each project with the project's own build. This runs the build scripts, so it happens in the experiment's work directory: `mentalc` executes nothing the repository controls ([resolution, R3](../../resolution.md#r3-mentalc-executes-nothing-the-repository-controls)).
-3. **Site list.** A walker in research code, on tree-sitter's Java grammar, lists sites with the site kinds of the specification ([6.1](../../specification.md#61-parse-and-list-sites)):
+3. **Site list.** A walker in research code, on tree-sitter's Java grammar, lists sites with the site kinds of the specification ([6.1](../../specification/06-sites.md#61-parse-and-list-sites)):
 
    | Site kind | Java |
    |---|---|

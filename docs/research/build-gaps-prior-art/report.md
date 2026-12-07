@@ -63,7 +63,7 @@ None of the three tools fails on these files. Each one either guesses, or leaves
 
 ### What uv does
 
-`uv sync` installs the project's dependencies and its default groups: `dev`, unless `[tool.uv] default-groups` says otherwise. It installs no extras unless asked (`--extra`, `--all-extras`), other groups only with `--group` or `--all-groups`, and `--no-default-groups` leaves the default ones out. Redash sets `default-groups = []`, so `uv sync` installs no group. `mentalc` pins every group and every extra of the project ([specification](../../specification.md#5-stage-1-the-build-model)), so its pins include packages that are not in `.venv`. Its fix, "run `uv sync`", then changes nothing.
+`uv sync` installs the project's dependencies and its default groups: `dev`, unless `[tool.uv] default-groups` says otherwise. It installs no extras unless asked (`--extra`, `--all-extras`), other groups only with `--group` or `--all-groups`, and `--no-default-groups` leaves the default ones out. Redash sets `default-groups = []`, so `uv sync` installs no group. `mentalc` pins every group and every extra of the project ([specification](../../specification/05-build-model.md#5-stage-1-the-build-model)), so its pins include packages that are not in `.venv`. Its fix, "run `uv sync`", then changes nothing.
 
 `uv workspace metadata` (uv 0.13.9, schema `preview`) prints the members, the workspace and every group with its dependencies. On Redash it lists `dev`, `all-ds` and `ldap3` as group nodes. It does not say which groups are default, and it has no module owners.
 

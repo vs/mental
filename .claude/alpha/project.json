@@ -485,6 +485,7 @@
         ],
         "docs": [
           "docs/specification.md",
+          "docs/specification/**",
           "docs/glossary.md"
         ]
       },
@@ -496,6 +497,7 @@
         ],
         "docs": [
           "docs/specification.md",
+          "docs/specification/**",
           "docs/glossary.md"
         ]
       },
@@ -507,7 +509,8 @@
         ],
         "docs": [
           "docs/resolution.md",
-          "docs/specification.md"
+          "docs/specification.md",
+          "docs/specification/**"
         ]
       },
       {
@@ -518,6 +521,7 @@
         ],
         "docs": [
           "docs/specification.md",
+          "docs/specification/**",
           "docs/glossary.md"
         ]
       },
@@ -553,6 +557,7 @@
         ],
         "docs": [
           "docs/specification.md",
+          "docs/specification/**",
           "docs/glossary.md"
         ]
       }
@@ -635,6 +640,7 @@
       "model/src/record/**",
       "model/src/guard.rs",
       "docs/specification.md",
+      "docs/specification/**",
       "examples/*/model/**"
     ]
   },

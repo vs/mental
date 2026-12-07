@@ -305,7 +305,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Footprint.** What a node or step reads and writes.
 
-**Atomicity.** Whether a group of steps can be treated as one. Computed from footprints and evidence, never declared. For a move it is the move's verdict, *atomic*, *guarded* or *non-atomic* (see *Verdict of a move* above and [spec 8.1](specification.md#81-moves-and-verdicts)); in a non-atomic one, another activation can get in between.
+**Atomicity.** Whether a group of steps can be treated as one. Computed from footprints and evidence, never declared. For a move it is the move's verdict, *atomic*, *guarded* or *non-atomic* (see *Verdict of a move* above and [spec 8.1](specification/08-mechanical-model.md#81-moves-and-verdicts)); in a non-atomic one, another activation can get in between.
 
 **Race.** Two activations touch the same state, at least one writes, and no evidence orders them. A non-atomic check-then-act is the commonest form.
 
