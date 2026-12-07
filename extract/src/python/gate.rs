@@ -266,8 +266,10 @@ impl Why {
             Why::Ambiguous => "give it one definition, or annotate it with its type",
             Why::Dynamic => "write it with a name the type checker can follow",
             Why::Unreachable => {
-                "the type checker finds that this code cannot run; fix what makes it \
-                 unreachable, or remove the code"
+                "the type checker narrowed a type until this code cannot run, which is wrong where \
+                 the value changes out of its sight, as in a signal handler or another thread: \
+                 if the code can run, annotate the value with every type it holds there, and \
+                 the branch stays in the model either way"
             }
         }
     }

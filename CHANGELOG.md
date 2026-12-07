@@ -28,3 +28,4 @@ All notable changes, newest first. Versions follow semantic versioning.
 - `viewer`: shows a model as a map of nested boxes and bundles, with the tree, search, breadcrumb, details and the anchored code beside it; traces up and down; follows a rebuild or a source edit within a second; opens a dropped project folder with no server; the view is in the URL. Each container is drawn as soon as it is laid out, and layouts are kept in the browser, so a reload draws at once. `mise run viewer` builds report-jobs' model and opens it.
 - `extract`: a name one module defines on both sides of `if TYPE_CHECKING:`, as pydantic's `EmailStr`, is one target; it was `ambiguous`.
 - `extract`: a call of a subscripted class, as `HttpRepo[A, B](…)`, resolves to the class; it was `dynamic`, as a subscript that is no class still is.
+- `mentalc build`: the fix of an `unreachable` site says the type checker narrowed a type and may be wrong, and no longer says to remove the code.

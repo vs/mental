@@ -510,7 +510,10 @@ fn what_follows_a_missing_module_is_its_gap_already() {
         fixes,
         [
             "give it one definition, or annotate it with its type",
-            "fix what makes it unreachable, or remove the code",
+            "the type checker narrowed a type until this code cannot run, which is wrong \
+             where the value changes out of its sight, as in a signal handler or another \
+             thread: if the code can run, annotate the value with every type it holds there, \
+             and the branch stays in the model either way",
         ]
     );
 }
