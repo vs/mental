@@ -41,6 +41,7 @@ pub(crate) struct Derived {
     pub(crate) stores: usize,
     pub(crate) ports: usize,
     pub(crate) state_vars: usize,
+    pub(crate) machines: usize,
     pub(crate) predicates: usize,
     pub(crate) behaviors: usize,
 }
@@ -120,7 +121,7 @@ pub(crate) fn build(
         }
         None => (Default::default(), None, None, None),
     };
-    let ([entity, store, port, state_var, predicate, behavior], derived) = match derived {
+    let ([entity, store, port, state_var, machine, predicate, behavior], derived) = match derived {
         Some((files, totals)) => (files.map(Some), Some(totals)),
         None => (Default::default(), None),
     };
@@ -157,6 +158,7 @@ pub(crate) fn build(
             ("model/store.jsonl", store),
             ("model/port.jsonl", port),
             ("model/state_var.jsonl", state_var),
+            ("model/machine.jsonl", machine),
             ("model/predicate.jsonl", predicate),
             ("model/behavior.jsonl", behavior),
             file("anchors.jsonl", jsonl::write(&anchors)),
@@ -206,15 +208,17 @@ fn stage_two_files(sites: &Sites, packs: &[PackUse], facts: &Facts) -> ([String;
 }
 
 /// Stage 3's files, `entity.jsonl`, `store.jsonl`, `port.jsonl`,
-/// `state_var.jsonl`, `predicate.jsonl` and `behavior.jsonl`, with how many
-/// records each holds; the anchors of its records go to `anchors`.
-fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([String; 6], Derived) {
+/// `state_var.jsonl`, `machine.jsonl`, `predicate.jsonl` and
+/// `behavior.jsonl`, with how many records each holds; the anchors of its
+/// records go to `anchors`.
+fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([String; 7], Derived) {
     let derived = mechanical(facts, &sites.sites);
     let totals = Derived {
         entities: derived.entities.len(),
         stores: derived.stores.len(),
         ports: derived.ports.len(),
         state_vars: derived.state_vars.len(),
+        machines: derived.machines.len(),
         predicates: derived.predicates.len(),
         behaviors: derived.behaviors.len(),
     };
@@ -224,6 +228,7 @@ fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([Str
         jsonl::write(&derived.stores),
         jsonl::write(&derived.ports),
         jsonl::write(&derived.state_vars),
+        jsonl::write(&derived.machines),
         jsonl::write(&derived.predicates),
         jsonl::write(&derived.behaviors),
     ];

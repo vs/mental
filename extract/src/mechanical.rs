@@ -4,8 +4,9 @@
 
 mod behaviors;
 mod entities;
+mod machines;
 
-use mental_model::{Anchor, Behavior, Entity, Port, Predicate, Site, StateVar, Store};
+use mental_model::{Anchor, Behavior, Entity, Machine, Port, Predicate, Site, StateVar, Store};
 
 use crate::python::Facts;
 
@@ -16,6 +17,7 @@ pub struct Mechanical {
     pub stores: Vec<Store>,
     pub ports: Vec<Port>,
     pub state_vars: Vec<StateVar>,
+    pub machines: Vec<Machine>,
     pub predicates: Vec<Predicate>,
     pub behaviors: Vec<Behavior>,
     pub anchors: Vec<Anchor>,
@@ -28,6 +30,7 @@ pub struct Mechanical {
 pub fn mechanical(facts: &Facts, sites: &[Site]) -> Mechanical {
     let mut mechanical = entities::derive(facts, sites);
     behaviors::derive(facts, sites, &mut mechanical);
+    machines::derive(facts, sites, &mut mechanical);
     mechanical
 }
 

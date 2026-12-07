@@ -80,8 +80,9 @@ fn written(dir: &TempDir, path: &str) -> String {
 /// Goals 2 and 4: every site has the outcome the reference gives it, and
 /// every `report.status = …` resolves to `Report`; with milestone 2's
 /// facts and obligations, and milestone 3's flows, entities, stores,
-/// ports, state variables, predicates and behaviors, equal to the
-/// reference, whose behaviors also hold the edges of a move's evidence.
+/// ports, state variables, machines, predicates and behaviors, equal to
+/// the reference, whose behaviors also hold the edges of a move's
+/// evidence.
 #[test]
 fn r1_report_jobs_builds_to_its_reference() {
     let Some(venv) = environment() else {
@@ -93,7 +94,7 @@ fn r1_report_jobs_builds_to_its_reference() {
     exit_code: 0
     ----- stdout -----
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6; mechanical model: entities 5, stores 2, ports 15, state variables 2, predicates 15, behaviors 6)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6; mechanical model: entities 5, stores 2, ports 15, state variables 2, machines 1, predicates 15, behaviors 6)
 
     ----- stderr -----
     ");
@@ -115,6 +116,7 @@ fn r1_report_jobs_builds_to_its_reference() {
         "store.jsonl",
         "port.jsonl",
         "state_var.jsonl",
+        "machine.jsonl",
         "predicate.jsonl",
     ] {
         assert_eq!(
@@ -236,6 +238,7 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
         "model/store.jsonl",
         "model/port.jsonl",
         "model/state_var.jsonl",
+        "model/machine.jsonl",
         "model/predicate.jsonl",
         "model/behavior.jsonl",
         "anchors.jsonl",

@@ -77,6 +77,7 @@ pub(super) fn derive(facts: &Facts, sites: &[Site]) -> Mechanical {
             .collect(),
         ports,
         state_vars,
+        machines: Vec::new(),
         predicates: Vec::new(),
         behaviors: Vec::new(),
         anchors,

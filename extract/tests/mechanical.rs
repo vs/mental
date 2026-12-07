@@ -52,6 +52,7 @@ fn check_stage_3_of(example: &str) {
         jsonl::write(&derived.state_vars),
         text(&dir, "state_var.jsonl")
     );
+    assert_eq!(jsonl::write(&derived.machines), text(&dir, "machine.jsonl"));
     assert_eq!(
         jsonl::write(&derived.predicates),
         text(&dir, "predicate.jsonl")

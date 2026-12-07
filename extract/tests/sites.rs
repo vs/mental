@@ -3,7 +3,8 @@
 //! its lines, an independent count of every site, and report-jobs against
 //! its hand-written reference; with report-jobs' own environment, every
 //! declaration of `packs/` checked into its pack, and the facts those packs
-//! give, and stage 3's records derived from them, equal to the reference.
+//! give, and stage 3's records derived from them, machines included,
+//! equal to the reference.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -17,7 +18,7 @@ use mental_extract::{
 use mental_model::{
     Anchor, Behavior, BuildUnit, Code, Definition, Diagnostic, EntryKind, External, Id, Kind,
     Obligation, Origin, Outcome, Package, Pin, Python, PythonFrom, Reason, Runs, Site, SiteKind,
-    Source, StandsFor, jsonl,
+    Source, StandsFor, TransitionFrom, Written, jsonl,
 };
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{Decorator, ExceptHandler, Expr, PySourceType, Stmt};
@@ -987,6 +988,64 @@ fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
         for obligation in handlers_own {
             assert!(on_a_node.contains(&obligation.id), "{}", obligation.id);
         }
+    });
+}
+
+/// Step 7 of milestone 3: from report-jobs' facts, the machine of
+/// `Report.status` has a transition per value each write can write, from
+/// what the paths to it establish, and its way in from no row: eight in
+/// all, `requeue_stuck`'s `PENDING` to `PENDING` among them. It equals the
+/// reference.
+#[test]
+fn r4_status_has_a_transition_per_write_and_its_way_in() {
+    let Some(project) = report_jobs() else {
+        return;
+    };
+    with_report_jobs_packs(&project, None, |analysis, _, generated| {
+        let records = pack_records(generated);
+        let facts = analysis.facts(&used(&records, generated));
+        let derived = mechanical(&facts, &analysis.sites().sites);
+        let [machine] = derived.machines.as_slice() else {
+            panic!("one machine, not {:?}", derived.machines);
+        };
+        assert_eq!(
+            machine.id.as_str(),
+            "reports/db/store:report/var:status/machine:status"
+        );
+        let short = |value: &Written| match value {
+            Written::Member(member) => member.name.trim_start_matches("ReportStatus.").to_owned(),
+            Written::Literal(literal) => literal.clone(),
+        };
+        let transitions: Vec<String> = machine
+            .transitions
+            .iter()
+            .map(|transition| {
+                let from = match &transition.from {
+                    TransitionFrom::None => "none".to_owned(),
+                    TransitionFrom::Any => "any".to_owned(),
+                    TransitionFrom::Value(value) => short(value),
+                };
+                let to = transition.to.as_ref().map_or("?".to_owned(), short);
+                let by = transition.by.as_str().rsplit("effect:app-").next();
+                format!("{from} -> {to} by {}", by.expect("an effect ID"))
+            })
+            .collect();
+        assert_eq!(
+            transitions,
+            [
+                "none -> PENDING by api-create-report-callee-s-add",
+                "FAILED -> PENDING by cli-retry-write-receiver-report-status",
+                "PENDING -> PENDING by tasks-requeue-stuck-write-receiver-report-status",
+                "PENDING -> RUNNING by tasks-generate-report-write-receiver-report-status-0",
+                "RUNNING -> DONE by tasks-generate-report-write-receiver-report-status-2",
+                "RUNNING -> FAILED by tasks-generate-report-write-receiver-report-status-1",
+                "RUNNING -> PENDING by tasks-generate-report-write-receiver-report-status-1",
+                "RUNNING -> PENDING by tasks-requeue-stuck-write-receiver-report-status",
+            ]
+        );
+        let reference = fs::read_to_string(project.dir.join("model/machine.jsonl"))
+            .expect("the reference has its machines");
+        assert_eq!(jsonl::write(&derived.machines), reference);
     });
 }
 

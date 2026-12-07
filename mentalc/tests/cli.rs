@@ -50,7 +50,7 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
 }
 
 /// Every file a build with every stage writes.
-const FILES: [&str; 23] = [
+const FILES: [&str; 24] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
@@ -69,6 +69,7 @@ const FILES: [&str; 23] = [
     "model/store.jsonl",
     "model/port.jsonl",
     "model/state_var.jsonl",
+    "model/machine.jsonl",
     "model/predicate.jsonl",
     "model/behavior.jsonl",
     "anchors.jsonl",
@@ -155,7 +156,7 @@ fn build_with_an_environment_runs_every_stage() {
     success: true
     exit_code: 0
     ----- stdout -----
-    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, predicates 0, behaviors 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0)
 
     ----- stderr -----
     ");
@@ -180,7 +181,7 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let left: Vec<&str> = FILES[3..20]
+    let left: Vec<&str> = FILES[3..21]
         .iter()
         .copied()
         .chain(["resolution.json"])
@@ -400,7 +401,7 @@ fn a_gap_in_the_facts_stops_before_stage_three() {
         .collect();
     assert_eq!(
         left,
-        [&FILES[..14], &FILES[20..]].concat(),
+        [&FILES[..14], &FILES[21..]].concat(),
         "stage 2's files stay"
     );
 }
