@@ -906,12 +906,17 @@ fn group(slug: &str) -> String {
     segments.join("-")
 }
 
+/// The module a file is, as [`module_of`] gives it, or for a file that is
+/// no module its path under the root (specification 6.2).
+fn module_name(path: &str, roots: &BTreeSet<String>) -> String {
+    module_of(path, roots).unwrap_or_else(str::to_owned)
+}
+
 /// The module a file is: its path under the deepest root that holds it,
 /// without `.py` or a final `__init__`, with `.` between folders. A file
 /// whose folders or stem are not all identifiers, by ty's rule, is no
-/// module, and is named by its path under the root, which no module name
-/// can be taken for (specification 6.2).
-fn module_name(path: &str, roots: &BTreeSet<String>) -> String {
+/// module: the error is its path under the root.
+fn module_of<'p>(path: &'p str, roots: &BTreeSet<String>) -> Result<String, &'p str> {
     let under_root = roots
         .iter()
         .filter_map(|root| {
@@ -937,9 +942,9 @@ fn module_name(path: &str, roots: &BTreeSet<String>) -> String {
             .split('/')
             .all(|part| !part.contains('.') && ModuleName::new(part).is_some());
     if is_module {
-        package.replace('/', ".")
+        Ok(package.replace('/', "."))
     } else {
-        under_root.to_owned()
+        Err(under_root)
     }
 }
 

@@ -31,7 +31,7 @@ use ty_python_semantic::types::{Type, TypeVarKind};
 use ty_python_semantic::{HasType, SemanticModel};
 
 use super::sites::Listed;
-use super::{Environment, PythonFile, module_name};
+use super::{Environment, PythonFile, module_of};
 use packages::Packages;
 
 /// The version of ty that the pinned ruff commit builds.
@@ -425,21 +425,11 @@ impl Resolver {
     }
 
     /// The outcome a definition ty found stands for, and whether it is a
-    /// `def` or `class`. A definition in one of the unit's files is in the
-    /// module its sites are in, a file that is no module included; for any
-    /// other, ty names the definition's module and says whether it lies in
-    /// a root, the standard library or `site-packages`.
+    /// `def` or `class`. ty names the definition's module and says whether
+    /// it lies in a root, the standard library or `site-packages`; a file of
+    /// the unit that is no module is named by its path under the root.
     fn target(&self, file: File, focus: TextRange) -> (Outcome, bool) {
         let (name, definition) = qualified(&self.db, file, focus);
-        let in_unit = file
-            .path(&self.db)
-            .as_system_path()
-            .and_then(|path| relative(path, &self.project))
-            .filter(|path| self.files.contains(*path));
-        if let Some(path) = in_unit {
-            let module = module_name(path, &self.roots);
-            return (Outcome::Resolved(Definition { module, name }), definition);
-        }
         let not_found = (
             Outcome::Unresolved {
                 reason: Reason::NotFound,
@@ -448,7 +438,19 @@ impl Resolver {
         );
         let resolver_file = self.db.program_file(file).resolver_file(&self.db);
         let Some(found) = file_to_module(&self.db, resolver_file) else {
-            return not_found;
+            let no_module = file
+                .path(&self.db)
+                .as_system_path()
+                .and_then(|path| relative(path, &self.project))
+                .filter(|path| self.files.contains(*path))
+                .and_then(|path| module_of(path, &self.roots).err());
+            return match no_module {
+                Some(path) => {
+                    let module = path.to_owned();
+                    (Outcome::Resolved(Definition { module, name }), definition)
+                }
+                None => not_found,
+            };
         };
         let module = found.name(&self.db).to_string();
         let search_path = found
