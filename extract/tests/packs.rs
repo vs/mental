@@ -204,6 +204,38 @@ fn each_reached_package_with_a_declaration_is_listed_at_its_installed_version() 
     );
 }
 
+/// `postgres` is also the name of a package on the Python index: a pin of
+/// that name reaches no database's declaration, which has no versions to
+/// check it against.
+#[test]
+fn a_pin_named_as_a_database_reaches_no_declaration() {
+    let postgres = "database = \"postgres\"\nisolation = \"read-committed\"\n";
+    let declared = declared(&[GREET, postgres]);
+    let declarations: Vec<Declaration> = declared
+        .iter()
+        .map(|declared| Declaration {
+            declared,
+            generator: "g",
+        })
+        .collect();
+    let pin = Pin {
+        id: Id::parse("fx/unit:fx/pin:postgres").unwrap(),
+        package: "postgres".to_owned(),
+        version: "4.0".to_owned(),
+        ..greet()
+    };
+    let mut sites = sites();
+    sites.push(site("postgres", Package::Pin(pin.id.clone())));
+    let unit = unit();
+    let pins = [greet(), pin];
+    let reached = reached_packs(&unit, &pins, &sites, &declarations).unwrap();
+    let reached: Vec<&str> = reached
+        .iter()
+        .map(|reached| reached.declaration.declared.package.as_str())
+        .collect();
+    assert_eq!(reached, ["greet"]);
+}
+
 #[test]
 fn a_declaration_of_each_reached_package_is_checked_into_its_pack() {
     let unreached = "package = \"requests\"\nversions = \">=1\"\ninert = true\n";
