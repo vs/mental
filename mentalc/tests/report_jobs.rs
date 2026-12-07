@@ -1,5 +1,6 @@
 //! The acceptance of milestone 1 on report-jobs with its environment
-//! (goals 2 to 4), and goal 5 of milestone 2, packs read back from a store:
+//! (goals 2 to 4), goal 5 of milestone 2, packs read back from a store, and
+//! the records of stage 3 that milestone 3 derives so far:
 //! the real `mentalc` on a copy of the project whose `.venv`
 //! links to report-jobs' own. `uv sync` makes that environment; these tests
 //! run when `RUN_SLOW_TESTS` is set. CI cannot make it yet (CONTRIBUTING.md,
@@ -76,7 +77,8 @@ fn written(dir: &TempDir, path: &str) -> String {
 
 /// Goals 2 and 4: every site has the outcome the reference gives it, and
 /// every `report.status = …` resolves to `Report`; with milestone 2's
-/// facts and obligations equal to the reference.
+/// facts and obligations, and milestone 3's entities, stores, ports and
+/// state variables, equal to the reference.
 #[test]
 fn r1_report_jobs_builds_to_its_reference() {
     let Some(venv) = environment() else {
@@ -88,7 +90,7 @@ fn r1_report_jobs_builds_to_its_reference() {
     exit_code: 0
     ----- stdout -----
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28; mechanical model: entities 5, stores 2, ports 15, state variables 2)
 
     ----- stderr -----
     ");
@@ -105,6 +107,10 @@ fn r1_report_jobs_builds_to_its_reference() {
         "field.jsonl",
         "stored.jsonl",
         "obligation.jsonl",
+        "entity.jsonl",
+        "store.jsonl",
+        "port.jsonl",
+        "state_var.jsonl",
     ] {
         assert_eq!(
             written(&dir, &format!("model/{name}")),
@@ -120,7 +126,7 @@ fn r1_report_jobs_builds_to_its_reference() {
             kind.is_some_and(|kind| {
                 [
                     "unit:", "pin:", "site:", "entry:", "call:", "config:", "setting:", "effect:",
-                    "field:", "stored:", "ob:",
+                    "field:", "stored:", "ob:", "store:", "port:", "var:",
                 ]
                 .iter()
                 .any(|built| kind.starts_with(built))
@@ -198,6 +204,10 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
         "model/field.jsonl",
         "model/stored.jsonl",
         "model/obligation.jsonl",
+        "model/entity.jsonl",
+        "model/store.jsonl",
+        "model/port.jsonl",
+        "model/state_var.jsonl",
         "anchors.jsonl",
         "diagnostics.jsonl",
         "resolution.json",

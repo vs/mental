@@ -44,12 +44,18 @@ pub(crate) fn print_text(out: &mut dyn Write, built: &Built) -> io::Result<()> {
             let (resolved, external, unresolved) =
                 (sites.resolved, sites.external, sites.unresolved_total());
             let all = resolved + external + unresolved;
+            let derived = built.derived.map_or(String::new(), |derived| {
+                format!(
+                    "; mechanical model: entities {}, stores {}, ports {}, state variables {}",
+                    derived.entities, derived.stores, derived.ports, derived.state_vars
+                )
+            });
             writeln!(
                 out,
                 "wrote .mental/ (build units: {units}, pins: {pins}, sites: {all}: resolved \
                  {resolved}, external {external}, unresolved {unresolved}; facts: entries {}, \
                  effects {}, fields {}, calls {}, configs {}, settings {}, stored {}, obligations \
-                 {})",
+                 {}{derived})",
                 facts.entries,
                 facts.effects,
                 facts.fields,

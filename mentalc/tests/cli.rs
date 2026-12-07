@@ -49,8 +49,8 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
     fs::write(dist_info.join("RECORD"), record.join("\n")).expect("site-packages is writable");
 }
 
-/// Every file a build with both stages writes.
-const FILES: [&str; 16] = [
+/// Every file a build with every stage writes.
+const FILES: [&str; 20] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
@@ -64,6 +64,10 @@ const FILES: [&str; 16] = [
     "model/field.jsonl",
     "model/stored.jsonl",
     "model/obligation.jsonl",
+    "model/entity.jsonl",
+    "model/store.jsonl",
+    "model/port.jsonl",
+    "model/state_var.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
     "resolution.json",
@@ -138,17 +142,17 @@ fn build_json_prints_the_diagnostics_lines() {
     "#);
 }
 
-/// After `uv sync`, with no Python file: both stages run, and stage 2
-/// finds no site.
+/// After `uv sync`, with no Python file: every stage runs, stage 2 finds no
+/// site and stage 3 derives no record.
 #[test]
-fn build_with_an_environment_runs_both_stages() {
+fn build_with_an_environment_runs_every_stage() {
     let dir = report_jobs();
     sync(&dir);
     assert_cmd_snapshot!(mentalc(&dir, &["build"]), @r"
     success: true
     exit_code: 0
     ----- stdout -----
-    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0; mechanical model: entities 0, stores 0, ports 0, state variables 0)
 
     ----- stderr -----
     ");
@@ -173,7 +177,7 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let left: Vec<&str> = FILES[3..13]
+    let left: Vec<&str> = FILES[3..17]
         .iter()
         .copied()
         .chain(["resolution.json"])
@@ -367,6 +371,35 @@ fn stdlib_pack(dir: &TempDir, store: &str) -> String {
         panic!("one pack of the standard library is kept, not {names:?}");
     };
     format!("{versions}/{name}")
+}
+
+/// Stage 3 runs only when stage 2 found no error, and its files from an
+/// earlier build go when it does not run.
+#[test]
+fn a_gap_in_the_facts_stops_before_stage_three() {
+    let dir = importing_os();
+    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert_eq!(
+        written(&dir, "model/port.jsonl"),
+        "{\"id\":\"reports/command/port:run\",\"kind\":{\"provided\":{\"entry\":\
+         \"reports/unit:reports/entry:command-main-run\"}}}\n"
+    );
+    fs::write(
+        dir.path().join("src/main.py"),
+        "from click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run(x):\n    x.go()\n",
+    )
+    .expect("`src/` is writable");
+    assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
+    let left: Vec<&str> = FILES
+        .iter()
+        .copied()
+        .filter(|path| dir.path().join(".mental").join(path).exists())
+        .collect();
+    assert_eq!(
+        left,
+        [&FILES[..13], &FILES[17..]].concat(),
+        "stage 2's files stay"
+    );
 }
 
 /// Every file of `.mental/` but the stores.

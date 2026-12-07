@@ -1,10 +1,11 @@
-//! The build: stage 1's model and, when stage 1 found no error, stage 2's
-//! sites, the packs they reach, the facts and the obligations, assembled
-//! into the model's files and the diagnostics. It reads and writes
-//! nothing; `repo` and `store` do.
+//! The build: stage 1's model; when stage 1 found no error, stage 2's
+//! sites, the packs they reach, the facts and the obligations; and when
+//! stage 2 found none either, stage 3's records derived from them, all
+//! assembled into the model's files and the diagnostics. It reads and
+//! writes nothing; `repo` and `store` do.
 
-use mental_extract::{BuildModel, Facts, Obligations, RootCause, Sites};
-use mental_model::{Diagnostic, PackUse, Resolution, Severity, Tally, jsonl};
+use mental_extract::{BuildModel, Facts, Obligations, RootCause, Sites, mechanical};
+use mental_model::{Anchor, Diagnostic, PackUse, Resolution, Severity, Tally, jsonl};
 
 use crate::Status;
 
@@ -33,11 +34,20 @@ pub(crate) struct Totals {
     pub(crate) obligations: usize,
 }
 
+/// How many records of each kind stage 3 derived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Derived {
+    pub(crate) entities: usize,
+    pub(crate) stores: usize,
+    pub(crate) ports: usize,
+    pub(crate) state_vars: usize,
+}
+
 pub(crate) struct Built {
     /// Each file of `.mental/`, by its path in it, with its text. A file
     /// with no text is removed: with no build unit that is every file, and
-    /// a directory that is no project gets no `.mental/`; when stage 2 did
-    /// not run, its files. The packs in `.mental/packs/` are `store`'s.
+    /// a directory that is no project gets no `.mental/`; when stage 2 or 3
+    /// did not run, its files. The packs in `.mental/packs/` are `store`'s.
     pub(crate) files: Vec<(&'static str, Option<String>)>,
     pub(crate) units: usize,
     pub(crate) pins: usize,
@@ -45,6 +55,8 @@ pub(crate) struct Built {
     pub(crate) sites: Option<Tally>,
     /// How many facts of each kind stage 2 found, when it ran.
     pub(crate) facts: Option<Totals>,
+    /// How many records of each kind stage 3 derived, when it ran.
+    pub(crate) derived: Option<Derived>,
     /// Every diagnostic, in the order they are printed: sorted, then the
     /// gate's, largest effect first; `diagnostics.jsonl` holds them sorted.
     pub(crate) diagnostics: Vec<Diagnostic>,
@@ -60,9 +72,9 @@ impl Built {
     }
 }
 
-fn failed(diagnostics: &[Diagnostic]) -> bool {
+fn failed<'a>(diagnostics: impl IntoIterator<Item = &'a Diagnostic>) -> bool {
     diagnostics
-        .iter()
+        .into_iter()
         .any(|diagnostic| diagnostic.code.severity() == Severity::Error)
 }
 
@@ -82,6 +94,9 @@ pub(crate) fn build(
     let found = stage_two.map(|found| {
         diagnostics.extend(found.diagnostics);
         causes = found.causes;
+        let gaps = causes.iter().map(|cause| &cause.diagnostic);
+        let derived = (!failed(diagnostics.iter().chain(gaps)))
+            .then(|| stage_three(&found.facts, &found.sites, &mut anchors));
         anchors.extend(found.sites.anchors);
         anchors.extend(found.obligations.anchors);
         anchors.extend(found.facts.anchors);
@@ -108,7 +123,7 @@ pub(crate) fn build(
             stored: found.facts.stored.len(),
             obligations: found.obligations.obligations.len(),
         };
-        (files, resolution, totals)
+        (files, resolution, totals, derived)
     });
     diagnostics.sort();
     causes.sort_by(RootCause::order);
@@ -119,9 +134,15 @@ pub(crate) fn build(
     diagnostics.extend(causes);
     let written = !model.units.is_empty();
     let file = |path, text: String| (path, written.then_some(text));
-    let (stage_two_files, resolution, facts) = match found {
-        Some((files, resolution, totals)) => (files.map(Some), Some(resolution), Some(totals)),
-        None => (Default::default(), None, None),
+    let (stage_two_files, resolution, facts, derived) = match found {
+        Some((files, resolution, totals, derived)) => {
+            (files.map(Some), Some(resolution), Some(totals), derived)
+        }
+        None => (Default::default(), None, None, None),
+    };
+    let ([entity, store, port, state_var], derived) = match derived {
+        Some((files, totals)) => (files.map(Some), Some(totals)),
+        None => (Default::default(), None),
     };
     let [
         sites,
@@ -150,6 +171,10 @@ pub(crate) fn build(
             ("model/field.jsonl", fields),
             ("model/stored.jsonl", stored),
             ("model/obligation.jsonl", obligations),
+            ("model/entity.jsonl", entity),
+            ("model/store.jsonl", store),
+            ("model/port.jsonl", port),
+            ("model/state_var.jsonl", state_var),
             file("anchors.jsonl", jsonl::write(&anchors)),
             file("diagnostics.jsonl", diagnostics_file),
             (
@@ -161,8 +186,30 @@ pub(crate) fn build(
         pins: model.pins.len(),
         sites: resolution.map(|resolution| resolution.all),
         facts,
+        derived,
         diagnostics,
     }
+}
+
+/// Stage 3's files, `entity.jsonl`, `store.jsonl`, `port.jsonl` and
+/// `state_var.jsonl`, with how many records each holds; the anchors of its
+/// records go to `anchors`.
+fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([String; 4], Derived) {
+    let derived = mechanical(facts, &sites.sites);
+    let totals = Derived {
+        entities: derived.entities.len(),
+        stores: derived.stores.len(),
+        ports: derived.ports.len(),
+        state_vars: derived.state_vars.len(),
+    };
+    anchors.extend(derived.anchors);
+    let files = [
+        jsonl::write(&derived.entities),
+        jsonl::write(&derived.stores),
+        jsonl::write(&derived.ports),
+        jsonl::write(&derived.state_vars),
+    ];
+    (files, totals)
 }
 
 #[cfg(test)]
