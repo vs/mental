@@ -63,6 +63,9 @@ pub(super) struct Lookup<'a> {
     pub(super) fields: BTreeMap<(Definition, String), Stored<'a>>,
     /// Where each stored class is defined: its file and the range of its name.
     pub(super) stored_at: BTreeMap<Definition, (usize, TextRange)>,
+    /// Each stored class with no constructor of its own that inherits one
+    /// from a class of the repository.
+    pub(super) inherits_constructor: BTreeSet<Definition>,
 }
 
 impl<'a> Lookup<'a> {
@@ -79,6 +82,7 @@ impl<'a> Lookup<'a> {
             stores: BTreeMap::new(),
             fields: BTreeMap::new(),
             stored_at: BTreeMap::new(),
+            inherits_constructor: BTreeSet::new(),
         };
         let mut bindings: BTreeMap<&Definition, usize> = BTreeMap::new();
         for at in syntaxes.iter().flat_map(|syntax| &syntax.bound) {
@@ -208,6 +212,19 @@ impl<'a> Lookup<'a> {
                 break;
             }
         }
+        let by_name: BTreeMap<&Definition, (usize, &StmtClassDef)> = classes
+            .iter()
+            .map(|(file, class, at)| (*at, (*file, *class)))
+            .collect();
+        self.inherits_constructor = self
+            .stores
+            .keys()
+            .filter(|class| {
+                !self.constructs(class)
+                    && self.inherits(contexts, &by_name, class, &mut BTreeSet::new())
+            })
+            .cloned()
+            .collect();
         for (file, node, class) in classes {
             let Some(store) = self.stores.get(*class).copied() else {
                 continue;
@@ -266,6 +283,36 @@ impl<'a> Lookup<'a> {
                 );
             }
         }
+    }
+
+    /// Whether the repository defines a constructor of `class`.
+    fn constructs(&self, class: &Definition) -> bool {
+        self.functions.contains_key(&Definition {
+            module: class.module.clone(),
+            name: format!("{}.__init__", class.name),
+        })
+    }
+
+    /// Whether a class of the repository among the bases of `class`, or
+    /// theirs, defines a constructor; `seen` holds the classes looked at.
+    fn inherits<'b>(
+        &self,
+        contexts: &[Context<'a>],
+        classes: &BTreeMap<&'b Definition, (usize, &StmtClassDef)>,
+        class: &Definition,
+        seen: &mut BTreeSet<&'b Definition>,
+    ) -> bool {
+        let (file, node) = classes[class];
+        node.bases().iter().any(|base| {
+            let Some(Outcome::Resolved(at)) = contexts[file].defined(base) else {
+                return false;
+            };
+            let Some((base, _)) = classes.get_key_value(&at) else {
+                return false;
+            };
+            seen.insert(base)
+                && (self.constructs(base) || self.inherits(contexts, classes, base, seen))
+        })
     }
 
     /// The store rule a class with the base `base` is stored by.

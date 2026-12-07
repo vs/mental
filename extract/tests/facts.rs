@@ -990,8 +990,9 @@ def handle():
 }
 
 /// Stored classes for inserts: `Item` with column defaults, unique fields
-/// and the library's constructor, `Made` with its own, and `Helped`, whose
-/// own assigns through a helper.
+/// and the library's constructor, `Made` with its own, `Helped`, whose
+/// own assigns through a helper, and `Logged` and `Child`, which inherit
+/// one.
 const INSERT_MODELS: &str = r#"from frame import Column, now, store
 
 Base = store()
@@ -1030,12 +1031,25 @@ class Helped(Base):
 
     def put(self, state):
         self.state = state
+
+
+class Stamped:
+    def __init__(self, **values):
+        self.state = Status.DONE
+
+
+class Logged(Stamped, Base):
+    state = Column(str, default=Status.NEW)
+
+
+class Child(Made):
+    note = Column(str)
 "#;
 
-/// Each effect of `app`, beside [`INSERT_MODELS`], that names a call of
-/// `s.add`, with its `insert` as JSON, or `none`.
-fn inserts(app: &str) -> Vec<String> {
-    let (facts, _) = analysed(&[("models.py", INSERT_MODELS), ("app.py", app)]);
+/// Each effect of `app`, beside `models`, that names a call of `s.add`,
+/// with its `insert` as JSON, or `none`.
+fn inserts(models: &str, app: &str) -> Vec<String> {
+    let (facts, _) = analysed(&[("models.py", models), ("app.py", app)]);
     facts
         .effects
         .iter()
@@ -1052,8 +1066,7 @@ fn inserts(app: &str) -> Vec<String> {
 }
 
 /// The head of an app that adds rows of [`INSERT_MODELS`].
-const INSERT_APP: &str =
-    "from frame import Session\nfrom models import Helped, Item, Made, Status\n\ns = Session()\n";
+const INSERT_APP: &str = "from frame import Session\nfrom models import Child, Helped, Item, Logged, Made, Status\n\ns = Session()\n";
 
 #[test]
 fn a_keyword_argument_gives_its_field_a_value() {
@@ -1061,7 +1074,7 @@ fn a_keyword_argument_gives_its_field_a_value() {
         "{INSERT_APP}\n\ndef create(ident):\n    item = Item(id=ident, state=Status.DONE, note=\"x\")\n    s.add(item)\n"
     );
     assert_eq!(
-        inserts(&app),
+        inserts(INSERT_MODELS, &app),
         [
             r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item","values":[{"field":"note","value":{"literal":"\"x\""}},{"field":"state","value":{"member":{"module":"models","name":"Status.DONE"}}}]}"#
         ]
@@ -1076,7 +1089,7 @@ fn an_argument_by_position_follows_the_constructors_map() {
         "{INSERT_APP}\n\ndef create():\n    s.add(Made(\"a\", Status.DONE))\n\n\ndef named():\n    s.add(Made(\"b\", state=Status.DONE))\n"
     );
     assert_eq!(
-        inserts(&app),
+        inserts(INSERT_MODELS, &app),
         [
             r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-made","values":[{"field":"id","value":{"literal":"\"a\""}}]}"#,
             r#"effect:app-named-callee-s-add {"site":"site:app-named-callee-made","values":[{"field":"id","value":{"literal":"\"b\""}}]}"#,
@@ -1093,7 +1106,7 @@ fn a_field_the_call_leaves_out_takes_its_column_default() {
         "{INSERT_APP}\n\ndef create():\n    s.add(Item(id=\"a\"))\n\n\ndef spread(values):\n    s.add(Item(id=\"b\", **values))\n"
     );
     assert_eq!(
-        inserts(&app),
+        inserts(INSERT_MODELS, &app),
         [
             r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item","values":[{"field":"id","value":{"literal":"\"a\""}},{"field":"note","value":{"literal":"\"none\""},"default":true},{"field":"state","value":{"member":{"module":"models","name":"Status.NEW"}},"default":true}]}"#,
             r#"effect:app-spread-callee-s-add {"site":"site:app-spread-callee-item","values":[{"field":"id","value":{"literal":"\"b\""}}]}"#,
@@ -1109,7 +1122,7 @@ fn a_variable_argument_gives_no_value() {
         "{INSERT_APP}\n\ndef create(initial, text):\n    s.add(Item(state=initial, note=text))\n"
     );
     assert_eq!(
-        inserts(&app),
+        inserts(INSERT_MODELS, &app),
         [r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item"}"#]
     );
 }
@@ -1118,8 +1131,68 @@ fn a_variable_argument_gives_no_value() {
 fn a_constructor_that_assigns_through_a_helper_gives_no_map() {
     let app = format!("{INSERT_APP}\n\ndef create():\n    s.add(Helped(Status.NEW))\n");
     assert_eq!(
-        inserts(&app),
+        inserts(INSERT_MODELS, &app),
         [r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-helped"}"#]
+    );
+}
+
+/// `Stamped`'s constructor sets `state` whatever the call says, so a call
+/// of a class that inherits a constructor of the repository's own gives
+/// no value, by keyword or by default.
+#[test]
+fn an_inherited_constructor_gives_no_values() {
+    let app = format!(
+        "{INSERT_APP}\n\ndef create():\n    s.add(Logged(state=Status.NEW))\n\n\ndef child():\n    s.add(Child(\"a\", Status.DONE, note=\"x\"))\n"
+    );
+    assert_eq!(
+        inserts(INSERT_MODELS, &app),
+        [
+            r#"effect:app-child-callee-s-add {"site":"site:app-child-callee-child"}"#,
+            r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-logged"}"#,
+        ]
+    );
+}
+
+/// A base that is no class of the repository, a class with no
+/// constructor, or one met twice, gives no constructor to inherit.
+#[test]
+fn bases_with_no_constructor_leave_the_library_constructor() {
+    let models = r"from frame import Column, Session, store
+
+Base = store()
+
+
+class Mixin:
+    pass
+
+
+class Left(Mixin):
+    pass
+
+
+class Right(Mixin):
+    pass
+
+
+class Both(Left, Right, Base):
+    note = Column(str)
+
+
+class Outside(Session, Base):
+    note = Column(str)
+
+
+class Grand(Both):
+    other = Column(str)
+";
+    let app = "from frame import Session\nfrom models import Both, Grand, Outside\n\ns = Session()\n\n\ndef create():\n    s.add(Both(note=\"a\"))\n    s.add(Outside(note=\"b\"))\n    s.add(Grand(other=\"c\"))\n";
+    assert_eq!(
+        inserts(models, app),
+        [
+            r#"effect:app-create-callee-s-add-0 {"site":"site:app-create-callee-both","values":[{"field":"note","value":{"literal":"\"a\""}}]}"#,
+            r#"effect:app-create-callee-s-add-1 {"site":"site:app-create-callee-outside","values":[{"field":"note","value":{"literal":"\"b\""}}]}"#,
+            r#"effect:app-create-callee-s-add-2 {"site":"site:app-create-callee-grand","values":[{"field":"other","value":{"literal":"\"c\""}}]}"#,
+        ]
     );
 }
 
@@ -1129,7 +1202,7 @@ fn a_stored_class_built_in_the_argument_is_an_insert() {
         "{INSERT_APP}\n\ndef create():\n    s.add(Item(state=Status.DONE, note=\"x\"))\n\n\ndef other(item):\n    s.add(item)\n    s.add(Status())\n"
     );
     assert_eq!(
-        inserts(&app),
+        inserts(INSERT_MODELS, &app),
         [
             r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item","values":[{"field":"note","value":{"literal":"\"x\""}},{"field":"state","value":{"member":{"module":"models","name":"Status.DONE"}}}]}"#,
             "effect:app-other-callee-s-add-0 none",
@@ -1143,7 +1216,10 @@ fn a_name_bound_twice_gives_no_insert() {
     let app = format!(
         "{INSERT_APP}\n\ndef create(flag):\n    item = Item(note=\"x\")\n    if flag:\n        item = Item(note=\"y\")\n    s.add(item)\n"
     );
-    assert_eq!(inserts(&app), ["effect:app-create-callee-s-add none"]);
+    assert_eq!(
+        inserts(INSERT_MODELS, &app),
+        ["effect:app-create-callee-s-add none"]
+    );
 }
 
 /// Each `stored` fact of `files`, with its anchor.
@@ -1160,10 +1236,14 @@ fn r3_a_primary_key_and_a_unique_column_are_unique_fields() {
     assert_eq!(
         stored(&[("models.py", INSERT_MODELS)]),
         [
+            r#"{"id":"stored:models-child","class":{"module":"models","name":"Child"},"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:50 class Child(Made):",
             r#"{"id":"stored:models-helped","class":{"module":"models","name":"Helped"},"rule":"frame/rule:store-frame-store"}"#,
             "  @models.py:31 class Helped(Base):",
             r#"{"id":"stored:models-item","class":{"module":"models","name":"Item"},"unique":["id","key"],"rule":"frame/rule:store-frame-store"}"#,
             "  @models.py:11 class Item(Base):",
+            r#"{"id":"stored:models-logged","class":{"module":"models","name":"Logged"},"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:46 class Logged(Stamped, Base):",
             r#"{"id":"stored:models-made","class":{"module":"models","name":"Made"},"unique":["id"],"rule":"frame/rule:store-frame-store"}"#,
             "  @models.py:20 class Made(Base):",
         ]

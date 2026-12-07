@@ -4,6 +4,7 @@
 //! field (specification 6.5): by keyword; by position, through the
 //! parameter-to-field map of a constructor of the repository's own; or, for
 //! a field the call leaves out, by the column default the library gives it.
+//! A class that inherits a constructor of the repository's own gives none.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,9 +42,12 @@ pub(super) fn insert(
         module: class.module.clone(),
         name: format!("{}.__init__", class.name),
     };
-    let values = match known.lookup.function(&constructor) {
-        Some(init) => mapped(context, known.lookup, class, init, built),
-        None => keywords(context, known, class, built),
+    let values = if known.lookup.inherits_constructor.contains(class) {
+        BTreeSet::new()
+    } else if let Some(init) = known.lookup.function(&constructor) {
+        mapped(context, known.lookup, class, init, built)
+    } else {
+        keywords(context, known, class, built)
     };
     Some(Insert {
         site: site.clone(),
