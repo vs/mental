@@ -620,7 +620,7 @@ A finding of the first three checks is a warning: a prediction, and its message 
 
 ### 8.3 Records
 
-**Status: Proposed, pending the owner's yes (milestone 3 step 1).** Worked out on a hand-written [sample](plans/milestone-3-sample.md) of both references. IDs follow [7.2](#72-semantic-ids). A stage 3 record stores no `source`: each is derived by stage 3 from facts that carry theirs. Sets are sorted; a list whose order has meaning says so.
+**Status: Proposed, pending the owner's yes (milestone 3 step 1).** Worked out on a hand-written [sample](plans/milestone-3-sample.md) of both references. IDs follow [7.2](#72-semantic-ids). A stage 3 record stores no `source`: each is derived by stage 3 from facts that carry theirs. Sets are sorted; a list whose order has meaning says so. A required port's `effects`, a machine's `transitions`, a behavior's `nodes` and `edges`, a move's `nodes` and `evidence`, and `unique`'s `fields` always have a member, and an empty one is rejected when read.
 
 | Kind | ID | Fields |
 |---|---|---|

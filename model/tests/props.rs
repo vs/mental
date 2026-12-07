@@ -43,6 +43,11 @@ fn ids() -> impl Strategy<Value = BTreeSet<Id>> {
     prop::collection::btree_set(id(), 0..3)
 }
 
+/// IDs for a set that always has a member.
+fn some_ids() -> impl Strategy<Value = BTreeSet<Id>> {
+    prop::collection::btree_set(id(), 1..3)
+}
+
 fn text() -> impl Strategy<Value = String> {
     any::<String>()
 }
@@ -443,7 +448,7 @@ fn port() -> impl Strategy<Value = Port> {
     ];
     let kind = prop_oneof![
         id().prop_map(|entry| PortKind::Provided { entry }),
-        (on, ids()).prop_map(|(on, effects)| PortKind::Required { on, effects }),
+        (on, some_ids()).prop_map(|(on, effects)| PortKind::Required { on, effects }),
     ];
     (id(), kind).prop_map(|(id, kind)| Port { id, kind })
 }
@@ -461,7 +466,7 @@ fn machine() -> impl Strategy<Value = Machine> {
     ];
     let transition = (from, prop::option::of(written()), id())
         .prop_map(|(from, to, by)| Transition { from, to, by });
-    (id(), prop::collection::btree_set(transition, 0..4))
+    (id(), prop::collection::btree_set(transition, 1..4))
         .prop_map(|(id, transitions)| Machine { id, transitions })
 }
 
@@ -525,8 +530,8 @@ fn behavior() -> impl Strategy<Value = Behavior> {
     (
         id(),
         id(),
-        prop::collection::vec(node(), 0..4),
-        prop::collection::btree_set(edge(), 0..4),
+        prop::collection::vec(node(), 1..4),
+        prop::collection::btree_set(edge(), 1..4),
     )
         .prop_map(|(id, port, nodes, edges)| Behavior {
             id,
@@ -567,9 +572,9 @@ fn evidence() -> impl Strategy<Value = Evidence> {
 fn moved() -> impl Strategy<Value = Move> {
     let verdict = prop::sample::select(vec![Verdict::Atomic, Verdict::Guarded, Verdict::NonAtomic]);
     (
-        (id(), id(), ids(), ids()),
+        (id(), id(), some_ids(), ids()),
         verdict,
-        prop::collection::btree_set(evidence(), 0..3),
+        prop::collection::btree_set(evidence(), 1..3),
     )
         .prop_map(|((id, closes, nodes, writes), verdict, evidence)| Move {
             id,

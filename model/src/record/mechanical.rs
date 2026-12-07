@@ -4,11 +4,29 @@
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::Id;
 use crate::record::fact::Written;
 use crate::record::site::External;
+
+/// Reads a set or list that always has a member, as spec 8.3 gives it: an
+/// empty one is rejected, never read as nothing.
+fn non_empty<'de, D, C>(deserializer: D) -> Result<C, D::Error>
+where
+    D: Deserializer<'de>,
+    C: Deserialize<'de>,
+    for<'a> &'a C: IntoIterator,
+{
+    let items = C::deserialize(deserializer)?;
+    if (&items).into_iter().next().is_none() {
+        return Err(serde::de::Error::custom(
+            "the list is empty, and this field always has a member: write its members, or \
+             leave out the record, which then stands for nothing",
+        ));
+    }
+    Ok(items)
+}
 
 /// A service the code runs as, or an outside system that holds stores: one
 /// line of `entity.jsonl`.
@@ -52,7 +70,11 @@ pub enum PortKind {
     /// Where the system is entered. `entry` holds an `entry` ID.
     Provided { entry: Id },
     /// What a service's effects reach. `effects` holds `effect` IDs.
-    Required { on: PortOn, effects: BTreeSet<Id> },
+    Required {
+        on: PortOn,
+        #[serde(deserialize_with = "non_empty")]
+        effects: BTreeSet<Id>,
+    },
 }
 
 /// What a required port reaches, as an effect's `on` names it, with a store
@@ -89,6 +111,7 @@ pub struct Machine {
     pub id: Id,
     /// Sorted by `from` (no row, any value, then values), `to` (an unknown
     /// value first), then `by`: their order as a set.
+    #[serde(deserialize_with = "non_empty")]
     pub transitions: BTreeSet<Transition>,
 }
 
@@ -147,7 +170,10 @@ pub struct Behavior {
     /// The `port` ID of the provided port.
     pub port: Id,
     /// In the order of the handler's flow.
+    #[serde(deserialize_with = "non_empty")]
     pub nodes: Vec<Node>,
+    /// The edge that enters the behavior among them.
+    #[serde(deserialize_with = "non_empty")]
     pub edges: BTreeSet<Edge>,
 }
 
@@ -361,11 +387,14 @@ pub struct Move {
     /// The node ID that sends its write to the store.
     pub closes: Id,
     /// Node IDs, the closing node included.
+    #[serde(deserialize_with = "non_empty")]
     pub nodes: BTreeSet<Id>,
     /// The `var` IDs its writes and its insert give a value.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub writes: BTreeSet<Id>,
     pub verdict: Verdict,
+    /// Its isolation among them.
+    #[serde(deserialize_with = "non_empty")]
     pub evidence: BTreeSet<Evidence>,
 }
 
@@ -402,6 +431,7 @@ pub enum Evidence {
     Version { field: String, raises: External },
     /// The store's unique fields that a read in the move filters by `eq`.
     Unique {
+        #[serde(deserialize_with = "non_empty")]
         fields: BTreeSet<String>,
         raises: External,
     },

@@ -407,3 +407,67 @@ fn an_unknown_level_is_rejected() {
         "line 1, column 211: unknown variant `snapshot`, expected one of `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`, `autocommit`"
     );
 }
+
+const EMPTY: &str = "the list is empty, and this field always has a member: write its members, or leave out the record, which then stands for nothing";
+
+#[test]
+fn a_machine_has_a_transition() {
+    assert_eq!(
+        check::<Machine>(
+            r#"{"id":"shop/db/store:order/var:status/machine:status","transitions":[]}"#
+        ),
+        format!("line 1, column 71: {EMPTY}")
+    );
+}
+
+#[test]
+fn a_behavior_has_nodes_and_edges() {
+    assert_eq!(
+        check::<Behavior>(
+            r#"{"id":"shop/worker/beh:run","port":"shop/worker/port:run","nodes":[],"edges":[{"to":"shop/worker/beh:run/n:x"}]}"#
+        ),
+        format!("line 1, column 68: {EMPTY}")
+    );
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"read","effect":"shop/unit:shop/effect:shop-run-callee-s-get"}"#
+        ).replace(r#"[{"to":"shop/worker/beh:run/n:x"}]"#, "[]")),
+        format!("line 1, column 181: {EMPTY}")
+    );
+}
+
+#[test]
+fn a_move_has_nodes_and_evidence() {
+    assert_eq!(
+        check::<Move>(&moved(READ_COMMITTED, "atomic").replace(
+            r#""nodes":["shop/worker/beh:run/n:callee-s-commit"]"#,
+            r#""nodes":[]"#
+        )),
+        format!("line 1, column 108: {EMPTY}")
+    );
+    assert_eq!(
+        check::<Move>(&moved("", "atomic")),
+        format!("line 1, column 181: {EMPTY}")
+    );
+}
+
+#[test]
+fn a_required_port_has_effects() {
+    assert_eq!(
+        check::<Port>(
+            r#"{"id":"shop/worker/port:store-order","kind":{"required":{"on":{"store":"shop/db/store:order"},"effects":[]}}}"#
+        ),
+        format!("line 1, column 107: {EMPTY}")
+    );
+}
+
+#[test]
+fn unique_evidence_names_its_fields() {
+    assert_eq!(
+        check::<Move>(&moved(
+            r#"{"unique":{"fields":[],"raises":{"package":"stdlib","module":"sqlite3","name":"IntegrityError"}}}"#,
+            "guarded"
+        )),
+        format!("line 1, column 202: {EMPTY}")
+    );
+}
