@@ -67,7 +67,7 @@ fn run_slotted(
     facts: &Facts,
     slotted: &[&str],
 ) -> Vec<String> {
-    let mut gaps = gated(sites, &[], facts, slotted, None).causes;
+    let mut gaps = gated(sites, &[], facts, slotted, None, &[]).causes;
     gaps.sort_by(RootCause::order);
     lines(gaps.into_iter().map(|gap| gap.diagnostic))
 }
@@ -79,7 +79,7 @@ fn warned(
     guarded: &[&str],
     facts: &Facts,
 ) -> Vec<String> {
-    lines(gated(sites, guarded, facts, &[], None).problems)
+    lines(gated(sites, guarded, facts, &[], None, &[]).problems)
 }
 
 fn lines(diagnostics: impl IntoIterator<Item = Diagnostic>) -> Vec<String> {
@@ -97,15 +97,23 @@ fn lines(diagnostics: impl IntoIterator<Item = Diagnostic>) -> Vec<String> {
 }
 
 /// The gate over `sites`, in a unit of which `uv sync` leaves out the
-/// groups `left_out`; an import's module is written as the name it binds.
+/// groups `left_out`, where the target of each site whose slug `unpinned`
+/// lists is in the installed package it names, which the unit does not
+/// pin; an import's module is written as the name it binds.
 fn gated(
     sites: &[(Site, Definition, Option<&str>, Option<&str>)],
     guarded: &[&str],
     facts: &Facts,
     slotted: &[&str],
     left_out: Option<&LeftOut>,
+    unpinned: &[(&str, &'static str)],
 ) -> Gated {
     let slotted: BTreeSet<&str> = slotted.iter().copied().collect();
+    let named = |slugs: &[&str], site: &Site| {
+        slugs
+            .iter()
+            .any(|slug| site.id == id(&format!("site:{slug}")))
+    };
     let seen: Vec<Seen> = sites
         .iter()
         .map(|(site, within, _, bound)| Seen {
@@ -114,9 +122,11 @@ fn gated(
             binding: None,
             bound: *bound,
             written: bound.unwrap_or_default(),
-            guarded: guarded
+            guarded: named(guarded, site),
+            unpinned: unpinned
                 .iter()
-                .any(|slug| site.id == id(&format!("site:{slug}"))),
+                .find(|(slug, _)| named(&[slug], site))
+                .map(|(_, package)| *package),
         })
         .collect();
     let functions = BTreeSet::from([
@@ -752,7 +762,7 @@ fn left_out() -> LeftOut {
 /// The problems of the gate over `sites`, in a unit of which `uv sync`
 /// leaves out the groups of [`left_out`].
 fn warned_left_out(sites: &[Scattered]) -> Vec<String> {
-    lines(gated(sites, &[], &facts(), &[], Some(&left_out())).problems)
+    lines(gated(sites, &[], &facts(), &[], Some(&left_out()), &[]).problems)
 }
 
 /// What a group's fix ends in: the change to the setting that both uv and
@@ -828,6 +838,59 @@ fn a_missing_relative_import_names_no_group() {
         [format!(
             "ModuleMissing app/unit:app/site:sibling: the import `.route` {MISSING}; {FIX_MISSING}"
         )]
+    );
+}
+
+/// After `uv sync --group dev`, `pytest` is installed but not pinned, so ty
+/// finds the targets in it and they are `not_found`: their fix is the
+/// group's, while a package no group left out has keeps the generic one.
+#[test]
+fn a_site_in_a_package_only_a_left_out_group_has_names_the_group() {
+    let not_found = |slug: &str, kind, within| {
+        (
+            site(slug, kind, unresolved(Reason::NotFound)),
+            within,
+            None,
+            None,
+        )
+    };
+    let sites = [
+        not_found("fixture", SiteKind::Callee, at("app.api", "handle")),
+        not_found("import-pytest", SiteKind::Import, at("app.api", "")),
+        not_found("stray", SiteKind::Callee, at("app.api", "helper")),
+    ];
+    let unpinned = [
+        ("fixture", "pytest"),
+        ("import-pytest", "pytest"),
+        ("stray", "stray"),
+    ];
+    let mut gaps = gated(&sites, &[], &facts(), &[], Some(&left_out()), &unpinned).causes;
+    gaps.sort_by(RootCause::order);
+    let route = "it can affect the entry points `app/unit:app/entry:route`";
+    assert_eq!(
+        lines(gaps.into_iter().map(|gap| gap.diagnostic)),
+        [
+            format!(
+                "SiteUnresolved app/unit:app/site:fixture: the target is in `pytest`, installed \
+                 but not pinned, as only a group that `uv sync` leaves out has it (not found) at \
+                 `app/unit:app/site:fixture`, `app/unit:app/site:import-pytest`; {route}; add \
+                 `dev` or `lint` {DEFAULT_GROUPS}, or add the package to the project's \
+                 dependencies with `uv add` if the code needs it when it runs"
+            ),
+            format!(
+                "SiteUnresolved app/unit:app/site:stray: the site has no target (not found) at \
+                 `app/unit:app/site:stray`; {route}; check that it names something the code or \
+                 the environment defines"
+            ),
+        ]
+    );
+    let no_group = gated(&sites[..1], &[], &facts(), &[], None, &unpinned[..1]).causes;
+    assert!(
+        no_group[0]
+            .diagnostic
+            .message
+            .starts_with("the site has no target (not found)"),
+        "with no group left out, the fix is the generic one"
     );
 }
 

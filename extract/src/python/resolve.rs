@@ -90,6 +90,9 @@ pub(super) struct Checked {
     /// which can be called, as `__name__` is a `str`: handed to a call, it
     /// hands over no code.
     pub(super) uncallable: bool,
+    /// For a `not_found` target ty found in an installed distribution the
+    /// unit does not pin: the slug of the distribution's name.
+    pub(super) unpinned: Option<String>,
 }
 
 pub(super) struct Resolver {
@@ -236,6 +239,14 @@ impl Resolver {
         let mut found = found.into_iter();
         match (found.next(), found.next()) {
             (Some((outcome, definition)), None) => Checked {
+                unpinned: matches!(
+                    outcome,
+                    Outcome::Unresolved {
+                        reason: Reason::NotFound
+                    }
+                )
+                .then(|| self.unpinned(program, ask))
+                .flatten(),
                 outcome,
                 definition,
                 uncallable: false,
@@ -295,6 +306,24 @@ impl Resolver {
                 self.target(at.file(), at.range())
             });
         Called::Runs(merged(runs))
+    }
+
+    /// The installed distribution, one the unit does not pin, that holds
+    /// what the name at `ask` is declared as, by the slug of its name: why
+    /// a target ty found is `not_found`.
+    fn unpinned(&self, program: ProgramFile, ask: TextSize) -> Option<String> {
+        let found = goto_declaration(&self.db, program, ask)?;
+        found.value.into_iter().find_map(|target| {
+            let file = target.file();
+            let resolver_file = self.db.program_file(file).resolver_file(&self.db);
+            let search_path = file_to_module(&self.db, resolver_file)?.search_path(&self.db)?;
+            if !search_path.is_site_packages() {
+                return None;
+            }
+            let path = file.path(&self.db).as_system_path()?;
+            let installed = relative(path, search_path.as_system_path()?)?;
+            self.packages.unpinned(installed).map(str::to_owned)
+        })
     }
 
     /// Why ty found nothing a site names.
@@ -534,6 +563,7 @@ fn unresolved(reason: Reason) -> Checked {
         outcome: Outcome::Unresolved { reason },
         definition: false,
         uncallable: false,
+        unpinned: None,
     }
 }
 

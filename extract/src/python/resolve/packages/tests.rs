@@ -107,6 +107,37 @@ fn a_distribution_the_unit_does_not_pin_owns_nothing() {
     );
 }
 
+/// A file of a distribution the unit does not pin, as one of a dependency
+/// group `uv sync` was asked to install, is known by the slug of its name.
+#[test]
+fn a_file_of_a_distribution_the_unit_does_not_pin_names_it() {
+    let unit = Id::parse("shop/unit:shop").unwrap();
+    let pins = [pin(&unit, "greet")];
+    let records = [
+        DistRecord {
+            dist_info: "Pytest_Cov-6.0.dist-info",
+            text: "pytest_cov/__init__.py,,\n",
+        },
+        DistRecord {
+            dist_info: "greet-1.0.dist-info",
+            text: "greet/__init__.py,,\n",
+        },
+        DistRecord {
+            dist_info: "1-2.dist-info",
+            text: "digits/__init__.py,,\n",
+        },
+    ];
+    let packages = Packages::new(&unit, &pins, &records);
+    let unpinned = [
+        "pytest_cov/__init__.py",
+        "greet/__init__.py",
+        "digits/__init__.py",
+        "absent.py",
+    ]
+    .map(|path| packages.unpinned(path));
+    assert_eq!(unpinned, [Some("pytest-cov"), None, None, None]);
+}
+
 /// The pin of each path, given the `RECORD` of each `dist_info`; the unit
 /// pins the packages its tests install.
 #[track_caller]

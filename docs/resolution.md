@@ -186,7 +186,7 @@ The package is written as a [package URL](https://github.com/package-url/purl-sp
 
 ### 5.3 From import name to package
 
-`import yaml` names a module; the package is `PyYAML`. The mapping comes from the observed environment alone ([section 6.3](#63-rung-2-the-observed-environment)): the type checker finds the file that defines the name, and the pin whose distribution's `RECORD` lists that file is its package. A name defined in a file that no pinned package installed leaves its site unresolved, and a module nothing provides is `module-missing`. A declaration names the package it describes, not the modules it provides.
+`import yaml` names a module; the package is `PyYAML`. The mapping comes from the observed environment alone ([section 6.3](#63-rung-2-the-observed-environment)): the type checker finds the file that defines the name, and the pin whose distribution's `RECORD` lists that file is its package. A name defined in a file that no pinned package installed leaves its site unresolved, and a module nothing provides is `module-missing`. When the distribution whose `RECORD` lists the file is one a dependency group the unit leaves out has, as after `uv sync --group dev`, the site stays unresolved and its diagnostic names that group ([specification, section 5](specification.md#5-stage-1-the-build-model)). A declaration names the package it describes, not the modules it provides.
 
 Equality of names (`import requests` is distribution `requests`) is **not** evidence: it is a guess that happens to be right often.
 

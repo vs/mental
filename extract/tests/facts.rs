@@ -3,14 +3,14 @@
 //! and a `conf`, an `environ` and two functions. A declaration of `frame`
 //! gives the rules; the facts are rendered one per line.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use mental_extract::{
-    Declaration, DistRecord, Environment, Facts, Gated, Generated, PythonFile, RootCause, UsedPack,
-    analyse, reached_packs, read_declaration,
+    Declaration, DistRecord, Environment, Facts, Gated, Generated, LeftOut, PythonFile, RootCause,
+    UsedPack, analyse, reached_packs, read_declaration,
 };
 use mental_model::{
     BuildUnit, Diagnostic, Id, Origin, Pack, PackClass, Pin, Python, PythonFrom, Source, jsonl,
@@ -180,17 +180,45 @@ fn dir() -> PathBuf {
 
 /// The facts of `files` and the gate's problems, with [`FRAME`]'s pack.
 fn analysed(files: &[(&str, &str)]) -> (Facts, Vec<Diagnostic>) {
-    let (facts, gated) = analysed_with(files, FRAME, true);
+    let (facts, gated) = analysed_with(files, FRAME, true, false);
     (facts, gated.problems)
+}
+
+/// The pins of the unit `unit` and the groups `uv sync` leaves out of it:
+/// `frame` and `greet` are pinned, or, when `greet_left_out`, `greet` is
+/// only in the group `dev`, which `uv sync` leaves out.
+fn packages(unit: &Id, greet_left_out: bool) -> (Vec<Pin>, Vec<LeftOut>) {
+    let pin = |name: &str| Pin {
+        id: Id::parse(&format!("{unit}/pin:{name}")).expect("a pin ID"),
+        package: name.to_owned(),
+        version: "1.0".to_owned(),
+        origin: Origin::Registry("https://pypi.org/simple".to_owned()),
+        source: Source::Extractor,
+    };
+    if !greet_left_out {
+        return (vec![pin("frame"), pin("greet")], Vec::new());
+    }
+    let left_out = LeftOut {
+        unit: unit.clone(),
+        pyproject: "pyproject.toml".to_owned(),
+        groups: BTreeMap::from([("dev".to_owned(), BTreeSet::from(["greet".to_owned()]))]),
+    };
+    (vec![pin("frame")], vec![left_out])
 }
 
 /// The facts of `files` and what the gate finds, with the pack of
 /// `declaration`: generated, when `checked`, else its rules as written.
-/// `greet` is pinned with no declaration.
+/// `greet` is installed with no declaration, and pinned unless
+/// `greet_left_out` (see [`packages`]).
 /// The files are written to a project whose `.venv` links to the fixtures'
 /// environment: ty finds a module by listing its folder, so it must be on
 /// disk.
-fn analysed_with(files: &[(&str, &str)], declaration: &str, checked: bool) -> (Facts, Gated) {
+fn analysed_with(
+    files: &[(&str, &str)],
+    declaration: &str,
+    checked: bool,
+    greet_left_out: bool,
+) -> (Facts, Gated) {
     let project = TempDir::new().expect("a temporary directory can be made");
     for (path, text) in files {
         let path = project.path().join(path);
@@ -212,14 +240,7 @@ fn analysed_with(files: &[(&str, &str)], declaration: &str, checked: bool) -> (F
         environment: Some(".venv".to_owned()),
         source: Source::Extractor,
     };
-    let pin = |name: &str| Pin {
-        id: Id::parse(&format!("fx/unit:fx/pin:{name}")).expect("a pin ID"),
-        package: name.to_owned(),
-        version: "1.0".to_owned(),
-        origin: Origin::Registry("https://pypi.org/simple".to_owned()),
-        source: Source::Extractor,
-    };
-    let pins = [pin("frame"), pin("greet")];
+    let (pins, left_out) = packages(&unit.id, greet_left_out);
     let read = |dist: &str| {
         fs::read_to_string(dir().join(SITE_PACKAGES).join(dist).join("RECORD"))
             .expect("the package is installed")
@@ -287,7 +308,7 @@ fn analysed_with(files: &[(&str, &str)], declaration: &str, checked: bool) -> (F
         })
         .collect();
     let facts = analysis.facts(&used);
-    let gated = analysis.gate(&facts, &pins, &reached, &[]);
+    let gated = analysis.gate(&facts, &pins, &reached, &left_out);
     (facts, gated)
 }
 
@@ -816,7 +837,7 @@ fn an_exception_no_package_defines_is_left_out() {
     let declaration = "package = \"frame\"\nversions = \">=1\"\nclosed = true\n\
          [[effect]]\nsymbol = \"frame:now\"\neffect = \"clock\"\nraises = [\"app:Oops\"]\n";
     let app = "from frame import now\n\n\nclass Oops(Exception):\n    pass\n\n\nnow()\n";
-    let (facts, _) = analysed_with(&[("app.py", app)], declaration, false);
+    let (facts, _) = analysed_with(&[("app.py", app)], declaration, false, false);
     let effects: Vec<String> = jsonl::write(&facts.effects)
         .lines()
         .map(str::to_owned)
@@ -856,7 +877,7 @@ def helper():
 def unused(other):
     other.never()
 "#;
-    let (_, mut gated) = analysed_with(&[("app.py", app)], FRAME, true);
+    let (_, mut gated) = analysed_with(&[("app.py", app)], FRAME, true, false);
     gated.causes.sort_by(RootCause::order);
     let line = |diagnostic: &Diagnostic| {
         let message = diagnostic.message.replace("fx/unit:fx/", "");
@@ -900,6 +921,41 @@ def unused(other):
                  `site:app-import-frame-nothing`; {route}; check that it names something the \
                  code or the environment defines"
             ),
+        ]
+    );
+}
+
+/// `greet` installed, as by `uv sync --group dev`, but not pinned, since
+/// `dev` is no default group: ty finds its targets, which are `not_found`,
+/// and their fix adds the group where both uv and mentalc read it.
+#[test]
+fn a_site_in_a_package_a_left_out_group_installed_names_the_group() {
+    let app = r#"import greet
+from frame import App
+
+app = App()
+
+
+@app.route("/r")
+def handle():
+    greet.hello()
+"#;
+    let (_, gated) = analysed_with(&[("app.py", app)], FRAME, true, true);
+    let gaps: Vec<String> = gated
+        .causes
+        .iter()
+        .map(|gap| format!("{:?} {}", gap.diagnostic.code, gap.diagnostic.message))
+        .collect();
+    assert_eq!(
+        gaps,
+        [
+            "SiteUnresolved the target is in `greet`, installed but not pinned, as only a group \
+             that `uv sync` leaves out has it (not found) at `fx/unit:fx/site:app-import-greet`, \
+             `fx/unit:fx/site:app-handle-callee-greet-hello`; it can affect the entry points \
+             `fx/unit:fx/entry:route-app-handle`; add `dev` to `[tool.uv] default-groups` in \
+             `pyproject.toml`, which is `[\"dev\"]` when it is not set, then run `uv sync`, or \
+             add the package to the project's dependencies with `uv add` if the code needs it \
+             when it runs"
         ]
     );
 }

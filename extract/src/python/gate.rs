@@ -35,6 +35,9 @@ pub(super) struct Seen<'a> {
     pub(super) written: &'a str,
     /// Whether a handler of a failed import guards it.
     pub(super) guarded: bool,
+    /// For a `not_found` target in an installed distribution the unit does
+    /// not pin: the slug of its name.
+    pub(super) unpinned: Option<&'a str>,
 }
 
 /// What the gate needs beyond the sites.
@@ -168,17 +171,13 @@ fn sync(written: &str, left_out: Option<&LeftOut>) -> String {
     let Some(left_out) = left_out.filter(|_| !written.starts_with('.')) else {
         return plain.to_owned();
     };
-    if let Some(top) = written.split('.').next().and_then(slugify) {
-        let providing = providing(left_out, top.as_str());
-        if !providing.is_empty() {
-            return format!(
-                "the package `{}` of that name is in a group that `uv sync` leaves out; {}, or \
-                 add the package to the project's dependencies with `uv add` if the code needs \
-                 it when it runs",
-                top.as_str(),
-                add_group(&providing.join(" or "), left_out)
-            );
-        }
+    if let Some(top) = written.split('.').next().and_then(slugify)
+        && let Some(fix) = group_fix(left_out, top.as_str())
+    {
+        return format!(
+            "the package `{}` of that name is in a group that `uv sync` leaves out; {fix}",
+            top.as_str()
+        );
     }
     let groups: Vec<String> = left_out
         .groups
@@ -192,15 +191,22 @@ fn sync(written: &str, left_out: Option<&LeftOut>) -> String {
     )
 }
 
-/// The groups of `left_out` that have the package `slug`, each written as
-/// code.
-fn providing(left_out: &LeftOut, slug: &str) -> Vec<String> {
-    left_out
+/// The fix for what needs the package `slug`, when groups of `left_out`
+/// have it: adding them where `uv sync` and mentalc read it.
+fn group_fix(left_out: &LeftOut, slug: &str) -> Option<String> {
+    let providing: Vec<String> = left_out
         .groups
         .iter()
         .filter(|(_, packages)| packages.contains(slug))
         .map(|(group, _)| format!("`{group}`"))
-        .collect()
+        .collect();
+    (!providing.is_empty()).then(|| {
+        format!(
+            "{}, or add the package to the project's dependencies with `uv add` if the code \
+             needs it when it runs",
+            add_group(&providing.join(" or "), left_out)
+        )
+    })
 }
 
 /// The fix that adds `groups` to what `uv sync` installs, in the setting
@@ -266,8 +272,16 @@ fn gaps<'a>(
         .collect();
     let mut missing: BTreeMap<&Package, Gaps> = BTreeMap::new();
     let mut unresolved: BTreeMap<(String, Why), Gaps> = BTreeMap::new();
+    let mut unpinned: BTreeMap<&str, (String, Gaps)> = BTreeMap::new();
     for (one, affected) in seen.iter().zip(affected) {
         if closed.contains(&one.site.id) || affected.is_empty() {
+            continue;
+        }
+        if let (Some(package), Some(left_out)) = (one.unpinned, known.left_out)
+            && let Some(fix) = group_fix(left_out, package)
+        {
+            let (_, sites) = unpinned.entry(package).or_insert_with(|| (fix, Vec::new()));
+            sites.push((one, affected));
             continue;
         }
         match &one.site.outcome {
@@ -304,8 +318,12 @@ fn gaps<'a>(
     let unresolved = unresolved
         .into_iter()
         .map(|((cause, why), sites)| (site_unresolved(&cause, why, &sites), effect(&sites)));
+    let unpinned = unpinned
+        .into_iter()
+        .map(|(package, (fix, sites))| (left_out_package(package, &fix, &sites), effect(&sites)));
     missing
         .chain(unresolved)
+        .chain(unpinned)
         .map(|(diagnostic, (sites, entries))| RootCause {
             diagnostic,
             sites,
@@ -411,6 +429,28 @@ fn site_unresolved(cause: &str, why: Why, sites: &Gaps) -> Diagnostic {
             named.join(", "),
             entries(sites),
             why.fix()
+        ),
+    }
+}
+
+/// The `site-unresolved` of the gaps `sites`, whose targets are in the
+/// installed `package` that only groups `uv sync` leaves out have, so the
+/// unit does not pin it, with the `fix` that adds those groups.
+fn left_out_package(package: &str, fix: &str, sites: &Gaps) -> Diagnostic {
+    let named: Vec<String> = sites
+        .iter()
+        .map(|(one, _)| format!("`{}`", one.site.id))
+        .collect();
+    Diagnostic {
+        id: Some(sites[0].0.site.id.clone()),
+        code: Code::SiteUnresolved,
+        at: None,
+        message: format!(
+            "the target is in `{package}`, installed but not pinned, as only a group that `uv \
+             sync` leaves out has it ({}) at {}; it can affect {}; {fix}",
+            Why::NotFound.word(),
+            named.join(", "),
+            entries(sites)
         ),
     }
 }

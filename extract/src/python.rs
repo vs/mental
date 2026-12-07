@@ -99,6 +99,9 @@ struct Located<'a> {
     written: String,
     /// Whether a handler of a failed import guards it.
     guarded: bool,
+    /// For a `not_found` target in an installed distribution the unit does
+    /// not pin: the slug of its name.
+    unpinned: Option<String>,
 }
 
 /// Opens the unit's files in ty, with a file that names every definition
@@ -154,6 +157,7 @@ pub fn analyse<'a>(
                 within: site.within.clone(),
                 binding: site.binding,
                 bound: site.bound.clone(),
+                unpinned: check.unpinned.clone(),
             });
         }
     }
@@ -182,6 +186,7 @@ pub fn analyse<'a>(
             bound: site.bound,
             written: site.written,
             guarded: site.guarded,
+            unpinned: site.unpinned,
         });
         sites.sites.push(Site {
             id,
@@ -231,6 +236,7 @@ struct Found<'a> {
     within: Definition,
     binding: Option<TextSize>,
     bound: Option<String>,
+    unpinned: Option<String>,
 }
 
 impl Found<'_> {
@@ -711,6 +717,7 @@ impl Analysis<'_> {
                 bound: located.bound.as_deref(),
                 written: &located.written,
                 guarded: located.guarded,
+                unpinned: located.unpinned.as_deref(),
             })
             .collect();
         let binding = |one: &gate::Seen| -> Option<String> {
