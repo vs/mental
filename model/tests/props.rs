@@ -4,12 +4,12 @@ use std::collections::BTreeSet;
 
 use mental_model::{
     Access, Anchor, Behavior, Call, Code, Config, Definition, Diagnostic, Edge, EdgeWhen, Effect,
-    EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field, Id, IsolationFrom,
-    IsolationLevel, Lines, Location, Machine, Measure, Move, Node, NodeKind, Obligation,
-    ObligationKind, Pack, PackClass, PackUse, Package, Port, PortKind, PortOn, Predicate,
-    PredicateFrom, RouterSelector, Rule, RuleKind, Runs, Selector, Setting, Slot, Source,
-    StandsFor, StateVar, Store, Symbol, Touched, Transition, TransitionFrom, Unit, Verdict, When,
-    Written, jsonl,
+    EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field, Given, Id, Insert,
+    IsolationFrom, IsolationLevel, Lines, Location, Machine, Means, Measure, Move, Node, NodeKind,
+    Obligation, ObligationKind, Pack, PackClass, PackUse, Package, Port, PortKind, PortOn,
+    Predicate, PredicateFrom, RouterSelector, Rule, RuleKind, Runs, Selector, Setting,
+    SettingValue, Slot, Source, StandsFor, StateVar, Store, Stored, Symbol, Touched, Transition,
+    TransitionFrom, Unit, Verdict, VersionBy, When, Written, jsonl,
 };
 use proptest::prelude::*;
 
@@ -129,6 +129,16 @@ fn written() -> impl Strategy<Value = Written> {
     ]
 }
 
+fn insert() -> impl Strategy<Value = Insert> {
+    let given = (text(), written(), any::<bool>()).prop_map(|(field, value, default)| Given {
+        field,
+        value,
+        default,
+    });
+    (id(), prop::collection::btree_set(given, 0..3))
+        .prop_map(|(site, values)| Insert { site, values })
+}
+
 fn effect() -> impl Strategy<Value = Effect> {
     let kind = prop::sample::select(vec![
         EffectKind::Read,
@@ -145,11 +155,19 @@ fn effect() -> impl Strategy<Value = Effect> {
         prop::collection::btree_set(written(), 0..3),
         prop::option::of(definition()),
         prop::collection::btree_set(external(), 0..3),
-        any::<Option<u64>>(),
+        (any::<Option<u64>>(), prop::option::of(insert())),
         source(),
     )
         .prop_map(
-            |((id, site, within, kind, pending), on, values, through, raises, timeout, source)| {
+            |(
+                (id, site, within, kind, pending),
+                on,
+                values,
+                through,
+                raises,
+                (timeout, insert),
+                source,
+            )| {
                 Effect {
                     id,
                     site,
@@ -161,10 +179,30 @@ fn effect() -> impl Strategy<Value = Effect> {
                     through,
                     raises,
                     timeout,
+                    insert,
                     source,
                 }
             },
         )
+}
+
+fn stored() -> impl Strategy<Value = Stored> {
+    (
+        id(),
+        definition(),
+        prop::collection::btree_set(text(), 0..3),
+        prop::option::of(text()),
+        id(),
+        source(),
+    )
+        .prop_map(|(id, class, unique, version, rule, source)| Stored {
+            id,
+            class,
+            unique,
+            version,
+            rule,
+            source,
+        })
 }
 
 fn field() -> impl Strategy<Value = Field> {
@@ -243,7 +281,13 @@ fn setting() -> impl Strategy<Value = Setting> {
 fn pack_use() -> impl Strategy<Value = PackUse> {
     let class = prop::sample::select(vec![PackClass::Modelled, PackClass::Inert]);
     (
-        (id(), prop::option::of(id()), text(), text(), text()),
+        (
+            id(),
+            prop::option::of(id()),
+            text(),
+            text(),
+            prop::option::of(text()),
+        ),
         (any::<u32>(), text(), text(), class, any::<bool>()),
         source(),
     )
@@ -346,6 +390,48 @@ fn slot() -> impl Strategy<Value = Slot> {
     ]
 }
 
+fn level() -> impl Strategy<Value = IsolationLevel> {
+    prop::sample::select(vec![
+        IsolationLevel::ReadUncommitted,
+        IsolationLevel::ReadCommitted,
+        IsolationLevel::RepeatableRead,
+        IsolationLevel::Serializable,
+        IsolationLevel::Autocommit,
+    ])
+}
+
+fn store_rule() -> impl Strategy<Value = RuleKind> {
+    let version_by =
+        ("[a-z_]{1,6}", "[a-z_]{1,6}").prop_map(|(attribute, key)| VersionBy { attribute, key });
+    (
+        (
+            definition(),
+            prop::option::of(selector()),
+            prop::option::of(selector()),
+        ),
+        (
+            prop::collection::btree_set(selector(), 0..3),
+            prop::option::of(definition()),
+            prop::option::of(version_by),
+            prop::option::of(definition()),
+        ),
+    )
+        .prop_map(
+            |(
+                (field, written_by, default_by),
+                (unique_by, unique_raises, version_by, version_raises),
+            )| RuleKind::Store {
+                field,
+                written_by,
+                default_by,
+                unique_by,
+                unique_raises,
+                version_by,
+                version_raises,
+            },
+        )
+}
+
 fn rule_kind() -> impl Strategy<Value = RuleKind> {
     let effect = prop::sample::select(vec![
         EffectKind::Read,
@@ -366,17 +452,20 @@ fn rule_kind() -> impl Strategy<Value = RuleKind> {
             any::<bool>(),
             prop::option::of(selector()),
             prop::collection::btree_set(definition(), 0..3),
-            prop::option::of(measure())
+            prop::option::of(measure()),
+            prop::option::of(selector())
         )
-            .prop_map(|(effect, pending, on, raises, timeout)| RuleKind::Effect {
-                effect,
-                pending,
-                on,
-                raises,
-                timeout,
-            }),
-        (definition(), prop::option::of(selector()))
-            .prop_map(|(field, written_by)| RuleKind::Store { field, written_by }),
+            .prop_map(
+                |(effect, pending, on, raises, timeout, inserts)| RuleKind::Effect {
+                    effect,
+                    pending,
+                    on,
+                    raises,
+                    timeout,
+                    inserts,
+                }
+            ),
+        store_rule(),
         (symbol(), selector(), prop::option::of(when))
             .prop_map(|(gives, to, when)| RuleKind::Type { gives, to, when }),
         (access, selector(), any::<bool>()).prop_map(|(access, name, required)| {
@@ -386,14 +475,28 @@ fn rule_kind() -> impl Strategy<Value = RuleKind> {
                 required,
             }
         }),
-        (text(), selector()).prop_map(|(name, value)| RuleKind::Setting { name, value }),
+        (
+            text(),
+            prop_oneof![
+                selector().prop_map(SettingValue::From),
+                level().prop_map(SettingValue::Level),
+            ],
+            prop::option::of(Just(Means::Isolation)),
+            prop::option::of(definition())
+        )
+            .prop_map(|(name, value, means, raises)| RuleKind::Setting {
+                name,
+                value,
+                means,
+                raises,
+            }),
     ]
 }
 
 fn rule() -> impl Strategy<Value = Rule> {
     (
         id(),
-        symbol(),
+        prop::option::of(symbol()),
         prop::option::of(text()),
         rule_kind(),
         source(),
@@ -410,7 +513,7 @@ fn rule() -> impl Strategy<Value = Rule> {
 fn pack() -> impl Strategy<Value = Pack> {
     let class = prop::sample::select(vec![PackClass::Modelled, PackClass::Inert]);
     (
-        (id(), text(), text(), text(), text()),
+        (id(), text(), text(), prop::option::of(text()), text()),
         (class, any::<bool>(), source()),
     )
         .prop_map(
@@ -542,19 +645,12 @@ fn behavior() -> impl Strategy<Value = Behavior> {
 }
 
 fn evidence() -> impl Strategy<Value = Evidence> {
-    let level = prop::sample::select(vec![
-        IsolationLevel::ReadUncommitted,
-        IsolationLevel::ReadCommitted,
-        IsolationLevel::RepeatableRead,
-        IsolationLevel::Serializable,
-        IsolationLevel::Autocommit,
-    ]);
     let from = prop_oneof![
         id().prop_map(IsolationFrom::Setting),
         id().prop_map(IsolationFrom::Default),
     ];
     prop_oneof![
-        (level, from, prop::option::of(external())).prop_map(|(level, from, raises)| {
+        (level(), from, prop::option::of(external())).prop_map(|(level, from, raises)| {
             Evidence::Isolation {
                 level,
                 from,
@@ -629,6 +725,7 @@ reads_back_sorted! {
     moves_read_back_sorted: moved => Move;
     entries_read_back_sorted: entry => Entry;
     effects_read_back_sorted: effect => Effect;
+    stored_read_back_sorted: stored => Stored;
     fields_read_back_sorted: field => Field;
     obligations_read_back_sorted: obligation => Obligation;
     calls_read_back_sorted: call => Call;

@@ -448,6 +448,44 @@ pub enum IsolationLevel {
     Autocommit,
 }
 
+impl IsolationLevel {
+    pub const ALL: [IsolationLevel; 5] = [
+        IsolationLevel::ReadUncommitted,
+        IsolationLevel::ReadCommitted,
+        IsolationLevel::RepeatableRead,
+        IsolationLevel::Serializable,
+        IsolationLevel::Autocommit,
+    ];
+
+    /// The level as the model writes it: `read-committed`.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            IsolationLevel::ReadUncommitted => "read-uncommitted",
+            IsolationLevel::ReadCommitted => "read-committed",
+            IsolationLevel::RepeatableRead => "repeatable-read",
+            IsolationLevel::Serializable => "serializable",
+            IsolationLevel::Autocommit => "autocommit",
+        }
+    }
+
+    /// The level a setting's value names, as the code writes it: without
+    /// its quotes, in capitals and with `_` read as a space, one of
+    /// `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ`,
+    /// `SERIALIZABLE` and `AUTOCOMMIT`.
+    #[must_use]
+    pub fn of_setting(value: &str) -> Option<IsolationLevel> {
+        let unquoted = ['"', '\'']
+            .into_iter()
+            .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote))
+            .unwrap_or(value);
+        let named = unquoted.to_ascii_uppercase().replace('_', " ");
+        IsolationLevel::ALL
+            .into_iter()
+            .find(|level| level.word().to_ascii_uppercase().replace('-', " ") == named)
+    }
+}
+
 /// Where an isolation level comes from.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

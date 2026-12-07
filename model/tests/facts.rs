@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Call, Config, Definition, Effect, EffectKind, Entry, EntryKind, External, Field, Id,
-    Obligation, ObligationKind, PackClass, PackUse, Package, Runs, Setting, Source, Touched,
-    Written, jsonl,
+    Call, Config, Definition, Effect, EffectKind, Entry, EntryKind, External, Field, Given, Id,
+    Insert, Obligation, ObligationKind, PackClass, PackUse, Package, Runs, Setting, Source, Stored,
+    Touched, Written, jsonl,
 };
 
 fn id(text: &str) -> Id {
@@ -119,8 +119,8 @@ fn entries() -> Vec<Entry> {
     ]
 }
 
-fn effects() -> Vec<Effect> {
-    let effect = |slug: &str, kind| Effect {
+fn effect(slug: &str, kind: EffectKind) -> Effect {
+    Effect {
         id: in_unit(&format!("effect:{slug}")),
         site: in_unit(&format!("site:{slug}")),
         within: definition("shop.tasks", "ship"),
@@ -131,12 +131,19 @@ fn effects() -> Vec<Effect> {
         through: None,
         raises: BTreeSet::new(),
         timeout: None,
+        insert: None,
         source: from_pack("sqlalchemy"),
-    };
-    let order = |field: Option<&str>| Touched::Store {
+    }
+}
+
+fn order(field: Option<&str>) -> Touched {
+    Touched::Store {
         class: definition("shop.models", "Order"),
         field: field.map(str::to_owned),
-    };
+    }
+}
+
+fn effects() -> Vec<Effect> {
     vec![
         Effect {
             on: Some(order(None)),
@@ -286,6 +293,71 @@ fn effects_of_every_kind() {
     "#);
 }
 
+/// An insert with a value the call gives, one its column default gives,
+/// and an insert with none.
+#[test]
+fn inserts() {
+    let text = jsonl::write(&[
+        Effect {
+            pending: true,
+            on: Some(order(None)),
+            insert: Some(Insert {
+                site: in_unit("site:shop-api-create-callee-order"),
+                values: BTreeSet::from([
+                    Given {
+                        field: "status".to_owned(),
+                        value: Written::Member(definition("shop.models", "Status.NEW")),
+                        default: false,
+                    },
+                    Given {
+                        field: "note".to_owned(),
+                        value: Written::Literal("\"none\"".to_owned()),
+                        default: true,
+                    },
+                ]),
+            }),
+            within: definition("shop.api", "create"),
+            ..effect("shop-api-create-callee-s-add", EffectKind::Write)
+        },
+        Effect {
+            insert: Some(Insert {
+                site: in_unit("site:shop-api-create-callee-order-0"),
+                values: BTreeSet::new(),
+            }),
+            within: definition("shop.api", "create"),
+            ..effect("shop-api-create-callee-repo-save", EffectKind::Flush)
+        },
+    ]);
+    assert_eq!(jsonl::read::<Effect>(&text).unwrap().len(), 2);
+    insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/effect:shop-api-create-callee-repo-save","site":"shop/unit:shop/site:shop-api-create-callee-repo-save","in":{"module":"shop.api","name":"create"},"kind":"flush","insert":{"site":"shop/unit:shop/site:shop-api-create-callee-order-0"},"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    {"id":"shop/unit:shop/effect:shop-api-create-callee-s-add","site":"shop/unit:shop/site:shop-api-create-callee-s-add","in":{"module":"shop.api","name":"create"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"shop.models","name":"Order"}}},"insert":{"site":"shop/unit:shop/site:shop-api-create-callee-order","values":[{"field":"note","value":{"literal":"\"none\""},"default":true},{"field":"status","value":{"member":{"module":"shop.models","name":"Status.NEW"}}}]},"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    "#);
+}
+
+/// A stored class with unique fields and a version column, and one with
+/// neither.
+#[test]
+fn stored_classes() {
+    let stored = |class: &str, unique: &[&str], version: Option<&str>| Stored {
+        id: in_unit(&format!("stored:shop-models-{}", class.to_lowercase())),
+        class: definition("shop.models", class),
+        unique: unique.iter().map(|field| (*field).to_owned()).collect(),
+        version: version.map(str::to_owned),
+        rule: id("sqlalchemy/rule:store-sqlalchemy-orm-decl-api-declarative-base"),
+        source: from_pack("sqlalchemy"),
+    };
+    let text = jsonl::write(&[
+        stored("Note", &[], None),
+        stored("Order", &["key", "id"], Some("revision")),
+    ]);
+    assert_eq!(jsonl::read::<Stored>(&text).unwrap().len(), 2);
+    insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/stored:shop-models-note","class":{"module":"shop.models","name":"Note"},"rule":"sqlalchemy/rule:store-sqlalchemy-orm-decl-api-declarative-base","source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    {"id":"shop/unit:shop/stored:shop-models-order","class":{"module":"shop.models","name":"Order"},"unique":["id","key"],"version":"revision","rule":"sqlalchemy/rule:store-sqlalchemy-orm-decl-api-declarative-base","source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    "#);
+}
+
 #[test]
 fn tracked_fields() {
     let text = jsonl::write(&fields());
@@ -367,7 +439,7 @@ fn packs_the_build_used() {
         pin: pin.map(in_unit),
         ecosystem: "python".to_owned(),
         package: package.to_owned(),
-        version: "5.4.0".to_owned(),
+        version: Some("5.4.0".to_owned()),
         format: 1,
         generator: "9f2c".to_owned(),
         digest: "a41b".to_owned(),
@@ -378,10 +450,15 @@ fn packs_the_build_used() {
     let text = jsonl::write(&[
         pack("celery", Some("pin:celery"), PackClass::Modelled, false),
         pack("stdlib", None, PackClass::Inert, true),
+        PackUse {
+            version: None,
+            ..pack("postgres", None, PackClass::Modelled, false)
+        },
     ]);
-    assert_eq!(jsonl::read::<PackUse>(&text).unwrap().len(), 2);
+    assert_eq!(jsonl::read::<PackUse>(&text).unwrap().len(), 3);
     insta::assert_snapshot!(text, @r#"
     {"id":"shop/unit:shop/pack:celery","pin":"shop/unit:shop/pin:celery","ecosystem":"python","package":"celery","version":"5.4.0","format":1,"generator":"9f2c","digest":"a41b","class":"modelled","source":"extractor"}
+    {"id":"shop/unit:shop/pack:postgres","ecosystem":"python","package":"postgres","format":1,"generator":"9f2c","digest":"a41b","class":"modelled","source":"extractor"}
     {"id":"shop/unit:shop/pack:stdlib","ecosystem":"python","package":"stdlib","version":"5.4.0","format":1,"generator":"9f2c","digest":"a41b","class":"inert","closed":true,"source":"extractor"}
     "#);
 }

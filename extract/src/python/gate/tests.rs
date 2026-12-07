@@ -157,6 +157,7 @@ fn gated(
         facts,
         packages: &packages,
         slotted: &slotted,
+        isolation: &BTreeSet::new(),
         binding: &binding,
         left_out,
     };

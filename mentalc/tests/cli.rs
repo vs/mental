@@ -50,7 +50,7 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
 }
 
 /// Every file a build with both stages writes.
-const FILES: [&str; 15] = [
+const FILES: [&str; 16] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
@@ -62,6 +62,7 @@ const FILES: [&str; 15] = [
     "model/setting.jsonl",
     "model/effect.jsonl",
     "model/field.jsonl",
+    "model/stored.jsonl",
     "model/obligation.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
@@ -147,7 +148,7 @@ fn build_with_an_environment_runs_both_stages() {
     success: true
     exit_code: 0
     ----- stdout -----
-    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0)
 
     ----- stderr -----
     ");
@@ -172,7 +173,7 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let left: Vec<&str> = FILES[3..12]
+    let left: Vec<&str> = FILES[3..13]
         .iter()
         .copied()
         .chain(["resolution.json"])
@@ -312,7 +313,7 @@ fn a_declared_symbol_the_installed_version_lacks_fails_the_build() {
     ----- stdout -----
     error[declaration-symbol-missing] reports/unit:reports/pin:celery: the declaration `packs/python/celery.toml` names `celery.app.task:Task.retry`, which celery 5.7.0 does not define there: the type checker finds nothing by that name; correct the declaration for this version
     error[entry-missing] reports/unit:reports: the unit has 1 sites and no entry point, so nothing in it is reachable and no gap is checked: no slot in the declarations of `celery` matched a site; register a route, task, schedule or command a declaration has a slot for, or add the slot the code registers with to the declaration of its library in mentalc
-    wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0)
 
     ----- stderr -----
     ");
@@ -392,6 +393,10 @@ fn a_second_build_reads_each_pack_from_a_store() {
         ) && stdlib.ends_with("\"class\":\"modelled\",\"closed\":true,\"source\":\"extractor\"}"),
         "{stdlib}"
     );
+    assert!(
+        !used.contains("pack:postgres"),
+        "a unit with no stored class uses no database"
+    );
     let in_project = stdlib_pack(&dir, ".mental/packs");
     let in_home = stdlib_pack(&dir, ".home/packs");
     let origin =
@@ -433,7 +438,8 @@ fn a_stored_pack_that_does_not_read_fails_the_build() {
              `pack.jsonl`, line 1, column 2: missing field `id`; delete that folder and build \
              again\n\
              wrote .mental/ (build units: 1, pins: 40, sites: 4: resolved 0, external 4, \
-             unresolved 0; facts: entries 1, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)\n"
+             unresolved 0; facts: entries 1, effects 0, fields 0, calls 0, configs 0, settings 0, \
+             stored 0, obligations 0)\n"
         )
     );
     assert!(!written(&dir, "model/pack.jsonl").contains("pack:stdlib"));

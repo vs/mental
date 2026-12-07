@@ -9,13 +9,14 @@
 //! point reaches it and a warning elsewhere, and a configuration value
 //! read with a default everywhere is a warning only where one reaches a
 //! read. A unit with sites and no entry point reaches nothing, which is an
-//! error of its own.
+//! error of its own. Beside the gaps, a setting of the isolation level
+//! that names no level is an error wherever it is.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{
-    Code, Config, Definition, Diagnostic, Entry, EntryKind, Id, Outcome, Package, Reason, Runs,
-    Site, SiteKind, slugify,
+    Code, Config, Definition, Diagnostic, Entry, EntryKind, Id, IsolationLevel, Outcome, Package,
+    Reason, Runs, Setting, Site, SiteKind, slugify,
 };
 
 use super::Facts;
@@ -51,6 +52,8 @@ pub(super) struct Known<'a> {
     pub(super) packages: &'a BTreeMap<Package, (String, bool)>,
     /// The packages the unit reaches whose declaration has a slot.
     pub(super) slotted: &'a BTreeSet<&'a str>,
+    /// The setting rules whose option is the isolation level.
+    pub(super) isolation: &'a BTreeSet<&'a Id>,
     /// What the binding a site goes through is defined as, written as
     /// `module:name`: the root cause of an unresolved site.
     pub(super) binding: &'a dyn Fn(&Seen) -> Option<String>,
@@ -91,9 +94,11 @@ pub struct Gated {
     pub causes: Vec<RootCause>,
     /// For each import of a module that is nowhere, a `module-missing`
     /// where an entry point reaches it, a `module-missing-unreached`
-    /// elsewhere, and a `module-optional` where a handler guards it; and a
+    /// elsewhere, and a `module-optional` where a handler guards it; a
     /// `config-optional` for each configuration value read with a default
-    /// everywhere, where an entry point reaches a read.
+    /// everywhere, where an entry point reaches a read; and an
+    /// `isolation-unknown` for each setting of the isolation level whose
+    /// value names no level.
     pub problems: Vec<Diagnostic>,
 }
 
@@ -115,6 +120,7 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Gated {
         .iter()
         .filter_map(|one| missing_module(one, reached.contains(&one.site.id), known.left_out))
         .chain(optional_configs(&known.facts.configs, &reached))
+        .chain(unknown_levels(&known.facts.settings, known.isolation))
         .collect();
     let causes = if known.facts.entries.is_empty() {
         entry_missing(seen.len(), known).into_iter().collect()
@@ -240,6 +246,31 @@ fn optional_configs<'a>(
                 "every read of `{}` has a default, so the model carries both the case where \
                  it is set and the case where it is not; nothing needs fixing",
                 config.name
+            ),
+        })
+}
+
+/// The `isolation-unknown` of each of `settings` whose rule is one of
+/// `isolation` and whose value names no level.
+fn unknown_levels<'a>(
+    settings: &'a [Setting],
+    isolation: &'a BTreeSet<&Id>,
+) -> impl Iterator<Item = Diagnostic> + 'a {
+    settings
+        .iter()
+        .filter(|setting| {
+            isolation.contains(&setting.rule)
+                && IsolationLevel::of_setting(&setting.value).is_none()
+        })
+        .map(|setting| Diagnostic {
+            id: Some(setting.id.clone()),
+            code: Code::IsolationUnknown,
+            at: None,
+            message: format!(
+                "the isolation level is set to `{}`, which names no level the model knows: READ \
+                 UNCOMMITTED, READ COMMITTED, REPEATABLE READ, SERIALIZABLE or AUTOCOMMIT; set \
+                 `{}` to one of them as a literal",
+                setting.value, setting.name
             ),
         })
 }

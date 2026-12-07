@@ -237,7 +237,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Pack.** A model of a library, framework, runtime or outside system, in the same format as the model of your code. Only `mentalc` writes a pack. A pack says what `session.commit()` does, how Celery retries, how Postgres behaves. Packs are data and never execute.
 
-**Declaration.** The short hand-written file a pack is generated from in version one: a library's symbols, each with what it is (a slot, an effect, a store, a type, a configuration read), or the statement that the package is inert. `mentalc` checks each symbol against the installed library.
+**Declaration.** The short hand-written file a pack is generated from in version one: a library's symbols, each with what it is (a slot, an effect, a store, a type, a configuration read), or the statement that the package is inert. `mentalc` checks each symbol against the installed library. *Proposed (milestone 3 step 1):* a database's declaration names only the isolation level the database takes when the code sets none, as Postgres' names `read-committed`; it has no symbol to check and no version.
 
 **Pack type.** A type that a pack defines because the library builds it at run time and its code holds no definition. *Example:* what `boto3.client("s3")` returns, with the member `put_object`.
 

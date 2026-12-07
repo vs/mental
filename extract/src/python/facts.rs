@@ -35,10 +35,9 @@ impl<'a> Rules<'a> {
         let mut by_symbol: BTreeMap<&Symbol, Vec<_>> = BTreeMap::new();
         for used in packs {
             for rule in &used.pack.rules {
-                by_symbol
-                    .entry(&rule.symbol)
-                    .or_default()
-                    .push((rule, *used));
+                if let Some(symbol) = &rule.symbol {
+                    by_symbol.entry(symbol).or_default().push((rule, *used));
+                }
             }
         }
         Rules { by_symbol }

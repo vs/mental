@@ -10,21 +10,22 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use mental_model::{
-    Access, Definition, EffectKind, Id, Kind, Measure, RouterSelector, Rule, RuleKind, Selector,
-    Slot, Source, Symbol, When, slugify,
+    Access, Definition, EffectKind, Id, IsolationLevel, Kind, Means, Measure, RouterSelector, Rule,
+    RuleKind, Selector, SettingValue, Slot, Source, Symbol, VersionBy, When, slugify,
 };
 use serde::Deserialize;
 
-pub use generate::{Generated, Installed};
+pub use generate::{Generated, Installed, generate_database};
 pub(crate) use generate::{generate, named};
 pub use versions::Versions;
 
 /// A declaration, read and given its rules.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Declared {
-    /// The package's normalized name, or `stdlib`.
+    /// The package's normalized name, `stdlib`, or a database's name.
     pub package: String,
-    pub versions: Versions,
+    /// Absent for a database, which no build unit installs.
+    pub versions: Option<Versions>,
     pub closed: bool,
     pub inert: bool,
     pub rules: Vec<Rule>,
@@ -55,7 +56,8 @@ impl std::error::Error for DeclarationError {}
 ///
 /// # Errors
 ///
-/// When the TOML does not read into a declaration, a symbol or version
+/// When the TOML does not read into a declaration, it names neither a
+/// package with its versions nor a database alone, a symbol or version
 /// range is malformed, an inert package has rules, the declaration is
 /// neither closed nor inert, a setting has no name, or two rules get one ID.
 ///
@@ -73,26 +75,48 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
             .map_or(1, |span| text[..span.start].matches('\n').count() + 1);
         fail(format!("line {line}: {}", error.message()))
     })?;
-    let versions = toml
-        .versions
-        .parse::<Versions>()
-        .map_err(|error| fail(error.to_string()))?;
-    let package = slugify(&toml.package)
-        .filter(|slug| slug.as_str() == toml.package)
-        .ok_or_else(|| fail(format!("`{}` is no normalized package name", toml.package)))?;
     let rows = toml.rows().map_err(fail)?;
-    if toml.inert && !rows.is_empty() {
-        return Err(fail(
-            "an inert package has no rules; drop `inert` or the rules".to_owned(),
-        ));
-    }
-    if !toml.closed && !toml.inert {
-        return Err(fail(
-            "say `closed = true` when the rules list every effect and slot of the package, or \
-             `inert = true` when it has none: a declaration that is neither is not read yet"
-                .to_owned(),
-        ));
-    }
+    let (name, versions, rows) = match (
+        &toml.package,
+        &toml.versions,
+        &toml.database,
+        toml.isolation,
+    ) {
+        (Some(package), Some(versions), None, None) => {
+            let versions = versions
+                .parse::<Versions>()
+                .map_err(|error| fail(error.to_string()))?;
+            if toml.inert && !rows.is_empty() {
+                return Err(fail(
+                    "an inert package has no rules; drop `inert` or the rules".to_owned(),
+                ));
+            }
+            if !toml.closed && !toml.inert {
+                return Err(fail(
+                    "say `closed = true` when the rules list every effect and slot of the package, \
+                     or `inert = true` when it has none: a declaration that is neither is not read \
+                     yet"
+                        .to_owned(),
+                ));
+            }
+            (package, Some(versions), rows)
+        }
+        (None, None, Some(database), Some(isolation))
+            if !toml.closed && !toml.inert && rows.is_empty() =>
+        {
+            (database, None, vec![Row::isolation(isolation)])
+        }
+        _ => {
+            return Err(fail(
+                "a declaration names a package by `package` and `versions`, or a database by \
+                 `database` and `isolation` alone"
+                    .to_owned(),
+            ));
+        }
+    };
+    let package = slugify(name)
+        .filter(|slug| slug.as_str() == name)
+        .ok_or_else(|| fail(format!("`{name}` is no normalized package name")))?;
     let root = Id::root(&package);
     let mut ids = BTreeSet::new();
     let mut rules = Vec::new();
@@ -100,7 +124,7 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
         let words = format!(
             "{} {} {} {}",
             row.word,
-            symbol_words(&row.symbol),
+            symbol_words(row.symbol.as_ref()),
             row.member.as_deref().unwrap_or(""),
             row.discriminator
         );
@@ -121,7 +145,7 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
     }
     rules.sort();
     Ok(Declared {
-        package: toml.package,
+        package: name.clone(),
         versions,
         closed: toml.closed,
         inert: toml.inert,
@@ -129,10 +153,11 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
     })
 }
 
-fn symbol_words(symbol: &Symbol) -> String {
+fn symbol_words(symbol: Option<&Symbol>) -> String {
     match symbol {
-        Symbol::Definition(at) => format!("{} {}", at.module, at.name),
-        Symbol::PackType(name) => name.clone(),
+        Some(Symbol::Definition(at)) => format!("{} {}", at.module, at.name),
+        Some(Symbol::PackType(name)) => name.clone(),
+        None => String::new(),
     }
 }
 
@@ -174,18 +199,40 @@ fn definition(text: &str) -> Result<Definition, String> {
 /// tell it from a rule of the same kind on the same symbol.
 struct Row {
     word: &'static str,
-    symbol: Symbol,
+    /// Absent on a database's rule.
+    symbol: Option<Symbol>,
     member: Option<String>,
     discriminator: String,
     kind: RuleKind,
 }
 
-/// A declaration as its TOML reads.
+impl Row {
+    /// A database's rule: the level it takes when the code sets none.
+    fn isolation(level: IsolationLevel) -> Row {
+        let name = "isolation_level";
+        Row {
+            word: "setting",
+            symbol: None,
+            member: None,
+            discriminator: name.to_owned(),
+            kind: RuleKind::Setting {
+                name: name.to_owned(),
+                value: SettingValue::Level(level),
+                means: Some(Means::Isolation),
+                raises: None,
+            },
+        }
+    }
+}
+
+/// A declaration as its TOML reads: a package, or a database alone.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Toml {
-    package: String,
-    versions: String,
+    package: Option<String>,
+    versions: Option<String>,
+    database: Option<String>,
+    isolation: Option<IsolationLevel>,
     #[serde(default)]
     closed: bool,
     #[serde(default)]
@@ -246,6 +293,7 @@ struct EffectRow {
     #[serde(default)]
     raises: Vec<String>,
     timeout: Option<Measure>,
+    inserts: Option<Selector>,
 }
 
 #[derive(Deserialize)]
@@ -254,6 +302,12 @@ struct StoreRow {
     symbol: String,
     field: String,
     written_by: Option<Selector>,
+    default_by: Option<Selector>,
+    #[serde(default)]
+    unique_by: BTreeSet<Selector>,
+    unique_raises: Option<String>,
+    version_by: Option<VersionBy>,
+    version_raises: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -282,6 +336,8 @@ struct SettingRow {
     member: Option<String>,
     name: Option<String>,
     value: Selector,
+    means: Option<Means>,
+    raises: Option<String>,
 }
 
 impl Toml {
@@ -290,7 +346,7 @@ impl Toml {
         for slot in &self.slot {
             rows.push(Row {
                 word: "slot",
-                symbol: symbol(&slot.symbol)?,
+                symbol: Some(symbol(&slot.symbol)?),
                 member: slot.member.clone(),
                 discriminator: String::new(),
                 kind: RuleKind::Slot(slot.slot()?),
@@ -304,7 +360,7 @@ impl Toml {
                 .collect::<Result<BTreeSet<Definition>, String>>()?;
             rows.push(Row {
                 word: "effect",
-                symbol: symbol(&effect.symbol)?,
+                symbol: Some(symbol(&effect.symbol)?),
                 member: effect.member.clone(),
                 discriminator: String::new(),
                 kind: RuleKind::Effect {
@@ -313,27 +369,29 @@ impl Toml {
                     on: effect.on.clone(),
                     raises,
                     timeout: effect.timeout.clone(),
+                    inserts: effect.inserts.clone(),
                 },
             });
         }
         for store in &self.store {
             rows.push(Row {
                 word: "store",
-                symbol: symbol(&store.symbol)?,
+                symbol: Some(symbol(&store.symbol)?),
                 member: None,
                 discriminator: String::new(),
-                kind: RuleKind::Store {
-                    field: definition(&store.field)?,
-                    written_by: store.written_by.clone(),
-                },
+                kind: store.kind()?,
             });
         }
         for typed in &self.type_ {
             rows.push(Row {
                 word: "type",
-                symbol: symbol(&typed.symbol)?,
+                symbol: Some(symbol(&typed.symbol)?),
                 member: typed.member.clone(),
-                discriminator: format!("{} {}", typed.to, symbol_words(&symbol(&typed.gives)?)),
+                discriminator: format!(
+                    "{} {}",
+                    typed.to,
+                    symbol_words(Some(&symbol(&typed.gives)?))
+                ),
                 kind: RuleKind::Type {
                     gives: symbol(&typed.gives)?,
                     to: typed.to.clone(),
@@ -344,7 +402,7 @@ impl Toml {
         for config in &self.config {
             rows.push(Row {
                 word: "config",
-                symbol: symbol(&config.symbol)?,
+                symbol: Some(symbol(&config.symbol)?),
                 member: None,
                 discriminator: String::new(),
                 kind: RuleKind::Config {
@@ -367,7 +425,7 @@ impl Toml {
                 })?;
             rows.push(Row {
                 word: "setting",
-                symbol: symbol(&setting.symbol)?,
+                symbol: Some(symbol(&setting.symbol)?),
                 member: setting.member.clone(),
                 discriminator: if setting.member.is_some() {
                     String::new()
@@ -376,11 +434,28 @@ impl Toml {
                 },
                 kind: RuleKind::Setting {
                     name,
-                    value: setting.value.clone(),
+                    value: SettingValue::From(setting.value.clone()),
+                    means: setting.means,
+                    raises: setting.raises.as_deref().map(definition).transpose()?,
                 },
             });
         }
         Ok(rows)
+    }
+}
+
+impl StoreRow {
+    fn kind(&self) -> Result<RuleKind, String> {
+        let raised = |text: &Option<String>| text.as_deref().map(definition).transpose();
+        Ok(RuleKind::Store {
+            field: definition(&self.field)?,
+            written_by: self.written_by.clone(),
+            default_by: self.default_by.clone(),
+            unique_by: self.unique_by.clone(),
+            unique_raises: raised(&self.unique_raises)?,
+            version_by: self.version_by.clone(),
+            version_raises: raised(&self.version_raises)?,
+        })
     }
 }
 

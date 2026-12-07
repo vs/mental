@@ -1,0 +1,6 @@
+# Stopgap: a hand-written declaration, until mentalc builds full packs from
+# a library's own source and documentation (specification 6.6). A database
+# names what it decides when the code says nothing; it has no symbol to
+# check and no version the code gives.
+database = "postgres"
+isolation = "read-committed"

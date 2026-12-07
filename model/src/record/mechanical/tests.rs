@@ -70,3 +70,39 @@ fn a_node_kind_fits_only_its_facts() {
     );
     assert_eq!(fitting(StandsFor::Starts(id)), ["send"]);
 }
+
+/// A setting's value names a level without its quotes, in capitals, with
+/// `_` read as a space; anything else names none.
+#[test]
+fn a_setting_names_a_level_as_its_library_writes_it() {
+    for (value, level) in [
+        (
+            "\"READ UNCOMMITTED\"",
+            Some(IsolationLevel::ReadUncommitted),
+        ),
+        ("'READ COMMITTED'", Some(IsolationLevel::ReadCommitted)),
+        ("\"repeatable_read\"", Some(IsolationLevel::RepeatableRead)),
+        ("SERIALIZABLE", Some(IsolationLevel::Serializable)),
+        ("\"AUTOCOMMIT\"", Some(IsolationLevel::Autocommit)),
+        ("\"SNAPSHOT\"", None),
+        ("level", None),
+        ("\"SERIALIZABLE'", None),
+        ("\"READ  COMMITTED\"", None),
+        ("\"\"", None),
+        ("\"", None),
+        ("", None),
+    ] {
+        assert_eq!(IsolationLevel::of_setting(value), level, "{value}");
+    }
+}
+
+/// `word` and `ALL` are the levels serde writes, so a setting and a
+/// database's rule name the same five.
+#[test]
+fn a_levels_word_is_the_one_it_is_written_as() {
+    for level in IsolationLevel::ALL {
+        assert_eq!(word(&level), format!("\"{}\"", level.word()));
+    }
+    let written: BTreeSet<String> = IsolationLevel::ALL.iter().map(word).collect();
+    assert_eq!(written.len(), 5);
+}

@@ -6,9 +6,12 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use std::collections::BTreeSet;
+
 use crate::Id;
 use crate::record::Source;
 use crate::record::fact::{EffectKind, PackClass, is_false};
+use crate::record::mechanical::IsolationLevel;
 use crate::record::site::Definition;
 
 /// The one record that says what a pack is: one line of a pack's `pack.jsonl`.
@@ -18,7 +21,9 @@ pub struct Pack {
     pub id: Id,
     pub ecosystem: String,
     pub package: String,
-    pub version: String,
+    /// Absent for a database, whose version the code does not give.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// The hash of what generated the pack.
     pub generator: String,
     pub class: PackClass,
@@ -33,7 +38,9 @@ pub struct Pack {
 #[serde(deny_unknown_fields)]
 pub struct Rule {
     pub id: Id,
-    pub symbol: Symbol,
+    /// Absent on a database's rule, which is about no code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<Symbol>,
     /// A member of the symbol the library makes at run time, as the
     /// settings of `Celery.conf` are; no installed code defines it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,12 +74,16 @@ pub enum RuleKind {
         pending: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<Selector>,
-        #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         /// The exceptions a call may raise, by where the checker finds them;
         /// the extractor names the project's pin of each when it writes a fact.
-        raises: std::collections::BTreeSet<Definition>,
+        raises: BTreeSet<Definition>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout: Option<Measure>,
+        /// The argument that makes the call an insert when it is a call of
+        /// a stored class, or a name bound once to one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inserts: Option<Selector>,
     },
     /// The subclasses of what the symbol returns are stored, and a class
     /// attribute assigned a call of `field` is a stored field.
@@ -82,6 +93,22 @@ pub enum RuleKind {
         /// every update.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         written_by: Option<Selector>,
+        /// The keyword of `field` whose value the library gives a field the
+        /// constructor call leaves out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        default_by: Option<Selector>,
+        /// The keywords of `field` that make the field unique when `True`.
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        unique_by: BTreeSet<Selector>,
+        /// What a flush raises when a unique field takes a value another
+        /// row holds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unique_raises: Option<Definition>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version_by: Option<VersionBy>,
+        /// What a flush raises when the row's version changed since it was read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version_raises: Option<Definition>,
     },
     /// What the checker cannot tell: the type `to` takes.
     Type {
@@ -97,7 +124,73 @@ pub enum RuleKind {
         required: bool,
     },
     /// The symbol fixes an option that changes behavior.
-    Setting { name: String, value: Selector },
+    Setting {
+        name: String,
+        value: SettingValue,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        means: Option<Means>,
+        /// What a flush raises when the option's value makes a second
+        /// writer fail.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        raises: Option<Definition>,
+    },
+}
+
+/// The class attribute of a stored class whose item `key` names its
+/// version column, as `__mapper_args__` with `version_id_col`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VersionBy {
+    pub attribute: String,
+    pub key: String,
+}
+
+/// What an option is: a closed list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Means {
+    /// The isolation level of the transactions.
+    Isolation,
+}
+
+/// Where a setting's value comes from: the code, or, on a database's rule,
+/// the level the database takes when the code sets none. Written as the
+/// selector's or the level's text, which share no word.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SettingValue {
+    From(Selector),
+    Level(IsolationLevel),
+}
+
+impl Serialize for SettingValue {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            SettingValue::From(selector) => selector.serialize(serializer),
+            SettingValue::Level(level) => level.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SettingValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<SettingValue, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if let Ok(selector) = text.parse() {
+            return Ok(SettingValue::From(selector));
+        }
+        IsolationLevel::ALL
+            .into_iter()
+            .find(|level| level.word() == text)
+            .map(SettingValue::Level)
+            .ok_or_else(|| {
+                serde::de::Error::custom(format!(
+                    "`{text}` is neither a selector nor an isolation level; the selectors are \
+                     arg:<i>, kw:<name>, receiver, origin:arg:<i>, decorated, decorated:name, \
+                     param:<i>, result, assigned, key and item:<key>, and the levels \
+                     read-uncommitted, read-committed, repeatable-read, serializable and \
+                     autocommit"
+                ))
+            })
+    }
 }
 
 /// The entry point a slot registers, and where its fields come from.

@@ -15,11 +15,12 @@ pub use diagnostic::{Code, Diagnostic, Location, Severity};
 pub use id::{Id, IdError, IdReason, Kind, Slug, slugify};
 pub use record::{
     Access, Behavior, BuildUnit, Call, Checker, Config, Definition, Edge, EdgeWhen, Effect,
-    EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field, IsolationFrom,
-    IsolationLevel, Lock, Machine, Measure, Move, Node, NodeKind, Obligation, ObligationKind,
-    Origin, Outcome, Pack, PackClass, PackUse, Package, Pin, Port, PortKind, PortOn, Predicate,
-    PredicateFrom, Python, PythonFrom, Reason, RouterSelector, Rule, RuleKind, Runs, Selector,
-    SelectorError, Setting, Site, SiteKind, Slot, Source, StandsFor, StateVar, Store, Symbol,
-    Touched, Transition, TransitionFrom, Unit, Verdict, When, Written,
+    EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field, Given, Insert,
+    IsolationFrom, IsolationLevel, Lock, Machine, Means, Measure, Move, Node, NodeKind, Obligation,
+    ObligationKind, Origin, Outcome, Pack, PackClass, PackUse, Package, Pin, Port, PortKind,
+    PortOn, Predicate, PredicateFrom, Python, PythonFrom, Reason, RouterSelector, Rule, RuleKind,
+    Runs, Selector, SelectorError, Setting, SettingValue, Site, SiteKind, Slot, Source, StandsFor,
+    StateVar, Store, Stored, Symbol, Touched, Transition, TransitionFrom, Unit, Verdict, VersionBy,
+    When, Written,
 };
 pub use report::{Resolution, Tally};

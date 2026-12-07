@@ -23,6 +23,8 @@ pub enum Code {
     EntryMissing,
     /// The project has no `.venv`.
     EnvironmentMissing,
+    /// A setting gives the isolation level a value that names no level.
+    IsolationUnknown,
     /// The `uv.lock` locks one package more than once, such as at one
     /// version per platform; a pin has one version.
     LockAmbiguous,
@@ -71,12 +73,13 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 19] = [
+    pub const ALL: [Code; 20] = [
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
         Code::EntryMissing,
         Code::EnvironmentMissing,
+        Code::IsolationUnknown,
         Code::LockAmbiguous,
         Code::LockInvalid,
         Code::LockMissing,
@@ -100,6 +103,7 @@ impl Code {
             | Code::DeclarationVersion
             | Code::EntryMissing
             | Code::EnvironmentMissing
+            | Code::IsolationUnknown
             | Code::LockAmbiguous
             | Code::LockInvalid
             | Code::LockMissing

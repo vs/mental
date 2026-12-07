@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 
 use mental_model::{
     Anchor, Behavior, BuildUnit, Call, Config, EdgeWhen, Effect, Entity, EntityKind, Entry,
-    EntryKind, Evidence, External, Field, Id, IsolationFrom, IsolationLevel, Kind, Machine, Move,
+    EntryKind, Evidence, External, Field, Id, IsolationFrom, IsolationLevel, Machine, Move,
     Obligation, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Runs, Setting,
-    Site, StandsFor, StateVar, Store, Touched, TransitionFrom, Verdict, Written, jsonl,
+    Site, StandsFor, StateVar, Store, Stored, Touched, TransitionFrom, Verdict, Written, jsonl,
 };
 
 /// One example: its reference records and every file its anchors quote.
@@ -23,6 +23,7 @@ struct Reference {
     calls: &'static str,
     configs: &'static str,
     settings: &'static str,
+    stored: &'static str,
     entities: &'static str,
     stores: &'static str,
     ports: &'static str,
@@ -58,6 +59,7 @@ macro_rules! reference {
             calls: include_str!(concat!("../../examples/", $example, "/model/call.jsonl")),
             configs: include_str!(concat!("../../examples/", $example, "/model/config.jsonl")),
             settings: include_str!(concat!("../../examples/", $example, "/model/setting.jsonl")),
+            stored: include_str!(concat!("../../examples/", $example, "/model/stored.jsonl")),
             entities: include_str!(concat!("../../examples/", $example, "/model/entity.jsonl")),
             stores: include_str!(concat!("../../examples/", $example, "/model/store.jsonl")),
             ports: include_str!(concat!("../../examples/", $example, "/model/port.jsonl")),
@@ -117,6 +119,7 @@ struct Facts {
     calls: Vec<Call>,
     configs: Vec<Config>,
     settings: Vec<Setting>,
+    stored: Vec<Stored>,
     entities: Vec<Entity>,
     stores: Vec<Store>,
     ports: Vec<Port>,
@@ -142,6 +145,8 @@ impl Facts {
                 .expect("the reference\'s configs are canonical"),
             settings: jsonl::read(reference.settings)
                 .expect("the reference\'s settings are canonical"),
+            stored: jsonl::read(reference.stored)
+                .expect("the reference\'s stored classes are canonical"),
             entities: jsonl::read(reference.entities)
                 .expect("the reference\'s entities are canonical"),
             stores: jsonl::read(reference.stores).expect("the reference\'s stores are canonical"),
@@ -166,6 +171,7 @@ impl Facts {
         let calls = self.calls.iter().map(|record| &record.id);
         let configs = self.configs.iter().map(|record| &record.id);
         let settings = self.settings.iter().map(|record| &record.id);
+        let stored_classes = self.stored.iter().map(|record| &record.id);
         let entities = self.entities.iter().map(|record| &record.id);
         let stores = self.stores.iter().map(|record| &record.id);
         let ports = self.ports.iter().map(|record| &record.id);
@@ -181,6 +187,7 @@ impl Facts {
             .chain(calls)
             .chain(configs)
             .chain(settings)
+            .chain(stored_classes)
             .chain(entities)
             .chain(stores)
             .chain(ports)
@@ -232,6 +239,7 @@ impl Facts {
             if let Some(Touched::Config(id) | Touched::Entry(id)) = &effect.on {
                 named.push(id);
             }
+            named.extend(effect.insert.iter().map(|insert| &insert.site));
         }
         for field in &self.fields {
             named.extend(&field.tests);
@@ -259,6 +267,7 @@ impl Facts {
                 named.push(unit);
             }
         }
+        named.extend(self.stores.iter().map(|store| &store.stored));
         for port in &self.ports {
             match &port.kind {
                 PortKind::Provided { entry } => named.push(entry),
@@ -375,19 +384,6 @@ fn a_fact_names_only_records_of_its_reference() {
         for named in facts.references() {
             assert!(known.contains(named), "{named} is no record");
         }
-        // shortcut: a store's `stored` is checked for its kind and unit alone, until the
-        // reference has the `stored` facts (milestone 3 step 4, plan task 9).
-        let unit = jsonl::read::<BuildUnit>(reference.units).unwrap()[0]
-            .id
-            .clone();
-        for store in &facts.stores {
-            assert_eq!(
-                (store.stored.kind(), store.stored.parent()),
-                (Some(Kind::Stored), Some(unit.clone())),
-                "{} names no `stored` fact of its unit",
-                store.id
-            );
-        }
     }
 }
 
@@ -453,7 +449,42 @@ fn report_jobs_has_the_facts_its_milestone_names() {
         .map(|config| &*config.name)
         .collect();
     assert_eq!((facts.configs.len(), optional), (4, vec!["WEBHOOK_URL"]));
-    assert_eq!(facts.settings.len(), 2);
+    assert_eq!(facts.settings.len(), 2, "no isolation level is set");
+    let stored: Vec<(&str, Vec<&str>)> = facts
+        .stored
+        .iter()
+        .map(|stored| {
+            let unique = stored.unique.iter().map(String::as_str).collect();
+            (&*stored.class.name, unique)
+        })
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            ("Order", vec!["id"]),
+            ("Report", vec!["id", "idempotency_key"])
+        ]
+    );
+    let inserts: Vec<(&str, Vec<(&str, &str)>)> = facts
+        .effects
+        .iter()
+        .filter_map(|effect| {
+            let insert = effect.insert.as_ref()?;
+            let values = insert
+                .values
+                .iter()
+                .map(|given| (&*given.field, value(&given.value)))
+                .collect();
+            Some((effect.id.as_str(), values))
+        })
+        .collect();
+    assert_eq!(
+        inserts,
+        [(
+            "reports/unit:reports/effect:app-api-create-report-callee-s-add",
+            vec![("status", "ReportStatus.PENDING")]
+        )]
+    );
 }
 
 fn provided_entries(facts: &Facts) -> Vec<&Id> {

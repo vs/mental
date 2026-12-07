@@ -10,20 +10,22 @@ mod entries;
 mod facts;
 mod fields;
 mod gate;
+mod inserts;
 mod lookup;
 mod obligations;
 mod parse;
 mod resolve;
 mod settings;
 mod sites;
+mod stored;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use mental_model::{
     Anchor, BuildUnit, Call, Checker, Config, Definition, Diagnostic, Effect, EffectKind, Entry,
-    External, Field, Kind, Obligation, ObligationKind, Outcome, Package, Pin, RuleKind, Setting,
-    Site, SiteKind, Slug, Source, Touched, slugify,
+    External, Field, Id, Kind, Means, Obligation, ObligationKind, Outcome, Package, Pin, RuleKind,
+    Setting, Site, SiteKind, Slug, Source, Stored, Touched, slugify,
 };
 use ruff_text_size::{TextLen, TextRange, TextSize};
 use ty_module_resolver::ModuleName;
@@ -262,7 +264,8 @@ pub struct Reached<'a> {
 
 /// Each package the unit's sites reach that has a declaration, in the order
 /// of their packages: the version installed is the pin's, or for the
-/// standard library the unit's Python version.
+/// standard library the unit's Python version. A database's declaration is
+/// no package's, whatever a pin is named.
 ///
 /// # Errors
 ///
@@ -312,10 +315,9 @@ pub fn reached_packs<'a>(
                 ("stdlib", installed)
             }
         };
-        if let Some(declaration) = declarations
-            .iter()
-            .find(|declaration| declaration.declared.package == name)
-        {
+        if let Some(declaration) = declarations.iter().find(|declaration| {
+            declaration.declared.versions.is_some() && declaration.declared.package == name
+        }) {
             reached.push(Reached {
                 declaration,
                 installed,
@@ -385,7 +387,7 @@ impl Analysis<'_> {
 
 /// What a build unit's code does, as far as this stage finds it: its entry
 /// points, calls between its functions, configuration reads, settings,
-/// effects and tracked fields, with the anchor of each.
+/// effects, tracked fields and stored classes, with the anchor of each.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
     pub entries: Vec<Entry>,
@@ -394,6 +396,7 @@ pub struct Facts {
     pub settings: Vec<Setting>,
     pub effects: Vec<Effect>,
     pub fields: Vec<Field>,
+    pub stored: Vec<Stored>,
     pub anchors: Vec<Anchor>,
 }
 
@@ -457,6 +460,7 @@ impl Analysis<'_> {
         let raised = self.raised(packs);
         let known = effects::Known {
             lookup: &lookup,
+            contexts: &contexts,
             entries: &found.entries,
             configs: &configs_at,
             raised: &raised,
@@ -488,12 +492,23 @@ impl Analysis<'_> {
             ));
             found.fields.push(field);
         }
+        for (stored, file, range) in stored::stored(&self.unit.id, &lookup) {
+            let file = &self.files[file];
+            found.anchors.push(crate::anchor::anchor(
+                stored.id.clone(),
+                file.path,
+                file.text,
+                range.into(),
+            ));
+            found.stored.push(stored);
+        }
         found.entries.sort();
         found.calls.sort();
         found.configs.sort();
         found.settings.sort();
         found.effects.sort();
         found.fields.sort();
+        found.stored.sort();
         found.anchors.sort();
         found
     }
@@ -653,8 +668,9 @@ impl Analysis<'_> {
     /// with sites and no entry point is `entry-missing` alone. Beside the
     /// gaps, the problems that keep to what an entry point reaches: an
     /// import of a module that is nowhere, whose fix names those of the
-    /// groups `left_out` that are the unit's, and a configuration value
-    /// read with a default everywhere.
+    /// groups `left_out` that are the unit's, a configuration value read
+    /// with a default everywhere, and a setting of the isolation level, by
+    /// a rule of a reached declaration, that names no level.
     ///
     /// # Panics
     ///
@@ -695,6 +711,20 @@ impl Analysis<'_> {
                     .any(|rule| matches!(rule.kind, RuleKind::Slot(_)))
             })
             .map(|declared| declared.package.as_str())
+            .collect();
+        let isolation: BTreeSet<&Id> = reached
+            .iter()
+            .flat_map(|reached| &reached.declaration.declared.rules)
+            .filter(|rule| {
+                matches!(
+                    rule.kind,
+                    RuleKind::Setting {
+                        means: Some(Means::Isolation),
+                        ..
+                    }
+                )
+            })
+            .map(|rule| &rule.id)
             .collect();
         let packages: BTreeMap<Package, (String, bool)> = pins
             .iter()
@@ -746,6 +776,7 @@ impl Analysis<'_> {
                 facts,
                 packages: &packages,
                 slotted: &slotted,
+                isolation: &isolation,
                 binding: &binding,
                 left_out,
             },

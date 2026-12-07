@@ -39,7 +39,7 @@ fn with_pack(test: impl FnOnce(&Stores, &Reached, &Generated, &TempDir)) {
             id: Id::parse("lib").expect("a root ID"),
             ecosystem: "python".to_owned(),
             package: "lib".to_owned(),
-            version: "1.0".to_owned(),
+            version: Some("1.0".to_owned()),
             generator: "g".to_owned(),
             class: PackClass::Modelled,
             closed: false,

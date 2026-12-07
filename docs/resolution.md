@@ -295,6 +295,8 @@ Ranges, sliding versions and packs for a range of versions come later, as [Later
 
 The standard library's declaration is closed: rules for what reaches outside (the environment, the clock, randomness), and everything else does nothing the model tracks.
 
+A database's declaration has two fields alone, `database`, its name, and `isolation`, the level it takes when the code sets none, as `packs/python/postgres.toml` names `read-committed`; any other field, or a rule table, and it does not read. It is no package's: no pin reaches it, whatever a pin is named, it names no symbol to check, and its pack, which has no version, is generated in every build whose unit has a stored class and kept in no store ([specification 6.6](specification.md#66-packs)).
+
 ## 8. Gaps
 
 **Status: Proposed.**

@@ -779,7 +779,14 @@ fn every_declaration_checks_against_report_jobs_into_its_pack() {
     with_report_jobs_packs(&project, None, |_, _, generated| {
         let packs: Vec<String> = generated
             .iter()
-            .map(|generated| format!("{} {}", generated.pack.package, generated.pack.version))
+            .map(|generated| {
+                let version = generated
+                    .pack
+                    .version
+                    .as_deref()
+                    .expect("a package's pack has its version");
+                format!("{} {version}", generated.pack.package)
+            })
             .collect();
         assert_eq!(
             packs,
@@ -800,8 +807,10 @@ fn every_declaration_checks_against_report_jobs_into_its_pack() {
 }
 
 /// Goal 1 of milestone 2 for the facts of step 6, and goal 2 for the
-/// sites they close: the entry points, settings, configuration reads and
-/// calls of report-jobs equal the reference, each with its anchor.
+/// sites they close: the entry points, settings, configuration reads,
+/// calls, effects with their inserts, tracked fields and stored classes of
+/// report-jobs equal the reference, each with its anchor; no setting gives
+/// the isolation level, so none names an unknown one.
 #[test]
 fn report_jobs_facts_equal_the_reference() {
     let Some(project) = report_jobs() else {
@@ -899,6 +908,7 @@ fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[
     assert_eq!(jsonl::write(&facts.calls), reference("call.jsonl"));
     assert_eq!(jsonl::write(&facts.effects), reference("effect.jsonl"));
     assert_eq!(jsonl::write(&facts.fields), reference("field.jsonl"));
+    assert_eq!(jsonl::write(&facts.stored), reference("stored.jsonl"));
     let kinds = [
         "/entry:",
         "/setting:",
@@ -906,6 +916,7 @@ fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[
         "/call:",
         "/effect:",
         "/field:",
+        "/stored:",
     ];
     let anchors: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
         .expect("the reference's anchors are canonical")

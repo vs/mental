@@ -8,11 +8,13 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use mental_model::{Definition, Id, Outcome, Rule, RuleKind, Selector, SiteKind, Symbol, When};
+use mental_model::{
+    Definition, Id, Outcome, Rule, RuleKind, Selector, SiteKind, Symbol, VersionBy, When,
+};
 use ruff_python_ast::{Expr, StmtClassDef, StmtFunctionDef};
 use ruff_text_size::{Ranged, TextRange};
 
-use super::facts::{Context, Place, Syntax, UsedPack, select};
+use super::facts::{Context, Place, Syntax, UsedPack, Value, select};
 
 /// A stored field of a stored class.
 pub(super) struct Stored<'a> {
@@ -22,17 +24,25 @@ pub(super) struct Stored<'a> {
     pub(super) range: TextRange,
     /// The rule by which the library writes it on every update.
     pub(super) implicit: Option<&'a Id>,
+    /// What the store rule's `default_by` gives in its call: the value
+    /// the library gives it when the constructor call leaves it out.
+    pub(super) default: Option<&'a Expr>,
+    /// Whether a keyword of the store rule's `unique_by` is `True` in its call.
+    pub(super) unique: bool,
     pub(super) pack: UsedPack<'a>,
 }
 
 /// The store rule that stores a class, with its pack.
 #[derive(Clone, Copy)]
 pub(super) struct Store<'a> {
-    rule: &'a Rule,
+    pub(super) rule: &'a Rule,
     /// What a class attribute is assigned a call of when it is stored.
     field: &'a Definition,
     written_by: Option<&'a Selector>,
-    pack: UsedPack<'a>,
+    default_by: Option<&'a Selector>,
+    unique_by: &'a BTreeSet<Selector>,
+    pub(super) version_by: Option<&'a VersionBy>,
+    pub(super) pack: UsedPack<'a>,
 }
 
 pub(super) struct Lookup<'a> {
@@ -48,6 +58,8 @@ pub(super) struct Lookup<'a> {
     pub(super) stores: BTreeMap<Definition, Store<'a>>,
     /// Each stored field, by its class and name.
     pub(super) fields: BTreeMap<(Definition, String), Stored<'a>>,
+    /// Where each stored class is defined: its file and the range of its name.
+    pub(super) stored_at: BTreeMap<Definition, (usize, TextRange)>,
 }
 
 impl<'a> Lookup<'a> {
@@ -63,6 +75,7 @@ impl<'a> Lookup<'a> {
             once_bound: BTreeSet::new(),
             stores: BTreeMap::new(),
             fields: BTreeMap::new(),
+            stored_at: BTreeMap::new(),
         };
         let mut bindings: BTreeMap<&Definition, usize> = BTreeMap::new();
         for at in syntaxes.iter().flat_map(|syntax| &syntax.bound) {
@@ -192,10 +205,12 @@ impl<'a> Lookup<'a> {
                 break;
             }
         }
-        for (file, _, class) in classes {
+        for (file, node, class) in classes {
             let Some(store) = self.stores.get(*class).copied() else {
                 continue;
             };
+            self.stored_at
+                .insert((*class).clone(), (*file, node.name.range()));
             let context = &contexts[*file];
             for (at, value, range) in &syntaxes[*file].assigned {
                 let attribute = at
@@ -217,16 +232,29 @@ impl<'a> Lookup<'a> {
                 if made != *store.field {
                     continue;
                 }
+                let place = Place::Call(call);
                 let implicit = store
                     .written_by
-                    .and_then(|selector| select(selector, &Place::Call(call), context.text))
+                    .and_then(|selector| select(selector, &place, context.text))
                     .map(|_| &store.rule.id);
+                let default = store.default_by.and_then(|selector| {
+                    match select(selector, &place, context.text)? {
+                        Value::Expr(expr) => Some(expr),
+                        Value::Definition(_) | Value::Text(_) => None,
+                    }
+                });
+                let unique = store.unique_by.iter().any(|selector| {
+                    select(selector, &place, context.text).and_then(|value| value.boolean())
+                        == Some(true)
+                });
                 self.fields.insert(
                     ((*class).clone(), attribute.to_owned()),
                     Stored {
                         file: *file,
                         range: *range,
                         implicit,
+                        default,
+                        unique,
                         pack: store.pack,
                     },
                 );
@@ -251,13 +279,24 @@ impl<'a> Lookup<'a> {
         let call = value.as_call_expr()?;
         let (_, rules) = contexts[file].rules_at(call.range(), SiteKind::Callee)?;
         rules.iter().find_map(|(rule, pack)| {
-            let RuleKind::Store { field, written_by } = &rule.kind else {
+            let RuleKind::Store {
+                field,
+                written_by,
+                default_by,
+                unique_by,
+                version_by,
+                ..
+            } = &rule.kind
+            else {
                 return None;
             };
             Some(Store {
                 rule,
                 field,
                 written_by: written_by.as_ref(),
+                default_by: default_by.as_ref(),
+                unique_by,
+                version_by: version_by.as_ref(),
                 pack: *pack,
             })
         })
@@ -322,10 +361,18 @@ impl<'a> Lookup<'a> {
     /// The value `expr` is assigned, when it names a name assigned once:
     /// the file it is in and the value.
     pub(super) fn value_of(&self, context: &Context, expr: &Expr) -> Option<(usize, &'a Expr)> {
-        self.assigned
-            .get(&self.assigned_name(context, expr)?)
-            .copied()
-            .flatten()
+        self.value_at(&self.assigned_name(context, expr)?)
+    }
+
+    /// The value the name `at` is assigned, when it is assigned once: the
+    /// file it is in and the value.
+    pub(super) fn value_at(&self, at: &Definition) -> Option<(usize, &'a Expr)> {
+        self.assigned.get(at).copied().flatten()
+    }
+
+    /// The function the repository defines as `at`.
+    pub(super) fn function(&self, at: &Definition) -> Option<&'a StmtFunctionDef> {
+        self.functions.get(at).copied()
     }
 
     /// The name `expr` names, when it is a name assigned once.

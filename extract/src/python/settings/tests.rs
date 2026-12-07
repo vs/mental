@@ -29,7 +29,7 @@ fn a_setting_is_the_value_written_to_a_member_or_passed_by_keyword() {
             id: Id::parse("lib").unwrap(),
             ecosystem: "python".to_owned(),
             package: "lib".to_owned(),
-            version: "1.0".to_owned(),
+            version: Some("1.0".to_owned()),
             generator: "g".to_owned(),
             class: PackClass::Modelled,
             closed: false,

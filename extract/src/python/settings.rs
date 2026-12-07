@@ -3,7 +3,7 @@
 //! write to a member (`celery.conf.task_acks_late = True`). The value is
 //! kept as written.
 
-use mental_model::{Kind, RuleKind, Setting, SiteKind, slugify};
+use mental_model::{Kind, RuleKind, Setting, SettingValue, SiteKind, slugify};
 use ruff_text_size::{Ranged, TextRange};
 
 use super::entries::source;
@@ -46,8 +46,8 @@ pub(super) fn settings(context: &Context, syntax: &Syntax) -> Vec<(Setting, Text
     found
 }
 
-/// The setting `rule` makes at `place`, when it is a setting rule and the
-/// code gives its value there.
+/// The setting `rule` makes at `place`, when it is a setting rule whose
+/// value the code gives there.
 fn setting(
     context: &Context,
     rule: &mental_model::Rule,
@@ -56,7 +56,12 @@ fn setting(
     place: &Place,
     range: TextRange,
 ) -> Option<(Setting, TextRange)> {
-    let RuleKind::Setting { name, value } = &rule.kind else {
+    let RuleKind::Setting {
+        name,
+        value: SettingValue::From(value),
+        ..
+    } = &rule.kind
+    else {
         return None;
     };
     let value = select(value, place, context.text)?.written(context.text);

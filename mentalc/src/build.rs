@@ -29,6 +29,7 @@ pub(crate) struct Totals {
     pub(crate) calls: usize,
     pub(crate) configs: usize,
     pub(crate) settings: usize,
+    pub(crate) stored: usize,
     pub(crate) obligations: usize,
 }
 
@@ -94,6 +95,7 @@ pub(crate) fn build(
             jsonl::write(&found.facts.settings),
             jsonl::write(&found.facts.effects),
             jsonl::write(&found.facts.fields),
+            jsonl::write(&found.facts.stored),
             jsonl::write(&found.obligations.obligations),
         ];
         let totals = Totals {
@@ -103,6 +105,7 @@ pub(crate) fn build(
             calls: found.facts.calls.len(),
             configs: found.facts.configs.len(),
             settings: found.facts.settings.len(),
+            stored: found.facts.stored.len(),
             obligations: found.obligations.obligations.len(),
         };
         (files, resolution, totals)
@@ -129,6 +132,7 @@ pub(crate) fn build(
         settings,
         effects,
         fields,
+        stored,
         obligations,
     ] = stage_two_files;
     Built {
@@ -144,6 +148,7 @@ pub(crate) fn build(
             ("model/setting.jsonl", settings),
             ("model/effect.jsonl", effects),
             ("model/field.jsonl", fields),
+            ("model/stored.jsonl", stored),
             ("model/obligation.jsonl", obligations),
             file("anchors.jsonl", jsonl::write(&anchors)),
             file("diagnostics.jsonl", diagnostics_file),

@@ -88,7 +88,7 @@ fn r1_report_jobs_builds_to_its_reference() {
     exit_code: 0
     ----- stdout -----
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, obligations 28)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28)
 
     ----- stderr -----
     ");
@@ -103,6 +103,7 @@ fn r1_report_jobs_builds_to_its_reference() {
         "setting.jsonl",
         "effect.jsonl",
         "field.jsonl",
+        "stored.jsonl",
         "obligation.jsonl",
     ] {
         assert_eq!(
@@ -119,7 +120,7 @@ fn r1_report_jobs_builds_to_its_reference() {
             kind.is_some_and(|kind| {
                 [
                     "unit:", "pin:", "site:", "entry:", "call:", "config:", "setting:", "effect:",
-                    "field:", "ob:",
+                    "field:", "stored:", "ob:",
                 ]
                 .iter()
                 .any(|built| kind.starts_with(built))
@@ -167,7 +168,8 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
         .iter()
         .map(|pack| {
             let pin = pack.pin.as_ref().map_or("", |pin| pin.as_str());
-            format!("{} {} {pin}", pack.package, pack.version)
+            let version = pack.version.as_deref().unwrap_or("-");
+            format!("{} {version} {pin}", pack.package)
         })
         .collect();
     assert_eq!(
@@ -179,6 +181,7 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
             "click 8.5.1 reports/unit:reports/pin:click",
             "fastapi 0.165.0 reports/unit:reports/pin:fastapi",
             "kombu 5.7.0 reports/unit:reports/pin:kombu",
+            "postgres - ",
             "pydantic 2.14.3 reports/unit:reports/pin:pydantic",
             "requests 2.34.2 reports/unit:reports/pin:requests",
             "sqlalchemy 2.0.58 reports/unit:reports/pin:sqlalchemy",
@@ -193,6 +196,7 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
         "model/setting.jsonl",
         "model/effect.jsonl",
         "model/field.jsonl",
+        "model/stored.jsonl",
         "model/obligation.jsonl",
         "anchors.jsonl",
         "diagnostics.jsonl",
@@ -233,7 +237,7 @@ fn r1_a_package_missing_from_the_environment_fails_the_build() {
     ----- stdout -----
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
     error[module-missing] reports/unit:reports/site:app-tasks-import-requests: the import `requests` names a module that is neither under a root nor in the environment; run `uv sync`, or add the package that provides it with `uv add`
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 103, unresolved 9; facts: entries 6, effects 26, fields 2, calls 0, configs 4, settings 2, obligations 28)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 103, unresolved 9; facts: entries 6, effects 26, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28)
 
     ----- stderr -----
     ");

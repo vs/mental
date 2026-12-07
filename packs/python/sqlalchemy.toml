@@ -8,6 +8,11 @@ closed = true
 symbol = "sqlalchemy.orm.decl_api:declarative_base"
 field = "sqlalchemy.sql.schema:Column"
 written_by = "kw:onupdate"
+default_by = "kw:default"
+unique_by = ["kw:primary_key", "kw:unique"]
+unique_raises = "sqlalchemy.exc:IntegrityError"
+version_by = { attribute = "__mapper_args__", key = "version_id_col" }
+version_raises = "sqlalchemy.orm.exc:StaleDataError"
 
 [[effect]]
 symbol = "sqlalchemy.orm.session:Session.get"
@@ -39,6 +44,7 @@ symbol = "sqlalchemy.orm.session:Session.add"
 effect = "write"
 pending = true
 on = "arg:0"
+inserts = "arg:0"
 
 [[effect]]
 symbol = "sqlalchemy.orm.session:Session.delete"
@@ -58,3 +64,24 @@ effect = "flush"
 symbol = "sqlalchemy.orm.session:sessionmaker"
 name = "expire_on_commit"
 value = "kw:expire_on_commit"
+
+[[setting]]
+symbol = "sqlalchemy.engine.create:create_engine"
+name = "isolation_level"
+value = "kw:isolation_level"
+means = "isolation"
+raises = "sqlalchemy.exc:OperationalError"
+
+[[setting]]
+symbol = "sqlalchemy.engine.base:Engine.execution_options"
+name = "isolation_level"
+value = "kw:isolation_level"
+means = "isolation"
+raises = "sqlalchemy.exc:OperationalError"
+
+[[setting]]
+symbol = "sqlalchemy.engine.base:Connection.execution_options"
+name = "isolation_level"
+value = "kw:isolation_level"
+means = "isolation"
+raises = "sqlalchemy.exc:OperationalError"

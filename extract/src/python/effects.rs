@@ -15,6 +15,7 @@ use ruff_python_ast::{Expr, ExprCall};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use super::facts::{Context, Place, Syntax, select};
+use super::inserts;
 use super::lookup::Lookup;
 
 /// The configuration read at each place, by the file's index among the
@@ -24,6 +25,8 @@ pub(super) type ConfigsAt = BTreeMap<(usize, TextSize, TextSize), Id>;
 /// What an effect's `on` and `values` are found among, beyond one file.
 pub(super) struct Known<'a> {
     pub(super) lookup: &'a Lookup<'a>,
+    /// Each of the unit's files, by its index.
+    pub(super) contexts: &'a [Context<'a>],
     pub(super) entries: &'a [Entry],
     pub(super) configs: &'a ConfigsAt,
     /// Each exception a rule names, as the checker found it.
@@ -33,6 +36,21 @@ pub(super) struct Known<'a> {
 /// The effects of one file, each with the range of its site and, for a
 /// call, the call.
 pub(super) fn effects<'s>(
+    context: &Context,
+    syntax: &Syntax<'s>,
+    known: &Known,
+) -> Vec<(Effect, TextRange, Option<&'s ExprCall>)> {
+    let mut found = calls(context, syntax, known);
+    found.extend(
+        writes(context, syntax, known)
+            .into_iter()
+            .map(|(effect, range)| (effect, range, None)),
+    );
+    found
+}
+
+/// The effects of the calls of one file that an effect rule is about.
+fn calls<'s>(
     context: &Context,
     syntax: &Syntax<'s>,
     known: &Known,
@@ -67,6 +85,7 @@ pub(super) fn effects<'s>(
                 on,
                 raises,
                 timeout,
+                inserts,
             } = &rule.kind
             {
                 let place = Place::Call(call);
@@ -89,6 +108,9 @@ pub(super) fn effects<'s>(
                         select(&measure.from, &place, context.text)?
                             .millis(measure.unit, context.text)
                     }),
+                    insert: inserts
+                        .as_ref()
+                        .and_then(|selector| inserts::insert(context, selector, call, known)),
                     source: Source::Pack {
                         id: used.record.clone(),
                         unchecked,
@@ -98,6 +120,13 @@ pub(super) fn effects<'s>(
             }
         }
     }
+    found
+}
+
+/// The pending writes of one file: each write to a stored field of an
+/// instance, but in its own class's constructor.
+fn writes(context: &Context, syntax: &Syntax, known: &Known) -> Vec<(Effect, TextRange)> {
+    let mut found = Vec::new();
     for (target, assigned, within) in &syntax.writes {
         let (site, outcome) = context
             .site(target.range(), SiteKind::WriteReceiver)
@@ -127,12 +156,13 @@ pub(super) fn effects<'s>(
             through: None,
             raises: BTreeSet::new(),
             timeout: None,
+            insert: None,
             source: Source::Pack {
                 id: stored.pack.record.clone(),
                 unchecked: false,
             },
         };
-        found.push((effect, target.range(), None));
+        found.push((effect, target.range()));
     }
     found
 }
@@ -176,7 +206,7 @@ fn touched(
 
 /// Every value `expr` can write, when each is a member or a literal: both
 /// branches of a conditional expression.
-fn values(context: &Context, lookup: &Lookup, expr: &Expr) -> Option<BTreeSet<Written>> {
+pub(super) fn values(context: &Context, lookup: &Lookup, expr: &Expr) -> Option<BTreeSet<Written>> {
     if let Some(choice) = expr.as_if_expr() {
         let mut both = values(context, lookup, &choice.body)?;
         both.extend(values(context, lookup, &choice.orelse)?);

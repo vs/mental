@@ -136,7 +136,11 @@ fn lines(result: (Vec<Generated>, Vec<Diagnostic>)) -> Vec<String> {
         format!(
             "pack {} {} {} rules",
             generated.pack.package,
-            generated.pack.version,
+            generated
+                .pack
+                .version
+                .as_deref()
+                .expect("a package's pack has its version"),
             generated.rules.len()
         )
     });

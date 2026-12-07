@@ -27,6 +27,7 @@ fn write(slug: &str, field: &str) -> Effect {
         through: None,
         raises: BTreeSet::new(),
         timeout: None,
+        insert: None,
         source: Source::Extractor,
     }
 }
@@ -38,7 +39,7 @@ fn a_field_is_tracked_when_tested_and_changed_after_its_row_is_made() {
             id: Id::parse("lib").unwrap(),
             ecosystem: "python".to_owned(),
             package: "lib".to_owned(),
-            version: "1.0".to_owned(),
+            version: Some("1.0".to_owned()),
             generator: "g".to_owned(),
             class: PackClass::Modelled,
             closed: false,
@@ -61,6 +62,8 @@ fn a_field_is_tracked_when_tested_and_changed_after_its_row_is_made() {
                 file: 0,
                 range: TextRange::default(),
                 implicit: by_library.then_some(&implicit),
+                default: None,
+                unique: false,
                 pack: UsedPack {
                     record: &record,
                     pack: &pack,

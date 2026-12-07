@@ -107,7 +107,33 @@ pub struct Effect {
     /// In milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
+    /// The row the effect adds, when it inserts one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert: Option<Insert>,
     pub source: Source,
+}
+
+/// A new row, as the call of its stored class's constructor gives it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Insert {
+    /// The `site` ID of the constructor call.
+    pub site: Id,
+    /// One per stored field the call or its column default gives a member
+    /// or a literal, sorted by field.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub values: BTreeSet<Given>,
+}
+
+/// The value an insert gives one stored field.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Given {
+    pub field: String,
+    pub value: Written,
+    /// The call leaves the field out, and its column default gives the value.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub default: bool,
 }
 
 /// What an effect does: a closed list that names no library.
@@ -253,6 +279,24 @@ pub struct Setting {
     pub source: Source,
 }
 
+/// A class whose instances an ORM keeps in a store: one line of
+/// `stored.jsonl`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stored {
+    pub id: Id,
+    pub class: Definition,
+    /// The stored fields no two rows may share a value of.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub unique: BTreeSet<String>,
+    /// The stored field that is its version column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The `rule` ID that stores it.
+    pub rule: Id,
+    pub source: Source,
+}
+
 /// A pack the build used: one line of `pack.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -263,7 +307,9 @@ pub struct PackUse {
     pub pin: Option<Id>,
     pub ecosystem: String,
     pub package: String,
-    pub version: String,
+    /// Absent for a database, whose version the code does not give.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     /// The version of the pack format.
     pub format: u32,
     /// The hash of what generated the pack.

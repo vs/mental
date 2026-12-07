@@ -33,6 +33,7 @@ Error {"code":"declaration-symbol-missing","message":"m"}
 Error {"code":"declaration-version","message":"m"}
 Error {"code":"entry-missing","message":"m"}
 Error {"code":"environment-missing","message":"m"}
+Error {"code":"isolation-unknown","message":"m"}
 Error {"code":"lock-ambiguous","message":"m"}
 Error {"code":"lock-invalid","message":"m"}
 Error {"code":"lock-missing","message":"m"}

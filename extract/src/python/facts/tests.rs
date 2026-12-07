@@ -247,7 +247,7 @@ fn generated() -> Generated {
             id: Id::parse("lib").unwrap(),
             ecosystem: "python".to_owned(),
             package: "lib".to_owned(),
-            version: "1.0".to_owned(),
+            version: Some("1.0".to_owned()),
             generator: "g".to_owned(),
             class: PackClass::Modelled,
             closed: false,

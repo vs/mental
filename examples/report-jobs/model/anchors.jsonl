@@ -268,6 +268,8 @@
 {"id":"reports/unit:reports/site:app-tasks-requeue-stuck-write-receiver-report-status","path":"src/app/tasks.py","lines":[72,72],"quote":"            report.status = ReportStatus.PENDING"}
 {"id":"reports/unit:reports/site:app-tasks-write-receiver-celery-conf-beat-schedule","path":"src/app/tasks.py","lines":[16,16],"quote":"celery.conf.beat_schedule = {"}
 {"id":"reports/unit:reports/site:app-tasks-write-receiver-celery-conf-task-acks-late","path":"src/app/tasks.py","lines":[15,15],"quote":"celery.conf.task_acks_late = True"}
+{"id":"reports/unit:reports/stored:app-models-order","path":"src/app/models.py","lines":[28,28],"quote":"class Order(Base):"}
+{"id":"reports/unit:reports/stored:app-models-report","path":"src/app/models.py","lines":[16,16],"quote":"class Report(Base):"}
 {"id":"reports/worker/beh:generate-report","path":"src/app/tasks.py","lines":[26,26],"quote":"def generate_report(self, report_id: str):"}
 {"id":"reports/worker/beh:generate-report/move:callee-s-commit-0","path":"src/app/tasks.py","lines":[32,32],"quote":"        s.commit()"}
 {"id":"reports/worker/beh:generate-report/move:callee-s-commit-1","path":"src/app/tasks.py","lines":[52,52],"quote":"            s.commit()"}

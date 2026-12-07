@@ -81,7 +81,7 @@ fn with_pack(version: &str, pinned: bool, test: impl FnOnce(&Reached, &Generated
             id: Id::parse("lib").unwrap(),
             ecosystem: "python".to_owned(),
             package: "lib".to_owned(),
-            version: version.to_owned(),
+            version: Some(version.to_owned()),
             generator: "g".to_owned(),
             class: PackClass::Modelled,
             closed: true,
@@ -166,8 +166,12 @@ fn files_that_are_not_the_pack_of_their_place_do_not_read() {
             elsewhere("python lib2 1.0 by generator g")
         );
         assert_eq!(
-            other(|record| record.version = "1.1".to_owned()),
+            other(|record| record.version = Some("1.1".to_owned())),
             elsewhere("python lib 1.1 by generator g")
+        );
+        assert_eq!(
+            other(|record| record.version = None),
+            elsewhere("python lib of no version by generator g")
         );
         assert_eq!(
             other(|record| record.generator = "h".to_owned()),
@@ -206,7 +210,7 @@ fn the_record_of_a_used_pack_holds_its_coordinates_and_digest() {
                 pin: Some(Id::parse("app/unit:app/pin:lib").unwrap()),
                 ecosystem: "python".to_owned(),
                 package: "lib".to_owned(),
-                version: "1.0".to_owned(),
+                version: Some("1.0".to_owned()),
                 format: 3,
                 generator: "g".to_owned(),
                 digest,
@@ -225,4 +229,40 @@ fn the_record_of_a_used_pack_holds_its_coordinates_and_digest() {
         let unit = Id::parse("app/unit:app").unwrap();
         assert_eq!(used(&unit, reached, pack).pin, None);
     });
+}
+
+/// A unit with a stored class uses Postgres' pack: its record has neither
+/// pin nor version, and the pack its one rule, the default level.
+#[test]
+fn the_database_pack_is_postgres_default_isolation_level() {
+    let unit = Id::parse("app/unit:app").unwrap();
+    let shipped = shipped();
+    let postgres = shipped
+        .iter()
+        .find(|shipped| shipped.declared.package == "postgres")
+        .expect("Postgres' declaration is shipped");
+    let pack = generate_database(&postgres.declared, &postgres.generator);
+    assert_eq!(
+        jsonl::write(&pack.rules),
+        "{\"id\":\"postgres/rule:setting-isolation-level\",\"kind\":{\"setting\":{\"name\":\"isolation_level\",\"value\":\"read-committed\",\"means\":\"isolation\"}},\"source\":\"extractor\"}\n"
+    );
+    let digest = blake3::hash(texts(&pack).concat().as_bytes())
+        .to_hex()
+        .to_string();
+    assert_eq!(
+        database(&unit, &shipped),
+        PackUse {
+            id: Id::parse("app/unit:app/pack:postgres").unwrap(),
+            pin: None,
+            ecosystem: "python".to_owned(),
+            package: "postgres".to_owned(),
+            version: None,
+            format: 3,
+            generator: postgres.generator.clone(),
+            digest,
+            class: PackClass::Modelled,
+            closed: false,
+            source: Source::Extractor,
+        }
+    );
 }

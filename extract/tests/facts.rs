@@ -90,6 +90,11 @@ on = "kw:Bucket"
 symbol = "frame:store"
 field = "frame:Column"
 written_by = "kw:onupdate"
+default_by = "kw:default"
+unique_by = ["kw:primary_key", "kw:unique"]
+unique_raises = "frame:Error"
+version_by = { attribute = "__mapper_args__", key = "version_id_col" }
+version_raises = "frame:Error"
 
 [[effect]]
 symbol = "frame:Session.get"
@@ -101,6 +106,7 @@ symbol = "frame:Session.add"
 effect = "write"
 pending = true
 on = "arg:0"
+inserts = "arg:0"
 
 [[effect]]
 symbol = "frame:Session.commit"
@@ -160,6 +166,20 @@ value = "assigned"
 symbol = "frame:make"
 name = "level"
 value = "kw:level"
+
+[[setting]]
+symbol = "frame:make"
+name = "isolation_level"
+value = "kw:isolation_level"
+means = "isolation"
+raises = "frame:Error"
+
+[[setting]]
+symbol = "frame:App"
+name = "isolation_level"
+value = "kw:isolation_level"
+means = "isolation"
+raises = "frame:Error"
 
 [[config]]
 symbol = "frame:read"
@@ -288,7 +308,7 @@ fn analysed_with(
                         id: Id::parse("frame").expect("a pack's ID"),
                         ecosystem: "python".to_owned(),
                         package: "frame".to_owned(),
-                        version: "1.0".to_owned(),
+                        version: Some("1.0".to_owned()),
                         generator: "g".to_owned(),
                         class: PackClass::Modelled,
                         closed: false,
@@ -358,6 +378,10 @@ fn facts(files: &[(&str, &str)]) -> Vec<String> {
         (
             jsonl::write(&facts.fields),
             facts.fields.iter().map(|field| &field.id).collect(),
+        ),
+        (
+            jsonl::write(&facts.stored),
+            facts.stored.iter().map(|stored| &stored.id).collect(),
         ),
     ];
     let mut lines = Vec::new();
@@ -825,6 +849,10 @@ fn effects_are_found_through_rules_and_the_types_rules_give() {
         "  @app.py:24 stamp = Column(str, onupdate=now)",
         r#"{"id":"field:app-item-state","owner":{"module":"app","name":"Item"},"name":"state","tests":["ob:app-work-condition-item-state-status-new"],"writes":["effect:app-item-init-write-receiver-other-state","effect:app-work-write-receiver-item-state"]}"#,
         "  @app.py:23 state = Column(str)",
+        r#"{"id":"stored:app-item","class":{"module":"app","name":"Item"},"rule":"frame/rule:store-frame-store"}"#,
+        "  @app.py:22 class Item(Base):",
+        r#"{"id":"stored:app-special","class":{"module":"app","name":"Special"},"rule":"frame/rule:store-frame-store"}"#,
+        "  @app.py:38 class Special(Item):",
         "ConfigOptional every read of `HOOK` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing",
     ];
     assert_eq!(found, expected);
@@ -957,5 +985,279 @@ def handle():
              add the package to the project's dependencies with `uv add` if the code needs it \
              when it runs"
         ]
+    );
+}
+
+/// Stored classes for inserts: `Item` with column defaults, unique fields
+/// and the library's constructor, `Made` with its own, and `Helped`, whose
+/// own assigns through a helper.
+const INSERT_MODELS: &str = r#"from frame import Column, now, store
+
+Base = store()
+
+
+class Status:
+    NEW = "NEW"
+    DONE = "DONE"
+
+
+class Item(Base):
+    id = Column(str, primary_key=True)
+    key = Column(str, unique=True)
+    other = Column(str, unique=False)
+    state = Column(str, default=Status.NEW)
+    note = Column(str, default="none")
+    stamp = Column(str, default=now)
+
+
+class Made(Base):
+    id = Column(str, primary_key=True)
+    state = Column(str, default=Status.NEW)
+
+    def __init__(self, ident, state, extra=None):
+        self.id = ident
+        self.state = state
+        if extra:
+            self.state = extra
+
+
+class Helped(Base):
+    state = Column(str)
+
+    def __init__(self, state):
+        self.put(state)
+
+    def put(self, state):
+        self.state = state
+"#;
+
+/// Each effect of `app`, beside [`INSERT_MODELS`], that names a call of
+/// `s.add`, with its `insert` as JSON, or `none`.
+fn inserts(app: &str) -> Vec<String> {
+    let (facts, _) = analysed(&[("models.py", INSERT_MODELS), ("app.py", app)]);
+    facts
+        .effects
+        .iter()
+        .filter(|effect| effect.id.as_str().contains("-callee-s-add"))
+        .map(|effect| {
+            let insert = effect.insert.as_ref().map_or("none".to_owned(), |insert| {
+                jsonl::write(std::slice::from_ref(insert))
+                    .trim_end()
+                    .replace("fx/unit:fx/", "")
+            });
+            format!("{} {insert}", effect.id.as_str().replace("fx/unit:fx/", ""))
+        })
+        .collect()
+}
+
+/// The head of an app that adds rows of [`INSERT_MODELS`].
+const INSERT_APP: &str =
+    "from frame import Session\nfrom models import Helped, Item, Made, Status\n\ns = Session()\n";
+
+#[test]
+fn a_keyword_argument_gives_its_field_a_value() {
+    let app = format!(
+        "{INSERT_APP}\n\ndef create(ident):\n    item = Item(id=ident, state=Status.DONE, note=\"x\")\n    s.add(item)\n"
+    );
+    assert_eq!(
+        inserts(&app),
+        [
+            r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item","values":[{"field":"note","value":{"literal":"\"x\""}},{"field":"state","value":{"member":{"module":"models","name":"Status.DONE"}}}]}"#
+        ]
+    );
+}
+
+/// `Made`'s constructor assigns `ident` to `id` and `state` to `state` at
+/// its top level; `state`, assigned again under `if`, maps to nothing.
+#[test]
+fn an_argument_by_position_follows_the_constructors_map() {
+    let app = format!(
+        "{INSERT_APP}\n\ndef create():\n    s.add(Made(\"a\", Status.DONE))\n\n\ndef named():\n    s.add(Made(\"b\", state=Status.DONE))\n"
+    );
+    assert_eq!(
+        inserts(&app),
+        [
+            r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-made","values":[{"field":"id","value":{"literal":"\"a\""}}]}"#,
+            r#"effect:app-named-callee-s-add {"site":"site:app-named-callee-made","values":[{"field":"id","value":{"literal":"\"b\""}}]}"#,
+        ]
+    );
+}
+
+/// The library gives a field the call leaves out its column default; a
+/// default that is no member or literal, as `now`, gives no value, and a
+/// call that may pass any field, by `**`, takes no default.
+#[test]
+fn a_field_the_call_leaves_out_takes_its_column_default() {
+    let app = format!(
+        "{INSERT_APP}\n\ndef create():\n    s.add(Item(id=\"a\"))\n\n\ndef spread(values):\n    s.add(Item(id=\"b\", **values))\n"
+    );
+    assert_eq!(
+        inserts(&app),
+        [
+            r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item","values":[{"field":"id","value":{"literal":"\"a\""}},{"field":"note","value":{"literal":"\"none\""},"default":true},{"field":"state","value":{"member":{"module":"models","name":"Status.NEW"}},"default":true}]}"#,
+            r#"effect:app-spread-callee-s-add {"site":"site:app-spread-callee-item","values":[{"field":"id","value":{"literal":"\"b\""}}]}"#,
+        ]
+    );
+}
+
+/// The review's second focus: a variable leaves its field with no value,
+/// and the insert is still the way into a row.
+#[test]
+fn a_variable_argument_gives_no_value() {
+    let app = format!(
+        "{INSERT_APP}\n\ndef create(initial, text):\n    s.add(Item(state=initial, note=text))\n"
+    );
+    assert_eq!(
+        inserts(&app),
+        [r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item"}"#]
+    );
+}
+
+#[test]
+fn a_constructor_that_assigns_through_a_helper_gives_no_map() {
+    let app = format!("{INSERT_APP}\n\ndef create():\n    s.add(Helped(Status.NEW))\n");
+    assert_eq!(
+        inserts(&app),
+        [r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-helped"}"#]
+    );
+}
+
+#[test]
+fn a_stored_class_built_in_the_argument_is_an_insert() {
+    let app = format!(
+        "{INSERT_APP}\n\ndef create():\n    s.add(Item(state=Status.DONE, note=\"x\"))\n\n\ndef other(item):\n    s.add(item)\n    s.add(Status())\n"
+    );
+    assert_eq!(
+        inserts(&app),
+        [
+            r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item","values":[{"field":"note","value":{"literal":"\"x\""}},{"field":"state","value":{"member":{"module":"models","name":"Status.DONE"}}}]}"#,
+            "effect:app-other-callee-s-add-0 none",
+            "effect:app-other-callee-s-add-1 none",
+        ]
+    );
+}
+
+#[test]
+fn a_name_bound_twice_gives_no_insert() {
+    let app = format!(
+        "{INSERT_APP}\n\ndef create(flag):\n    item = Item(note=\"x\")\n    if flag:\n        item = Item(note=\"y\")\n    s.add(item)\n"
+    );
+    assert_eq!(inserts(&app), ["effect:app-create-callee-s-add none"]);
+}
+
+/// Each `stored` fact of `files`, with its anchor.
+fn stored(files: &[(&str, &str)]) -> Vec<String> {
+    facts(files)
+        .chunks(2)
+        .filter(|fact| fact[0].starts_with("{\"id\":\"stored:"))
+        .flat_map(|fact| fact.iter().cloned())
+        .collect()
+}
+
+#[test]
+fn r3_a_primary_key_and_a_unique_column_are_unique_fields() {
+    assert_eq!(
+        stored(&[("models.py", INSERT_MODELS)]),
+        [
+            r#"{"id":"stored:models-helped","class":{"module":"models","name":"Helped"},"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:31 class Helped(Base):",
+            r#"{"id":"stored:models-item","class":{"module":"models","name":"Item"},"unique":["id","key"],"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:11 class Item(Base):",
+            r#"{"id":"stored:models-made","class":{"module":"models","name":"Made"},"unique":["id"],"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:20 class Made(Base):",
+        ]
+    );
+}
+
+/// `__mapper_args__` names its version column; one that names no stored
+/// field, or is assigned twice, names none.
+#[test]
+fn r3_a_version_id_col_is_the_stored_version() {
+    let models = r#"from frame import Column, store
+
+Base = store()
+
+
+class Order(Base):
+    revision = Column(int)
+    __mapper_args__ = {"version_id_col": revision, "other": 1}
+
+
+class Note(Base):
+    text = Column(str)
+    plain = 1
+    __mapper_args__ = {"version_id_col": plain}
+
+
+class Twice(Base):
+    revision = Column(int)
+    __mapper_args__ = {"version_id_col": revision}
+    __mapper_args__ = {"version_id_col": revision}
+"#;
+    assert_eq!(
+        stored(&[("models.py", models)]),
+        [
+            r#"{"id":"stored:models-note","class":{"module":"models","name":"Note"},"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:11 class Note(Base):",
+            r#"{"id":"stored:models-order","class":{"module":"models","name":"Order"},"version":"revision","rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:6 class Order(Base):",
+            r#"{"id":"stored:models-twice","class":{"module":"models","name":"Twice"},"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:17 class Twice(Base):",
+        ]
+    );
+}
+
+#[test]
+fn r3_isolation_level_is_a_setting_from_either_call() {
+    let made =
+        "from frame import make\n\nENGINE = make(\"db\", isolation_level=\"SERIALIZABLE\")\n";
+    assert_eq!(
+        facts(&[("app.py", made)]),
+        [
+            r#"{"id":"setting:frame-isolation-level","name":"isolation_level","value":"\"SERIALIZABLE\"","site":"site:app-callee-make","rule":"frame/rule:setting-frame-make-isolation-level"}"#,
+            "  @app.py:3 ENGINE = make(\"db\", isolation_level=\"SERIALIZABLE\")",
+        ]
+    );
+    let app = "from frame import App\n\napp = App(isolation_level=\"repeatable_read\")\n";
+    assert_eq!(
+        facts(&[("app.py", app)]),
+        [
+            r#"{"id":"setting:frame-isolation-level","name":"isolation_level","value":"\"repeatable_read\"","site":"site:app-callee-app","rule":"frame/rule:setting-frame-app-isolation-level"}"#,
+            "  @app.py:3 app = App(isolation_level=\"repeatable_read\")",
+        ]
+    );
+}
+
+#[test]
+fn r3_an_isolation_level_set_twice_gives_no_setting() {
+    let app = "from frame import App, make\n\nENGINE = make(isolation_level=\"SERIALIZABLE\")\napp = App(isolation_level=\"READ COMMITTED\")\n";
+    assert_eq!(facts(&[("app.py", app)]), Vec::<String>::new());
+}
+
+/// The text of `isolation-unknown`: the value as written, the levels
+/// known, and the fix.
+#[test]
+fn r3_an_unknown_isolation_level_is_an_error() {
+    let app = "from frame import make\n\nENGINE = make(isolation_level=\"SNAPSHOT\")\n";
+    assert_eq!(
+        facts(&[("app.py", app)]),
+        [
+            r#"{"id":"setting:frame-isolation-level","name":"isolation_level","value":"\"SNAPSHOT\"","site":"site:app-callee-make","rule":"frame/rule:setting-frame-make-isolation-level"}"#,
+            "  @app.py:3 ENGINE = make(isolation_level=\"SNAPSHOT\")",
+            "IsolationUnknown the isolation level is set to `\"SNAPSHOT\"`, which names no level the \
+             model knows: READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ, SERIALIZABLE or \
+             AUTOCOMMIT; set `isolation_level` to one of them as a literal",
+        ]
+    );
+    let (_, problems) = analysed(&[("app.py", app)]);
+    assert_eq!(
+        problems
+            .iter()
+            .map(|problem| (problem.id.as_ref().map(Id::as_str), problem.code.severity()))
+            .collect::<Vec<_>>(),
+        [(
+            Some("fx/unit:fx/setting:frame-isolation-level"),
+            mental_model::Severity::Error
+        )]
     );
 }

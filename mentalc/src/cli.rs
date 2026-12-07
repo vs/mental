@@ -48,13 +48,15 @@ pub(crate) fn print_text(out: &mut dyn Write, built: &Built) -> io::Result<()> {
                 out,
                 "wrote .mental/ (build units: {units}, pins: {pins}, sites: {all}: resolved \
                  {resolved}, external {external}, unresolved {unresolved}; facts: entries {}, \
-                 effects {}, fields {}, calls {}, configs {}, settings {}, obligations {})",
+                 effects {}, fields {}, calls {}, configs {}, settings {}, stored {}, obligations \
+                 {})",
                 facts.entries,
                 facts.effects,
                 facts.fields,
                 facts.calls,
                 facts.configs,
                 facts.settings,
+                facts.stored,
                 facts.obligations
             )
         }

@@ -231,8 +231,8 @@ fn what_toml_or_its_fields_reject_is_reported() {
     );
     assert_eq!(
         check(&format!("{HEAD}color = 1\n")),
-        "line 4: unknown field `color`, expected one of `package`, `versions`, `closed`, `inert`, \
-         `slot`, `effect`, `store`, `type`, `config`, `setting`"
+        "line 4: unknown field `color`, expected one of `package`, `versions`, `database`, \
+         `isolation`, `closed`, `inert`, `slot`, `effect`, `store`, `type`, `config`, `setting`"
     );
     assert_eq!(
         check(&format!(
@@ -272,5 +272,125 @@ fn a_declaration_says_whether_it_is_closed_or_inert() {
         )),
         "say `closed = true` when the rules list every effect and slot of the package, or \
          `inert = true` when it has none: a declaration that is neither is not read yet"
+    );
+}
+
+/// The fields stage 3 reads reach the rules: an effect's `inserts`, a
+/// store's defaults, unique fields and version, and what a setting means
+/// and raises.
+#[test]
+fn the_fields_of_stage_3_reach_the_rules() {
+    let text = format!(
+        "{HEAD}\
+         [[effect]]\nsymbol = \"lib.orm:Session.add\"\neffect = \"write\"\ninserts = \"arg:0\"\n\
+         [[store]]\nsymbol = \"lib.orm:base\"\nfield = \"lib.orm:Column\"\ndefault_by = \"kw:default\"\n\
+         unique_by = [\"kw:unique\", \"kw:primary_key\"]\nunique_raises = \"lib.errors:Duplicate\"\n\
+         version_by = {{ attribute = \"__mapper_args__\", key = \"version_id_col\" }}\n\
+         version_raises = \"lib.errors:Stale\"\n\
+         [[setting]]\nsymbol = \"lib:engine\"\nname = \"isolation_level\"\nvalue = \"kw:isolation_level\"\n\
+         means = \"isolation\"\nraises = \"lib.errors:Serialization\"\n"
+    );
+    let declared = read_declaration("lib.toml", &text).unwrap();
+    let errors = |name: &str| Definition {
+        module: "lib.errors".to_owned(),
+        name: name.to_owned(),
+    };
+    let kinds: Vec<&RuleKind> = declared.rules.iter().map(|rule| &rule.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            &RuleKind::Effect {
+                effect: EffectKind::Write,
+                pending: false,
+                on: None,
+                raises: BTreeSet::new(),
+                timeout: None,
+                inserts: Some(Selector::Arg(0)),
+            },
+            &RuleKind::Setting {
+                name: "isolation_level".to_owned(),
+                value: SettingValue::From(Selector::Kw("isolation_level".to_owned())),
+                means: Some(Means::Isolation),
+                raises: Some(errors("Serialization")),
+            },
+            &RuleKind::Store {
+                field: Definition {
+                    module: "lib.orm".to_owned(),
+                    name: "Column".to_owned(),
+                },
+                written_by: None,
+                default_by: Some(Selector::Kw("default".to_owned())),
+                unique_by: BTreeSet::from([
+                    Selector::Kw("primary_key".to_owned()),
+                    Selector::Kw("unique".to_owned()),
+                ]),
+                unique_raises: Some(errors("Duplicate")),
+                version_by: Some(VersionBy {
+                    attribute: "__mapper_args__".to_owned(),
+                    key: "version_id_col".to_owned(),
+                }),
+                version_raises: Some(errors("Stale")),
+            },
+        ]
+    );
+}
+
+/// A database's declaration names its default isolation level alone, and
+/// reads to one setting rule about no symbol, under no version range.
+#[test]
+fn a_database_declares_its_default_isolation_level() {
+    let declared = read_declaration(
+        "postgres.toml",
+        "database = \"postgres\"\nisolation = \"read-committed\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        declared,
+        Declared {
+            package: "postgres".to_owned(),
+            versions: None,
+            closed: false,
+            inert: false,
+            rules: vec![Rule {
+                id: Id::parse("postgres/rule:setting-isolation-level").unwrap(),
+                symbol: None,
+                member: None,
+                kind: RuleKind::Setting {
+                    name: "isolation_level".to_owned(),
+                    value: SettingValue::Level(IsolationLevel::ReadCommitted),
+                    means: Some(Means::Isolation),
+                    raises: None,
+                },
+                source: Source::Extractor,
+            }],
+        }
+    );
+}
+
+#[test]
+fn a_database_declaration_names_its_level_and_nothing_else() {
+    let database = "database = \"postgres\"\n";
+    let level = "isolation = \"read-committed\"\n";
+    let either = "a declaration names a package by `package` and `versions`, or a database by \
+                  `database` and `isolation` alone";
+    for text in [
+        database.to_owned(),
+        format!("{database}{level}versions = \">=1\"\n"),
+        format!("{database}{level}closed = true\n"),
+        format!("{database}{level}[[effect]]\nsymbol = \"lib:f\"\neffect = \"clock\"\n"),
+        format!("{OPEN}{level}closed = true\n"),
+        "versions = \">=1\"\nclosed = true\n".to_owned(),
+        "package = \"lib\"\nclosed = true\n".to_owned(),
+    ] {
+        assert_eq!(check(&text), either, "{text}");
+    }
+    assert_eq!(
+        check(&format!("database = \"Postgres\"\n{level}")),
+        "`Postgres` is no normalized package name"
+    );
+    assert_eq!(
+        check(&format!("{database}isolation = \"snapshot\"\n")),
+        "line 2: unknown variant `snapshot`, expected one of `read-uncommitted`, \
+         `read-committed`, `repeatable-read`, `serializable`, `autocommit`"
     );
 }

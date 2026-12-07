@@ -36,12 +36,21 @@ pub struct Installed<'a> {
 pub(crate) fn named(declared: &Declared) -> impl Iterator<Item = (&Definition, bool)> {
     declared.rules.iter().flat_map(|rule| {
         let own = match &rule.symbol {
-            Symbol::Definition(at) => Some((at, true)),
-            Symbol::PackType(_) => None,
+            Some(Symbol::Definition(at)) => Some((at, true)),
+            Some(Symbol::PackType(_)) | None => None,
         };
         let others: Vec<&Definition> = match &rule.kind {
             RuleKind::Effect { raises, .. } => raises.iter().collect(),
-            RuleKind::Store { field, .. } => vec![field],
+            RuleKind::Store {
+                field,
+                unique_raises,
+                version_raises,
+                ..
+            } => [Some(field), unique_raises.as_ref(), version_raises.as_ref()]
+                .into_iter()
+                .flatten()
+                .collect(),
+            RuleKind::Setting { raises, .. } => raises.iter().collect(),
             RuleKind::Type {
                 gives: Symbol::Definition(at),
                 ..
@@ -51,8 +60,7 @@ pub(crate) fn named(declared: &Declared) -> impl Iterator<Item = (&Definition, b
                 ..
             }
             | RuleKind::Slot(_)
-            | RuleKind::Config { .. }
-            | RuleKind::Setting { .. } => Vec::new(),
+            | RuleKind::Config { .. } => Vec::new(),
         };
         own.into_iter()
             .chain(others.into_iter().map(|at| (at, false)))
@@ -71,7 +79,8 @@ pub(crate) fn named(declared: &Declared) -> impl Iterator<Item = (&Definition, b
 /// # Panics
 ///
 /// When `found` lacks a definition [`named`] gives: the caller asks the
-/// checker for each.
+/// checker for each; or when `declared` is a database's, which no unit
+/// installs.
 pub(crate) fn generate(
     declared: &Declared,
     installed: &Installed,
@@ -79,7 +88,11 @@ pub(crate) fn generate(
     found: &BTreeMap<&Definition, BTreeSet<Outcome>>,
 ) -> Result<Generated, Vec<Diagnostic>> {
     let file = format!("packs/python/{}.toml", declared.package);
-    if !declared.versions.contains(installed.version) {
+    let versions = declared
+        .versions
+        .as_ref()
+        .expect("only a package's declaration is checked against what a unit installs");
+    if !versions.contains(installed.version) {
         return Err(vec![Diagnostic {
             id: Some(installed.record.clone()),
             code: Code::DeclarationVersion,
@@ -88,7 +101,7 @@ pub(crate) fn generate(
                 "{} {} lies outside the versions `{}` that the declaration `{file}` was \
                  written for; use a version in that range, or extend the declaration after \
                  checking it against {}",
-                declared.package, installed.version, declared.versions, installed.version
+                declared.package, installed.version, versions, installed.version
             ),
         }]);
     }
@@ -134,7 +147,18 @@ pub(crate) fn generate(
     if !missing.is_empty() {
         return Err(missing);
     }
-    Ok(Generated {
+    Ok(pack(declared, Some(installed.version), generator))
+}
+
+/// The pack of a database's declaration, which names no symbol to check
+/// and no version.
+#[must_use]
+pub fn generate_database(declared: &Declared, generator: &str) -> Generated {
+    pack(declared, None, generator)
+}
+
+fn pack(declared: &Declared, version: Option<&str>, generator: &str) -> Generated {
+    Generated {
         pack: Pack {
             id: Id::root(
                 &slugify(&declared.package)
@@ -142,7 +166,7 @@ pub(crate) fn generate(
             ),
             ecosystem: "python".to_owned(),
             package: declared.package.clone(),
-            version: installed.version.to_owned(),
+            version: version.map(str::to_owned),
             generator: generator.to_owned(),
             class: if declared.inert {
                 PackClass::Inert
@@ -153,7 +177,7 @@ pub(crate) fn generate(
             source: Source::Extractor,
         },
         rules: declared.rules.clone(),
-    })
+    }
 }
 
 /// Where the checker found a name that is not `at` of the declared

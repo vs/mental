@@ -180,6 +180,10 @@ fn stage_two(
         found
             .packs
             .extend(packs.into_iter().map(|(record, _)| record));
+        if !facts.stored.is_empty() {
+            found.packs.push(packs::database(&unit.id, &shipped));
+        }
+        found.facts.stored.extend(facts.stored);
     }
     Ok(found)
 }

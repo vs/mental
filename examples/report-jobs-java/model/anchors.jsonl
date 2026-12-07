@@ -486,6 +486,8 @@
 {"id":"reports/unit:reports/site:app-reporttasks-init-write-receiver-this-queue","path":"src/main/java/app/ReportTasks.java","lines":[37,37],"quote":"        this.queue = queue;"}
 {"id":"reports/unit:reports/site:app-reporttasks-init-write-receiver-this-reports","path":"src/main/java/app/ReportTasks.java","lines":[35,35],"quote":"        this.reports = reports;"}
 {"id":"reports/unit:reports/site:app-reporttasks-init-write-receiver-this-webhookurl","path":"src/main/java/app/ReportTasks.java","lines":[39,39],"quote":"        this.webhookUrl = webhookUrl;"}
+{"id":"reports/unit:reports/stored:app-order","path":"src/main/java/app/Order.java","lines":[11,11],"quote":"public class Order {"}
+{"id":"reports/unit:reports/stored:app-report","path":"src/main/java/app/Report.java","lines":[15,15],"quote":"public class Report {"}
 {"id":"reports/worker/beh:generatereport","path":"src/main/java/app/ReportTasks.java","lines":[47,47],"quote":"    public void generateReport(String reportId, @Header(\"retries\") int retries) {"}
 {"id":"reports/worker/beh:generatereport/move:callee-reports-save-0","path":"src/main/java/app/ReportTasks.java","lines":[53,53],"quote":"        reports.save(report);"}
 {"id":"reports/worker/beh:generatereport/move:callee-reports-save-1","path":"src/main/java/app/ReportTasks.java","lines":[74,74],"quote":"            reports.save(report);"}
