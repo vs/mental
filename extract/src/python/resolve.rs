@@ -271,14 +271,14 @@ impl Resolver {
         else {
             return Called::NotACall;
         };
-        let callee = call.func.inferred_type(model);
-        if call.func.is_subscript_expr() {
-            return if let Some(Type::GenericAlias(_)) = callee {
+        if let Some(subscript) = call.func.as_subscript_expr() {
+            return if let Some(Type::ClassLiteral(_)) = subscript.value.inferred_type(model) {
                 Called::Class(call.func.range())
             } else {
                 Called::Unnamed
             };
         }
+        let callee = call.func.inferred_type(model);
         if let Some(Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)) = callee {
             return Called::Class(call.func.range());
         }
@@ -456,9 +456,9 @@ enum Called {
     Runs(Targets),
     /// The site is a decorator that is not a call.
     NotACall,
-    /// A subscript that is no subscripted class, as `handlers[0]`: a callee
-    /// with no name, since the checker is asked at what is subscripted, and
-    /// only a subscripted class, as `Repo[A]`, is what its name names.
+    /// A subscript of anything but a class, as `handlers[0]`: a callee with
+    /// no name, since the checker is asked at what is subscripted, and only
+    /// a class, as `Repo` in `Repo[A]`, is what its name names.
     Unnamed,
 }
 

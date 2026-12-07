@@ -94,4 +94,6 @@ def made[T: Shape](kind: type[T]):
 def subscripted(repos: dict[str, type[Shape]]):
     Repo[int]()  # $ callee=resolve-outcomes-subscripted-callee-repo@resolved:resolve.helpers:Repo
     repos["square"]()  # $ callee=resolve-outcomes-subscripted-callee-repos@unresolved:dynamic
+    aliases = (Repo[int], Repo[str])
+    aliases[0]()  # $ callee=resolve-outcomes-subscripted-callee-aliases@unresolved:dynamic
     os.fspath(Marker)  # $ callee=resolve-outcomes-subscripted-callee-os-fspath@external:stdlib:os:fspath escape=resolve-outcomes-subscripted-escape-marker@resolved:resolve.helpers:Marker
