@@ -4,12 +4,14 @@
 
 mod anchor;
 mod build;
+mod mechanical;
 mod pack;
 mod python;
 
 pub use build::{
     BuildModel, LeftOut, Member, ProjectFiles, Root, Workspace, build_model, workspace,
 };
+pub use mechanical::{Mechanical, mechanical};
 pub use pack::{
     DeclarationError, Declared, Generated, Installed, generate_database, read_declaration,
 };

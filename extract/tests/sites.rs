@@ -3,7 +3,7 @@
 //! its lines, an independent count of every site, and report-jobs against
 //! its hand-written reference; with report-jobs' own environment, every
 //! declaration of `packs/` checked into its pack, and the facts those packs
-//! give equal to the reference.
+//! give, and stage 3's records derived from them, equal to the reference.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -12,11 +12,11 @@ use std::process::Command;
 
 use mental_extract::{
     Analysis, Declaration, Declared, DistRecord, Environment, Generated, LeftOut, PythonFile,
-    Reached, ResolveError, Sites, UsedPack, analyse, reached_packs, read_declaration,
+    Reached, ResolveError, Sites, UsedPack, analyse, mechanical, reached_packs, read_declaration,
 };
 use mental_model::{
-    Anchor, BuildUnit, Code, Definition, Diagnostic, External, Id, Origin, Outcome, Package, Pin,
-    Python, PythonFrom, Reason, Site, SiteKind, Source, jsonl,
+    Anchor, BuildUnit, Code, Definition, Diagnostic, External, Id, Kind, Origin, Outcome, Package,
+    Pin, Python, PythonFrom, Reason, Site, SiteKind, Source, jsonl,
 };
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{Decorator, ExceptHandler, Expr, PySourceType, Stmt};
@@ -838,6 +838,42 @@ fn report_jobs_facts_equal_the_reference() {
             )],
             "`WEBHOOK_URL` is read at module level of `app.tasks`, which entry points reach"
         );
+    });
+}
+
+/// Step 5 of milestone 3: from the facts and sites report-jobs' code gives,
+/// stage 3's entities, stores, ports and state variables, with their
+/// anchors, equal the reference.
+#[test]
+fn r4_report_jobs_entities_stores_ports_and_vars_equal_the_reference() {
+    let Some(project) = report_jobs() else {
+        return;
+    };
+    with_report_jobs_packs(&project, None, |analysis, _, generated| {
+        let records = pack_records(generated);
+        let facts = analysis.facts(&used(&records, generated));
+        let derived = mechanical(&facts, &analysis.sites().sites);
+        let reference = |name: &str| {
+            fs::read_to_string(project.dir.join("model").join(name)).expect("the reference has it")
+        };
+        assert_eq!(jsonl::write(&derived.entities), reference("entity.jsonl"));
+        assert_eq!(jsonl::write(&derived.stores), reference("store.jsonl"));
+        assert_eq!(jsonl::write(&derived.ports), reference("port.jsonl"));
+        assert_eq!(
+            jsonl::write(&derived.state_vars),
+            reference("state_var.jsonl")
+        );
+        let anchors: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
+            .expect("the reference's anchors are canonical")
+            .into_iter()
+            .filter(|anchor| {
+                matches!(
+                    anchor.id.kind(),
+                    Some(Kind::Store | Kind::Port | Kind::StateVar)
+                )
+            })
+            .collect();
+        assert_eq!(jsonl::write(&derived.anchors), jsonl::write(&anchors));
     });
 }
 

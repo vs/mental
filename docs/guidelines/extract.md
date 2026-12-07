@@ -4,7 +4,7 @@
 
 ## One job
 
-`extract` turns build files and Python source files into facts, in `model` types: the build model (stage 1 of the [specification](../specification.md#5-stage-1-the-build-model)), then reference sites with their outcomes, the call graph, obligations (branch points), effects, state variables and their write sites, and entry points through pack slots (stage 2). It lists every reference site itself and asks a type checker, ty, what each one points to.
+`extract` turns build files and Python source files into facts, in `model` types: the build model (stage 1 of the [specification](../specification.md#5-stage-1-the-build-model)), then reference sites with their outcomes, the call graph, obligations (branch points), effects, state variables and their write sites, and entry points through pack slots (stage 2); then, from those facts and sites alone, the mechanical model (stage 3 of the [specification](../specification.md#8-stage-3-the-mechanical-model)): entities, stores, ports and state variables. It lists every reference site itself and asks a type checker, ty, what each one points to.
 
 **It never:** calls an LLM; names an abstraction; guesses dynamic behavior (a guess belongs to Link and is marked `heuristic` there); touches the file system in its own code or runs a process; lets a ruff or ty type escape its API; names a library in Rust code; resolves a reference by rules of its own.
 
@@ -29,10 +29,13 @@ extract/
       lookup.rs     the pack lookup across a unit: types rules give, stored classes and fields, members
       gate.rs       sites + facts -> counting gaps by root cause, from what each entry point reaches
       entries.rs  effects.rs  fields.rs  calls.rs  config.rs  settings.rs     sites + packs -> facts
+    mechanical.rs   pub fn mechanical(facts, sites) -> Mechanical: stage 3 of every build unit at once
+    mechanical/
+      entities.rs   facts + sites -> entities, stores, ports, state variables
   tests/            fixtures/<category>/<case>.py, fixtures/report_jobs.py, public-API tests
 ```
 
-A second language later is a sibling of `python/` that emits the same `model` facts. There is no language-neutral layer.
+A second language later is a sibling of `python/` that emits the same `model` facts. Stage 3 is the one language-neutral layer: `mechanical/` reads facts and sites only, in `model` types, with no ruff or ty type, no syntax tree and nothing of Python's, so Java's facts feed the same code (`tests/mechanical.rs` derives both references' records from their facts).
 
 ## Dependency allowlist
 

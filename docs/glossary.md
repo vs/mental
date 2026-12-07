@@ -25,6 +25,8 @@ Most examples come from the sample repository in [`examples/report-jobs`](../exa
 - *Examples:* the `api` service, a worker process, the Postgres server, the `reports` table, the user, the function `create_report`, a lock.
 - *Test:* if you can ask "what goes in and out of it?", it is an entity.
 
+**Service.** *Proposed (milestone 3 step 1).* An entity that runs the code. In stage 3 a service holds the entry points of one kind in one build unit, each as a provided port: `api` (routes), `worker` (tasks), `scheduler` (schedules) or `command` (commands), with the unit's slug added when two units have entry points of that kind (`api-web`). Its required ports are what its handlers' own effects touch: a store, a configuration read, an entry point it starts, or a literal it names.
+
 **Boundary and interior.** The boundary is the set of an entity's ports. The interior is what is inside: child entities and the wires between them. A *closed* entity shows only its boundary. An *open* entity shows its interior too. Opening an entity must explain every one of its ports: each port is connected to something inside, or the gap is reported.
 
 **Type and instance.** A type is a kind of entity described once, such as "Celery worker". An instance is one concrete copy that exists in a run. Version one runs each entity as one instance, with the entity's ID. Runs act on instances.
