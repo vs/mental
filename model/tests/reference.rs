@@ -5,10 +5,10 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Anchor, Behavior, BuildUnit, Call, Config, Effect, Entity, EntityKind, Entry, EntryKind,
-    Evidence, Field, Id, IsolationFrom, IsolationLevel, Kind, Machine, Move, Obligation, Pin, Port,
-    PortKind, PortOn, Predicate, PredicateFrom, Runs, Setting, Site, StandsFor, StateVar, Store,
-    Touched, TransitionFrom, Verdict, Written, jsonl,
+    Anchor, Behavior, BuildUnit, Call, Config, EdgeWhen, Effect, Entity, EntityKind, Entry,
+    EntryKind, Evidence, External, Field, Id, IsolationFrom, IsolationLevel, Kind, Machine, Move,
+    Obligation, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Runs, Setting,
+    Site, StandsFor, StateVar, Store, Touched, TransitionFrom, Verdict, Written, jsonl,
 };
 
 /// One example: its reference records and every file its anchors quote.
@@ -246,6 +246,14 @@ impl Facts {
         for setting in &self.settings {
             named.push(&setting.site);
         }
+        named.extend(self.stage_3_references());
+        named
+    }
+
+    /// Every ID a stage 3 record holds that names a record of the build
+    /// unit or of its stage 3.
+    fn stage_3_references(&self) -> Vec<&Id> {
+        let mut named: Vec<&Id> = Vec::new();
         for entity in &self.entities {
             if let EntityKind::Service { unit } = &entity.kind {
                 named.push(unit);
@@ -287,6 +295,13 @@ impl Facts {
             }
             for edge in &behavior.edges {
                 named.extend(edge.from.iter().chain(&edge.to));
+                if let Some(EdgeWhen::Raises(External {
+                    package: Package::Pin(pin),
+                    ..
+                })) = &edge.when
+                {
+                    named.push(pin);
+                }
             }
         }
         for record in &self.moves {
@@ -301,6 +316,14 @@ impl Facts {
                     }
                     | Evidence::Lock { node: id }
                     | Evidence::Conditional { node: id } => named.push(id),
+                    Evidence::Unique {
+                        raises:
+                            External {
+                                package: Package::Pin(pin),
+                                ..
+                            },
+                        ..
+                    } => named.push(pin),
                     Evidence::Isolation {
                         from: IsolationFrom::Default(_),
                         ..
@@ -341,6 +364,12 @@ fn a_fact_names_only_records_of_its_reference() {
                 .unwrap()
                 .into_iter()
                 .map(|unit| unit.id),
+        );
+        known.extend(
+            jsonl::read::<Pin>(reference.pins)
+                .unwrap()
+                .into_iter()
+                .map(|pin| pin.id),
         );
         known.extend(facts.nodes().cloned());
         for named in facts.references() {
