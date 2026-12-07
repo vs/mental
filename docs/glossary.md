@@ -95,6 +95,7 @@ In the Git example the repository is an entity even though it is "just a directo
 - **Open port:** a required port that nothing in the model is wired to. Closing the model gives it a stub.
 - **Exposure:** whether a provided port can be reached from outside the system (`external`) or only from inside (`internal`). It is decided from infrastructure files and framework rules, never guessed.
 - **Slot:** a place in a framework's model where the framework calls your code. FastAPI owns the socket and the router; your handler fills the slot for `POST /reports`. Slots are how provided ports are found.
+- **Route:** an entry point an HTTP request reaches: its handler, its method, its path as the decorator writes it, and its **router**, the object it is registered on, such as a `FastAPI` app or an `APIRouter`. *Example:* `POST /reports` on the router `app` of `app.api`. The full path, with the router's prefix, is composed only when a client is linked to the route.
 
 ## State
 

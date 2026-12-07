@@ -27,7 +27,7 @@ const OPEN: &str = "package = \"lib\"\nversions = \">=1\"\n";
 fn a_declaration_with_one_rule_of_each_kind_reads() {
     let text = format!(
         "{HEAD}\
-         [[slot]]\nsymbol = \"lib.app:App.route\"\nentry = \"route\"\nhandler = \"decorated\"\nmethod = \"GET\"\npath = \"arg:0\"\n\
+         [[slot]]\nsymbol = \"lib.app:App.route\"\nentry = \"route\"\nhandler = \"decorated\"\nmethod = \"GET\"\npath = \"arg:0\"\nrouter = \"receiver\"\n\
          [[slot]]\nsymbol = \"lib.app:App.task\"\nentry = \"task\"\nhandler = \"decorated\"\nretry_delay = {{ from = \"kw:delay\", unit = \"s\" }}\n\
          [[slot]]\nsymbol = \"lib.app:App.conf\"\nmember = \"beat\"\nentry = \"schedule\"\neach = \"assigned\"\nname = \"key\"\nruns = \"item:task\"\nevery = {{ from = \"item:every\", unit = \"ms\" }}\n\
          [[slot]]\nsymbol = \"lib.cli:Group.command\"\nentry = \"command\"\nhandler = \"decorated\"\nname = \"decorated:name\"\n\
@@ -158,6 +158,13 @@ fn a_slot_takes_exactly_the_fields_of_its_entry() {
     assert_eq!(
         check(&slot("route", "method = \"GET\"\npath = \"arg:0\"\n")),
         "a route slot on `lib:s` needs `handler`"
+    );
+    assert_eq!(
+        check(&slot(
+            "task",
+            "handler = \"decorated\"\nrouter = \"receiver\"\n"
+        )),
+        "a task slot on `lib:s` takes no `router`"
     );
     assert_eq!(
         check(&slot("task", "name = \"decorated\"\n")),

@@ -29,7 +29,11 @@ pub enum EntryKind {
     Route {
         handler: Definition,
         method: String,
+        /// The decorator's argument alone, with no prefix of its router.
         path: String,
+        /// The definition of the object the route is registered on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        router: Option<Definition>,
     },
     /// A function a message starts: a Celery task, a queue listener.
     Task {

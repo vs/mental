@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use mental_model::{
     Access, Anchor, Call, Code, Config, Definition, Diagnostic, Effect, EffectKind, Entry,
     EntryKind, External, Field, Id, Lines, Location, Measure, Obligation, ObligationKind, Pack,
-    PackClass, PackUse, Package, Rule, RuleKind, Runs, Selector, Setting, Slot, Source, Symbol,
-    Touched, Unit, When, Written, jsonl,
+    PackClass, PackUse, Package, RouterSelector, Rule, RuleKind, Runs, Selector, Setting, Slot,
+    Source, Symbol, Touched, Unit, When, Written, jsonl,
 };
 use proptest::prelude::*;
 
@@ -53,11 +53,14 @@ fn runs() -> impl Strategy<Value = Runs> {
 fn entry_kind() -> impl Strategy<Value = EntryKind> {
     let optional = || prop::option::of(text());
     prop_oneof![
-        (definition(), text(), text()).prop_map(|(handler, method, path)| EntryKind::Route {
-            handler,
-            method,
-            path
-        }),
+        (definition(), text(), text(), prop::option::of(definition())).prop_map(
+            |(handler, method, path, router)| EntryKind::Route {
+                handler,
+                method,
+                path,
+                router,
+            }
+        ),
         (
             definition(),
             optional(),
@@ -288,11 +291,18 @@ fn symbol() -> impl Strategy<Value = Symbol> {
 fn slot() -> impl Strategy<Value = Slot> {
     let maybe = || prop::option::of(selector());
     prop_oneof![
-        (selector(), text(), selector()).prop_map(|(handler, method, path)| Slot::Route {
-            handler,
-            method,
-            path
-        }),
+        (
+            selector(),
+            text(),
+            selector(),
+            prop::option::of(Just(RouterSelector::Receiver))
+        )
+            .prop_map(|(handler, method, path, router)| Slot::Route {
+                handler,
+                method,
+                path,
+                router,
+            }),
         (
             selector(),
             maybe(),

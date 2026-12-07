@@ -13,7 +13,8 @@ pub use fact::{
     PackClass, PackUse, Runs, Setting, Touched, Written,
 };
 pub use pack::{
-    Access, Measure, Pack, Rule, RuleKind, Selector, SelectorError, Slot, Symbol, Unit, When,
+    Access, Measure, Pack, RouterSelector, Rule, RuleKind, Selector, SelectorError, Slot, Symbol,
+    Unit, When,
 };
 pub use site::{Checker, Definition, External, Outcome, Package, Reason, Site, SiteKind};
 

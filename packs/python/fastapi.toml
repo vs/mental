@@ -10,6 +10,7 @@ entry = "route"
 handler = "decorated"
 method = "GET"
 path = "arg:0"
+router = "receiver"
 
 [[slot]]
 symbol = "fastapi.applications:FastAPI.post"
@@ -17,6 +18,7 @@ entry = "route"
 handler = "decorated"
 method = "POST"
 path = "arg:0"
+router = "receiver"
 
 [[slot]]
 symbol = "fastapi.applications:FastAPI.put"
@@ -24,6 +26,7 @@ entry = "route"
 handler = "decorated"
 method = "PUT"
 path = "arg:0"
+router = "receiver"
 
 [[slot]]
 symbol = "fastapi.applications:FastAPI.delete"
@@ -31,3 +34,36 @@ entry = "route"
 handler = "decorated"
 method = "DELETE"
 path = "arg:0"
+router = "receiver"
+
+[[slot]]
+symbol = "fastapi.routing:APIRouter.get"
+entry = "route"
+handler = "decorated"
+method = "GET"
+path = "arg:0"
+router = "receiver"
+
+[[slot]]
+symbol = "fastapi.routing:APIRouter.post"
+entry = "route"
+handler = "decorated"
+method = "POST"
+path = "arg:0"
+router = "receiver"
+
+[[slot]]
+symbol = "fastapi.routing:APIRouter.put"
+entry = "route"
+handler = "decorated"
+method = "PUT"
+path = "arg:0"
+router = "receiver"
+
+[[slot]]
+symbol = "fastapi.routing:APIRouter.delete"
+entry = "route"
+handler = "decorated"
+method = "DELETE"
+path = "arg:0"
+router = "receiver"

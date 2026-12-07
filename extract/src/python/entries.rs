@@ -5,14 +5,14 @@
 //! registers nothing: the extractor does not guess it.
 
 use mental_model::{
-    Definition, Entry, EntryKind, Id, Kind, Measure, RuleKind, Runs, Selector, SiteKind, Slot,
-    Source, slugify,
+    Definition, Entry, EntryKind, Id, Kind, Measure, Outcome, RouterSelector, RuleKind, Runs,
+    Selector, SiteKind, Slot, Source, slugify,
 };
 use ruff_python_ast::Expr;
 use ruff_text_size::{Ranged, TextRange};
 
 use super::PythonFile;
-use super::facts::{Context, Kept, Place, Syntax, Value, select};
+use super::facts::{Context, Kept, Place, Syntax, Value, receiver, select};
 
 /// A timer, before the task it starts is known by its entry.
 pub(super) struct Scheduled {
@@ -47,7 +47,7 @@ pub(super) fn entries(
                 let RuleKind::Slot(slot) = &rule.kind else {
                     continue;
                 };
-                let Some((kind, handler)) = registered(slot, &place, context.text) else {
+                let Some((kind, handler)) = registered(slot, &place, context) else {
                     continue;
                 };
                 let words = format!("{} {}.{}", kind_word(&kind), handler.module, handler.name);
@@ -150,7 +150,12 @@ pub(super) fn schedules(
 }
 
 /// What `slot` registers at `place`, with the handler that names it.
-fn registered(slot: &Slot, place: &Place<'_>, text: &str) -> Option<(EntryKind, Definition)> {
+fn registered(
+    slot: &Slot,
+    place: &Place<'_>,
+    context: &Context,
+) -> Option<(EntryKind, Definition)> {
+    let text = context.text;
     let take = |selector: &Selector| select(selector, place, text);
     let string = |selector: &Selector| take(selector)?.string();
     match slot {
@@ -158,12 +163,19 @@ fn registered(slot: &Slot, place: &Place<'_>, text: &str) -> Option<(EntryKind, 
             handler,
             method,
             path,
+            router,
         } => {
             let handler = take(handler)?.definition()?;
             let kind = EntryKind::Route {
                 handler: handler.clone(),
                 method: method.clone(),
                 path: string(path)?,
+                router: router.and_then(|RouterSelector::Receiver| {
+                    match context.defined(receiver(place)?)? {
+                        Outcome::Resolved(at) => Some(at),
+                        Outcome::External(_) | Outcome::Unresolved { .. } => None,
+                    }
+                }),
             };
             Some((kind, handler))
         }

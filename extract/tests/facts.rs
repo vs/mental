@@ -31,6 +31,14 @@ method = "POST"
 path = "arg:0"
 
 [[slot]]
+symbol = "frame:Router.get"
+entry = "route"
+handler = "decorated"
+method = "GET"
+path = "arg:0"
+router = "receiver"
+
+[[slot]]
 symbol = "frame:App.task"
 entry = "task"
 handler = "decorated"
@@ -189,7 +197,10 @@ fn analysed_with(
 ) -> (Facts, Vec<Diagnostic>, Vec<Diagnostic>) {
     let project = TempDir::new().expect("a temporary directory can be made");
     for (path, text) in files {
-        fs::write(project.path().join(path), text).expect("the project is writable");
+        let path = project.path().join(path);
+        let folder = path.parent().expect("a file is in a folder");
+        fs::create_dir_all(folder).expect("the project is writable");
+        fs::write(path, text).expect("the project is writable");
     }
     symlink(dir().join(".venv"), project.path().join(".venv")).expect("the project is writable");
     let unit = BuildUnit {
@@ -442,6 +453,46 @@ def undecorated_by_frame():
         "  @app.py:13 app.conf.acks = True",
     ];
     assert_eq!(found, expected);
+}
+
+#[test]
+fn r3_router_slots_register_routes_with_their_router() {
+    let app = r#"from frame import Router
+
+r = Router()
+
+
+@r.get("/x")
+def show():
+    pass
+
+
+@Router().get("/y")
+def unnamed():
+    pass
+"#;
+    assert_eq!(
+        facts(&[("app.py", app)]),
+        [
+            r#"{"id":"entry:route-app-show","kind":{"route":{"handler":{"module":"app","name":"show"},"method":"GET","path":"/x","router":{"module":"app","name":"r"}}},"site":"site:app-show-decorator-r-get"}"#,
+            "  @app.py:6 @r.get(\"/x\")",
+            r#"{"id":"entry:route-app-unnamed","kind":{"route":{"handler":{"module":"app","name":"unnamed"},"method":"GET","path":"/y"}},"site":"site:app-unnamed-decorator-router-get"}"#,
+            "  @app.py:11 @Router().get(\"/y\")",
+        ]
+    );
+}
+
+#[test]
+fn r3_a_route_on_an_imported_router_names_its_definition() {
+    let routes = "from frame import Router\n\nr = Router()\n";
+    let api = "from app.routes import r\n\n\n@r.get(\"/x\")\ndef show():\n    pass\n";
+    assert_eq!(
+        facts(&[("app/routes.py", routes), ("app/api.py", api)]),
+        [
+            r#"{"id":"entry:route-app-api-show","kind":{"route":{"handler":{"module":"app.api","name":"show"},"method":"GET","path":"/x","router":{"module":"app.routes","name":"r"}}},"site":"site:app-api-show-decorator-r-get"}"#,
+            "  @app/api.py:4 @r.get(\"/x\")",
+        ]
+    );
 }
 
 #[test]

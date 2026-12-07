@@ -130,6 +130,7 @@ fn facts() -> Facts {
             handler: at("app.api", "handle"),
             method: "GET".to_owned(),
             path: "/".to_owned(),
+            router: None,
         },
         site: id("site:route"),
         source: Source::Extractor,

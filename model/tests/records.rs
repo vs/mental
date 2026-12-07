@@ -131,6 +131,23 @@ fn a_route_names_its_path() {
     );
 }
 
+/// A line reads only when it is written back to the same bytes.
+#[test]
+fn a_route_may_name_its_router() {
+    assert_eq!(
+        check::<Entry>(
+            r#"{"id":"shop/unit:shop/entry:route-shop-api-create","kind":{"route":{"handler":{"module":"shop.api","name":"create"},"method":"POST","path":"/orders","router":{"module":"shop.routes","name":"router"}}},"site":"shop/unit:shop/site:shop-api-create-decorator-router-post","source":"extractor"}"#
+        ),
+        "ok"
+    );
+    assert_eq!(
+        check::<Entry>(
+            r#"{"id":"shop/unit:shop/entry:route-shop-api-create","kind":{"route":{"handler":{"module":"shop.api","name":"create"},"method":"POST","path":"/orders"}},"site":"shop/unit:shop/site:shop-api-create-decorator-router-post","source":"extractor"}"#
+        ),
+        "ok"
+    );
+}
+
 #[test]
 fn a_task_takes_no_field_of_a_route() {
     assert_eq!(

@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use mental_model::{
-    Access, Definition, EffectKind, Id, Kind, Measure, Rule, RuleKind, Selector, Slot, Source,
-    Symbol, When, slugify,
+    Access, Definition, EffectKind, Id, Kind, Measure, RouterSelector, Rule, RuleKind, Selector,
+    Slot, Source, Symbol, When, slugify,
 };
 use serde::Deserialize;
 
@@ -213,6 +213,7 @@ struct SlotRow {
     handler: Option<Selector>,
     method: Option<String>,
     path: Option<Selector>,
+    router: Option<RouterSelector>,
     name: Option<Selector>,
     queue: Option<Selector>,
     bound: Option<Selector>,
@@ -391,6 +392,7 @@ impl SlotRow {
             ("handler", self.handler.is_some()),
             ("method", self.method.is_some()),
             ("path", self.path.is_some()),
+            ("router", self.router.is_some()),
             ("name", self.name.is_some()),
             ("queue", self.queue.is_some()),
             ("bound", self.bound.is_some()),
@@ -402,7 +404,7 @@ impl SlotRow {
             ("group", self.group.is_some()),
         ];
         let (entry, takes): (&str, &[&str]) = match self.entry {
-            Entry::Route => ("route", &["handler", "method", "path"]),
+            Entry::Route => ("route", &["handler", "method", "path", "router"]),
             Entry::Task => (
                 "task",
                 &[
@@ -439,6 +441,7 @@ impl SlotRow {
                     .clone()
                     .ok_or_else(|| format!("a route slot on `{}` needs `method`", self.symbol))?,
                 path: need("path", self.path.as_ref())?,
+                router: self.router,
             },
             Entry::Task => Slot::Task {
                 handler: need("handler", self.handler.as_ref())?,

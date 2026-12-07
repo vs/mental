@@ -45,6 +45,7 @@ fn entries() -> Vec<Entry> {
                 handler: definition("shop.api", "create"),
                 method: "POST".to_owned(),
                 path: "/orders".to_owned(),
+                router: Some(definition("shop.api", "app")),
             },
             "shop-api-create-decorator-app-post",
             from_pack("fastapi"),
@@ -259,7 +260,7 @@ fn entries_of_every_kind() {
     insta::assert_snapshot!(text, @r#"
     {"id":"shop/unit:shop/entry:command-shop-cli-retry","kind":{"command":{"handler":{"module":"shop.cli","name":"retry"},"name":"retry","group":"shopctl"}},"site":"shop/unit:shop/site:shop-cli-retry-decorator-shopctl-command","source":{"pack":{"id":"shop/unit:shop/pack:click"}}}
     {"id":"shop/unit:shop/entry:command-shop-main","kind":{"command":{"handler":{"module":"shop.__main__","name":"main"},"name":"main"}},"site":"shop/unit:shop/site:shop-main-main-decorator-click-command","source":{"pack":{"id":"shop/unit:shop/pack:click"}}}
-    {"id":"shop/unit:shop/entry:route-shop-api-create","kind":{"route":{"handler":{"module":"shop.api","name":"create"},"method":"POST","path":"/orders"}},"site":"shop/unit:shop/site:shop-api-create-decorator-app-post","source":{"pack":{"id":"shop/unit:shop/pack:fastapi"}}}
+    {"id":"shop/unit:shop/entry:route-shop-api-create","kind":{"route":{"handler":{"module":"shop.api","name":"create"},"method":"POST","path":"/orders","router":{"module":"shop.api","name":"app"}}},"site":"shop/unit:shop/site:shop-api-create-decorator-app-post","source":{"pack":{"id":"shop/unit:shop/pack:fastapi"}}}
     {"id":"shop/unit:shop/entry:schedule-shop-beat-sweep","kind":{"schedule":{"runs":{"handler":{"module":"shop","name":"Beat.sweep"}},"every":60000}},"site":"shop/unit:shop/site:shop-beat-sweep-decorator-scheduled","source":{"pack":{"id":"shop/unit:shop/pack:spring-context"}}}
     {"id":"shop/unit:shop/entry:schedule-sweep","kind":{"schedule":{"runs":{"entry":"shop/unit:shop/entry:task-shop-tasks-ship"},"name":"sweep","every":300000}},"site":"shop/unit:shop/site:shop-tasks-write-receiver-celery-conf-beat-schedule","source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}
     {"id":"shop/unit:shop/entry:task-shop-listener-receive","kind":{"task":{"handler":{"module":"shop","name":"Listener.receive"},"queue":"orders"}},"site":"shop/unit:shop/site:shop-listener-receive-decorator-rabbitlistener","source":{"pack":{"id":"shop/unit:shop/pack:spring-rabbit"}}}

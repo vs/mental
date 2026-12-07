@@ -83,3 +83,20 @@ fn a_text_that_is_no_selector_is_rejected_whole() {
         );
     }
 }
+
+#[test]
+fn a_route_slot_takes_a_router_selector() {
+    let slot = |router: &str| {
+        format!(
+            r#"{{"route":{{"handler":"decorated","method":"GET","path":"arg:0","router":"{router}"}}}}"#
+        )
+    };
+    let read: Slot = serde_json::from_str(&slot("receiver")).unwrap();
+    assert_eq!(serde_json::to_string(&read).unwrap(), slot("receiver"));
+    assert_eq!(
+        serde_json::from_str::<Slot>(&slot("kw:x"))
+            .unwrap_err()
+            .to_string(),
+        "unknown variant `kw:x`, expected `receiver` at line 1 column 77"
+    );
+}

@@ -142,14 +142,7 @@ pub(super) fn select<'a>(selector: &Selector, place: &Place<'a>, text: &str) -> 
                 .find_positional(*index as usize)
                 .map(Value::Expr)
         }
-        (Selector::Receiver, Place::Write { receiver, .. }) => named(receiver, text),
-        (Selector::Receiver, Place::Decorator { expression, .. }) => {
-            let called = call.map_or(*expression, |call| &*call.func);
-            named(&called.as_attribute_expr()?.value, text)
-        }
-        (Selector::Receiver, Place::Call(call)) => {
-            named(&call.func.as_attribute_expr()?.value, text)
-        }
+        (Selector::Receiver, _) => named(receiver(place)?, text),
         (Selector::Decorated, Place::Decorator { decorated, .. }) => {
             Some(Value::Definition(decorated.clone()))
         }
@@ -174,6 +167,21 @@ pub(super) fn select<'a>(selector: &Selector, place: &Place<'a>, text: &str) -> 
                 .map(|item| Value::Expr(&item.value))
         }
         _ => None,
+    }
+}
+
+/// The object the symbol at `place` is a member of.
+pub(super) fn receiver<'a>(place: &Place<'a>) -> Option<&'a Expr> {
+    match place {
+        Place::Write { receiver, .. } => Some(receiver),
+        Place::Decorator { expression, .. } => {
+            let called = expression
+                .as_call_expr()
+                .map_or(*expression, |call| &*call.func);
+            Some(&called.as_attribute_expr()?.value)
+        }
+        Place::Call(call) => Some(&call.func.as_attribute_expr()?.value),
+        Place::Subscript(_) | Place::Item { .. } => None,
     }
 }
 

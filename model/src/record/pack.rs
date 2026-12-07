@@ -108,6 +108,8 @@ pub enum Slot {
         handler: Selector,
         method: String,
         path: Selector,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        router: Option<RouterSelector>,
     },
     Task {
         handler: Selector,
@@ -135,6 +137,14 @@ pub enum Slot {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<Selector>,
     },
+}
+
+/// Where a route slot takes its router from: the receiver alone, as the
+/// router is what the receiver's name is defined as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RouterSelector {
+    Receiver,
 }
 
 /// How the symbol is read.
