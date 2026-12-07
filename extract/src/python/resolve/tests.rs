@@ -45,3 +45,29 @@ fn a_definition_on_no_search_path_is_not_found() {
         }
     );
 }
+
+#[test]
+fn definitions_with_one_outcome_are_one_target_a_def_when_any_is() {
+    let outcome = |name: &str| {
+        Outcome::Resolved(Definition {
+            module: "m".to_owned(),
+            name: name.to_owned(),
+        })
+    };
+    let found = [
+        (outcome("split"), false),
+        (outcome("split"), true),
+        (outcome("plain"), false),
+        (outcome("plain"), false),
+        (outcome("late"), true),
+        (outcome("late"), false),
+    ];
+    assert_eq!(
+        merged(found.into_iter()),
+        Targets::from([
+            (outcome("late"), true),
+            (outcome("plain"), false),
+            (outcome("split"), true),
+        ])
+    );
+}

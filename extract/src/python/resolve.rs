@@ -6,7 +6,7 @@
 mod packages;
 mod system;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use mental_model::{BuildUnit, Definition, External, Outcome, Package, Pin, Reason, SiteKind};
@@ -164,8 +164,7 @@ impl Resolver {
         asks.iter()
             .map(|ask| {
                 self.targets(goto_declaration(&self.db, program, *ask))
-                    .into_iter()
-                    .map(|(outcome, _)| outcome)
+                    .into_keys()
                     .collect()
             })
             .collect()
@@ -183,8 +182,7 @@ impl Resolver {
         asks.iter()
             .map(|ask| {
                 self.targets(goto_type_definition(&self.db, program, *ask))
-                    .into_iter()
-                    .map(|(outcome, _)| outcome)
+                    .into_keys()
                     .collect()
             })
             .collect()
@@ -220,7 +218,7 @@ impl Resolver {
                         .targets(goto_declaration(&self.db, program, ask))
                         .is_empty()
                     {
-                        BTreeSet::new()
+                        Targets::new()
                     } else {
                         return unresolved(reason);
                     }
@@ -229,6 +227,7 @@ impl Resolver {
                 Called::Runs(_) | Called::NotACall => {
                     self.targets(goto_declaration(&self.db, program, ask))
                 }
+                Called::Unnamed => return unresolved(Reason::Dynamic),
             },
             SiteKind::Import | SiteKind::BaseClass | SiteKind::Escape | SiteKind::HandlerType => {
                 self.targets(goto_declaration(&self.db, program, ask))
@@ -251,15 +250,13 @@ impl Resolver {
     }
 
     /// The outcomes of what ty found, each once.
-    fn targets(
-        &self,
-        found: Option<ty_ide::RangedValue<NavigationTargets>>,
-    ) -> BTreeSet<(Outcome, bool)> {
-        found
-            .into_iter()
-            .flat_map(|targets| targets.value)
-            .map(|target| self.target(target.file(), target.focus_range()))
-            .collect()
+    fn targets(&self, found: Option<ty_ide::RangedValue<NavigationTargets>>) -> Targets {
+        merged(
+            found
+                .into_iter()
+                .flat_map(|targets| targets.value)
+                .map(|target| self.target(target.file(), target.focus_range())),
+        )
     }
 
     /// What runs when the call at `range` is made: the definition of each
@@ -274,9 +271,15 @@ impl Resolver {
         else {
             return Called::NotACall;
         };
-        if let Some(Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)) =
-            call.func.inferred_type(model)
-        {
+        let callee = call.func.inferred_type(model);
+        if call.func.is_subscript_expr() {
+            return if let Some(Type::GenericAlias(_)) = callee {
+                Called::Class(call.func.range())
+            } else {
+                Called::Unnamed
+            };
+        }
+        if let Some(Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)) = callee {
             return Called::Class(call.func.range());
         }
         if let Some(reason) = self.untyped(program, model, call.func.range()) {
@@ -290,9 +293,8 @@ impl Resolver {
                     parsed_module(&self.db, definition.python_file(&self.db)).load(&self.db);
                 let at = definition.focus_range(&self.db, &module);
                 self.target(at.file(), at.range())
-            })
-            .collect();
-        Called::Runs(runs)
+            });
+        Called::Runs(merged(runs))
     }
 
     /// Why ty found nothing a site names.
@@ -337,9 +339,9 @@ impl Resolver {
         model: &SemanticModel,
         at: TextRange,
         ask: TextSize,
-    ) -> BTreeSet<(Outcome, bool)> {
+    ) -> Targets {
         match self.self_class(program, model, at) {
-            Some(class) => BTreeSet::from([class]),
+            Some(class) => Targets::from([class]),
             None => self.targets(goto_type_definition(&self.db, program, ask)),
         }
     }
@@ -451,9 +453,28 @@ enum Called {
     /// type when ty declares the name, else a name nothing defines.
     Untyped(Reason),
     /// The definitions of the signatures ty matched the call with.
-    Runs(BTreeSet<(Outcome, bool)>),
+    Runs(Targets),
     /// The site is a decorator that is not a call.
     NotACall,
+    /// A subscript that is no subscripted class, as `handlers[0]`: a callee
+    /// with no name, since the checker is asked at what is subscripted, and
+    /// only a subscripted class, as `Repo[A]`, is what its name names.
+    Unnamed,
+}
+
+/// The outcome of each definition ty found, with whether it is a `def` or
+/// `class`.
+type Targets = BTreeMap<Outcome, bool>;
+
+/// Definitions with one outcome are one target, as the overloads of a
+/// function are, or a name defined on both sides of `if TYPE_CHECKING:`;
+/// it is a `def` or `class` when any of them is.
+fn merged(found: impl Iterator<Item = (Outcome, bool)>) -> Targets {
+    let mut targets = Targets::new();
+    for (outcome, definition) in found {
+        *targets.entry(outcome).or_default() |= definition;
+    }
+    targets
 }
 
 /// ty's type of the expression at `at`.

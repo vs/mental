@@ -26,8 +26,9 @@ pub(super) struct Listed {
     pub(super) name: String,
     pub(super) range: TextRange,
     /// Where the checker is asked: the start of the last name the site is
-    /// written with. `None` when it is written with no name, as in
-    /// `handlers[0]()` or a star import.
+    /// written with, or for a subscripted callee, as `Repo[A]()`, of what is
+    /// subscripted. `None` when it is written with no name, as in
+    /// `make()()` or a star import.
     pub(super) ask: Option<TextSize>,
     /// The object the asked name is an attribute of, whose type says why
     /// the checker has no answer; for a write receiver, the object written to.
@@ -70,8 +71,31 @@ impl Walk {
 
     /// Lists a site written as `expr`, asking for its last name; returns its index.
     fn list(&mut self, kind: SiteKind, expr: &Expr, range: TextRange) -> usize {
-        let (ask, receiver) = asked(expr);
-        let binding = expr
+        self.list_asking(kind, expr, expr, range)
+    }
+
+    /// Lists the callee `func` of a call. A subscripted callee, as `Repo[A]`
+    /// in `Repo[A]()`, is asked at what is subscripted: the checker says
+    /// whether the subscript is a class.
+    fn callee(&mut self, kind: SiteKind, func: &Expr, range: TextRange) -> usize {
+        let named = if let Expr::Subscript(subscript) = func {
+            &subscript.value
+        } else {
+            func
+        };
+        self.list_asking(kind, func, named, range)
+    }
+
+    /// Lists a site written as `expr`, asking for the last name of `named`.
+    fn list_asking(
+        &mut self,
+        kind: SiteKind,
+        expr: &Expr,
+        named: &Expr,
+        range: TextRange,
+    ) -> usize {
+        let (ask, receiver) = asked(named);
+        let binding = named
             .as_attribute_expr()
             .map_or(ask, |attribute| asked(&attribute.value).0);
         self.push(Listed {
@@ -188,7 +212,7 @@ impl<'a> Visitor<'a> for Walk {
     fn visit_decorator(&mut self, decorator: &'a Decorator) {
         let expression = &decorator.expression;
         if let Expr::Call(call) = expression {
-            let site = self.list(SiteKind::Decorator, &call.func, expression.range());
+            let site = self.callee(SiteKind::Decorator, &call.func, expression.range());
             self.candidates(site, &call.arguments);
             self.visit_expr(&call.func);
             self.visit_arguments(&call.arguments);
@@ -200,7 +224,7 @@ impl<'a> Visitor<'a> for Walk {
 
     fn visit_expr(&mut self, expr: &'a Expr) {
         if let Expr::Call(call) = expr {
-            let site = self.list(SiteKind::Callee, &call.func, call.range());
+            let site = self.callee(SiteKind::Callee, &call.func, call.range());
             self.candidates(site, &call.arguments);
         } else if let Expr::Attribute(attribute) = expr
             && attribute.ctx.is_store()
