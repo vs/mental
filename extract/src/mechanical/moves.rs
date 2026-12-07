@@ -144,7 +144,7 @@ impl<'f> Lookup<'f> {
             .filter(|ob| ob.kind == ObligationKind::Condition)
             .filter_map(|ob| ob.compares.as_ref());
         let unit = unit_of(&graph.effects[closes].id);
-        let evidence = self.evidence(&unit, &effects, &reads, &written, tested.clone());
+        let evidence = self.evidence(&unit, &effects, &reads, tested.clone());
         let one_row =
             !reads.is_empty() && reads.iter().all(|(_, read)| read.rows == Some(Rows::One));
         let guards = |piece: &Evidence| match piece {
@@ -175,15 +175,15 @@ impl<'f> Lookup<'f> {
         }
     }
 
-    /// The evidence of a move of `unit` made of `effects`, which `reads`
-    /// the stored classes it has `written` and `tested` them in its
-    /// conditions.
+    /// The evidence of a move of `unit` made of `effects`, with the `reads`
+    /// of the stores it writes and the comparisons its conditions have
+    /// `tested`. A write is conditional when it compares a field the move
+    /// compared with a known value: a lookup by a variable key is no test.
     fn evidence<'c>(
         &self,
         unit: &Id,
         effects: &[(&Id, &Effect)],
         reads: &[(&Id, &'c Effect)],
-        written: &BTreeMap<&Definition, &Stored>,
         tested: impl Iterator<Item = &'c Comparison>,
     ) -> BTreeSet<Evidence> {
         let filtered = reads
@@ -192,7 +192,7 @@ impl<'f> Lookup<'f> {
             .filter_map(|filter| filter.compares.as_ref());
         let read_fields: BTreeSet<(&Definition, &str)> = tested
             .chain(filtered.clone())
-            .filter(|compares| written.contains_key(&compares.store.class))
+            .filter(|compares| !compares.values.is_empty())
             .map(|compares| (&compares.store.class, compares.store.field.as_str()))
             .collect();
         let mut evidence = BTreeSet::from([self.isolation(unit)]);
@@ -237,7 +237,13 @@ impl<'f> Lookup<'f> {
                 });
             }
         }
-        for stored in written.values() {
+        let updated: BTreeMap<&Id, &Stored> = effects
+            .iter()
+            .filter(|(_, effect)| effect.insert.is_none())
+            .filter_map(|(_, effect)| self.store_written(effect))
+            .map(|stored| (&stored.id, stored))
+            .collect();
+        for stored in updated.values() {
             let raises = self.guards.version_raises.get(&stored.id);
             if let (Some(field), Some(raises)) = (&stored.version, raises) {
                 evidence.insert(Evidence::Version {
@@ -443,13 +449,19 @@ impl<'b, 'f> Graph<'b, 'f> {
                     let stored = effect.and_then(|effect| lookup.store_written(effect));
                     stored.is_some_and(|stored| earlier_writes.contains(&stored.id))
                 };
-                let between = region.nodes.iter().filter(|node| *node != closes);
                 let closing_writes =
                     self.effects[closes].kind != EffectKind::Write || to_earlier(closes);
-                let continues = !region.from_start
-                    && earlier != closes
-                    && closing_writes
-                    && between.clone().all(to_earlier);
+                let continues = closing_writes
+                    && region
+                        .nodes
+                        .iter()
+                        .filter(|node| *node != closes)
+                        .all(to_earlier);
+                assert!(
+                    !continues || (!region.from_start && earlier != closes),
+                    "a path to a closing node from the start besides its earlier one, or round \
+                     a loop back to it, passes a test, a loop or a handler, so no write-run",
+                );
                 continues.then_some((*closes, *earlier))
             })
             .collect();
@@ -460,7 +472,7 @@ impl<'b, 'f> Graph<'b, 'f> {
             .map(|closes| {
                 let mut nodes = BTreeSet::new();
                 let mut at = Some(*closes);
-                while let Some(closing) = at.filter(|closing| !nodes.contains(*closing)) {
+                while let Some(closing) = at {
                     nodes.extend(regions[closing].nodes.iter().map(|node| (*node).clone()));
                     at = continued.get(closing).copied();
                 }

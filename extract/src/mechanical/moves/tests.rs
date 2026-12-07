@@ -44,10 +44,11 @@ fn update(slug: &str, class: &str, field: &str, fields: &str) -> String {
     )
 }
 
-/// A query filter of `Item` that compares `field` by `eq`.
-fn filter_eq(field: &str) -> String {
+/// A query filter that compares `app.models.<class>`'s `field` by `op`
+/// with a variable, as a lookup by a key does.
+fn filter(class: &str, field: &str, op: &str) -> String {
     format!(
-        r#","filters":[{{"text":"{field}=key","compares":{{"store":{{"class":{ITEM},"field":"{field}"}},"op":"eq"}}}}]"#
+        r#","filters":[{{"text":"{field}=key","compares":{{"store":{{"class":{{"module":"app.models","name":"{class}"}},"field":"{field}"}},"op":"{op}"}}}}]"#
     )
 }
 
@@ -267,6 +268,77 @@ fn a_conditional_update_guards_at_every_level() {
     );
 }
 
+/// `filter_by(id=x)` on the read and on the update compares the key with
+/// a variable, as every lookup does: the update repeats no test of a value
+/// the move made, so it guards nothing.
+#[test]
+fn an_update_by_key_after_a_read_by_key_is_not_conditional() {
+    let by_key = filter("Item", "id", "eq");
+    let moves = moves(&[
+        status(&["update"]),
+        read(
+            "callee-s-query-one-or-none",
+            "Item",
+            &format!(r#"{by_key},"rows":"one""#),
+        ),
+        condition(
+            "condition-pending",
+            &compares("Item", "eq", &members(&["PENDING"])),
+        ),
+        update("update", "Item", "status", &by_key),
+        flow(
+            r#"[
+            {"effect":"effect:callee-s-query-one-or-none"},
+            {"if":{"test":{"ob":"ob:condition-pending"},"then":[{"effect":"effect:update"}]}}
+        ]"#,
+        ),
+    ]);
+    assert_eq!(
+        verdict_and_evidence(only(&moves)),
+        (Verdict::NonAtomic, vec![default()])
+    );
+}
+
+/// A move that tests the status it writes without a read of the store:
+/// the test reads, so the move is not atomic.
+fn tested_then_written() -> Vec<String> {
+    vec![
+        status(&["write-0"]),
+        condition(
+            "condition-pending",
+            &compares("Item", "eq", &members(&["PENDING"])),
+        ),
+        write("write-0", &["RUNNING"]),
+        flush("callee-s-commit"),
+        flow(
+            r#"[
+            {"if":{"test":{"ob":"ob:condition-pending"},"then":[{"effect":"effect:write-0"}]}},
+            {"effect":"effect:callee-s-commit"}
+        ]"#,
+        ),
+    ]
+}
+
+#[test]
+fn a_condition_on_a_store_the_move_writes_makes_it_read() {
+    assert_eq!(
+        verdict_and_evidence(only(&moves(&tested_then_written()))),
+        (Verdict::NonAtomic, vec![default()])
+    );
+}
+
+/// A test says nothing of how many rows the move read, so serializable,
+/// which guards a move on one row, does not guard it.
+#[test]
+fn serializable_does_not_guard_a_move_that_reads_only_through_a_condition() {
+    let mut lines = tested_then_written();
+    lines.push(setting("SERIALIZABLE"));
+    assert_eq!(
+        verdict_and_evidence(only(&moves(&lines))),
+        (Verdict::NonAtomic, vec![set(IsolationLevel::Serializable)])
+    );
+}
+
 #[test]
 fn a_version_column_guards_at_every_level() {
     let found = derived_with(&stored(r#","version":"revision""#), &claim("one")).moves;
@@ -280,8 +352,8 @@ fn a_version_column_guards_at_every_level() {
     );
 }
 
-/// `create_report`: a lookup by the idempotency key, then an insert.
-fn create(filtered: &str) -> Vec<String> {
+/// `create_report`: a lookup by `filter`, then an insert.
+fn create(filter: &str) -> Vec<String> {
     let given = format!(r#"[{{"field":"status","value":{}}}]"#, member("PENDING"));
     vec![
         format!(
@@ -290,7 +362,7 @@ fn create(filtered: &str) -> Vec<String> {
         read(
             "callee-s-query-one-or-none",
             "Item",
-            &format!(r#"{},"rows":"one""#, filter_eq(filtered)),
+            &format!(r#"{filter},"rows":"one""#),
         ),
         constructor("app", "callee-item", "Item"),
         insert("app", "callee-s-add", "callee-item", &given),
@@ -302,7 +374,7 @@ const UNIQUE: &str = r#","unique":["id","idempotency_key"]"#;
 
 #[test]
 fn a_unique_field_a_read_filters_by_eq_guards_the_insert() {
-    let mut lines = create("idempotency_key");
+    let mut lines = create(&filter("Item", "idempotency_key", "eq"));
     lines.push(effects(&[
         "callee-s-query-one-or-none",
         "callee-s-add",
@@ -339,7 +411,57 @@ fn a_unique_field_a_read_filters_by_eq_guards_the_insert() {
 
 #[test]
 fn a_unique_field_no_read_filters_by_is_no_evidence() {
-    let mut lines = create("name");
+    let mut lines = create(&filter("Item", "name", "eq"));
+    lines.push(effects(&[
+        "callee-s-query-one-or-none",
+        "callee-s-add",
+        "callee-s-commit",
+    ]));
+    let found = derived_with(&stored(UNIQUE), &lines).moves;
+    assert_eq!(
+        verdict_and_evidence(only(&found)),
+        (Verdict::NonAtomic, vec![default()])
+    );
+}
+
+/// A version column checks a write of a row the move loaded, never a
+/// second insert.
+#[test]
+fn a_version_column_does_not_guard_an_insert() {
+    let mut lines = create(&filter("Item", "idempotency_key", "eq"));
+    lines.push(effects(&[
+        "callee-s-query-one-or-none",
+        "callee-s-add",
+        "callee-s-commit",
+    ]));
+    let found = derived_with(&stored(r#","version":"revision""#), &lines).moves;
+    assert_eq!(
+        verdict_and_evidence(only(&found)),
+        (Verdict::NonAtomic, vec![default()])
+    );
+}
+
+#[test]
+fn a_unique_field_a_read_filters_by_another_operator_is_no_evidence() {
+    let mut lines = create(&filter("Item", "idempotency_key", "ne"));
+    lines.push(effects(&[
+        "callee-s-query-one-or-none",
+        "callee-s-add",
+        "callee-s-commit",
+    ]));
+    let found = derived_with(&stored(UNIQUE), &lines).moves;
+    assert_eq!(
+        verdict_and_evidence(only(&found)),
+        (Verdict::NonAtomic, vec![default()])
+    );
+}
+
+/// A read of `Item` joined to `Order` that filters by `Order`'s own
+/// `idempotency_key`: `Item`'s unique field of that name is not what it
+/// looked up.
+#[test]
+fn a_unique_field_of_another_class_is_no_evidence() {
+    let mut lines = create(&filter("Order", "idempotency_key", "eq"));
     lines.push(effects(&[
         "callee-s-query-one-or-none",
         "callee-s-add",
@@ -356,7 +478,7 @@ fn a_unique_field_no_read_filters_by_is_no_evidence() {
 /// handler around it that takes it, once however many pieces raise it.
 #[test]
 fn a_closing_node_raises_what_its_evidence_raises_to_the_handler_that_takes_it() {
-    let mut lines = create("idempotency_key");
+    let mut lines = create(&filter("Item", "idempotency_key", "eq"));
     lines.extend([
         setting("SERIALIZABLE"),
         ob("handler-error", "handler"),
@@ -425,6 +547,26 @@ fn two_flushes_with_only_writes_to_one_store_between_are_one_move() {
             "write-1",
             "callee-s-commit-1"
         ])
+    );
+}
+
+/// The second flush sends nothing: the first sent the pending write.
+#[test]
+fn a_flush_after_a_flush_closes_nothing() {
+    let moves = moves(&[
+        status(&["write-0"]),
+        write("write-0", &["RUNNING"]),
+        flush("callee-s-commit-0"),
+        flush("callee-s-commit-1"),
+        effects(&["write-0", "callee-s-commit-0", "callee-s-commit-1"]),
+    ]);
+    let found = only(&moves);
+    assert_eq!(
+        (&found.closes, &found.nodes),
+        (
+            &node("callee-s-commit-0"),
+            &nodes(&["write-0", "callee-s-commit-0"])
+        )
     );
 }
 
@@ -570,13 +712,13 @@ fn a_move_is_named_by_its_function_and_closing_order() {
 
 #[test]
 fn a_move_carries_its_evidence() {
-    let mut lines = create("idempotency_key");
+    let mut lines = create(&filter("Item", "idempotency_key", "eq"));
     lines[1] = read(
         "callee-s-query-one-or-none",
         "Item",
         &format!(
             r#"{},"rows":"one","lock":true"#,
-            filter_eq("idempotency_key")
+            filter("Item", "idempotency_key", "eq")
         ),
     );
     lines.push(setting("SERIALIZABLE"));
@@ -585,11 +727,7 @@ fn a_move_carries_its_evidence() {
         "callee-s-add",
         "callee-s-commit",
     ]));
-    let found = derived_with(
-        &stored(r#","unique":["id","idempotency_key"],"version":"revision""#),
-        &lines,
-    )
-    .moves;
+    let found = derived_with(&stored(UNIQUE), &lines).moves;
     let found = only(&found);
     assert_eq!(
         verdict_and_evidence(found),
@@ -599,10 +737,6 @@ fn a_move_carries_its_evidence() {
                 set(IsolationLevel::Serializable),
                 Evidence::Lock {
                     node: node("callee-s-query-one-or-none")
-                },
-                Evidence::Version {
-                    field: "revision".to_owned(),
-                    raises: frame_error(),
                 },
                 Evidence::Unique {
                     fields: BTreeSet::from(["idempotency_key".to_owned()]),

@@ -30,6 +30,12 @@ pub struct Mechanical {
 /// Stage 3 of every build unit, from the facts and sites stage 2 found in
 /// them all, since a service and a store are named apart from those of
 /// other units.
+///
+/// # Panics
+///
+/// When a unit has a stored class that a move writes but
+/// `facts.guards.database` is `None`: the build gives every unit with a
+/// stored class the database's default isolation level.
 #[must_use]
 pub fn mechanical(facts: &Facts, sites: &[Site]) -> Mechanical {
     let mut mechanical = entities::derive(facts, sites);
