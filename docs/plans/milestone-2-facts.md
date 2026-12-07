@@ -226,7 +226,7 @@ What writing it changed, all now in the specification and the structs:
 
 Left open, for the step that meets it:
 
-- **An insert has no write in Java.** The constructor's five assignments to its own fields (`this.status = status`) build the object and are no effects, in either language. `s.add(report)` is a pending write and `s.commit()` its flush; `reports.save(report)` on a new object is both at once, and the reference records it as a `flush` like every other `save`. Stage 3 needs the first value of `status` from somewhere: the constructor call, or a rule on `save`. Milestone 3 decides.
-- **The first value of a tracked field.** `Report(…, status=ReportStatus.PENDING)` creates the row with a value, and no fact records it.
+- **An insert has no write in Java.** The constructor's five assignments to its own fields (`this.status = status`) build the object and are no effects, in either language. `s.add(report)` is a pending write and `s.commit()` its flush; `reports.save(report)` on a new object is both at once, and the reference records it as a `flush` like every other `save`. Stage 3 needs the first value of `status` from somewhere: the constructor call, or a rule on `save`. Decided 2026-12-07: the insert carries the constructor call's values ([milestone 3, D1 and D2](milestone-3-mechanical-model.md#3-decisions)).
+- **The first value of a tracked field.** `Report(…, status=ReportStatus.PENDING)` creates the row with a value, and no fact records it. Decided 2026-12-07: `s.add(report)` gets it as `values` ([milestone 3, D1](milestone-3-mechanical-model.md#3-decisions)).
 - **Rule IDs are predictions.** `implicit` and a setting's `rule` name rules that step 5 writes; their slugs are corrected there.
 - **Java has no settings and two configuration reads.** The listener's acknowledge mode is left at its default, and `DATABASE_URL` and `BROKER_URL` are read in `application.properties`, not in Java code.

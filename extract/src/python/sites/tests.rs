@@ -60,3 +60,31 @@ fn each_name_or_attribute_handed_to_a_call_is_an_escape_candidate() {
         "callee m f\nescape m a\nescape m b.c\nescape m e\ncallee m d"
     );
 }
+
+#[test]
+fn a_subscripted_callee_is_asked_at_what_is_subscripted() {
+    let source = "Repo[A]()\nm.Repo[A]()\nmake()[0]()\n@rows[0](1)\ndef f():\n    pass\n";
+    let parsed =
+        ruff_python_parser::parse_unchecked_source(source, ruff_python_ast::PySourceType::Python);
+    let asked: Vec<(String, Option<&str>, Option<&str>)> = sites("m", &parsed.syntax().body)
+        .iter()
+        .filter(|site| site.name.ends_with("[]"))
+        .map(|site| {
+            let rest = |at: TextSize| &source[usize::from(at)..][..4];
+            (
+                format!("{} {}", site.kind.as_str(), site.name),
+                site.ask.map(rest),
+                site.binding.map(rest),
+            )
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            ("callee Repo[]".to_owned(), Some("Repo"), Some("Repo")),
+            ("callee m.Repo[]".to_owned(), Some("Repo"), Some("m.Re")),
+            ("callee make()[]".to_owned(), None, None),
+            ("decorator rows[]".to_owned(), Some("rows"), Some("rows")),
+        ]
+    );
+}

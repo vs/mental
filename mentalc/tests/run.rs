@@ -3,7 +3,9 @@
 
 use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 
+use mental_model::{Code, Diagnostic, jsonl};
 use mentalc::{Cli, Command, Status, run};
 use tempfile::TempDir;
 
@@ -37,6 +39,25 @@ fn check(dir: &TempDir, out: &mut dyn Write) -> String {
         Ok(status) => format!("{status:?}"),
         Err(error) => error.to_string(),
     }
+}
+
+/// Asserts that the build of `project` that ended with `status` read and
+/// wrote all it should: its code registers no entry point, so the gate's
+/// `entry-missing` fails it, and that is its only diagnostic.
+#[track_caller]
+fn assert_only_entry_missing(status: &str, project: &Path) {
+    assert_eq!(status, "Failure");
+    let text = fs::read_to_string(project.join(".mental/diagnostics.jsonl"))
+        .expect("the build wrote its diagnostics");
+    let diagnostics: Vec<Diagnostic> =
+        jsonl::read(&text).expect("the build wrote canonical diagnostics");
+    assert!(!diagnostics.is_empty(), "{text}");
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code == Code::EntryMissing),
+        "{text}"
+    );
 }
 
 /// Fails every write with `kind`.
@@ -187,7 +208,7 @@ fn hidden_folders_caches_and_other_files_are_not_read() {
         fs::create_dir(dir.path().join(".venv/lib/other")).unwrap();
         fs::write(installed.join("README"), "").unwrap();
     });
-    assert_eq!(check(&dir, &mut io::sink()), "Success");
+    assert_only_entry_missing(&check(&dir, &mut io::sink()), dir.path());
     let sites = fs::read_to_string(dir.path().join(".mental/model/site.jsonl")).unwrap();
     assert!(sites.contains("site:pkg-mod-callee-print"), "{sites}");
 }
@@ -327,7 +348,7 @@ fn a_project_with_no_src_is_read_from_its_directory() {
         fs::write(dir.path().join("run.py"), "print('ok')\n").unwrap();
         fs::write(dir.path().join(".venv/stray.py"), NOT_UTF8).unwrap();
     });
-    assert_eq!(check(&dir, &mut io::sink()), "Success");
+    assert_only_entry_missing(&check(&dir, &mut io::sink()), dir.path());
     let sites = fs::read_to_string(dir.path().join(".mental/model/site.jsonl")).unwrap();
     assert!(sites.contains("site:run-callee-print"), "{sites}");
 }
@@ -337,7 +358,7 @@ fn a_project_with_no_src_is_read_from_its_directory() {
 #[test]
 fn a_failed_write_keeps_the_earlier_sites() {
     let dir = synced(|dir| fs::write(dir.path().join("src/run.py"), "print('ok')\n").unwrap());
-    assert_eq!(check(&dir, &mut io::sink()), "Success");
+    assert_only_entry_missing(&check(&dir, &mut io::sink()), dir.path());
     let sites = dir.path().join(".mental/model/site.jsonl");
     let earlier = fs::read_to_string(&sites).unwrap();
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
@@ -400,7 +421,7 @@ fn skipped_and_broken_links_are_ignored() {
         symlink(dir.path().join("gone.py"), dir.path().join(".#run.py")).unwrap();
         symlink(dir.path().join("gone"), dir.path().join("ghost")).unwrap();
     });
-    assert_eq!(check(&dir, &mut io::sink()), "Success");
+    assert_only_entry_missing(&check(&dir, &mut io::sink()), dir.path());
 }
 
 /// A uv workspace in the folder `root`: a root with no `[project]` whose members are
@@ -503,7 +524,7 @@ fn written(dir: &std::path::Path) -> String {
 #[test]
 fn a_workspace_root_builds_every_member_its_patterns_name() {
     let dir = workspace();
-    assert_eq!(check_in(&dir, "."), "Success");
+    assert_only_entry_missing(&check_in(&dir, "."), &dir.path().join("root"));
     assert_eq!(
         written(&dir.path().join("root")),
         "root/unit:api in packages/api locked by uv.lock\n\
@@ -516,7 +537,10 @@ fn a_workspace_root_builds_every_member_its_patterns_name() {
 #[test]
 fn a_member_builds_alone_with_the_files_of_its_root() {
     let dir = workspace();
-    assert_eq!(check_in(&dir, "packages/api"), "Success");
+    assert_only_entry_missing(
+        &check_in(&dir, "packages/api"),
+        &dir.path().join("root/packages/api"),
+    );
     assert_eq!(
         written(&dir.path().join("root/packages/api")),
         "root/unit:api in . locked by ../../uv.lock\n\
@@ -555,7 +579,7 @@ fn a_root_that_is_a_project_leaves_its_members_folders_to_them() {
     )
     .unwrap();
     fs::write(dir.path().join("root/run.py"), "print('shop')\n").unwrap();
-    assert_eq!(check_in(&dir, "."), "Success");
+    assert_only_entry_missing(&check_in(&dir, "."), &dir.path().join("root"));
     let shop: Vec<String> = written(&dir.path().join("root"))
         .lines()
         .filter(|line| line.starts_with("shop/unit:shop/"))

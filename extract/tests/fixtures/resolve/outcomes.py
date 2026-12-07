@@ -9,7 +9,9 @@ import os.path  # $ import=resolve-outcomes-import-os-path-1@external:stdlib:os.
 from os.path import absent  # $ import=resolve-outcomes-import-os-path-absent@unresolved:not_found
 from greet.missing import nothing  # $ import=resolve-outcomes-import-greet-missing-nothing@unresolved:missing_module
 
-from resolve.helpers import Shape, decorator_factory, double, run  # $ import=resolve-outcomes-import-resolve-helpers-shape@resolved:resolve.helpers:Shape import=resolve-outcomes-import-resolve-helpers-decorator-factory@resolved:resolve.helpers:decorator_factory import=resolve-outcomes-import-resolve-helpers-double-0@resolved:resolve.helpers:double import=resolve-outcomes-import-resolve-helpers-run@resolved:resolve.helpers:run
+from greet.split import Address  # $ import=resolve-outcomes-import-greet-split-address@external:greet:greet.split:Address
+
+from resolve.helpers import Marker, Repo, Shape, decorator_factory, double, run  # $ import=resolve-outcomes-import-resolve-helpers-marker@resolved:resolve.helpers:Marker import=resolve-outcomes-import-resolve-helpers-repo@resolved:resolve.helpers:Repo import=resolve-outcomes-import-resolve-helpers-shape@resolved:resolve.helpers:Shape import=resolve-outcomes-import-resolve-helpers-decorator-factory@resolved:resolve.helpers:decorator_factory import=resolve-outcomes-import-resolve-helpers-double-0@resolved:resolve.helpers:double import=resolve-outcomes-import-resolve-helpers-run@resolved:resolve.helpers:run
 
 try:
     from greet import hello as pick  # $ import=resolve-outcomes-import-greet-hello-1@external:greet:greet:hello
@@ -87,3 +89,11 @@ class Box:
 
 def made[T: Shape](kind: type[T]):
     kind()  # $ callee=resolve-outcomes-made-callee-kind@resolved:resolve.outcomes:made.T
+
+
+def subscripted(repos: dict[str, type[Shape]]):
+    Repo[int]()  # $ callee=resolve-outcomes-subscripted-callee-repo@resolved:resolve.helpers:Repo
+    repos["square"]()  # $ callee=resolve-outcomes-subscripted-callee-repos@unresolved:dynamic
+    aliases = (Repo[int], Repo[str])
+    aliases[0]()  # $ callee=resolve-outcomes-subscripted-callee-aliases@unresolved:dynamic
+    os.fspath(Marker)  # $ callee=resolve-outcomes-subscripted-callee-os-fspath@external:stdlib:os:fspath escape=resolve-outcomes-subscripted-escape-marker@resolved:resolve.helpers:Marker

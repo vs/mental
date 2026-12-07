@@ -149,7 +149,7 @@ A closed list. Each reason belongs to one of three groups, and the group decides
 | | `unparsed` | the target lies in a file region the parser could not recover | fix the file, or set the Python version |
 | **Outside the rules** | `no_type` | the receiver has no type that its own statement gives it: an unannotated parameter, an element of an untyped container | an annotation |
 | | `not_found` | the module or class is known and does not define the name | usually a real defect or generated code; inspect |
-| | `ambiguous` | several definitions can be meant: a conditional definition, a `try`/`except ImportError` pair whose modules both exist (one that is missing is a guarded import) | an acceptance that picks one, or both become candidates |
+| | `ambiguous` | several definitions can be meant: a conditional definition, a `try`/`except ImportError` pair whose modules both exist (one that is missing is a guarded import). Definitions with one module and name are one target and not ambiguous, as a name defined on both sides of `if TYPE_CHECKING:` in one module; across modules, the side that runs is the target ([specification 6.2](specification.md#62-resolve-with-a-type-checker)) | an acceptance that picks one, or both become candidates |
 | | `not_converged` | the bounded fixpoint over module-level bindings ran out | raise the bound; report as a tool limit |
 | **Dynamic by construction** | `dynamic_attr`, `dynamic_import`, `eval`, `wildcard_import` | the code computes the name at run time | an acceptance, which turns the site into an assumption |
 
@@ -335,6 +335,10 @@ A gap **counts** when it lies where it can reach the model:
 - on any decorator, base class or escape in such a module, whether or not a call reaches it, since these create entry points and stores themselves.
 
 A gap elsewhere, in code no entry point reaches, is recorded in the resolution report and raises no diagnostic. Test code and scripts are the usual case.
+
+A build unit with sites and no entry point reaches nothing, so by this rule nothing in it would count and the gate would pass having checked nothing. That is the error `entry-missing` ([specification 6.4](specification.md#64-gaps-and-the-gate)).
+
+A site the type checker calls `unreachable` counts like any other: its narrowing assumes no one else changes the value, which a model of concurrent code cannot assume. The branch stays in the model.
 
 **Why this is sound (R2).** Suppose a function matters to the model and holds a gap that does not count. Then no entry point reaches it along resolved edges. If some entry point reaches it at all, the path must pass through a call that did not resolve, and that call lies in reachable code, so it counts and is reported. If the function is itself an entry point that was not recognized, its decorator or registration did not resolve, and those count in every module the system imports. A module the system loads without an import that the repository writes, such as a framework that discovers modules by path, must be declared by that framework's pack, as with naming conventions (section 16). So every gap that could matter is either reported or stands behind a reported one.
 

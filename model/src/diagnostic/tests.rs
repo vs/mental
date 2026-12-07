@@ -31,6 +31,7 @@ fn every_code_has_a_stable_name_and_a_severity() {
         r#"Warning {"code":"config-optional","message":"m"}
 Error {"code":"declaration-symbol-missing","message":"m"}
 Error {"code":"declaration-version","message":"m"}
+Error {"code":"entry-missing","message":"m"}
 Error {"code":"environment-missing","message":"m"}
 Error {"code":"lock-ambiguous","message":"m"}
 Error {"code":"lock-invalid","message":"m"}

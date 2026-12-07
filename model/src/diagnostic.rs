@@ -18,6 +18,9 @@ pub enum Code {
     /// The pinned version of a package lies outside the versions its
     /// declaration was written for.
     DeclarationVersion,
+    /// A build unit has code and no entry point, so nothing in it is
+    /// reachable and the gate checks nothing.
+    EntryMissing,
     /// The project has no `.venv`.
     EnvironmentMissing,
     /// The `uv.lock` locks one package more than once, such as at one
@@ -64,10 +67,11 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 17] = [
+    pub const ALL: [Code; 18] = [
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
+        Code::EntryMissing,
         Code::EnvironmentMissing,
         Code::LockAmbiguous,
         Code::LockInvalid,
@@ -89,6 +93,7 @@ impl Code {
         match self {
             Code::DeclarationSymbolMissing
             | Code::DeclarationVersion
+            | Code::EntryMissing
             | Code::EnvironmentMissing
             | Code::LockAmbiguous
             | Code::LockInvalid

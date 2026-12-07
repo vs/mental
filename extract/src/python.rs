@@ -674,7 +674,8 @@ impl Analysis<'_> {
     /// it was opened with and the packages with a declaration it
     /// `reached`. A gap whose package has no declaration is `pack-missing`;
     /// one that is unresolved is `site-unresolved`, grouped by the binding
-    /// it goes through.
+    /// it goes through. A unit with sites and no entry point is
+    /// `entry-missing` alone.
     ///
     /// # Panics
     ///
@@ -697,6 +698,17 @@ impl Analysis<'_> {
         let declared: BTreeSet<&Package> = reached
             .iter()
             .map(|reached| reached.installed.package)
+            .collect();
+        let slotted: BTreeSet<&str> = reached
+            .iter()
+            .map(|reached| reached.declaration.declared)
+            .filter(|declared| {
+                declared
+                    .rules
+                    .iter()
+                    .any(|rule| matches!(rule.kind, RuleKind::Slot(_)))
+            })
+            .map(|declared| declared.package.as_str())
             .collect();
         let packages: BTreeMap<Package, (String, bool)> = pins
             .iter()
@@ -744,6 +756,7 @@ impl Analysis<'_> {
                 functions: &functions,
                 facts,
                 packages: &packages,
+                slotted: &slotted,
                 binding: &binding,
             },
         )
