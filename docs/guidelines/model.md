@@ -103,7 +103,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M8. Sets are `BTreeSet`s
 
-- **Rule:** set-like fields (`roots`, `checks`, `tags`, `decides`, `evidence`) are `BTreeSet`s, which write sorted and without repeats; `Vec`s are used only where order has meaning (`steps`, `transitions`). An unsorted or repeated element in a file is then rejected as not canonical when read ([M7](#m7-canonical-jsonl)), so no checker diagnostic is needed. Chosen over sorted `Vec`s on 2026-11-19, when `roots` became the first set field.
+- **Rule:** set-like fields (`roots`, `checks`, `tags`, `decides`, `evidence`, `transitions`) are `BTreeSet`s, which write sorted and without repeats; `Vec`s are used only where order has meaning (`steps`, a behavior's `nodes`). An unsorted or repeated element in a file is then rejected as not canonical when read ([M7](#m7-canonical-jsonl)), so no checker diagnostic is needed. Chosen over sorted `Vec`s on 2026-11-19, when `roots` became the first set field.
 - **Why:** forced order on an unordered set makes output non-deterministic and diffs spurious.
 - **Source:** [Glean schema design advice][gl-design].
 - **Enforced by:** the field's type; unit test that an unsorted or repeated element is rejected when read.

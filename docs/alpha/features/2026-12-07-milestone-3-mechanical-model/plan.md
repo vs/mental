@@ -9,7 +9,7 @@ Order: tasks 1 to 5 are independent of each other and of the rest. Task 6 comes 
 
 ## Global constraints
 
-- No `HashMap` or `HashSet` anywhere (G6): `BTreeMap`, `BTreeSet` or a sorted `Vec`; every list sorted before it reaches output. Set-like record fields (`decides`, `evidence`) are `BTreeSet`s; `Vec` only where order has meaning (`transitions`, a behavior's nodes) (M8).
+- No `HashMap` or `HashSet` anywhere (G6): `BTreeMap`, `BTreeSet` or a sorted `Vec`; every list sorted before it reaches output. Set-like record fields (`decides`, `evidence`, `transitions`) are `BTreeSet`s; `Vec` only where order has meaning (`steps`, a behavior's `nodes`) (M8).
 - Output is deterministic: building twice gives the same bytes. Stage 3 runs no LLM and no interpreter, starts no process and reads facts and packs only (R4).
 - No new dependency is expected. One that turns out to be needed gets a row in `docs/alpha/dependencies.md` and the crate's guideline allowlist in the task that adds it.
 - IDs follow docs/specification.md 7.2: slugs from code names by `slugify`, no counters and no positions, except reference sites, obligations, the predicates of two filters of one read whose texts give one slug, and a move, which is identified by its function and the order of its closing site in that function, never by a line number (F-L9).
