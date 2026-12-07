@@ -1,3 +1,23 @@
+{"id":"reports/api/beh:create-report","path":"src/app/api.py","lines":[21,21],"quote":"def create_report(req: ReportRequest, idempotency_key: str = Header(...)):"}
+{"id":"reports/api/beh:create-report/move:callee-s-commit","path":"src/app/api.py","lines":[31,31],"quote":"        s.commit()"}
+{"id":"reports/api/beh:get-report","path":"src/app/api.py","lines":[40,40],"quote":"def get_report(report_id: str):"}
+{"id":"reports/api/port:create-report","path":"src/app/api.py","lines":[20,20],"quote":"@app.post(\"/reports\", status_code=202)"}
+{"id":"reports/api/port:get-report","path":"src/app/api.py","lines":[39,39],"quote":"@app.get(\"/reports/{report_id}\")"}
+{"id":"reports/api/pred:app-api-create-report-callee-s-query-filter-by-one-or-none-idempotency-key-idempotency-key","path":"src/app/api.py","lines":[25,25],"quote":"        existing = s.query(Report).filter_by(idempotency_key=idempotency_key).one_or_none()"}
+{"id":"reports/api/pred:app-api-create-report-condition-existing","path":"src/app/api.py","lines":[26,26],"quote":"        if existing:"}
+{"id":"reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366","path":"src/app/api.py","lines":[22,22],"quote":"    if (req.end - req.start).days > 366:"}
+{"id":"reports/api/pred:app-api-get-report-condition-report-is-none","path":"src/app/api.py","lines":[43,43],"quote":"        if report is None:"}
+{"id":"reports/command/beh:retry","path":"src/app/cli.py","lines":[15,15],"quote":"def retry(report_id):"}
+{"id":"reports/command/beh:retry/move:callee-s-commit","path":"src/app/cli.py","lines":[23,23],"quote":"        s.commit()"}
+{"id":"reports/command/port:retry","path":"src/app/cli.py","lines":[13,13],"quote":"@reportctl.command()"}
+{"id":"reports/command/pred:app-cli-retry-condition-report-is-none","path":"src/app/cli.py","lines":[18,18],"quote":"        if report is None:"}
+{"id":"reports/command/pred:app-cli-retry-condition-report-status-reportstatus-failed","path":"src/app/cli.py","lines":[20,20],"quote":"        if report.status != ReportStatus.FAILED:"}
+{"id":"reports/db/store:order","path":"src/app/models.py","lines":[28,28],"quote":"class Order(Base):"}
+{"id":"reports/db/store:report","path":"src/app/models.py","lines":[16,16],"quote":"class Report(Base):"}
+{"id":"reports/db/store:report/var:status","path":"src/app/models.py","lines":[23,23],"quote":"    status = Column(Enum(ReportStatus), nullable=False, default=ReportStatus.PENDING)"}
+{"id":"reports/db/store:report/var:updated-at","path":"src/app/models.py","lines":[25,25],"quote":"    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())"}
+{"id":"reports/scheduler/beh:requeue-stuck","path":"src/app/tasks.py","lines":[16,16],"quote":"celery.conf.beat_schedule = {"}
+{"id":"reports/scheduler/port:requeue-stuck","path":"src/app/tasks.py","lines":[16,16],"quote":"celery.conf.beat_schedule = {"}
 {"id":"reports/unit:reports","path":"pyproject.toml","lines":[2,2],"quote":"name = \"reports\""}
 {"id":"reports/unit:reports/config:celery-broker-url","path":"src/app/tasks.py","lines":[14,14],"quote":"celery = Celery(\"reports\", broker=os.environ[\"CELERY_BROKER_URL\"])"}
 {"id":"reports/unit:reports/config:database-url","path":"src/app/db.py","lines":[6,6],"quote":"engine = create_engine(os.environ[\"DATABASE_URL\"])"}
@@ -248,3 +268,20 @@
 {"id":"reports/unit:reports/site:app-tasks-requeue-stuck-write-receiver-report-status","path":"src/app/tasks.py","lines":[72,72],"quote":"            report.status = ReportStatus.PENDING"}
 {"id":"reports/unit:reports/site:app-tasks-write-receiver-celery-conf-beat-schedule","path":"src/app/tasks.py","lines":[16,16],"quote":"celery.conf.beat_schedule = {"}
 {"id":"reports/unit:reports/site:app-tasks-write-receiver-celery-conf-task-acks-late","path":"src/app/tasks.py","lines":[15,15],"quote":"celery.conf.task_acks_late = True"}
+{"id":"reports/worker/beh:generate-report","path":"src/app/tasks.py","lines":[26,26],"quote":"def generate_report(self, report_id: str):"}
+{"id":"reports/worker/beh:generate-report/move:callee-s-commit-0","path":"src/app/tasks.py","lines":[32,32],"quote":"        s.commit()"}
+{"id":"reports/worker/beh:generate-report/move:callee-s-commit-1","path":"src/app/tasks.py","lines":[52,52],"quote":"            s.commit()"}
+{"id":"reports/worker/beh:generate-report/move:callee-s-commit-2","path":"src/app/tasks.py","lines":[59,59],"quote":"        s.commit()"}
+{"id":"reports/worker/beh:requeue-stuck","path":"src/app/tasks.py","lines":[66,66],"quote":"def requeue_stuck():"}
+{"id":"reports/worker/beh:requeue-stuck/move:callee-s-commit","path":"src/app/tasks.py","lines":[73,73],"quote":"        s.commit()"}
+{"id":"reports/worker/port:generate-report","path":"src/app/tasks.py","lines":[25,25],"quote":"@celery.task(bind=True, max_retries=3, default_retry_delay=30)"}
+{"id":"reports/worker/port:requeue-stuck","path":"src/app/tasks.py","lines":[65,65],"quote":"@celery.task"}
+{"id":"reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end","path":"src/app/tasks.py","lines":[38,40],"quote":"            orders = (s.query(Order)\n                      .filter(Order.created.between(report.start, report.end))\n                      .order_by(Order.id).offset(page * 1000).limit(1000).all())"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-not-orders","path":"src/app/tasks.py","lines":[41,41],"quote":"            if not orders:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-is-none","path":"src/app/tasks.py","lines":[29,29],"quote":"        if report is None or report.status != ReportStatus.PENDING:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0","path":"src/app/tasks.py","lines":[29,29],"quote":"        if report is None or report.status != ReportStatus.PENDING:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-1","path":"src/app/tasks.py","lines":[53,53],"quote":"            if report.status == ReportStatus.PENDING:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-self-request-retries-self-max-retries","path":"src/app/tasks.py","lines":[50,50],"quote":"            report.status = (ReportStatus.FAILED if self.request.retries >= self.max_retries"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-webhook-url","path":"src/app/tasks.py","lines":[61,61],"quote":"    if WEBHOOK_URL:"}
+{"id":"reports/worker/pred:app-tasks-requeue-stuck-callee-s-query-filter-all-report-status-reportstatus-running","path":"src/app/tasks.py","lines":[69,70],"quote":"        stuck = s.query(Report).filter(Report.status == ReportStatus.RUNNING,\n                                       Report.updated_at < cutoff).all()"}
+{"id":"reports/worker/pred:app-tasks-requeue-stuck-callee-s-query-filter-all-report-updated-at-cutoff","path":"src/app/tasks.py","lines":[69,70],"quote":"        stuck = s.query(Report).filter(Report.status == ReportStatus.RUNNING,\n                                       Report.updated_at < cutoff).all()"}

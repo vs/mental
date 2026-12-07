@@ -5,8 +5,10 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Anchor, BuildUnit, Call, Config, Effect, Entry, EntryKind, Field, Id, Obligation, Pin, Runs,
-    Setting, Site, Touched, jsonl,
+    Anchor, Behavior, BuildUnit, Call, Config, Effect, Entity, EntityKind, Entry, EntryKind,
+    Evidence, Field, Id, IsolationFrom, IsolationLevel, Kind, Machine, Move, Obligation, Pin, Port,
+    PortKind, PortOn, Predicate, PredicateFrom, Runs, Setting, Site, StandsFor, StateVar, Store,
+    Touched, TransitionFrom, Verdict, Written, jsonl,
 };
 
 /// One example: its reference records and every file its anchors quote.
@@ -21,6 +23,14 @@ struct Reference {
     calls: &'static str,
     configs: &'static str,
     settings: &'static str,
+    entities: &'static str,
+    stores: &'static str,
+    ports: &'static str,
+    state_vars: &'static str,
+    machines: &'static str,
+    predicates: &'static str,
+    behaviors: &'static str,
+    moves: &'static str,
     anchors: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
@@ -48,6 +58,22 @@ macro_rules! reference {
             calls: include_str!(concat!("../../examples/", $example, "/model/call.jsonl")),
             configs: include_str!(concat!("../../examples/", $example, "/model/config.jsonl")),
             settings: include_str!(concat!("../../examples/", $example, "/model/setting.jsonl")),
+            entities: include_str!(concat!("../../examples/", $example, "/model/entity.jsonl")),
+            stores: include_str!(concat!("../../examples/", $example, "/model/store.jsonl")),
+            ports: include_str!(concat!("../../examples/", $example, "/model/port.jsonl")),
+            state_vars: include_str!(concat!(
+                "../../examples/",
+                $example,
+                "/model/state_var.jsonl"
+            )),
+            machines: include_str!(concat!("../../examples/", $example, "/model/machine.jsonl")),
+            predicates: include_str!(concat!(
+                "../../examples/",
+                $example,
+                "/model/predicate.jsonl"
+            )),
+            behaviors: include_str!(concat!("../../examples/", $example, "/model/behavior.jsonl")),
+            moves: include_str!(concat!("../../examples/", $example, "/model/move.jsonl")),
             anchors: include_str!(concat!("../../examples/", $example, "/model/anchors.jsonl")),
             files: example_files!($example: $($path),+),
         }
@@ -81,7 +107,8 @@ const REPORT_JOBS_JAVA: Reference = reference!("report-jobs-java":
 
 const REFERENCES: [Reference; 2] = [REPORT_JOBS, REPORT_JOBS_JAVA];
 
-/// The facts of one reference, read strictly.
+/// The records of one reference past stage 1, read strictly: the facts of
+/// stage 2 and the records of stage 3.
 struct Facts {
     entries: Vec<Entry>,
     effects: Vec<Effect>,
@@ -90,6 +117,14 @@ struct Facts {
     calls: Vec<Call>,
     configs: Vec<Config>,
     settings: Vec<Setting>,
+    entities: Vec<Entity>,
+    stores: Vec<Store>,
+    ports: Vec<Port>,
+    state_vars: Vec<StateVar>,
+    machines: Vec<Machine>,
+    predicates: Vec<Predicate>,
+    behaviors: Vec<Behavior>,
+    moves: Vec<Move>,
 }
 
 impl Facts {
@@ -107,6 +142,19 @@ impl Facts {
                 .expect("the reference\'s configs are canonical"),
             settings: jsonl::read(reference.settings)
                 .expect("the reference\'s settings are canonical"),
+            entities: jsonl::read(reference.entities)
+                .expect("the reference\'s entities are canonical"),
+            stores: jsonl::read(reference.stores).expect("the reference\'s stores are canonical"),
+            ports: jsonl::read(reference.ports).expect("the reference\'s ports are canonical"),
+            state_vars: jsonl::read(reference.state_vars)
+                .expect("the reference\'s state variables are canonical"),
+            machines: jsonl::read(reference.machines)
+                .expect("the reference\'s machines are canonical"),
+            predicates: jsonl::read(reference.predicates)
+                .expect("the reference\'s predicates are canonical"),
+            behaviors: jsonl::read(reference.behaviors)
+                .expect("the reference\'s behaviors are canonical"),
+            moves: jsonl::read(reference.moves).expect("the reference\'s moves are canonical"),
         }
     }
 
@@ -118,6 +166,14 @@ impl Facts {
         let calls = self.calls.iter().map(|record| &record.id);
         let configs = self.configs.iter().map(|record| &record.id);
         let settings = self.settings.iter().map(|record| &record.id);
+        let entities = self.entities.iter().map(|record| &record.id);
+        let stores = self.stores.iter().map(|record| &record.id);
+        let ports = self.ports.iter().map(|record| &record.id);
+        let state_vars = self.state_vars.iter().map(|record| &record.id);
+        let machines = self.machines.iter().map(|record| &record.id);
+        let predicates = self.predicates.iter().map(|record| &record.id);
+        let behaviors = self.behaviors.iter().map(|record| &record.id);
+        let moves = self.moves.iter().map(|record| &record.id);
         entries
             .chain(effects)
             .chain(fields)
@@ -125,12 +181,40 @@ impl Facts {
             .chain(calls)
             .chain(configs)
             .chain(settings)
+            .chain(entities)
+            .chain(stores)
+            .chain(ports)
+            .chain(state_vars)
+            .chain(machines)
+            .chain(predicates)
+            .chain(behaviors)
+            .chain(moves)
             .cloned()
             .collect()
     }
 
-    /// Every ID a fact holds that names a record of the build unit. A pack
-    /// and its rules are named too, but no pack is written by hand.
+    /// The records that stand for no one place in the code (spec 8.3): an
+    /// entity, a required port and a machine.
+    fn unanchored(&self) -> BTreeSet<&Id> {
+        let entities = self.entities.iter().map(|entity| &entity.id);
+        let required = self
+            .ports
+            .iter()
+            .filter(|port| matches!(port.kind, PortKind::Required { .. }))
+            .map(|port| &port.id);
+        let machines = self.machines.iter().map(|machine| &machine.id);
+        entities.chain(required).chain(machines).collect()
+    }
+
+    fn nodes(&self) -> impl Iterator<Item = &Id> {
+        self.behaviors
+            .iter()
+            .flat_map(|behavior| behavior.nodes.iter().map(|node| &node.id))
+    }
+
+    /// Every ID a record holds that names a record of the build unit or of
+    /// its stage 3. A pack and its rules are named too, but no pack is
+    /// written by hand.
     fn references(&self) -> Vec<&Id> {
         let mut named: Vec<&Id> = Vec::new();
         for entry in &self.entries {
@@ -162,6 +246,70 @@ impl Facts {
         for setting in &self.settings {
             named.push(&setting.site);
         }
+        for entity in &self.entities {
+            if let EntityKind::Service { unit } = &entity.kind {
+                named.push(unit);
+            }
+        }
+        for port in &self.ports {
+            match &port.kind {
+                PortKind::Provided { entry } => named.push(entry),
+                PortKind::Required { on, effects } => {
+                    if let PortOn::Store(id) | PortOn::Config(id) | PortOn::Entry(id) = on {
+                        named.push(id);
+                    }
+                    named.extend(effects);
+                }
+            }
+        }
+        for state_var in &self.state_vars {
+            named.push(&state_var.field);
+        }
+        for machine in &self.machines {
+            named.extend(machine.transitions.iter().map(|transition| &transition.by));
+        }
+        for predicate in &self.predicates {
+            named.push(match &predicate.from {
+                PredicateFrom::Obligation(id) => id,
+                PredicateFrom::Filter { effect, .. } => effect,
+            });
+        }
+        for behavior in &self.behaviors {
+            named.push(&behavior.port);
+            for node in &behavior.nodes {
+                named.push(match &node.stands_for {
+                    StandsFor::Effect(id)
+                    | StandsFor::Site(id)
+                    | StandsFor::Obligation(id)
+                    | StandsFor::Starts(id) => id,
+                });
+                named.extend(&node.decides);
+            }
+            for edge in &behavior.edges {
+                named.extend(edge.from.iter().chain(&edge.to));
+            }
+        }
+        for record in &self.moves {
+            named.push(&record.closes);
+            named.extend(&record.nodes);
+            named.extend(&record.writes);
+            for evidence in &record.evidence {
+                match evidence {
+                    Evidence::Isolation {
+                        from: IsolationFrom::Setting(id),
+                        ..
+                    }
+                    | Evidence::Lock { node: id }
+                    | Evidence::Conditional { node: id } => named.push(id),
+                    Evidence::Isolation {
+                        from: IsolationFrom::Default(_),
+                        ..
+                    }
+                    | Evidence::Version { .. }
+                    | Evidence::Unique { .. } => {}
+                }
+            }
+        }
         named
     }
 }
@@ -188,8 +336,52 @@ fn a_fact_names_only_records_of_its_reference() {
                 .into_iter()
                 .map(|site| site.id),
         );
+        known.extend(
+            jsonl::read::<BuildUnit>(reference.units)
+                .unwrap()
+                .into_iter()
+                .map(|unit| unit.id),
+        );
+        known.extend(facts.nodes().cloned());
         for named in facts.references() {
             assert!(known.contains(named), "{named} is no record");
+        }
+        // shortcut: a store's `stored` is checked for its kind and unit alone, until the
+        // reference has the `stored` facts (milestone 3 step 4, plan task 9).
+        let unit = jsonl::read::<BuildUnit>(reference.units).unwrap()[0]
+            .id
+            .clone();
+        for store in &facts.stores {
+            assert_eq!(
+                (store.stored.kind(), store.stored.parent()),
+                (Some(Kind::Stored), Some(unit.clone())),
+                "{} names no `stored` fact of its unit",
+                store.id
+            );
+        }
+    }
+}
+
+#[test]
+fn a_behavior_names_only_its_own_nodes() {
+    for reference in REFERENCES {
+        let facts = Facts::read(&reference);
+        for behavior in &facts.behaviors {
+            let nodes = behavior.nodes.iter().map(|node| &node.id);
+            let ends = behavior
+                .edges
+                .iter()
+                .flat_map(|edge| edge.from.iter().chain(&edge.to));
+            for node in nodes.chain(ends) {
+                assert_eq!(node.parent().as_ref(), Some(&behavior.id), "{node}");
+            }
+        }
+        for record in &facts.moves {
+            let behavior = record.id.parent();
+            assert!(record.nodes.contains(&record.closes), "{}", record.id);
+            for node in &record.nodes {
+                assert_eq!(node.parent(), behavior, "{node} in {}", record.id);
+            }
         }
     }
 }
@@ -235,6 +427,233 @@ fn report_jobs_has_the_facts_its_milestone_names() {
     assert_eq!(facts.settings.len(), 2);
 }
 
+fn provided_entries(facts: &Facts) -> Vec<&Id> {
+    facts
+        .ports
+        .iter()
+        .filter_map(|port| match &port.kind {
+            PortKind::Provided { entry } => Some(entry),
+            PortKind::Required { .. } => None,
+        })
+        .collect()
+}
+
+fn value(written: &Written) -> &str {
+    match written {
+        Written::Member(member) => &member.name,
+        Written::Literal(literal) => literal,
+    }
+}
+
+fn read_committed_by_default() -> Evidence {
+    Evidence::Isolation {
+        level: IsolationLevel::ReadCommitted,
+        from: IsolationFrom::Default(
+            Id::parse("postgres/rule:setting-isolation-level")
+                .expect("the rule ID of Postgres' declaration is canonical"),
+        ),
+        raises: None,
+    }
+}
+
+fn the_move<'a>(facts: &'a Facts, id: &str) -> &'a Move {
+    facts
+        .moves
+        .iter()
+        .find(|record| record.id.as_str() == id)
+        .unwrap_or_else(|| panic!("{id} is no move of the reference"))
+}
+
+/// The unique fields of a move's evidence, each with the exception's name.
+fn unique(record: &Move) -> Vec<(Vec<&str>, &str)> {
+    record
+        .evidence
+        .iter()
+        .filter_map(|evidence| match evidence {
+            Evidence::Unique { fields, raises } => Some((
+                fields.iter().map(String::as_str).collect(),
+                raises.name.as_str(),
+            )),
+            Evidence::Isolation { .. }
+            | Evidence::Lock { .. }
+            | Evidence::Conditional { .. }
+            | Evidence::Version { .. } => None,
+        })
+        .collect()
+}
+
+#[test]
+fn r4_report_jobs_has_the_records_its_milestone_names() {
+    let facts = Facts::read(&REPORT_JOBS);
+    let entries: Vec<&Id> = facts.entries.iter().map(|entry| &entry.id).collect();
+    let mut provided = provided_entries(&facts);
+    provided.sort();
+    assert_eq!(provided, entries);
+
+    let vars: Vec<&str> = facts.state_vars.iter().map(|var| var.id.as_str()).collect();
+    assert_eq!(
+        vars,
+        [
+            "reports/db/store:report/var:status",
+            "reports/db/store:report/var:updated-at"
+        ]
+    );
+
+    let provided_ports: Vec<&Id> = facts
+        .ports
+        .iter()
+        .filter(|port| matches!(port.kind, PortKind::Provided { .. }))
+        .map(|port| &port.id)
+        .collect();
+    let behaviors: Vec<&Id> = facts
+        .behaviors
+        .iter()
+        .map(|behavior| &behavior.port)
+        .collect();
+    assert_eq!(behaviors, provided_ports);
+    let generate_report = facts
+        .behaviors
+        .iter()
+        .find(|behavior| behavior.id.as_str() == "reports/worker/beh:generate-report")
+        .expect("generate_report has a behavior");
+    assert_eq!(
+        (generate_report.nodes.len(), generate_report.edges.len()),
+        (25, 36)
+    );
+
+    assert_eq!(facts.moves.len(), 6);
+    for id in [
+        "reports/worker/beh:generate-report/move:callee-s-commit-0",
+        "reports/worker/beh:requeue-stuck/move:callee-s-commit",
+    ] {
+        let record = the_move(&facts, id);
+        assert_eq!(record.verdict, Verdict::NonAtomic, "{id}");
+        assert_eq!(
+            record.evidence,
+            BTreeSet::from([read_committed_by_default()]),
+            "{id}"
+        );
+    }
+    let create_report = the_move(&facts, "reports/api/beh:create-report/move:callee-s-commit");
+    assert_eq!(create_report.verdict, Verdict::Guarded);
+    assert_eq!(
+        unique(create_report),
+        [(vec!["idempotency_key"], "IntegrityError")]
+    );
+}
+
+/// Each value each write can write, from the value its paths established: a
+/// write in a loop also from its own value, which an earlier turn wrote.
+#[test]
+fn r4_report_jobs_status_has_the_transitions_the_rules_give() {
+    let facts = Facts::read(&REPORT_JOBS);
+    let [machine] = &facts.machines[..] else {
+        panic!("report-jobs has one machine, of `status`");
+    };
+    assert_eq!(
+        machine.id.as_str(),
+        "reports/db/store:report/var:status/machine:status"
+    );
+    let transitions: Vec<(&str, &str, &str)> = machine
+        .transitions
+        .iter()
+        .map(|transition| {
+            let from = match &transition.from {
+                TransitionFrom::None => "none",
+                TransitionFrom::Any => "any",
+                TransitionFrom::Value(written) => value(written),
+            };
+            let to = transition.to.as_ref().map_or("unknown", value);
+            let by = transition.by.as_str();
+            (
+                from,
+                to,
+                by.trim_start_matches("reports/unit:reports/effect:"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        transitions,
+        [
+            (
+                "none",
+                "ReportStatus.PENDING",
+                "app-api-create-report-callee-s-add"
+            ),
+            (
+                "ReportStatus.FAILED",
+                "ReportStatus.PENDING",
+                "app-cli-retry-write-receiver-report-status"
+            ),
+            (
+                "ReportStatus.PENDING",
+                "ReportStatus.PENDING",
+                "app-tasks-requeue-stuck-write-receiver-report-status"
+            ),
+            (
+                "ReportStatus.PENDING",
+                "ReportStatus.RUNNING",
+                "app-tasks-generate-report-write-receiver-report-status-0"
+            ),
+            (
+                "ReportStatus.RUNNING",
+                "ReportStatus.DONE",
+                "app-tasks-generate-report-write-receiver-report-status-2"
+            ),
+            (
+                "ReportStatus.RUNNING",
+                "ReportStatus.FAILED",
+                "app-tasks-generate-report-write-receiver-report-status-1"
+            ),
+            (
+                "ReportStatus.RUNNING",
+                "ReportStatus.PENDING",
+                "app-tasks-generate-report-write-receiver-report-status-1"
+            ),
+            (
+                "ReportStatus.RUNNING",
+                "ReportStatus.PENDING",
+                "app-tasks-requeue-stuck-write-receiver-report-status"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn r4_report_jobs_java_has_every_stage_3_kind() {
+    let facts = Facts::read(&REPORT_JOBS_JAVA);
+    let counts = [
+        facts.entities.len(),
+        facts.stores.len(),
+        facts.ports.len(),
+        facts.state_vars.len(),
+        facts.machines.len(),
+        facts.predicates.len(),
+        facts.behaviors.len(),
+        facts.moves.len(),
+    ];
+    assert!(counts.iter().all(|count| *count > 0), "{counts:?}");
+    let entries: Vec<&Id> = facts.entries.iter().map(|entry| &entry.id).collect();
+    let mut provided = provided_entries(&facts);
+    provided.sort();
+    assert_eq!(provided, entries);
+    assert_eq!(facts.behaviors.len(), entries.len());
+    let claim = the_move(
+        &facts,
+        "reports/worker/beh:generatereport/move:callee-reports-save-0",
+    );
+    assert_eq!(claim.verdict, Verdict::NonAtomic);
+    let create_report = the_move(
+        &facts,
+        "reports/api/beh:createreport/move:callee-reports-save",
+    );
+    assert_eq!(create_report.verdict, Verdict::Guarded);
+    assert_eq!(
+        unique(create_report),
+        [(vec!["idempotencyKey"], "DataIntegrityViolationException")]
+    );
+}
+
 #[test]
 fn there_is_a_pin_for_each_locked_package_but_the_project() {
     let (_, lock) = REPORT_JOBS
@@ -264,10 +683,13 @@ fn every_record_has_one_anchor() {
             .unwrap()
             .into_iter()
             .map(|site| site.id);
+        let facts = Facts::read(&reference);
+        let unanchored = facts.unanchored();
         let mut records: Vec<Id> = units
             .chain(pins)
             .chain(sites)
-            .chain(Facts::read(&reference).ids())
+            .chain(facts.ids())
+            .filter(|id| !unanchored.contains(id))
             .collect();
         records.sort();
         let anchored: Vec<Id> = jsonl::read::<Anchor>(reference.anchors)

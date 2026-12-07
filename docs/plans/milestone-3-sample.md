@@ -1,6 +1,6 @@
 # Milestone 3: a sample of the stage 3 records
 
-**Status:** proposed, 2026-12-07, pending the owner's yes (milestone 3 step 1). A sample written by hand to settle the fields of the stage 3 records, and the stage 2 fields they need, before the whole reference is written, as [milestone 2's sample](milestone-2-sample.md) did for the facts. It covers [report-jobs](../../examples/report-jobs/src/app/): `generate_report` as one behavior with every node and edge, its claim and `requeue_stuck`'s write as moves, `Report.status` with its machine, the predicates `generate_report` decides, the port `POST /reports`, the entities and the store `reports`, the insert of `s.add(report)`, and the four findings the checks predict; then [report-jobs-java](../../examples/report-jobs-java/src/main/java/app/)'s worker. Nothing here is in the reference yet, and no test reads it. The fields it settles are in [specification 6.5, 6.6, 7.2, 8.1 to 8.3](../specification.md#83-records).
+**Status:** proposed, 2026-12-07, pending the owner's yes (milestone 3 step 1). A sample written by hand to settle the fields of the stage 3 records, and the stage 2 fields they need, before the whole reference is written, as [milestone 2's sample](milestone-2-sample.md) did for the facts. It covers [report-jobs](../../examples/report-jobs/src/app/): `generate_report` as one behavior with every node and edge, its claim and `requeue_stuck`'s write as moves, `Report.status` with its machine, the predicates `generate_report` decides, the port `POST /reports`, the entities and the store `reports`, the insert of `s.add(report)`, and the four findings the checks predict; then [report-jobs-java](../../examples/report-jobs-java/src/main/java/app/)'s worker. The whole reference, written from it by the specification's rules, is in each example's `model/` folder (milestone 3 step 3); where the two differ, the reference is what the rules give. The fields it settles are in [specification 6.5, 6.6, 7.2, 8.1 to 8.3](../specification.md#83-records).
 
 **How it is written.** A stored record is one line with full IDs; the lines below are wrapped, and they shorten IDs by two prefixes: `U/` stands for `reports/unit:reports/`, and inside a behavior's or a move's record `B/` stands for that behavior's own ID. Line numbers are those of the files linked above.
 
@@ -181,6 +181,7 @@ The machine of `status` has the transition from no row and one per value each of
 | `RUNNING` | `FAILED` | `tasks-generate-report-write-receiver-report-status-1` | the same |
 | `RUNNING` | `PENDING` | `tasks-generate-report-write-receiver-report-status-1` | the same |
 | `RUNNING` | `PENDING` | `tasks-requeue-stuck-write-receiver-report-status` | the read's filter `Report.status == RUNNING` |
+| `PENDING` | `PENDING` | `tasks-requeue-stuck-write-receiver-report-status` | its own write of `PENDING`, on a path through a second turn of the loop |
 
 ```json
 {"id":"reports/db/store:report/var:status/machine:status","transitions":[
@@ -190,7 +191,7 @@ The machine of `status` has the transition from no row and one per value each of
   … five more, in the order of the table]}
 ```
 
-Without the second rule, the writes of lines 50 and 57 would start from any value, and a `DONE` row would seem a legal place for them; the code relies on having written `RUNNING` itself.
+Without the second rule, the writes of lines 50 and 57 would start from any value, and a `DONE` row would seem a legal place for them; the code relies on having written `RUNNING` itself. The same rule gives `requeue_stuck`'s write, which is in a loop, a transition from `PENDING`: the rule does not tell one turn's row from the next. A transition to its own value is then no exit of its state, or it would make `PENDING`'s exit sure and the stranded row would not be predicted (proposed, pending the owner's yes).
 
 ## 4. Predicates
 
@@ -383,7 +384,7 @@ The same kinds, with Java's differences. `generateReport`, `ReportTasks.java` li
 
 **Filters from a method's name.** `reports.findByStatusAndUpdatedAtBefore(ReportStatus.RUNNING, cutoff)` filters by its name, which Spring Data's rule reads: `filters` `[{"text":"ReportStatus.RUNNING", … "status" "eq" RUNNING}, {"text":"cutoff", … "updatedAt" "lt"}]`, each text the argument as written.
 
-**The records.** Entities `reports/api`, `reports/worker`, `reports/scheduler`, `reports/command` and `reports/db`; stores `reports/db/store:report` and `…:order`; provided ports `reports/api/port:createreport` and `…:getreport` (`request`), `reports/worker/port:generatereport` (`message`), `reports/scheduler/port:requeuestuck` (`schedule`, whose behavior is `ReportBeat.requeueStuck`'s, as the schedule calls it with no message) and `reports/command/port:retry` (`command`); the state variables `…/var:status` and `…/var:updatedat`; the machine `…/var:status/machine:status` with the same seven transitions, `by` the effects `app-reportcontroller-createreport-callee-reports-save`, `app-reportctl-retry-callee-report-setstatus`, `app-reporttasks-generatereport-callee-report-setstatus-0` to `-2` and `app-reportbeat-requeuestuck-callee-report-setstatus`.
+**The records.** Entities `reports/api`, `reports/worker`, `reports/scheduler`, `reports/command` and `reports/db`; stores `reports/db/store:report` and `…:order`; provided ports `reports/api/port:createreport` and `…:getreport` (`request`), `reports/worker/port:generatereport` (`message`), `reports/scheduler/port:requeuestuck` (`schedule`, whose behavior is `ReportBeat.requeueStuck`'s, as the schedule calls it with no message) and `reports/command/port:retry` (`command`); the state variables `…/var:status` and `…/var:updatedat`; the machine `…/var:status/machine:status` with the same eight transitions, `by` the effects `app-reportcontroller-createreport-callee-reports-save`, `app-reportctl-retry-callee-report-setstatus`, `app-reporttasks-generatereport-callee-report-setstatus-0` to `-2` and `app-reportbeat-requeuestuck-callee-report-setstatus`.
 
 **The behavior** `reports/worker/beh:generatereport`: 24 nodes, the 11 effects, 12 obligations and one `call` node for `queue.delay(reportId, retries + 1)` on line 76, a call of the repository's own `ReportQueue.delay`. Calls of accessors (`report.getStatus()`, `order.getId()`) are no nodes: their tests and writes are already the caller's.
 
