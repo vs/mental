@@ -225,6 +225,30 @@ fn a_named_target_with_no_slug_of_its_own_takes_its_first_effect() {
     );
 }
 
+/// A field whose name gives no slug, or the slug another field of its store
+/// gives, is named by its field fact's slug; an insert in another unit
+/// gives it nothing, though it builds a class of the same name.
+#[test]
+fn a_state_variable_with_no_slug_of_its_own_takes_its_fields() {
+    let mechanical = derived(&format!(
+        r#"
+        {STORED_ITEM}
+        {{"id":"app/unit:app/field:app-models-item-1","owner":{{"module":"app.models","name":"Item"}},"name":"_1","source":"extractor"}}
+        {{"id":"app/unit:app/field:app-models-item-updated-at","owner":{{"module":"app.models","name":"Item"}},"name":"updated_at","source":"extractor"}}
+        {{"id":"app/unit:app/field:app-models-item-upper-updated-at","owner":{{"module":"app.models","name":"Item"}},"name":"UPDATED_AT","source":"extractor"}}
+        {{"id":"app/unit:other/effect:app-api-create-callee-s-add","site":"app/unit:other/site:app-api-create-callee-s-add","in":{{"module":"app.api","name":"create"}},"kind":"write","pending":true,"insert":{{"site":"app/unit:other/site:app-api-create-callee-item","values":[{{"field":"_1","value":{{"literal":"1"}}}}]}},"source":"extractor"}}
+        {{"id":"app/unit:other/site:app-api-create-callee-item","kind":"callee","outcome":{{"resolved":{{"module":"app.models","name":"Item"}}}},"checker":{{"name":"ty","version":"0"}},"source":"extractor"}}
+        "#
+    ));
+    assert_eq!(
+        jsonl::write(&mechanical.state_vars),
+        r#"{"id":"app/db/store:item/var:app-models-item-1","field":"app/unit:app/field:app-models-item-1"}
+{"id":"app/db/store:item/var:app-models-item-updated-at","field":"app/unit:app/field:app-models-item-updated-at"}
+{"id":"app/db/store:item/var:app-models-item-upper-updated-at","field":"app/unit:app/field:app-models-item-upper-updated-at"}
+"#
+    );
+}
+
 #[test]
 fn stores_come_from_stored_classes_only() {
     let mechanical = derived(&format!(
