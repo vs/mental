@@ -190,6 +190,45 @@ fn a_match_lists_each_case_with_its_guard() {
 }
 
 #[test]
+fn a_header_s_tests_are_in_the_scope_around_it() {
+    let source = "\
+@e_task(bound=1 if a else 2)
+def build(limit=3 if b else 4) -> e_kind() if c else None:
+    e_send()
+
+class Job(e_base() if d else object, meta=e_meta() if f else type):
+    pass
+";
+    assert_eq!(
+        check(source),
+        concat!(
+            r#"m.build @2 [{"effect":"effect:send"}]"#,
+            "\n",
+            r#"m @1 [{"if":{"test":{"ob":"ob:condition-a"}}},{"effect":"effect:task"},"#,
+            r#"{"if":{"test":{"ob":"ob:condition-b"}}},"#,
+            r#"{"if":{"test":{"ob":"ob:condition-c"},"then":[{"effect":"effect:kind"}]}},"#,
+            r#"{"if":{"test":{"ob":"ob:condition-d"},"then":[{"effect":"effect:base"}]}},"#,
+            r#"{"if":{"test":{"ob":"ob:condition-f"},"then":[{"effect":"effect:meta"}]}}]"#,
+        )
+    );
+    let parsed = ruff_python_parser::parse_unchecked_source(source, PySourceType::Python);
+    let scopes: Vec<String> = obligations("m", source, &parsed.syntax().body)
+        .iter()
+        .map(|listed| format!("{} in {:?}", listed.words, listed.within.name))
+        .collect();
+    assert_eq!(
+        scopes,
+        [
+            r#"a in """#,
+            r#"b in """#,
+            r#"c in """#,
+            r#"d in """#,
+            r#"f in """#
+        ]
+    );
+}
+
+#[test]
 fn a_try_with_no_step_is_no_step() {
     assert_eq!(
         check("def f():\n    try:\n        pass\n    finally:\n        pass\n    e_one()\n"),

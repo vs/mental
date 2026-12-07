@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use mental_model::{Case, Definition, Handler, Id, ObligationKind, Step, Test};
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{
-    BoolOp, Comprehension, ExceptHandler, Expr, Identifier, Stmt, StmtFor, StmtIf, StmtMatch,
-    StmtTry, StmtWhile,
+    BoolOp, Comprehension, Decorator, ExceptHandler, Expr, Identifier, Stmt, StmtClassDef, StmtFor,
+    StmtFunctionDef, StmtIf, StmtMatch, StmtTry, StmtWhile, TypeParams,
 };
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
@@ -73,19 +73,17 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// The steps of a `def` or `class`'s `header`, its decorators and what
-    /// its parentheses evaluate, which run in the scope around it; and the
-    /// flow of its own scope.
-    fn definition<'e>(
+    /// The steps of a `def` or `class`'s `header`, its decorators, type
+    /// parameters and what its parentheses and annotations evaluate, which
+    /// run in the scope around it; and the flow of its own scope.
+    fn definition(
         &mut self,
-        header: impl Iterator<Item = &'e Expr>,
+        header: impl FnOnce(&mut Parts<'_, '_, '_>),
         name: &Identifier,
         body: &[Stmt],
         steps: &mut Vec<Step>,
     ) {
-        for expr in header {
-            self.expr(expr, steps);
-        }
+        header(&mut Parts { walk: self, steps });
         self.scope.push(name.to_string());
         self.scope(body, name.range());
         self.scope.pop();
@@ -140,17 +138,12 @@ impl Walk<'_, '_> {
     fn stmt(&mut self, stmt: &Stmt, steps: &mut Vec<Step>) {
         match stmt {
             Stmt::FunctionDef(def) => {
-                let decorators = def.decorator_list.iter().map(|at| &at.expression);
-                let defaults = def
-                    .parameters
-                    .iter_non_variadic_params()
-                    .filter_map(|parameter| parameter.default.as_deref());
-                self.definition(decorators.chain(defaults), &def.name, &def.body, steps);
+                let header = |parts: &mut Parts| parts.function_header(def);
+                self.definition(header, &def.name, &def.body, steps);
             }
             Stmt::ClassDef(class) => {
-                let decorators = class.decorator_list.iter().map(|at| &at.expression);
-                let bases = class.arguments.iter().flat_map(|arguments| &arguments.args);
-                self.definition(decorators.chain(bases), &class.name, &class.body, steps);
+                let header = |parts: &mut Parts| parts.class_header(class);
+                self.definition(header, &class.name, &class.body, steps);
             }
             Stmt::If(branch) => {
                 self.expr(&branch.test, steps);
@@ -456,6 +449,35 @@ impl Walk<'_, '_> {
 struct Parts<'w, 'm, 'a> {
     walk: &'w mut Walk<'m, 'a>,
     steps: &'w mut Vec<Step>,
+}
+
+impl<'e> Parts<'_, '_, '_> {
+    /// Routes a `def`'s decorators, type parameters, parameters and return
+    /// annotation.
+    fn function_header(&mut self, def: &'e StmtFunctionDef) {
+        self.decorated(&def.decorator_list, def.type_params.as_deref());
+        self.visit_parameters(&def.parameters);
+        if let Some(returns) = &def.returns {
+            self.visit_annotation(returns);
+        }
+    }
+
+    /// Routes a `class`'s decorators, type parameters and arguments.
+    fn class_header(&mut self, class: &'e StmtClassDef) {
+        self.decorated(&class.decorator_list, class.type_params.as_deref());
+        if let Some(arguments) = &class.arguments {
+            self.visit_arguments(arguments);
+        }
+    }
+
+    fn decorated(&mut self, decorators: &'e [Decorator], type_params: Option<&'e TypeParams>) {
+        for decorator in decorators {
+            self.visit_decorator(decorator);
+        }
+        if let Some(params) = type_params {
+            self.visit_type_params(params);
+        }
+    }
 }
 
 impl<'e> Visitor<'e> for Parts<'_, '_, '_> {

@@ -155,8 +155,9 @@ impl<'a> Walk<'_, 'a> {
         self.list(ObligationKind::Exit, keyword, stmt.range(), None);
     }
 
-    /// Walks a `def` or `class` in its own scope: its decorators and type
-    /// parameters, then the rest of its header, then its body.
+    /// Walks a `def` or `class`: its decorators and type parameters, then
+    /// the rest of its header, in the scope around it, where Python runs
+    /// them, then its body in its own scope.
     fn definition(
         &mut self,
         name: &str,
@@ -165,7 +166,6 @@ impl<'a> Walk<'_, 'a> {
         header: impl FnOnce(&mut Self),
         body: (&'a [Stmt], bool),
     ) {
-        self.scope.push(name.to_owned());
         for decorator in decorators {
             self.visit_decorator(decorator);
         }
@@ -173,6 +173,7 @@ impl<'a> Walk<'_, 'a> {
             self.visit_type_params(params);
         }
         header(self);
+        self.scope.push(name.to_owned());
         self.block(body.0, body.1);
         self.scope.pop();
     }

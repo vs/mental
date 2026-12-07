@@ -108,8 +108,8 @@ fn slug_of_definition(function: &Definition) -> Slug {
 struct Index<'f> {
     effects: BTreeMap<&'f Id, &'f Effect>,
     sites: BTreeMap<&'f Id, &'f Site>,
-    /// The flows of each function, by its unit: more than one for a Java
-    /// method's overloads.
+    /// The flows of each function, by its unit: more than one for two
+    /// `def`s of one name or a Java method's overloads.
     flows: BTreeMap<(Id, &'f Definition), Vec<&'f Flow>>,
     anchors: BTreeMap<&'f Id, &'f Anchor>,
 }
@@ -130,10 +130,14 @@ impl<'f> Index<'f> {
     }
 
     /// A handler's flow: of two with one function, as two `def`s of one
-    /// name, the later, which Python runs.
+    /// name, the later, which Python runs, whose ID counts it last.
     fn flow(&self, unit: &Id, function: &Definition) -> Option<&'f Flow> {
         let flows = self.flows.get(&(unit.clone(), function))?;
-        flows.last().copied()
+        let order = |flow: &&&Flow| {
+            let counted = flow.id.as_str().rsplit('-').next();
+            counted.and_then(|order| order.parse::<u32>().ok())
+        };
+        flows.iter().max_by_key(order).copied()
     }
 
     /// The anchor of `record`, at `fact`'s.

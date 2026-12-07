@@ -123,6 +123,7 @@ fn r1_report_jobs_builds_to_its_reference() {
             "{name}"
         );
     }
+    // shortcut: duplicates extract's without_evidence, until task 13 derives evidence edges
     let behaviors: Vec<Behavior> = jsonl::read::<Behavior>(&reference("behavior.jsonl"))
         .unwrap()
         .into_iter()

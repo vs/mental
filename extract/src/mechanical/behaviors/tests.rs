@@ -584,3 +584,24 @@ fn a_schedule_that_starts_an_entry_is_one_send() {
         Some("app/unit:app/entry:schedule-nightly")
     );
 }
+
+#[test]
+fn of_eleven_defs_of_a_handler_the_behavior_follows_the_last() {
+    let mut lines = vec![
+        TASK_BUILD.to_owned(),
+        effect("callee-send", "send", ""),
+        effect("callee-close", "flush", ""),
+    ];
+    for order in 0..=10 {
+        let step = if order == 10 {
+            "callee-close"
+        } else {
+            "callee-send"
+        };
+        lines.push(format!(
+            r#"{{"id":"app/unit:app/flow:app-jobs-build-{order}","in":{{"module":"app.jobs","name":"build"}},"steps":[{{"effect":"app/unit:app/effect:app-jobs-build-{step}"}}],"source":"extractor"}}"#
+        ));
+    }
+    let mechanical = derived(&lines.join("\n"));
+    assert_eq!(nodes(behavior(&mechanical)), ["callee-close Flush"]);
+}

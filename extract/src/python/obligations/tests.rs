@@ -151,7 +151,7 @@ fn an_obligation_belongs_to_the_innermost_scope() {
 fn a_condition_inside_a_test_and_a_decorator_is_found() {
     assert_eq!(
         check("@d(1 if a else 2)\ndef f():\n    if (b if c else e):\n        pass\n"),
-        "condition m.f a @1\ncondition m.f b if c else e @3\ncondition m.f c @3"
+        "condition m a @1\ncondition m.f b if c else e @3\ncondition m.f c @3"
     );
 }
 
@@ -177,7 +177,7 @@ fn a_condition_in_an_annotation_or_a_type_parameter_is_found() {
         check(
             "def f[T = (int if FAST else str)]() -> (A if B else C):\n    pass\nclass K[U = (D if E else F)]:\n    pass\n"
         ),
-        "condition m.f FAST @1\ncondition m.f B @1\ncondition m.K E @3"
+        "condition m FAST @1\ncondition m B @1\ncondition m E @3"
     );
 }
 
