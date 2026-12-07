@@ -9,12 +9,12 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use mental_extract::{
-    Declaration, DistRecord, Environment, Facts, Gated, Generated, LeftOut, PythonFile, RootCause,
-    UsedPack, analyse, reached_packs, read_declaration,
+    Declaration, DistRecord, Environment, Facts, Gated, Generated, Guards, LeftOut, PythonFile,
+    RootCause, UsedPack, analyse, reached_packs, read_declaration,
 };
 use mental_model::{
-    BuildUnit, Code, Diagnostic, Id, Lines, Location, Origin, Pack, PackClass, Pin, Python,
-    PythonFrom, Source, jsonl,
+    BuildUnit, Code, Diagnostic, External, Id, Lines, Location, Origin, Pack, PackClass, Package,
+    Pin, Python, PythonFrom, Rows, Source, jsonl,
 };
 use tempfile::TempDir;
 
@@ -103,6 +103,8 @@ version_raises = "frame:Error"
 symbol = "frame:Session.get"
 effect = "read"
 on = "arg:0"
+rows = "one"
+lock = "kw:with_for_update"
 
 [[effect]]
 symbol = "frame:Session.add"
@@ -120,6 +122,8 @@ symbol = "frame:Query.all"
 effect = "read"
 on = "origin:arg:0"
 filters = ["chain:filter", "chain:filter_by"]
+rows = "many"
+lock = "chain:with_for_update"
 
 [[effect]]
 symbol = "frame:Query.update"
@@ -840,11 +844,11 @@ fn effects_are_found_through_rules_and_the_types_rules_give() {
         "  @app.py:57 s.add(item)",
         r#"{"id":"effect:app-work-callee-s-commit","site":"site:app-work-callee-s-commit","in":{"module":"app","name":"work"},"kind":"flush"}"#,
         "  @app.py:58 s.commit()",
-        r#"{"id":"effect:app-work-callee-s-get-0","site":"site:app-work-callee-s-get-0","in":{"module":"app","name":"work"},"kind":"read","on":{"store":{"class":{"module":"app","name":"Item"}}}}"#,
+        r#"{"id":"effect:app-work-callee-s-get-0","site":"site:app-work-callee-s-get-0","in":{"module":"app","name":"work"},"kind":"read","on":{"store":{"class":{"module":"app","name":"Item"}}},"rows":"one"}"#,
         "  @app.py:53 item: Item = s.get(Item, item_id)",
-        r#"{"id":"effect:app-work-callee-s-get-1","site":"site:app-work-callee-s-get-1","in":{"module":"app","name":"work"},"kind":"read"}"#,
+        r#"{"id":"effect:app-work-callee-s-get-1","site":"site:app-work-callee-s-get-1","in":{"module":"app","name":"work"},"kind":"read","rows":"one"}"#,
         "  @app.py:66 s.get(Plain, 1)",
-        r#"{"id":"effect:app-work-callee-s-query-filter-filter-by-all","site":"site:app-work-callee-s-query-filter-filter-by-all","in":{"module":"app","name":"work"},"kind":"read","on":{"store":{"class":{"module":"app","name":"Item"}}},"filters":[{"text":"Item.stamp < now()","compares":{"store":{"class":{"module":"app","name":"Item"},"field":"stamp"},"op":"lt"}},{"text":"key=\"k\"","compares":{"store":{"class":{"module":"app","name":"Item"},"field":"key"},"op":"eq","values":[{"literal":"\"k\""}]}}]}"#,
+        r#"{"id":"effect:app-work-callee-s-query-filter-filter-by-all","site":"site:app-work-callee-s-query-filter-filter-by-all","in":{"module":"app","name":"work"},"kind":"read","on":{"store":{"class":{"module":"app","name":"Item"}}},"filters":[{"text":"Item.stamp < now()","compares":{"store":{"class":{"module":"app","name":"Item"},"field":"stamp"},"op":"lt"}},{"text":"key=\"k\"","compares":{"store":{"class":{"module":"app","name":"Item"},"field":"key"},"op":"eq","values":[{"literal":"\"k\""}]}}],"rows":"many"}"#,
         "  @app.py:65 stale = s.query(Item).filter(Item.stamp < now()).filter_by(key=\"k\").all()",
         r#"{"id":"effect:app-work-callee-self-retry","site":"site:app-work-callee-self-retry","in":{"module":"app","name":"work"},"kind":"send","on":{"entry":"entry:task-app-work"}}"#,
         "  @app.py:64 self.retry()",
@@ -1503,6 +1507,34 @@ fn r3_isolation_level_is_a_setting_from_either_call() {
     );
 }
 
+/// A stored class takes what its store rule raises on a repeated unique
+/// value and a stale version, and an isolation setting what its rule
+/// raises, each as the checker finds it in the unit; a setting of another
+/// meaning has no guard, and the database's default is the build's.
+#[test]
+fn r3_a_stored_class_and_an_isolation_level_carry_what_their_rules_raise() {
+    let app = "from frame import make, store\n\nBase = store()\nENGINE = make(isolation_level=\"SERIALIZABLE\", level=3)\n\n\nclass Item(Base):\n    pass\n";
+    let (facts, _) = analysed(&[("app.py", app)]);
+    let error = External {
+        package: Package::Pin(Id::parse("fx/unit:fx/pin:frame").unwrap()),
+        module: "frame".to_owned(),
+        name: "Error".to_owned(),
+    };
+    let item = Id::parse("fx/unit:fx/stored:app-item").unwrap();
+    assert_eq!(
+        facts.guards,
+        Guards {
+            unique_raises: BTreeMap::from([(item.clone(), error.clone())]),
+            version_raises: BTreeMap::from([(item, error.clone())]),
+            isolation: BTreeMap::from([(
+                Id::parse("fx/unit:fx/setting:frame-isolation-level").unwrap(),
+                Some(error)
+            )]),
+            database: None,
+        }
+    );
+}
+
 /// A level set twice is no setting, so stage 3 takes the database's
 /// default; `isolation-repeated` names each place and starts at the first.
 #[test]
@@ -1727,6 +1759,42 @@ def work(item: Item, limit):
             r#"{"id":"ob:app-work-condition-item-state-status-new","in":{"module":"app","name":"work"},"kind":"condition","text":"item.state != Status.NEW","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"state"},"op":"ne","values":[{"member":{"module":"models","name":"Status.NEW"}}]},"source":"extractor"}"#,
             r#"{"id":"ob:app-work-condition-limit","in":{"module":"app","name":"work"},"kind":"condition","text":"limit","source":"extractor"}"#,
             r#"{"id":"ob:app-work-condition-not-item-state-in-status-new-x","in":{"module":"app","name":"work"},"kind":"condition","text":"not item.state in (Status.NEW, \"x\")","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"state"},"op":"not-in","values":[{"member":{"module":"models","name":"Status.NEW"}},{"literal":"\"x\""}]},"source":"extractor"}"#,
+        ]
+    );
+}
+
+/// A read has the rows its rule gives, and a lock when the rule's lock
+/// keyword is given a value other than `False` or `None`.
+#[test]
+fn r3_a_read_has_its_rows_and_lock() {
+    let app = r"from frame import Session
+from models import Item
+
+s = Session()
+
+
+def work(item_id, flag):
+    s.get(Item, item_id, with_for_update=True)
+    s.get(Item, item_id, with_for_update=False)
+    s.get(Item, item_id, with_for_update=None)
+    s.get(Item, item_id, with_for_update=flag)
+    s.get(Item, item_id)
+";
+    let (facts, _) = analysed(&[("models.py", COMPARED), ("app.py", app)]);
+    let reads: Vec<(Option<Rows>, bool)> = facts
+        .effects
+        .iter()
+        .map(|effect| (effect.rows, effect.lock))
+        .collect();
+    let one = Some(Rows::One);
+    assert_eq!(
+        reads,
+        [
+            (one, true),
+            (one, false),
+            (one, false),
+            (one, true),
+            (one, false)
         ]
     );
 }

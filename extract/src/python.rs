@@ -25,8 +25,8 @@ use std::fmt::Write;
 
 use mental_model::{
     Anchor, BuildUnit, Call, Checker, Config, Definition, Diagnostic, Effect, EffectKind, Entry,
-    External, Field, Flow, Id, Kind, Means, Obligation, ObligationKind, Outcome, Package, Pin,
-    RuleKind, Setting, Site, SiteKind, Slug, Source, Stored, Touched, slugify,
+    External, Field, Flow, Id, IsolationLevel, Kind, Means, Obligation, ObligationKind, Outcome,
+    Package, Pin, Rule, RuleKind, Setting, Site, SiteKind, Slug, Source, Stored, Touched, slugify,
 };
 use ruff_python_ast::ModModule;
 use ruff_text_size::{TextLen, TextRange, TextSize};
@@ -407,6 +407,27 @@ pub struct Facts {
     /// anchor of each place, in the order of their IDs: the gate warns of
     /// an isolation level among them.
     pub repeated_settings: Vec<(Setting, Anchor)>,
+    pub guards: Guards,
+}
+
+/// What stage 3 needs of the rules behind the facts to give a move its
+/// evidence (spec 8.1), which no record of stage 2 holds: the exceptions
+/// as the checker found them in the unit, and the database's default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Guards {
+    /// What a flush raises when a unique field of a stored class repeats a
+    /// value, by the `stored` fact's ID.
+    pub unique_raises: BTreeMap<Id, External>,
+    /// What a flush raises when a row's version changed since its read, by
+    /// the `stored` fact's ID.
+    pub version_raises: BTreeMap<Id, External>,
+    /// Each `setting` fact of an isolation level, by its ID, with what its
+    /// rule raises.
+    pub isolation: BTreeMap<Id, Option<External>>,
+    /// The database's rule of the level a unit takes when its code sets
+    /// none, and that level; set by the build for a unit with a stored
+    /// class.
+    pub database: Option<(Id, IsolationLevel)>,
 }
 
 /// What ty finds at an offset of one file.
@@ -507,6 +528,7 @@ impl Analysis<'_> {
             found.anchors.push(self.anchor(&stored.id, file, range));
             found.stored.push(stored);
         }
+        found.guards = guards(packs, &raised, &found.stored, &found.settings);
         found.entries.sort();
         found.calls.sort();
         found.configs.sort();
@@ -753,18 +775,21 @@ impl Analysis<'_> {
             .collect()
     }
 
-    /// Each exception a rule of `packs` names, as the checker finds it.
+    /// Each exception a rule of `packs` names, as the checker finds it: an
+    /// effect's, a store's and a setting's.
     fn raised(&self, packs: &[UsedPack]) -> BTreeMap<Definition, External> {
         let named: BTreeSet<&Definition> = packs
             .iter()
             .flat_map(|used| &used.pack.rules)
             .flat_map(|rule| match &rule.kind {
                 RuleKind::Effect { raises, .. } => raises.iter().collect(),
-                RuleKind::Slot(_)
-                | RuleKind::Store { .. }
-                | RuleKind::Type { .. }
-                | RuleKind::Config { .. }
-                | RuleKind::Setting { .. } => Vec::new(),
+                RuleKind::Store {
+                    unique_raises,
+                    version_raises,
+                    ..
+                } => unique_raises.iter().chain(version_raises).collect(),
+                RuleKind::Setting { raises, .. } => raises.iter().collect(),
+                RuleKind::Slot(_) | RuleKind::Type { .. } | RuleKind::Config { .. } => Vec::new(),
             })
             .collect();
         let named: Vec<(&Definition, TextSize)> = named
@@ -784,6 +809,50 @@ impl Analysis<'_> {
             })
             .collect()
     }
+}
+
+/// The guards of the unit whose rules are `packs`'s, of its `stored` and
+/// `settings` facts, each exception as `raised` holds it; the database's
+/// default is the build's to set.
+fn guards(
+    packs: &[UsedPack],
+    raised: &BTreeMap<Definition, External>,
+    stored: &[Stored],
+    settings: &[Setting],
+) -> Guards {
+    let rules: BTreeMap<&Id, &Rule> = packs
+        .iter()
+        .flat_map(|used| &used.pack.rules)
+        .map(|rule| (&rule.id, rule))
+        .collect();
+    let found = |named: &Option<Definition>| named.as_ref().and_then(|at| raised.get(at)).cloned();
+    let mut guards = Guards::default();
+    for stored in stored {
+        if let Some(RuleKind::Store {
+            unique_raises,
+            version_raises,
+            ..
+        }) = rules.get(&stored.rule).map(|rule| &rule.kind)
+        {
+            if let Some(raises) = found(unique_raises) {
+                guards.unique_raises.insert(stored.id.clone(), raises);
+            }
+            if let Some(raises) = found(version_raises) {
+                guards.version_raises.insert(stored.id.clone(), raises);
+            }
+        }
+    }
+    for setting in settings {
+        if let Some(RuleKind::Setting {
+            means: Some(Means::Isolation),
+            raises,
+            ..
+        }) = rules.get(&setting.rule).map(|rule| &rule.kind)
+        {
+            guards.isolation.insert(setting.id.clone(), found(raises));
+        }
+    }
+    guards
 }
 
 /// A read of a stored class's records: its file's index, its effect's ID,

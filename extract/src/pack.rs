@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use mental_model::{
-    Access, Definition, EffectKind, Id, IsolationLevel, Kind, Means, Measure, RouterSelector, Rule,
-    RuleKind, Selector, SettingValue, Slot, Source, Symbol, VersionBy, When, slugify,
+    Access, Definition, EffectKind, Id, IsolationLevel, Kind, Means, Measure, RouterSelector, Rows,
+    Rule, RuleKind, Selector, SettingValue, Slot, Source, Symbol, VersionBy, When, slugify,
 };
 use serde::Deserialize;
 
@@ -296,6 +296,8 @@ struct EffectRow {
     inserts: Option<Selector>,
     #[serde(default)]
     filters: BTreeSet<Selector>,
+    rows: Option<Rows>,
+    lock: Option<Selector>,
     sets: Option<Selector>,
 }
 
@@ -455,6 +457,18 @@ impl EffectRow {
                 self.symbol
             ));
         }
+        if let Some(lock) = self
+            .lock
+            .as_ref()
+            .filter(|lock| !matches!(lock, Selector::Kw(_) | Selector::Chain(_)))
+        {
+            return Err(format!(
+                "the effect on `{}` locks by `{lock}`; a lock is a keyword of the call or a \
+                 member of the query's chain, so write it as `kw:<name>` or `chain:<member>`, \
+                 as `kw:with_for_update`",
+                self.symbol
+            ));
+        }
         Ok(RuleKind::Effect {
             effect: self.effect,
             pending: self.pending,
@@ -463,6 +477,8 @@ impl EffectRow {
             timeout: self.timeout.clone(),
             inserts: self.inserts.clone(),
             filters: self.filters.clone(),
+            rows: self.rows,
+            lock: self.lock.clone(),
             sets: self.sets.clone(),
         })
     }

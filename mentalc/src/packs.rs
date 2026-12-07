@@ -5,7 +5,10 @@
 
 use anyhow::bail;
 use mental_extract::{Declared, Generated, Reached, generate_database, read_declaration};
-use mental_model::{Id, Kind, Pack, PackUse, Package, Source, jsonl, slugify};
+use mental_model::{
+    Id, IsolationLevel, Kind, Pack, PackUse, Package, RuleKind, SettingValue, Source, jsonl,
+    slugify,
+};
 
 /// The name and text of `packs/python/<package>.toml` for each package.
 macro_rules! declarations {
@@ -159,25 +162,37 @@ pub(crate) fn used(unit: &Id, reached: &Reached, pack: &Generated) -> PackUse {
 }
 
 /// The model's record that the unit `unit`, which has a stored class,
-/// used the pack of the database: the one database whose declaration
-/// `mentalc` ships, Postgres, until a second has one (specification
-/// 6.6). The pack is generated in every build, as it has no version to be
+/// used the pack of the database, with the pack's rule of the level a
+/// unit takes when its code sets none, and that level: the one database
+/// whose declaration `mentalc` ships, Postgres, until a second has one
+/// (specification 6.6). The pack is generated in every build, as it has no version to be
 /// kept under.
 ///
 /// # Panics
 ///
 /// When `shipped` holds no database's declaration: `mentalc` ships
 /// Postgres', and its tests read it.
-pub(crate) fn database(unit: &Id, shipped: &[Shipped]) -> PackUse {
+pub(crate) fn database(unit: &Id, shipped: &[Shipped]) -> (PackUse, (Id, IsolationLevel)) {
     let database = shipped
         .iter()
         .find(|shipped| shipped.declared.versions.is_none())
         .expect("mentalc ships the declaration of one database, Postgres");
-    record(
-        unit,
-        None,
-        &generate_database(&database.declared, &database.generator),
-    )
+    let pack = generate_database(&database.declared, &database.generator);
+    let default = pack
+        .rules
+        .iter()
+        .find_map(|rule| {
+            let RuleKind::Setting {
+                value: SettingValue::Level(level),
+                ..
+            } = &rule.kind
+            else {
+                return None;
+            };
+            Some((rule.id.clone(), *level))
+        })
+        .expect("a database's declaration gives its default isolation level as a rule");
+    (record(unit, None, &pack), default)
 }
 
 fn record(unit: &Id, pin: Option<Id>, pack: &Generated) -> PackUse {

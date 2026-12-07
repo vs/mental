@@ -16,11 +16,21 @@ use crate::python::{Facts, counted};
 /// Where an edge goes: a node, or out of the behavior.
 type Target = Option<Id>;
 
+/// The handlers of the `try` bodies around an effect's node, innermost
+/// first, each with its node, by the effect's node.
+pub(super) type Around<'f> = BTreeMap<Id, Vec<(Id, &'f Handler)>>;
+
 /// Adds to `mechanical` the behavior of each of its provided ports whose
 /// handler has a flow or that starts another entry point, and the
-/// predicates of those flows, each with its anchor.
-pub(super) fn derive(facts: &Facts, sites: &[Site], mechanical: &mut Mechanical) {
+/// predicates of those flows, each with its anchor; gives the handlers
+/// around each effect's node.
+pub(super) fn derive<'f>(
+    facts: &'f Facts,
+    sites: &'f [Site],
+    mechanical: &mut Mechanical,
+) -> Around<'f> {
     let index = Index::new(facts, sites);
+    let mut around = Around::new();
     let entries: BTreeMap<&Id, _> = facts
         .entries
         .iter()
@@ -75,6 +85,7 @@ pub(super) fn derive(facts: &Facts, sites: &[Site], mechanical: &mut Mechanical)
             edges: BTreeSet::new(),
             loops: Vec::new(),
             tries: Vec::new(),
+            around: &mut around,
             predicates: &mut predicates,
         };
         build.list(&flow.steps);
@@ -96,6 +107,15 @@ pub(super) fn derive(facts: &Facts, sites: &[Site], mechanical: &mut Mechanical)
         mechanical.predicates.push(predicate);
         mechanical.anchors.push(anchor);
     }
+    around
+}
+
+/// Where `raised` goes from a node with the handlers `around` it: to the
+/// first that takes it, else out.
+pub(super) fn caught(index: &Index, around: &[(Id, &Handler)], raised: &External) -> Target {
+    let mut handlers = around.iter();
+    let taking = handlers.find(|(_, handler)| index.takes(handler, raised));
+    taking.map(|(node, _)| node.clone())
 }
 
 /// The slug a function's facts start with.
@@ -141,7 +161,7 @@ impl<'f> Index<'f> {
     }
 
     /// The anchor of `record`, at `fact`'s.
-    fn anchor(&self, record: &Id, fact: &Id) -> Anchor {
+    pub(super) fn anchor(&self, record: &Id, fact: &Id) -> Anchor {
         let at = self
             .anchors
             .get(fact)
@@ -166,7 +186,7 @@ impl<'f> Index<'f> {
     /// Whether `handler` takes `raised`: its types name it, `Exception` or
     /// `BaseException`, or it has none. Shortcut (spec 8.3): a handler of
     /// another base class takes nothing, until a project catches one.
-    fn takes(&self, handler: &Handler, raised: &External) -> bool {
+    pub(super) fn takes(&self, handler: &Handler, raised: &External) -> bool {
         handler.types.is_empty()
             || handler
                 .types
@@ -281,6 +301,7 @@ struct Build<'b, 'f> {
     loops: Vec<(Id, Target)>,
     /// The handlers of each `try` whose body holds the step.
     tries: Vec<&'f [Handler]>,
+    around: &'b mut Around<'f>,
     predicates: &'b mut BTreeMap<Id, (Predicate, Anchor)>,
 }
 
@@ -467,6 +488,7 @@ impl<'f> Build<'_, 'f> {
                 for raised in &self.index.effects[effect].raises {
                     self.raises(&node, raised);
                 }
+                self.around.insert(node.clone(), self.handlers());
                 Some(node)
             }
             Step::Call(site) => {
@@ -570,15 +592,18 @@ impl<'f> Build<'_, 'f> {
     /// The edge of an exception `node` raises, to the first handler of the
     /// innermost `try` around it that takes it, else out.
     fn raises(&mut self, node: &Id, raised: &External) {
-        let caught = self
-            .tries
-            .iter()
-            .rev()
-            .flat_map(|handlers| handlers.iter())
-            .find(|handler| self.index.takes(handler, raised))
-            .map(|handler| self.node(&handler.ob));
+        let caught = caught(self.index, &self.handlers(), raised);
         let when = EdgeWhen::Raises(raised.clone());
         self.edge(Some(node.clone()), caught, Some(when));
+    }
+
+    /// The handlers of the `try` bodies around the step, innermost first,
+    /// each with its node.
+    fn handlers(&self) -> Vec<(Id, &'f Handler)> {
+        let innermost = self.tries.iter().rev().flat_map(|handlers| handlers.iter());
+        innermost
+            .map(|handler| (self.node(&handler.ob), handler))
+            .collect()
     }
 
     /// Adds the edges of `test`, which goes on to `then` where it holds and

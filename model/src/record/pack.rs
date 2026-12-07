@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::Id;
 use crate::record::Source;
-use crate::record::fact::{EffectKind, PackClass, is_false};
+use crate::record::fact::{EffectKind, PackClass, Rows, is_false};
 use crate::record::mechanical::IsolationLevel;
 use crate::record::site::Definition;
 
@@ -87,6 +87,13 @@ pub enum RuleKind {
         /// The `chain:` selectors whose arguments are the query's comparisons.
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         filters: BTreeSet<Selector>,
+        /// How many rows a read returns.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<Rows>,
+        /// The argument or chained call that asks for a lock on the rows a
+        /// read returns, held until the transaction ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lock: Option<Selector>,
         /// The mapping from fields to values a write sets.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sets: Option<Selector>,

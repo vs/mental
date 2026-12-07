@@ -87,6 +87,8 @@ fn calls<'s>(
                 timeout,
                 inserts,
                 filters,
+                rows,
+                lock,
                 sets,
             } = &rule.kind
             {
@@ -137,6 +139,10 @@ fn calls<'s>(
                         .as_ref()
                         .and_then(|selector| inserts::insert(context, selector, call, known)),
                     filters,
+                    rows: *rows,
+                    lock: lock
+                        .as_ref()
+                        .is_some_and(|selector| locks(selector, call, context.text)),
                     source: Source::Pack {
                         id: used.record.clone(),
                         unchecked,
@@ -184,6 +190,8 @@ fn writes(context: &Context, syntax: &Syntax, known: &Known) -> Vec<(Effect, Tex
             timeout: None,
             insert: None,
             filters: BTreeSet::new(),
+            rows: None,
+            lock: false,
             source: Source::Pack {
                 id: stored.pack.record.clone(),
                 unchecked: false,
@@ -192,6 +200,21 @@ fn writes(context: &Context, syntax: &Syntax, known: &Known) -> Vec<(Effect, Tex
         found.push((effect, target.range()));
     }
     found
+}
+
+/// Whether the lock selector of `call`'s rule asks for a row lock: a
+/// `chain:` selector when the chain calls its member, a `kw:` selector,
+/// the other kind a pack reader lets through, when the call gives it a
+/// value other than `False` or `None`.
+fn locks(selector: &Selector, call: &ExprCall, text: &str) -> bool {
+    if let Selector::Chain(wanted) = selector {
+        return fields::chain(call).any(|(member, _)| member == wanted);
+    }
+    let Some(Value::Expr(expr)) = select(selector, &Place::Call(call), text) else {
+        return false;
+    };
+    let off = matches!(expr, Expr::BooleanLiteral(literal) if !literal.value);
+    !off && !expr.is_none_literal_expr()
 }
 
 /// What the effect of `on` at `call` in `within` touches.

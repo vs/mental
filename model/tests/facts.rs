@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use mental_model::{
     Call, Case, Comparison, Config, Definition, Effect, EffectKind, Entry, EntryKind, External,
     Field, Filter, Flow, Given, Handler, Id, Insert, Obligation, ObligationKind, Operator,
-    PackClass, PackUse, Package, Runs, Setting, Source, Step, Stored, StoredField, Test, Touched,
-    Written, jsonl,
+    PackClass, PackUse, Package, Rows, Runs, Setting, Source, Step, Stored, StoredField, Test,
+    Touched, Written, jsonl,
 };
 
 fn id(text: &str) -> Id {
@@ -134,6 +134,8 @@ fn effect(slug: &str, kind: EffectKind) -> Effect {
         raises: BTreeSet::new(),
         timeout: None,
         insert: None,
+        rows: None,
+        lock: false,
         source: from_pack("sqlalchemy"),
     }
 }
@@ -161,6 +163,8 @@ fn effects() -> Vec<Effect> {
     vec![
         Effect {
             on: Some(order(None)),
+            rows: Some(Rows::One),
+            lock: true,
             ..effect("shop-tasks-ship-callee-s-get", EffectKind::Read)
         },
         Effect {
@@ -183,6 +187,7 @@ fn effects() -> Vec<Effect> {
                     compares: None,
                 },
             ]),
+            rows: Some(Rows::Many),
             ..effect(
                 "shop-tasks-sweep-callee-s-query-filter-all",
                 EffectKind::Read,
@@ -342,11 +347,11 @@ fn effects_of_every_kind() {
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-order-set-status","site":"shop/unit:shop/site:shop-tasks-ship-callee-order-set-status","in":{"module":"shop.tasks","name":"ship"},"kind":"write","pending":true,"on":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"status"}},"values":[{"member":{"module":"shop.models","name":"Status.FAILED"}},{"member":{"module":"shop.models","name":"Status.SHIPPED"}},{"literal":"None"}],"through":{"module":"shop.models","name":"Order.set_status"},"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-requests-post","site":"shop/unit:shop/site:shop-tasks-ship-callee-requests-post","in":{"module":"shop.tasks","name":"ship"},"kind":"request","on":{"config":"shop/unit:shop/config:webhook-url"},"timeout":10000,"source":{"pack":{"id":"shop/unit:shop/pack:requests"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-s-commit","site":"shop/unit:shop/site:shop-tasks-ship-callee-s-commit","in":{"module":"shop.tasks","name":"ship"},"kind":"flush","source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
-    {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-s-get","site":"shop/unit:shop/site:shop-tasks-ship-callee-s-get","in":{"module":"shop.tasks","name":"ship"},"kind":"read","on":{"store":{"class":{"module":"shop.models","name":"Order"}}},"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-s-get","site":"shop/unit:shop/site:shop-tasks-ship-callee-s-get","in":{"module":"shop.tasks","name":"ship"},"kind":"read","on":{"store":{"class":{"module":"shop.models","name":"Order"}}},"rows":"one","lock":true,"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-s3-put-object","site":"shop/unit:shop/site:shop-tasks-ship-callee-s3-put-object","in":{"module":"shop.tasks","name":"ship"},"kind":"write","source":{"pack":{"id":"shop/unit:shop/pack:boto3","unchecked":true}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-self-retry","site":"shop/unit:shop/site:shop-tasks-ship-callee-self-retry","in":{"module":"shop.tasks","name":"ship"},"kind":"send","on":{"entry":"shop/unit:shop/entry:task-shop-tasks-ship"},"raises":[{"package":{"pin":"shop/unit:shop/pin:kombu"},"module":"kombu.exceptions","name":"OperationalError"},{"package":"stdlib","module":"builtins","name":"TimeoutError"}],"source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-uuid-uuid4","site":"shop/unit:shop/site:shop-tasks-ship-callee-uuid-uuid4","in":{"module":"shop.tasks","name":"ship"},"kind":"random","source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
-    {"id":"shop/unit:shop/effect:shop-tasks-sweep-callee-s-query-filter-all","site":"shop/unit:shop/site:shop-tasks-sweep-callee-s-query-filter-all","in":{"module":"shop.tasks","name":"ship"},"kind":"read","on":{"store":{"class":{"module":"shop.models","name":"Order"}}},"filters":[{"text":"Order.created.between(start, end)","compares":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"created"}}},{"text":"Order.status == Status.PAID","compares":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"status"},"op":"eq","values":[{"member":{"module":"shop.models","name":"Status.PAID"}}]}},{"text":"shipped"}],"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
+    {"id":"shop/unit:shop/effect:shop-tasks-sweep-callee-s-query-filter-all","site":"shop/unit:shop/site:shop-tasks-sweep-callee-s-query-filter-all","in":{"module":"shop.tasks","name":"ship"},"kind":"read","on":{"store":{"class":{"module":"shop.models","name":"Order"}}},"filters":[{"text":"Order.created.between(start, end)","compares":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"created"}}},{"text":"Order.status == Status.PAID","compares":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"status"},"op":"eq","values":[{"member":{"module":"shop.models","name":"Status.PAID"}}]}},{"text":"shipped"}],"rows":"many","source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
     "#);
 }
 

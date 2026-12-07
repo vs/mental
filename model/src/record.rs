@@ -11,7 +11,7 @@ mod site;
 pub use build::{BuildUnit, Lock, Origin, Pin, Python, PythonFrom};
 pub use fact::{
     Call, Case, Comparison, Config, Effect, EffectKind, Entry, EntryKind, Field, Filter, Flow,
-    Given, Handler, Insert, Obligation, ObligationKind, Operator, PackClass, PackUse, Runs,
+    Given, Handler, Insert, Obligation, ObligationKind, Operator, PackClass, PackUse, Rows, Runs,
     Setting, Step, Stored, StoredField, Test, Touched, Written,
 };
 pub use mechanical::{

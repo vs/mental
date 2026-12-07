@@ -291,7 +291,7 @@ fn a_declaration_says_whether_it_is_closed_or_inert() {
 }
 
 /// The fields stage 3 reads reach the rules: an effect's `inserts`,
-/// `filters` and `sets`, a store's defaults, unique fields and version, and what a setting means
+/// `filters`, `rows`, `lock` and `sets`, a store's defaults, unique fields and version, and what a setting means
 /// and raises.
 #[test]
 fn the_fields_of_stage_3_reach_the_rules() {
@@ -300,6 +300,8 @@ fn the_fields_of_stage_3_reach_the_rules() {
          [[effect]]\nsymbol = \"lib.orm:Session.add\"\neffect = \"write\"\ninserts = \"arg:0\"\n\
          [[effect]]\nsymbol = \"lib.orm:Query.update\"\neffect = \"write\"\non = \"origin:arg:0\"\n\
          filters = [\"chain:filter_by\", \"chain:filter\"]\nsets = \"arg:0\"\n\
+         [[effect]]\nsymbol = \"lib.orm:Session.get\"\neffect = \"read\"\non = \"arg:0\"\n\
+         rows = \"one\"\nlock = \"kw:with_for_update\"\n\
          [[store]]\nsymbol = \"lib.orm:base\"\nfield = \"lib.orm:Column\"\ndefault_by = \"kw:default\"\n\
          abstract_by = \"__abstract__\"\nkey_by = \"kw:primary_key\"\nunique_by = [\"kw:unique\", \"kw:also\"]\nunique_raises = \"lib.errors:Duplicate\"\n\
          version_by = {{ attribute = \"__mapper_args__\", key = \"version_id_col\" }}\n\
@@ -327,6 +329,8 @@ fn the_fields_of_stage_3_reach_the_rules() {
                     Selector::Chain("filter".to_owned()),
                     Selector::Chain("filter_by".to_owned()),
                 ]),
+                rows: None,
+                lock: None,
                 sets: Some(Selector::Arg(0)),
             },
             &RuleKind::Effect {
@@ -337,6 +341,20 @@ fn the_fields_of_stage_3_reach_the_rules() {
                 timeout: None,
                 inserts: Some(Selector::Arg(0)),
                 filters: BTreeSet::new(),
+                rows: None,
+                lock: None,
+                sets: None,
+            },
+            &RuleKind::Effect {
+                effect: EffectKind::Read,
+                pending: false,
+                on: Some(Selector::Arg(0)),
+                raises: BTreeSet::new(),
+                timeout: None,
+                inserts: None,
+                filters: BTreeSet::new(),
+                rows: Some(Rows::One),
+                lock: Some(Selector::Kw("with_for_update".to_owned())),
                 sets: None,
             },
             &RuleKind::Setting {
@@ -379,6 +397,28 @@ fn a_filter_is_a_chain_selector() {
         )),
         "the effect on `lib:Query.all` filters by `arg:0`; a filter is the calls of a member of \
          the query's chain, so write it as `chain:<member>`, as `chain:filter`"
+    );
+}
+
+/// A lock is a keyword of the call or a member of the query's chain, so
+/// `lock` takes only `kw:` and `chain:` selectors.
+#[test]
+fn a_lock_is_a_keyword_or_a_chain_selector() {
+    let lock = |selector: &str| {
+        check(&format!(
+            "{HEAD}[[effect]]\nsymbol = \"lib:Query.all\"\neffect = \"read\"\nlock = \"{selector}\"\n"
+        ))
+    };
+    assert_eq!(lock("kw:with_for_update"), "lib/rule:effect-lib-query-all");
+    assert_eq!(
+        lock("chain:with_for_update"),
+        "lib/rule:effect-lib-query-all"
+    );
+    assert_eq!(
+        lock("arg:1"),
+        "the effect on `lib:Query.all` locks by `arg:1`; a lock is a keyword of the call or a \
+         member of the query's chain, so write it as `kw:<name>` or `chain:<member>`, as \
+         `kw:with_for_update`"
     );
 }
 

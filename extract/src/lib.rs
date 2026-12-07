@@ -16,6 +16,6 @@ pub use pack::{
     DeclarationError, Declared, Generated, Installed, generate_database, read_declaration,
 };
 pub use python::{
-    Analysis, Declaration, DistRecord, Environment, Facts, Gated, PythonFile, Reached,
+    Analysis, Declaration, DistRecord, Environment, Facts, Gated, Guards, PythonFile, Reached,
     ResolveError, RootCause, Sites, UsedPack, analyse, reached_packs,
 };

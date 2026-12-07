@@ -3,8 +3,8 @@
 //! its lines, an independent count of every site, and report-jobs against
 //! its hand-written reference; with report-jobs' own environment, every
 //! declaration of `packs/` checked into its pack, and the facts those packs
-//! give, and stage 3's records derived from them, machines included,
-//! equal to the reference.
+//! give, and stage 3's records derived from them, machines and moves
+//! included, equal to the reference.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -12,20 +12,19 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use mental_extract::{
-    Analysis, Declaration, Declared, DistRecord, Environment, Generated, LeftOut, PythonFile,
-    Reached, ResolveError, Sites, UsedPack, analyse, mechanical, reached_packs, read_declaration,
+    Analysis, Declaration, Declared, DistRecord, Environment, Facts, Generated, LeftOut,
+    PythonFile, Reached, ResolveError, Sites, UsedPack, analyse, mechanical, reached_packs,
+    read_declaration,
 };
 use mental_model::{
-    Anchor, Behavior, BuildUnit, Code, Definition, Diagnostic, EntryKind, External, Id, Kind,
-    Obligation, Origin, Outcome, Package, Pin, Python, PythonFrom, Reason, Runs, Site, SiteKind,
-    Source, StandsFor, TransitionFrom, Written, jsonl,
+    Anchor, BuildUnit, Code, Definition, Diagnostic, EntryKind, Evidence, External, Id,
+    IsolationFrom, IsolationLevel, Kind, Obligation, Origin, Outcome, Package, Pin, Python,
+    PythonFrom, Reason, Runs, Site, SiteKind, Source, StandsFor, TransitionFrom, Verdict, Written,
+    jsonl,
 };
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{Decorator, ExceptHandler, Expr, PySourceType, Stmt};
 use ruff_python_parser::parse_unchecked_source;
-
-mod common;
-use common::without_evidence;
 
 const MARK: &str = "# $ ";
 const SITE_PACKAGES: &str = "lib/python3.12/site-packages";
@@ -885,19 +884,18 @@ fn report_jobs_facts_equal_the_reference() {
     });
 }
 
-/// Steps 5 and 6 of milestone 3: from the facts and sites report-jobs' code
-/// gives, stage 3's entities, stores, ports, state variables, predicates
-/// and behaviors, with their anchors, equal the reference; but for the
-/// evidence edges of moves, which no code derives yet. Every obligation of
-/// a handler is a node of its behavior, so on a branch of it.
+/// Steps 5, 6 and 8 of milestone 3: from the facts and sites report-jobs'
+/// code gives, stage 3's entities, stores, ports, state variables,
+/// predicates, behaviors and moves, with their anchors, equal the
+/// reference. Every obligation of a handler is a node of its behavior, so
+/// on a branch of it.
 #[test]
 fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
     let Some(project) = report_jobs() else {
         return;
     };
     with_report_jobs_packs(&project, None, |analysis, _, generated| {
-        let records = pack_records(generated);
-        let facts = analysis.facts(&used(&records, generated));
+        let facts = stage_3_facts(analysis, generated);
         let derived = mechanical(&facts, &analysis.sites().sites);
         let reference = |name: &str| {
             fs::read_to_string(project.dir.join("model").join(name)).expect("the reference has it")
@@ -913,12 +911,11 @@ fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
             jsonl::write(&derived.predicates),
             reference("predicate.jsonl")
         );
-        let behaviors = jsonl::read::<Behavior>(&reference("behavior.jsonl"))
-            .expect("the reference's behaviors are canonical");
         assert_eq!(
             jsonl::write(&derived.behaviors),
-            jsonl::write(&without_evidence(behaviors))
+            reference("behavior.jsonl")
         );
+        assert_eq!(jsonl::write(&derived.moves), reference("move.jsonl"));
         let anchors: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
             .expect("the reference's anchors are canonical")
             .into_iter()
@@ -931,6 +928,7 @@ fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
                             | Kind::StateVar
                             | Kind::Predicate
                             | Kind::Behavior
+                            | Kind::Move
                     )
                 )
             })
@@ -1002,8 +1000,7 @@ fn r4_status_has_a_transition_per_write_and_its_way_in() {
         return;
     };
     with_report_jobs_packs(&project, None, |analysis, _, generated| {
-        let records = pack_records(generated);
-        let facts = analysis.facts(&used(&records, generated));
+        let facts = stage_3_facts(analysis, generated);
         let derived = mechanical(&facts, &analysis.sites().sites);
         let [machine] = derived.machines.as_slice() else {
             panic!("one machine, not {:?}", derived.machines);
@@ -1049,6 +1046,63 @@ fn r4_status_has_a_transition_per_write_and_its_way_in() {
     });
 }
 
+/// Step 8 of milestone 3: report-jobs has six moves, one per commit. The
+/// claim of `generate_report` and `requeue_stuck`'s move read the status,
+/// decide in the program and write it at Postgres' default level, read
+/// committed, with nothing in the store to stop a second activation:
+/// non-atomic. `create_report`'s insert is guarded by the unique
+/// `idempotency_key` its query filters by. They equal the reference.
+#[test]
+fn r4_the_claim_and_requeue_stuck_are_non_atomic_moves() {
+    let Some(project) = report_jobs() else {
+        return;
+    };
+    with_report_jobs_packs(&project, None, |analysis, _, generated| {
+        let facts = stage_3_facts(analysis, generated);
+        let derived = mechanical(&facts, &analysis.sites().sites);
+        assert_eq!(derived.moves.len(), 6, "{:#?}", derived.moves);
+        let of = |id: &str| {
+            derived
+                .moves
+                .iter()
+                .find(|found| found.id.as_str() == id)
+                .unwrap_or_else(|| panic!("no move {id} in {:#?}", derived.moves))
+        };
+        let read_committed = Evidence::Isolation {
+            level: IsolationLevel::ReadCommitted,
+            from: IsolationFrom::Default(
+                Id::parse("postgres/rule:setting-isolation-level").expect("a rule's ID"),
+            ),
+            raises: None,
+        };
+        for id in [
+            "reports/worker/beh:generate-report/move:callee-s-commit-0",
+            "reports/worker/beh:requeue-stuck/move:callee-s-commit",
+        ] {
+            let found = of(id);
+            assert_eq!(
+                (found.verdict, found.evidence.iter().collect::<Vec<_>>()),
+                (Verdict::NonAtomic, vec![&read_committed]),
+                "{id}"
+            );
+        }
+        let create = of("reports/api/beh:create-report/move:callee-s-commit");
+        assert_eq!(create.verdict, Verdict::Guarded);
+        let unique: Vec<&BTreeSet<String>> = create
+            .evidence
+            .iter()
+            .filter_map(|evidence| match evidence {
+                Evidence::Unique { fields, .. } => Some(fields),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(unique, [&BTreeSet::from(["idempotency_key".to_owned()])]);
+        let reference = fs::read_to_string(project.dir.join("model/move.jsonl"))
+            .expect("the reference has its moves");
+        assert_eq!(jsonl::write(&derived.moves), reference);
+    });
+}
+
 /// Goal 3: with Celery's declaration left out, the gate fails with a
 /// `pack-missing` that names Celery, the entry points it can affect and
 /// the fix.
@@ -1081,6 +1135,19 @@ fn without_celerys_declaration_the_gate_fails_with_pack_missing() {
              `celery` to mentalc, or declare it inert"
         );
     });
+}
+
+/// The facts report-jobs' code gives with its generated packs, and the
+/// default isolation level of its database, which `mentalc` takes from
+/// the Postgres pack.
+fn stage_3_facts(analysis: &Analysis, generated: &[Generated]) -> Facts {
+    let records = pack_records(generated);
+    let mut facts = analysis.facts(&used(&records, generated));
+    facts.guards.database = Some((
+        Id::parse("postgres/rule:setting-isolation-level").expect("a rule's ID"),
+        IsolationLevel::ReadCommitted,
+    ));
+    facts
 }
 
 /// The ID the model gives the record of each generated pack.

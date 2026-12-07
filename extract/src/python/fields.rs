@@ -187,23 +187,10 @@ pub(super) fn filters(
     selectors: &BTreeSet<Selector>,
     class: Option<&Definition>,
 ) -> BTreeSet<Filter> {
-    fn receiver(call: &ExprCall) -> Option<&ExprCall> {
-        call.func
-            .as_attribute_expr()
-            .and_then(|attribute| attribute.value.as_call_expr())
-    }
     let mut found = BTreeSet::new();
-    let mut link = receiver(call);
-    while let Some(call) = link {
-        let member = call
-            .func
-            .as_attribute_expr()
-            .map(|attribute| attribute.attr.as_str());
-        let chained = |member: &str| {
-            let chain = |selector: &Selector| matches!(selector, Selector::Chain(m) if m == member);
-            selectors.iter().any(chain)
-        };
-        if member.is_some_and(chained) {
+    for (member, call) in chain(call) {
+        let chained = |selector: &Selector| matches!(selector, Selector::Chain(m) if m == member);
+        if selectors.iter().any(chained) {
             for argument in &call.arguments.args {
                 found.insert(Filter {
                     text: spaced(&context.text[argument.range()]),
@@ -226,9 +213,22 @@ pub(super) fn filters(
                 });
             }
         }
-        link = receiver(call);
     }
     found
+}
+
+/// The calls of the chain of `call`'s receiver, each with the member it
+/// calls, from the call's receiver back to the chain's first call.
+pub(super) fn chain(call: &ExprCall) -> impl Iterator<Item = (&str, &ExprCall)> {
+    fn receiver(call: &ExprCall) -> Option<&ExprCall> {
+        call.func
+            .as_attribute_expr()
+            .and_then(|attribute| attribute.value.as_call_expr())
+    }
+    std::iter::successors(receiver(call), |call| receiver(call)).filter_map(|call| {
+        let member = call.func.as_attribute_expr()?.attr.as_str();
+        Some((member, call))
+    })
 }
 
 /// The field a mapping of one item from a stored field to a value sets, and

@@ -12,9 +12,10 @@ const PACKS: &str = r#"{"id":"celery","ecosystem":"python","package":"celery","v
 const RULES: &str = r#"{"id":"lib/rule:config-os-environ","symbol":{"definition":{"module":"os","name":"environ"}},"kind":{"config":{"access":"subscript","name":"key","required":true}},"source":"extractor"}
 {"id":"lib/rule:config-os-getenv","symbol":{"definition":{"module":"os","name":"getenv"}},"kind":{"config":{"access":"call","name":"arg:0","required":false}},"source":"extractor"}
 {"id":"lib/rule:effect-lib-api-post","symbol":{"definition":{"module":"lib.api","name":"post"}},"kind":{"effect":{"effect":"request","on":"arg:0","timeout":{"from":"kw:timeout","unit":"s"}}},"source":"extractor"}
-{"id":"lib/rule:effect-lib-query-query-all","symbol":{"definition":{"module":"lib.query","name":"Query.all"}},"kind":{"effect":{"effect":"read","on":"origin:arg:0"}},"source":"extractor"}
+{"id":"lib/rule:effect-lib-query-query-all","symbol":{"definition":{"module":"lib.query","name":"Query.all"}},"kind":{"effect":{"effect":"read","on":"origin:arg:0","rows":"many","lock":"chain:with_for_update"}},"source":"extractor"}
 {"id":"lib/rule:effect-lib-session-session-add","symbol":{"definition":{"module":"lib.session","name":"Session.add"}},"kind":{"effect":{"effect":"write","pending":true,"on":"arg:0","inserts":"arg:0"}},"source":"extractor"}
 {"id":"lib/rule:effect-lib-session-session-commit","symbol":{"definition":{"module":"lib.session","name":"Session.commit"}},"kind":{"effect":{"effect":"flush"}},"source":"extractor"}
+{"id":"lib/rule:effect-lib-session-session-get","symbol":{"definition":{"module":"lib.session","name":"Session.get"}},"kind":{"effect":{"effect":"read","on":"arg:0","rows":"one","lock":"kw:with_for_update"}},"source":"extractor"}
 {"id":"lib/rule:effect-lib-task-task-delay","symbol":{"definition":{"module":"lib.task","name":"Task.delay"}},"kind":{"effect":{"effect":"send","on":"receiver","raises":[{"module":"lib.errors","name":"Down"},{"module":"lib.errors","name":"Refused"}]}},"source":"extractor"}
 {"id":"lib/rule:effect-s3-client-put-object","symbol":{"pack-type":"s3-client"},"member":"put_object","kind":{"effect":{"effect":"write","on":"kw:Bucket","timeout":{"from":"kw:wait","unit":"ms"}}},"source":"extractor"}
 {"id":"lib/rule:setting-lib-app-app-conf-acks","symbol":{"definition":{"module":"lib.app","name":"App.conf"}},"member":"acks","kind":{"setting":{"name":"acks","value":"assigned"}},"source":"extractor"}
@@ -40,7 +41,7 @@ fn packs_read_and_write_back_to_the_same_bytes() {
 #[test]
 fn rules_of_every_kind_read_and_write_back_to_the_same_bytes() {
     let rules = jsonl::read::<Rule>(RULES).unwrap();
-    assert_eq!(rules.len(), 19);
+    assert_eq!(rules.len(), 20);
     assert_eq!(jsonl::write(&rules), RULES);
 }
 

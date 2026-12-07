@@ -8,9 +8,9 @@ use mental_model::{
     Filter, Flow, Given, Handler, Id, Insert, IsolationFrom, IsolationLevel, Lines, Location,
     Machine, Means, Measure, Move, Node, NodeKind, Obligation, ObligationKind, Operator, Pack,
     PackClass, PackUse, Package, Port, PortKind, PortOn, Predicate, PredicateFrom, RouterSelector,
-    Rule, RuleKind, Runs, Selector, Setting, SettingValue, Slot, Source, StandsFor, StateVar, Step,
-    Store, Stored, StoredField, Symbol, Test, Touched, Transition, TransitionFrom, Unit, Verdict,
-    VersionBy, When, Written, jsonl,
+    Rows, Rule, RuleKind, Runs, Selector, Setting, SettingValue, Slot, Source, StandsFor, StateVar,
+    Step, Store, Stored, StoredField, Symbol, Test, Touched, Transition, TransitionFrom, Unit,
+    Verdict, VersionBy, When, Written, jsonl,
 };
 use proptest::prelude::*;
 
@@ -187,7 +187,12 @@ fn effect() -> impl Strategy<Value = Effect> {
         ),
         prop::option::of(definition()),
         prop::collection::btree_set(external(), 0..3),
-        (any::<Option<u64>>(), prop::option::of(insert())),
+        (
+            any::<Option<u64>>(),
+            prop::option::of(insert()),
+            prop::option::of(rows()),
+            any::<bool>(),
+        ),
         source(),
     )
         .prop_map(
@@ -197,7 +202,7 @@ fn effect() -> impl Strategy<Value = Effect> {
                 (values, filters),
                 through,
                 raises,
-                (timeout, insert),
+                (timeout, insert, rows, lock),
                 source,
             )| {
                 Effect {
@@ -213,10 +218,16 @@ fn effect() -> impl Strategy<Value = Effect> {
                     raises,
                     timeout,
                     insert,
+                    rows,
+                    lock,
                     source,
                 }
             },
         )
+}
+
+fn rows() -> impl Strategy<Value = Rows> {
+    prop::sample::select(vec![Rows::One, Rows::Many])
 }
 
 fn stored() -> impl Strategy<Value = Stored> {
@@ -575,10 +586,12 @@ fn rule_kind() -> impl Strategy<Value = RuleKind> {
             prop::option::of(measure()),
             prop::option::of(selector()),
             prop::collection::btree_set(selector(), 0..3),
+            prop::option::of(rows()),
+            prop::option::of(selector()),
             prop::option::of(selector())
         )
             .prop_map(
-                |(effect, pending, on, raises, timeout, inserts, filters, sets)| {
+                |(effect, pending, on, raises, timeout, inserts, filters, rows, lock, sets)| {
                     RuleKind::Effect {
                         effect,
                         pending,
@@ -587,6 +600,8 @@ fn rule_kind() -> impl Strategy<Value = RuleKind> {
                         timeout,
                         inserts,
                         filters,
+                        rows,
+                        lock,
                         sets,
                     }
                 }

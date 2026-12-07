@@ -113,7 +113,21 @@ pub struct Effect {
     /// A query's tests: one per comparison its rule's `filters` selectors find.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub filters: BTreeSet<Filter>,
+    /// How many rows a read returns, from its rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<Rows>,
+    /// A read whose rows stay locked until its transaction ends.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lock: bool,
     pub source: Source,
+}
+
+/// How many rows a read returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rows {
+    One,
+    Many,
 }
 
 /// One comparison of a query, as written.

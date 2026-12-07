@@ -44,6 +44,7 @@ pub(crate) struct Derived {
     pub(crate) machines: usize,
     pub(crate) predicates: usize,
     pub(crate) behaviors: usize,
+    pub(crate) moves: usize,
 }
 
 pub(crate) struct Built {
@@ -121,7 +122,19 @@ pub(crate) fn build(
         }
         None => (Default::default(), None, None, None),
     };
-    let ([entity, store, port, state_var, machine, predicate, behavior], derived) = match derived {
+    let (
+        [
+            entity,
+            store,
+            port,
+            state_var,
+            machine,
+            predicate,
+            behavior,
+            moves,
+        ],
+        derived,
+    ) = match derived {
         Some((files, totals)) => (files.map(Some), Some(totals)),
         None => (Default::default(), None),
     };
@@ -161,6 +174,7 @@ pub(crate) fn build(
             ("model/machine.jsonl", machine),
             ("model/predicate.jsonl", predicate),
             ("model/behavior.jsonl", behavior),
+            ("model/move.jsonl", moves),
             file("anchors.jsonl", jsonl::write(&anchors)),
             file("diagnostics.jsonl", diagnostics_file),
             (
@@ -208,10 +222,10 @@ fn stage_two_files(sites: &Sites, packs: &[PackUse], facts: &Facts) -> ([String;
 }
 
 /// Stage 3's files, `entity.jsonl`, `store.jsonl`, `port.jsonl`,
-/// `state_var.jsonl`, `machine.jsonl`, `predicate.jsonl` and
-/// `behavior.jsonl`, with how many records each holds; the anchors of its
-/// records go to `anchors`.
-fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([String; 7], Derived) {
+/// `state_var.jsonl`, `machine.jsonl`, `predicate.jsonl`,
+/// `behavior.jsonl` and `move.jsonl`, with how many records each holds;
+/// the anchors of its records go to `anchors`.
+fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([String; 8], Derived) {
     let derived = mechanical(facts, &sites.sites);
     let totals = Derived {
         entities: derived.entities.len(),
@@ -221,6 +235,7 @@ fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([Str
         machines: derived.machines.len(),
         predicates: derived.predicates.len(),
         behaviors: derived.behaviors.len(),
+        moves: derived.moves.len(),
     };
     anchors.extend(derived.anchors);
     let files = [
@@ -231,6 +246,7 @@ fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([Str
         jsonl::write(&derived.machines),
         jsonl::write(&derived.predicates),
         jsonl::write(&derived.behaviors),
+        jsonl::write(&derived.moves),
     ];
     (files, totals)
 }

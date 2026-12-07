@@ -169,11 +169,17 @@ fn stage_two(
         found.facts.obligations.extend(facts.obligations);
         found.facts.flows.extend(facts.flows);
         found.facts.anchors.extend(facts.anchors);
+        let guards = &mut found.facts.guards;
+        guards.unique_raises.extend(facts.guards.unique_raises);
+        guards.version_raises.extend(facts.guards.version_raises);
+        guards.isolation.extend(facts.guards.isolation);
         found
             .packs
             .extend(packs.into_iter().map(|(record, _)| record));
         if !facts.stored.is_empty() {
-            found.packs.push(packs::database(&unit.id, &shipped));
+            let (pack, default) = packs::database(&unit.id, &shipped);
+            found.packs.push(pack);
+            found.facts.guards.database = Some(default);
         }
         found.facts.stored.extend(facts.stored);
     }

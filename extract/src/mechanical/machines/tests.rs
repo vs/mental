@@ -3,25 +3,25 @@ use mental_model::{Machine, TransitionFrom, Written};
 use super::super::Mechanical;
 use crate::mechanical::tests::derived;
 
-const TASK_BUILD: &str = r#"{"id":"app/unit:app/entry:task-app-jobs-build","kind":{"task":{"handler":{"module":"app.jobs","name":"build"}}},"site":"app/unit:app/site:app-jobs-build-decorator-app-task","source":"extractor"}"#;
-const STORED_ITEM: &str = r#"{"id":"app/unit:app/stored:app-models-item","class":{"module":"app.models","name":"Item"},"rule":"frame/rule:store-frame-store","source":"extractor"}"#;
+pub(in crate::mechanical) const TASK_BUILD: &str = r#"{"id":"app/unit:app/entry:task-app-jobs-build","kind":{"task":{"handler":{"module":"app.jobs","name":"build"}}},"site":"app/unit:app/site:app-jobs-build-decorator-app-task","source":"extractor"}"#;
+pub(in crate::mechanical) const STORED_ITEM: &str = r#"{"id":"app/unit:app/stored:app-models-item","class":{"module":"app.models","name":"Item"},"rule":"frame/rule:store-frame-store","source":"extractor"}"#;
 const TIMEOUT: &str =
     r#"{"package":{"pin":"app/unit:app/pin:frame"},"module":"frame.errors","name":"Timeout"}"#;
 
 /// `Status.<name>`, a member of the enum `app.models.Status`, as JSON.
-fn member(name: &str) -> String {
+pub(in crate::mechanical) fn member(name: &str) -> String {
     format!(r#"{{"member":{{"module":"app.models","name":"Status.{name}"}}}}"#)
 }
 
 /// The members `names`, as a JSON list.
-fn members(names: &[&str]) -> String {
+pub(in crate::mechanical) fn members(names: &[&str]) -> String {
     let members: Vec<String> = names.iter().map(|name| member(name)).collect();
     format!("[{}]", members.join(","))
 }
 
 /// The tracked field `Item.status`, written by the effects of
 /// `app.jobs.build` whose slugs, after the function's, are `writes`.
-fn status(writes: &[&str]) -> String {
+pub(in crate::mechanical) fn status(writes: &[&str]) -> String {
     let writes: Vec<String> = writes
         .iter()
         .map(|write| format!(r#""app/unit:app/effect:app-jobs-build-{write}""#))
@@ -33,7 +33,7 @@ fn status(writes: &[&str]) -> String {
 }
 
 /// What a test compares: `class`'s `status` with `values` by `op`.
-fn compares(class: &str, op: &str, values: &str) -> String {
+pub(in crate::mechanical) fn compares(class: &str, op: &str, values: &str) -> String {
     format!(
         r#""compares":{{"store":{{"class":{{"module":"app.models","name":"{class}"}},"field":"status"}},"op":"{op}","values":{values}}}"#
     )
@@ -46,14 +46,14 @@ fn test(slug: &str, op: &str, names: &[&str]) -> String {
 }
 
 /// A condition of `app.jobs.build`, with `compares` written after its kind.
-fn condition(slug: &str, compares: &str) -> String {
+pub(in crate::mechanical) fn condition(slug: &str, compares: &str) -> String {
     format!(
         r#"{{"id":"app/unit:app/ob:app-jobs-build-{slug}","in":{{"module":"app.jobs","name":"build"}},"kind":"condition",{compares},"source":"extractor"}}"#
     )
 }
 
 /// An obligation of `kind` in `app.jobs.build`.
-fn ob(slug: &str, kind: &str) -> String {
+pub(in crate::mechanical) fn ob(slug: &str, kind: &str) -> String {
     format!(
         r#"{{"id":"app/unit:app/ob:app-jobs-build-{slug}","in":{{"module":"app.jobs","name":"build"}},"kind":"{kind}","source":"extractor"}}"#
     )
@@ -61,7 +61,7 @@ fn ob(slug: &str, kind: &str) -> String {
 
 /// A write of `Item.status` in `app.jobs.build` that writes the members
 /// `names`.
-fn write(slug: &str, names: &[&str]) -> String {
+pub(in crate::mechanical) fn write(slug: &str, names: &[&str]) -> String {
     let values = if names.is_empty() {
         String::new()
     } else {
@@ -78,14 +78,14 @@ fn write(slug: &str, names: &[&str]) -> String {
 
 /// An effect of `kind` in `app.jobs.build`, with `fields` written between
 /// its kind and its source.
-fn effect(slug: &str, kind: &str, fields: &str) -> String {
+pub(in crate::mechanical) fn effect(slug: &str, kind: &str, fields: &str) -> String {
     format!(
         r#"{{"id":"app/unit:app/effect:app-jobs-build-{slug}","site":"app/unit:app/site:app-jobs-build-{slug}","in":{{"module":"app.jobs","name":"build"}},"kind":"{kind}"{fields},"source":"extractor"}}"#
     )
 }
 
 /// A callee site of `unit` whose outcome is the class `app.models.<class>`.
-fn constructor(unit: &str, slug: &str, class: &str) -> String {
+pub(in crate::mechanical) fn constructor(unit: &str, slug: &str, class: &str) -> String {
     format!(
         r#"{{"id":"app/unit:{unit}/site:app-jobs-build-{slug}","kind":"callee","outcome":{{"resolved":{{"module":"app.models","name":"{class}"}}}},"checker":{{"name":"ty","version":"0"}},"source":"extractor"}}"#
     )
@@ -93,7 +93,7 @@ fn constructor(unit: &str, slug: &str, class: &str) -> String {
 
 /// An insert in `app.jobs.build` of `unit`, of the row the constructor at
 /// `site` builds, with `given` its values.
-fn insert(unit: &str, slug: &str, site: &str, given: &str) -> String {
+pub(in crate::mechanical) fn insert(unit: &str, slug: &str, site: &str, given: &str) -> String {
     format!(
         r#"{{"id":"app/unit:{unit}/effect:app-jobs-build-{slug}","site":"app/unit:{unit}/site:app-jobs-build-{slug}","in":{{"module":"app.jobs","name":"build"}},"kind":"write","pending":true,"insert":{{"site":"app/unit:{unit}/site:app-jobs-build-{site}","values":{given}}},"source":"extractor"}}"#
     )
@@ -101,7 +101,7 @@ fn insert(unit: &str, slug: &str, site: &str, given: &str) -> String {
 
 /// The flow of `app.jobs.build`, with `steps` written as JSON over any
 /// lines, in which `ob:` and `effect:` stand for those of `app.jobs.build`.
-fn flow(steps: &str) -> String {
+pub(in crate::mechanical) fn flow(steps: &str) -> String {
     let steps = steps
         .lines()
         .map(str::trim)
@@ -145,7 +145,7 @@ fn callee_flow(function: &str, steps: &str) -> String {
 
 /// What stage 3 derives from `lines`, with the task `build` and the stored
 /// class `Item`.
-fn derived_with_build(lines: &[String]) -> Mechanical {
+pub(in crate::mechanical) fn derived_with_build(lines: &[String]) -> Mechanical {
     let mut all = vec![TASK_BUILD.to_owned(), STORED_ITEM.to_owned()];
     all.extend_from_slice(lines);
     derived(&all.join("\n"))

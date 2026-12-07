@@ -80,6 +80,7 @@ pub(super) fn derive(facts: &Facts, sites: &[Site]) -> Mechanical {
         machines: Vec::new(),
         predicates: Vec::new(),
         behaviors: Vec::new(),
+        moves: Vec::new(),
         anchors,
     }
 }

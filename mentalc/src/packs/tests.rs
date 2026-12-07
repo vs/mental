@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use mental_extract::{Declaration, Installed};
-use mental_model::PackClass;
+use mental_model::{IsolationLevel, PackClass};
 
 use super::*;
 
@@ -232,7 +232,8 @@ fn the_record_of_a_used_pack_holds_its_coordinates_and_digest() {
 }
 
 /// A unit with a stored class uses Postgres' pack: its record has neither
-/// pin nor version, and the pack its one rule, the default level.
+/// pin nor version, and the pack its one rule, the default level, which
+/// stage 3 takes with the rule's ID.
 #[test]
 fn the_database_pack_is_postgres_default_isolation_level() {
     let unit = Id::parse("app/unit:app").unwrap();
@@ -251,18 +252,24 @@ fn the_database_pack_is_postgres_default_isolation_level() {
         .to_string();
     assert_eq!(
         database(&unit, &shipped),
-        PackUse {
-            id: Id::parse("app/unit:app/pack:postgres").unwrap(),
-            pin: None,
-            ecosystem: "python".to_owned(),
-            package: "postgres".to_owned(),
-            version: None,
-            format: 3,
-            generator: postgres.generator.clone(),
-            digest,
-            class: PackClass::Modelled,
-            closed: false,
-            source: Source::Extractor,
-        }
+        (
+            PackUse {
+                id: Id::parse("app/unit:app/pack:postgres").unwrap(),
+                pin: None,
+                ecosystem: "python".to_owned(),
+                package: "postgres".to_owned(),
+                version: None,
+                format: 3,
+                generator: postgres.generator.clone(),
+                digest,
+                class: PackClass::Modelled,
+                closed: false,
+                source: Source::Extractor,
+            },
+            (
+                Id::parse("postgres/rule:setting-isolation-level").unwrap(),
+                IsolationLevel::ReadCommitted
+            )
+        )
     );
 }

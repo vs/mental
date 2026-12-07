@@ -400,4 +400,4 @@ impl<'f> Variable<'_, 'f> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

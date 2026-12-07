@@ -19,8 +19,8 @@ pub use record::{
     Filter, Flow, Given, Handler, Insert, IsolationFrom, IsolationLevel, Lock, Machine, Means,
     Measure, Move, Node, NodeKind, Obligation, ObligationKind, Operator, Origin, Outcome, Pack,
     PackClass, PackUse, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Python,
-    PythonFrom, Reason, RouterSelector, Rule, RuleKind, Runs, Selector, SelectorError, Setting,
-    SettingValue, Site, SiteKind, Slot, Source, StandsFor, StateVar, Step, Store, Stored,
+    PythonFrom, Reason, RouterSelector, Rows, Rule, RuleKind, Runs, Selector, SelectorError,
+    Setting, SettingValue, Site, SiteKind, Slot, Source, StandsFor, StateVar, Step, Store, Stored,
     StoredField, Symbol, Test, Touched, Transition, TransitionFrom, Unit, Verdict, VersionBy, When,
     Written,
 };

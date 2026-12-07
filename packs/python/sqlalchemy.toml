@@ -20,30 +20,38 @@ version_raises = "sqlalchemy.orm.exc:StaleDataError"
 symbol = "sqlalchemy.orm.session:Session.get"
 effect = "read"
 on = "arg:0"
+rows = "one"
+lock = "kw:with_for_update"
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.all"
 effect = "read"
 on = "origin:arg:0"
 filters = ["chain:filter", "chain:filter_by"]
+rows = "many"
+lock = "chain:with_for_update"
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.first"
 effect = "read"
 on = "origin:arg:0"
 filters = ["chain:filter", "chain:filter_by"]
+lock = "chain:with_for_update"
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.one"
 effect = "read"
 on = "origin:arg:0"
 filters = ["chain:filter", "chain:filter_by"]
+lock = "chain:with_for_update"
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.one_or_none"
 effect = "read"
 on = "origin:arg:0"
 filters = ["chain:filter", "chain:filter_by"]
+rows = "one"
+lock = "chain:with_for_update"
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.update"

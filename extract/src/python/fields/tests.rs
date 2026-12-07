@@ -29,6 +29,8 @@ fn write(slug: &str, field: &str) -> Effect {
         raises: BTreeSet::new(),
         timeout: None,
         insert: None,
+        rows: None,
+        lock: false,
         source: Source::Extractor,
     }
 }

@@ -47,14 +47,15 @@ pub(crate) fn print_text(out: &mut dyn Write, built: &Built) -> io::Result<()> {
             let derived = built.derived.map_or(String::new(), |derived| {
                 format!(
                     "; mechanical model: entities {}, stores {}, ports {}, state variables {}, \
-                     machines {}, predicates {}, behaviors {}",
+                     machines {}, predicates {}, behaviors {}, moves {}",
                     derived.entities,
                     derived.stores,
                     derived.ports,
                     derived.state_vars,
                     derived.machines,
                     derived.predicates,
-                    derived.behaviors
+                    derived.behaviors,
+                    derived.moves
                 )
             });
             writeln!(
