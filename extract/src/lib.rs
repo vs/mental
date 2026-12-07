@@ -7,7 +7,9 @@ mod build;
 mod pack;
 mod python;
 
-pub use build::{BuildModel, Member, ProjectFiles, Root, Workspace, build_model, workspace};
+pub use build::{
+    BuildModel, LeftOut, Member, ProjectFiles, Root, Workspace, build_model, workspace,
+};
 pub use pack::{DeclarationError, Declared, Generated, Installed, read_declaration};
 pub use python::{
     Analysis, Declaration, DistRecord, Environment, Facts, Gated, Obligations, PythonFile, Reached,

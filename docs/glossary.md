@@ -244,7 +244,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Build model.** A small model of how a project is built, made before anything else (like Maven's `pom.xml`): its build units, each with its source roots, Python version, pins and environment. *Example:* report-jobs has one build unit, named after its project, with a pin for each package in `uv.lock` other than the project itself. It is stage 1 of every build and is made by plain readers of build files.
 
-**Build unit.** One part of a project that is built on its own: a directory with a `pyproject.toml`. Each of its packages at an exact version is a **pin**. Not to be confused with a *component*, which is a box inside a service.
+**Build unit.** One part of a project that is built on its own: a directory with a `pyproject.toml`. Each of its packages at an exact version is a **pin**: its pins are what `uv sync` installs for it, its dependencies and its **default groups** (`[tool.uv] default-groups`, else `dev`), with none of its own extras. Not to be confused with a *component*, which is a box inside a service.
 
 **Build-tool model.** *Later.* A pack for the build layer: a model of one build tool at one version (uv, pip), with its concepts and the rules that turn build files into a build model. Written by an LLM from the tool's documentation, and accepted only after it agrees with the real tool's own output on a corpus.
 

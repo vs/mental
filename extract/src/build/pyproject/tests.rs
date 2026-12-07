@@ -141,6 +141,63 @@ fn a_member_pattern_reads_only_star_wildcards() {
     );
 }
 
+/// The default groups of the project `shop` whose `[tool.uv]` holds
+/// `tool_uv`, or the diagnostic.
+#[track_caller]
+fn default_groups(tool_uv: &str) -> Result<DefaultGroups, String> {
+    let text = format!("[project]\nname = \"shop\"\n\n[tool.uv]\n{tool_uv}");
+    read(&text, PATH)
+        .map(|declared| declared.project.unwrap().default_groups)
+        .map_err(|problem| jsonl::write(&[problem]))
+}
+
+fn named(groups: &[&str]) -> DefaultGroups {
+    DefaultGroups::Named(groups.iter().map(|&group| group.to_owned()).collect())
+}
+
+#[test]
+fn default_groups_are_read_from_tool_uv() {
+    let bare = read("[project]\nname = \"shop\"\n", PATH).unwrap().project;
+    assert_eq!(
+        bare.unwrap().default_groups,
+        named(&["dev"]),
+        "uv's default"
+    );
+    assert_eq!(default_groups(""), Ok(named(&["dev"])));
+    assert_eq!(default_groups("default-groups = []\n"), Ok(named(&[])));
+    assert_eq!(
+        default_groups("default-groups = [\"Lint__Tools\", \"dev\", \"a.b-c\"]\n"),
+        Ok(named(&["a-b-c", "dev", "lint-tools"])),
+        "as uv normalizes a group's name"
+    );
+}
+
+#[test]
+fn default_groups_all_names_every_group() {
+    assert_eq!(
+        default_groups("default-groups = \"all\"\n"),
+        Ok(DefaultGroups::All)
+    );
+}
+
+#[test]
+fn default_groups_that_are_no_list_of_names_are_invalid() {
+    assert_eq!(
+        default_groups("default-groups = \"dev\"\n"),
+        Err(
+            r#"{"code":"project-invalid","at":{"path":"pyproject.toml","lines":[5,5]},"message":"`[tool.uv] default-groups` in `pyproject.toml` is neither `\"all\"` nor a list of group names, which is all uv reads there; write it as a list of the groups `uv sync` installs, such as `default-groups = [\"dev\"]`, or as `default-groups = \"all\"`"}
+"#
+            .to_owned()
+        )
+    );
+    let invalid = ["7", "[1]", "[\"dev\", 2]", "{ dev = true }"].map(|value| {
+        default_groups(&format!("default-groups = {value}\n"))
+            .is_err_and(|problem| problem.contains("`[tool.uv] default-groups`"))
+            .to_string()
+    });
+    assert_eq!(invalid.join(" "), "true true true true");
+}
+
 #[test]
 fn a_member_is_a_folder_a_pattern_names_and_no_exclude_does() {
     let workspace = Workspace {

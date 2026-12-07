@@ -6,19 +6,19 @@ use super::*;
 /// anchors and the diagnostics, one JSON line each.
 #[track_caller]
 fn check(text: &str) -> String {
-    check_project(text, "shop")
+    check_project(text, "shop", &DefaultGroups::default())
 }
 
 /// Reads `text` as a `uv.lock`, and gives the pins of the unit whose
-/// project is `project`.
+/// project is `project` and whose default groups are `groups`.
 #[track_caller]
-fn check_project(text: &str, project: &str) -> String {
+fn check_project(text: &str, project: &str, groups: &DefaultGroups) -> String {
     let unit = Id::parse(&format!("shop/unit:{project}")).unwrap();
     let project = slugify(project).unwrap();
     let (lockfile, diagnostics) = read(text, "uv.lock");
     let lock = lockfile.map(|lockfile| {
         let Lock { path, version } = lockfile.lock.clone();
-        let found = lockfile.pins(&unit, &project);
+        let found = lockfile.pins(&unit, &project, groups);
         let (pins, anchors) = (jsonl::write(&found.pins), jsonl::write(&found.anchors));
         format!(
             "lock {path} {version}\n{pins}{anchors}{}",
@@ -269,10 +269,18 @@ fn package(name: &str, extra: &str) -> String {
     )
 }
 
-/// The packages the pins of `project`'s unit name.
+/// The packages the pins of `project`'s unit name, with uv's default
+/// groups.
 #[track_caller]
 fn pinned_packages(text: &str, project: &str) -> String {
-    let out = check_project(text, project);
+    pinned_with(text, project, &DefaultGroups::default())
+}
+
+/// The packages the pins of `project`'s unit name, whose default groups
+/// are `groups`.
+#[track_caller]
+fn pinned_with(text: &str, project: &str, groups: &DefaultGroups) -> String {
+    let out = check_project(text, project, groups);
     let pins: Vec<&str> = out
         .lines()
         .filter(|line| line.contains("\"package\""))
@@ -331,7 +339,7 @@ fn a_member_another_depends_on_is_a_pin_by_its_path() {
         member("tools", "", ""),
         package("requests", ""),
     );
-    let out = check_project(&text, "api");
+    let out = check_project(&text, "api", &DefaultGroups::default());
     assert!(
         out.contains(r#"{"id":"shop/unit:api/pin:core","package":"core","version":"0.2.0","origin":{"path":"packages/core"},"source":"extractor"}"#),
         "{out}"
@@ -354,4 +362,110 @@ fn a_package_no_unit_reaches_is_no_problem() {
         shop(&["a"]),
     );
     assert_eq!(pinned_packages(&text, "shop"), "a / 0 problems");
+}
+
+/// A lock of `shop`, which depends on `fastapi[standard]`, has the extra
+/// `cli`, and the groups `shop_groups`.
+fn grouped(shop_groups: &str) -> String {
+    format!(
+        "version = 1\n{}{}{}{}{}{}{}\n[[package]]\nname = \"shop\"\nversion = \"0.1.0\"\n\
+         source = {{ virtual = \".\" }}\ndependencies = [{{ name = \"fastapi\", extra = [\"standard\"] }}]\n\n\
+         [package.optional-dependencies]\ncli = [{{ name = \"click\" }}]\n\n\
+         [package.dev-dependencies]\n{shop_groups}",
+        package(
+            "fastapi",
+            "dependencies = [{ name = \"starlette\" }]\n\n[package.optional-dependencies]\nstandard = [{ name = \"uvicorn\" }]\n"
+        ),
+        package("starlette", ""),
+        package("uvicorn", ""),
+        package("click", ""),
+        package("pytest", "dependencies = [{ name = \"pluggy\" }]\n"),
+        package("pluggy", ""),
+        package("ruff", ""),
+    )
+}
+
+/// The groups `dev`, `lint` and `docs`.
+const GROUPS: &str = "dev = [{ name = \"pytest\" }]\n\
+                      lint = [{ name = \"ruff\" }, { name = \"pytest\" }]\n\
+                      docs = [{ name = \"starlette\" }]\n";
+
+fn named(groups: &[&str]) -> DefaultGroups {
+    DefaultGroups::Named(groups.iter().map(|&group| group.to_owned()).collect())
+}
+
+#[test]
+fn a_unit_pins_its_dependencies_and_default_groups_but_not_its_extras() {
+    assert_eq!(
+        pinned_with(&grouped(GROUPS), "shop", &named(&["lint"])),
+        "fastapi pluggy pytest ruff starlette uvicorn / 0 problems",
+        "no `click` of the extra `cli`"
+    );
+}
+
+#[test]
+fn with_no_default_groups_dev_is_pinned() {
+    assert_eq!(
+        pinned_packages(&grouped(GROUPS), "shop"),
+        "fastapi pluggy pytest starlette uvicorn / 0 problems"
+    );
+}
+
+#[test]
+fn named_default_groups_replace_dev() {
+    let text = grouped(GROUPS);
+    assert_eq!(
+        pinned_with(&text, "shop", &named(&["docs"])),
+        "fastapi starlette uvicorn / 0 problems"
+    );
+    assert_eq!(
+        pinned_with(&text, "shop", &named(&[])),
+        "fastapi starlette uvicorn / 0 problems",
+        "`default-groups = []` installs no group"
+    );
+    assert_eq!(
+        pinned_with(&text, "shop", &DefaultGroups::All),
+        "fastapi pluggy pytest ruff starlette uvicorn / 0 problems"
+    );
+}
+
+#[test]
+fn the_extras_a_unit_asks_of_others_stay() {
+    let text = grouped("dev = [{ name = \"shop\", extra = [\"cli\"] }]\n");
+    assert_eq!(
+        pinned_packages(&text, "shop"),
+        "click fastapi starlette uvicorn / 0 problems",
+        "`uvicorn` of `fastapi[standard]`, and `click` of the extra `cli` a group asks"
+    );
+}
+
+#[test]
+fn a_group_left_out_is_listed_with_its_packages() {
+    let text = grouped(GROUPS);
+    let (lockfile, _) = read(&text, "uv.lock");
+    let lockfile = lockfile.unwrap();
+    let unit = Id::parse("shop/unit:shop").unwrap();
+    let shop = slugify("shop").unwrap();
+    let left_out = |groups: &DefaultGroups| {
+        let found = lockfile.pins(&unit, &shop, groups).left_out;
+        let listed: Vec<String> = found
+            .iter()
+            .map(|left| {
+                assert_eq!(left.unit, unit);
+                let packages: Vec<&str> = left.packages.iter().map(String::as_str).collect();
+                format!("{}: {}", left.group, packages.join(" "))
+            })
+            .collect();
+        listed.join("; ")
+    };
+    assert_eq!(
+        left_out(&DefaultGroups::default()),
+        "lint: ruff",
+        "`pytest` of `lint` is pinned, and `docs` installs nothing that is not"
+    );
+    assert_eq!(
+        left_out(&named(&[])),
+        "dev: pluggy pytest; lint: pluggy pytest ruff"
+    );
+    assert_eq!(left_out(&DefaultGroups::All), "");
 }

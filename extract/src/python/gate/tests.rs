@@ -67,7 +67,7 @@ fn run_slotted(
     facts: &Facts,
     slotted: &[&str],
 ) -> Vec<String> {
-    let mut gaps = gated(sites, &[], facts, slotted).causes;
+    let mut gaps = gated(sites, &[], facts, slotted, &[]).causes;
     gaps.sort_by(RootCause::order);
     lines(gaps.into_iter().map(|gap| gap.diagnostic))
 }
@@ -79,7 +79,7 @@ fn warned(
     guarded: &[&str],
     facts: &Facts,
 ) -> Vec<String> {
-    lines(gated(sites, guarded, facts, &[]).problems)
+    lines(gated(sites, guarded, facts, &[], &[]).problems)
 }
 
 fn lines(diagnostics: impl IntoIterator<Item = Diagnostic>) -> Vec<String> {
@@ -96,13 +96,14 @@ fn lines(diagnostics: impl IntoIterator<Item = Diagnostic>) -> Vec<String> {
         .collect()
 }
 
-/// The gate over `sites`; an import's module is written as the name it
-/// binds.
+/// The gate over `sites`, in a unit of which `uv sync` leaves out the
+/// groups `left_out`; an import's module is written as the name it binds.
 fn gated(
     sites: &[(Site, Definition, Option<&str>, Option<&str>)],
     guarded: &[&str],
     facts: &Facts,
     slotted: &[&str],
+    left_out: &[&LeftOut],
 ) -> Gated {
     let slotted: BTreeSet<&str> = slotted.iter().copied().collect();
     let seen: Vec<Seen> = sites
@@ -147,6 +148,7 @@ fn gated(
         packages: &packages,
         slotted: &slotted,
         binding: &binding,
+        left_out,
     };
     gate(&seen, &known)
 }
@@ -727,6 +729,81 @@ fn a_guarded_missing_module_stays_optional() {
             optional("faster", "faster_json")
         ],
         "reached or not"
+    );
+}
+
+/// A group of the unit that `uv sync` leaves out, with the slugs of the
+/// packages it would add.
+fn left_out(group: &str, packages: &[&str]) -> LeftOut {
+    LeftOut {
+        unit: Id::parse("app/unit:app").unwrap(),
+        group: group.to_owned(),
+        packages: packages.iter().map(|&package| package.to_owned()).collect(),
+    }
+}
+
+/// The problems of the gate over `sites`, in a unit of which `uv sync`
+/// leaves out the groups `dev` and `lint`.
+fn warned_left_out(sites: &[Scattered]) -> Vec<String> {
+    let dev = left_out("dev", &["pluggy", "pytest", "pytest-cov"]);
+    let lint = left_out("lint", &["pytest", "ruff"]);
+    lines(gated(sites, &[], &facts(), &[], &[&dev, &lint]).problems)
+}
+
+#[test]
+fn a_missing_module_a_left_out_group_provides_names_the_group() {
+    let sites = [
+        import("ruff", at("app.api", ""), "ruff.linter"),
+        import("cov", at("app.other", ""), "pytest_cov"),
+        import("pytest", at("app.other", ""), "pytest"),
+    ];
+    let named = |package: &str, run: &str| {
+        format!(
+            "the package `{package}` of that name is in a group that `uv sync` leaves out; run \
+             {run}, or add the package to the project's dependencies with `uv add` if the code \
+             needs it when it runs"
+        )
+    };
+    assert_eq!(
+        warned_left_out(&sites),
+        [
+            format!(
+                "ModuleMissing app/unit:app/site:ruff: the import `ruff.linter` {MISSING}; {}",
+                named("ruff", "`uv sync --group lint`")
+            ),
+            format!(
+                "ModuleMissingUnreached app/unit:app/site:cov: the import `pytest_cov` {MISSING}; \
+                 no entry point reaches it; {}",
+                named("pytest-cov", "`uv sync --group dev`")
+            ),
+            format!(
+                "ModuleMissingUnreached app/unit:app/site:pytest: the import `pytest` {MISSING}; \
+                 no entry point reaches it; {}",
+                named("pytest", "`uv sync --group dev` or `uv sync --group lint`")
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_missing_module_no_group_names_lists_the_groups_left_out() {
+    let sites = [
+        import("yaml", at("app.api", ""), "yaml"),
+        import("sibling", at("app.other", ""), ".route"),
+    ];
+    let listed = format!(
+        "{FIX_MISSING}; if it is in a group that `uv sync` leaves out, of `dev`, `lint`, run \
+         `uv sync --group` with that group"
+    );
+    assert_eq!(
+        warned_left_out(&sites),
+        [
+            format!("ModuleMissing app/unit:app/site:yaml: the import `yaml` {MISSING}; {listed}"),
+            format!(
+                "ModuleMissingUnreached app/unit:app/site:sibling: the import `.route` {MISSING}; \
+                 no entry point reaches it; {listed}"
+            ),
+        ]
     );
 }
 

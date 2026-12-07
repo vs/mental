@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use mental_model::{Anchor, BuildUnit, Code, Diagnostic, Id, Kind, Pin, Slug, Source, slugify};
 
+pub use lock::LeftOut;
 use pyproject::Project;
 pub use pyproject::{Workspace, workspace};
 
@@ -55,12 +56,14 @@ pub struct Member<'a> {
     pub has_src: bool,
 }
 
-/// The records of stage 1, with the anchor of each.
+/// The records of stage 1, with the anchor of each, and the groups `uv
+/// sync` leaves out of each unit, which no record holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildModel {
     pub units: Vec<BuildUnit>,
     pub pins: Vec<Pin>,
     pub anchors: Vec<Anchor>,
+    pub left_out: Vec<LeftOut>,
 }
 
 /// A project to build, as its `pyproject.toml` declares it.
@@ -81,6 +84,7 @@ pub fn build_model(files: &ProjectFiles) -> (BuildModel, Vec<Diagnostic>) {
         units: Vec::new(),
         pins: Vec::new(),
         anchors: Vec::new(),
+        left_out: Vec::new(),
     };
     let mut diagnostics = Vec::new();
     let (system, projects) = match declared(files, &mut diagnostics) {
@@ -112,9 +116,11 @@ pub fn build_model(files: &ProjectFiles) -> (BuildModel, Vec<Diagnostic>) {
             }
         };
         if let Some(lockfile) = &lockfile {
-            let reached = lockfile.pins(&unit, &declared.project.slug);
+            let project = &declared.project;
+            let reached = lockfile.pins(&unit, &project.slug, &project.default_groups);
             model.pins.extend(reached.pins);
             model.anchors.extend(reached.anchors);
+            model.left_out.extend(reached.left_out);
             diagnostics.extend(reached.diagnostics);
         } else if files.lock.is_none() {
             let lock = join(shared, LOCK);

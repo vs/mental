@@ -159,7 +159,7 @@ fn stage_two(
             })
             .collect();
         let facts = analysis.facts(&used);
-        let gated = analysis.gate(&facts, &model.pins, &reached);
+        let gated = analysis.gate(&facts, &model.pins, &reached, &model.left_out);
         found.causes.extend(gated.causes);
         found.diagnostics.extend(gated.problems);
         let obligations = extract_obligations(unit, &files);

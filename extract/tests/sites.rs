@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use mental_extract::{
-    Analysis, Declaration, Declared, DistRecord, Environment, Generated, PythonFile, Reached,
-    ResolveError, Sites, UsedPack, analyse, reached_packs, read_declaration,
+    Analysis, Declaration, Declared, DistRecord, Environment, Generated, LeftOut, PythonFile,
+    Reached, ResolveError, Sites, UsedPack, analyse, reached_packs, read_declaration,
 };
 use mental_model::{
     Anchor, BuildUnit, Code, Definition, Diagnostic, External, Id, Origin, Outcome, Package, Pin,
@@ -31,6 +31,8 @@ struct Project {
     dir: PathBuf,
     unit: BuildUnit,
     pins: Vec<Pin>,
+    /// The groups `uv sync` leaves out, of every unit of the build model.
+    left_out: Vec<LeftOut>,
     records: Vec<(String, String)>,
     files: Vec<(String, String)>,
 }
@@ -115,6 +117,7 @@ fn fixtures() -> Project {
         dir,
         unit,
         pins: vec![greet],
+        left_out: Vec::new(),
         files,
     }
 }
@@ -138,7 +141,7 @@ fn build(project: &Project) -> Result<(Sites, Vec<Diagnostic>), ResolveError> {
         records: &records,
     };
     let analysis = analyse(&project.unit, &project.pins, &environment, &files, &[])?;
-    let gated = analysis.gate(&analysis.facts(&[]), &project.pins, &[]);
+    let gated = analysis.gate(&analysis.facts(&[]), &project.pins, &[], &project.left_out);
     let sites = analysis.sites().clone();
     let diagnostics = [analysis.problems(), &gated.problems].concat();
     let ids: BTreeSet<&Id> = sites.sites.iter().map(|site| &site.id).collect();
@@ -326,6 +329,36 @@ fn each_import_of_a_module_nowhere_is_an_error_where_reached_a_warning_elsewhere
         "the import `fast_json` names a module that is neither under a root nor in the \
          environment; the handler that guards it runs instead; add the package with `uv add` \
          if the code needs it"
+    );
+}
+
+/// The fix of a missing module names the groups `uv sync` leaves out of
+/// its own unit, never another unit's.
+#[test]
+fn the_fix_of_a_missing_module_names_only_its_units_groups_left_out() {
+    let group = |unit: &str, group: &str| LeftOut {
+        unit: Id::parse(unit).unwrap(),
+        group: group.to_owned(),
+        packages: BTreeSet::from(["pytest".to_owned()]),
+    };
+    let mut project = fixtures();
+    project.left_out = vec![group("fx/unit:fx", "lint"), group("fx/unit:other", "docs")];
+    let (_, diagnostics) = build(&project).unwrap();
+    let nowhere = diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic
+                .id
+                .as_ref()
+                .is_some_and(|id| id.as_str() == "fx/unit:fx/site:resolve-outcomes-import-nowhere")
+        })
+        .unwrap();
+    assert_eq!(
+        nowhere.message,
+        "the import `nowhere` names a module that is neither under a root nor in the \
+         environment; no entry point reaches it; run `uv sync`, or add the package that \
+         provides it with `uv add`; if it is in a group that `uv sync` leaves out, of `lint`, \
+         run `uv sync --group` with that group"
     );
 }
 
@@ -603,6 +636,7 @@ fn report_jobs_in(environment: &str) -> Project {
         dir,
         unit: unit("reports", "src", environment),
         pins,
+        left_out: Vec::new(),
         files,
     }
 }
@@ -776,7 +810,7 @@ fn report_jobs_facts_equal_the_reference() {
         check_report_jobs_facts(&project, analysis, generated);
         let records = pack_records(generated);
         let facts = analysis.facts(&used(&records, generated));
-        let gated = analysis.gate(&facts, &project.pins, reached);
+        let gated = analysis.gate(&facts, &project.pins, reached, &[]);
         assert_eq!(gated.causes, [], "goal 1: the gate finds no counting gap");
         let codes: Vec<(Code, &str)> = gated
             .problems
@@ -808,7 +842,7 @@ fn without_celerys_declaration_the_gate_fails_with_pack_missing() {
     with_report_jobs_packs(&project, Some("celery"), |analysis, reached, generated| {
         let records = pack_records(generated);
         let facts = analysis.facts(&used(&records, generated));
-        let gaps = analysis.gate(&facts, &project.pins, reached).causes;
+        let gaps = analysis.gate(&facts, &project.pins, reached, &[]).causes;
         let missing: Vec<&Diagnostic> = gaps
             .iter()
             .map(|gap| &gap.diagnostic)

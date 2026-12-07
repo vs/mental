@@ -287,7 +287,7 @@ fn analysed_with(files: &[(&str, &str)], declaration: &str, checked: bool) -> (F
         })
         .collect();
     let facts = analysis.facts(&used);
-    let gated = analysis.gate(&facts, &pins, &reached);
+    let gated = analysis.gate(&facts, &pins, &reached, &[]);
     (facts, gated)
 }
 

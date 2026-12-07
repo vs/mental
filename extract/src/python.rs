@@ -27,6 +27,7 @@ use mental_model::{
 };
 use ruff_text_size::{TextLen, TextRange, TextSize};
 
+use crate::LeftOut;
 use crate::pack::{self, Declared, Generated, Installed};
 
 pub use facts::UsedPack;
@@ -646,15 +647,26 @@ impl Analysis<'_> {
     /// `site-unresolved`, grouped by the binding it goes through. A unit
     /// with sites and no entry point is `entry-missing` alone. Beside the
     /// gaps, the problems that keep to what an entry point reaches: an
-    /// import of a module that is nowhere, and a configuration value read
-    /// with a default everywhere.
+    /// import of a module that is nowhere, whose fix names those of the
+    /// groups `left_out` that are the unit's, and a configuration value
+    /// read with a default everywhere.
     ///
     /// # Panics
     ///
     /// When a file is not a `.py` file under one of the unit's roots, as
     /// [`analyse`].
     #[must_use]
-    pub fn gate(&self, facts: &Facts, pins: &[Pin], reached: &[Reached]) -> Gated {
+    pub fn gate(
+        &self,
+        facts: &Facts,
+        pins: &[Pin],
+        reached: &[Reached],
+        left_out: &[LeftOut],
+    ) -> Gated {
+        let left_out: Vec<&LeftOut> = left_out
+            .iter()
+            .filter(|left| left.unit == self.unit.id)
+            .collect();
         let functions: BTreeSet<Definition> = self
             .files
             .iter()
@@ -732,6 +744,7 @@ impl Analysis<'_> {
                 packages: &packages,
                 slotted: &slotted,
                 binding: &binding,
+                left_out: &left_out,
             },
         )
     }

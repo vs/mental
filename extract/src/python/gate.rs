@@ -15,10 +15,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{
     Code, Config, Definition, Diagnostic, Entry, EntryKind, Id, Outcome, Package, Reason, Runs,
-    Site, SiteKind,
+    Site, SiteKind, slugify,
 };
 
 use super::Facts;
+use crate::LeftOut;
 
 /// A site as the gate sees it.
 pub(super) struct Seen<'a> {
@@ -50,6 +51,9 @@ pub(super) struct Known<'a> {
     /// What the binding a site goes through is defined as, written as
     /// `module:name`: the root cause of an unresolved site.
     pub(super) binding: &'a dyn Fn(&Seen) -> Option<String>,
+    /// The unit's groups that `uv sync` leaves out, which the fix of a
+    /// missing module names.
+    pub(super) left_out: &'a [&'a LeftOut],
 }
 
 /// The counting gaps of one root cause, each with the entry points that
@@ -106,7 +110,7 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Gated {
         .collect();
     let problems = seen
         .iter()
-        .filter_map(|one| missing_module(one, reached.contains(&one.site.id)))
+        .filter_map(|one| missing_module(one, reached.contains(&one.site.id), known.left_out))
         .chain(optional_configs(&known.facts.configs, &reached))
         .collect();
     let causes = if known.facts.entries.is_empty() {
@@ -119,8 +123,9 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Gated {
 
 /// When `one` imports a module that is nowhere: its `module-optional` when
 /// a handler of a failed import guards it, else its `module-missing` when
-/// it is `reached`, else its `module-missing-unreached`.
-fn missing_module(one: &Seen, reached: bool) -> Option<Diagnostic> {
+/// it is `reached`, else its `module-missing-unreached`; the fix of either
+/// names the groups `left_out` that may provide it.
+fn missing_module(one: &Seen, reached: bool, left_out: &[&LeftOut]) -> Option<Diagnostic> {
     if one.site.outcome
         != (Outcome::Unresolved {
             reason: Reason::MissingModule,
@@ -128,7 +133,6 @@ fn missing_module(one: &Seen, reached: bool) -> Option<Diagnostic> {
     {
         return None;
     }
-    let sync = "run `uv sync`, or add the package that provides it with `uv add`";
     let (code, fix) = match (one.guarded, reached) {
         (true, _) => (
             Code::ModuleOptional,
@@ -136,10 +140,10 @@ fn missing_module(one: &Seen, reached: bool) -> Option<Diagnostic> {
              needs it"
                 .to_owned(),
         ),
-        (false, true) => (Code::ModuleMissing, sync.to_owned()),
+        (false, true) => (Code::ModuleMissing, sync(one.written, left_out)),
         (false, false) => (
             Code::ModuleMissingUnreached,
-            format!("no entry point reaches it; {sync}"),
+            format!("no entry point reaches it; {}", sync(one.written, left_out)),
         ),
     };
     Some(Diagnostic {
@@ -152,6 +156,42 @@ fn missing_module(one: &Seen, reached: bool) -> Option<Diagnostic> {
             one.written
         ),
     })
+}
+
+/// The fix for the missing module the import of `written` names: the
+/// groups of `left_out` that have a package whose slug is that of the
+/// module's top-level name, as `uv.lock` lists no modules; else `uv sync`,
+/// with every group of `left_out` named.
+fn sync(written: &str, left_out: &[&LeftOut]) -> String {
+    let plain = "run `uv sync`, or add the package that provides it with `uv add`";
+    if left_out.is_empty() {
+        return plain.to_owned();
+    }
+    if let Some(top) = written.split('.').next().and_then(slugify) {
+        let providing: Vec<String> = left_out
+            .iter()
+            .filter(|left| left.packages.contains(top.as_str()))
+            .map(|left| format!("`uv sync --group {}`", left.group))
+            .collect();
+        if !providing.is_empty() {
+            return format!(
+                "the package `{}` of that name is in a group that `uv sync` leaves out; run {}, \
+                 or add the package to the project's dependencies with `uv add` if the code \
+                 needs it when it runs",
+                top.as_str(),
+                providing.join(" or ")
+            );
+        }
+    }
+    let groups: Vec<String> = left_out
+        .iter()
+        .map(|left| format!("`{}`", left.group))
+        .collect();
+    format!(
+        "{plain}; if it is in a group that `uv sync` leaves out, of {}, run `uv sync --group` \
+         with that group",
+        groups.join(", ")
+    )
 }
 
 /// The `config-optional` of each of `configs` that no read requires, where
