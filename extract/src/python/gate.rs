@@ -161,10 +161,11 @@ fn missing_module(one: &Seen, reached: bool, left_out: &[&LeftOut]) -> Option<Di
 /// The fix for the missing module the import of `written` names: the
 /// groups of `left_out` that have a package whose slug is that of the
 /// module's top-level name, as `uv.lock` lists no modules; else `uv sync`,
-/// with every group of `left_out` named.
+/// with every group of `left_out` named. A relative import names a module
+/// of the project, which no group provides.
 fn sync(written: &str, left_out: &[&LeftOut]) -> String {
     let plain = "run `uv sync`, or add the package that provides it with `uv add`";
-    if left_out.is_empty() {
+    if left_out.is_empty() || written.starts_with('.') {
         return plain.to_owned();
     }
     if let Some(top) = written.split('.').next().and_then(slugify) {

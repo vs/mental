@@ -785,11 +785,12 @@ fn a_missing_module_a_left_out_group_provides_names_the_group() {
     );
 }
 
+/// `_1` has no letter, so no slug, and no package can be named for it.
 #[test]
 fn a_missing_module_no_group_names_lists_the_groups_left_out() {
     let sites = [
         import("yaml", at("app.api", ""), "yaml"),
-        import("sibling", at("app.other", ""), ".route"),
+        import("digits", at("app.other", ""), "_1"),
     ];
     let listed = format!(
         "{FIX_MISSING}; if it is in a group that `uv sync` leaves out, of `dev`, `lint`, run \
@@ -800,10 +801,23 @@ fn a_missing_module_no_group_names_lists_the_groups_left_out() {
         [
             format!("ModuleMissing app/unit:app/site:yaml: the import `yaml` {MISSING}; {listed}"),
             format!(
-                "ModuleMissingUnreached app/unit:app/site:sibling: the import `.route` {MISSING}; \
-                 no entry point reaches it; {listed}"
+                "ModuleMissingUnreached app/unit:app/site:digits: the import `_1` {MISSING}; no \
+                 entry point reaches it; {listed}"
             ),
         ]
+    );
+}
+
+/// A relative import names a module of the project, which no group can
+/// provide.
+#[test]
+fn a_missing_relative_import_names_no_group() {
+    let sites = [import("sibling", at("app.api", ""), ".route")];
+    assert_eq!(
+        warned_left_out(&sites),
+        [format!(
+            "ModuleMissing app/unit:app/site:sibling: the import `.route` {MISSING}; {FIX_MISSING}"
+        )]
     );
 }
 
