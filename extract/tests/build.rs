@@ -304,6 +304,37 @@ fn report_jobs_equals_its_reference() {
 const PYPROJECT: &str = include_str!("data/ok/flat/pyproject.toml");
 const LOCK: &str = include_str!("data/ok/flat/uv.lock");
 const PYVENV: &str = include_str!("data/ok/flat/.venv/pyvenv.cfg");
+/// `ok/flat` with the groups `dev` and `lint`, of which `uv sync` installs
+/// `dev`.
+const GROUPED_PYPROJECT: &str = concat!(
+    include_str!("data/ok/flat/pyproject.toml"),
+    "\n[dependency-groups]\ndev = [\"pytest\"]\nlint = [\"ruff\"]\n\n\
+     [tool.uv]\ndefault-groups = [\"dev\"]\n"
+);
+const GROUPED_LOCK: &str = concat!(
+    include_str!("data/ok/flat/uv.lock"),
+    "\n[package.dev-dependencies]\ndev = [{ name = \"pytest\" }]\nlint = [{ name = \"ruff\" }]\n\n\
+     [[package]]\nname = \"pytest\"\nversion = \"8.3.4\"\n\
+     source = { registry = \"https://pypi.org/simple\" }\n\n\
+     [[package]]\nname = \"ruff\"\nversion = \"0.8.4\"\n\
+     source = { registry = \"https://pypi.org/simple\" }\n"
+);
+
+/// The seed of the grouped files in [`damaged_files_build_the_same_twice`]
+/// is a project that builds, so damage to it reaches the groups' reading.
+#[test]
+fn the_grouped_seed_pins_dev_and_leaves_out_lint() {
+    let (model, diagnostics) =
+        flat(GROUPED_PYPROJECT, GROUPED_LOCK, Some("3.12\n"), PYVENV).build();
+    let pins: Vec<&str> = model.pins.iter().map(|pin| pin.package.as_str()).collect();
+    assert_eq!(
+        (pins, diagnostics),
+        (vec!["pytest", "requests"], Vec::new())
+    );
+    let left_out: Vec<_> = model.left_out.iter().map(|left| &left.groups).collect();
+    let lint = BTreeMap::from([("lint".to_owned(), BTreeSet::from(["ruff".to_owned()]))]);
+    assert_eq!(left_out, [&lint]);
+}
 
 /// `ok/flat` with these files in place of its own.
 fn flat(pyproject: &str, lock: &str, python_version: Option<&str>, pyvenv: &str) -> Tree {
@@ -367,8 +398,8 @@ proptest! {
     /// output twice and anchors every record it writes.
     #[test]
     fn damaged_files_build_the_same_twice(
-        pyproject in file(PYPROJECT),
-        lock in file(LOCK),
+        pyproject in prop_oneof![file(PYPROJECT), file(GROUPED_PYPROJECT)],
+        lock in prop_oneof![file(LOCK), file(GROUPED_LOCK)],
         python_version in file("3.12\n"),
         pyvenv in file(PYVENV),
         has_src: bool,

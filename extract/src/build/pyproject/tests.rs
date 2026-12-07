@@ -266,3 +266,32 @@ fn a_member_is_a_folder_a_pattern_names_and_no_exclude_does() {
         "true true false false true true false true false"
     );
 }
+
+/// PEP 735's normalization, `re.sub(r"[-_.]+", "-", name).lower()`, as
+/// written: each run of separators one `-`, then all in lowercase.
+fn pep_735(name: &str) -> String {
+    let separator = |c: &char| matches!(c, '-' | '_' | '.');
+    let chars: Vec<char> = name.chars().collect();
+    chars
+        .chunk_by(|a, b| separator(a) == separator(b))
+        .map(|run| {
+            if separator(&run[0]) {
+                "-".to_owned()
+            } else {
+                run.iter().collect()
+            }
+        })
+        .collect::<String>()
+        .to_lowercase()
+}
+
+proptest::proptest! {
+    /// Over ASCII, the alphabet of the names uv accepts, where Python's
+    /// `lower()` and an ASCII one agree.
+    #[test]
+    fn normalized_is_pep_735s_and_idempotent(name in "[\\x00-\\x7f]{0,24}|[-_.aA1]{0,12}") {
+        let normal = normalized(&name);
+        proptest::prop_assert_eq!(&normal, &pep_735(&name));
+        proptest::prop_assert_eq!(normalized(&normal), normal);
+    }
+}
