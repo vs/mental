@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use mental_model::{Code, Diagnostic, Slug, slugify};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use toml::Spanned;
 
 pub(super) const PATH: &str = "pyproject.toml";
@@ -99,9 +100,13 @@ fn segment_matches(pattern: &str, name: &str) -> bool {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct File {
     project: Option<Table>,
     tool: Option<Tool>,
+    /// Only which groups are defined, which `default-groups` may name.
+    #[serde(default)]
+    dependency_groups: toml::Table,
 }
 
 #[derive(Deserialize)]
@@ -123,6 +128,8 @@ struct Uv {
     /// Read as any value, so that one uv does not read is named as
     /// `default-groups` rather than as a file that does not read.
     default_groups: Option<Spanned<toml::Value>>,
+    /// Defines the group `dev`, as uv's older form of it.
+    dev_dependencies: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -172,10 +179,12 @@ pub(super) fn read(text: &str, path: &str) -> Result<Declared, Diagnostic> {
             ));
         }
     };
-    let (workspace, default_groups) = file
+    let (workspace, default_groups, dev_dependencies) = file
         .tool
         .and_then(|tool| tool.uv)
-        .map_or((None, None), |uv| (uv.workspace, uv.default_groups));
+        .map_or((None, None, None), |uv| {
+            (uv.workspace, uv.default_groups, uv.dev_dependencies)
+        });
     let workspace = workspace
         .map(|table| patterns(text, path, table))
         .transpose()?;
@@ -210,8 +219,14 @@ pub(super) fn read(text: &str, path: &str) -> Result<Declared, Diagnostic> {
             ),
         });
     };
+    let defined: BTreeSet<String> = file
+        .dependency_groups
+        .keys()
+        .map(|group| normalized(group))
+        .chain(dev_dependencies.map(|_| "dev".to_owned()))
+        .collect();
     let default_groups = default_groups
-        .map(|value| groups(text, path, &value))
+        .map(|value| groups(text, path, &value, &defined))
         .transpose()?
         .unwrap_or_default();
     Ok(Declared {
@@ -226,36 +241,46 @@ pub(super) fn read(text: &str, path: &str) -> Result<Declared, Diagnostic> {
 }
 
 /// The default groups `value` names, as `[tool.uv] default-groups` in the
-/// file `text` at `path`.
+/// file `text` at `path`, each of which the file must have `defined`.
 fn groups(
     text: &str,
     path: &str,
     value: &Spanned<toml::Value>,
+    defined: &BTreeSet<String>,
 ) -> Result<DefaultGroups, Diagnostic> {
     let written = value.get_ref();
-    let read = if written.as_str() == Some("all") {
-        Some(DefaultGroups::All)
-    } else {
-        written
-            .as_array()
-            .and_then(|names| {
-                names
-                    .iter()
-                    .map(|name| name.as_str().map(normalized))
-                    .collect()
-            })
-            .map(DefaultGroups::Named)
-    };
-    read.ok_or_else(|| Diagnostic {
+    if written.as_str() == Some("all") {
+        return Ok(DefaultGroups::All);
+    }
+    let invalid = |message: String| Diagnostic {
         id: None,
         code: Code::ProjectInvalid,
         at: Some(crate::anchor::location(path, text, value.span())),
-        message: format!(
+        message,
+    };
+    let names: Option<Vec<&str>> = written
+        .as_array()
+        .and_then(|names| names.iter().map(toml::Value::as_str).collect());
+    let Some(names) = names else {
+        return Err(invalid(format!(
             "`[tool.uv] default-groups` in `{path}` is neither `\"all\"` nor a list of group \
              names, which is all uv reads there; write it as a list of the groups `uv sync` \
              installs, such as `default-groups = [\"dev\"]`, or as `default-groups = \"all\"`"
-        ),
-    })
+        )));
+    };
+    if let Some(undefined) = names
+        .iter()
+        .find(|name| !defined.contains(&normalized(name)))
+    {
+        return Err(invalid(format!(
+            "the default group `{undefined}` in `[tool.uv] default-groups` of `{path}` is not \
+             defined in its `[dependency-groups]`, so `uv sync` refuses to run; define the group \
+             there, or take it out of `default-groups`"
+        )));
+    }
+    Ok(DefaultGroups::Named(
+        names.into_iter().map(normalized).collect(),
+    ))
 }
 
 /// A group's name as uv normalizes it, as it does a package's (PEP 735):
