@@ -1,63 +1,9 @@
 use std::collections::BTreeSet;
 
-use mental_model::{Kind, Lines, jsonl};
+use mental_model::jsonl;
 
 use super::*;
-
-/// What stage 3 derives from `lines`: facts and sites in the shape the
-/// `frame` fixture gives them, one canonical record per line in any order,
-/// each read as the kind its ID names. Each entry, field and stored fact
-/// gets an anchor whose quote is its ID, so a derived anchor shows the fact
-/// it stands at.
-fn derived(lines: &str) -> Mechanical {
-    let mut by_kind: [Vec<&str>; 5] = Default::default();
-    let kinds = [
-        Kind::Entry,
-        Kind::Effect,
-        Kind::Field,
-        Kind::Stored,
-        Kind::Site,
-    ];
-    let mut anchors = Vec::new();
-    for line in lines.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        let id = line
-            .strip_prefix(r#"{"id":""#)
-            .and_then(|rest| rest.split('"').next())
-            .unwrap_or_else(|| panic!("{line}: a record starts with its ID"));
-        let id = Id::parse(id).unwrap();
-        let kind = id.kind().unwrap();
-        let index = kinds
-            .iter()
-            .position(|known| *known == kind)
-            .unwrap_or_else(|| panic!("{line}: stage 3 reads no such fact"));
-        by_kind[index].push(line);
-        if matches!(kind, Kind::Entry | Kind::Field | Kind::Stored) {
-            anchors.push(Anchor {
-                quote: id.to_string(),
-                id,
-                path: "src/app.py".to_owned(),
-                lines: Lines::new(1, 1).unwrap(),
-            });
-        }
-    }
-    let file = |index: usize| {
-        let mut lines = by_kind[index].clone();
-        lines.sort_unstable();
-        lines
-            .iter()
-            .flat_map(|line| [*line, "\n"])
-            .collect::<String>()
-    };
-    let facts = Facts {
-        entries: jsonl::read(&file(0)).unwrap(),
-        effects: jsonl::read(&file(1)).unwrap(),
-        fields: jsonl::read(&file(2)).unwrap(),
-        stored: jsonl::read(&file(3)).unwrap(),
-        anchors,
-        ..Facts::default()
-    };
-    derive(&facts, &jsonl::read(&file(4)).unwrap())
-}
+use crate::mechanical::tests::derived;
 
 fn anchored(mechanical: &Mechanical) -> Vec<String> {
     mechanical
@@ -106,6 +52,7 @@ fn entry_points_are_provided_ports_grouped_by_slot_kind() {
         [
             "app/api/port:show app/unit:app/entry:route-app-api-show",
             "app/command/port:redo app/unit:app/entry:command-app-cli-redo",
+            "app/scheduler/beh:nightly app/unit:app/entry:schedule-nightly",
             "app/scheduler/port:nightly app/unit:app/entry:schedule-nightly",
             "app/scheduler/port:tick app/unit:app/entry:schedule-app-beat-tick",
             "app/worker/port:build app/unit:app/entry:task-app-jobs-build",
@@ -336,5 +283,34 @@ fn a_tracked_field_is_a_state_variable_with_its_domain() {
             "app/db/store:item/var:updated-at app/unit:app/field:app-models-item-updated-at",
             "app/db/store:order app/unit:app/stored:app-models-order",
         ]
+    );
+}
+
+#[test]
+fn a_comparison_with_a_tracked_field_adds_its_values_to_the_domain() {
+    let compares = |class: &str, field: &str, value: &str| {
+        format!(
+            r#""compares":{{"store":{{"class":{{"module":"app.models","name":"{class}"}},"field":"{field}"}},"op":"eq","values":[{value}]}}"#
+        )
+    };
+    let failed = r#"{"member":{"module":"app.models","name":"Status.FAILED"}}"#;
+    let mechanical = derived(&format!(
+        r#"
+        {STORED_ITEM}
+        {{"id":"app/unit:app/field:app-models-item-status","owner":{{"module":"app.models","name":"Item"}},"name":"status","source":"extractor"}}
+        {{"id":"app/unit:app/ob:app-jobs-build-condition-item-status-status-failed","in":{{"module":"app.jobs","name":"build"}},"kind":"condition","text":"item.status == Status.FAILED",{},"source":"extractor"}}
+        {{"id":"app/unit:app/ob:app-jobs-build-condition-item-name-x","in":{{"module":"app.jobs","name":"build"}},"kind":"condition","text":"item.name == \"x\"",{},"source":"extractor"}}
+        {{"id":"app/unit:app/ob:app-jobs-build-condition-order-status-x","in":{{"module":"app.jobs","name":"build"}},"kind":"condition","text":"order.status == \"x\"",{},"source":"extractor"}}
+        {{"id":"app/unit:app/effect:app-jobs-build-callee-query-filter-all","site":"app/unit:app/site:app-jobs-build-callee-query-filter-all","in":{{"module":"app.jobs","name":"build"}},"kind":"read","on":{{"store":{{"class":{{"module":"app.models","name":"Item"}}}}}},"filters":[{{"text":"Item.status == \"lost\"",{}}},{{"text":"ready"}}],"source":"extractor"}}
+        "#,
+        compares("Item", "status", failed),
+        compares("Item", "name", r#"{"literal":"\"x\""}"#),
+        compares("Order", "status", r#"{"literal":"\"x\""}"#),
+        compares("Item", "status", r#"{"literal":"\"lost\""}"#),
+    ));
+    assert_eq!(
+        jsonl::write(&mechanical.state_vars),
+        r#"{"id":"app/db/store:item/var:status","field":"app/unit:app/field:app-models-item-status","domain":[{"member":{"module":"app.models","name":"Status.FAILED"}},{"literal":"\"lost\""}]}
+"#
     );
 }

@@ -4,9 +4,10 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Call, Config, Definition, Effect, EffectKind, Entry, EntryKind, External, Field, Given, Id,
-    Insert, Obligation, ObligationKind, PackClass, PackUse, Package, Runs, Setting, Source, Stored,
-    Touched, Written, jsonl,
+    Call, Case, Comparison, Config, Definition, Effect, EffectKind, Entry, EntryKind, External,
+    Field, Filter, Flow, Given, Handler, Id, Insert, Obligation, ObligationKind, Operator,
+    PackClass, PackUse, Package, Runs, Setting, Source, Step, Stored, StoredField, Test, Touched,
+    Written, jsonl,
 };
 
 fn id(text: &str) -> Id {
@@ -128,11 +129,24 @@ fn effect(slug: &str, kind: EffectKind) -> Effect {
         pending: false,
         on: None,
         values: BTreeSet::new(),
+        filters: BTreeSet::new(),
         through: None,
         raises: BTreeSet::new(),
         timeout: None,
         insert: None,
         source: from_pack("sqlalchemy"),
+    }
+}
+
+/// What a test of `Order.<field>` by `op` against `values` compares.
+fn compares(field: &str, op: Option<Operator>, values: &[Written]) -> Comparison {
+    Comparison {
+        store: StoredField {
+            class: definition("shop.models", "Order"),
+            field: field.to_owned(),
+        },
+        op,
+        values: values.iter().cloned().collect(),
     }
 }
 
@@ -148,6 +162,31 @@ fn effects() -> Vec<Effect> {
         Effect {
             on: Some(order(None)),
             ..effect("shop-tasks-ship-callee-s-get", EffectKind::Read)
+        },
+        Effect {
+            on: Some(order(None)),
+            filters: BTreeSet::from([
+                Filter {
+                    text: "Order.status == Status.PAID".to_owned(),
+                    compares: Some(compares(
+                        "status",
+                        Some(Operator::Eq),
+                        &[Written::Member(definition("shop.models", "Status.PAID"))],
+                    )),
+                },
+                Filter {
+                    text: "Order.created.between(start, end)".to_owned(),
+                    compares: Some(compares("created", None, &[])),
+                },
+                Filter {
+                    text: "shipped".to_owned(),
+                    compares: None,
+                },
+            ]),
+            ..effect(
+                "shop-tasks-sweep-callee-s-query-filter-all",
+                EffectKind::Read,
+            )
         },
         Effect {
             pending: true,
@@ -255,8 +294,25 @@ fn obligations() -> Vec<Obligation> {
         id: in_unit(&format!("ob:shop-tasks-ship-{slug}")),
         within: definition("shop.tasks", "ship"),
         kind,
+        text: (kind == ObligationKind::Condition).then(|| "order is None".to_owned()),
+        compares: None,
         source: Source::Extractor,
     })
+    .chain([Obligation {
+        id: in_unit("ob:shop-tasks-ship-condition-order-status-status-paid"),
+        within: definition("shop.tasks", "ship"),
+        kind: ObligationKind::Condition,
+        text: Some("order.status not in (Status.PAID, \"x\")".to_owned()),
+        compares: Some(compares(
+            "status",
+            Some(Operator::NotIn),
+            &[
+                Written::Member(definition("shop.models", "Status.PAID")),
+                Written::Literal("\"x\"".to_owned()),
+            ],
+        )),
+        source: Source::Extractor,
+    }])
     .collect()
 }
 
@@ -278,7 +334,7 @@ fn entries_of_every_kind() {
 #[test]
 fn effects_of_every_kind() {
     let text = jsonl::write(&effects());
-    assert_eq!(jsonl::read::<Effect>(&text).unwrap().len(), 10);
+    assert_eq!(jsonl::read::<Effect>(&text).unwrap().len(), 11);
     insta::assert_snapshot!(text, @r#"
     {"id":"shop/unit:shop/effect:shop-queue-send-callee-rabbit-convertandsend","site":"shop/unit:shop/site:shop-queue-send-callee-rabbit-convertandsend","in":{"module":"shop.tasks","name":"ship"},"kind":"send","on":{"named":"orders"},"source":{"pack":{"id":"shop/unit:shop/pack:spring-rabbit"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-callee-datetime-now","site":"shop/unit:shop/site:shop-tasks-callee-datetime-now","in":{"module":"shop.tasks"},"kind":"clock","source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
@@ -290,6 +346,7 @@ fn effects_of_every_kind() {
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-s3-put-object","site":"shop/unit:shop/site:shop-tasks-ship-callee-s3-put-object","in":{"module":"shop.tasks","name":"ship"},"kind":"write","source":{"pack":{"id":"shop/unit:shop/pack:boto3","unchecked":true}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-self-retry","site":"shop/unit:shop/site:shop-tasks-ship-callee-self-retry","in":{"module":"shop.tasks","name":"ship"},"kind":"send","on":{"entry":"shop/unit:shop/entry:task-shop-tasks-ship"},"raises":[{"package":{"pin":"shop/unit:shop/pin:kombu"},"module":"kombu.exceptions","name":"OperationalError"},{"package":"stdlib","module":"builtins","name":"TimeoutError"}],"source":{"pack":{"id":"shop/unit:shop/pack:celery"}}}
     {"id":"shop/unit:shop/effect:shop-tasks-ship-callee-uuid-uuid4","site":"shop/unit:shop/site:shop-tasks-ship-callee-uuid-uuid4","in":{"module":"shop.tasks","name":"ship"},"kind":"random","source":{"pack":{"id":"shop/unit:shop/pack:stdlib"}}}
+    {"id":"shop/unit:shop/effect:shop-tasks-sweep-callee-s-query-filter-all","site":"shop/unit:shop/site:shop-tasks-sweep-callee-s-query-filter-all","in":{"module":"shop.tasks","name":"ship"},"kind":"read","on":{"store":{"class":{"module":"shop.models","name":"Order"}}},"filters":[{"text":"Order.created.between(start, end)","compares":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"created"}}},{"text":"Order.status == Status.PAID","compares":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"status"},"op":"eq","values":[{"member":{"module":"shop.models","name":"Status.PAID"}}]}},{"text":"shipped"}],"source":{"pack":{"id":"shop/unit:shop/pack:sqlalchemy"}}}
     "#);
 }
 
@@ -371,12 +428,91 @@ fn tracked_fields() {
 #[test]
 fn obligations_of_every_kind() {
     let text = jsonl::write(&obligations());
-    assert_eq!(jsonl::read::<Obligation>(&text).unwrap().len(), 4);
+    assert_eq!(jsonl::read::<Obligation>(&text).unwrap().len(), 5);
     insta::assert_snapshot!(text, @r#"
-    {"id":"shop/unit:shop/ob:shop-tasks-ship-condition-order-is-none","in":{"module":"shop.tasks","name":"ship"},"kind":"condition","source":"extractor"}
+    {"id":"shop/unit:shop/ob:shop-tasks-ship-condition-order-is-none","in":{"module":"shop.tasks","name":"ship"},"kind":"condition","text":"order is None","source":"extractor"}
+    {"id":"shop/unit:shop/ob:shop-tasks-ship-condition-order-status-status-paid","in":{"module":"shop.tasks","name":"ship"},"kind":"condition","text":"order.status not in (Status.PAID, \"x\")","compares":{"store":{"class":{"module":"shop.models","name":"Order"},"field":"status"},"op":"not-in","values":[{"member":{"module":"shop.models","name":"Status.PAID"}},{"literal":"\"x\""}]},"source":"extractor"}
     {"id":"shop/unit:shop/ob:shop-tasks-ship-exit-return-0","in":{"module":"shop.tasks","name":"ship"},"kind":"exit","source":"extractor"}
     {"id":"shop/unit:shop/ob:shop-tasks-ship-handler-timeouterror","in":{"module":"shop.tasks","name":"ship"},"kind":"handler","source":"extractor"}
     {"id":"shop/unit:shop/ob:shop-tasks-ship-loop-for-line-in-order-lines","in":{"module":"shop.tasks","name":"ship"},"kind":"loop","source":"extractor"}
+    "#);
+}
+
+/// A function's flow with every kind of step, and a module's with one.
+#[test]
+fn flows_of_every_step() {
+    let ob = |slug: &str| in_unit(&format!("ob:shop-tasks-ship-{slug}"));
+    let effect = |slug: &str| Step::Effect(in_unit(&format!("effect:shop-tasks-ship-{slug}")));
+    let ship = Flow {
+        id: in_unit("flow:shop-tasks-ship"),
+        within: definition("shop.tasks", "ship"),
+        steps: vec![
+            effect("callee-s-get"),
+            Step::If {
+                test: Test::Or(vec![
+                    Test::Ob(ob("condition-order-is-none")),
+                    Test::Not(Box::new(Test::Ob(ob("condition-order-paid")))),
+                ]),
+                then: vec![Step::Return(ob("exit-return-0"))],
+                otherwise: Vec::new(),
+            },
+            Step::Assert {
+                test: Test::And(vec![
+                    Test::Ob(ob("condition-a")),
+                    Test::Ob(ob("condition-b")),
+                ]),
+            },
+            Step::Loop {
+                ob: ob("loop-while-true"),
+                head: vec![effect("callee-next")],
+                body: vec![
+                    Step::Break(ob("exit-break")),
+                    Step::Continue(ob("exit-continue")),
+                ],
+                otherwise: vec![effect("callee-done")],
+            },
+            Step::Try {
+                body: vec![Step::Call(in_unit("site:shop-tasks-ship-callee-pack"))],
+                handlers: vec![Handler {
+                    ob: ob("handler-timeouterror"),
+                    types: vec![in_unit("site:shop-tasks-ship-handler-type-timeouterror")],
+                    body: vec![Step::Raise(ob("exit-raise"))],
+                }],
+                otherwise: Vec::new(),
+                finally: vec![effect("callee-s-close")],
+            },
+            Step::Match {
+                cases: vec![
+                    Case {
+                        ob: ob("condition-1"),
+                        guard: Some(Test::Ob(ob("condition-order-paid"))),
+                        body: vec![effect("callee-s-commit")],
+                    },
+                    Case {
+                        ob: ob("condition"),
+                        guard: None,
+                        body: Vec::new(),
+                    },
+                ],
+            },
+        ],
+        source: Source::Extractor,
+    };
+    let module = Flow {
+        id: in_unit("flow:shop-cli"),
+        within: definition("shop.cli", ""),
+        steps: vec![Step::If {
+            test: Test::Ob(in_unit("ob:shop-cli-condition-name-main")),
+            then: Vec::new(),
+            otherwise: Vec::new(),
+        }],
+        source: Source::Extractor,
+    };
+    let text = jsonl::write(&[ship, module]);
+    assert_eq!(jsonl::read::<Flow>(&text).unwrap().len(), 2);
+    insta::assert_snapshot!(text, @r#"
+    {"id":"shop/unit:shop/flow:shop-cli","in":{"module":"shop.cli"},"steps":[{"if":{"test":{"ob":"shop/unit:shop/ob:shop-cli-condition-name-main"}}}],"source":"extractor"}
+    {"id":"shop/unit:shop/flow:shop-tasks-ship","in":{"module":"shop.tasks","name":"ship"},"steps":[{"effect":"shop/unit:shop/effect:shop-tasks-ship-callee-s-get"},{"if":{"test":{"or":[{"ob":"shop/unit:shop/ob:shop-tasks-ship-condition-order-is-none"},{"not":{"ob":"shop/unit:shop/ob:shop-tasks-ship-condition-order-paid"}}]},"then":[{"return":"shop/unit:shop/ob:shop-tasks-ship-exit-return-0"}]}},{"assert":{"test":{"and":[{"ob":"shop/unit:shop/ob:shop-tasks-ship-condition-a"},{"ob":"shop/unit:shop/ob:shop-tasks-ship-condition-b"}]}}},{"loop":{"ob":"shop/unit:shop/ob:shop-tasks-ship-loop-while-true","head":[{"effect":"shop/unit:shop/effect:shop-tasks-ship-callee-next"}],"body":[{"break":"shop/unit:shop/ob:shop-tasks-ship-exit-break"},{"continue":"shop/unit:shop/ob:shop-tasks-ship-exit-continue"}],"else":[{"effect":"shop/unit:shop/effect:shop-tasks-ship-callee-done"}]}},{"try":{"body":[{"call":"shop/unit:shop/site:shop-tasks-ship-callee-pack"}],"handlers":[{"ob":"shop/unit:shop/ob:shop-tasks-ship-handler-timeouterror","types":["shop/unit:shop/site:shop-tasks-ship-handler-type-timeouterror"],"body":[{"raise":"shop/unit:shop/ob:shop-tasks-ship-exit-raise"}]}],"finally":[{"effect":"shop/unit:shop/effect:shop-tasks-ship-callee-s-close"}]}},{"match":{"cases":[{"ob":"shop/unit:shop/ob:shop-tasks-ship-condition-1","guard":{"ob":"shop/unit:shop/ob:shop-tasks-ship-condition-order-paid"},"body":[{"effect":"shop/unit:shop/effect:shop-tasks-ship-callee-s-commit"}]},{"ob":"shop/unit:shop/ob:shop-tasks-ship-condition"}]}}],"source":"extractor"}
     "#);
 }
 

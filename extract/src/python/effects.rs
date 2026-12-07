@@ -14,9 +14,9 @@ use mental_model::{
 use ruff_python_ast::{Expr, ExprCall};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
-use super::facts::{Context, Place, Syntax, select};
-use super::inserts;
+use super::facts::{Context, Place, Syntax, Value, select};
 use super::lookup::Lookup;
+use super::{fields, inserts};
 
 /// The configuration read at each place, by the file's index among the
 /// unit's files and the read's range.
@@ -86,19 +86,44 @@ fn calls<'s>(
                 raises,
                 timeout,
                 inserts,
+                filters,
+                sets,
             } = &rule.kind
             {
                 let place = Place::Call(call);
+                let on = on
+                    .as_ref()
+                    .and_then(|on| touched(context, on, call, within, known));
+                let class = match &on {
+                    Some(Touched::Store { class, .. }) => Some(class),
+                    Some(Touched::Config(_) | Touched::Entry(_) | Touched::Named(_)) | None => None,
+                };
+                let filters = fields::filters(context, known.lookup, call, filters, class);
+
+                let set = sets.as_ref().and_then(|selector| {
+                    let Some(Value::Expr(mapping)) = select(selector, &place, context.text) else {
+                        return None;
+                    };
+                    fields::set(context, known.lookup, mapping)
+                });
+                let (on, values) = match set {
+                    Some((store, values)) => (
+                        Some(Touched::Store {
+                            class: store.class,
+                            field: Some(store.field),
+                        }),
+                        values,
+                    ),
+                    None => (on, BTreeSet::new()),
+                };
                 let effect = Effect {
                     id: effect_id(context.unit, site),
                     site: site.clone(),
                     within: within.clone(),
                     kind: *effect,
                     pending: *pending,
-                    on: on
-                        .as_ref()
-                        .and_then(|on| touched(context, on, call, within, known)),
-                    values: BTreeSet::new(),
+                    on,
+                    values,
                     through: None,
                     raises: raises
                         .iter()
@@ -111,6 +136,7 @@ fn calls<'s>(
                     insert: inserts
                         .as_ref()
                         .and_then(|selector| inserts::insert(context, selector, call, known)),
+                    filters,
                     source: Source::Pack {
                         id: used.record.clone(),
                         unchecked,
@@ -157,6 +183,7 @@ fn writes(context: &Context, syntax: &Syntax, known: &Known) -> Vec<(Effect, Tex
             raises: BTreeSet::new(),
             timeout: None,
             insert: None,
+            filters: BTreeSet::new(),
             source: Source::Pack {
                 id: stored.pack.record.clone(),
                 unchecked: false,

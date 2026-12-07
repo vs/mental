@@ -15,12 +15,16 @@ use mental_extract::{
     Reached, ResolveError, Sites, UsedPack, analyse, mechanical, reached_packs, read_declaration,
 };
 use mental_model::{
-    Anchor, BuildUnit, Code, Definition, Diagnostic, External, Id, Kind, Origin, Outcome, Package,
-    Pin, Python, PythonFrom, Reason, Site, SiteKind, Source, jsonl,
+    Anchor, Behavior, BuildUnit, Code, Definition, Diagnostic, EntryKind, External, Id, Kind,
+    Obligation, Origin, Outcome, Package, Pin, Python, PythonFrom, Reason, Runs, Site, SiteKind,
+    Source, StandsFor, jsonl,
 };
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{Decorator, ExceptHandler, Expr, PySourceType, Stmt};
 use ruff_python_parser::parse_unchecked_source;
+
+mod common;
+use common::without_evidence;
 
 const MARK: &str = "# $ ";
 const SITE_PACKAGES: &str = "lib/python3.12/site-packages";
@@ -126,24 +130,11 @@ fn fixtures() -> Project {
 /// per site, each quote at its lines, and IDs unique. The diagnostics are
 /// the files' problems and those the gate finds with no pack.
 fn build(project: &Project) -> Result<(Sites, Vec<Diagnostic>), ResolveError> {
-    let files: Vec<PythonFile> = project
-        .files
-        .iter()
-        .map(|(path, text)| PythonFile { path, text })
-        .collect();
-    let records: Vec<DistRecord> = project
-        .records
-        .iter()
-        .map(|(dist_info, text)| DistRecord { dist_info, text })
-        .collect();
-    let environment = Environment {
-        project_dir: project.dir.to_str().expect("the project path is UTF-8"),
-        records: &records,
-    };
-    let analysis = analyse(&project.unit, &project.pins, &environment, &files, &[])?;
-    let gated = analysis.gate(&analysis.facts(&[]), &project.pins, &[], &project.left_out);
-    let sites = analysis.sites().clone();
-    let diagnostics = [analysis.problems(), &gated.problems].concat();
+    let (sites, diagnostics) = opened(project, |analysis| {
+        let gated = analysis.gate(&analysis.facts(&[]), &project.pins, &[], &project.left_out);
+        let diagnostics = [analysis.problems(), &gated.problems].concat();
+        (analysis.sites().clone(), diagnostics)
+    })?;
     let ids: BTreeSet<&Id> = sites.sites.iter().map(|site| &site.id).collect();
     assert_eq!(ids.len(), sites.sites.len(), "every site has its own ID");
     let anchored: Vec<&Id> = sites.anchors.iter().map(|anchor| &anchor.id).collect();
@@ -164,6 +155,26 @@ fn build(project: &Project) -> Result<(Sites, Vec<Diagnostic>), ResolveError> {
         assert_eq!(lines.join("\n"), anchor.quote, "{}", anchor.id);
     }
     Ok((sites, diagnostics))
+}
+
+/// What `check` returns from the project resolved with no declaration.
+fn opened<T>(project: &Project, check: impl FnOnce(&Analysis) -> T) -> Result<T, ResolveError> {
+    let files: Vec<PythonFile> = project
+        .files
+        .iter()
+        .map(|(path, text)| PythonFile { path, text })
+        .collect();
+    let records: Vec<DistRecord> = project
+        .records
+        .iter()
+        .map(|(dist_info, text)| DistRecord { dist_info, text })
+        .collect();
+    let environment = Environment {
+        project_dir: project.dir.to_str().expect("the project path is UTF-8"),
+        records: &records,
+    };
+    let analysis = analyse(&project.unit, &project.pins, &environment, &files, &[])?;
+    Ok(check(&analysis))
 }
 
 /// `resolved:<module>:<name>`, `external:<pin or stdlib>:<module>:<name>`
@@ -684,6 +695,38 @@ fn report_jobs_lists_its_reference_sites_without_its_dependencies() {
     assert_eq!(jsonl::write(&built), jsonl::write(&anchors));
 }
 
+/// Obligations come from the syntax tree, so each, with its text and
+/// anchor, is that of the reference without report-jobs' dependencies;
+/// what a condition compares needs the stored classes their pack gives.
+#[test]
+fn report_jobs_lists_its_reference_obligations_without_its_dependencies() {
+    let project = report_jobs_without_its_dependencies();
+    let facts = opened(&project, |analysis| analysis.facts(&[])).unwrap();
+    let read = |name: &str| fs::read_to_string(project.dir.join("model").join(name)).unwrap();
+    let uncompared = |obligations: Vec<Obligation>| {
+        let obligations: Vec<Obligation> = obligations
+            .into_iter()
+            .map(|obligation| Obligation {
+                compares: None,
+                ..obligation
+            })
+            .collect();
+        jsonl::write(&obligations)
+    };
+    assert_eq!(
+        uncompared(facts.obligations),
+        uncompared(jsonl::read::<Obligation>(&read("obligation.jsonl")).unwrap())
+    );
+    let obligation = |anchor: &Anchor| anchor.id.kind() == Some(Kind::Obligation);
+    let anchors: Vec<Anchor> = jsonl::read::<Anchor>(&read("anchors.jsonl"))
+        .unwrap()
+        .into_iter()
+        .filter(obligation)
+        .collect();
+    let built: Vec<Anchor> = facts.anchors.into_iter().filter(obligation).collect();
+    assert_eq!(jsonl::write(&built), jsonl::write(&anchors));
+}
+
 #[test]
 fn every_site_of_report_jobs_is_listed_once() {
     check_every_site_listed_once(&report_jobs_without_its_dependencies());
@@ -841,11 +884,13 @@ fn report_jobs_facts_equal_the_reference() {
     });
 }
 
-/// Step 5 of milestone 3: from the facts and sites report-jobs' code gives,
-/// stage 3's entities, stores, ports and state variables, with their
-/// anchors, equal the reference.
+/// Steps 5 and 6 of milestone 3: from the facts and sites report-jobs' code
+/// gives, stage 3's entities, stores, ports, state variables, predicates
+/// and behaviors, with their anchors, equal the reference; but for the
+/// evidence edges of moves, which no code derives yet. Every obligation of
+/// a handler is a node of its behavior, so on a branch of it.
 #[test]
-fn r4_report_jobs_entities_stores_ports_and_vars_equal_the_reference() {
+fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
     let Some(project) = report_jobs() else {
         return;
     };
@@ -863,17 +908,85 @@ fn r4_report_jobs_entities_stores_ports_and_vars_equal_the_reference() {
             jsonl::write(&derived.state_vars),
             reference("state_var.jsonl")
         );
+        assert_eq!(
+            jsonl::write(&derived.predicates),
+            reference("predicate.jsonl")
+        );
+        let behaviors = jsonl::read::<Behavior>(&reference("behavior.jsonl"))
+            .expect("the reference's behaviors are canonical");
+        assert_eq!(
+            jsonl::write(&derived.behaviors),
+            jsonl::write(&without_evidence(behaviors))
+        );
         let anchors: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
             .expect("the reference's anchors are canonical")
             .into_iter()
             .filter(|anchor| {
                 matches!(
                     anchor.id.kind(),
-                    Some(Kind::Store | Kind::Port | Kind::StateVar)
+                    Some(
+                        Kind::Store
+                            | Kind::Port
+                            | Kind::StateVar
+                            | Kind::Predicate
+                            | Kind::Behavior
+                    )
                 )
             })
             .collect();
         assert_eq!(jsonl::write(&derived.anchors), jsonl::write(&anchors));
+
+        let generate_report = derived
+            .behaviors
+            .iter()
+            .find(|behavior| behavior.id.as_str() == "reports/worker/beh:generate-report")
+            .expect("generate_report has a behavior");
+        let decided: BTreeSet<&Id> = generate_report
+            .nodes
+            .iter()
+            .flat_map(|node| &node.decides)
+            .collect();
+        assert_eq!(
+            (
+                generate_report.nodes.len(),
+                generate_report.edges.len(),
+                decided.len()
+            ),
+            (25, 36, 7)
+        );
+        let on_a_node: BTreeSet<&Id> = derived
+            .behaviors
+            .iter()
+            .flat_map(|behavior| &behavior.nodes)
+            .filter_map(|node| match &node.stands_for {
+                StandsFor::Obligation(id) => Some(id),
+                StandsFor::Effect(_) | StandsFor::Site(_) | StandsFor::Starts(_) => None,
+            })
+            .collect();
+        let handlers: Vec<&Definition> = facts
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.kind {
+                EntryKind::Route { handler, .. }
+                | EntryKind::Task { handler, .. }
+                | EntryKind::Command { handler, .. }
+                | EntryKind::Schedule {
+                    runs: Runs::Handler(handler),
+                    ..
+                } => Some(handler),
+                EntryKind::Schedule {
+                    runs: Runs::Entry(_),
+                    ..
+                } => None,
+            })
+            .collect();
+        let handlers_own = facts
+            .obligations
+            .iter()
+            .filter(|obligation| handlers.contains(&&obligation.within));
+        for obligation in handlers_own {
+            assert!(on_a_node.contains(&obligation.id), "{}", obligation.id);
+        }
     });
 }
 
@@ -945,6 +1058,11 @@ fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[
     assert_eq!(jsonl::write(&facts.effects), reference("effect.jsonl"));
     assert_eq!(jsonl::write(&facts.fields), reference("field.jsonl"));
     assert_eq!(jsonl::write(&facts.stored), reference("stored.jsonl"));
+    assert_eq!(
+        jsonl::write(&facts.obligations),
+        reference("obligation.jsonl")
+    );
+    assert_eq!(jsonl::write(&facts.flows), reference("flow.jsonl"));
     let kinds = [
         "/entry:",
         "/setting:",
@@ -953,6 +1071,8 @@ fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[
         "/effect:",
         "/field:",
         "/stored:",
+        "/ob:",
+        "/flow:",
     ];
     let anchors: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
         .expect("the reference's anchors are canonical")

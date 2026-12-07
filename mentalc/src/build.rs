@@ -1,10 +1,10 @@
 //! The build: stage 1's model; when stage 1 found no error, stage 2's
-//! sites, the packs they reach, the facts and the obligations; and when
-//! stage 2 found none either, stage 3's records derived from them, all
-//! assembled into the model's files and the diagnostics. It reads and
-//! writes nothing; `repo` and `store` do.
+//! sites, the packs they reach and the facts; and when stage 2 found none
+//! either, stage 3's records derived from them, all assembled into the
+//! model's files and the diagnostics. It reads and writes nothing; `repo`
+//! and `store` do.
 
-use mental_extract::{BuildModel, Facts, Obligations, RootCause, Sites, mechanical};
+use mental_extract::{BuildModel, Facts, RootCause, Sites, mechanical};
 use mental_model::{Anchor, Diagnostic, PackUse, Resolution, Severity, Tally, jsonl};
 
 use crate::Status;
@@ -12,7 +12,6 @@ use crate::Status;
 /// What stage 2 found in every build unit.
 pub(crate) struct StageTwo {
     pub(crate) sites: Sites,
-    pub(crate) obligations: Obligations,
     pub(crate) facts: Facts,
     /// The model's record of each pack the build used.
     pub(crate) packs: Vec<PackUse>,
@@ -32,6 +31,7 @@ pub(crate) struct Totals {
     pub(crate) settings: usize,
     pub(crate) stored: usize,
     pub(crate) obligations: usize,
+    pub(crate) flows: usize,
 }
 
 /// How many records of each kind stage 3 derived.
@@ -41,6 +41,8 @@ pub(crate) struct Derived {
     pub(crate) stores: usize,
     pub(crate) ports: usize,
     pub(crate) state_vars: usize,
+    pub(crate) predicates: usize,
+    pub(crate) behaviors: usize,
 }
 
 pub(crate) struct Built {
@@ -97,32 +99,10 @@ pub(crate) fn build(
         let gaps = causes.iter().map(|cause| &cause.diagnostic);
         let derived = (!failed(diagnostics.iter().chain(gaps)))
             .then(|| stage_three(&found.facts, &found.sites, &mut anchors));
-        anchors.extend(found.sites.anchors);
-        anchors.extend(found.obligations.anchors);
-        anchors.extend(found.facts.anchors);
+        let (files, totals) = stage_two_files(&found.sites, &found.packs, &found.facts);
         let resolution = Resolution::of(&found.sites.sites);
-        let files = [
-            jsonl::write(&found.sites.sites),
-            jsonl::write(&found.packs),
-            jsonl::write(&found.facts.entries),
-            jsonl::write(&found.facts.calls),
-            jsonl::write(&found.facts.configs),
-            jsonl::write(&found.facts.settings),
-            jsonl::write(&found.facts.effects),
-            jsonl::write(&found.facts.fields),
-            jsonl::write(&found.facts.stored),
-            jsonl::write(&found.obligations.obligations),
-        ];
-        let totals = Totals {
-            entries: found.facts.entries.len(),
-            effects: found.facts.effects.len(),
-            fields: found.facts.fields.len(),
-            calls: found.facts.calls.len(),
-            configs: found.facts.configs.len(),
-            settings: found.facts.settings.len(),
-            stored: found.facts.stored.len(),
-            obligations: found.obligations.obligations.len(),
-        };
+        anchors.extend(found.sites.anchors);
+        anchors.extend(found.facts.anchors);
         (files, resolution, totals, derived)
     });
     diagnostics.sort();
@@ -140,7 +120,7 @@ pub(crate) fn build(
         }
         None => (Default::default(), None, None, None),
     };
-    let ([entity, store, port, state_var], derived) = match derived {
+    let ([entity, store, port, state_var, predicate, behavior], derived) = match derived {
         Some((files, totals)) => (files.map(Some), Some(totals)),
         None => (Default::default(), None),
     };
@@ -155,6 +135,7 @@ pub(crate) fn build(
         fields,
         stored,
         obligations,
+        flows,
     ] = stage_two_files;
     Built {
         files: vec![
@@ -171,10 +152,13 @@ pub(crate) fn build(
             ("model/field.jsonl", fields),
             ("model/stored.jsonl", stored),
             ("model/obligation.jsonl", obligations),
+            ("model/flow.jsonl", flows),
             ("model/entity.jsonl", entity),
             ("model/store.jsonl", store),
             ("model/port.jsonl", port),
             ("model/state_var.jsonl", state_var),
+            ("model/predicate.jsonl", predicate),
+            ("model/behavior.jsonl", behavior),
             file("anchors.jsonl", jsonl::write(&anchors)),
             file("diagnostics.jsonl", diagnostics_file),
             (
@@ -191,16 +175,48 @@ pub(crate) fn build(
     }
 }
 
-/// Stage 3's files, `entity.jsonl`, `store.jsonl`, `port.jsonl` and
-/// `state_var.jsonl`, with how many records each holds; the anchors of its
-/// records go to `anchors`.
-fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([String; 4], Derived) {
+/// Stage 2's files, from `site.jsonl` to `flow.jsonl`, with how many facts
+/// of each kind it found.
+fn stage_two_files(sites: &Sites, packs: &[PackUse], facts: &Facts) -> ([String; 11], Totals) {
+    let files = [
+        jsonl::write(&sites.sites),
+        jsonl::write(packs),
+        jsonl::write(&facts.entries),
+        jsonl::write(&facts.calls),
+        jsonl::write(&facts.configs),
+        jsonl::write(&facts.settings),
+        jsonl::write(&facts.effects),
+        jsonl::write(&facts.fields),
+        jsonl::write(&facts.stored),
+        jsonl::write(&facts.obligations),
+        jsonl::write(&facts.flows),
+    ];
+    let totals = Totals {
+        entries: facts.entries.len(),
+        effects: facts.effects.len(),
+        fields: facts.fields.len(),
+        calls: facts.calls.len(),
+        configs: facts.configs.len(),
+        settings: facts.settings.len(),
+        stored: facts.stored.len(),
+        obligations: facts.obligations.len(),
+        flows: facts.flows.len(),
+    };
+    (files, totals)
+}
+
+/// Stage 3's files, `entity.jsonl`, `store.jsonl`, `port.jsonl`,
+/// `state_var.jsonl`, `predicate.jsonl` and `behavior.jsonl`, with how many
+/// records each holds; the anchors of its records go to `anchors`.
+fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([String; 6], Derived) {
     let derived = mechanical(facts, &sites.sites);
     let totals = Derived {
         entities: derived.entities.len(),
         stores: derived.stores.len(),
         ports: derived.ports.len(),
         state_vars: derived.state_vars.len(),
+        predicates: derived.predicates.len(),
+        behaviors: derived.behaviors.len(),
     };
     anchors.extend(derived.anchors);
     let files = [
@@ -208,6 +224,8 @@ fn stage_three(facts: &Facts, sites: &Sites, anchors: &mut Vec<Anchor>) -> ([Str
         jsonl::write(&derived.stores),
         jsonl::write(&derived.ports),
         jsonl::write(&derived.state_vars),
+        jsonl::write(&derived.predicates),
+        jsonl::write(&derived.behaviors),
     ];
     (files, totals)
 }

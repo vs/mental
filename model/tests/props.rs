@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Access, Anchor, Behavior, Call, Code, Config, Definition, Diagnostic, Edge, EdgeWhen, Effect,
-    EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field, Given, Id, Insert,
-    IsolationFrom, IsolationLevel, Lines, Location, Machine, Means, Measure, Move, Node, NodeKind,
-    Obligation, ObligationKind, Pack, PackClass, PackUse, Package, Port, PortKind, PortOn,
-    Predicate, PredicateFrom, RouterSelector, Rule, RuleKind, Runs, Selector, Setting,
-    SettingValue, Slot, Source, StandsFor, StateVar, Store, Stored, Symbol, Touched, Transition,
-    TransitionFrom, Unit, Verdict, VersionBy, When, Written, jsonl,
+    Access, Anchor, Behavior, Call, Case, Code, Comparison, Config, Definition, Diagnostic, Edge,
+    EdgeWhen, Effect, EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field,
+    Filter, Flow, Given, Handler, Id, Insert, IsolationFrom, IsolationLevel, Lines, Location,
+    Machine, Means, Measure, Move, Node, NodeKind, Obligation, ObligationKind, Operator, Pack,
+    PackClass, PackUse, Package, Port, PortKind, PortOn, Predicate, PredicateFrom, RouterSelector,
+    Rule, RuleKind, Runs, Selector, Setting, SettingValue, Slot, Source, StandsFor, StateVar, Step,
+    Store, Stored, StoredField, Symbol, Test, Touched, Transition, TransitionFrom, Unit, Verdict,
+    VersionBy, When, Written, jsonl,
 };
 use proptest::prelude::*;
 
@@ -139,6 +140,34 @@ fn insert() -> impl Strategy<Value = Insert> {
         .prop_map(|(site, values)| Insert { site, values })
 }
 
+fn comparison() -> impl Strategy<Value = Comparison> {
+    let op = prop::sample::select(vec![
+        Operator::Eq,
+        Operator::Ne,
+        Operator::Lt,
+        Operator::Le,
+        Operator::Gt,
+        Operator::Ge,
+        Operator::In,
+        Operator::NotIn,
+    ]);
+    (
+        definition(),
+        text(),
+        prop::option::of(op),
+        prop::collection::btree_set(written(), 0..3),
+    )
+        .prop_map(|(class, field, op, values)| Comparison {
+            store: StoredField { class, field },
+            op,
+            values,
+        })
+}
+
+fn filter() -> impl Strategy<Value = Filter> {
+    (text(), prop::option::of(comparison())).prop_map(|(text, compares)| Filter { text, compares })
+}
+
 fn effect() -> impl Strategy<Value = Effect> {
     let kind = prop::sample::select(vec![
         EffectKind::Read,
@@ -152,7 +181,10 @@ fn effect() -> impl Strategy<Value = Effect> {
     (
         (id(), id(), definition(), kind, any::<bool>()),
         prop::option::of(touched()),
-        prop::collection::btree_set(written(), 0..3),
+        (
+            prop::collection::btree_set(written(), 0..3),
+            prop::collection::btree_set(filter(), 0..3),
+        ),
         prop::option::of(definition()),
         prop::collection::btree_set(external(), 0..3),
         (any::<Option<u64>>(), prop::option::of(insert())),
@@ -162,7 +194,7 @@ fn effect() -> impl Strategy<Value = Effect> {
             |(
                 (id, site, within, kind, pending),
                 on,
-                values,
+                (values, filters),
                 through,
                 raises,
                 (timeout, insert),
@@ -176,6 +208,7 @@ fn effect() -> impl Strategy<Value = Effect> {
                     pending,
                     on,
                     values,
+                    filters,
                     through,
                     raises,
                     timeout,
@@ -233,12 +266,94 @@ fn obligation() -> impl Strategy<Value = Obligation> {
         ObligationKind::Handler,
         ObligationKind::Exit,
     ]);
-    (id(), definition(), kind, source()).prop_map(|(id, within, kind, source)| Obligation {
-        id,
-        within,
+    (
+        id(),
+        definition(),
         kind,
-        source,
+        prop::option::of(text()),
+        prop::option::of(comparison()),
+        source(),
+    )
+        .prop_map(|(id, within, kind, text, compares, source)| Obligation {
+            id,
+            within,
+            kind,
+            text,
+            compares,
+            source,
+        })
+}
+
+fn test() -> impl Strategy<Value = Test> {
+    id().prop_map(Test::Ob).prop_recursive(3, 8, 3, |inner| {
+        prop_oneof![
+            inner.clone().prop_map(|test| Test::Not(Box::new(test))),
+            prop::collection::vec(inner.clone(), 1..3).prop_map(Test::And),
+            prop::collection::vec(inner, 1..3).prop_map(Test::Or),
+        ]
     })
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    let leaf = prop_oneof![
+        id().prop_map(Step::Effect),
+        id().prop_map(Step::Call),
+        id().prop_map(Step::Return),
+        id().prop_map(Step::Raise),
+        id().prop_map(Step::Break),
+        id().prop_map(Step::Continue),
+        test().prop_map(|test| Step::Assert { test }),
+    ];
+    leaf.prop_recursive(3, 12, 3, |inner| {
+        let steps = prop::collection::vec(inner, 0..3);
+        let handler = (id(), prop::collection::vec(id(), 0..2), steps.clone())
+            .prop_map(|(ob, types, body)| Handler { ob, types, body });
+        let case = (id(), prop::option::of(test()), steps.clone())
+            .prop_map(|(ob, guard, body)| Case { ob, guard, body });
+        prop_oneof![
+            (test(), steps.clone(), steps.clone()).prop_map(|(test, then, otherwise)| Step::If {
+                test,
+                then,
+                otherwise
+            }),
+            (id(), steps.clone(), steps.clone(), steps.clone()).prop_map(
+                |(ob, head, body, otherwise)| Step::Loop {
+                    ob,
+                    head,
+                    body,
+                    otherwise
+                }
+            ),
+            (
+                steps.clone(),
+                prop::collection::vec(handler, 0..2),
+                steps.clone(),
+                steps
+            )
+                .prop_map(|(body, handlers, otherwise, finally)| Step::Try {
+                    body,
+                    handlers,
+                    otherwise,
+                    finally
+                }),
+            prop::collection::vec(case, 1..3).prop_map(|cases| Step::Match { cases }),
+        ]
+    })
+}
+
+fn flow() -> impl Strategy<Value = Flow> {
+    (
+        id(),
+        definition(),
+        prop::collection::vec(step(), 1..4),
+        source(),
+    )
+        .prop_map(|(id, within, steps, source)| Flow {
+            id,
+            within,
+            steps,
+            source,
+        })
 }
 
 fn call() -> impl Strategy<Value = Call> {
@@ -326,6 +441,7 @@ fn selector() -> impl Strategy<Value = Selector> {
         Just(Selector::Assigned),
         Just(Selector::Key),
         name.prop_map(Selector::Item),
+        name.prop_map(Selector::Chain),
     ]
 }
 
@@ -457,16 +573,22 @@ fn rule_kind() -> impl Strategy<Value = RuleKind> {
             prop::option::of(selector()),
             prop::collection::btree_set(definition(), 0..3),
             prop::option::of(measure()),
+            prop::option::of(selector()),
+            prop::collection::btree_set(selector(), 0..3),
             prop::option::of(selector())
         )
             .prop_map(
-                |(effect, pending, on, raises, timeout, inserts)| RuleKind::Effect {
-                    effect,
-                    pending,
-                    on,
-                    raises,
-                    timeout,
-                    inserts,
+                |(effect, pending, on, raises, timeout, inserts, filters, sets)| {
+                    RuleKind::Effect {
+                        effect,
+                        pending,
+                        on,
+                        raises,
+                        timeout,
+                        inserts,
+                        filters,
+                        sets,
+                    }
                 }
             ),
         store_rule(),
@@ -732,6 +854,7 @@ reads_back_sorted! {
     stored_read_back_sorted: stored => Stored;
     fields_read_back_sorted: field => Field;
     obligations_read_back_sorted: obligation => Obligation;
+    flows_read_back_sorted: flow => Flow;
     calls_read_back_sorted: call => Call;
     configs_read_back_sorted: config => Config;
     settings_read_back_sorted: setting => Setting;

@@ -98,7 +98,7 @@ fn a_segment_below_an_entity_needs_a_kind() {
 fn an_unknown_kind_is_rejected_with_the_known_ones() {
     assert_eq!(
         check("reports/table:report"),
-        "invalid ID `reports/table:report` at byte 8: `table` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, stored, pack, rule, store, port, var, machine, pred, beh, n, move"
+        "invalid ID `reports/table:report` at byte 8: `table` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, stored, flow, pack, rule, store, port, var, machine, pred, beh, n, move"
     );
 }
 
@@ -215,6 +215,7 @@ fn ids_are_built_from_slugs() {
             "reports/config:sqlalchemy",
             "reports/setting:sqlalchemy",
             "reports/stored:sqlalchemy",
+            "reports/flow:sqlalchemy",
             "reports/pack:sqlalchemy",
             "reports/rule:sqlalchemy",
             "reports/sqlalchemy",
@@ -371,6 +372,11 @@ fn parent_and_kind_of_every_stage_3_id() {
             "reports/unit:reports/stored:app-models-report",
             "reports/unit:reports",
             Kind::Stored,
+        ),
+        (
+            "reports/unit:reports/flow:app-tasks-generate-report",
+            "reports/unit:reports",
+            Kind::Flow,
         ),
         ("reports/api/port:create-report", "reports/api", Kind::Port),
         (

@@ -261,8 +261,8 @@ fn what_toml_or_its_fields_reject_is_reported() {
             "{HEAD}[[config]]\nsymbol = \"lib:f\"\naccess = \"call\"\nname = \"args:0\"\nrequired = true\n"
         )),
         "line 7: `args:0` is not a selector; the selectors are arg:<i>, kw:<name>, receiver, \
-         origin:arg:<i>, decorated, decorated:name, param:<i>, result, assigned, key and \
-         item:<key>"
+         origin:arg:<i>, chain:<member>, decorated, decorated:name, param:<i>, result, \
+         assigned, key and item:<key>"
     );
 }
 
@@ -290,14 +290,16 @@ fn a_declaration_says_whether_it_is_closed_or_inert() {
     );
 }
 
-/// The fields stage 3 reads reach the rules: an effect's `inserts`, a
-/// store's defaults, unique fields and version, and what a setting means
+/// The fields stage 3 reads reach the rules: an effect's `inserts`,
+/// `filters` and `sets`, a store's defaults, unique fields and version, and what a setting means
 /// and raises.
 #[test]
 fn the_fields_of_stage_3_reach_the_rules() {
     let text = format!(
         "{HEAD}\
          [[effect]]\nsymbol = \"lib.orm:Session.add\"\neffect = \"write\"\ninserts = \"arg:0\"\n\
+         [[effect]]\nsymbol = \"lib.orm:Query.update\"\neffect = \"write\"\non = \"origin:arg:0\"\n\
+         filters = [\"chain:filter_by\", \"chain:filter\"]\nsets = \"arg:0\"\n\
          [[store]]\nsymbol = \"lib.orm:base\"\nfield = \"lib.orm:Column\"\ndefault_by = \"kw:default\"\n\
          abstract_by = \"__abstract__\"\nkey_by = \"kw:primary_key\"\nunique_by = [\"kw:unique\", \"kw:also\"]\nunique_raises = \"lib.errors:Duplicate\"\n\
          version_by = {{ attribute = \"__mapper_args__\", key = \"version_id_col\" }}\n\
@@ -317,10 +319,25 @@ fn the_fields_of_stage_3_reach_the_rules() {
             &RuleKind::Effect {
                 effect: EffectKind::Write,
                 pending: false,
+                on: Some(Selector::Origin(0)),
+                raises: BTreeSet::new(),
+                timeout: None,
+                inserts: None,
+                filters: BTreeSet::from([
+                    Selector::Chain("filter".to_owned()),
+                    Selector::Chain("filter_by".to_owned()),
+                ]),
+                sets: Some(Selector::Arg(0)),
+            },
+            &RuleKind::Effect {
+                effect: EffectKind::Write,
+                pending: false,
                 on: None,
                 raises: BTreeSet::new(),
                 timeout: None,
                 inserts: Some(Selector::Arg(0)),
+                filters: BTreeSet::new(),
+                sets: None,
             },
             &RuleKind::Setting {
                 name: "isolation_level".to_owned(),
@@ -349,6 +366,19 @@ fn the_fields_of_stage_3_reach_the_rules() {
                 version_raises: Some(errors("Stale")),
             },
         ]
+    );
+}
+
+/// A query's filters are the calls of members of its chain, so `filters`
+/// takes only `chain:` selectors.
+#[test]
+fn a_filter_is_a_chain_selector() {
+    assert_eq!(
+        check(&format!(
+            "{HEAD}[[effect]]\nsymbol = \"lib:Query.all\"\neffect = \"read\"\nfilters = [\"chain:filter\", \"arg:0\"]\n"
+        )),
+        "the effect on `lib:Query.all` filters by `arg:0`; a filter is the calls of a member of \
+         the query's chain, so write it as `chain:<member>`, as `chain:filter`"
     );
 }
 

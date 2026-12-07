@@ -84,6 +84,12 @@ pub enum RuleKind {
         /// a stored class, or a name bound once to one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         inserts: Option<Selector>,
+        /// The `chain:` selectors whose arguments are the query's comparisons.
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        filters: BTreeSet<Selector>,
+        /// The mapping from fields to values a write sets.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sets: Option<Selector>,
     },
     /// The subclasses of what the symbol returns are stored, and a class
     /// attribute assigned a call of `field` is a stored field.
@@ -192,8 +198,9 @@ impl<'de> Deserialize<'de> for SettingValue {
             .ok_or_else(|| {
                 serde::de::Error::custom(format!(
                     "`{text}` is neither a selector nor an isolation level; the selectors are \
-                     arg:<i>, kw:<name>, receiver, origin:arg:<i>, decorated, decorated:name, \
-                     param:<i>, result, assigned, key and item:<key>, and the levels \
+                     arg:<i>, kw:<name>, receiver, origin:arg:<i>, chain:<member>, decorated, \
+                     decorated:name, param:<i>, result, assigned, key and item:<key>, and the \
+                     levels \
                      read-uncommitted, read-committed, repeatable-read, serializable and \
                      autocommit"
                 ))
@@ -294,6 +301,9 @@ pub enum Selector {
     /// `origin:arg:<i>`: argument `i` of the first call of the receiver's
     /// chain of calls, as `Report` in `s.query(Report).filter().all()`.
     Origin(u32),
+    /// `chain:<member>`: the arguments of each call of `member` in the
+    /// receiver's chain of calls, as `filter` in `s.query(Report).filter(…).all()`.
+    Chain(String),
     /// `decorated`: the function the symbol decorates, by its path.
     Decorated,
     /// `decorated:name`: that function's own name.
@@ -319,8 +329,8 @@ impl fmt::Display for SelectorError {
         write!(
             f,
             "`{}` is not a selector; the selectors are arg:<i>, kw:<name>, receiver, \
-             origin:arg:<i>, decorated, decorated:name, param:<i>, result, assigned, key \
-             and item:<key>",
+             origin:arg:<i>, chain:<member>, decorated, decorated:name, param:<i>, result, \
+             assigned, key and item:<key>",
             self.0
         )
     }
@@ -368,6 +378,8 @@ impl FromStr for Selector {
                     name(word).map(Selector::Kw)
                 } else if let Some(word) = text.strip_prefix("item:") {
                     name(word).map(Selector::Item)
+                } else if let Some(word) = text.strip_prefix("chain:") {
+                    name(word).map(Selector::Chain)
                 } else {
                     Err(fail())
                 }
@@ -383,6 +395,7 @@ impl fmt::Display for Selector {
             Selector::Kw(name) => write!(f, "kw:{name}"),
             Selector::Receiver => f.write_str("receiver"),
             Selector::Origin(i) => write!(f, "origin:arg:{i}"),
+            Selector::Chain(member) => write!(f, "chain:{member}"),
             Selector::Decorated => f.write_str("decorated"),
             Selector::DecoratedName => f.write_str("decorated:name"),
             Selector::Param(i) => write!(f, "param:{i}"),

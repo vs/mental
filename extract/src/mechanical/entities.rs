@@ -77,12 +77,14 @@ pub(super) fn derive(facts: &Facts, sites: &[Site]) -> Mechanical {
             .collect(),
         ports,
         state_vars,
+        predicates: Vec::new(),
+        behaviors: Vec::new(),
         anchors,
     }
 }
 
 /// The build unit a fact lies under.
-fn unit_of(fact: &Id) -> Id {
+pub(super) fn unit_of(fact: &Id) -> Id {
     fact.parent().expect("a fact lies under its build unit")
 }
 
@@ -92,7 +94,7 @@ fn system_of(unit: &Id) -> Id {
 }
 
 /// The slug of an ID's last segment.
-fn slug_of(id: &Id) -> Slug {
+pub(super) fn slug_of(id: &Id) -> Slug {
     let last = id.as_str().rsplit(['/', ':']).next();
     last.and_then(slugify)
         .expect("an ID below its system ends in a slug")
@@ -110,7 +112,7 @@ fn service_word(kind: &EntryKind) -> &'static str {
 
 /// The function an entry point runs, which a schedule that starts another
 /// entry point with a message has none of.
-fn handler(kind: &EntryKind) -> Option<&Definition> {
+pub(super) fn handler(kind: &EntryKind) -> Option<&Definition> {
     match kind {
         EntryKind::Route { handler, .. }
         | EntryKind::Task { handler, .. }
@@ -273,7 +275,8 @@ fn required_slug(on: &PortOn) -> Option<Slug> {
 
 /// A state variable per tracked field of a stored class, under its store,
 /// named by its field, else by its field fact's slug. Its domain is what
-/// its writes write and what the inserts into its class give it.
+/// its writes write, what the inserts into its class give it and what the
+/// tests of its unit compare it with.
 fn state_vars(facts: &Facts, sites: &[Site], stores: &Stores<'_>) -> Vec<StateVar> {
     let effects: BTreeMap<&Id, _> = facts
         .effects
@@ -307,7 +310,20 @@ fn state_vars(facts: &Facts, sites: &[Site], stores: &Stores<'_>) -> Vec<StateVa
             .flat_map(|insert| &insert.values)
             .filter(|given| given.field == field.name)
             .map(|given| &given.value);
-        let domain: BTreeSet<Written> = written.chain(inserted).cloned().collect();
+        let tests = facts.obligations.iter().map(|ob| (&ob.id, &ob.compares));
+        let filters = facts.effects.iter().flat_map(|effect| {
+            let filters = effect.filters.iter();
+            filters.map(|filter| (&effect.id, &filter.compares))
+        });
+        let compared = tests
+            .chain(filters)
+            .filter(|(fact, _)| unit_of(fact) == unit)
+            .filter_map(|(_, compares)| compares.as_ref())
+            .filter(|compares| {
+                compares.store.class == field.owner && compares.store.field == field.name
+            })
+            .flat_map(|compares| &compares.values);
+        let domain: BTreeSet<Written> = written.chain(inserted).chain(compared).cloned().collect();
         let state_var = StateVar {
             id: store.clone(),
             field: field.id.clone(),

@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use insta_cmd::assert_cmd_snapshot;
-use mental_model::{Anchor, Definition, Outcome, PackUse, Site, SiteKind, jsonl};
+use mental_model::{
+    Anchor, Behavior, Definition, EdgeWhen, NodeKind, Outcome, PackUse, Site, SiteKind, jsonl,
+};
 use tempfile::TempDir;
 
 const SITE_PACKAGES: &str = "lib/python3.12/site-packages";
@@ -77,8 +79,9 @@ fn written(dir: &TempDir, path: &str) -> String {
 
 /// Goals 2 and 4: every site has the outcome the reference gives it, and
 /// every `report.status = …` resolves to `Report`; with milestone 2's
-/// facts and obligations, and milestone 3's entities, stores, ports and
-/// state variables, equal to the reference.
+/// facts and obligations, and milestone 3's flows, entities, stores,
+/// ports, state variables, predicates and behaviors, equal to the
+/// reference, whose behaviors also hold the edges of a move's evidence.
 #[test]
 fn r1_report_jobs_builds_to_its_reference() {
     let Some(venv) = environment() else {
@@ -90,7 +93,7 @@ fn r1_report_jobs_builds_to_its_reference() {
     exit_code: 0
     ----- stdout -----
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28; mechanical model: entities 5, stores 2, ports 15, state variables 2)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6; mechanical model: entities 5, stores 2, ports 15, state variables 2, predicates 15, behaviors 6)
 
     ----- stderr -----
     ");
@@ -107,10 +110,12 @@ fn r1_report_jobs_builds_to_its_reference() {
         "field.jsonl",
         "stored.jsonl",
         "obligation.jsonl",
+        "flow.jsonl",
         "entity.jsonl",
         "store.jsonl",
         "port.jsonl",
         "state_var.jsonl",
+        "predicate.jsonl",
     ] {
         assert_eq!(
             written(&dir, &format!("model/{name}")),
@@ -118,6 +123,26 @@ fn r1_report_jobs_builds_to_its_reference() {
             "{name}"
         );
     }
+    let behaviors: Vec<Behavior> = jsonl::read::<Behavior>(&reference("behavior.jsonl"))
+        .unwrap()
+        .into_iter()
+        .map(|mut behavior| {
+            let flushes: Vec<_> = behavior
+                .nodes
+                .iter()
+                .filter(|node| node.kind == NodeKind::Flush)
+                .map(|node| Some(node.id.clone()))
+                .collect();
+            behavior.edges.retain(|edge| {
+                !(flushes.contains(&edge.from) && matches!(edge.when, Some(EdgeWhen::Raises(_))))
+            });
+            behavior
+        })
+        .collect();
+    assert_eq!(
+        written(&dir, "model/behavior.jsonl"),
+        jsonl::write(&behaviors)
+    );
     let built_so_far: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
         .unwrap()
         .into_iter()
@@ -126,7 +151,8 @@ fn r1_report_jobs_builds_to_its_reference() {
             kind.is_some_and(|kind| {
                 [
                     "unit:", "pin:", "site:", "entry:", "call:", "config:", "setting:", "effect:",
-                    "field:", "stored:", "ob:", "store:", "port:", "var:",
+                    "field:", "stored:", "ob:", "flow:", "store:", "port:", "var:", "pred:",
+                    "beh:",
                 ]
                 .iter()
                 .any(|built| kind.starts_with(built))
@@ -204,10 +230,13 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
         "model/field.jsonl",
         "model/stored.jsonl",
         "model/obligation.jsonl",
+        "model/flow.jsonl",
         "model/entity.jsonl",
         "model/store.jsonl",
         "model/port.jsonl",
         "model/state_var.jsonl",
+        "model/predicate.jsonl",
+        "model/behavior.jsonl",
         "anchors.jsonl",
         "diagnostics.jsonl",
         "resolution.json",
@@ -247,7 +276,7 @@ fn r1_a_package_missing_from_the_environment_fails_the_build() {
     ----- stdout -----
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
     error[module-missing] reports/unit:reports/site:app-tasks-import-requests: the import `requests` names a module that is neither under a root nor in the environment; run `uv sync`, or add the package that provides it with `uv add`
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 103, unresolved 9; facts: entries 6, effects 26, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 103, unresolved 9; facts: entries 6, effects 26, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6)
 
     ----- stderr -----
     ");

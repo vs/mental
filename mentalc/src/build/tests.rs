@@ -41,10 +41,6 @@ fn the_gaps_of_every_unit_print_largest_first_and_are_written_sorted() {
             sites: Vec::new(),
             anchors: Vec::new(),
         },
-        obligations: Obligations {
-            obligations: Vec::new(),
-            anchors: Vec::new(),
-        },
         facts: Facts::default(),
         packs: Vec::new(),
         diagnostics: Vec::new(),

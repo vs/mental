@@ -58,6 +58,12 @@
 {"id":"reports/unit:reports/entry:task-app-tasks-requeue-stuck","path":"src/app/tasks.py","lines":[65,65],"quote":"@celery.task"}
 {"id":"reports/unit:reports/field:app-models-report-status","path":"src/app/models.py","lines":[23,23],"quote":"    status = Column(Enum(ReportStatus), nullable=False, default=ReportStatus.PENDING)"}
 {"id":"reports/unit:reports/field:app-models-report-updated-at","path":"src/app/models.py","lines":[25,25],"quote":"    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())"}
+{"id":"reports/unit:reports/flow:app-api-create-report","path":"src/app/api.py","lines":[21,21],"quote":"def create_report(req: ReportRequest, idempotency_key: str = Header(...)):"}
+{"id":"reports/unit:reports/flow:app-api-get-report","path":"src/app/api.py","lines":[40,40],"quote":"def get_report(report_id: str):"}
+{"id":"reports/unit:reports/flow:app-cli","path":"src/app/cli.py","lines":[1,1],"quote":"import click"}
+{"id":"reports/unit:reports/flow:app-cli-retry","path":"src/app/cli.py","lines":[15,15],"quote":"def retry(report_id):"}
+{"id":"reports/unit:reports/flow:app-tasks-generate-report","path":"src/app/tasks.py","lines":[26,26],"quote":"def generate_report(self, report_id: str):"}
+{"id":"reports/unit:reports/flow:app-tasks-requeue-stuck","path":"src/app/tasks.py","lines":[66,66],"quote":"def requeue_stuck():"}
 {"id":"reports/unit:reports/ob:app-api-create-report-condition-existing","path":"src/app/api.py","lines":[26,26],"quote":"        if existing:"}
 {"id":"reports/unit:reports/ob:app-api-create-report-condition-req-end-req-start-days-366","path":"src/app/api.py","lines":[22,22],"quote":"    if (req.end - req.start).days > 366:"}
 {"id":"reports/unit:reports/ob:app-api-create-report-exit-raise-0","path":"src/app/api.py","lines":[23,23],"quote":"        raise HTTPException(400, \"date range longer than 366 days\")"}

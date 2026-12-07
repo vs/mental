@@ -37,7 +37,7 @@ A field that comes from the code holds a **selector**, a closed list: `arg:<i>` 
 | Rule kind | Field | Says | SQLAlchemy's |
 |---|---|---|---|
 | `effect` | `inserts` | the selector of the argument that makes the effect an insert when it is a call of a stored class, or a name bound once in its scope to one ([6.5](06-facts.md#65-facts)) | `arg:0` on `Session.add`; Spring Data's `save` too |
-| `effect` | `filters` | the selectors whose arguments are the query's comparisons: each positional argument a comparison, each keyword an equality on the field it names | `chain:filter`, `chain:filter_by` on `Query`'s reads and on `Query.update` |
+| `effect` | `filters` | the selectors whose arguments are the query's comparisons: each positional argument a comparison, each keyword an equality on the field it names. Each is a `chain:<member>`; a declaration with any other does not read, and its error asks for one | `chain:filter`, `chain:filter_by` on `Query`'s reads and on `Query.update` |
 | `effect` | `rows` | `one` or `many`: how many rows a read returns | `one` on `Session.get` and `Query.one_or_none`, `many` on `Query.all` |
 | `effect` | `lock` | the selector that asks for a row lock held until the transaction ends | `kw:with_for_update` on `Session.get`, `chain:with_for_update` on `Query`'s reads |
 | `effect` | `sets` | the selector of a mapping from fields to values that a write sets; with one item, the effect's `on` names its field and `values` its value | `arg:0` on `Query.update` |

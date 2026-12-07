@@ -110,7 +110,71 @@ pub struct Effect {
     /// The row the effect adds, when it inserts one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insert: Option<Insert>,
+    /// A query's tests: one per comparison its rule's `filters` selectors find.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub filters: BTreeSet<Filter>,
     pub source: Source,
+}
+
+/// One comparison of a query, as written.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Filter {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compares: Option<Comparison>,
+}
+
+/// What a test compares a stored field with.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Comparison {
+    pub store: StoredField,
+    /// Left out when the test is no such operator, as `between`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op: Option<Operator>,
+    /// Left out unless every value compared is a member or a literal.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub values: BTreeSet<Written>,
+}
+
+/// A field of a stored class.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredField {
+    pub class: Definition,
+    pub field: String,
+}
+
+/// How a test compares: `is` is `eq`, `is not` is `ne`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Operator {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    In,
+    NotIn,
+}
+
+impl Operator {
+    /// The operator of the test's negation.
+    #[must_use]
+    pub fn negated(self) -> Operator {
+        match self {
+            Operator::Eq => Operator::Ne,
+            Operator::Ne => Operator::Eq,
+            Operator::Lt => Operator::Ge,
+            Operator::Le => Operator::Gt,
+            Operator::Gt => Operator::Le,
+            Operator::Ge => Operator::Lt,
+            Operator::In => Operator::NotIn,
+            Operator::NotIn => Operator::In,
+        }
+    }
 }
 
 /// A new row, as the call of its stored class's constructor gives it.
@@ -209,6 +273,12 @@ pub struct Obligation {
     #[serde(rename = "in")]
     pub within: Definition,
     pub kind: ObligationKind,
+    /// A condition's operand as written, each run of whitespace one space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// What a condition compares, when it compares a stored field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compares: Option<Comparison>,
     pub source: Source,
 }
 
@@ -295,6 +365,102 @@ pub struct Stored {
     /// The `rule` ID that stores it.
     pub rule: Id,
     pub source: Source,
+}
+
+/// A function's or module's statements reduced to its effects, obligations
+/// and calls, nested as the code nests them: one line of `flow.jsonl`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flow {
+    pub id: Id,
+    #[serde(rename = "in")]
+    pub within: Definition,
+    pub steps: Vec<Step>,
+    pub source: Source,
+}
+
+/// One step of a flow, in the order the code runs it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Step {
+    /// An `effect` ID.
+    Effect(Id),
+    /// The `site` ID of a call of a repository function that is no accessor.
+    Call(Id),
+    /// The exit obligation of each.
+    Return(Id),
+    Raise(Id),
+    Break(Id),
+    Continue(Id),
+    /// An `elif` is an `if` in `else`; a conditional expression is an `if`
+    /// whose arms hold the effects of its branches.
+    If {
+        test: Test,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        then: Vec<Step>,
+        #[serde(rename = "else", default, skip_serializing_if = "Vec::is_empty")]
+        otherwise: Vec<Step>,
+    },
+    /// Its false outcome raises `AssertionError`.
+    Assert {
+        test: Test,
+    },
+    Loop {
+        ob: Id,
+        /// The steps of a `while` test, run before each turn.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        head: Vec<Step>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        body: Vec<Step>,
+        #[serde(rename = "else", default, skip_serializing_if = "Vec::is_empty")]
+        otherwise: Vec<Step>,
+    },
+    Try {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        body: Vec<Step>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        handlers: Vec<Handler>,
+        #[serde(rename = "else", default, skip_serializing_if = "Vec::is_empty")]
+        otherwise: Vec<Step>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        finally: Vec<Step>,
+    },
+    Match {
+        cases: Vec<Case>,
+    },
+}
+
+/// An `except` or `catch` clause of a `try` step.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Handler {
+    pub ob: Id,
+    /// Its handler-type `site` IDs; none for a bare `except:`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<Id>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body: Vec<Step>,
+}
+
+/// A `case` of a `match` step.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Case {
+    pub ob: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<Test>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body: Vec<Step>,
+}
+
+/// A test, as the code combines its condition obligations.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Test {
+    Ob(Id),
+    Not(Box<Test>),
+    And(Vec<Test>),
+    Or(Vec<Test>),
 }
 
 /// A pack the build used: one line of `pack.jsonl`.

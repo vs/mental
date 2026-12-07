@@ -6,9 +6,10 @@ use std::collections::BTreeSet;
 
 use mental_model::{
     Anchor, Behavior, BuildUnit, Call, Config, EdgeWhen, Effect, Entity, EntityKind, Entry,
-    EntryKind, Evidence, External, Field, Id, IsolationFrom, IsolationLevel, Machine, Move,
+    EntryKind, Evidence, External, Field, Flow, Id, IsolationFrom, IsolationLevel, Machine, Move,
     Obligation, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Runs, Setting,
-    Site, StandsFor, StateVar, Store, Stored, Touched, TransitionFrom, Verdict, Written, jsonl,
+    Site, StandsFor, StateVar, Step, Store, Stored, Test, Touched, TransitionFrom, Verdict,
+    Written, jsonl,
 };
 
 /// One example: its reference records and every file its anchors quote.
@@ -20,6 +21,7 @@ struct Reference {
     effects: &'static str,
     fields: &'static str,
     obligations: &'static str,
+    flows: &'static str,
     calls: &'static str,
     configs: &'static str,
     settings: &'static str,
@@ -56,6 +58,7 @@ macro_rules! reference {
                 $example,
                 "/model/obligation.jsonl"
             )),
+            flows: include_str!(concat!("../../examples/", $example, "/model/flow.jsonl")),
             calls: include_str!(concat!("../../examples/", $example, "/model/call.jsonl")),
             configs: include_str!(concat!("../../examples/", $example, "/model/config.jsonl")),
             settings: include_str!(concat!("../../examples/", $example, "/model/setting.jsonl")),
@@ -116,6 +119,7 @@ struct Facts {
     effects: Vec<Effect>,
     fields: Vec<Field>,
     obligations: Vec<Obligation>,
+    flows: Vec<Flow>,
     calls: Vec<Call>,
     configs: Vec<Config>,
     settings: Vec<Setting>,
@@ -140,6 +144,7 @@ impl Facts {
             fields: jsonl::read(reference.fields).expect("the reference\'s fields are canonical"),
             obligations: jsonl::read(reference.obligations)
                 .expect("the reference\'s obligations are canonical"),
+            flows: jsonl::read(reference.flows).expect("the reference\'s flows are canonical"),
             calls: jsonl::read(reference.calls).expect("the reference\'s calls are canonical"),
             configs: jsonl::read(reference.configs)
                 .expect("the reference\'s configs are canonical"),
@@ -168,6 +173,7 @@ impl Facts {
         let effects = self.effects.iter().map(|record| &record.id);
         let fields = self.fields.iter().map(|record| &record.id);
         let obligations = self.obligations.iter().map(|record| &record.id);
+        let flows = self.flows.iter().map(|record| &record.id);
         let calls = self.calls.iter().map(|record| &record.id);
         let configs = self.configs.iter().map(|record| &record.id);
         let settings = self.settings.iter().map(|record| &record.id);
@@ -184,6 +190,7 @@ impl Facts {
             .chain(effects)
             .chain(fields)
             .chain(obligations)
+            .chain(flows)
             .chain(calls)
             .chain(configs)
             .chain(settings)
@@ -244,6 +251,9 @@ impl Facts {
         for field in &self.fields {
             named.extend(&field.tests);
             named.extend(&field.writes);
+        }
+        for flow in &self.flows {
+            steps_references(&flow.steps, &mut named);
         }
         for call in &self.calls {
             named.extend(&call.sites);
@@ -343,6 +353,77 @@ impl Facts {
             }
         }
         named
+    }
+}
+
+/// Every ID `steps` hold, the steps nested in them included.
+fn steps_references<'a>(steps: &'a [Step], named: &mut Vec<&'a Id>) {
+    for step in steps {
+        match step {
+            Step::Effect(id)
+            | Step::Call(id)
+            | Step::Return(id)
+            | Step::Raise(id)
+            | Step::Break(id)
+            | Step::Continue(id) => named.push(id),
+            Step::If {
+                test,
+                then,
+                otherwise,
+            } => {
+                test_references(test, named);
+                steps_references(then, named);
+                steps_references(otherwise, named);
+            }
+            Step::Assert { test } => test_references(test, named),
+            Step::Loop {
+                ob,
+                head,
+                body,
+                otherwise,
+            } => {
+                named.push(ob);
+                for steps in [head, body, otherwise] {
+                    steps_references(steps, named);
+                }
+            }
+            Step::Try {
+                body,
+                handlers,
+                otherwise,
+                finally,
+            } => {
+                for handler in handlers {
+                    named.push(&handler.ob);
+                    named.extend(&handler.types);
+                    steps_references(&handler.body, named);
+                }
+                for steps in [body, otherwise, finally] {
+                    steps_references(steps, named);
+                }
+            }
+            Step::Match { cases } => {
+                for case in cases {
+                    named.push(&case.ob);
+                    if let Some(guard) = &case.guard {
+                        test_references(guard, named);
+                    }
+                    steps_references(&case.body, named);
+                }
+            }
+        }
+    }
+}
+
+fn test_references<'a>(test: &'a Test, named: &mut Vec<&'a Id>) {
+    match test {
+        Test::Ob(id) => named.push(id),
+        Test::Not(inner) => test_references(inner, named),
+        Test::And(tests) | Test::Or(tests) => {
+            for test in tests {
+                test_references(test, named);
+            }
+        }
     }
 }
 

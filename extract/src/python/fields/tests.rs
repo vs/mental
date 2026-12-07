@@ -24,6 +24,7 @@ fn write(slug: &str, field: &str) -> Effect {
             field: Some(field.to_owned()),
         }),
         values: BTreeSet::new(),
+        filters: BTreeSet::new(),
         through: None,
         raises: BTreeSet::new(),
         timeout: None,

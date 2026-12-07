@@ -294,6 +294,9 @@ struct EffectRow {
     raises: Vec<String>,
     timeout: Option<Measure>,
     inserts: Option<Selector>,
+    #[serde(default)]
+    filters: BTreeSet<Selector>,
+    sets: Option<Selector>,
 }
 
 #[derive(Deserialize)]
@@ -355,24 +358,12 @@ impl Toml {
             });
         }
         for effect in &self.effect {
-            let raises = effect
-                .raises
-                .iter()
-                .map(|raised| definition(raised))
-                .collect::<Result<BTreeSet<Definition>, String>>()?;
             rows.push(Row {
                 word: "effect",
                 symbol: Some(symbol(&effect.symbol)?),
                 member: effect.member.clone(),
                 discriminator: String::new(),
-                kind: RuleKind::Effect {
-                    effect: effect.effect,
-                    pending: effect.pending,
-                    on: effect.on.clone(),
-                    raises,
-                    timeout: effect.timeout.clone(),
-                    inserts: effect.inserts.clone(),
-                },
+                kind: effect.kind()?,
             });
         }
         for store in &self.store {
@@ -443,6 +434,37 @@ impl Toml {
             });
         }
         Ok(rows)
+    }
+}
+
+impl EffectRow {
+    fn kind(&self) -> Result<RuleKind, String> {
+        let raises = self
+            .raises
+            .iter()
+            .map(|raised| definition(raised))
+            .collect::<Result<BTreeSet<Definition>, String>>()?;
+        if let Some(filter) = self
+            .filters
+            .iter()
+            .find(|filter| !matches!(filter, Selector::Chain(_)))
+        {
+            return Err(format!(
+                "the effect on `{}` filters by `{filter}`; a filter is the calls of a member \
+                 of the query's chain, so write it as `chain:<member>`, as `chain:filter`",
+                self.symbol
+            ));
+        }
+        Ok(RuleKind::Effect {
+            effect: self.effect,
+            pending: self.pending,
+            on: self.on.clone(),
+            raises,
+            timeout: self.timeout.clone(),
+            inserts: self.inserts.clone(),
+            filters: self.filters.clone(),
+            sets: self.sets.clone(),
+        })
     }
 }
 

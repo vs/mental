@@ -1,6 +1,7 @@
 //! Stage 3 through the public API, on the facts of each hand-written
 //! reference: what it derives equals the stage 3 records written beside
-//! them, byte for byte. Java's facts feed the same code as Python's.
+//! them, byte for byte, but for the evidence edges of moves, which no
+//! code derives yet. Java's facts feed the same code as Python's.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,9 @@ use mental_extract::{Facts, mechanical};
 use mental_model::{Anchor, Kind, jsonl};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+mod common;
+use common::without_evidence;
 
 fn reference(example: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -35,6 +39,8 @@ fn check_stage_3_of(example: &str) {
         effects: records(&dir, "effect.jsonl"),
         fields: records(&dir, "field.jsonl"),
         stored: records(&dir, "stored.jsonl"),
+        obligations: records(&dir, "obligation.jsonl"),
+        flows: records(&dir, "flow.jsonl"),
         anchors: anchors.clone(),
         ..Facts::default()
     };
@@ -46,12 +52,20 @@ fn check_stage_3_of(example: &str) {
         jsonl::write(&derived.state_vars),
         text(&dir, "state_var.jsonl")
     );
+    assert_eq!(
+        jsonl::write(&derived.predicates),
+        text(&dir, "predicate.jsonl")
+    );
+    assert_eq!(
+        jsonl::write(&derived.behaviors),
+        jsonl::write(&without_evidence(records(&dir, "behavior.jsonl")))
+    );
     let stage_3: Vec<Anchor> = anchors
         .into_iter()
         .filter(|anchor| {
             matches!(
                 anchor.id.kind(),
-                Some(Kind::Store | Kind::Port | Kind::StateVar)
+                Some(Kind::Store | Kind::Port | Kind::StateVar | Kind::Predicate | Kind::Behavior)
             )
         })
         .collect();
@@ -59,11 +73,11 @@ fn check_stage_3_of(example: &str) {
 }
 
 #[test]
-fn r4_report_jobs_entities_stores_ports_and_vars_follow_from_its_facts() {
+fn r4_report_jobs_stage_3_follows_from_its_facts() {
     check_stage_3_of("report-jobs");
 }
 
 #[test]
-fn r4_report_jobs_java_entities_stores_ports_and_vars_follow_from_its_facts() {
+fn r4_report_jobs_java_stage_3_follows_from_its_facts() {
     check_stage_3_of("report-jobs-java");
 }

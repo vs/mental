@@ -46,8 +46,14 @@ pub(crate) fn print_text(out: &mut dyn Write, built: &Built) -> io::Result<()> {
             let all = resolved + external + unresolved;
             let derived = built.derived.map_or(String::new(), |derived| {
                 format!(
-                    "; mechanical model: entities {}, stores {}, ports {}, state variables {}",
-                    derived.entities, derived.stores, derived.ports, derived.state_vars
+                    "; mechanical model: entities {}, stores {}, ports {}, state variables {}, \
+                     predicates {}, behaviors {}",
+                    derived.entities,
+                    derived.stores,
+                    derived.ports,
+                    derived.state_vars,
+                    derived.predicates,
+                    derived.behaviors
                 )
             });
             writeln!(
@@ -55,7 +61,7 @@ pub(crate) fn print_text(out: &mut dyn Write, built: &Built) -> io::Result<()> {
                 "wrote .mental/ (build units: {units}, pins: {pins}, sites: {all}: resolved \
                  {resolved}, external {external}, unresolved {unresolved}; facts: entries {}, \
                  effects {}, fields {}, calls {}, configs {}, settings {}, stored {}, obligations \
-                 {}{derived})",
+                 {}, flows {}{derived})",
                 facts.entries,
                 facts.effects,
                 facts.fields,
@@ -63,7 +69,8 @@ pub(crate) fn print_text(out: &mut dyn Write, built: &Built) -> io::Result<()> {
                 facts.configs,
                 facts.settings,
                 facts.stored,
-                facts.obligations
+                facts.obligations,
+                facts.flows
             )
         }
         _ => writeln!(out, "wrote .mental/ (build units: {units}, pins: {pins})"),

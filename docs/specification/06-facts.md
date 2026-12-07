@@ -54,8 +54,8 @@ Every fact has a `source`: `extractor`, or `pack` with the `id` of the model's `
 | Step | Holds |
 |---|---|
 | `effect` | an effect's ID |
-| `call` | the site of a call of a repository function that is no accessor |
-| `return`, `raise`, `break`, `continue` | the exit obligation; Java's `throw` is `raise` |
+| `call` | the site of a call of a repository function that is no accessor and makes no effect |
+| `return`, `raise`, `break`, `continue` | the exit obligation; Java's `throw` is `raise`. A `return` at the end is no obligation, so no step, though the steps of its value stand |
 | `if` | `test`; `then` and `else`, lists of steps. An `elif` is an `if` in `else`, and a conditional expression is an `if` whose arms hold the effects of its branches |
 | `assert` | `test`; its false outcome raises `AssertionError` |
 | `loop` | `ob`, the loop obligation; `head`, the steps of a `while` test, run before each turn; `body`; `else`. A comprehension's `for` is a loop whose body holds its element and its `if`s |

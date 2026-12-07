@@ -2,9 +2,10 @@
 //! alone, with no LLM, no type checker and no syntax tree, so the facts of
 //! any language feed it (spec 8).
 
+mod behaviors;
 mod entities;
 
-use mental_model::{Anchor, Entity, Port, Site, StateVar, Store};
+use mental_model::{Anchor, Behavior, Entity, Port, Predicate, Site, StateVar, Store};
 
 use crate::python::Facts;
 
@@ -15,6 +16,8 @@ pub struct Mechanical {
     pub stores: Vec<Store>,
     pub ports: Vec<Port>,
     pub state_vars: Vec<StateVar>,
+    pub predicates: Vec<Predicate>,
+    pub behaviors: Vec<Behavior>,
     pub anchors: Vec<Anchor>,
 }
 
@@ -23,5 +26,10 @@ pub struct Mechanical {
 /// other units.
 #[must_use]
 pub fn mechanical(facts: &Facts, sites: &[Site]) -> Mechanical {
-    entities::derive(facts, sites)
+    let mut mechanical = entities::derive(facts, sites);
+    behaviors::derive(facts, sites, &mut mechanical);
+    mechanical
 }
+
+#[cfg(test)]
+mod tests;

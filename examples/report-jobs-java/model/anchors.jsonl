@@ -79,6 +79,13 @@
 {"id":"reports/unit:reports/entry:task-app-reporttasks-generatereport","path":"src/main/java/app/ReportTasks.java","lines":[46,46],"quote":"    @RabbitListener(queues = ReportQueue.NAME)"}
 {"id":"reports/unit:reports/field:app-report-status","path":"src/main/java/app/Report.java","lines":[31,31],"quote":"    private ReportStatus status = ReportStatus.PENDING;"}
 {"id":"reports/unit:reports/field:app-report-updatedat","path":"src/main/java/app/Report.java","lines":[36,36],"quote":"    private Instant updatedAt;"}
+{"id":"reports/unit:reports/flow:app-reportbeat-requeuestuck","path":"src/main/java/app/ReportBeat.java","lines":[22,22],"quote":"    public void requeueStuck() {"}
+{"id":"reports/unit:reports/flow:app-reportcontroller-createreport","path":"src/main/java/app/ReportController.java","lines":[38,38],"quote":"    public ReportView createReport(@RequestBody ReportRequest req,"}
+{"id":"reports/unit:reports/flow:app-reportcontroller-getreport","path":"src/main/java/app/ReportController.java","lines":[59,59],"quote":"    public ReportView getReport(@PathVariable String reportId) {"}
+{"id":"reports/unit:reports/flow:app-reportctl-retry","path":"src/main/java/app/ReportCtl.java","lines":[29,29],"quote":"    int retry(@Parameters(paramLabel = \"REPORT_ID\") String reportId) {"}
+{"id":"reports/unit:reports/flow:app-reportqueue-delay-0","path":"src/main/java/app/ReportQueue.java","lines":[17,17],"quote":"    public void delay(String reportId) {"}
+{"id":"reports/unit:reports/flow:app-reportqueue-delay-1","path":"src/main/java/app/ReportQueue.java","lines":[21,21],"quote":"    public void delay(String reportId, int retries) {"}
+{"id":"reports/unit:reports/flow:app-reporttasks-generatereport","path":"src/main/java/app/ReportTasks.java","lines":[47,47],"quote":"    public void generateReport(String reportId, @Header(\"retries\") int retries) {"}
 {"id":"reports/unit:reports/ob:app-reportbeat-requeuestuck-loop-for-var-report-stuck-0","path":"src/main/java/app/ReportBeat.java","lines":[25,25],"quote":"        for (var report : stuck) {"}
 {"id":"reports/unit:reports/ob:app-reportbeat-requeuestuck-loop-for-var-report-stuck-1","path":"src/main/java/app/ReportBeat.java","lines":[29,29],"quote":"        for (var report : stuck) {"}
 {"id":"reports/unit:reports/ob:app-reportcontroller-createreport-condition-chronounit-days-between-req-start-req-end-366","path":"src/main/java/app/ReportController.java","lines":[40,40],"quote":"        if (ChronoUnit.DAYS.between(req.start(), req.end()) > 366) {"}

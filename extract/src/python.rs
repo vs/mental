@@ -9,6 +9,7 @@ mod effects;
 mod entries;
 mod facts;
 mod fields;
+mod flow;
 mod gate;
 mod inserts;
 mod lookup;
@@ -24,9 +25,10 @@ use std::fmt::Write;
 
 use mental_model::{
     Anchor, BuildUnit, Call, Checker, Config, Definition, Diagnostic, Effect, EffectKind, Entry,
-    External, Field, Id, Kind, Means, Obligation, ObligationKind, Outcome, Package, Pin, RuleKind,
-    Setting, Site, SiteKind, Slug, Source, Stored, Touched, slugify,
+    External, Field, Flow, Id, Kind, Means, Obligation, ObligationKind, Outcome, Package, Pin,
+    RuleKind, Setting, Site, SiteKind, Slug, Source, Stored, Touched, slugify,
 };
+use ruff_python_ast::ModModule;
 use ruff_text_size::{TextLen, TextRange, TextSize};
 use ty_module_resolver::ModuleName;
 
@@ -387,7 +389,8 @@ impl Analysis<'_> {
 
 /// What a build unit's code does, as far as this stage finds it: its entry
 /// points, calls between its functions, configuration reads, settings,
-/// effects, tracked fields and stored classes, with the anchor of each.
+/// effects, tracked fields, stored classes, obligations and flows, with the
+/// anchor of each.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
     pub entries: Vec<Entry>,
@@ -397,6 +400,8 @@ pub struct Facts {
     pub effects: Vec<Effect>,
     pub fields: Vec<Field>,
     pub stored: Vec<Stored>,
+    pub obligations: Vec<Obligation>,
+    pub flows: Vec<Flow>,
     pub anchors: Vec<Anchor>,
     /// Each setting found in more than one place, so not kept, with the
     /// anchor of each place, in the order of their IDs: the gate warns of
@@ -469,41 +474,37 @@ impl Analysis<'_> {
             configs: &configs_at,
             raised: &raised,
         };
-        let mut effects = facts::Kept::new();
-        let mut queries = Vec::new();
-        for (index, ((file, syntax), context)) in
-            self.files.iter().zip(&syntaxes).zip(&contexts).enumerate()
-        {
-            for (effect, range, call) in effects::effects(context, syntax, &known) {
-                if let (Some(call), EffectKind::Read, Some(Touched::Store { class, field: None })) =
-                    (call, effect.kind, &effect.on)
-                {
-                    queries.push((index, effect.id.clone(), call, class.clone()));
-                }
-                effects.add(&effect.id.clone(), effect, file, range);
-            }
+        let (effects, queries, mut effects_at) = self.effects(&contexts, &syntaxes, &known);
+        let obligations = self.obligations(&trees, &contexts, &lookup);
+        let tests = field_tests(
+            &contexts,
+            &syntaxes,
+            &lookup,
+            &effects,
+            &queries,
+            &obligations,
+        );
+        effects_at.retain(|(_, _, id)| effects.holds(id));
+        self.flows(
+            &trees,
+            &contexts,
+            &syntaxes,
+            &obligations,
+            &effects_at,
+            &mut found,
+        );
+        for (obligation, file, range) in obligations {
+            found.anchors.push(self.anchor(&obligation.id, file, range));
+            found.obligations.push(obligation);
         }
-        let tests = self.field_tests(&contexts, &syntaxes, &lookup, &effects, &queries);
         effects.finish(&mut found.effects, &mut found.anchors);
         for (field, file, range) in fields::tracked(&self.unit.id, &lookup, &found.effects, &tests)
         {
-            let file = &self.files[file];
-            found.anchors.push(crate::anchor::anchor(
-                field.id.clone(),
-                file.path,
-                file.text,
-                range.into(),
-            ));
+            found.anchors.push(self.anchor(&field.id, file, range));
             found.fields.push(field);
         }
         for (stored, file, range) in stored::stored(&self.unit.id, &lookup) {
-            let file = &self.files[file];
-            found.anchors.push(crate::anchor::anchor(
-                stored.id.clone(),
-                file.path,
-                file.text,
-                range.into(),
-            ));
+            found.anchors.push(self.anchor(&stored.id, file, range));
             found.stored.push(stored);
         }
         found.entries.sort();
@@ -513,8 +514,173 @@ impl Analysis<'_> {
         found.effects.sort();
         found.fields.sort();
         found.stored.sort();
+        found.obligations.sort();
+        found.flows.sort();
         found.anchors.sort();
         found
+    }
+
+    /// The anchor of `id` at `range` of the file at `index`.
+    fn anchor(&self, id: &mental_model::Id, index: usize, range: TextRange) -> Anchor {
+        let file = &self.files[index];
+        crate::anchor::anchor(id.clone(), file.path, file.text, range.into())
+    }
+
+    /// The effects of the unit's files, kept where no two have one ID, with
+    /// the reads of a stored class's records, each with its file's index,
+    /// ID, call and class, and the file's index, range and ID of each.
+    fn effects<'s>(
+        &self,
+        contexts: &[facts::Context],
+        syntaxes: &[facts::Syntax<'s>],
+        known: &effects::Known,
+    ) -> (facts::Kept<Effect>, Vec<Query<'s>>, Vec<EffectAt>) {
+        let mut effects = facts::Kept::new();
+        let mut queries = Vec::new();
+        let mut effects_at = Vec::new();
+        for (index, ((file, syntax), context)) in
+            self.files.iter().zip(syntaxes).zip(contexts).enumerate()
+        {
+            for (effect, range, call) in effects::effects(context, syntax, known) {
+                if let (Some(call), EffectKind::Read, Some(Touched::Store { class, field: None })) =
+                    (call, effect.kind, &effect.on)
+                {
+                    queries.push((index, effect.id.clone(), call, class.clone()));
+                }
+                effects_at.push((index, range, effect.id.clone()));
+                effects.add(&effect.id.clone(), effect, file, range);
+            }
+        }
+        (effects, queries, effects_at)
+    }
+
+    /// The obligations of the unit's files, each with its file's index and
+    /// range: a condition with its text, and what it compares when it
+    /// compares a stored field.
+    fn obligations(
+        &self,
+        trees: &[ModModule],
+        contexts: &[facts::Context],
+        lookup: &lookup::Lookup,
+    ) -> Vec<(Obligation, usize, TextRange)> {
+        let mut found = Vec::new();
+        for (index, (file, tree)) in self.files.iter().zip(trees).enumerate() {
+            let module = module_name(file.path, &self.unit.roots);
+            for listed in obligations::obligations(&module, file.text, &tree.body) {
+                let words = format!(
+                    "{} {} {}",
+                    dotted(&listed.within),
+                    listed.kind.as_str(),
+                    listed.words
+                );
+                let slug = slugify(&words).expect("an obligation's words hold its kind's name");
+                found.push((index, listed, slug));
+            }
+        }
+        found.sort_by_key(|(index, listed, _)| {
+            let path = self.files[*index].path;
+            (path, listed.range.start(), listed.range.end())
+        });
+        let slugs = counted(found.iter().map(|(_, _, slug)| slug));
+        found
+            .into_iter()
+            .zip(slugs)
+            .map(|((index, listed, _), slug)| {
+                let condition = listed.kind == ObligationKind::Condition;
+                let text = self.files[index].text;
+                let obligation = Obligation {
+                    id: self.unit.id.child(Kind::Obligation, &slug),
+                    within: listed.within,
+                    kind: listed.kind,
+                    text: condition.then(|| fields::spaced(&text[listed.range])),
+                    compares: listed
+                        .operand
+                        .and_then(|operand| fields::comparison(&contexts[index], lookup, operand)),
+                    source: Source::Extractor,
+                };
+                (obligation, index, listed.range)
+            })
+            .collect()
+    }
+
+    /// The flow of each scope of the unit's files that holds a step, with
+    /// its anchor, added to `found`. A step names one of `obligations`, one
+    /// of the effects kept, each with its file's index and range, or a call
+    /// of a repository function.
+    fn flows(
+        &self,
+        trees: &[ModModule],
+        contexts: &[facts::Context],
+        syntaxes: &[facts::Syntax],
+        obligations: &[(Obligation, usize, TextRange)],
+        effects_at: &[EffectAt],
+        found: &mut Facts,
+    ) {
+        let functions: BTreeSet<Definition> = syntaxes
+            .iter()
+            .flat_map(|syntax| syntax.functions.keys().cloned())
+            .collect();
+        let mut listed = Vec::new();
+        for (index, ((file, tree), (context, syntax))) in self
+            .files
+            .iter()
+            .zip(trees)
+            .zip(contexts.iter().zip(syntaxes))
+            .enumerate()
+        {
+            let made = calls::calls(context, syntax, &functions);
+            let mut effects: BTreeMap<flow::At, Vec<&mental_model::Id>> = BTreeMap::new();
+            for (_, range, id) in effects_at.iter().filter(|(at, _, _)| *at == index) {
+                let ids = effects.entry((range.start(), range.end())).or_default();
+                ids.push(id);
+                ids.sort();
+            }
+            let marks = flow::Marks {
+                obligations: obligations
+                    .iter()
+                    .filter(|(_, at, _)| *at == index)
+                    .map(|(obligation, _, range)| {
+                        (
+                            (range.start(), range.end(), obligation.kind),
+                            &obligation.id,
+                        )
+                    })
+                    .collect(),
+                effects,
+                calls: made
+                    .iter()
+                    .map(|call| ((call.range.start(), call.range.end()), &call.site))
+                    .collect(),
+                handler_types: context
+                    .sites
+                    .iter()
+                    .filter(|((_, _, kind), _)| *kind == SiteKind::HandlerType.as_str())
+                    .map(|((start, end, _), (site, _))| ((*start, *end), *site))
+                    .collect(),
+            };
+            let module = module_name(file.path, &self.unit.roots);
+            for flow in flow::flows(&module, &tree.body, &marks) {
+                let slug = slugify(&dotted(&flow.within)).expect("a scope's words hold its module");
+                listed.push((file, flow, slug));
+            }
+        }
+        listed.sort_by_key(|(file, flow, _)| (file.path, flow.range.start(), flow.range.end()));
+        let slugs = counted(listed.iter().map(|(_, _, slug)| slug));
+        for ((file, flow, _), slug) in listed.into_iter().zip(slugs) {
+            let id = self.unit.id.child(Kind::Flow, &slug);
+            found.anchors.push(crate::anchor::anchor(
+                id.clone(),
+                file.path,
+                file.text,
+                flow.range.into(),
+            ));
+            found.flows.push(Flow {
+                id,
+                within: flow.within,
+                steps: flow.steps,
+                source: Source::Extractor,
+            });
+        }
     }
 
     /// The entry points, settings, configuration reads and calls of the
@@ -570,42 +736,6 @@ impl Analysis<'_> {
         configs_at
     }
 
-    /// What tests each stored field: each condition that reads it, and each
-    /// read of a stored class among `queries` whose query filters on it;
-    /// a query is a read's file, ID, call and class, and one whose effect
-    /// shares its ID with another, so is not kept, tests nothing.
-    fn field_tests(
-        &self,
-        contexts: &[facts::Context],
-        syntaxes: &[facts::Syntax],
-        lookup: &lookup::Lookup,
-        effects: &facts::Kept<Effect>,
-        queries: &[(
-            usize,
-            mental_model::Id,
-            &ruff_python_ast::ExprCall,
-            Definition,
-        )],
-    ) -> Vec<(fields::FieldOf, mental_model::Id)> {
-        let obligations = listed_obligations(self.unit, self.files);
-        let mut tests = Vec::new();
-        for ((file, syntax), context) in self.files.iter().zip(syntaxes).zip(contexts) {
-            let conditions = obligations.iter().filter(|(obligation, at, _)| {
-                at.path == file.path && obligation.kind == ObligationKind::Condition
-            });
-            for (obligation, _, range) in conditions {
-                let read = fields::read_in(context, lookup, syntax, *range);
-                tests.extend(read.into_iter().map(|field| (field, obligation.id.clone())));
-            }
-        }
-        for (index, id, call, class) in queries.iter().filter(|query| effects.holds(&query.1)) {
-            let filtered =
-                fields::filtered(&contexts[*index], lookup, &syntaxes[*index], call, class);
-            tests.extend(filtered.into_iter().map(|field| (field, id.clone())));
-        }
-        tests
-    }
-
     /// The sites of `file`, by where each is written and its kind.
     fn sites_of(&self, file: &PythonFile) -> facts::SitesAt<'_> {
         self.located
@@ -654,6 +784,45 @@ impl Analysis<'_> {
             })
             .collect()
     }
+}
+
+/// A read of a stored class's records: its file's index, its effect's ID,
+/// its call and the class.
+type Query<'s> = (
+    usize,
+    mental_model::Id,
+    &'s ruff_python_ast::ExprCall,
+    Definition,
+);
+
+/// An effect's file's index, range and ID.
+type EffectAt = (usize, TextRange, mental_model::Id);
+
+/// What tests each stored field: each condition that reads it, and each
+/// read of a stored class among `queries` whose query filters on it; a
+/// query whose effect shares its ID with another, so is not kept, tests
+/// nothing.
+fn field_tests(
+    contexts: &[facts::Context],
+    syntaxes: &[facts::Syntax],
+    lookup: &lookup::Lookup,
+    effects: &facts::Kept<Effect>,
+    queries: &[Query],
+    obligations: &[(Obligation, usize, TextRange)],
+) -> Vec<(fields::FieldOf, mental_model::Id)> {
+    let mut tests = Vec::new();
+    let conditions = obligations
+        .iter()
+        .filter(|(obligation, _, _)| obligation.kind == ObligationKind::Condition);
+    for (obligation, index, range) in conditions {
+        let read = fields::read_in(&contexts[*index], lookup, &syntaxes[*index], *range);
+        tests.extend(read.into_iter().map(|field| (field, obligation.id.clone())));
+    }
+    for (index, id, call, class) in queries.iter().filter(|query| effects.holds(&query.1)) {
+        let filtered = fields::filtered(&contexts[*index], lookup, &syntaxes[*index], call, class);
+        tests.extend(filtered.into_iter().map(|field| (field, id.clone())));
+    }
+    tests
 }
 
 /// The one answer ty gives to the one question it was asked.
@@ -833,82 +1002,18 @@ impl Symbols {
     }
 }
 
-/// The obligations of a build unit, with the anchor of each.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Obligations {
-    pub obligations: Vec<Obligation>,
-    pub anchors: Vec<Anchor>,
-}
-
-/// Lists what a summary of each function of the unit's files must mention:
-/// each operand of a condition, each loop, each `except` clause and each
-/// exit. It reads the syntax tree alone; a file that does not parse gives
-/// the obligations of the tree the parser recovered, and its errors are
-/// reported by [`Analysis::problems`].
-///
-/// # Panics
-///
-/// When a file is not a `.py` file under one of the unit's roots: `mentalc`
-/// passes only those.
-#[must_use]
-pub fn extract_obligations(unit: &BuildUnit, files: &[PythonFile]) -> Obligations {
-    let mut obligations = Obligations {
-        obligations: Vec::new(),
-        anchors: Vec::new(),
-    };
-    for (obligation, file, range) in listed_obligations(unit, files) {
-        obligations.anchors.push(crate::anchor::anchor(
-            obligation.id.clone(),
-            file.path,
-            file.text,
-            range.into(),
-        ));
-        obligations.obligations.push(obligation);
+/// A scope as its words: its module, then its dotted name within it.
+fn dotted(at: &Definition) -> String {
+    if at.name.is_empty() {
+        at.module.clone()
+    } else {
+        format!("{}.{}", at.module, at.name)
     }
-    obligations.obligations.sort();
-    obligations.anchors.sort();
-    obligations
-}
-
-/// The obligations of the unit's files, each with its file and range.
-fn listed_obligations<'f>(
-    unit: &BuildUnit,
-    files: &'f [PythonFile<'f>],
-) -> Vec<(Obligation, &'f PythonFile<'f>, TextRange)> {
-    let mut found = Vec::new();
-    for file in files {
-        let (module, _) = parse::parse(file.path, file.text);
-        let module_name = module_name(file.path, &unit.roots);
-        for listed in obligations::obligations(&module_name, file.text, &module.body) {
-            let scope = match listed.within.name.as_str() {
-                "" => listed.within.module.clone(),
-                name => format!("{}.{name}", listed.within.module),
-            };
-            let words = format!("{scope} {} {}", listed.kind.as_str(), listed.words);
-            let slug = slugify(&words).expect("an obligation's words hold its kind's name");
-            found.push((file, listed, slug));
-        }
-    }
-    found.sort_by_key(|(file, listed, _)| (file.path, listed.range.start(), listed.range.end()));
-    let slugs = counted(found.iter().map(|(_, _, slug)| slug));
-    found
-        .into_iter()
-        .zip(slugs)
-        .map(|((file, listed, _), slug)| {
-            let obligation = Obligation {
-                id: unit.id.child(Kind::Obligation, &slug),
-                within: listed.within,
-                kind: listed.kind,
-                source: Source::Extractor,
-            };
-            (obligation, file, listed.range)
-        })
-        .collect()
 }
 
 /// The slugs of records listed in order, each of a group of two or more
 /// with its order in the group appended, counted from 0.
-fn counted<'s>(slugs: impl Iterator<Item = &'s Slug> + Clone) -> Vec<Slug> {
+pub(crate) fn counted<'s>(slugs: impl Iterator<Item = &'s Slug> + Clone) -> Vec<Slug> {
     let mut group_sizes: BTreeMap<String, usize> = BTreeMap::new();
     for slug in slugs.clone() {
         *group_sizes.entry(group(slug.as_str())).or_default() += 1;

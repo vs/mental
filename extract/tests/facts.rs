@@ -119,6 +119,14 @@ effect = "flush"
 symbol = "frame:Query.all"
 effect = "read"
 on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
+
+[[effect]]
+symbol = "frame:Query.update"
+effect = "write"
+on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
+sets = "arg:0"
 
 [[effect]]
 symbol = "frame:post"
@@ -397,7 +405,9 @@ fn facts(files: &[(&str, &str)]) -> Vec<String> {
             lines.push(anchored(id));
         }
     }
-    let ids: usize = records.iter().map(|(_, ids)| ids.len()).sum();
+    let ids: usize = records.iter().map(|(_, ids)| ids.len()).sum::<usize>()
+        + facts.obligations.len()
+        + facts.flows.len();
     assert_eq!(facts.anchors.len(), ids, "one anchor per fact");
     for diagnostic in diagnostics {
         lines.push(format!("{:?} {}", diagnostic.code, diagnostic.message));
@@ -834,7 +844,7 @@ fn effects_are_found_through_rules_and_the_types_rules_give() {
         "  @app.py:53 item: Item = s.get(Item, item_id)",
         r#"{"id":"effect:app-work-callee-s-get-1","site":"site:app-work-callee-s-get-1","in":{"module":"app","name":"work"},"kind":"read"}"#,
         "  @app.py:66 s.get(Plain, 1)",
-        r#"{"id":"effect:app-work-callee-s-query-filter-filter-by-all","site":"site:app-work-callee-s-query-filter-filter-by-all","in":{"module":"app","name":"work"},"kind":"read","on":{"store":{"class":{"module":"app","name":"Item"}}}}"#,
+        r#"{"id":"effect:app-work-callee-s-query-filter-filter-by-all","site":"site:app-work-callee-s-query-filter-filter-by-all","in":{"module":"app","name":"work"},"kind":"read","on":{"store":{"class":{"module":"app","name":"Item"}}},"filters":[{"text":"Item.stamp < now()","compares":{"store":{"class":{"module":"app","name":"Item"},"field":"stamp"},"op":"lt"}},{"text":"key=\"k\"","compares":{"store":{"class":{"module":"app","name":"Item"},"field":"key"},"op":"eq","values":[{"literal":"\"k\""}]}}]}"#,
         "  @app.py:65 stale = s.query(Item).filter(Item.stamp < now()).filter_by(key=\"k\").all()",
         r#"{"id":"effect:app-work-callee-self-retry","site":"site:app-work-callee-self-retry","in":{"module":"app","name":"work"},"kind":"send","on":{"entry":"entry:task-app-work"}}"#,
         "  @app.py:64 self.retry()",
@@ -1576,5 +1586,221 @@ fn r3_an_unknown_isolation_level_is_an_error_where_it_is_reached() {
     assert_eq!(
         Code::IsolationUnknownUnreached.severity(),
         mental_model::Severity::Warning
+    );
+}
+
+/// The obligations of `files` with [`FRAME`]'s pack, one per line, each ID's
+/// unit left out.
+fn obligations(files: &[(&str, &str)]) -> Vec<String> {
+    let (facts, _) = analysed(files);
+    jsonl::write(&facts.obligations)
+        .lines()
+        .map(|line| line.replace("fx/unit:fx/", ""))
+        .collect()
+}
+
+/// The filters of the effects of `files` with [`FRAME`]'s pack, one per
+/// line.
+fn filters(files: &[(&str, &str)]) -> Vec<String> {
+    let (facts, _) = analysed(files);
+    facts
+        .effects
+        .iter()
+        .flat_map(|effect| &effect.filters)
+        .map(|filter| {
+            jsonl::write(std::slice::from_ref(filter))
+                .trim_end()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn identical_obligations_in_one_function_are_counted_in_order() {
+    let text =
+        "def f(a):\n    if a:\n        return 1\n    if a:\n        return 2\n    return 3\n";
+    let (facts, _) = analysed(&[("m.py", text)]);
+    let ids: Vec<&str> = facts.obligations.iter().map(|ob| ob.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "fx/unit:fx/ob:m-f-condition-a-0",
+            "fx/unit:fx/ob:m-f-condition-a-1",
+            "fx/unit:fx/ob:m-f-exit-return-0",
+            "fx/unit:fx/ob:m-f-exit-return-1",
+        ]
+    );
+}
+
+/// Slugs that end in digits count in the group without them, as sites do:
+/// `a`, `a > 1` and `1 if a else 2` share the group of `a`, and `case _`
+/// shares that of `case 1 | 2`.
+#[test]
+fn the_control_flow_fixture_lists_each_construct() {
+    let path = "control_flow/branches.py";
+    let text = fs::read_to_string(dir().join(path)).expect("the fixture reads");
+    let (facts, _) = analysed(&[(path, &text)]);
+    let ids: Vec<&str> = facts
+        .obligations
+        .iter()
+        .map(|ob| {
+            ob.id
+                .as_str()
+                .strip_prefix("fx/unit:fx/ob:control-flow-branches-branches-")
+                .expect("every obligation is in the function")
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "condition-1",
+            "condition-1-2-0",
+            "condition-a-0",
+            "condition-a-1-1",
+            "condition-a-2",
+            "condition-b-0",
+            "condition-b-1",
+            "condition-b-2",
+            "condition-item",
+            "condition-not-a",
+            "condition-y",
+            "exit-break",
+            "exit-continue",
+            "exit-return-0",
+            "exit-return-1",
+            "exit-return-2",
+            "handler",
+            "loop-for-item-in-items",
+            "loop-for-y-in-items",
+            "loop-while-a",
+        ]
+    );
+}
+
+/// A stored class with a field of each kind a test compares.
+const COMPARED: &str = r#"from frame import Column, store
+
+Base = store()
+
+
+class Status:
+    NEW = "NEW"
+    DONE = "DONE"
+
+
+class Item(Base):
+    state = Column(str)
+    count = Column(int)
+"#;
+
+/// The condition's text is as written, its whitespace collapsed; the
+/// comparison names the field, the operator from the field's side, and the
+/// values when each is a member or a literal: `not` negates the operator,
+/// a field on the right mirrors it, and `in` takes each item.
+#[test]
+fn r3_a_condition_compares_a_stored_field() {
+    let app = r#"from models import Item, Status
+
+
+def work(item: Item, limit):
+    if item.state != Status.NEW:
+        return
+    if not item.state in (Status.NEW, "x"):
+        return
+    if 3 <   item.count:
+        return
+    if item.count >= limit:
+        return
+    if limit:
+        return
+"#;
+    let found = obligations(&[("models.py", COMPARED), ("app.py", app)]);
+    let conditions: Vec<&String> = found
+        .iter()
+        .filter(|line| line.contains("\"kind\":\"condition\""))
+        .collect();
+    assert_eq!(
+        conditions,
+        [
+            r#"{"id":"ob:app-work-condition-3-item-count","in":{"module":"app","name":"work"},"kind":"condition","text":"3 < item.count","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"count"},"op":"gt","values":[{"literal":"3"}]},"source":"extractor"}"#,
+            r#"{"id":"ob:app-work-condition-item-count-limit","in":{"module":"app","name":"work"},"kind":"condition","text":"item.count >= limit","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"count"},"op":"ge"},"source":"extractor"}"#,
+            r#"{"id":"ob:app-work-condition-item-state-status-new","in":{"module":"app","name":"work"},"kind":"condition","text":"item.state != Status.NEW","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"state"},"op":"ne","values":[{"member":{"module":"models","name":"Status.NEW"}}]},"source":"extractor"}"#,
+            r#"{"id":"ob:app-work-condition-limit","in":{"module":"app","name":"work"},"kind":"condition","text":"limit","source":"extractor"}"#,
+            r#"{"id":"ob:app-work-condition-not-item-state-in-status-new-x","in":{"module":"app","name":"work"},"kind":"condition","text":"not item.state in (Status.NEW, \"x\")","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"state"},"op":"not-in","values":[{"member":{"module":"models","name":"Status.NEW"}},{"literal":"\"x\""}]},"source":"extractor"}"#,
+        ]
+    );
+}
+
+/// Each argument of a `filter` along the query's chain is a filter, and
+/// each keyword of a `filter_by` tests that field of the class the query
+/// reads for equality; a field called by a member compares by no operator.
+#[test]
+fn r3_a_reads_filters_are_comparisons() {
+    let app = r"from frame import Session
+from models import Item, Status
+
+s = Session()
+
+
+def work(limit):
+    return (s.query(Item)
+            .filter(Item.state == Status.NEW, Item.count < limit)
+            .filter_by(state=Status.DONE)
+            .filter(Item.count.between(1, limit))
+            .all())
+";
+    assert_eq!(
+        filters(&[("models.py", COMPARED), ("app.py", app)]),
+        [
+            r#"{"text":"Item.count < limit","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"count"},"op":"lt"}}"#,
+            r#"{"text":"Item.count.between(1, limit)","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"count"}}}"#,
+            r#"{"text":"Item.state == Status.NEW","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"state"},"op":"eq","values":[{"member":{"module":"models","name":"Status.NEW"}}]}}"#,
+            r#"{"text":"state=Status.DONE","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"state"},"op":"eq","values":[{"member":{"module":"models","name":"Status.DONE"}}]}}"#,
+        ]
+    );
+}
+
+/// A filter that tests no stored field, and a keyword that names no field
+/// of the class the query reads, are filters with nothing compared.
+#[test]
+fn r3_a_filter_on_no_stored_field_has_no_compares() {
+    let app = r#"from frame import Session
+from models import Item
+
+s = Session()
+
+
+def work(limit):
+    return s.query(Item).filter(limit > 3).filter_by(color="red").all()
+"#;
+    assert_eq!(
+        filters(&[("models.py", COMPARED), ("app.py", app)]),
+        [r#"{"text":"color=\"red\""}"#, r#"{"text":"limit > 3"}"#]
+    );
+}
+
+/// A query's update writes the field its one-item mapping names, with the
+/// value it sets, under the query's filters.
+#[test]
+fn r3_an_update_writes_the_field_it_sets() {
+    let app = r"from frame import Session
+from models import Item, Status
+
+s = Session()
+
+
+def work():
+    s.query(Item).filter(Item.state == Status.NEW).update({Item.state: Status.DONE})
+";
+    let found = facts(&[("models.py", COMPARED), ("app.py", app)]);
+    let effects: Vec<&String> = found
+        .iter()
+        .filter(|line| line.starts_with("{\"id\":\"effect:"))
+        .collect();
+    assert_eq!(
+        effects,
+        [
+            r#"{"id":"effect:app-work-callee-s-query-filter-update","site":"site:app-work-callee-s-query-filter-update","in":{"module":"app","name":"work"},"kind":"write","on":{"store":{"class":{"module":"models","name":"Item"},"field":"state"}},"values":[{"member":{"module":"models","name":"Status.DONE"}}],"filters":[{"text":"Item.state == Status.NEW","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"state"},"op":"eq","values":[{"member":{"module":"models","name":"Status.NEW"}}]}}]}"#
+        ]
     );
 }

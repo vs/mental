@@ -33,6 +33,8 @@ pub enum Kind {
     Setting,
     /// A stored class: `reports/unit:reports/stored:app-models-report`.
     Stored,
+    /// The flow of a function or module: `reports/unit:reports/flow:app-tasks-generate-report`.
+    Flow,
     /// A pack the build used: `reports/unit:reports/pack:celery`.
     Pack,
     /// A rule of a pack, under the package: `celery/rule:effect-celery-app-task-task-delay`.
@@ -59,7 +61,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 22] = [
+    const ALL: [Kind; 23] = [
         Kind::Unit,
         Kind::Pin,
         Kind::Site,
@@ -71,6 +73,7 @@ impl Kind {
         Kind::Config,
         Kind::Setting,
         Kind::Stored,
+        Kind::Flow,
         Kind::Pack,
         Kind::Rule,
         Kind::Entity,
@@ -98,6 +101,7 @@ impl Kind {
             Kind::Config => "config",
             Kind::Setting => "setting",
             Kind::Stored => "stored",
+            Kind::Flow => "flow",
             Kind::Pack => "pack",
             Kind::Rule => "rule",
             Kind::Entity => return None,

@@ -25,21 +25,32 @@ on = "arg:0"
 symbol = "sqlalchemy.orm.query:Query.all"
 effect = "read"
 on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.first"
 effect = "read"
 on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.one"
 effect = "read"
 on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.one_or_none"
 effect = "read"
 on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
+
+[[effect]]
+symbol = "sqlalchemy.orm.query:Query.update"
+effect = "write"
+on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
+sets = "arg:0"
 
 [[effect]]
 symbol = "sqlalchemy.orm.session:Session.add"

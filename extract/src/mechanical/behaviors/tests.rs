@@ -1,0 +1,586 @@
+use mental_model::{Behavior, EdgeWhen, Id, StandsFor, jsonl};
+
+use super::super::Mechanical;
+use crate::mechanical::tests::derived;
+
+const TASK_BUILD: &str = r#"{"id":"app/unit:app/entry:task-app-jobs-build","kind":{"task":{"handler":{"module":"app.jobs","name":"build"}}},"site":"app/unit:app/site:app-jobs-build-decorator-app-task","source":"extractor"}"#;
+const TIMEOUT: &str =
+    r#"{"package":{"pin":"app/unit:app/pin:frame"},"module":"frame.errors","name":"Timeout"}"#;
+const LOST: &str =
+    r#"{"package":{"pin":"app/unit:app/pin:frame"},"module":"frame.errors","name":"Lost"}"#;
+
+/// An obligation of `kind` in `app.jobs.build`, whose slug, after the
+/// function's, is `slug`.
+fn ob(slug: &str, kind: &str) -> String {
+    format!(
+        r#"{{"id":"app/unit:app/ob:app-jobs-build-{slug}","in":{{"module":"app.jobs","name":"build"}},"kind":"{kind}","source":"extractor"}}"#
+    )
+}
+
+/// An effect of `kind` in `app.jobs.build`, with `fields` written between
+/// its kind and its source.
+fn effect(slug: &str, kind: &str, fields: &str) -> String {
+    format!(
+        r#"{{"id":"app/unit:app/effect:app-jobs-build-{slug}","site":"app/unit:app/site:app-jobs-build-{slug}","in":{{"module":"app.jobs","name":"build"}},"kind":"{kind}"{fields},"source":"extractor"}}"#
+    )
+}
+
+/// A handler-type site of `app.jobs.build` that finds `outcome`.
+fn handler_type(slug: &str, outcome: &str) -> String {
+    format!(
+        r#"{{"id":"app/unit:app/site:app-jobs-build-{slug}","kind":"handler-type","outcome":{outcome},"checker":{{"name":"ty","version":"0"}},"source":"extractor"}}"#
+    )
+}
+
+/// The flow of `name` in `app.jobs`, with `steps` written as JSON over any
+/// lines, in which `ob:`, `effect:` and `site:` stand for those of
+/// `app.jobs.build`.
+fn flow(name: &str, steps: &str) -> String {
+    let steps = steps
+        .lines()
+        .map(str::trim)
+        .collect::<String>()
+        .replace("\"ob:", "\"app/unit:app/ob:app-jobs-build-")
+        .replace("\"effect:", "\"app/unit:app/effect:app-jobs-build-")
+        .replace("\"site:", "\"app/unit:app/site:app-jobs-build-");
+    let slug = name.replace('_', "-");
+    format!(
+        r#"{{"id":"app/unit:app/flow:app-jobs-{slug}","in":{{"module":"app.jobs","name":"{name}"}},"steps":{steps},"source":"extractor"}}"#
+    )
+}
+
+/// The one behavior derived.
+fn behavior(mechanical: &Mechanical) -> &Behavior {
+    let [behavior] = mechanical.behaviors.as_slice() else {
+        panic!("one behavior, not {:?}", mechanical.behaviors);
+    };
+    behavior
+}
+
+/// The last segment of a node ID, or `-` for out of the behavior.
+fn short(node: Option<&Id>) -> String {
+    node.map_or_else(
+        || "-".to_owned(),
+        |node| node.as_str().rsplit("/n:").next().unwrap().to_owned(),
+    )
+}
+
+/// Each node as its slug and kind, and the predicates it decides by their
+/// slug after the handler's.
+fn nodes(behavior: &Behavior) -> Vec<String> {
+    behavior
+        .nodes
+        .iter()
+        .map(|node| {
+            let decides = node.decides.iter().map(|predicate| {
+                predicate
+                    .as_str()
+                    .rsplit("pred:app-jobs-build-")
+                    .next()
+                    .unwrap()
+            });
+            let mut line = format!("{} {:?}", short(Some(&node.id)), node.kind);
+            for predicate in decides {
+                line.push(' ');
+                line.push_str(predicate);
+            }
+
+            line
+        })
+        .collect()
+}
+
+/// Each edge as `from -> to` and when it is taken.
+fn edges(behavior: &Behavior) -> Vec<String> {
+    behavior
+        .edges
+        .iter()
+        .map(|edge| {
+            let when = match &edge.when {
+                None => String::new(),
+                Some(EdgeWhen::Raises(raised)) => format!(" raises {}", raised.name),
+                Some(when) => format!(" {when:?}"),
+            };
+            format!(
+                "{} -> {}{when}",
+                short(edge.from.as_ref()),
+                short(edge.to.as_ref())
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn every_obligation_of_a_handler_is_on_a_branch() {
+    let mechanical = derived(&[
+        TASK_BUILD.to_owned(),
+        ob("condition-ready", "condition"),
+        ob("exit-return", "exit"),
+        ob("loop-while-true", "loop"),
+        ob("condition-done", "condition"),
+        ob("exit-break", "exit"),
+        ob("exit-continue", "exit"),
+        ob("handler-timeout", "handler"),
+        ob("exit-raise-0", "exit"),
+        ob("exit-raise-1", "exit"),
+        effect("callee-get", "read", ""),
+        effect("callee-put", "write", ""),
+        handler_type("handler-type-timeout", &format!(r#"{{"external":{TIMEOUT}}}"#)),
+        flow("build", r#"[
+            {"if":{"test":{"ob":"ob:condition-ready"},"then":[{"return":"ob:exit-return"}],"else":[{"effect":"effect:callee-get"}]}},
+            {"loop":{"ob":"ob:loop-while-true","body":[
+                {"if":{"test":{"ob":"ob:condition-done"},"then":[{"break":"ob:exit-break"}]}},
+                {"continue":"ob:exit-continue"}
+            ]}},
+            {"try":{"body":[{"raise":"ob:exit-raise-0"}],"handlers":[
+                {"ob":"ob:handler-timeout","types":["site:handler-type-timeout"],"body":[{"raise":"ob:exit-raise-1"}]}
+            ]}},
+            {"effect":"effect:callee-put"}
+        ]"#),
+    ].join("\n"));
+    let behavior = behavior(&mechanical);
+    assert_eq!(behavior.id.as_str(), "app/worker/beh:build");
+    assert_eq!(behavior.port.as_str(), "app/worker/port:build");
+    let on_a_node: Vec<&Id> = behavior
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.stands_for {
+            StandsFor::Obligation(ob) => Some(ob),
+            StandsFor::Effect(_) | StandsFor::Site(_) | StandsFor::Starts(_) => None,
+        })
+        .collect();
+    let mut obligations: Vec<String> = on_a_node.iter().map(ToString::to_string).collect();
+    obligations.sort();
+    assert_eq!(obligations.len(), 9, "{obligations:?}");
+    assert_eq!(
+        edges(behavior),
+        [
+            "- -> condition-ready",
+            "callee-get -> loop-while-true",
+            "callee-put -> -",
+            "condition-done -> exit-break True",
+            "condition-done -> exit-continue False",
+            "condition-ready -> callee-get False",
+            "condition-ready -> exit-return True",
+            "exit-break -> exit-raise-0",
+            "exit-continue -> loop-while-true",
+            "exit-raise-0 -> - Raise",
+            "exit-raise-0 -> handler-timeout Raise",
+            "exit-raise-1 -> - Raise",
+            "exit-return -> -",
+            "handler-timeout -> exit-raise-1",
+            "loop-while-true -> condition-done Iterate",
+            "loop-while-true -> exit-raise-0 Done",
+        ]
+    );
+    assert_eq!(
+        mechanical
+            .anchors
+            .iter()
+            .find(|anchor| anchor.id == behavior.id)
+            .map(|anchor| anchor.quote.as_str()),
+        Some("app/unit:app/flow:app-jobs-build")
+    );
+}
+
+#[test]
+fn a_condition_with_two_operands_is_two_predicates() {
+    let mechanical = derived(&[
+        TASK_BUILD.to_owned(),
+        ob("condition-ready", "condition"),
+        ob("condition-late", "condition"),
+        ob("condition-lost", "condition"),
+        ob("exit-return", "exit"),
+        flow("build", r#"[
+            {"if":{"test":{"or":[{"ob":"ob:condition-ready"},{"and":[{"not":{"ob":"ob:condition-late"}},{"ob":"ob:condition-lost"}]}]},"then":[{"return":"ob:exit-return"}]}}
+        ]"#),
+    ].join("\n"));
+    let behavior = behavior(&mechanical);
+    assert_eq!(
+        nodes(behavior),
+        [
+            "condition-ready Condition condition-ready",
+            "condition-late Condition condition-late",
+            "condition-lost Condition condition-lost",
+            "exit-return Exit",
+        ]
+    );
+    assert_eq!(
+        edges(behavior),
+        [
+            "- -> condition-ready",
+            "condition-late -> - True",
+            "condition-late -> condition-lost False",
+            "condition-lost -> - False",
+            "condition-lost -> exit-return True",
+            "condition-ready -> condition-late False",
+            "condition-ready -> exit-return True",
+            "exit-return -> -",
+        ]
+    );
+    assert_eq!(
+        jsonl::write(&mechanical.predicates),
+        r#"{"id":"app/worker/pred:app-jobs-build-condition-late","from":{"obligation":"app/unit:app/ob:app-jobs-build-condition-late"}}
+{"id":"app/worker/pred:app-jobs-build-condition-lost","from":{"obligation":"app/unit:app/ob:app-jobs-build-condition-lost"}}
+{"id":"app/worker/pred:app-jobs-build-condition-ready","from":{"obligation":"app/unit:app/ob:app-jobs-build-condition-ready"}}
+"#
+    );
+}
+
+#[test]
+fn a_node_lists_the_predicates_it_decides() {
+    let filter = r#""filters":[{"text":"Item.count > 1"},{"text":"Item.state == State.OPEN"}]"#;
+    let mechanical = derived(
+        &[
+            TASK_BUILD.to_owned(),
+            effect("callee-query-filter-all", "read", &format!(",{filter}")),
+            effect("callee-query-filter-update", "write", &format!(",{filter}")),
+            effect("callee-get", "read", ""),
+            ob("condition-ready", "condition"),
+            flow(
+                "build",
+                r#"[
+            {"effect":"effect:callee-query-filter-all"},
+            {"effect":"effect:callee-query-filter-update"},
+            {"effect":"effect:callee-get"},
+            {"assert":{"test":{"ob":"ob:condition-ready"}}}
+        ]"#,
+            ),
+        ]
+        .join("\n"),
+    );
+    let behavior = behavior(&mechanical);
+    assert_eq!(
+        nodes(behavior),
+        [
+            "callee-query-filter-all Read callee-query-filter-all-item-count-1 callee-query-filter-all-item-state-state-open",
+            "callee-query-filter-update Write callee-query-filter-update-item-count-1 callee-query-filter-update-item-state-state-open",
+            "callee-get Read",
+            "condition-ready Condition condition-ready",
+        ]
+    );
+    assert_eq!(
+        edges(behavior),
+        [
+            "- -> callee-query-filter-all",
+            "callee-get -> condition-ready",
+            "callee-query-filter-all -> callee-query-filter-update",
+            "callee-query-filter-update -> callee-get",
+            "condition-ready -> - True",
+            "condition-ready -> - False",
+        ]
+    );
+}
+
+#[test]
+fn an_effect_is_one_node() {
+    let raises = format!(r#","raises":[{LOST},{TIMEOUT}]"#);
+    let mechanical = derived(&[
+        TASK_BUILD.to_owned(),
+        effect("callee-send-0", "send", &raises),
+        effect("callee-send-1", "send", &raises),
+        effect("callee-send-2", "send", &raises),
+        effect("callee-close", "flush", ""),
+        ob("handler-timeout", "handler"),
+        ob("handler-exception", "handler"),
+        ob("handler", "handler"),
+        ob("handler-oserror", "handler"),
+        handler_type("handler-type-timeout", &format!(r#"{{"external":{TIMEOUT}}}"#)),
+        handler_type(
+            "handler-type-exception",
+            r#"{"external":{"package":"stdlib","module":"builtins","name":"Exception"}}"#,
+        ),
+        handler_type(
+            "handler-type-oserror",
+            r#"{"external":{"package":"stdlib","module":"builtins","name":"OSError"}}"#,
+        ),
+        handler_type("handler-type-app-error", r#"{"resolved":{"module":"app.errors","name":"AppError"}}"#),
+        flow("build", r#"[
+            {"try":{"body":[{"effect":"effect:callee-send-0"}],"handlers":[
+                {"ob":"ob:handler-oserror","types":["site:handler-type-oserror","site:handler-type-app-error"]},
+                {"ob":"ob:handler-timeout","types":["site:handler-type-timeout"]}
+            ]}},
+            {"try":{"body":[{"try":{"body":[{"effect":"effect:callee-send-1"}],"finally":[{"effect":"effect:callee-close"}]}}],"handlers":[
+                {"ob":"ob:handler-exception","types":["site:handler-type-exception"]}
+            ]}},
+            {"try":{"body":[{"effect":"effect:callee-send-2"}],"handlers":[{"ob":"ob:handler"}]}}
+        ]"#),
+    ].join("\n"));
+    let behavior = behavior(&mechanical);
+    assert_eq!(
+        nodes(behavior),
+        [
+            "callee-send-0 Send",
+            "handler-oserror Handler",
+            "handler-timeout Handler",
+            "callee-send-1 Send",
+            "callee-close Flush",
+            "handler-exception Handler",
+            "callee-send-2 Send",
+            "handler Handler",
+        ]
+    );
+    assert_eq!(
+        edges(behavior),
+        [
+            "- -> callee-send-0",
+            "callee-close -> callee-send-2",
+            "callee-send-0 -> - raises Lost",
+            "callee-send-0 -> callee-send-1",
+            "callee-send-0 -> handler-timeout raises Timeout",
+            "callee-send-1 -> callee-close",
+            "callee-send-1 -> handler-exception raises Lost",
+            "callee-send-1 -> handler-exception raises Timeout",
+            "callee-send-2 -> -",
+            "callee-send-2 -> handler raises Lost",
+            "callee-send-2 -> handler raises Timeout",
+            "handler -> -",
+            "handler-exception -> callee-send-2",
+            "handler-oserror -> callee-send-1",
+            "handler-timeout -> callee-send-1",
+        ]
+    );
+}
+
+#[test]
+fn a_call_to_a_repository_function_is_one_call_node_with_its_callees_exceptions() {
+    let callee = |name: &str| {
+        format!(
+            r#"{{"id":"app/unit:app/site:app-jobs-build-callee-{name}","kind":"callee","outcome":{{"resolved":{{"module":"app.jobs","name":"{name}"}}}},"checker":{{"name":"ty","version":"0"}},"source":"extractor"}}"#
+        )
+    };
+    let raising = |slug: &str, within: &str, raised: &str| {
+        format!(
+            r#"{{"id":"app/unit:app/effect:app-jobs-{slug}","site":"app/unit:app/site:app-jobs-{slug}","in":{{"module":"app.jobs","name":"{within}"}},"kind":"send","raises":[{raised}],"source":"extractor"}}"#
+        )
+    };
+    let mechanical = derived(&[
+        TASK_BUILD.to_owned(),
+        callee("send"),
+        callee("name"),
+        r#"{"id":"app/unit:app/site:app-jobs-send-callee-send","kind":"callee","outcome":{"resolved":{"module":"app.jobs","name":"send"}},"checker":{"name":"ty","version":"0"},"source":"extractor"}"#.to_owned(),
+        r#"{"id":"app/unit:app/site:app-jobs-send-callee-retry","kind":"callee","outcome":{"resolved":{"module":"app.jobs","name":"retry"}},"checker":{"name":"ty","version":"0"},"source":"extractor"}"#.to_owned(),
+        r#"{"id":"app/unit:app/site:app-jobs-send-handler-type-lost","kind":"handler-type","outcome":{"external":{"package":{"pin":"app/unit:app/pin:frame"},"module":"frame.errors","name":"Lost"}},"checker":{"name":"ty","version":"0"},"source":"extractor"}"#.to_owned(),
+        raising("send-callee-flush", "send", LOST),
+        raising("retry-callee-publish", "retry", TIMEOUT),
+        r#"{"id":"app/unit:app/ob:app-jobs-send-handler-lost","in":{"module":"app.jobs","name":"send"},"kind":"handler","source":"extractor"}"#.to_owned(),
+        flow("send", r#"[
+            {"call":"app/unit:app/site:app-jobs-send-callee-send"},
+            {"try":{"body":[{"effect":"app/unit:app/effect:app-jobs-send-callee-flush"}],"handlers":[
+                {"ob":"app/unit:app/ob:app-jobs-send-handler-lost","types":["app/unit:app/site:app-jobs-send-handler-type-lost"],"body":[{"call":"app/unit:app/site:app-jobs-send-callee-retry"}]}
+            ]}}
+        ]"#),
+        flow("retry", r#"[{"effect":"app/unit:app/effect:app-jobs-retry-callee-publish"}]"#),
+        flow("build", r#"[{"call":"site:callee-name"},{"call":"site:callee-send"}]"#),
+    ].join("\n"));
+    let behavior = behavior(&mechanical);
+    assert_eq!(nodes(behavior), ["callee-send Call"]);
+    assert_eq!(
+        behavior.nodes[0].stands_for,
+        StandsFor::Site(Id::parse("app/unit:app/site:app-jobs-build-callee-send").unwrap())
+    );
+    assert_eq!(
+        edges(behavior),
+        [
+            "- -> callee-send",
+            "callee-send -> -",
+            "callee-send -> - raises Timeout",
+        ]
+    );
+}
+
+#[test]
+fn a_test_in_a_called_function_is_no_predicate() {
+    let mechanical = derived(&[
+        TASK_BUILD.to_owned(),
+        r#"{"id":"app/unit:app/site:app-jobs-build-callee-check","kind":"callee","outcome":{"resolved":{"module":"app.jobs","name":"check"}},"checker":{"name":"ty","version":"0"},"source":"extractor"}"#.to_owned(),
+        r#"{"id":"app/unit:app/ob:app-jobs-check-condition-ready","in":{"module":"app.jobs","name":"check"},"kind":"condition","source":"extractor"}"#.to_owned(),
+        flow("check", r#"[{"if":{"test":{"ob":"app/unit:app/ob:app-jobs-check-condition-ready"}}}]"#),
+        flow("build", r#"[{"call":"site:callee-check"}]"#),
+    ].join("\n"));
+    assert_eq!(nodes(behavior(&mechanical)), ["callee-check Call"]);
+    assert_eq!(mechanical.predicates, []);
+}
+
+#[test]
+fn two_filters_of_one_read_with_one_slug_are_counted() {
+    let mechanical = derived(&[
+        TASK_BUILD.to_owned(),
+        effect(
+            "callee-query-filter-all",
+            "read",
+            r#","filters":[{"text":"Item.count"},{"text":"Item.state == open"},{"text":"Item.state(open)"}]"#,
+        ),
+        flow("build", r#"[{"effect":"effect:callee-query-filter-all"}]"#),
+    ].join("\n"));
+    assert_eq!(
+        jsonl::write(&mechanical.predicates),
+        r#"{"id":"app/worker/pred:app-jobs-build-callee-query-filter-all-item-count","from":{"filter":{"effect":"app/unit:app/effect:app-jobs-build-callee-query-filter-all","text":"Item.count"}}}
+{"id":"app/worker/pred:app-jobs-build-callee-query-filter-all-item-state-open-0","from":{"filter":{"effect":"app/unit:app/effect:app-jobs-build-callee-query-filter-all","text":"Item.state == open"}}}
+{"id":"app/worker/pred:app-jobs-build-callee-query-filter-all-item-state-open-1","from":{"filter":{"effect":"app/unit:app/effect:app-jobs-build-callee-query-filter-all","text":"Item.state(open)"}}}
+"#
+    );
+}
+
+#[test]
+fn a_predicate_slug_comes_from_its_symbols() {
+    let route = r#"{"id":"app/unit:app/entry:route-app-jobs-build","kind":{"route":{"handler":{"module":"app.jobs","name":"build"},"method":"GET","path":"/"}},"site":"app/unit:app/site:app-jobs-build-decorator-app-get","source":"extractor"}"#;
+    let mechanical = derived(
+        &[
+            TASK_BUILD.to_owned(),
+            route.to_owned(),
+            effect(
+                "callee-query-filter-all",
+                "read",
+                r#","filters":[{"text":"Item.state == State.OPEN"}]"#,
+            ),
+            ob("condition-item-count-1", "condition"),
+            flow(
+                "build",
+                r#"[
+            {"effect":"effect:callee-query-filter-all"},
+            {"if":{"test":{"ob":"ob:condition-item-count-1"}}}
+        ]"#,
+            ),
+        ]
+        .join("\n"),
+    );
+    let predicates: Vec<&str> = mechanical
+        .predicates
+        .iter()
+        .map(|predicate| predicate.id.as_str())
+        .collect();
+    assert_eq!(
+        predicates,
+        [
+            "app/api/pred:app-jobs-build-callee-query-filter-all-item-state-state-open",
+            "app/api/pred:app-jobs-build-condition-item-count-1",
+            "app/worker/pred:app-jobs-build-callee-query-filter-all-item-state-state-open",
+            "app/worker/pred:app-jobs-build-condition-item-count-1",
+        ]
+    );
+    let mut anchored: Vec<(&Id, &str)> = mechanical
+        .anchors
+        .iter()
+        .filter(|anchor| anchor.id.as_str().contains("/pred:"))
+        .map(|anchor| (&anchor.id, anchor.quote.as_str()))
+        .collect();
+    anchored.sort_unstable();
+    let anchored: Vec<&str> = anchored.into_iter().map(|(_, quote)| quote).collect();
+    assert_eq!(
+        anchored,
+        [
+            "app/unit:app/effect:app-jobs-build-callee-query-filter-all",
+            "app/unit:app/ob:app-jobs-build-condition-item-count-1",
+            "app/unit:app/effect:app-jobs-build-callee-query-filter-all",
+            "app/unit:app/ob:app-jobs-build-condition-item-count-1",
+        ]
+    );
+}
+
+#[test]
+fn a_loop_iterates_into_its_head_and_is_done_into_its_else() {
+    let mechanical = derived(
+        &[
+            TASK_BUILD.to_owned(),
+            ob("loop-while-more", "loop"),
+            ob("loop-for-item-in-items", "loop"),
+            effect("callee-more", "read", ""),
+            effect("callee-put", "write", ""),
+            effect("callee-done", "flush", ""),
+            flow(
+                "build",
+                r#"[
+            {"loop":{"ob":"ob:loop-while-more","head":[{"effect":"effect:callee-more"}],"body":[
+                {"loop":{"ob":"ob:loop-for-item-in-items"}},
+                {"effect":"effect:callee-put"}
+            ],"else":[{"effect":"effect:callee-done"}]}}
+        ]"#,
+            ),
+        ]
+        .join("\n"),
+    );
+    assert_eq!(
+        edges(behavior(&mechanical)),
+        [
+            "- -> loop-while-more",
+            "callee-done -> -",
+            "callee-more -> loop-for-item-in-items",
+            "callee-put -> loop-while-more",
+            "loop-for-item-in-items -> callee-put Done",
+            "loop-for-item-in-items -> loop-for-item-in-items Iterate",
+            "loop-while-more -> callee-done Done",
+            "loop-while-more -> callee-more Iterate",
+        ]
+    );
+}
+
+#[test]
+fn the_cases_of_a_match_are_tested_in_turn() {
+    let mechanical = derived(&[
+        TASK_BUILD.to_owned(),
+        ob("condition-0", "condition"),
+        ob("condition-1", "condition"),
+        ob("condition-ready", "condition"),
+        effect("callee-put", "write", ""),
+        flow("build", r#"[
+            {"match":{"cases":[
+                {"ob":"ob:condition-0","guard":{"ob":"ob:condition-ready"},"body":[{"effect":"effect:callee-put"}]},
+                {"ob":"ob:condition-1"}
+            ]}}
+        ]"#),
+    ].join("\n"));
+    let behavior = behavior(&mechanical);
+    assert_eq!(
+        nodes(behavior),
+        [
+            "condition-0 Condition condition-0",
+            "condition-ready Condition condition-ready",
+            "callee-put Write",
+            "condition-1 Condition condition-1",
+        ]
+    );
+    assert_eq!(
+        edges(behavior),
+        [
+            "- -> condition-0",
+            "callee-put -> -",
+            "condition-0 -> condition-1 False",
+            "condition-0 -> condition-ready True",
+            "condition-1 -> - True",
+            "condition-1 -> - False",
+            "condition-ready -> callee-put True",
+            "condition-ready -> condition-1 False",
+        ]
+    );
+}
+
+#[test]
+fn a_schedule_that_starts_an_entry_is_one_send() {
+    let schedule = r#"{"id":"app/unit:app/entry:schedule-nightly","kind":{"schedule":{"runs":{"entry":"app/unit:app/entry:task-app-jobs-build"},"name":"nightly","every":60000}},"site":"app/unit:app/site:app-jobs-decorator-app-schedule","source":"extractor"}"#;
+    let mechanical = derived(&[TASK_BUILD, schedule].join("\n"));
+    let [scheduled] = mechanical.behaviors.as_slice() else {
+        panic!(
+            "one behavior, as `build` has no flow: {:?}",
+            mechanical.behaviors
+        );
+    };
+    assert_eq!(scheduled.id.as_str(), "app/scheduler/beh:nightly");
+    assert_eq!(nodes(scheduled), ["task-app-jobs-build Send"]);
+    assert_eq!(
+        scheduled.nodes[0].stands_for,
+        StandsFor::Starts(Id::parse("app/unit:app/entry:task-app-jobs-build").unwrap())
+    );
+    assert_eq!(
+        edges(scheduled),
+        ["- -> task-app-jobs-build", "task-app-jobs-build -> -"]
+    );
+    assert_eq!(
+        mechanical
+            .anchors
+            .iter()
+            .find(|anchor| anchor.id == scheduled.id)
+            .map(|anchor| anchor.quote.as_str()),
+        Some("app/unit:app/entry:schedule-nightly")
+    );
+}

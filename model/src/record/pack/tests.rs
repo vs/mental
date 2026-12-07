@@ -39,6 +39,7 @@ fn every_selector_reads_back_as_written() {
         "assigned",
         "key",
         "item:task",
+        "chain:filter_by",
         "kw:_x1",
         "arg:4294967295",
     ] {
@@ -71,13 +72,15 @@ fn a_text_that_is_no_selector_is_rejected_whole() {
         "arg:4294967296",
         "param:01",
         "origin:arg:01",
+        "chain:",
+        "chain:a.b",
     ] {
         assert_eq!(
             check(text),
             format!(
                 "`{text}` is not a selector; the selectors are arg:<i>, kw:<name>, receiver, \
-                 origin:arg:<i>, decorated, decorated:name, param:<i>, result, assigned, key \
-                 and item:<key>"
+                 origin:arg:<i>, chain:<member>, decorated, decorated:name, param:<i>, result, \
+                 assigned, key and item:<key>"
             ),
             "{text}"
         );
@@ -129,8 +132,8 @@ fn a_setting_value_is_a_selector_or_a_level() {
             .unwrap_err()
             .to_string(),
         "`READ COMMITTED` is neither a selector nor an isolation level; the selectors are \
-         arg:<i>, kw:<name>, receiver, origin:arg:<i>, decorated, decorated:name, param:<i>, \
-         result, assigned, key and item:<key>, and the levels read-uncommitted, read-committed, \
+         arg:<i>, kw:<name>, receiver, origin:arg:<i>, chain:<member>, decorated, \
+         decorated:name, param:<i>, result, assigned, key and item:<key>, and the levels read-uncommitted, read-committed, \
          repeatable-read, serializable and autocommit"
     );
 }

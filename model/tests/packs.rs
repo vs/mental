@@ -94,8 +94,8 @@ fn a_closed_list_of_a_rule_rejects_what_it_does_not_hold() {
     assert_eq!(
         check(&rule(r#"{"setting":{"name":"x","value":"snapshot"}}"#)),
         "line 1, column 120: `snapshot` is neither a selector nor an isolation level; the \
-         selectors are arg:<i>, kw:<name>, receiver, origin:arg:<i>, decorated, decorated:name, \
-         param:<i>, result, assigned, key and item:<key>, and the levels read-uncommitted, \
-         read-committed, repeatable-read, serializable and autocommit"
+         selectors are arg:<i>, kw:<name>, receiver, origin:arg:<i>, chain:<member>, decorated, \
+         decorated:name, param:<i>, result, assigned, key and item:<key>, and the levels \
+         read-uncommitted, read-committed, repeatable-read, serializable and autocommit"
     );
 }

@@ -2,7 +2,7 @@
 //! build model of the project in one directory and, when it has no gap, its
 //! reference sites with their outcomes, the pack of each package the sites
 //! reach, found in a store or generated from its declaration, and the facts
-//! and obligations of its code, written to `.mental/`.
+//! of its code, written to `.mental/`.
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod build;
@@ -20,8 +20,8 @@ use std::path::Path;
 
 use anyhow::Context;
 use mental_extract::{
-    Analysis, BuildModel, Declaration, DistRecord, Environment, Facts, Generated, Obligations,
-    PythonFile, Reached, Sites, UsedPack, analyse, build_model, extract_obligations, reached_packs,
+    Analysis, BuildModel, Declaration, DistRecord, Environment, Facts, Generated, PythonFile,
+    Reached, Sites, UsedPack, analyse, build_model, reached_packs,
 };
 use mental_model::{BuildUnit, Diagnostic, PackUse};
 
@@ -90,7 +90,7 @@ pub fn run(cli: &Cli, dir: &Path, home: &Path, out: &mut dyn Write) -> anyhow::R
 }
 
 /// Stage 2 of every build unit of `model`, in the project in `dir`, whose
-/// path is `project_dir`: its sites, packs, facts and obligations.
+/// path is `project_dir`: its sites, packs and facts.
 fn stage_two(
     dir: &Path,
     home: &Path,
@@ -109,10 +109,6 @@ fn stage_two(
     let mut found = StageTwo {
         sites: Sites {
             sites: Vec::new(),
-            anchors: Vec::new(),
-        },
-        obligations: Obligations {
-            obligations: Vec::new(),
             anchors: Vec::new(),
         },
         facts: Facts::default(),
@@ -162,20 +158,16 @@ fn stage_two(
         let gated = analysis.gate(&facts, &model.pins, &reached, &model.left_out);
         found.causes.extend(gated.causes);
         found.diagnostics.extend(gated.problems);
-        let obligations = extract_obligations(unit, &files);
         found.sites.sites.extend(sites.sites.iter().cloned());
         found.sites.anchors.extend(sites.anchors.iter().cloned());
-        found
-            .obligations
-            .obligations
-            .extend(obligations.obligations);
-        found.obligations.anchors.extend(obligations.anchors);
         found.facts.entries.extend(facts.entries);
         found.facts.calls.extend(facts.calls);
         found.facts.configs.extend(facts.configs);
         found.facts.settings.extend(facts.settings);
         found.facts.effects.extend(facts.effects);
         found.facts.fields.extend(facts.fields);
+        found.facts.obligations.extend(facts.obligations);
+        found.facts.flows.extend(facts.flows);
         found.facts.anchors.extend(facts.anchors);
         found
             .packs

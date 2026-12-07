@@ -10,8 +10,9 @@ mod site;
 
 pub use build::{BuildUnit, Lock, Origin, Pin, Python, PythonFrom};
 pub use fact::{
-    Call, Config, Effect, EffectKind, Entry, EntryKind, Field, Given, Insert, Obligation,
-    ObligationKind, PackClass, PackUse, Runs, Setting, Stored, Touched, Written,
+    Call, Case, Comparison, Config, Effect, EffectKind, Entry, EntryKind, Field, Filter, Flow,
+    Given, Handler, Insert, Obligation, ObligationKind, Operator, PackClass, PackUse, Runs,
+    Setting, Step, Stored, StoredField, Test, Touched, Written,
 };
 pub use mechanical::{
     Behavior, Edge, EdgeWhen, Entity, EntityKind, Evidence, IsolationFrom, IsolationLevel, Machine,
