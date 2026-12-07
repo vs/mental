@@ -7,6 +7,7 @@ closed = true
 [[store]]
 symbol = "sqlalchemy.orm.decl_api:declarative_base"
 field = "sqlalchemy.sql.schema:Column"
+abstract_by = "__abstract__"
 written_by = "kw:onupdate"
 default_by = "kw:default"
 key_by = "kw:primary_key"

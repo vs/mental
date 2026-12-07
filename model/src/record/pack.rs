@@ -89,6 +89,10 @@ pub enum RuleKind {
     /// attribute assigned a call of `field` is a stored field.
     Store {
         field: Definition,
+        /// The class attribute that makes a subclass no stored class when
+        /// the class assigns it `True`; its own subclasses are stored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        abstract_by: Option<String>,
         /// The keyword of `field` by which the library writes the field on
         /// every update.
         #[serde(default, skip_serializing_if = "Option::is_none")]

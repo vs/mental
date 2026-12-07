@@ -301,6 +301,7 @@ struct EffectRow {
 struct StoreRow {
     symbol: String,
     field: String,
+    abstract_by: Option<String>,
     written_by: Option<Selector>,
     default_by: Option<Selector>,
     key_by: Option<Selector>,
@@ -450,6 +451,7 @@ impl StoreRow {
         let raised = |text: &Option<String>| text.as_deref().map(definition).transpose();
         Ok(RuleKind::Store {
             field: definition(&self.field)?,
+            abstract_by: self.abstract_by.clone(),
             written_by: self.written_by.clone(),
             default_by: self.default_by.clone(),
             key_by: self.key_by.clone(),

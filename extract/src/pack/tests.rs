@@ -284,7 +284,7 @@ fn the_fields_of_stage_3_reach_the_rules() {
         "{HEAD}\
          [[effect]]\nsymbol = \"lib.orm:Session.add\"\neffect = \"write\"\ninserts = \"arg:0\"\n\
          [[store]]\nsymbol = \"lib.orm:base\"\nfield = \"lib.orm:Column\"\ndefault_by = \"kw:default\"\n\
-         key_by = \"kw:primary_key\"\nunique_by = [\"kw:unique\", \"kw:also\"]\nunique_raises = \"lib.errors:Duplicate\"\n\
+         abstract_by = \"__abstract__\"\nkey_by = \"kw:primary_key\"\nunique_by = [\"kw:unique\", \"kw:also\"]\nunique_raises = \"lib.errors:Duplicate\"\n\
          version_by = {{ attribute = \"__mapper_args__\", key = \"version_id_col\" }}\n\
          version_raises = \"lib.errors:Stale\"\n\
          [[setting]]\nsymbol = \"lib:engine\"\nname = \"isolation_level\"\nvalue = \"kw:isolation_level\"\n\
@@ -320,6 +320,7 @@ fn the_fields_of_stage_3_reach_the_rules() {
                 },
                 written_by: None,
                 default_by: Some(Selector::Kw("default".to_owned())),
+                abstract_by: Some("__abstract__".to_owned()),
                 key_by: Some(Selector::Kw("primary_key".to_owned())),
                 unique_by: BTreeSet::from([
                     Selector::Kw("also".to_owned()),

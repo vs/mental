@@ -409,6 +409,7 @@ fn store_rule() -> impl Strategy<Value = RuleKind> {
             prop::option::of(selector()),
             prop::option::of(selector()),
             prop::option::of(selector()),
+            prop::option::of("[a-z_]{1,6}"),
         ),
         (
             prop::collection::btree_set(selector(), 0..3),
@@ -419,10 +420,11 @@ fn store_rule() -> impl Strategy<Value = RuleKind> {
     )
         .prop_map(
             |(
-                (field, written_by, default_by, key_by),
+                (field, written_by, default_by, key_by, abstract_by),
                 (unique_by, unique_raises, version_by, version_raises),
             )| RuleKind::Store {
                 field,
+                abstract_by,
                 written_by,
                 default_by,
                 key_by,

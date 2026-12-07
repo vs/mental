@@ -40,6 +40,7 @@ pub(super) struct Store<'a> {
     pub(super) rule: &'a Rule,
     /// What a class attribute is assigned a call of when it is stored.
     field: &'a Definition,
+    abstract_by: Option<&'a str>,
     written_by: Option<&'a Selector>,
     default_by: Option<&'a Selector>,
     key_by: Option<&'a Selector>,
@@ -59,6 +60,9 @@ pub(super) struct Lookup<'a> {
     once_bound: BTreeSet<Definition>,
     /// Each stored class, with the store rule and its pack.
     pub(super) stores: BTreeMap<Definition, Store<'a>>,
+    /// Each class the store rule's `abstract_by` makes no stored class,
+    /// with the rule that stores its subclasses.
+    abstract_stores: BTreeMap<Definition, Store<'a>>,
     /// Each stored field, by its class and name.
     pub(super) fields: BTreeMap<(Definition, String), Stored<'a>>,
     /// Where each stored class is defined: its file and the range of its name.
@@ -80,6 +84,7 @@ impl<'a> Lookup<'a> {
             members: BTreeSet::new(),
             once_bound: BTreeSet::new(),
             stores: BTreeMap::new(),
+            abstract_stores: BTreeMap::new(),
             fields: BTreeMap::new(),
             stored_at: BTreeMap::new(),
             inherits_constructor: BTreeSet::new(),
@@ -185,30 +190,37 @@ impl<'a> Lookup<'a> {
 
     /// The stored classes among `classes`, each with its file and node, and
     /// their stored fields: a class is stored when a base is a name
-    /// assigned from a call a store rule is about, or is a stored class;
-    /// its stored fields are the attributes its body assigns a call of the
-    /// rule's `field`, plainly or with an annotation.
+    /// assigned from a call a store rule is about, or is a stored class,
+    /// unless the rule's `abstract_by` makes it abstract: then its
+    /// subclasses are stored. Its stored fields are the attributes its body
+    /// assigns a call of the rule's `field`, plainly or with an annotation.
     fn stored(
         &mut self,
         contexts: &[Context<'a>],
         syntaxes: &[Syntax<'a>],
         classes: &[(usize, &'a StmtClassDef, &Definition)],
     ) {
+        let found = |lookup: &Self| lookup.stores.len() + lookup.abstract_stores.len();
         loop {
-            let before = self.stores.len();
+            let before = found(self);
             for (file, class, at) in classes {
-                if self.stores.contains_key(*at) {
+                if self.stores.contains_key(*at) || self.abstract_stores.contains_key(*at) {
                     continue;
                 }
-                let found = class
+                let Some(store) = class
                     .bases()
                     .iter()
-                    .find_map(|base| self.store_rule(contexts, &contexts[*file], base));
-                if let Some(found) = found {
-                    self.stores.insert((*at).clone(), found);
+                    .find_map(|base| self.store_rule(contexts, &contexts[*file], base))
+                else {
+                    continue;
+                };
+                if self.is_abstract(at, store) {
+                    self.abstract_stores.insert((*at).clone(), store);
+                } else {
+                    self.stores.insert((*at).clone(), store);
                 }
             }
-            if self.stores.len() == before {
+            if found(self) == before {
                 break;
             }
         }
@@ -285,6 +297,21 @@ impl<'a> Lookup<'a> {
         }
     }
 
+    /// Whether `class` assigns the attribute `store`'s `abstract_by` names
+    /// `True`, once.
+    fn is_abstract(&self, class: &Definition, store: Store) -> bool {
+        store.abstract_by.is_some_and(|attribute| {
+            let at = Definition {
+                module: class.module.clone(),
+                name: format!("{}.{attribute}", class.name),
+            };
+            matches!(
+                self.value_at(&at),
+                Some((_, Expr::BooleanLiteral(literal))) if literal.value
+            )
+        })
+    }
+
     /// Whether the repository defines a constructor of `class`.
     fn constructs(&self, class: &Definition) -> bool {
         self.functions.contains_key(&Definition {
@@ -325,7 +352,7 @@ impl<'a> Lookup<'a> {
         let Outcome::Resolved(at) = context.defined(base)? else {
             return None;
         };
-        if let Some(found) = self.stores.get(&at) {
+        if let Some(found) = self.stores.get(&at).or(self.abstract_stores.get(&at)) {
             return Some(*found);
         }
         let (file, value) = self.assigned.get(&at).copied().flatten()?;
@@ -334,6 +361,7 @@ impl<'a> Lookup<'a> {
         rules.iter().find_map(|(rule, pack)| {
             let RuleKind::Store {
                 field,
+                abstract_by,
                 written_by,
                 default_by,
                 key_by,
@@ -347,6 +375,7 @@ impl<'a> Lookup<'a> {
             Some(Store {
                 rule,
                 field,
+                abstract_by: abstract_by.as_deref(),
                 written_by: written_by.as_ref(),
                 default_by: default_by.as_ref(),
                 key_by: key_by.as_ref(),

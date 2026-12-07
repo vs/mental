@@ -384,7 +384,7 @@ A **pack** is a model of a library, framework, runtime or outside system. The re
 |---|---|---|
 | `slot` | the symbol registers an entry point | one of `route` (`handler`, `method`, `path`, `router`: `receiver` alone, whose definition is the one step of the pack lookup from a name), `task` (`handler`, `name`, `queue`, `bound`, `max_retries`, `retry_delay`), `schedule` (`each`, `name`, `runs`, `every`: one entry per item of `each`), `command` (`handler`, `name`, `group`) |
 | `effect` | a call of the symbol reaches outside | `effect`: the effect's kind; `pending`; `on`; `raises`; `timeout`. For stage 3 (proposed, below): `inserts`; `filters`; `rows`; `lock`; `sets` |
-| `store` | the subclasses of what the symbol returns are stored | `field`: a class attribute assigned a call of this definition is a stored field; `written_by`: its keyword by which the library writes the field on every update. For stage 3 (proposed, below): `default_by`; `key_by`; `unique_by`; `unique_raises`; `version_by`; `version_raises` |
+| `store` | the subclasses of what the symbol returns are stored | `field`: a class attribute assigned a call of this definition is a stored field; `written_by`: its keyword by which the library writes the field on every update. For stage 3 (proposed, below): `abstract_by`; `default_by`; `key_by`; `unique_by`; `unique_raises`; `version_by`; `version_raises` |
 | `type` | what the checker cannot tell | `gives`: a definition or a pack type; `to`: what takes it; `when`: a selector it needs, with `equals` a literal |
 | `config` | the symbol reads the environment | `access`: `call` or `subscript`; `name`; `required` |
 | `setting` | the symbol fixes an option that changes behavior | `name`; `value`. For stage 3 (proposed, below): `means`; `raises` |
@@ -400,6 +400,7 @@ A field that comes from the code holds a **selector**, a closed list: `arg:<i>` 
 | `effect` | `rows` | `one` or `many`: how many rows a read returns | `one` on `Session.get` and `Query.one_or_none`, `many` on `Query.all` |
 | `effect` | `lock` | the selector that asks for a row lock held until the transaction ends | `kw:with_for_update` on `Session.get`, `chain:with_for_update` on `Query`'s reads |
 | `effect` | `sets` | the selector of a mapping from fields to values that a write sets; with one item, the effect's `on` names its field and `values` its value | `arg:0` on `Query.update` |
+| `store` | `abstract_by` | the class attribute that makes a subclass no stored class when the class assigns it `True`: it maps no table, and its subclasses are stored | `__abstract__` |
 | `store` | `default_by` | the keyword of the field call whose value the library gives a field the constructor call leaves out | `default` (`server_default` is the database's, and gives no value) |
 | `store` | `key_by` | the keyword of the field call that makes the field part of the primary key when `True`; a key of one field makes it unique | `primary_key` |
 | `store` | `unique_by` | the keywords of the field call that make the field unique when `True` | `unique` |

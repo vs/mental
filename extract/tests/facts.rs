@@ -89,6 +89,7 @@ on = "kw:Bucket"
 [[store]]
 symbol = "frame:store"
 field = "frame:Column"
+abstract_by = "__abstract__"
 written_by = "kw:onupdate"
 default_by = "kw:default"
 key_by = "kw:primary_key"
@@ -1246,6 +1247,46 @@ fn r3_a_primary_key_and_a_unique_column_are_unique_fields() {
             "  @models.py:46 class Logged(Stamped, Base):",
             r#"{"id":"stored:models-made","class":{"module":"models","name":"Made"},"unique":["id"],"rule":"frame/rule:store-frame-store"}"#,
             "  @models.py:20 class Made(Base):",
+        ]
+    );
+}
+
+/// A class that sets `__abstract__` to `True` maps no table, so it is no
+/// stored class, and its subclasses are; one set otherwise, or twice, is
+/// stored.
+#[test]
+fn r3_an_abstract_class_is_no_stored_class() {
+    let models = r"from frame import Column, store
+
+Base = store()
+
+
+class Audited(Base):
+    __abstract__ = True
+    created = Column(str)
+
+
+class Report(Audited):
+    id = Column(str, primary_key=True)
+
+
+class Plain(Base):
+    __abstract__ = False
+
+
+class Twice(Base):
+    __abstract__ = True
+    __abstract__ = True
+";
+    assert_eq!(
+        stored(&[("models.py", models)]),
+        [
+            r#"{"id":"stored:models-plain","class":{"module":"models","name":"Plain"},"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:15 class Plain(Base):",
+            r#"{"id":"stored:models-report","class":{"module":"models","name":"Report"},"unique":["id"],"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:11 class Report(Audited):",
+            r#"{"id":"stored:models-twice","class":{"module":"models","name":"Twice"},"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:19 class Twice(Base):",
         ]
     );
 }
