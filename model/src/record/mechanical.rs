@@ -328,7 +328,7 @@ impl TryFrom<NodeLine> for Node {
             let kind = serde_json::to_string(&line.kind)
                 .expect("a node kind serializes: it is a unit variant");
             return Err(format!(
-                "the node `{id}` of kind `{}` names an `{}`; an effect's node takes its kind, \
+                "the node `{id}` of kind `{}` names `{}`; an effect's node takes its kind, \
                  `starts` is a `send`'s, `site` a `call`'s and `obligation` a `condition`'s, \
                  `loop`'s, `handler`'s or `exit`'s",
                 kind.trim_matches('"'),

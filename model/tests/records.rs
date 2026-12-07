@@ -310,7 +310,7 @@ fn a_node_kind_fits_its_fact() {
         check::<Behavior>(&behavior(
             r#"{"id":"shop/worker/beh:run/n:x","kind":"condition","effect":"shop/unit:shop/effect:shop-run-callee-s-get"}"#
         )),
-        "line 1, column 174: the node `shop/worker/beh:run/n:x` of kind `condition` names an `effect`; an effect's node takes its kind, `starts` is a `send`'s, `site` a `call`'s and `obligation` a `condition`'s, `loop`'s, `handler`'s or `exit`'s"
+        "line 1, column 174: the node `shop/worker/beh:run/n:x` of kind `condition` names `effect`; an effect's node takes its kind, `starts` is a `send`'s, `site` a `call`'s and `obligation` a `condition`'s, `loop`'s, `handler`'s or `exit`'s"
     );
 }
 
