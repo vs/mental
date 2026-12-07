@@ -53,7 +53,7 @@ pub(super) struct Known<'a> {
     pub(super) binding: &'a dyn Fn(&Seen) -> Option<String>,
     /// The unit's groups that `uv sync` leaves out, which the fix of a
     /// missing module names.
-    pub(super) left_out: &'a [&'a LeftOut],
+    pub(super) left_out: Option<&'a LeftOut>,
 }
 
 /// The counting gaps of one root cause, each with the entry points that
@@ -125,7 +125,7 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Gated {
 /// a handler of a failed import guards it, else its `module-missing` when
 /// it is `reached`, else its `module-missing-unreached`; the fix of either
 /// names the groups `left_out` that may provide it.
-fn missing_module(one: &Seen, reached: bool, left_out: &[&LeftOut]) -> Option<Diagnostic> {
+fn missing_module(one: &Seen, reached: bool, left_out: Option<&LeftOut>) -> Option<Diagnostic> {
     if one.site.outcome
         != (Outcome::Unresolved {
             reason: Reason::MissingModule,
@@ -159,39 +159,59 @@ fn missing_module(one: &Seen, reached: bool, left_out: &[&LeftOut]) -> Option<Di
 }
 
 /// The fix for the missing module the import of `written` names: the
-/// groups of `left_out` that have a package whose slug is that of the
-/// module's top-level name, as `uv.lock` lists no modules; else `uv sync`,
-/// with every group of `left_out` named. A relative import names a module
-/// of the project, which no group provides.
-fn sync(written: &str, left_out: &[&LeftOut]) -> String {
+/// groups `left_out` that have a package whose slug is that of the module's
+/// top-level name, as `uv.lock` lists no modules; else `uv sync`, with every
+/// group left out named. A relative import names a module of the project,
+/// which no group provides.
+fn sync(written: &str, left_out: Option<&LeftOut>) -> String {
     let plain = "run `uv sync`, or add the package that provides it with `uv add`";
-    if left_out.is_empty() || written.starts_with('.') {
+    let Some(left_out) = left_out.filter(|_| !written.starts_with('.')) else {
         return plain.to_owned();
-    }
+    };
     if let Some(top) = written.split('.').next().and_then(slugify) {
-        let providing: Vec<String> = left_out
-            .iter()
-            .filter(|left| left.packages.contains(top.as_str()))
-            .map(|left| format!("`uv sync --group {}`", left.group))
-            .collect();
+        let providing = providing(left_out, top.as_str());
         if !providing.is_empty() {
             return format!(
-                "the package `{}` of that name is in a group that `uv sync` leaves out; run {}, \
-                 or add the package to the project's dependencies with `uv add` if the code \
-                 needs it when it runs",
+                "the package `{}` of that name is in a group that `uv sync` leaves out; {}, or \
+                 add the package to the project's dependencies with `uv add` if the code needs \
+                 it when it runs",
                 top.as_str(),
-                providing.join(" or ")
+                add_group(&providing.join(" or "), left_out)
             );
         }
     }
     let groups: Vec<String> = left_out
-        .iter()
-        .map(|left| format!("`{}`", left.group))
+        .groups
+        .keys()
+        .map(|group| format!("`{group}`"))
         .collect();
     format!(
-        "{plain}; if it is in a group that `uv sync` leaves out, of {}, run `uv sync --group` \
-         with that group",
-        groups.join(", ")
+        "{plain}; if it is in a group that `uv sync` leaves out, of {}, {}",
+        groups.join(", "),
+        add_group("that group", left_out)
+    )
+}
+
+/// The groups of `left_out` that have the package `slug`, each written as
+/// code.
+fn providing(left_out: &LeftOut, slug: &str) -> Vec<String> {
+    left_out
+        .groups
+        .iter()
+        .filter(|(_, packages)| packages.contains(slug))
+        .map(|(group, _)| format!("`{group}`"))
+        .collect()
+}
+
+/// The fix that adds `groups` to what `uv sync` installs, in the setting
+/// both uv and mentalc read. A `uv sync --group` alone would install them
+/// unpinned, and an absent setting stands for `dev`, which adding to it
+/// would leave out.
+fn add_group(groups: &str, left_out: &LeftOut) -> String {
+    format!(
+        "add {groups} to `[tool.uv] default-groups` in `{}`, which is `[\"dev\"]` when it is not \
+         set, then run `uv sync`",
+        left_out.pyproject
     )
 }
 

@@ -2,7 +2,7 @@
 //! `tests/data/err/<code>/`, one with no gap in `tests/data/ok/`, and
 //! report-jobs against its hand-written reference.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -457,8 +457,8 @@ fn a_member_pins_its_own_default_groups_and_lists_those_left_out() {
         model.left_out,
         [LeftOut {
             unit: Id::parse("workspace/unit:api").unwrap(),
-            group: "lint".to_owned(),
-            packages: BTreeSet::from(["ruff".to_owned()]),
+            pyproject: "packages/api/pyproject.toml".to_owned(),
+            groups: BTreeMap::from([("lint".to_owned(), BTreeSet::from(["ruff".to_owned()]))]),
         }]
     );
     assert_eq!(diagnostics, []);

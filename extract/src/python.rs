@@ -663,10 +663,7 @@ impl Analysis<'_> {
         reached: &[Reached],
         left_out: &[LeftOut],
     ) -> Gated {
-        let left_out: Vec<&LeftOut> = left_out
-            .iter()
-            .filter(|left| left.unit == self.unit.id)
-            .collect();
+        let left_out = left_out.iter().find(|left| left.unit == self.unit.id);
         let functions: BTreeSet<Definition> = self
             .files
             .iter()
@@ -744,7 +741,7 @@ impl Analysis<'_> {
                 packages: &packages,
                 slotted: &slotted,
                 binding: &binding,
-                left_out: &left_out,
+                left_out,
             },
         )
     }

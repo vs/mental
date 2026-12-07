@@ -28,19 +28,10 @@ pub(super) struct Reached {
     pub(super) pins: Vec<Pin>,
     pub(super) anchors: Vec<Anchor>,
     pub(super) diagnostics: Vec<Diagnostic>,
-    pub(super) left_out: Vec<LeftOut>,
-}
-
-/// A group of a unit's project that `uv sync` leaves out, as it is no
-/// default group, with what it would add to the unit's pins.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LeftOut {
-    pub unit: Id,
-    /// As `uv.lock` names it, which `uv sync --group` takes.
-    pub group: String,
-    /// The slug of each package the group reaches that the unit does not
-    /// pin; never empty.
-    pub packages: BTreeSet<String>,
+    /// Each group of the unit's project that `uv sync` leaves out, as it is
+    /// no default group, named as `uv.lock` names it, with the slug of each
+    /// package it reaches that the unit does not pin; never empty.
+    pub(super) left_out: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// How the lock pins a package, for each unit that reaches it.
@@ -213,11 +204,7 @@ impl Lockfile<'_> {
                 .filter(|slug| slug != project.as_str() && !reached.contains(slug))
                 .collect();
             if !packages.is_empty() {
-                pins.left_out.push(LeftOut {
-                    unit: unit.clone(),
-                    group: group.to_owned(),
-                    packages,
-                });
+                pins.left_out.insert(group.to_owned(), packages);
             }
         }
         for slug in reached {

@@ -450,10 +450,9 @@ fn a_group_left_out_is_listed_with_its_packages() {
         let found = lockfile.pins(&unit, &shop, groups).left_out;
         let listed: Vec<String> = found
             .iter()
-            .map(|left| {
-                assert_eq!(left.unit, unit);
-                let packages: Vec<&str> = left.packages.iter().map(String::as_str).collect();
-                format!("{}: {}", left.group, packages.join(" "))
+            .map(|(group, packages)| {
+                let packages: Vec<&str> = packages.iter().map(String::as_str).collect();
+                format!("{group}: {}", packages.join(" "))
             })
             .collect();
         listed.join("; ")

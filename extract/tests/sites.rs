@@ -338,8 +338,8 @@ fn each_import_of_a_module_nowhere_is_an_error_where_reached_a_warning_elsewhere
 fn the_fix_of_a_missing_module_names_only_its_units_groups_left_out() {
     let group = |unit: &str, group: &str| LeftOut {
         unit: Id::parse(unit).unwrap(),
-        group: group.to_owned(),
-        packages: BTreeSet::from(["pytest".to_owned()]),
+        pyproject: "pyproject.toml".to_owned(),
+        groups: BTreeMap::from([(group.to_owned(), BTreeSet::from(["pytest".to_owned()]))]),
     };
     let mut project = fixtures();
     project.left_out = vec![group("fx/unit:fx", "lint"), group("fx/unit:other", "docs")];
@@ -358,7 +358,8 @@ fn the_fix_of_a_missing_module_names_only_its_units_groups_left_out() {
         "the import `nowhere` names a module that is neither under a root nor in the \
          environment; no entry point reaches it; run `uv sync`, or add the package that \
          provides it with `uv add`; if it is in a group that `uv sync` leaves out, of `lint`, \
-         run `uv sync --group` with that group"
+         add that group to `[tool.uv] default-groups` in `pyproject.toml`, which is `[\"dev\"]` \
+         when it is not set, then run `uv sync`"
     );
 }
 

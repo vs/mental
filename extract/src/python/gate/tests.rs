@@ -67,7 +67,7 @@ fn run_slotted(
     facts: &Facts,
     slotted: &[&str],
 ) -> Vec<String> {
-    let mut gaps = gated(sites, &[], facts, slotted, &[]).causes;
+    let mut gaps = gated(sites, &[], facts, slotted, None).causes;
     gaps.sort_by(RootCause::order);
     lines(gaps.into_iter().map(|gap| gap.diagnostic))
 }
@@ -79,7 +79,7 @@ fn warned(
     guarded: &[&str],
     facts: &Facts,
 ) -> Vec<String> {
-    lines(gated(sites, guarded, facts, &[], &[]).problems)
+    lines(gated(sites, guarded, facts, &[], None).problems)
 }
 
 fn lines(diagnostics: impl IntoIterator<Item = Diagnostic>) -> Vec<String> {
@@ -103,7 +103,7 @@ fn gated(
     guarded: &[&str],
     facts: &Facts,
     slotted: &[&str],
-    left_out: &[&LeftOut],
+    left_out: Option<&LeftOut>,
 ) -> Gated {
     let slotted: BTreeSet<&str> = slotted.iter().copied().collect();
     let seen: Vec<Seen> = sites
@@ -732,23 +732,33 @@ fn a_guarded_missing_module_stays_optional() {
     );
 }
 
-/// A group of the unit that `uv sync` leaves out, with the slugs of the
-/// packages it would add.
-fn left_out(group: &str, packages: &[&str]) -> LeftOut {
+/// The groups `dev` and `lint` of the unit's `app/pyproject.toml`, which
+/// `uv sync` leaves out, with the slugs of the packages each would add.
+fn left_out() -> LeftOut {
+    let packages = |slugs: &[&str]| slugs.iter().map(|&slug| slug.to_owned()).collect();
     LeftOut {
         unit: Id::parse("app/unit:app").unwrap(),
-        group: group.to_owned(),
-        packages: packages.iter().map(|&package| package.to_owned()).collect(),
+        pyproject: "app/pyproject.toml".to_owned(),
+        groups: BTreeMap::from([
+            (
+                "dev".to_owned(),
+                packages(&["pluggy", "pytest", "pytest-cov"]),
+            ),
+            ("lint".to_owned(), packages(&["pytest", "ruff"])),
+        ]),
     }
 }
 
 /// The problems of the gate over `sites`, in a unit of which `uv sync`
-/// leaves out the groups `dev` and `lint`.
+/// leaves out the groups of [`left_out`].
 fn warned_left_out(sites: &[Scattered]) -> Vec<String> {
-    let dev = left_out("dev", &["pluggy", "pytest", "pytest-cov"]);
-    let lint = left_out("lint", &["pytest", "ruff"]);
-    lines(gated(sites, &[], &facts(), &[], &[&dev, &lint]).problems)
+    lines(gated(sites, &[], &facts(), &[], Some(&left_out())).problems)
 }
+
+/// What a group's fix ends in: the change to the setting that both uv and
+/// mentalc read, which an absent setting would turn from `dev` alone.
+const DEFAULT_GROUPS: &str = "to `[tool.uv] default-groups` in `app/pyproject.toml`, which is \
+                              `[\"dev\"]` when it is not set, then run `uv sync`";
 
 #[test]
 fn a_missing_module_a_left_out_group_provides_names_the_group() {
@@ -757,11 +767,11 @@ fn a_missing_module_a_left_out_group_provides_names_the_group() {
         import("cov", at("app.other", ""), "pytest_cov"),
         import("pytest", at("app.other", ""), "pytest"),
     ];
-    let named = |package: &str, run: &str| {
+    let named = |package: &str, groups: &str| {
         format!(
-            "the package `{package}` of that name is in a group that `uv sync` leaves out; run \
-             {run}, or add the package to the project's dependencies with `uv add` if the code \
-             needs it when it runs"
+            "the package `{package}` of that name is in a group that `uv sync` leaves out; add \
+             {groups} {DEFAULT_GROUPS}, or add the package to the project's dependencies with \
+             `uv add` if the code needs it when it runs"
         )
     };
     assert_eq!(
@@ -769,17 +779,17 @@ fn a_missing_module_a_left_out_group_provides_names_the_group() {
         [
             format!(
                 "ModuleMissing app/unit:app/site:ruff: the import `ruff.linter` {MISSING}; {}",
-                named("ruff", "`uv sync --group lint`")
+                named("ruff", "`lint`")
             ),
             format!(
                 "ModuleMissingUnreached app/unit:app/site:cov: the import `pytest_cov` {MISSING}; \
                  no entry point reaches it; {}",
-                named("pytest-cov", "`uv sync --group dev`")
+                named("pytest-cov", "`dev`")
             ),
             format!(
                 "ModuleMissingUnreached app/unit:app/site:pytest: the import `pytest` {MISSING}; \
                  no entry point reaches it; {}",
-                named("pytest", "`uv sync --group dev` or `uv sync --group lint`")
+                named("pytest", "`dev` or `lint`")
             ),
         ]
     );
@@ -793,8 +803,8 @@ fn a_missing_module_no_group_names_lists_the_groups_left_out() {
         import("digits", at("app.other", ""), "_1"),
     ];
     let listed = format!(
-        "{FIX_MISSING}; if it is in a group that `uv sync` leaves out, of `dev`, `lint`, run \
-         `uv sync --group` with that group"
+        "{FIX_MISSING}; if it is in a group that `uv sync` leaves out, of `dev`, `lint`, add that \
+         group {DEFAULT_GROUPS}"
     );
     assert_eq!(
         warned_left_out(&sites),
