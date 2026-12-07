@@ -318,8 +318,8 @@ fn each_import_of_a_module_nowhere_is_an_error_where_reached_a_warning_elsewhere
     assert_eq!(
         message("fx/unit:fx/site:resolve-outcomes-import-nowhere"),
         "the import `nowhere` names a module that is neither under a root nor in the \
-         environment; no entry point reaches it, so the build goes on; run `uv sync`, or add \
-         the package that provides it with `uv add`"
+         environment; no entry point reaches it; run `uv sync`, or add the package that \
+         provides it with `uv add`"
     );
     assert_eq!(
         message("fx/unit:fx/site:resolve-optional-import-fast-json"),

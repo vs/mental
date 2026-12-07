@@ -528,7 +528,7 @@ fn a_missing_module_in_a_script_warns_and_builds() {
         written(&dir, "diagnostics.jsonl"),
         "{\"id\":\"reports/unit:reports/site:seed-import-faker\",\
          \"code\":\"module-missing-unreached\",\"message\":\"the import `faker` names a module \
-         that is neither under a root nor in the environment; no entry point reaches it, so the \
-         build goes on; run `uv sync`, or add the package that provides it with `uv add`\"}\n"
+         that is neither under a root nor in the environment; no entry point reaches it; run \
+         `uv sync`, or add the package that provides it with `uv add`\"}\n"
     );
 }

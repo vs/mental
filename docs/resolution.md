@@ -318,7 +318,7 @@ Each gap is named by its consequence, because the consequence is what the reader
 | **possible effect** | an unresolved or unknown-package callee | error |
 | **possible write** | an attribute write whose receiver is unresolved | error |
 | **unknown base** | an unresolved or unknown-package base class | error |
-| **missing module** | an import that nothing provides | error |
+| **missing module** | an import that nothing provides | error where an entry point reaches the import (8.3), else the warning `module-missing-unreached` |
 | **guarded import** | a missing module imported in a `try` whose handler names `ImportError` or `ModuleNotFoundError` | warning: the handler runs (F-B4) |
 | **version decides** | a pin that fails the rule of 7.3 | error |
 | **imprecise handler** | an unresolved exception type in an `except` | warning |
@@ -334,7 +334,7 @@ A gap **counts** when it lies where it can reach the model:
 - at module level in a module imported, directly or indirectly, by such a function's module;
 - on any decorator, base class or escape in such a module, whether or not a call reaches it, since these create entry points and stores themselves.
 
-A gap elsewhere, in code no entry point reaches, is recorded in the resolution report and raises no diagnostic. Test code and scripts are the usual case.
+A gap elsewhere, in code no entry point reaches, is recorded in the resolution report and raises no diagnostic. Test code and scripts are the usual case. A missing module there is the warning `module-missing-unreached` rather than the error `module-missing`, since the fix, `uv sync`, may still be wanted.
 
 A build unit with sites and no entry point reaches nothing, so by this rule nothing in it would count and the gate would pass having checked nothing. That is the error `entry-missing` ([specification 6.4](specification.md#64-gaps-and-the-gate)).
 

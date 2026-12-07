@@ -139,7 +139,7 @@ fn missing_module(one: &Seen, reached: bool) -> Option<Diagnostic> {
         (false, true) => (Code::ModuleMissing, sync.to_owned()),
         (false, false) => (
             Code::ModuleMissingUnreached,
-            format!("no entry point reaches it, so the build goes on; {sync}"),
+            format!("no entry point reaches it; {sync}"),
         ),
     };
     Some(Diagnostic {

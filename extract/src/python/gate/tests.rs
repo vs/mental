@@ -695,7 +695,7 @@ fn a_missing_module_no_entry_point_reaches_is_a_warning() {
     let unreached = |slug: &str, module: &str| {
         format!(
             "ModuleMissingUnreached app/unit:app/site:{slug}: the import `{module}` {MISSING}; \
-             no entry point reaches it, so the build goes on; {FIX_MISSING}"
+             no entry point reaches it; {FIX_MISSING}"
         )
     };
     let expected = [unreached("script", "gone"), unreached("unused", "lost")];
