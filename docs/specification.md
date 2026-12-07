@@ -497,7 +497,7 @@ Rules:
 - The root slug is the system's name: the project's name in `pyproject.toml`.
 - Slugs are ASCII `[a-z0-9]+(-[a-z0-9]+)*` with at least one letter, made from a code name by one function: ASCII letters lowercased, digits kept, and each run of other characters made one hyphen, with none at either end, so `app.tasks.generate_report` becomes `app-tasks-generate-report` and `SQLAlchemy` becomes `sqlalchemy`. A name with no ASCII letter has no slug. No counters and no positions; a collision is resolved by adding another code name. The exceptions are reference sites and obligations, which are counted within a group ([6.1](#61-parse-and-list-sites), [6.5](#65-facts)), and, proposed for milestone 3, the predicates of two filters of one read whose texts give one slug, counted as obligations are, and the slugs stage 3 takes from sites and obligations, which keep their counters ([8.3](#83-records)).
 - An ID has one canonical text form; a non-canonical ID is rejected, never normalized. Stored references are always full IDs.
-- An ID gives its parent, the ID without its last segment, and its kind, the prefix of that segment. A system has neither.
+- An ID gives its parent, the ID without its last segment, and its kind, the prefix of that segment. A system has neither. An entity directly under the system is its slug alone, with no prefix, as `reports/worker`; every segment below the second has a prefix.
 - Every ID is unique across the model.
 - **A move is identified** by its function and the order of its closing site in that function, never by a line number (F-L9).
 

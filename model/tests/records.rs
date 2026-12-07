@@ -1,6 +1,9 @@
 //! What the record types accept when read.
 
-use mental_model::{BuildUnit, Call, Effect, Entry, Obligation, PackUse, Pin, Site, jsonl};
+use mental_model::{
+    Behavior, BuildUnit, Call, Effect, Entry, Machine, Move, Obligation, PackUse, Pin, Port,
+    Predicate, Site, jsonl,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -255,5 +258,152 @@ fn a_schedule_runs_an_entry_or_a_handler() {
             r#"{"id":"shop/unit:shop/entry:schedule-sweep","kind":{"schedule":{"runs":{"function":"sweep"},"every":60000}},"site":"shop/unit:shop/site:shop-sweep-decorator-scheduled","source":"extractor"}"#
         ),
         "line 1, column 82: unknown variant `function`, expected `entry` or `handler`"
+    );
+}
+
+/// A behavior of one node, `node`, with its edge in.
+fn behavior(node: &str) -> String {
+    format!(
+        r#"{{"id":"shop/worker/beh:run","port":"shop/worker/port:run","nodes":[{node}],"edges":[{{"to":"shop/worker/beh:run/n:x"}}]}}"#
+    )
+}
+
+#[test]
+fn a_node_reads_as_written() {
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"condition","obligation":"shop/unit:shop/ob:shop-run-condition-x","decides":["shop/worker/pred:shop-run-condition-x"]}"#
+        )),
+        "ok"
+    );
+}
+
+#[test]
+fn an_unknown_node_kind_is_rejected() {
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"branch","obligation":"shop/unit:shop/ob:shop-run-condition-x"}"#
+        )),
+        "line 1, column 114: unknown variant `branch`, expected one of `read`, `write`, `flush`, `send`, `request`, `clock`, `random`, `call`, `condition`, `loop`, `handler`, `exit`"
+    );
+}
+
+#[test]
+fn a_node_stands_for_one_fact() {
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"read"}"#
+        )),
+        "line 1, column 114: the node `shop/worker/beh:run/n:x` names none of `effect`, `site`, `obligation` and `starts`; give it the one fact it stands for"
+    );
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"read","effect":"shop/unit:shop/effect:shop-run-callee-s-get","site":"shop/unit:shop/site:shop-run-callee-s-get"}"#
+        )),
+        "line 1, column 220: the node `shop/worker/beh:run/n:x` names more than one of `effect`, `site`, `obligation` and `starts`; keep the one fact it stands for"
+    );
+}
+
+#[test]
+fn a_node_kind_fits_its_fact() {
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"condition","effect":"shop/unit:shop/effect:shop-run-callee-s-get"}"#
+        )),
+        "line 1, column 174: the node `shop/worker/beh:run/n:x` of kind `condition` names an `effect`; an effect's node takes its kind, `starts` is a `send`'s, `site` a `call`'s and `obligation` a `condition`'s, `loop`'s, `handler`'s or `exit`'s"
+    );
+}
+
+#[test]
+fn an_unsorted_decides_is_not_canonical() {
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"condition","obligation":"shop/unit:shop/ob:shop-run-condition-x","decides":["shop/worker/pred:y","shop/worker/pred:x"]}"#
+        )),
+        "line 1, column 202: the line differs here from how the record is written"
+    );
+}
+
+#[test]
+fn a_behavior_names_no_flow() {
+    assert_eq!(
+        check::<Behavior>(
+            r#"{"id":"shop/worker/beh:run","port":"shop/worker/port:run","flow":"shop/unit:shop/flow:shop-run","nodes":[],"edges":[]}"#
+        ),
+        "line 1, column 64: unknown field `flow`, expected one of `id`, `port`, `nodes`, `edges`"
+    );
+}
+
+#[test]
+fn a_port_with_a_trigger_is_rejected() {
+    assert_eq!(
+        check::<Port>(
+            r#"{"id":"shop/worker/port:run","kind":{"provided":{"entry":"shop/unit:shop/entry:task-shop-run","trigger":"message"}}}"#
+        ),
+        "line 1, column 103: unknown field `trigger`, expected `entry`"
+    );
+}
+
+#[test]
+fn a_predicate_names_no_variable() {
+    assert_eq!(
+        check::<Predicate>(
+            r#"{"id":"shop/worker/pred:shop-run-condition-x","from":{"obligation":"shop/unit:shop/ob:shop-run-condition-x"},"var":"shop/db/store:order/var:status"}"#
+        ),
+        "line 1, column 114: unknown field `var`, expected `id` or `from`"
+    );
+}
+
+#[test]
+fn a_transition_starts_from_no_row_any_value_or_a_value() {
+    assert_eq!(
+        check::<Machine>(
+            r#"{"id":"shop/db/store:order/var:status/machine:status","transitions":[{"from":"some","to":{"literal":"'paid'"},"by":"shop/unit:shop/effect:shop-run-write-receiver-order-status"}]}"#
+        ),
+        r#"line 1, column 83: a transition starts from `none`, `any` or a value, `{"member":…}` or `{"literal":…}`"#
+    );
+}
+
+/// A move with one piece of `evidence` and `verdict`.
+fn moved(evidence: &str, verdict: &str) -> String {
+    format!(
+        r#"{{"id":"shop/worker/beh:run/move:callee-s-commit","closes":"shop/worker/beh:run/n:callee-s-commit","nodes":["shop/worker/beh:run/n:callee-s-commit"],"verdict":"{verdict}","evidence":[{evidence}]}}"#
+    )
+}
+
+const READ_COMMITTED: &str = r#"{"isolation":{"level":"read-committed","from":{"default":"postgres/rule:setting-isolation-level"}}}"#;
+
+#[test]
+fn a_move_reads_as_written() {
+    assert_eq!(check::<Move>(&moved(READ_COMMITTED, "atomic")), "ok");
+}
+
+#[test]
+fn an_unknown_verdict_is_rejected() {
+    assert_eq!(
+        check::<Move>(&moved(READ_COMMITTED, "racy")),
+        "line 1, column 164: unknown variant `racy`, expected one of `atomic`, `guarded`, `non-atomic`"
+    );
+}
+
+#[test]
+fn an_unknown_evidence_is_rejected() {
+    assert_eq!(
+        check::<Move>(&moved(
+            r#"{"timeout":{"node":"shop/worker/beh:run/n:callee-s-commit"}}"#,
+            "guarded"
+        )),
+        "line 1, column 190: unknown variant `timeout`, expected one of `isolation`, `lock`, `conditional`, `version`, `unique`"
+    );
+}
+
+#[test]
+fn an_unknown_level_is_rejected() {
+    assert_eq!(
+        check::<Move>(&moved(
+            r#"{"isolation":{"level":"snapshot","from":{"default":"postgres/rule:setting-isolation-level"}}}"#,
+            "atomic"
+        )),
+        "line 1, column 211: unknown variant `snapshot`, expected one of `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`, `autocommit`"
     );
 }

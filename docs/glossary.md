@@ -213,7 +213,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Checks.** The list of checks a record has passed.
 
-**Semantic ID.** A record's identity, written as a path of what the thing is: `reports/worker/beh:generate-report`. IDs are built from names in the code (symbols, routes, task names, tables), never from positions and never by the LLM, so they stay the same across rebuilds. Each ID has exactly one text form, and stored records always use the full ID; short forms such as `beh:generate-report` appear only on screen.
+**Semantic ID.** A record's identity, written as a path of what the thing is: `reports/worker/beh:generate-report`. Each segment names its kind by a prefix (`beh:`), except an entity directly under the system, which is its name alone (`reports/worker`). IDs are built from names in the code (symbols, routes, task names, tables), never from positions and never by the LLM, so they stay the same across rebuilds. Each ID has exactly one text form, and stored records always use the full ID; short forms such as `beh:generate-report` appear only on screen.
 
 **Assumption.** A record stating that a predicate was given a value by default, with the reason and the alternatives. Flipping an assumption re-runs with the other value.
 

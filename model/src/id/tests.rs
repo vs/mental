@@ -81,18 +81,24 @@ fn the_root_takes_no_kind() {
 }
 
 #[test]
-fn a_segment_below_the_root_needs_a_kind() {
+fn an_entity_directly_under_the_system_takes_no_kind() {
+    assert_eq!(check("reports/worker"), "ok");
+    assert_eq!(check("reports/worker/port:generate-report"), "ok");
+}
+
+#[test]
+fn a_segment_below_an_entity_needs_a_kind() {
     assert_eq!(
-        check("reports/worker"),
-        "invalid ID `reports/worker` at byte 8: `worker` has no kind; write it as `<kind>:<slug>`"
+        check("reports/unit:reports/worker"),
+        "invalid ID `reports/unit:reports/worker` at byte 21: `worker` has no kind; write it as `<kind>:<slug>`; only an entity, directly under the system, has none"
     );
 }
 
 #[test]
 fn an_unknown_kind_is_rejected_with_the_known_ones() {
     assert_eq!(
-        check("reports/store:report"),
-        "invalid ID `reports/store:report` at byte 8: `store` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, pack, rule"
+        check("reports/table:report"),
+        "invalid ID `reports/table:report` at byte 8: `table` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, stored, pack, rule, store, port, var, machine, pred, beh, n, move"
     );
 }
 
@@ -208,8 +214,18 @@ fn ids_are_built_from_slugs() {
             "reports/call:sqlalchemy",
             "reports/config:sqlalchemy",
             "reports/setting:sqlalchemy",
+            "reports/stored:sqlalchemy",
             "reports/pack:sqlalchemy",
-            "reports/rule:sqlalchemy"
+            "reports/rule:sqlalchemy",
+            "reports/sqlalchemy",
+            "reports/store:sqlalchemy",
+            "reports/port:sqlalchemy",
+            "reports/var:sqlalchemy",
+            "reports/machine:sqlalchemy",
+            "reports/pred:sqlalchemy",
+            "reports/beh:sqlalchemy",
+            "reports/n:sqlalchemy",
+            "reports/move:sqlalchemy"
         ]
     );
 }
@@ -250,17 +266,36 @@ fn slugify_needs_an_ascii_letter() {
     assert_eq!(slug("データ"), "none");
 }
 
-/// A valid ID: a root and up to three kinded segments, each slug with a letter.
+/// A valid ID: a root, maybe an entity, and up to three kinded segments,
+/// each slug with a letter.
 fn valid_id() -> impl Strategy<Value = Id> {
     let name = "[a-z][a-z0-9]{0,3}(-[a-z0-9]{1,3}){0,2}";
-    let kind = prop::sample::select(Kind::ALL.to_vec());
-    (name, prop::collection::vec((kind, name), 0..4)).prop_map(|(root, children)| {
-        children
-            .into_iter()
-            .fold(Id::root(&slugify(&root).unwrap()), |id, (kind, name)| {
+    let kinded: Vec<Kind> = Kind::ALL
+        .into_iter()
+        .filter(|&kind| kind != Kind::Entity)
+        .collect();
+    let kind = prop::sample::select(kinded);
+    (
+        name,
+        prop::option::of(name),
+        prop::collection::vec((kind, name), 0..4),
+    )
+        .prop_map(|(root, entity, children)| {
+            let system = Id::root(&slugify(&root).unwrap());
+            let top = match entity {
+                Some(entity) => system.child(Kind::Entity, &slugify(&entity).unwrap()),
+                None => system,
+            };
+            children.into_iter().fold(top, |id, (kind, name)| {
                 id.child(kind, &slugify(&name).unwrap())
             })
-    })
+        })
+}
+
+/// The slug of an ID's last segment, after its kind if it has one.
+fn last_slug(id: &Id) -> &str {
+    let segment = id.as_str().rsplit('/').next().unwrap();
+    segment.rsplit(':').next().unwrap()
 }
 
 proptest! {
@@ -293,8 +328,7 @@ proptest! {
     fn parent_then_child_round_trips(id in valid_id()) {
         match (id.parent(), id.kind()) {
             (Some(parent), Some(kind)) => {
-                let slug = id.as_str().rsplit(':').next().unwrap();
-                prop_assert_eq!(parent.child(kind, &slugify(slug).unwrap()), id);
+                prop_assert_eq!(parent.child(kind, &slugify(last_slug(&id)).unwrap()), id);
             }
             (None, None) => prop_assert!(!id.as_str().contains('/')),
             (parent, kind) => prop_assert!(false, "parent {:?}, kind {:?}", parent, kind),
@@ -328,10 +362,75 @@ fn kind_is_the_last_prefix() {
 }
 
 #[test]
+fn parent_and_kind_of_every_stage_3_id() {
+    let cases = [
+        ("reports/worker", "reports", Kind::Entity),
+        ("reports/db", "reports", Kind::Entity),
+        ("reports/db/store:report", "reports/db", Kind::Store),
+        (
+            "reports/unit:reports/stored:app-models-report",
+            "reports/unit:reports",
+            Kind::Stored,
+        ),
+        ("reports/api/port:create-report", "reports/api", Kind::Port),
+        (
+            "reports/db/store:report/var:status",
+            "reports/db/store:report",
+            Kind::StateVar,
+        ),
+        (
+            "reports/db/store:report/var:status/machine:status",
+            "reports/db/store:report/var:status",
+            Kind::Machine,
+        ),
+        (
+            "reports/worker/pred:app-tasks-generate-report-condition-report-is-none",
+            "reports/worker",
+            Kind::Predicate,
+        ),
+        (
+            "reports/worker/beh:generate-report",
+            "reports/worker",
+            Kind::Behavior,
+        ),
+        (
+            "reports/worker/beh:generate-report/n:callee-s-get",
+            "reports/worker/beh:generate-report",
+            Kind::Node,
+        ),
+        (
+            "reports/worker/beh:generate-report/move:callee-s-commit-0",
+            "reports/worker/beh:generate-report",
+            Kind::Move,
+        ),
+    ];
+    for (text, parent, kind) in cases {
+        assert_eq!(check(text), "ok", "{text}");
+        let id = Id::parse(text).unwrap();
+        let parent = Id::parse(parent).unwrap();
+        assert_eq!(id.kind(), Some(kind), "{text}");
+        assert_eq!(id.parent().as_ref(), Some(&parent), "{text}");
+        assert_eq!(parent.child(kind, &slugify(last_slug(&id)).unwrap()), id);
+    }
+}
+
+#[test]
+#[should_panic(expected = "an entity lies directly under its system")]
+fn an_entity_is_built_only_under_a_system() {
+    let unit = Id::parse("reports/unit:reports").unwrap();
+    let _ = unit.child(Kind::Entity, &slugify("worker").unwrap());
+}
+
+#[test]
 fn every_kind_has_its_own_name() {
-    let mut names: Vec<&str> = Kind::ALL.into_iter().map(Kind::prefix).collect();
+    let mut names: Vec<&str> = Kind::ALL.into_iter().filter_map(Kind::prefix).collect();
     assert_eq!(names[..3], ["unit", "pin", "site"]);
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), Kind::ALL.len());
+    assert_eq!(
+        names.len(),
+        Kind::ALL.len() - 1,
+        "only an entity has no prefix"
+    );
+    assert_eq!(Kind::Entity.prefix(), None);
 }

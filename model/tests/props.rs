@@ -3,15 +3,19 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Access, Anchor, Call, Code, Config, Definition, Diagnostic, Effect, EffectKind, Entry,
-    EntryKind, External, Field, Id, Lines, Location, Measure, Obligation, ObligationKind, Pack,
-    PackClass, PackUse, Package, RouterSelector, Rule, RuleKind, Runs, Selector, Setting, Slot,
-    Source, Symbol, Touched, Unit, When, Written, jsonl,
+    Access, Anchor, Behavior, Call, Code, Config, Definition, Diagnostic, Edge, EdgeWhen, Effect,
+    EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field, Id, IsolationFrom,
+    IsolationLevel, Lines, Location, Machine, Measure, Move, Node, NodeKind, Obligation,
+    ObligationKind, Pack, PackClass, PackUse, Package, Port, PortKind, PortOn, Predicate,
+    PredicateFrom, RouterSelector, Rule, RuleKind, Runs, Selector, Setting, Slot, Source,
+    StandsFor, StateVar, Store, Symbol, Touched, Transition, TransitionFrom, Unit, Verdict, When,
+    Written, jsonl,
 };
 use proptest::prelude::*;
 
+/// An ID: a system, maybe an entity, then up to two kinded segments.
 fn id() -> impl Strategy<Value = Id> {
-    "[a-z]{1,3}(/(unit|pin|site|entry|effect|field|ob|call|config|setting|pack|rule):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
+    "[a-z]{1,3}(/[a-z]{1,3})?(/(unit|pin|site|entry|effect|field|ob|call|config|setting|stored|pack|rule|store|port|var|machine|pred|beh|n|move):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
         .prop_map(|text| Id::parse(&text).expect("the pattern makes only IDs"))
 }
 
@@ -418,6 +422,165 @@ fn pack() -> impl Strategy<Value = Pack> {
         )
 }
 
+fn entity() -> impl Strategy<Value = Entity> {
+    let kind = prop_oneof![
+        id().prop_map(|unit| EntityKind::Service { unit }),
+        Just(EntityKind::System),
+    ];
+    (id(), kind).prop_map(|(id, kind)| Entity { id, kind })
+}
+
+fn store() -> impl Strategy<Value = Store> {
+    (id(), id()).prop_map(|(id, stored)| Store { id, stored })
+}
+
+fn port() -> impl Strategy<Value = Port> {
+    let on = prop_oneof![
+        id().prop_map(PortOn::Store),
+        id().prop_map(PortOn::Config),
+        id().prop_map(PortOn::Entry),
+        text().prop_map(PortOn::Named),
+    ];
+    let kind = prop_oneof![
+        id().prop_map(|entry| PortKind::Provided { entry }),
+        (on, ids()).prop_map(|(on, effects)| PortKind::Required { on, effects }),
+    ];
+    (id(), kind).prop_map(|(id, kind)| Port { id, kind })
+}
+
+fn state_var() -> impl Strategy<Value = StateVar> {
+    (id(), id(), prop::collection::btree_set(written(), 0..3))
+        .prop_map(|(id, field, domain)| StateVar { id, field, domain })
+}
+
+fn machine() -> impl Strategy<Value = Machine> {
+    let from = prop_oneof![
+        Just(TransitionFrom::None),
+        Just(TransitionFrom::Any),
+        written().prop_map(TransitionFrom::Value),
+    ];
+    let transition = (from, prop::option::of(written()), id())
+        .prop_map(|(from, to, by)| Transition { from, to, by });
+    (id(), prop::collection::btree_set(transition, 0..4))
+        .prop_map(|(id, transitions)| Machine { id, transitions })
+}
+
+fn predicate() -> impl Strategy<Value = Predicate> {
+    let from = prop_oneof![
+        id().prop_map(PredicateFrom::Obligation),
+        (id(), text()).prop_map(|(effect, text)| PredicateFrom::Filter { effect, text }),
+    ];
+    (id(), from).prop_map(|(id, from)| Predicate { id, from })
+}
+
+/// A node whose kind fits the fact it stands for.
+fn node() -> impl Strategy<Value = Node> {
+    let effect_kind = prop::sample::select(vec![
+        NodeKind::Read,
+        NodeKind::Write,
+        NodeKind::Flush,
+        NodeKind::Send,
+        NodeKind::Request,
+        NodeKind::Clock,
+        NodeKind::Random,
+    ]);
+    let obligation_kind = prop::sample::select(vec![
+        NodeKind::Condition,
+        NodeKind::Loop,
+        NodeKind::Handler,
+        NodeKind::Exit,
+    ]);
+    let fact = prop_oneof![
+        (effect_kind, id()).prop_map(|(kind, effect)| (kind, StandsFor::Effect(effect))),
+        id().prop_map(|site| (NodeKind::Call, StandsFor::Site(site))),
+        (obligation_kind, id()).prop_map(|(kind, ob)| (kind, StandsFor::Obligation(ob))),
+        id().prop_map(|entry| (NodeKind::Send, StandsFor::Starts(entry))),
+    ];
+    (id(), fact, ids()).prop_map(|(id, (kind, stands_for), decides)| Node {
+        id,
+        kind,
+        stands_for,
+        decides,
+    })
+}
+
+fn edge() -> impl Strategy<Value = Edge> {
+    let when = prop_oneof![
+        Just(EdgeWhen::True),
+        Just(EdgeWhen::False),
+        Just(EdgeWhen::Iterate),
+        Just(EdgeWhen::Done),
+        Just(EdgeWhen::Raise),
+        external().prop_map(EdgeWhen::Raises),
+    ];
+    (
+        prop::option::of(id()),
+        prop::option::of(id()),
+        prop::option::of(when),
+    )
+        .prop_map(|(from, to, when)| Edge { from, to, when })
+}
+
+fn behavior() -> impl Strategy<Value = Behavior> {
+    (
+        id(),
+        id(),
+        prop::collection::vec(node(), 0..4),
+        prop::collection::btree_set(edge(), 0..4),
+    )
+        .prop_map(|(id, port, nodes, edges)| Behavior {
+            id,
+            port,
+            nodes,
+            edges,
+        })
+}
+
+fn evidence() -> impl Strategy<Value = Evidence> {
+    let level = prop::sample::select(vec![
+        IsolationLevel::ReadUncommitted,
+        IsolationLevel::ReadCommitted,
+        IsolationLevel::RepeatableRead,
+        IsolationLevel::Serializable,
+        IsolationLevel::Autocommit,
+    ]);
+    let from = prop_oneof![
+        id().prop_map(IsolationFrom::Setting),
+        id().prop_map(IsolationFrom::Default),
+    ];
+    prop_oneof![
+        (level, from, prop::option::of(external())).prop_map(|(level, from, raises)| {
+            Evidence::Isolation {
+                level,
+                from,
+                raises,
+            }
+        }),
+        id().prop_map(|node| Evidence::Lock { node }),
+        id().prop_map(|node| Evidence::Conditional { node }),
+        (text(), external()).prop_map(|(field, raises)| Evidence::Version { field, raises }),
+        (prop::collection::btree_set(text(), 1..3), external())
+            .prop_map(|(fields, raises)| Evidence::Unique { fields, raises }),
+    ]
+}
+
+fn moved() -> impl Strategy<Value = Move> {
+    let verdict = prop::sample::select(vec![Verdict::Atomic, Verdict::Guarded, Verdict::NonAtomic]);
+    (
+        (id(), id(), ids(), ids()),
+        verdict,
+        prop::collection::btree_set(evidence(), 0..3),
+    )
+        .prop_map(|((id, closes, nodes, writes), verdict, evidence)| Move {
+            id,
+            closes,
+            nodes,
+            writes,
+            verdict,
+            evidence,
+        })
+}
+
 proptest! {
     #[test]
     fn an_accepted_selector_displays_back_to_its_text(
@@ -451,6 +614,14 @@ macro_rules! reads_back_sorted {
 }
 
 reads_back_sorted! {
+    entities_read_back_sorted: entity => Entity;
+    stores_read_back_sorted: store => Store;
+    ports_read_back_sorted: port => Port;
+    state_vars_read_back_sorted: state_var => StateVar;
+    machines_read_back_sorted: machine => Machine;
+    predicates_read_back_sorted: predicate => Predicate;
+    behaviors_read_back_sorted: behavior => Behavior;
+    moves_read_back_sorted: moved => Move;
     entries_read_back_sorted: entry => Entry;
     effects_read_back_sorted: effect => Effect;
     fields_read_back_sorted: field => Field;

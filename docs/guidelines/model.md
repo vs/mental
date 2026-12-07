@@ -24,7 +24,7 @@ model/
     lib.rs          the public surface and FORMAT_VERSION
     id.rs           Id, Kind, the slug alphabet, slugify        (+ id/tests.rs)
     record.rs       the Record trait (fn id(&self) -> &Id) and the Model struct
-    record/         build.rs  site.rs  fact.rs  structure.rs  state.rs  behavior.rs  above.rs (term, level, ...)
+    record/         build.rs  site.rs  fact.rs  pack.rs  mechanical.rs (stage 3)  above.rs (term, level, ...)
     anchor.rs
     guard.rs        Expr, parse, Display, the Logic trait, eval, the partition check
     jsonl.rs        read(&str) and write(&[T]) -> String

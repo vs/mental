@@ -14,10 +14,12 @@ pub use anchor::{Anchor, AnchorStatus, Lines};
 pub use diagnostic::{Code, Diagnostic, Location, Severity};
 pub use id::{Id, IdError, IdReason, Kind, Slug, slugify};
 pub use record::{
-    Access, BuildUnit, Call, Checker, Config, Definition, Effect, EffectKind, Entry, EntryKind,
-    External, Field, Lock, Measure, Obligation, ObligationKind, Origin, Outcome, Pack, PackClass,
-    PackUse, Package, Pin, Python, PythonFrom, Reason, RouterSelector, Rule, RuleKind, Runs,
-    Selector, SelectorError, Setting, Site, SiteKind, Slot, Source, Symbol, Touched, Unit, When,
-    Written,
+    Access, Behavior, BuildUnit, Call, Checker, Config, Definition, Edge, EdgeWhen, Effect,
+    EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field, IsolationFrom,
+    IsolationLevel, Lock, Machine, Measure, Move, Node, NodeKind, Obligation, ObligationKind,
+    Origin, Outcome, Pack, PackClass, PackUse, Package, Pin, Port, PortKind, PortOn, Predicate,
+    PredicateFrom, Python, PythonFrom, Reason, RouterSelector, Rule, RuleKind, Runs, Selector,
+    SelectorError, Setting, Site, SiteKind, Slot, Source, StandsFor, StateVar, Store, Symbol,
+    Touched, Transition, TransitionFrom, Unit, Verdict, When, Written,
 };
 pub use report::{Resolution, Tally};

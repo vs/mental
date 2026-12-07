@@ -4,6 +4,7 @@
 
 mod build;
 mod fact;
+mod mechanical;
 mod pack;
 mod site;
 
@@ -11,6 +12,11 @@ pub use build::{BuildUnit, Lock, Origin, Pin, Python, PythonFrom};
 pub use fact::{
     Call, Config, Effect, EffectKind, Entry, EntryKind, Field, Obligation, ObligationKind,
     PackClass, PackUse, Runs, Setting, Touched, Written,
+};
+pub use mechanical::{
+    Behavior, Edge, EdgeWhen, Entity, EntityKind, Evidence, IsolationFrom, IsolationLevel, Machine,
+    Move, Node, NodeKind, Port, PortKind, PortOn, Predicate, PredicateFrom, StandsFor, StateVar,
+    Store, Transition, TransitionFrom, Verdict,
 };
 pub use pack::{
     Access, Measure, Pack, RouterSelector, Rule, RuleKind, Selector, SelectorError, Slot, Symbol,
