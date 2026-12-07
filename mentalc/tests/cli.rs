@@ -311,18 +311,40 @@ fn a_declared_symbol_the_installed_version_lacks_fails_the_build() {
     exit_code: 1
     ----- stdout -----
     error[declaration-symbol-missing] reports/unit:reports/pin:celery: the declaration `packs/python/celery.toml` names `celery.app.task:Task.retry`, which celery 5.7.0 does not define there: the type checker finds nothing by that name; correct the declaration for this version
+    error[entry-missing] reports/unit:reports: the unit has 1 sites and no entry point, so nothing in it is reachable and no gap is checked: no slot in the declarations of `celery` matched a site; register a route, task, schedule or command a declaration has a slot for, or add the slot the code registers with to the declaration of its library in mentalc
     wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)
 
     ----- stderr -----
     ");
 }
 
+/// Installs a click that has the one symbol click's declaration names.
+fn install_click(dir: &TempDir) {
+    install(
+        dir,
+        "click-8.5.1",
+        &[
+            ("click/__init__.py", ""),
+            (
+                "click/core.py",
+                "class Group:\n    def command(self, *args, **options): ...\n",
+            ),
+        ],
+    );
+}
+
 /// A copy of report-jobs with an environment and one file, which imports
-/// from the standard library.
+/// from the standard library and registers a command, so the unit has an
+/// entry point.
 fn importing_os() -> TempDir {
     let dir = report_jobs();
     sync(&dir);
-    fs::write(dir.path().join("src/main.py"), "import os\n").expect("`src/` is writable");
+    install_click(&dir);
+    fs::write(
+        dir.path().join("src/main.py"),
+        "import os\nfrom click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run():\n    pass\n",
+    )
+    .expect("`src/` is writable");
     dir
 }
 
@@ -359,12 +381,16 @@ fn a_second_build_reads_each_pack_from_a_store() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     let first = model(&dir);
     let used = &first[4];
+    let stdlib = used
+        .lines()
+        .find(|pack| pack.starts_with("{\"id\":\"reports/unit:reports/pack:stdlib\","))
+        .expect("the model records the standard library's pack");
     assert!(
-        used.starts_with(
+        stdlib.starts_with(
             "{\"id\":\"reports/unit:reports/pack:stdlib\",\"ecosystem\":\"python\",\
              \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":2,\"generator\":\""
-        ) && used.ends_with("\"class\":\"modelled\",\"closed\":true,\"source\":\"extractor\"}\n"),
-        "{used}"
+        ) && stdlib.ends_with("\"class\":\"modelled\",\"closed\":true,\"source\":\"extractor\"}"),
+        "{stdlib}"
     );
     let in_project = stdlib_pack(&dir, ".mental/packs");
     let in_home = stdlib_pack(&dir, ".home/packs");
@@ -406,11 +432,11 @@ fn a_stored_pack_that_does_not_read_fails_the_build() {
             "error[pack-invalid] reports/unit:reports: the stored pack `{pack}` does not read: \
              `pack.jsonl`, line 1, column 2: missing field `id`; delete that folder and build \
              again\n\
-             wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, \
-             unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)\n"
+             wrote .mental/ (build units: 1, pins: 40, sites: 4: resolved 0, external 4, \
+             unresolved 0; facts: entries 1, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)\n"
         )
     );
-    assert_eq!(written(&dir, "model/pack.jsonl"), "");
+    assert!(!written(&dir, "model/pack.jsonl").contains("pack:stdlib"));
 }
 
 /// With no `MENTAL_HOME`, or an empty one, the Mental folder is `~/.mental`.
@@ -453,17 +479,7 @@ fn with_no_home_there_is_no_user_store() {
 fn a_counting_gap_fails_the_build() {
     let dir = report_jobs();
     sync(&dir);
-    install(
-        &dir,
-        "click-8.5.1",
-        &[
-            ("click/__init__.py", ""),
-            (
-                "click/core.py",
-                "class Group:\n    def command(self, *args, **options): ...\n",
-            ),
-        ],
-    );
+    install_click(&dir);
     fs::create_dir_all(dir.path().join("src/app")).expect("`src/` is writable");
     fs::write(
         dir.path().join("src/app/cli.py"),

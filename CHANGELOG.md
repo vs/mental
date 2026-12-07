@@ -29,3 +29,4 @@ All notable changes, newest first. Versions follow semantic versioning.
 - `extract`: a name one module defines on both sides of `if TYPE_CHECKING:`, as pydantic's `EmailStr`, is one target; it was `ambiguous`.
 - `extract`: a call of a subscripted class, as `HttpRepo[A, B](…)`, resolves to the class; it was `dynamic`, as a subscript that is no class still is.
 - `mentalc build`: the fix of an `unreachable` site says the type checker narrowed a type and may be wrong, and no longer says to remove the code.
+- `mentalc build`: a build unit with code and no entry point fails with the new error `entry-missing`, which names the packages whose slots matched nothing; such a build passed with nothing checked.

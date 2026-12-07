@@ -57,6 +57,17 @@ fn task(slug: &str, handler: Definition) -> Entry {
 /// The diagnostics of the gate over `sites`, each in its scope with its
 /// binding's definition, given `facts`.
 fn run(sites: &[(Site, Definition, Option<&str>, Option<&str>)], facts: &Facts) -> Vec<String> {
+    run_slotted(sites, facts, &[])
+}
+
+/// As [`run`], in a unit that reaches the packages `slotted`, whose
+/// declarations have slots.
+fn run_slotted(
+    sites: &[(Site, Definition, Option<&str>, Option<&str>)],
+    facts: &Facts,
+    slotted: &[&str],
+) -> Vec<String> {
+    let slotted: BTreeSet<&str> = slotted.iter().copied().collect();
     let seen: Vec<Seen> = sites
         .iter()
         .map(|(site, within, _, bound)| Seen {
@@ -92,6 +103,7 @@ fn run(sites: &[(Site, Definition, Option<&str>, Option<&str>)], facts: &Facts) 
         functions: &functions,
         facts,
         packages: &packages,
+        slotted: &slotted,
         binding: &binding,
     };
     let mut gaps = gate(&seen, &known);
@@ -541,6 +553,39 @@ fn every_reason_but_a_missing_module_has_its_words() {
         ]
     );
     assert_eq!(Why::of(Reason::MissingModule), None);
+}
+
+#[test]
+fn a_unit_with_sites_and_no_entry_point_is_entry_missing_alone() {
+    let sites = scattered();
+    let fix = "register a route, task, schedule or command a declaration has a slot for, or \
+               add the slot the code registers with to the declaration of its library in mentalc";
+    let start = format!(
+        "EntryMissing app/unit:app: the unit has {} sites and no entry point, so nothing in it \
+         is reachable and no gap is checked",
+        sites.len()
+    );
+    assert_eq!(
+        run_slotted(&sites, &Facts::default(), &["frame", "click"]),
+        [format!(
+            "{start}: no slot in the declarations of `click`, `frame` matched a site; {fix}"
+        )]
+    );
+    assert_eq!(
+        run(&sites, &Facts::default()),
+        [format!(
+            "{start}: no package it reaches has a declaration with a slot; {fix}"
+        )]
+    );
+}
+
+#[test]
+fn a_unit_with_no_site_has_nothing_to_enter() {
+    assert_eq!(
+        run_slotted(&[], &Facts::default(), &["frame"]),
+        Vec::<String>::new()
+    );
+    assert_eq!(run(&[], &facts()), Vec::<String>::new());
 }
 
 #[test]

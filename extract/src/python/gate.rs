@@ -5,7 +5,9 @@
 //! along call edges, or at module or class level, or on a decorator, base
 //! class or escape, in a module such a function's module imports, directly
 //! or not. A missing module is stage 1's error and no gap here, and
-//! neither is a site that goes through a name its import binds.
+//! neither is a site that goes through a name its import binds. A unit
+//! with sites and no entry point reaches nothing, which is an error of
+//! its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,6 +39,8 @@ pub(super) struct Known<'a> {
     /// The name of each pinned package, and whether a declaration of it
     /// was reached; a package with none is `pack-missing`.
     pub(super) packages: &'a BTreeMap<Package, (String, bool)>,
+    /// The packages the unit reaches whose declaration has a slot.
+    pub(super) slotted: &'a BTreeSet<&'a str>,
     /// What the binding a site goes through is defined as, written as
     /// `module:name`: the root cause of an unresolved site.
     pub(super) binding: &'a dyn Fn(&Seen) -> Option<String>,
@@ -69,6 +73,9 @@ impl RootCause {
 
 /// The counting gaps among `seen`, one per root cause.
 pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<RootCause> {
+    if known.facts.entries.is_empty() {
+        return entry_missing(seen.len(), known).into_iter().collect();
+    }
     let reach = Reach::new(seen, known);
     let closed: BTreeSet<&Id> = known
         .facts
@@ -141,6 +148,43 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<RootCause
             entries,
         })
         .collect()
+}
+
+/// The `entry-missing` of a unit with `sites` sites and no entry point: no
+/// gap in it counts, so a build that passed would have checked nothing.
+/// A unit with no site has no code to enter.
+fn entry_missing(sites: usize, known: &Known) -> Option<RootCause> {
+    if sites == 0 {
+        return None;
+    }
+    let slotted: Vec<String> = known
+        .slotted
+        .iter()
+        .map(|package| format!("`{package}`"))
+        .collect();
+    let matched = if slotted.is_empty() {
+        "no package it reaches has a declaration with a slot".to_owned()
+    } else {
+        format!(
+            "no slot in the declarations of {} matched a site",
+            slotted.join(", ")
+        )
+    };
+    Some(RootCause {
+        diagnostic: Diagnostic {
+            id: Some(known.unit.clone()),
+            code: Code::EntryMissing,
+            at: None,
+            message: format!(
+                "the unit has {sites} sites and no entry point, so nothing in it is reachable \
+                 and no gap is checked: {matched}; register a route, task, schedule or command \
+                 a declaration has a slot for, or add the slot the code registers with to the \
+                 declaration of its library in mentalc"
+            ),
+        },
+        sites,
+        entries: 0,
+    })
 }
 
 /// The `pack-missing` of `package`, which the gaps `sites` go into.
