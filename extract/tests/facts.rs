@@ -13,7 +13,8 @@ use mental_extract::{
     UsedPack, analyse, reached_packs, read_declaration,
 };
 use mental_model::{
-    BuildUnit, Diagnostic, Id, Origin, Pack, PackClass, Pin, Python, PythonFrom, Source, jsonl,
+    BuildUnit, Code, Diagnostic, Id, Origin, Pack, PackClass, Pin, Python, PythonFrom, Source,
+    jsonl,
 };
 use tempfile::TempDir;
 
@@ -1386,30 +1387,53 @@ fn r3_an_isolation_level_set_twice_gives_no_setting() {
     assert_eq!(facts(&[("app.py", app)]), Vec::<String>::new());
 }
 
+/// An app whose route reaches its module, which sets the isolation level
+/// to `level` when it is given.
+fn routed(level: Option<&str>) -> String {
+    let engine = level.map_or(String::new(), |level| {
+        format!("ENGINE = make(isolation_level={level})\n")
+    });
+    format!(
+        "from frame import App, make\n\n{engine}app = App()\n\n\n@app.route(\"/x\")\ndef handle():\n    \
+         pass\n"
+    )
+}
+
 /// The text of `isolation-unknown`: the value as written, the levels
-/// known, and the fix.
+/// known, and the fix; an error where an entry point reaches the setting,
+/// and the warning `isolation-unknown-unreached` elsewhere.
 #[test]
-fn r3_an_unknown_isolation_level_is_an_error() {
-    let app = "from frame import make\n\nENGINE = make(isolation_level=\"SNAPSHOT\")\n";
-    assert_eq!(
-        facts(&[("app.py", app)]),
-        [
-            r#"{"id":"setting:frame-isolation-level","name":"isolation_level","value":"\"SNAPSHOT\"","site":"site:app-callee-make","rule":"frame/rule:setting-frame-make-isolation-level"}"#,
-            "  @app.py:3 ENGINE = make(isolation_level=\"SNAPSHOT\")",
-            "IsolationUnknown the isolation level is set to `\"SNAPSHOT\"`, which names no level the \
-             model knows: READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ, SERIALIZABLE or \
-             AUTOCOMMIT; set `isolation_level` to one of them as a literal",
-        ]
-    );
-    let (_, problems) = analysed(&[("app.py", app)]);
+fn r3_an_unknown_isolation_level_is_an_error_where_it_is_reached() {
+    let reached = routed(Some("\"SNAPSHOT\""));
+    let (_, problems) = analysed(&[("app.py", &reached)]);
     assert_eq!(
         problems
             .iter()
-            .map(|problem| (problem.id.as_ref().map(Id::as_str), problem.code.severity()))
+            .map(|problem| format!("{:?} {:?} {}", problem.id, problem.code, problem.message))
             .collect::<Vec<_>>(),
-        [(
-            Some("fx/unit:fx/setting:frame-isolation-level"),
-            mental_model::Severity::Error
-        )]
+        [
+            "Some(Id(\"fx/unit:fx/setting:frame-isolation-level\")) IsolationUnknown the isolation \
+             level is set to `\"SNAPSHOT\"`, which names no level the model knows: READ \
+             UNCOMMITTED, READ COMMITTED, REPEATABLE READ, SERIALIZABLE or AUTOCOMMIT; set \
+             `isolation_level` to one of them as a literal"
+        ]
+    );
+    let script = "from frame import make\n\nENGINE = make(isolation_level=\"SNAPSHOT\")\n";
+    let (_, problems) = analysed(&[("app.py", &routed(None)), ("tool.py", script)]);
+    assert_eq!(
+        problems
+            .iter()
+            .map(|problem| format!("{:?} {}", problem.code, problem.message))
+            .collect::<Vec<_>>(),
+        [
+            "IsolationUnknownUnreached the isolation level is set to `\"SNAPSHOT\"`, which names no \
+             level the model knows: READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ, \
+             SERIALIZABLE or AUTOCOMMIT; no entry point reaches it; set `isolation_level` to one \
+             of them as a literal"
+        ]
+    );
+    assert_eq!(
+        Code::IsolationUnknownUnreached.severity(),
+        mental_model::Severity::Warning
     );
 }

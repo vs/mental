@@ -23,8 +23,12 @@ pub enum Code {
     EntryMissing,
     /// The project has no `.venv`.
     EnvironmentMissing,
-    /// A setting gives the isolation level a value that names no level.
+    /// A setting an entry point reaches gives the isolation level a value
+    /// that names no level.
     IsolationUnknown,
+    /// A setting no entry point reaches, as in a development script, gives
+    /// the isolation level a value that names no level.
+    IsolationUnknownUnreached,
     /// The `uv.lock` locks one package more than once, such as at one
     /// version per platform; a pin has one version.
     LockAmbiguous,
@@ -73,13 +77,14 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 20] = [
+    pub const ALL: [Code; 21] = [
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
         Code::EntryMissing,
         Code::EnvironmentMissing,
         Code::IsolationUnknown,
+        Code::IsolationUnknownUnreached,
         Code::LockAmbiguous,
         Code::LockInvalid,
         Code::LockMissing,
@@ -116,6 +121,7 @@ impl Code {
             | Code::PythonVersionUnknown
             | Code::SiteUnresolved => Severity::Error,
             Code::ConfigOptional
+            | Code::IsolationUnknownUnreached
             | Code::ModuleMissingUnreached
             | Code::ModuleOptional
             | Code::SyntaxError => Severity::Warning,

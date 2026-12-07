@@ -10,7 +10,8 @@
 //! read with a default everywhere is a warning only where one reaches a
 //! read. A unit with sites and no entry point reaches nothing, which is an
 //! error of its own. Beside the gaps, a setting of the isolation level
-//! that names no level is an error wherever it is.
+//! that names no level is an error where an entry point reaches it and a
+//! warning elsewhere.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -96,9 +97,10 @@ pub struct Gated {
     /// where an entry point reaches it, a `module-missing-unreached`
     /// elsewhere, and a `module-optional` where a handler guards it; a
     /// `config-optional` for each configuration value read with a default
-    /// everywhere, where an entry point reaches a read; and an
-    /// `isolation-unknown` for each setting of the isolation level whose
-    /// value names no level.
+    /// everywhere, where an entry point reaches a read; and for each setting
+    /// of the isolation level whose value names no level, an
+    /// `isolation-unknown` where an entry point reaches it and an
+    /// `isolation-unknown-unreached` elsewhere.
     pub problems: Vec<Diagnostic>,
 }
 
@@ -120,7 +122,11 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Gated {
         .iter()
         .filter_map(|one| missing_module(one, reached.contains(&one.site.id), known.left_out))
         .chain(optional_configs(&known.facts.configs, &reached))
-        .chain(unknown_levels(&known.facts.settings, known.isolation))
+        .chain(unknown_levels(
+            &known.facts.settings,
+            known.isolation,
+            &reached,
+        ))
         .collect();
     let causes = if known.facts.entries.is_empty() {
         entry_missing(seen.len(), known).into_iter().collect()
@@ -250,11 +256,13 @@ fn optional_configs<'a>(
         })
 }
 
-/// The `isolation-unknown` of each of `settings` whose rule is one of
-/// `isolation` and whose value names no level.
+/// For each of `settings` whose rule is one of `isolation` and whose value
+/// names no level, its `isolation-unknown` when its site is `reached`, else
+/// its `isolation-unknown-unreached`.
 fn unknown_levels<'a>(
     settings: &'a [Setting],
     isolation: &'a BTreeSet<&Id>,
+    reached: &'a BTreeSet<&Id>,
 ) -> impl Iterator<Item = Diagnostic> + 'a {
     settings
         .iter()
@@ -262,16 +270,26 @@ fn unknown_levels<'a>(
             isolation.contains(&setting.rule)
                 && IsolationLevel::of_setting(&setting.value).is_none()
         })
-        .map(|setting| Diagnostic {
-            id: Some(setting.id.clone()),
-            code: Code::IsolationUnknown,
-            at: None,
-            message: format!(
-                "the isolation level is set to `{}`, which names no level the model knows: READ \
-                 UNCOMMITTED, READ COMMITTED, REPEATABLE READ, SERIALIZABLE or AUTOCOMMIT; set \
-                 `{}` to one of them as a literal",
-                setting.value, setting.name
-            ),
+        .map(|setting| {
+            let (code, unreached) = if reached.contains(&setting.site) {
+                (Code::IsolationUnknown, "")
+            } else {
+                (
+                    Code::IsolationUnknownUnreached,
+                    "no entry point reaches it; ",
+                )
+            };
+            Diagnostic {
+                id: Some(setting.id.clone()),
+                code,
+                at: None,
+                message: format!(
+                    "the isolation level is set to `{}`, which names no level the model knows: \
+                     READ UNCOMMITTED, READ COMMITTED, REPEATABLE READ, SERIALIZABLE or \
+                     AUTOCOMMIT; {unreached}set `{}` to one of them as a literal",
+                    setting.value, setting.name
+                ),
+            }
         })
 }
 
