@@ -31,7 +31,7 @@ use ty_python_semantic::types::{Type, TypeVarKind};
 use ty_python_semantic::{HasType, SemanticModel};
 
 use super::sites::Listed;
-use super::{Environment, PythonFile};
+use super::{Environment, PythonFile, module_name};
 use packages::Packages;
 
 /// The version of ty that the pinned ruff commit builds.
@@ -99,14 +99,20 @@ pub(super) struct Resolver {
     db: ProjectDatabase,
     project: SystemPathBuf,
     packages: Packages,
+    roots: BTreeSet<String>,
+    /// The paths of the unit's files, relative to the project directory.
+    files: BTreeSet<String>,
 }
 
 impl Resolver {
+    /// Opens the unit's `files` in ty, with `symbols`, which stands for no
+    /// file of the repository.
     pub(super) fn new(
         unit: &BuildUnit,
         pins: &[Pin],
         environment: &Environment,
         files: &[PythonFile],
+        symbols: &PythonFile,
     ) -> Result<Resolver, ResolveError> {
         let project = SystemPathBuf::from(environment.project_dir);
         if !project.is_absolute() || project.components().any(|part| part.as_str() == "..") {
@@ -124,6 +130,7 @@ impl Resolver {
         let version = version(&python.version)?;
         let texts = files
             .iter()
+            .chain([symbols])
             .map(|file| (project.join(file.path), file.text.to_owned()))
             .collect();
         let system = system::ReadOnly::new(&project, texts);
@@ -143,6 +150,8 @@ impl Resolver {
             db,
             project,
             packages: Packages::new(&unit.id, pins, environment.records),
+            roots: unit.roots.clone(),
+            files: files.iter().map(|file| file.path.to_owned()).collect(),
         })
     }
 
@@ -416,10 +425,21 @@ impl Resolver {
     }
 
     /// The outcome a definition ty found stands for, and whether it is a
-    /// `def` or `class`. ty names the definition's module and says whether
-    /// it lies in a root, the standard library or `site-packages`.
+    /// `def` or `class`. A definition in one of the unit's files is in the
+    /// module its sites are in, a file that is no module included; for any
+    /// other, ty names the definition's module and says whether it lies in
+    /// a root, the standard library or `site-packages`.
     fn target(&self, file: File, focus: TextRange) -> (Outcome, bool) {
         let (name, definition) = qualified(&self.db, file, focus);
+        let in_unit = file
+            .path(&self.db)
+            .as_system_path()
+            .and_then(|path| relative(path, &self.project))
+            .filter(|path| self.files.contains(*path));
+        if let Some(path) = in_unit {
+            let module = module_name(path, &self.roots);
+            return (Outcome::Resolved(Definition { module, name }), definition);
+        }
         let not_found = (
             Outcome::Unresolved {
                 reason: Reason::NotFound,

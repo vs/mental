@@ -26,6 +26,7 @@ use mental_model::{
     Site, SiteKind, Slug, Source, Touched, slugify,
 };
 use ruff_text_size::{TextLen, TextRange, TextSize};
+use ty_module_resolver::ModuleName;
 
 use crate::LeftOut;
 use crate::pack::{self, Declared, Generated, Installed};
@@ -128,9 +129,7 @@ pub fn analyse<'a>(
     declarations: &[Declaration],
 ) -> Result<Analysis<'a>, ResolveError> {
     let symbols = Symbols::new(declarations);
-    let mut opened = files.to_vec();
-    opened.push(symbols.file());
-    let resolver = resolve::Resolver::new(unit, pins, environment, &opened)?;
+    let resolver = resolve::Resolver::new(unit, pins, environment, files, &symbols.file())?;
     let mut problems = Vec::new();
     let mut found = Vec::new();
     for file in files {
@@ -908,7 +907,10 @@ fn group(slug: &str) -> String {
 }
 
 /// The module a file is: its path under the deepest root that holds it,
-/// without `.py` or a final `__init__`, with `.` between folders.
+/// without `.py` or a final `__init__`, with `.` between folders. A file
+/// whose folders or stem are not all identifiers, by ty's rule, is no
+/// module, and is named by its path under the root, which no module name
+/// can be taken for (specification 6.2).
 fn module_name(path: &str, roots: &BTreeSet<String>) -> String {
     let under_root = roots
         .iter()
@@ -930,7 +932,15 @@ fn module_name(path: &str, roots: &BTreeSet<String>) -> String {
         }
         Some(_) | None => stem,
     };
-    package.replace('/', ".")
+    let is_module = package.is_empty()
+        || package
+            .split('/')
+            .all(|part| !part.contains('.') && ModuleName::new(part).is_some());
+    if is_module {
+        package.replace('/', ".")
+    } else {
+        under_root.to_owned()
+    }
 }
 
 #[cfg(test)]

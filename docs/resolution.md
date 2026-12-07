@@ -212,7 +212,7 @@ Individual sites are answered by a type checker set up from these inputs ([speci
 
 **Import roots.** A module name is a path relative to an import root, so the roots decide what every import means. The roots are those of the two standard project layouts: `src/` when the project has one, else the project directory.
 
-A directory with Python files is a package whether or not it has an `__init__.py`. An absolute import must resolve under exactly one root: under none it is a `missing_module` candidate (the other rungs may still claim it), under two it is `ambiguous`.
+A directory with Python files is a package whether or not it has an `__init__.py`. A file whose path under its root is no module name, as with `code-generation/gen.py` or an alembic migration, is named by that path, `/` and `.py` kept, so its definitions are `Resolved` and the name is never taken for a module's ([specification 6.2](specification.md#62-resolve-with-a-type-checker)). An absolute import must resolve under exactly one root: under none it is a `missing_module` candidate (the other rungs may still claim it), under two it is `ambiguous`.
 
 *In report-jobs,* the `app/` folder has no `__init__.py` and lives under `src/`, not the project directory. `src/` is the root by the standard layout. Without it every `from app.db import …` in the example is a missing module.
 
