@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
+use mental_model::{Code, Diagnostic, jsonl};
 use mentalc::{Cli, Command, Status, run};
 use tempfile::TempDir;
 
@@ -46,21 +47,16 @@ fn check(dir: &TempDir, out: &mut dyn Write) -> String {
 #[track_caller]
 fn assert_only_entry_missing(status: &str, project: &Path) {
     assert_eq!(status, "Failure");
-    let diagnostics = fs::read_to_string(project.join(".mental/diagnostics.jsonl"))
+    let text = fs::read_to_string(project.join(".mental/diagnostics.jsonl"))
         .expect("the build wrote its diagnostics");
-    let codes: Vec<&str> = diagnostics
-        .lines()
-        .map(|line| {
-            line.split("\"code\":\"")
-                .nth(1)
-                .expect("a diagnostic has a code")
-        })
-        .map(|rest| rest.split('"').next().expect("a split has a first part"))
-        .collect();
-    assert!(!codes.is_empty(), "{diagnostics}");
+    let diagnostics: Vec<Diagnostic> =
+        jsonl::read(&text).expect("the build wrote canonical diagnostics");
+    assert!(!diagnostics.is_empty(), "{text}");
     assert!(
-        codes.iter().all(|code| *code == "entry-missing"),
-        "{diagnostics}"
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code == Code::EntryMissing),
+        "{text}"
     );
 }
 
