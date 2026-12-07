@@ -214,7 +214,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Resolution report.** The count of a build's reference sites by outcome, for all sites and for each kind, with the unresolved ones by reason; written to `.mental/resolution.json`. *Example:* report-jobs' 140 sites: 28 resolved, 105 external, 7 unresolved.
 
-**Gap.** Something unknown that could change the model: an unresolved site, a call into a library with no pack, a missing input such as an environment. A gap *counts* when it lies in code an entry point can reach, or is a decorator, base class or escape.
+**Gap.** Something unknown that could change the model: an unresolved site, a call into a library with no pack, a missing input such as an environment. A gap *counts* when it lies in code an entry point can reach, or is a decorator, base class or escape. An import of a module that is nowhere follows the same line: an error where an entry point reaches it, a warning elsewhere.
 
 **Gate.** The point after the facts and before the first LLM call where a build with counting gaps fails, one diagnostic per root cause, each with its fix. An *acceptance* in `mentalc.toml` turns a gap into a visible assumption.
 

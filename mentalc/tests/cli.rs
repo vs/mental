@@ -514,3 +514,21 @@ fn a_counting_gap_fails_the_build() {
         ]
     );
 }
+
+/// A development script no entry point reaches imports a module that is
+/// nowhere: a warning, and the build goes on.
+#[test]
+fn a_missing_module_in_a_script_warns_and_builds() {
+    let dir = importing_os();
+    fs::write(dir.path().join("src/seed.py"), "import faker\n").expect("`src/` is writable");
+    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        written(&dir, "diagnostics.jsonl"),
+        "{\"id\":\"reports/unit:reports/site:seed-import-faker\",\
+         \"code\":\"module-missing-unreached\",\"message\":\"the import `faker` names a module \
+         that is neither under a root nor in the environment; no entry point reaches it, so the \
+         build goes on; run `uv sync`, or add the package that provides it with `uv add`\"}\n"
+    );
+}

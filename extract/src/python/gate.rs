@@ -4,16 +4,18 @@
 //! can reach it: it lies in a function reachable from the entry's handler
 //! along call edges, or at module or class level, or on a decorator, base
 //! class or escape, in a module such a function's module imports, directly
-//! or not. A missing module is stage 1's error and no gap here, and
-//! neither is a site that goes through a name its import binds. A unit
-//! with sites and no entry point reaches nothing, which is an error of
-//! its own.
+//! or not. A missing module is no gap, and neither is a site that goes
+//! through a name its import binds: its import is an error where an entry
+//! point reaches it and a warning elsewhere, and a configuration value
+//! read with a default everywhere is a warning only where one reaches a
+//! read. A unit with sites and no entry point reaches nothing, which is an
+//! error of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{
-    Code, Definition, Diagnostic, Entry, EntryKind, Id, Outcome, Package, Reason, Runs, Site,
-    SiteKind,
+    Code, Config, Definition, Diagnostic, Entry, EntryKind, Id, Outcome, Package, Reason, Runs,
+    Site, SiteKind,
 };
 
 use super::Facts;
@@ -28,6 +30,10 @@ pub(super) struct Seen<'a> {
     pub(super) binding: Option<(&'a str, ruff_text_size::TextSize)>,
     /// For an import, the name it binds.
     pub(super) bound: Option<&'a str>,
+    /// The name as the code writes it: for an import, the module.
+    pub(super) written: &'a str,
+    /// Whether a handler of a failed import guards it.
+    pub(super) guarded: bool,
 }
 
 /// What the gate needs beyond the sites.
@@ -71,12 +77,113 @@ impl RootCause {
     }
 }
 
-/// The counting gaps among `seen`, one per root cause.
-pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<RootCause> {
-    if known.facts.entries.is_empty() {
-        return entry_missing(seen.len(), known).into_iter().collect();
-    }
+/// What the gate finds in a build unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gated {
+    /// The counting gaps, one per root cause, or the unit's `entry-missing`.
+    pub causes: Vec<RootCause>,
+    /// For each import of a module that is nowhere, a `module-missing`
+    /// where an entry point reaches it, a `module-missing-unreached`
+    /// elsewhere, and a `module-optional` where a handler guards it; and a
+    /// `config-optional` for each configuration value read with a default
+    /// everywhere, where an entry point reaches a read.
+    pub problems: Vec<Diagnostic>,
+}
+
+/// The counting gaps among `seen`, one per root cause, and the problems
+/// that keep to what an entry point reaches.
+pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Gated {
     let reach = Reach::new(seen, known);
+    let affected: Vec<BTreeSet<&Id>> = seen
+        .iter()
+        .map(|one| reach.affected(one, known.functions))
+        .collect();
+    let reached: BTreeSet<&Id> = seen
+        .iter()
+        .zip(&affected)
+        .filter(|(_, affected)| !affected.is_empty())
+        .map(|(one, _)| &one.site.id)
+        .collect();
+    let problems = seen
+        .iter()
+        .filter_map(|one| missing_module(one, reached.contains(&one.site.id)))
+        .chain(optional_configs(&known.facts.configs, &reached))
+        .collect();
+    let causes = if known.facts.entries.is_empty() {
+        entry_missing(seen.len(), known).into_iter().collect()
+    } else {
+        gaps(seen, affected, known)
+    };
+    Gated { causes, problems }
+}
+
+/// When `one` imports a module that is nowhere: its `module-optional` when
+/// a handler of a failed import guards it, else its `module-missing` when
+/// it is `reached`, else its `module-missing-unreached`.
+fn missing_module(one: &Seen, reached: bool) -> Option<Diagnostic> {
+    if one.site.outcome
+        != (Outcome::Unresolved {
+            reason: Reason::MissingModule,
+        })
+    {
+        return None;
+    }
+    let sync = "run `uv sync`, or add the package that provides it with `uv add`";
+    let (code, fix) = match (one.guarded, reached) {
+        (true, _) => (
+            Code::ModuleOptional,
+            "the handler that guards it runs instead; add the package with `uv add` if the code \
+             needs it"
+                .to_owned(),
+        ),
+        (false, true) => (Code::ModuleMissing, sync.to_owned()),
+        (false, false) => (
+            Code::ModuleMissingUnreached,
+            format!("no entry point reaches it, so the build goes on; {sync}"),
+        ),
+    };
+    Some(Diagnostic {
+        id: Some(one.site.id.clone()),
+        code,
+        at: None,
+        message: format!(
+            "the import `{}` names a module that is neither under a root nor in the \
+             environment; {fix}",
+            one.written
+        ),
+    })
+}
+
+/// The `config-optional` of each of `configs` that no read requires, where
+/// one of its sites is `reached`. shortcut: a read by subscript is no site,
+/// so it is never found reached, and no declaration makes one optional;
+/// place it by its scope when one does.
+fn optional_configs<'a>(
+    configs: &'a [Config],
+    reached: &'a BTreeSet<&Id>,
+) -> impl Iterator<Item = Diagnostic> + 'a {
+    configs
+        .iter()
+        .filter(|config| !config.required && config.sites.iter().any(|at| reached.contains(at)))
+        .map(|config| Diagnostic {
+            id: Some(config.id.clone()),
+            code: Code::ConfigOptional,
+            at: None,
+            message: format!(
+                "every read of `{}` has a default, so the model carries both the case where \
+                 it is set and the case where it is not; nothing needs fixing",
+                config.name
+            ),
+        })
+}
+
+/// The counting gaps among `seen`, one per root cause, given the entry
+/// points that can reach each, in the order of `seen`.
+fn gaps<'a>(
+    seen: &'a [Seen<'a>],
+    affected: Vec<BTreeSet<&'a Id>>,
+    known: &Known<'a>,
+) -> Vec<RootCause> {
     let closed: BTreeSet<&Id> = known
         .facts
         .entries
@@ -98,12 +205,8 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Vec<RootCause
         .collect();
     let mut missing: BTreeMap<&Package, Gaps> = BTreeMap::new();
     let mut unresolved: BTreeMap<(String, Why), Gaps> = BTreeMap::new();
-    for one in seen {
-        if closed.contains(&one.site.id) {
-            continue;
-        }
-        let affected = reach.affected(one, known.functions);
-        if affected.is_empty() {
+    for (one, affected) in seen.iter().zip(affected) {
+        if closed.contains(&one.site.id) || affected.is_empty() {
             continue;
         }
         match &one.site.outcome {
@@ -268,7 +371,7 @@ fn entries(sites: &Gaps) -> String {
 }
 
 /// Why an unresolved site is a gap: its reason, but for a missing module,
-/// which is stage 1's error.
+/// whose import has a diagnostic of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Why {
     NoType,

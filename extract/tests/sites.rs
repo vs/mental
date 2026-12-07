@@ -120,7 +120,8 @@ fn fixtures() -> Project {
 }
 
 /// Resolves the project and checks what holds for every build: one anchor
-/// per site, each quote at its lines, and IDs unique.
+/// per site, each quote at its lines, and IDs unique. The diagnostics are
+/// the files' problems and those the gate finds with no pack.
 fn build(project: &Project) -> Result<(Sites, Vec<Diagnostic>), ResolveError> {
     let files: Vec<PythonFile> = project
         .files
@@ -137,7 +138,9 @@ fn build(project: &Project) -> Result<(Sites, Vec<Diagnostic>), ResolveError> {
         records: &records,
     };
     let analysis = analyse(&project.unit, &project.pins, &environment, &files, &[])?;
-    let (sites, diagnostics) = (analysis.sites().clone(), analysis.problems().to_vec());
+    let gated = analysis.gate(&analysis.facts(&[]), &project.pins, &[]);
+    let sites = analysis.sites().clone();
+    let diagnostics = [analysis.problems(), &gated.problems].concat();
     let ids: BTreeSet<&Id> = sites.sites.iter().map(|site| &site.id).collect();
     assert_eq!(ids.len(), sites.sites.len(), "every site has its own ID");
     let anchored: Vec<&Id> = sites.anchors.iter().map(|anchor| &anchor.id).collect();
@@ -271,8 +274,9 @@ fn a_syntax_error_says_where_and_what_to_do() {
     );
 }
 
+/// The fixtures register no entry point, so no import is reached.
 #[test]
-fn each_import_of_a_module_nowhere_is_a_module_missing_error_unless_guarded() {
+fn each_import_of_a_module_nowhere_is_an_error_where_reached_a_warning_elsewhere() {
     let (sites, diagnostics) = build(&fixtures()).unwrap();
     let missing: BTreeSet<&str> = sites
         .sites
@@ -287,10 +291,12 @@ fn each_import_of_a_module_nowhere_is_a_module_missing_error_unless_guarded() {
             .filter_map(|diagnostic| diagnostic.id.as_ref().map(Id::as_str))
             .collect()
     };
-    let (failing, optional) = (
+    let (failing, unreached, optional) = (
         reported(Code::ModuleMissing),
+        reported(Code::ModuleMissingUnreached),
         reported(Code::ModuleOptional),
     );
+    assert_eq!(failing, BTreeSet::new());
     assert_eq!(
         optional,
         BTreeSet::from([
@@ -300,8 +306,8 @@ fn each_import_of_a_module_nowhere_is_a_module_missing_error_unless_guarded() {
             "fx/unit:fx/site:resolve-optional-import-tuple-absent-thing",
         ])
     );
-    assert_eq!(&failing | &optional, missing);
-    assert!(failing.is_disjoint(&optional));
+    assert_eq!(&unreached | &optional, missing);
+    assert!(unreached.is_disjoint(&optional));
     let message = |id: &str| {
         &diagnostics
             .iter()
@@ -312,7 +318,8 @@ fn each_import_of_a_module_nowhere_is_a_module_missing_error_unless_guarded() {
     assert_eq!(
         message("fx/unit:fx/site:resolve-outcomes-import-nowhere"),
         "the import `nowhere` names a module that is neither under a root nor in the \
-         environment; run `uv sync`, or add the package that provides it with `uv add`"
+         environment; no entry point reaches it, so the build goes on; run `uv sync`, or add \
+         the package that provides it with `uv add`"
     );
     assert_eq!(
         message("fx/unit:fx/site:resolve-optional-import-fast-json"),
@@ -769,10 +776,23 @@ fn report_jobs_facts_equal_the_reference() {
         check_report_jobs_facts(&project, analysis, generated);
         let records = pack_records(generated);
         let facts = analysis.facts(&used(&records, generated));
+        let gated = analysis.gate(&facts, &project.pins, reached);
+        assert_eq!(gated.causes, [], "goal 1: the gate finds no counting gap");
+        let codes: Vec<(Code, &str)> = gated
+            .problems
+            .iter()
+            .map(|diagnostic| {
+                let id = diagnostic.id.as_ref().map_or("", Id::as_str);
+                (diagnostic.code, id)
+            })
+            .collect();
         assert_eq!(
-            analysis.gate(&facts.0, &project.pins, reached),
-            [],
-            "goal 1: the gate finds no counting gap"
+            codes,
+            [(
+                Code::ConfigOptional,
+                "reports/unit:reports/config:webhook-url"
+            )],
+            "`WEBHOOK_URL` is read at module level of `app.tasks`, which entry points reach"
         );
     });
 }
@@ -787,8 +807,8 @@ fn without_celerys_declaration_the_gate_fails_with_pack_missing() {
     };
     with_report_jobs_packs(&project, Some("celery"), |analysis, reached, generated| {
         let records = pack_records(generated);
-        let (facts, _) = analysis.facts(&used(&records, generated));
-        let gaps = analysis.gate(&facts, &project.pins, reached);
+        let facts = analysis.facts(&used(&records, generated));
+        let gaps = analysis.gate(&facts, &project.pins, reached).causes;
         let missing: Vec<&Diagnostic> = gaps
             .iter()
             .map(|gap| &gap.diagnostic)
@@ -834,7 +854,7 @@ fn used<'a>(records: &'a [Id], generated: &'a [Generated]) -> Vec<UsedPack<'a>> 
 fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[Generated]) {
     let records = pack_records(generated);
     let used = used(&records, generated);
-    let (facts, diagnostics) = analysis.facts(&used);
+    let facts = analysis.facts(&used);
     let reference = |name: &str| {
         fs::read_to_string(project.dir.join("model").join(name)).expect("the reference has it")
     };
@@ -858,20 +878,6 @@ fn check_report_jobs_facts(project: &Project, analysis: &Analysis, generated: &[
         .filter(|anchor| kinds.iter().any(|kind| anchor.id.as_str().contains(kind)))
         .collect();
     assert_eq!(jsonl::write(&facts.anchors), jsonl::write(&anchors));
-    let codes: Vec<(Code, &str)> = diagnostics
-        .iter()
-        .map(|diagnostic| {
-            let id = diagnostic.id.as_ref().map_or("", Id::as_str);
-            (diagnostic.code, id)
-        })
-        .collect();
-    assert_eq!(
-        codes,
-        [(
-            Code::ConfigOptional,
-            "reports/unit:reports/config:webhook-url"
-        )]
-    );
     let closed: BTreeSet<&str> = facts
         .entries
         .iter()

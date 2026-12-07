@@ -38,6 +38,7 @@ Error {"code":"lock-invalid","message":"m"}
 Error {"code":"lock-missing","message":"m"}
 Error {"code":"lock-version-unknown","message":"m"}
 Error {"code":"module-missing","message":"m"}
+Warning {"code":"module-missing-unreached","message":"m"}
 Warning {"code":"module-optional","message":"m"}
 Error {"code":"pack-invalid","message":"m"}
 Error {"code":"pack-missing","message":"m"}

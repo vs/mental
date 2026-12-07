@@ -34,8 +34,12 @@ pub enum Code {
     LockMissing,
     /// The `uv.lock` has a schema version this build does not read.
     LockVersionUnknown,
-    /// An import names a module found neither under a root nor in the environment.
+    /// An import an entry point reaches names a module found neither under
+    /// a root nor in the environment.
     ModuleMissing,
+    /// An import no entry point reaches, as in a development script, names
+    /// a module found neither under a root nor in the environment.
+    ModuleMissingUnreached,
     /// An import that a handler of `ImportError` or `ModuleNotFoundError`
     /// guards names a module found neither under a root nor in the
     /// environment, so the handler runs instead.
@@ -67,7 +71,7 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 18] = [
+    pub const ALL: [Code; 19] = [
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
@@ -78,6 +82,7 @@ impl Code {
         Code::LockMissing,
         Code::LockVersionUnknown,
         Code::ModuleMissing,
+        Code::ModuleMissingUnreached,
         Code::ModuleOptional,
         Code::PackInvalid,
         Code::PackMissing,
@@ -106,7 +111,10 @@ impl Code {
             | Code::ProjectMissing
             | Code::PythonVersionUnknown
             | Code::SiteUnresolved => Severity::Error,
-            Code::ConfigOptional | Code::ModuleOptional | Code::SyntaxError => Severity::Warning,
+            Code::ConfigOptional
+            | Code::ModuleMissingUnreached
+            | Code::ModuleOptional
+            | Code::SyntaxError => Severity::Warning,
         }
     }
 }

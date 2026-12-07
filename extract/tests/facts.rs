@@ -9,7 +9,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use mental_extract::{
-    Declaration, DistRecord, Environment, Facts, Generated, PythonFile, RootCause, UsedPack,
+    Declaration, DistRecord, Environment, Facts, Gated, Generated, PythonFile, RootCause, UsedPack,
     analyse, reached_packs, read_declaration,
 };
 use mental_model::{
@@ -178,23 +178,19 @@ fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
-/// The facts of `files` and their diagnostics, with [`FRAME`]'s pack.
+/// The facts of `files` and the gate's problems, with [`FRAME`]'s pack.
 fn analysed(files: &[(&str, &str)]) -> (Facts, Vec<Diagnostic>) {
-    let (facts, problems, _) = analysed_with(files, FRAME, true);
-    (facts, problems)
+    let (facts, gated) = analysed_with(files, FRAME, true);
+    (facts, gated.problems)
 }
 
-/// The facts of `files`, their diagnostics and the gate's, with the pack
-/// of `declaration`: generated, when `checked`, else its rules as written.
+/// The facts of `files` and what the gate finds, with the pack of
+/// `declaration`: generated, when `checked`, else its rules as written.
 /// `greet` is pinned with no declaration.
 /// The files are written to a project whose `.venv` links to the fixtures'
 /// environment: ty finds a module by listing its folder, so it must be on
 /// disk.
-fn analysed_with(
-    files: &[(&str, &str)],
-    declaration: &str,
-    checked: bool,
-) -> (Facts, Vec<Diagnostic>, Vec<Diagnostic>) {
+fn analysed_with(files: &[(&str, &str)], declaration: &str, checked: bool) -> (Facts, Gated) {
     let project = TempDir::new().expect("a temporary directory can be made");
     for (path, text) in files {
         let path = project.path().join(path);
@@ -290,11 +286,9 @@ fn analysed_with(
             pack,
         })
         .collect();
-    let (facts, problems) = analysis.facts(&used);
-    let mut gaps = analysis.gate(&facts, &pins, &reached);
-    gaps.sort_by(RootCause::order);
-    let gaps = gaps.into_iter().map(|gap| gap.diagnostic).collect();
-    (facts, problems, gaps)
+    let facts = analysis.facts(&used);
+    let gated = analysis.gate(&facts, &pins, &reached);
+    (facts, gated)
 }
 
 /// The facts of `files` and their diagnostics, one per line, each fact
@@ -570,6 +564,8 @@ fn an_option_set_twice_gives_no_setting() {
     assert_eq!(facts(&[("app.py", app)]), Vec::<String>::new());
 }
 
+/// No entry point reaches the reads, so `URL`, read with a default, is a
+/// record and no `config-optional`.
 #[test]
 fn configuration_reads_are_one_record_per_name() {
     let app = r#"import frame
@@ -598,7 +594,6 @@ read("_1")
         "  @app.py:5 HOME = environ[\"HOME\"]",
         r#"{"id":"config:url","name":"URL","required":false,"sites":["site:app-callee-read-0"]}"#,
         "  @app.py:4 URL = read(\"URL\", \"http://localhost\")",
-        "ConfigOptional every read of `URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing",
     ];
     assert_eq!(found, expected);
 }
@@ -821,7 +816,7 @@ fn an_exception_no_package_defines_is_left_out() {
     let declaration = "package = \"frame\"\nversions = \">=1\"\nclosed = true\n\
          [[effect]]\nsymbol = \"frame:now\"\neffect = \"clock\"\nraises = [\"app:Oops\"]\n";
     let app = "from frame import now\n\n\nclass Oops(Exception):\n    pass\n\n\nnow()\n";
-    let (facts, _, _) = analysed_with(&[("app.py", app)], declaration, false);
+    let (facts, _) = analysed_with(&[("app.py", app)], declaration, false);
     let effects: Vec<String> = jsonl::write(&facts.effects)
         .lines()
         .map(str::to_owned)
@@ -861,10 +856,24 @@ def helper():
 def unused(other):
     other.never()
 "#;
-    let (_, _, gaps) = analysed_with(&[("app.py", app)], FRAME, true);
-    let gaps: Vec<String> = gaps
-        .into_iter()
-        .map(|gap| format!("{:?} {}", gap.code, gap.message.replace("fx/unit:fx/", "")))
+    let (_, mut gated) = analysed_with(&[("app.py", app)], FRAME, true);
+    gated.causes.sort_by(RootCause::order);
+    let line = |diagnostic: &Diagnostic| {
+        let message = diagnostic.message.replace("fx/unit:fx/", "");
+        format!("{:?} {message}", diagnostic.code)
+    };
+    let problems: Vec<String> = gated.problems.iter().map(line).collect();
+    assert_eq!(
+        problems,
+        [
+            "ModuleMissing the import `gone` names a module that is neither under a root nor in \
+             the environment; run `uv sync`, or add the package that provides it with `uv add`"
+        ]
+    );
+    let gaps: Vec<String> = gated
+        .causes
+        .iter()
+        .map(|gap| line(&gap.diagnostic))
         .collect();
     let route = "it can affect the entry points `entry:route-app-handle`";
     assert_eq!(

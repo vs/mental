@@ -54,7 +54,7 @@ fn task(slug: &str, handler: Definition) -> Entry {
     }
 }
 
-/// The diagnostics of the gate over `sites`, each in its scope with its
+/// The root causes of the gate over `sites`, each in its scope with its
 /// binding's definition, given `facts`.
 fn run(sites: &[(Site, Definition, Option<&str>, Option<&str>)], facts: &Facts) -> Vec<String> {
     run_slotted(sites, facts, &[])
@@ -67,6 +67,43 @@ fn run_slotted(
     facts: &Facts,
     slotted: &[&str],
 ) -> Vec<String> {
+    let mut gaps = gated(sites, &[], facts, slotted).causes;
+    gaps.sort_by(RootCause::order);
+    lines(gaps.into_iter().map(|gap| gap.diagnostic))
+}
+
+/// The problems the gate finds over `sites`, of which those whose slugs
+/// are `guarded` are guarded, given `facts`.
+fn warned(
+    sites: &[(Site, Definition, Option<&str>, Option<&str>)],
+    guarded: &[&str],
+    facts: &Facts,
+) -> Vec<String> {
+    lines(gated(sites, guarded, facts, &[]).problems)
+}
+
+fn lines(diagnostics: impl IntoIterator<Item = Diagnostic>) -> Vec<String> {
+    diagnostics
+        .into_iter()
+        .map(|diagnostic| {
+            format!(
+                "{:?} {}: {}",
+                diagnostic.code,
+                diagnostic.id.unwrap(),
+                diagnostic.message
+            )
+        })
+        .collect()
+}
+
+/// The gate over `sites`; an import's module is written as the name it
+/// binds.
+fn gated(
+    sites: &[(Site, Definition, Option<&str>, Option<&str>)],
+    guarded: &[&str],
+    facts: &Facts,
+    slotted: &[&str],
+) -> Gated {
     let slotted: BTreeSet<&str> = slotted.iter().copied().collect();
     let seen: Vec<Seen> = sites
         .iter()
@@ -75,6 +112,10 @@ fn run_slotted(
             within,
             binding: None,
             bound: *bound,
+            written: bound.unwrap_or_default(),
+            guarded: guarded
+                .iter()
+                .any(|slug| site.id == id(&format!("site:{slug}"))),
         })
         .collect();
     let functions = BTreeSet::from([
@@ -85,6 +126,7 @@ fn run_slotted(
         at("app.jobs", "unused.inner"),
         at("app.api", "Store.__init__"),
         at("app.db", "setup"),
+        at("tests.test_api", "test_handle"),
     ]);
     let packages = BTreeMap::from([
         (Package::Pin(id("pin:lib")), ("lib".to_owned(), true)),
@@ -106,19 +148,7 @@ fn run_slotted(
         slotted: &slotted,
         binding: &binding,
     };
-    let mut gaps = gate(&seen, &known);
-    gaps.sort_by(RootCause::order);
-    gaps.into_iter()
-        .map(|gap| gap.diagnostic)
-        .map(|diagnostic| {
-            format!(
-                "{:?} {}: {}",
-                diagnostic.code,
-                diagnostic.id.unwrap(),
-                diagnostic.message
-            )
-        })
-        .collect()
+    gate(&seen, &known)
 }
 
 /// A route handled by `app.api:handle`, which calls `helper`, and a task
@@ -619,6 +649,167 @@ fn gaps_are_ordered_by_sites_then_entry_points_then_diagnostic() {
             "app/unit:app/site:b",
             "app/unit:app/site:a",
             "app/unit:app/site:d"
+        ]
+    );
+}
+
+/// An import of `module`, binding it, in the scope `within`, whose site
+/// is `slug`.
+fn import(slug: &str, within: Definition, module: &'static str) -> Scattered {
+    (
+        site(slug, SiteKind::Import, unresolved(Reason::MissingModule)),
+        within,
+        None,
+        Some(module),
+    )
+}
+
+const MISSING: &str = "names a module that is neither under a root nor in the environment";
+const FIX_MISSING: &str = "run `uv sync`, or add the package that provides it with `uv add`";
+
+#[test]
+fn a_missing_module_an_entry_point_reaches_is_an_error() {
+    let sites = [
+        import("gone", at("app.api", ""), "gone"),
+        import("lost", at("app.api", "helper"), "lost"),
+    ];
+    assert_eq!(
+        warned(&sites, &[], &facts()),
+        [
+            format!(
+                "ModuleMissing app/unit:app/site:gone: the import `gone` {MISSING}; {FIX_MISSING}"
+            ),
+            format!(
+                "ModuleMissing app/unit:app/site:lost: the import `lost` {MISSING}; {FIX_MISSING}"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_missing_module_no_entry_point_reaches_is_a_warning() {
+    let sites = [
+        import("script", at("app.other", ""), "gone"),
+        import("unused", at("app.jobs", "unused"), "lost"),
+    ];
+    let unreached = |slug: &str, module: &str| {
+        format!(
+            "ModuleMissingUnreached app/unit:app/site:{slug}: the import `{module}` {MISSING}; \
+             no entry point reaches it, so the build goes on; {FIX_MISSING}"
+        )
+    };
+    let expected = [unreached("script", "gone"), unreached("unused", "lost")];
+    assert_eq!(warned(&sites, &[], &facts()), expected);
+    assert_eq!(
+        warned(&sites, &[], &Facts::default()),
+        expected,
+        "a unit with no entry point reaches no import"
+    );
+}
+
+#[test]
+fn a_guarded_missing_module_stays_optional() {
+    let sites = [
+        import("fast", at("app.api", ""), "fast_json"),
+        import("faster", at("app.other", ""), "faster_json"),
+    ];
+    let optional = |slug: &str, module: &str| {
+        format!(
+            "ModuleOptional app/unit:app/site:{slug}: the import `{module}` {MISSING}; the \
+             handler that guards it runs instead; add the package with `uv add` if the code \
+             needs it"
+        )
+    };
+    assert_eq!(
+        warned(&sites, &["fast", "faster"], &facts()),
+        [
+            optional("fast", "fast_json"),
+            optional("faster", "faster_json")
+        ],
+        "reached or not"
+    );
+}
+
+/// Review Focus 4: the module of the route's handler imports `app.util`,
+/// whose top line imports a module that is nowhere.
+#[test]
+fn an_import_at_module_level_of_an_imported_module_is_reached() {
+    let sites = [
+        (
+            site(
+                "import-util",
+                SiteKind::Import,
+                Outcome::Resolved(at("app.util", "")),
+            ),
+            at("app.api", ""),
+            None,
+            None,
+        ),
+        import("gone", at("app.util", ""), "gone"),
+    ];
+    assert_eq!(
+        warned(&sites, &[], &facts()),
+        [format!(
+            "ModuleMissing app/unit:app/site:gone: the import `gone` {MISSING}; {FIX_MISSING}"
+        )]
+    );
+}
+
+/// The facts of [`facts`] with `URL`, which has a default everywhere and
+/// is read at `sites`; `HOME` is required and read in the route's handler.
+fn with_optional_read(sites: &[&str]) -> Facts {
+    let mut facts = facts();
+    facts.configs.push(Config {
+        id: id("config:url"),
+        name: "URL".to_owned(),
+        required: false,
+        sites: sites
+            .iter()
+            .map(|slug| id(&format!("site:{slug}")))
+            .collect(),
+        source: Source::Extractor,
+    });
+    facts
+}
+
+/// A read of a configuration value in a test, one in the route's helper,
+/// and the read of `HOME`.
+fn reads() -> Vec<Scattered> {
+    let read = |slug: &str, within: Definition| {
+        (
+            site(slug, SiteKind::Callee, external("lib")),
+            within,
+            None,
+            None,
+        )
+    };
+    vec![
+        read("in-test", at("tests.test_api", "test_handle")),
+        read("in-helper", at("app.api", "helper")),
+        read("closed", at("app.api", "handle")),
+    ]
+}
+
+#[test]
+fn an_optional_read_only_a_test_reaches_gives_no_warning() {
+    assert_eq!(
+        warned(&reads(), &[], &with_optional_read(&["in-test"])),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn an_optional_read_an_entry_point_reaches_warns() {
+    assert_eq!(
+        warned(
+            &reads(),
+            &[],
+            &with_optional_read(&["in-test", "in-helper"])
+        ),
+        [
+            "ConfigOptional app/unit:app/config:url: every read of `URL` has a default, so the \
+             model carries both the case where it is set and the case where it is not; nothing \
+             needs fixing"
         ]
     );
 }

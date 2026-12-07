@@ -158,10 +158,10 @@ fn stage_two(
                 pack,
             })
             .collect();
-        let (facts, problems) = analysis.facts(&used);
-        found
-            .causes
-            .extend(analysis.gate(&facts, &model.pins, &reached));
+        let facts = analysis.facts(&used);
+        let gated = analysis.gate(&facts, &model.pins, &reached);
+        found.causes.extend(gated.causes);
+        found.diagnostics.extend(gated.problems);
         let obligations = extract_obligations(unit, &files);
         found.sites.sites.extend(sites.sites.iter().cloned());
         found.sites.anchors.extend(sites.anchors.iter().cloned());
@@ -180,7 +180,6 @@ fn stage_two(
         found
             .packs
             .extend(packs.into_iter().map(|(record, _)| record));
-        found.diagnostics.extend(problems);
     }
     Ok(found)
 }

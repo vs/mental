@@ -21,16 +21,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use mental_model::{
-    Anchor, BuildUnit, Call, Checker, Code, Config, Definition, Diagnostic, Effect, EffectKind,
-    Entry, External, Field, Kind, Obligation, ObligationKind, Outcome, Package, Pin, Reason,
-    RuleKind, Setting, Site, SiteKind, Slug, Source, Touched, slugify,
+    Anchor, BuildUnit, Call, Checker, Config, Definition, Diagnostic, Effect, EffectKind, Entry,
+    External, Field, Kind, Obligation, ObligationKind, Outcome, Package, Pin, RuleKind, Setting,
+    Site, SiteKind, Slug, Source, Touched, slugify,
 };
 use ruff_text_size::{TextLen, TextRange, TextSize};
 
 use crate::pack::{self, Declared, Generated, Installed};
 
 pub use facts::UsedPack;
-pub use gate::RootCause;
+pub use gate::{Gated, RootCause};
 pub use resolve::ResolveError;
 
 /// One Python file of a build unit, as read from the project directory.
@@ -94,14 +94,17 @@ struct Located<'a> {
     binding: Option<TextSize>,
     /// For an import, the name it binds.
     bound: Option<String>,
+    /// The name as the code writes it: for an import, the module.
+    written: String,
+    /// Whether a handler of a failed import guards it.
+    guarded: bool,
 }
 
 /// Opens the unit's files in ty, with a file that names every definition
 /// `declarations` name, and lists and resolves every reference site. A file
 /// that does not parse gives a `syntax-error` per error, and the sites of
-/// the tree the parser recovered; an import of a module that is nowhere
-/// gives a `module-missing`, or a `module-optional` when a handler of a
-/// failed import guards it.
+/// the tree the parser recovered; an import of a module that is nowhere is
+/// for [`Analysis::gate`] to report, as it needs the entry points.
 ///
 /// # Errors
 ///
@@ -162,7 +165,6 @@ pub fn analyse<'a>(
     let mut located = Vec::new();
     for (site, slug) in found.into_iter().zip(slugs) {
         let id = unit.id.child(Kind::Site, &slug);
-        problems.extend(missing_module(&site, &id));
         let (path, text) = (site.file.path, site.file.text);
         sites.anchors.push(crate::anchor::anchor(
             id.clone(),
@@ -177,6 +179,8 @@ pub fn analyse<'a>(
             within: site.within,
             binding: site.binding,
             bound: site.bound,
+            written: site.written,
+            guarded: site.guarded,
         });
         sites.sites.push(Site {
             id,
@@ -197,40 +201,6 @@ pub fn analyse<'a>(
         sites,
         located,
         problems,
-    })
-}
-
-/// The `module-missing`, or the `module-optional` when a handler of a
-/// failed import guards it, of `site`, whose ID is `id`, when it imports a
-/// module that is nowhere.
-fn missing_module(site: &Found, id: &mental_model::Id) -> Option<Diagnostic> {
-    if site.outcome
-        != (Outcome::Unresolved {
-            reason: Reason::MissingModule,
-        })
-    {
-        return None;
-    }
-    let (code, fix) = if site.guarded {
-        (
-            Code::ModuleOptional,
-            "the handler that guards it runs instead; add the package with `uv add` if the code needs it",
-        )
-    } else {
-        (
-            Code::ModuleMissing,
-            "run `uv sync`, or add the package that provides it with `uv add`",
-        )
-    };
-    Some(Diagnostic {
-        id: Some(id.clone()),
-        code,
-        at: None,
-        message: format!(
-            "the import `{}` names a module that is neither under a root nor in the \
-             environment; {fix}",
-            site.written
-        ),
     })
 }
 
@@ -426,16 +396,14 @@ type Ask<'a> = Box<dyn Fn(TextSize) -> BTreeSet<Outcome> + 'a>;
 
 impl Analysis<'_> {
     /// The unit's facts, from its sites, its syntax and the rules of
-    /// `packs`. A configuration read with a default gives a
-    /// `config-optional`. Where two facts would have one ID, neither is
-    /// written.
+    /// `packs`. Where two facts would have one ID, neither is written.
     ///
     /// # Panics
     ///
     /// When a file is not a `.py` file under one of the unit's roots, as
     /// [`analyse`].
     #[must_use]
-    pub fn facts(&self, packs: &[UsedPack]) -> (Facts, Vec<Diagnostic>) {
+    pub fn facts(&self, packs: &[UsedPack]) -> Facts {
         let rules = facts::Rules::new(packs);
         let trees: Vec<_> = self
             .files
@@ -479,7 +447,7 @@ impl Analysis<'_> {
             .collect();
         let lookup = lookup::Lookup::new(&contexts, &syntaxes);
         let mut found = Facts::default();
-        let (configs_at, problems) = self.declared_facts(&contexts, &syntaxes, &lookup, &mut found);
+        let configs_at = self.declared_facts(&contexts, &syntaxes, &lookup, &mut found);
         let raised = self.raised(packs);
         let known = effects::Known {
             lookup: &lookup,
@@ -521,19 +489,19 @@ impl Analysis<'_> {
         found.effects.sort();
         found.fields.sort();
         found.anchors.sort();
-        (found, problems)
+        found
     }
 
     /// The entry points, settings, configuration reads and calls of the
     /// unit, added to `found`, with the configuration read at each place,
-    /// by file and range, and the problems of the reads.
+    /// by file and range.
     fn declared_facts(
         &self,
         contexts: &[facts::Context],
         syntaxes: &[facts::Syntax],
         lookup: &lookup::Lookup,
         found: &mut Facts,
-    ) -> (effects::ConfigsAt, Vec<Diagnostic>) {
+    ) -> effects::ConfigsAt {
         let functions: BTreeSet<Definition> = syntaxes
             .iter()
             .flat_map(|syntax| syntax.functions.keys().cloned())
@@ -571,9 +539,9 @@ impl Analysis<'_> {
         entries::schedules(scheduled, &self.unit.id, &mut entries);
         entries.finish(&mut found.entries, &mut found.anchors);
         settings.finish(&mut found.settings, &mut found.anchors);
-        let problems = config::records(reads, &self.unit.id, found);
+        config::records(reads, &self.unit.id, found);
         calls::edges(made, &self.unit.id, found);
-        (configs_at, problems)
+        configs_at
     }
 
     /// What tests each stored field: each condition that reads it, and each
@@ -671,19 +639,22 @@ fn first(mut answers: Vec<BTreeSet<Outcome>>) -> BTreeSet<Outcome> {
 
 impl Analysis<'_> {
     /// The gate (specification 6.4): a diagnostic per root cause of the
-    /// counting gaps among the unit's sites, with the size of its effect, given its `facts`, the `pins`
-    /// it was opened with and the packages with a declaration it
-    /// `reached`. A gap whose package has no declaration is `pack-missing`;
-    /// one that is unresolved is `site-unresolved`, grouped by the binding
-    /// it goes through. A unit with sites and no entry point is
-    /// `entry-missing` alone.
+    /// counting gaps among the unit's sites, with the size of its effect,
+    /// given its `facts`, the `pins` it was opened with and the packages
+    /// with a declaration it `reached`. A gap whose package has no
+    /// declaration is `pack-missing`; one that is unresolved is
+    /// `site-unresolved`, grouped by the binding it goes through. A unit
+    /// with sites and no entry point is `entry-missing` alone. Beside the
+    /// gaps, the problems that keep to what an entry point reaches: an
+    /// import of a module that is nowhere, and a configuration value read
+    /// with a default everywhere.
     ///
     /// # Panics
     ///
     /// When a file is not a `.py` file under one of the unit's roots, as
     /// [`analyse`].
     #[must_use]
-    pub fn gate(&self, facts: &Facts, pins: &[Pin], reached: &[Reached]) -> Vec<RootCause> {
+    pub fn gate(&self, facts: &Facts, pins: &[Pin], reached: &[Reached]) -> Gated {
         let functions: BTreeSet<Definition> = self
             .files
             .iter()
@@ -729,6 +700,8 @@ impl Analysis<'_> {
                 within: &located.within,
                 binding: located.binding.map(|at| (located.path, at)),
                 bound: located.bound.as_deref(),
+                written: &located.written,
+                guarded: located.guarded,
             })
             .collect();
         let binding = |one: &gate::Seen| -> Option<String> {
