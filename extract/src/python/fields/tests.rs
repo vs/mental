@@ -63,6 +63,7 @@ fn a_field_is_tracked_when_tested_and_changed_after_its_row_is_made() {
                 range: TextRange::default(),
                 implicit: by_library.then_some(&implicit),
                 default: None,
+                key: false,
                 unique: false,
                 pack: UsedPack {
                     record: &record,

@@ -89,7 +89,7 @@ Of the other conditions in report-jobs, three compare a stored field: `report.st
 
 ### 1.3 The stored classes
 
-A new fact kind, `stored`, one per stored class: its unique fields and its version column, which the composition check and the guards need and no fact held. `id = Column(String, primary_key=True)` and `idempotency_key = Column(String, unique=True, …)` are unique by the store rule's `unique_by`.
+A new fact kind, `stored`, one per stored class: its unique fields and its version column, which the composition check and the guards need and no fact held. `id = Column(String, primary_key=True)` and `idempotency_key = Column(String, unique=True, …)` are unique by the store rule's `key_by`, as the whole primary key, and `unique_by`.
 
 ```json
 {"id":"U/stored:app-models-order","class":{"module":"app.models","name":"Order"},"unique":["id"],

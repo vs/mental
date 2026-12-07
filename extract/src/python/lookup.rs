@@ -27,6 +27,8 @@ pub(super) struct Stored<'a> {
     /// What the store rule's `default_by` gives in its call: the value
     /// the library gives it when the constructor call leaves it out.
     pub(super) default: Option<&'a Expr>,
+    /// Whether the store rule's `key_by` is `True` in its call.
+    pub(super) key: bool,
     /// Whether a keyword of the store rule's `unique_by` is `True` in its call.
     pub(super) unique: bool,
     pub(super) pack: UsedPack<'a>,
@@ -40,6 +42,7 @@ pub(super) struct Store<'a> {
     field: &'a Definition,
     written_by: Option<&'a Selector>,
     default_by: Option<&'a Selector>,
+    key_by: Option<&'a Selector>,
     unique_by: &'a BTreeSet<Selector>,
     pub(super) version_by: Option<&'a VersionBy>,
     pub(super) pack: UsedPack<'a>,
@@ -243,10 +246,12 @@ impl<'a> Lookup<'a> {
                         Value::Definition(_) | Value::Text(_) => None,
                     }
                 });
-                let unique = store.unique_by.iter().any(|selector| {
+                let set = |selector: &Selector| {
                     select(selector, &place, context.text).and_then(|value| value.boolean())
                         == Some(true)
-                });
+                };
+                let key = store.key_by.is_some_and(set);
+                let unique = store.unique_by.iter().any(set);
                 self.fields.insert(
                     ((*class).clone(), attribute.to_owned()),
                     Stored {
@@ -254,6 +259,7 @@ impl<'a> Lookup<'a> {
                         range: *range,
                         implicit,
                         default,
+                        key,
                         unique,
                         pack: store.pack,
                     },
@@ -283,6 +289,7 @@ impl<'a> Lookup<'a> {
                 field,
                 written_by,
                 default_by,
+                key_by,
                 unique_by,
                 version_by,
                 ..
@@ -295,6 +302,7 @@ impl<'a> Lookup<'a> {
                 field,
                 written_by: written_by.as_ref(),
                 default_by: default_by.as_ref(),
+                key_by: key_by.as_ref(),
                 unique_by,
                 version_by: version_by.as_ref(),
                 pack: *pack,

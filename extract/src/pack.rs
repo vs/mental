@@ -303,6 +303,7 @@ struct StoreRow {
     field: String,
     written_by: Option<Selector>,
     default_by: Option<Selector>,
+    key_by: Option<Selector>,
     #[serde(default)]
     unique_by: BTreeSet<Selector>,
     unique_raises: Option<String>,
@@ -451,6 +452,7 @@ impl StoreRow {
             field: definition(&self.field)?,
             written_by: self.written_by.clone(),
             default_by: self.default_by.clone(),
+            key_by: self.key_by.clone(),
             unique_by: self.unique_by.clone(),
             unique_raises: raised(&self.unique_raises)?,
             version_by: self.version_by.clone(),

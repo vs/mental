@@ -1,6 +1,7 @@
 //! Stored classes: one `stored` fact per class a store rule stores, with
-//! the stored fields its rule's `unique_by` makes unique and the field its
-//! `version_by` names as its version column.
+//! the stored fields its rule's `unique_by` makes unique, the field its
+//! `key_by` makes the whole primary key, and the field its `version_by`
+//! names as its version column.
 
 use std::collections::BTreeSet;
 
@@ -19,12 +20,23 @@ pub(super) fn stored(unit: &Id, lookup: &Lookup) -> Vec<(Stored, usize, TextRang
         .iter()
         .map(|(class, store)| {
             let (file, range) = lookup.stored_at[class];
-            let unique: BTreeSet<String> = lookup
-                .fields
-                .iter()
-                .filter(|((owner, _), field)| owner == class && field.unique)
+            let own = || {
+                lookup
+                    .fields
+                    .iter()
+                    .filter(|((owner, _), _)| owner == class)
+            };
+            let key: Vec<&String> = own()
+                .filter(|(_, field)| field.key)
+                .map(|((_, name), _)| name)
+                .collect();
+            let mut unique: BTreeSet<String> = own()
+                .filter(|(_, field)| field.unique)
                 .map(|((_, name), _)| name.clone())
                 .collect();
+            if let [only] = key[..] {
+                unique.insert(only.clone());
+            }
             let slug = slugify(&format!("{}.{}", class.module, class.name))
                 .expect("a class's name is an identifier, so it has a slug");
             let stored = Stored {

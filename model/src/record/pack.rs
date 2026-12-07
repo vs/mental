@@ -97,6 +97,10 @@ pub enum RuleKind {
         /// constructor call leaves out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         default_by: Option<Selector>,
+        /// The keyword of `field` that makes the field part of the primary
+        /// key when `True`: a key of one field makes it unique.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key_by: Option<Selector>,
         /// The keywords of `field` that make the field unique when `True`.
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         unique_by: BTreeSet<Selector>,

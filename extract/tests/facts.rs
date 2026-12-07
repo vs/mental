@@ -91,7 +91,8 @@ symbol = "frame:store"
 field = "frame:Column"
 written_by = "kw:onupdate"
 default_by = "kw:default"
-unique_by = ["kw:primary_key", "kw:unique"]
+key_by = "kw:primary_key"
+unique_by = ["kw:unique"]
 unique_raises = "frame:Error"
 version_by = { attribute = "__mapper_args__", key = "version_id_col" }
 version_raises = "frame:Error"
@@ -1165,6 +1166,36 @@ fn r3_a_primary_key_and_a_unique_column_are_unique_fields() {
             "  @models.py:11 class Item(Base):",
             r#"{"id":"stored:models-made","class":{"module":"models","name":"Made"},"unique":["id"],"rule":"frame/rule:store-frame-store"}"#,
             "  @models.py:20 class Made(Base):",
+        ]
+    );
+}
+
+/// A primary key of one column makes it unique; one over two columns
+/// makes neither unique alone, as a user is in many groups.
+#[test]
+fn r3_a_primary_key_over_two_columns_makes_neither_unique() {
+    let models = r"from frame import Column, store
+
+Base = store()
+
+
+class Membership(Base):
+    user_id = Column(str, primary_key=True)
+    group_id = Column(str, primary_key=True)
+    role = Column(str, unique=True)
+
+
+class User(Base):
+    id = Column(str, primary_key=True)
+    other = Column(str, primary_key=False)
+";
+    assert_eq!(
+        stored(&[("models.py", models)]),
+        [
+            r#"{"id":"stored:models-membership","class":{"module":"models","name":"Membership"},"unique":["role"],"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:6 class Membership(Base):",
+            r#"{"id":"stored:models-user","class":{"module":"models","name":"User"},"unique":["id"],"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:12 class User(Base):",
         ]
     );
 }
