@@ -316,7 +316,7 @@ fn f5_never_reads_outside_project() {
     write(root.path(), "outside.txt", "outside");
     write(&dir, "src/ok.py", "ok\n");
     symlink(root.path().join("outside.txt"), dir.join("link.txt")).unwrap();
-    write(&dir, ".mental/model/format.json", "{\"version\":2}\n");
+    write(&dir, ".mental/model/format.json", "{\"version\":3}\n");
     let anchors = [
         ("a", "../outside.txt"),
         ("b", "/etc/passwd"),

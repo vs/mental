@@ -158,7 +158,7 @@ fn anchors() -> Vec<Anchor> {
 
 #[test]
 fn format_version() {
-    insta::assert_snapshot!(jsonl::format_json(), @r#"{"version":2}"#);
+    insta::assert_snapshot!(jsonl::format_json(), @r#"{"version":3}"#);
 }
 
 #[test]

@@ -130,7 +130,7 @@ fn revision_lists_only_files_that_are_there() {
     fs::create_dir_all(root.path().join(".mental/model")).unwrap();
     fs::write(
         root.path().join(".mental/model/format.json"),
-        "{\"version\":2}\n",
+        "{\"version\":3}\n",
     )
     .unwrap();
     let revision = revision(root.path());

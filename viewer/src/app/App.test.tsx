@@ -223,7 +223,7 @@ test("a scene laid out for a view already left is not shown", async () => {
 test("f6: a folder dropped on the page is shown instead", async () => {
   await shown();
   const files: Record<string, string> = {
-    ".mental/model/format.json": '{"version":2}\n',
+    ".mental/model/format.json": '{"version":3}\n',
   };
   const entry = {
     isDirectory: true,

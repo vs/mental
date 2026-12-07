@@ -163,7 +163,7 @@ fn read_format_rejects_another_version() {
     assert_eq!(error, FormatError::Version { found: 1 });
     assert_eq!(
         error.to_string(),
-        "the model is in format version 1 and this build reads version 2; \
+        "the model is in format version 1 and this build reads version 3; \
          run `mentalc build` to write the model again"
     );
 }

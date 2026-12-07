@@ -42,7 +42,7 @@ test("f3_core_error_carries_the_message", () => {
       : file,
   );
   expect(error(files)).toBe(
-    "the model is in format version 1 and this build reads version 2; run `mentalc build` to write the model again",
+    "the model is in format version 1 and this build reads version 3; run `mentalc build` to write the model again",
   );
 });
 

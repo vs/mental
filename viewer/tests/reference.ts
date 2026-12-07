@@ -22,7 +22,7 @@ export function project(example: Example): Source[] {
   const read = (path: string) => repositoryFile(`examples/${example}/${path}`);
   const anchors = read("model/anchors.jsonl");
   const files: Source[] = [
-    { path: ".mental/model/format.json", text: '{"version":2}\n' },
+    { path: ".mental/model/format.json", text: '{"version":3}\n' },
     { path: ".mental/diagnostics.jsonl", text: "" },
     { path: ".mental/anchors.jsonl", text: anchors },
   ];

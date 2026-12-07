@@ -123,7 +123,7 @@ fn f3_rejects_other_format() {
     format.1 = "{\"version\":1}\n".to_owned();
     assert_eq!(
         build(&files).unwrap_err(),
-        "the model is in format version 1 and this build reads version 2; run `mentalc build` \
+        "the model is in format version 1 and this build reads version 3; run `mentalc build` \
          to write the model again"
     );
 }
