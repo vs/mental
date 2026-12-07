@@ -113,6 +113,36 @@ fn flow(steps: &str) -> String {
     )
 }
 
+/// A write of `Item.status` in `app.jobs.<function>` that writes the
+/// members `names`, with `raises` written after its values.
+fn callee_write(function: &str, slug: &str, names: &[&str], raises: &str) -> String {
+    format!(
+        r#"{{"id":"app/unit:app/effect:app-jobs-{function}-{slug}","site":"app/unit:app/site:app-jobs-{function}-{slug}","in":{{"module":"app.jobs","name":"{function}"}},"kind":"write","pending":true,"on":{{"store":{{"class":{{"module":"app.models","name":"Item"}},"field":"status"}}}},"values":{}{raises},"source":"extractor"}}"#,
+        members(names)
+    )
+}
+
+/// The site of `app.jobs.build`'s call of `app.jobs.<function>`.
+fn call_site(function: &str) -> String {
+    format!(
+        r#"{{"id":"app/unit:app/site:app-jobs-build-callee-{function}","kind":"callee","outcome":{{"resolved":{{"module":"app.jobs","name":"{function}"}}}},"checker":{{"name":"ty","version":"0"}},"source":"extractor"}}"#
+    )
+}
+
+/// The flow of `app.jobs.<function>`, in whose `steps` `"ob:"` stands for
+/// one obligation and `effect:` for the effects of the function.
+fn callee_flow(function: &str, steps: &str) -> String {
+    let steps = steps
+        .replace(r#""ob:""#, r#""app/unit:app/ob:app-jobs-callee""#)
+        .replace(
+            r#""effect:"#,
+            &format!(r#""app/unit:app/effect:app-jobs-{function}-"#),
+        );
+    format!(
+        r#"{{"id":"app/unit:app/flow:app-jobs-{function}","in":{{"module":"app.jobs","name":"{function}"}},"steps":{steps},"source":"extractor"}}"#
+    )
+}
+
 /// What stage 3 derives from `lines`, with the task `build` and the stored
 /// class `Item`.
 fn derived_with_build(lines: &[String]) -> Mechanical {
@@ -130,7 +160,8 @@ fn short(value: &Written) -> &str {
 }
 
 /// The one machine derived, its transitions each as `from -> to by`, `?`
-/// for an unknown value and `by` the effect's slug after its function's.
+/// for an unknown value and `by` the effect's slug after `app.jobs.build`'s,
+/// or after `app.jobs`' for another function's.
 fn transitions(mechanical: &Mechanical) -> Vec<String> {
     let [machine] = mechanical.machines.as_slice() else {
         panic!("one machine, not {:?}", mechanical.machines);
@@ -145,8 +176,11 @@ fn transitions(mechanical: &Mechanical) -> Vec<String> {
                 TransitionFrom::Value(value) => short(value),
             };
             let to = transition.to.as_ref().map_or("?", short);
-            let by = transition.by.as_str().rsplit("app-jobs-build-").next();
-            format!("{from} -> {to} by {}", by.unwrap())
+            let by = transition.by.as_str().rsplit("effect:app-jobs-").next();
+            format!(
+                "{from} -> {to} by {}",
+                by.unwrap().trim_start_matches("build-")
+            )
         })
         .collect()
 }
@@ -444,6 +478,170 @@ fn a_write_of_two_values_is_two_transitions() {
             "RUNNING -> PENDING by write-0",
         ]
     );
+}
+
+/// A call leaves what its callee's writes of the variable can leave:
+/// `mark()` writes `RUNNING` on every path, so only `RUNNING`; `maybe()`
+/// writes `FAILED` on one path, so `FAILED` or what held before; and
+/// `fail()`, which raises after it writes `DONE`, `DONE` or what held
+/// before on its exception edge. The callees' own writes lie in no
+/// behavior.
+#[test]
+fn a_call_whose_callee_writes_the_variable_establishes_what_it_writes() {
+    let mechanical = derived_with_build(&[
+        r#"{"id":"app/unit:app/field:app-models-item-status","owner":{"module":"app.models","name":"Item"},"name":"status","writes":["app/unit:app/effect:app-jobs-build-write-0","app/unit:app/effect:app-jobs-build-write-1","app/unit:app/effect:app-jobs-build-write-2","app/unit:app/effect:app-jobs-fail-write","app/unit:app/effect:app-jobs-mark-write","app/unit:app/effect:app-jobs-maybe-write"],"source":"extractor"}"#.to_owned(),
+        test("condition-pending", "ne", &["PENDING"]),
+        ob("exit-return", "exit"),
+        ob("handler", "handler"),
+        write("write-0", &["DONE"]),
+        write("write-1", &["PENDING"]),
+        write("write-2", &["RUNNING"]),
+        callee_write("mark", "write", &["RUNNING"], ""),
+        callee_write("maybe", "write", &["FAILED"], ""),
+        callee_write("fail", "write", &["DONE"], &format!(r#","raises":[{TIMEOUT}]"#)),
+        call_site("mark"),
+        call_site("maybe"),
+        call_site("fail"),
+        callee_flow("mark", r#"[{"effect":"effect:write"}]"#),
+        callee_flow(
+            "maybe",
+            r#"[{"if":{"test":{"ob":"ob:"},"then":[{"effect":"effect:write"}]}}]"#,
+        ),
+        callee_flow("fail", r#"[{"effect":"effect:write"}]"#),
+        flow(
+            r#"[
+            {"if":{"test":{"ob":"ob:condition-pending"},"then":[{"return":"ob:exit-return"}]}},
+            {"call":"app/unit:app/site:app-jobs-build-callee-mark"},
+            {"effect":"effect:write-0"},
+            {"call":"app/unit:app/site:app-jobs-build-callee-maybe"},
+            {"effect":"effect:write-1"},
+            {"try":{"body":[{"call":"app/unit:app/site:app-jobs-build-callee-fail"}],"handlers":[
+                {"ob":"ob:handler","body":[{"effect":"effect:write-2"}]}
+            ]}}
+        ]"#,
+        ),
+    ]);
+    assert_eq!(
+        transitions(&mechanical),
+        [
+            "any -> DONE by fail-write",
+            "any -> FAILED by maybe-write",
+            "any -> RUNNING by mark-write",
+            "DONE -> PENDING by write-1",
+            "DONE -> RUNNING by write-2",
+            "FAILED -> PENDING by write-1",
+            "PENDING -> RUNNING by write-2",
+            "RUNNING -> DONE by write-0",
+        ]
+    );
+}
+
+/// Each callee below writes `RUNNING`, and `build` writes `PENDING` after
+/// each call: the write starts from `RUNNING` alone when the callee writes
+/// on every path to its return, and from `PENDING` too when one path to
+/// its end or to a `return` passes no write. A `raise` ends no such path,
+/// an `assert` that holds goes on, a loop may not turn, a `try` writes on
+/// every path when its body and every handler do or its `finally` does, a
+/// `match` may match no case, and a call that recurses returns only
+/// through a path that writes. Nothing follows a call that never returns,
+/// so it comes last. Each callee line names whether the callee writes
+/// on every path to its return (`always`), on some (`maybe`) or never
+/// returns (`never`); in its steps, `W` and `V` are the callee's two
+/// writes, `T` a test, `R` a `return`, `X` a `raise`, `A` an `assert`, and
+/// `Q` and `H` calls of `recurses` and `heads`.
+#[test]
+fn a_callee_writes_on_every_path_only_when_each_branch_does() {
+    let notation = [
+        ("T", r#"{"ob":"ob:"}"#),
+        ("W", r#"{"effect":"effect:write"}"#),
+        ("V", r#"{"effect":"effect:write-1"}"#),
+        ("R", r#"{"return":"ob:"}"#),
+        ("X", r#"{"raise":"ob:"}"#),
+        ("A", r#"{"assert":{"test":{"ob":"ob:"}}}"#),
+        (
+            "Q",
+            r#"{"call":"app/unit:app/site:app-jobs-build-callee-recurses"}"#,
+        ),
+        (
+            "H",
+            r#"{"call":"app/unit:app/site:app-jobs-build-callee-heads"}"#,
+        ),
+    ];
+    let callees = r#"
+raises always [{"if":{"test":T,"then":[W],"else":[X]}}]
+returns maybe [{"if":{"test":T,"then":[R]}},W]
+both always [{"if":{"test":T,"then":[W],"else":[V]}}]
+loops maybe [{"loop":{"ob":"ob:","body":[W]}}]
+heads always [{"loop":{"ob":"ob:","head":[W]}}]
+loop-returns maybe [{"loop":{"ob":"ob:","body":[R]}},W]
+head-returns maybe [{"loop":{"ob":"ob:","head":[R],"body":[W]}},W]
+handles maybe [{"try":{"body":[W],"handlers":[{"ob":"ob:"}]}}]
+handles-too always [{"try":{"body":[W],"handlers":[{"ob":"ob:","body":[V]}]}}]
+asserts maybe [{"if":{"test":T,"then":[W],"else":[A]}}]
+try-else always [{"try":{"body":[A],"else":[W]}}]
+finally always [{"try":{"body":[R],"finally":[W]}}]
+finally-returns maybe [{"try":{"finally":[{"if":{"test":T,"then":[R]}}]}},W]
+try-returns maybe [{"try":{"body":[R],"handlers":[{"ob":"ob:","body":[V]}]}},W]
+matches maybe [{"match":{"cases":[{"ob":"ob:","body":[W]}]}}]
+match-returns maybe [{"match":{"cases":[{"ob":"ob:","body":[R]}]}},W]
+recurses always [{"if":{"test":T,"then":[Q],"else":[W]}}]
+nested always [H]
+never-returns never [X]"#;
+    let mut writes = std::collections::BTreeSet::new();
+    let mut lines = vec![
+        test("condition-pending", "ne", &["PENDING"]),
+        ob("exit-return", "exit"),
+    ];
+    let mut steps = vec![
+        r#"{"if":{"test":{"ob":"ob:condition-pending"},"then":[{"return":"ob:exit-return"}]}}"#
+            .to_owned(),
+    ];
+    let mut expected = Vec::new();
+    for line in callees.lines().skip(1) {
+        let [function, returns, steps_in_notation] = line.splitn(3, ' ').collect::<Vec<_>>()[..]
+        else {
+            panic!("a callee line is `<function> <always|maybe|never> <steps>`: {line}");
+        };
+        let sources: &[&str] = match returns {
+            "always" => &["RUNNING"],
+            "maybe" => &["PENDING", "RUNNING"],
+            _ => &[],
+        };
+        let flow = notation
+            .iter()
+            .fold(steps_in_notation.to_owned(), |flow, (letter, step)| {
+                flow.replace(letter, step)
+            });
+        lines.extend([call_site(function), callee_flow(function, &flow)]);
+        for (letter, slug) in [("W", "write"), ("V", "write-1")] {
+            if steps_in_notation.contains(letter) {
+                lines.push(callee_write(function, slug, &["RUNNING"], ""));
+                writes.insert(format!("app/unit:app/effect:app-jobs-{function}-{slug}"));
+            }
+        }
+        lines.push(write(&format!("after-{function}"), &["PENDING"]));
+        writes.insert(format!(
+            "app/unit:app/effect:app-jobs-build-after-{function}"
+        ));
+        steps.extend([
+            format!(r#"{{"call":"app/unit:app/site:app-jobs-build-callee-{function}"}}"#),
+            format!(r#"{{"effect":"effect:after-{function}"}}"#),
+        ]);
+        for from in sources {
+            expected.push(format!("{from} -> PENDING by after-{function}"));
+        }
+    }
+    let writes: Vec<String> = writes.iter().map(|write| format!(r#""{write}""#)).collect();
+    lines.push(format!(
+        r#"{{"id":"app/unit:app/field:app-models-item-status","owner":{{"module":"app.models","name":"Item"}},"name":"status","writes":[{}],"source":"extractor"}}"#,
+        writes.join(",")
+    ));
+    lines.push(flow(&format!("[{}]", steps.join(","))));
+    let mechanical = derived_with_build(&lines);
+    let mut derived = transitions(&mechanical);
+    derived.retain(|transition| !transition.starts_with("any -> "));
+    expected.sort();
+    assert_eq!(derived, expected);
 }
 
 /// `requeue_stuck`: the rows a read returns pass its filters, so a write
