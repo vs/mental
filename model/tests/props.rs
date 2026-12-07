@@ -634,6 +634,39 @@ reads_back_sorted! {
     rules_read_back_sorted: rule => Rule;
 }
 
+/// A file the reader accepts, after one edit of a written file, writes
+/// back to its bytes.
+macro_rules! writes_back_its_bytes {
+    ($($test:ident: $strategy:ident => $record:ty;)*) => {
+        proptest! {
+            $(
+                #[test]
+                fn $test(
+                    records in prop::collection::vec($strategy(), 0..4),
+                    at in any::<prop::sample::Index>(),
+                    edit in edit(),
+                ) {
+                    let text = edited(&jsonl::write(&records), at, edit);
+                    if let Ok(read) = jsonl::read::<$record>(&text) {
+                        prop_assert_eq!(jsonl::write(&read), text);
+                    }
+                }
+            )*
+        }
+    };
+}
+
+writes_back_its_bytes! {
+    an_accepted_entity_file_writes_back_to_its_bytes: entity => Entity;
+    an_accepted_store_file_writes_back_to_its_bytes: store => Store;
+    an_accepted_port_file_writes_back_to_its_bytes: port => Port;
+    an_accepted_state_var_file_writes_back_to_its_bytes: state_var => StateVar;
+    an_accepted_machine_file_writes_back_to_its_bytes: machine => Machine;
+    an_accepted_predicate_file_writes_back_to_its_bytes: predicate => Predicate;
+    an_accepted_behavior_file_writes_back_to_its_bytes: behavior => Behavior;
+    an_accepted_move_file_writes_back_to_its_bytes: moved => Move;
+}
+
 fn lines() -> impl Strategy<Value = Lines> {
     (1_u32..60, 0_u32..4).prop_map(|(first, more)| {
         Lines::new(first, first + more).expect("first is at least 1 and last no less")
