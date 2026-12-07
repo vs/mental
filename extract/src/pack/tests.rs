@@ -128,6 +128,21 @@ fn a_malformed_symbol_or_pack_type_is_rejected() {
         )),
         "`Column` is no symbol; write it as the checker names it, `module:qualified.name`"
     );
+    for raises in ["unique_raises", "version_raises"] {
+        assert_eq!(
+            check(&format!(
+                "{HEAD}[[store]]\nsymbol = \"lib:base\"\nfield = \"lib:Column\"\n{raises} = \"Oops\"\n"
+            )),
+            "`Oops` is no symbol; write it as the checker names it, `module:qualified.name`",
+            "{raises}"
+        );
+    }
+    assert_eq!(
+        check(&format!(
+            "{HEAD}[[setting]]\nsymbol = \"lib:f\"\nname = \"level\"\nvalue = \"kw:level\"\nraises = \"Oops\"\n"
+        )),
+        "`Oops` is no symbol; write it as the checker names it, `module:qualified.name`"
+    );
     assert_eq!(
         check(&format!(
             "{HEAD}[[type]]\nsymbol = \"lib:f\"\ngives = \"T\"\nto = \"result\"\n"

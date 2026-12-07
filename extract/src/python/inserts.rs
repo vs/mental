@@ -34,7 +34,10 @@ pub(super) fn insert(
         let (file, value) = known.lookup.value_of(context, argument)?;
         (&known.contexts[file], value.as_call_expr()?)
     };
-    let (site, Outcome::Resolved(class)) = context.site(built.range(), SiteKind::Callee)? else {
+    let (site, Outcome::Resolved(class)) = context
+        .site(built.range(), SiteKind::Callee)
+        .expect("every call outside a decorator is a site")
+    else {
         return None;
     };
     known.lookup.stores.get(class)?;

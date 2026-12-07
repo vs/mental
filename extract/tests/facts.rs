@@ -1051,7 +1051,13 @@ class Child(Made):
 /// Each effect of `app`, beside `models`, that names a call of `s.add`,
 /// with its `insert` as JSON, or `none`.
 fn inserts(models: &str, app: &str) -> Vec<String> {
-    let (facts, _) = analysed(&[("models.py", models), ("app.py", app)]);
+    inserts_by(FRAME, models, app)
+}
+
+/// As [`inserts`], with the pack of `declaration`.
+fn inserts_by(declaration: &str, models: &str, app: &str) -> Vec<String> {
+    let files = [("models.py", models), ("app.py", app)];
+    let (facts, _) = analysed_with(&files, declaration, true, false);
     facts
         .effects
         .iter()
@@ -1198,6 +1204,90 @@ class Grand(Both):
     );
 }
 
+/// No argument, a name bound to what is no call, and a call of a class
+/// the repository does not define give no insert.
+#[test]
+fn an_argument_that_builds_no_stored_class_gives_no_insert() {
+    let app = format!(
+        "{INSERT_APP}\n\ndef create():\n    s.add()\n    status = Status.NEW\n    s.add(status)\n    s.add(Session())\n"
+    );
+    assert_eq!(
+        inserts(INSERT_MODELS, &app),
+        [
+            "effect:app-create-callee-s-add-0 none",
+            "effect:app-create-callee-s-add-1 none",
+            "effect:app-create-callee-s-add-2 none",
+        ]
+    );
+}
+
+/// A keyword that names no stored field, and a value that may be either
+/// of two, give no value.
+#[test]
+fn a_keyword_that_names_no_single_value_of_a_field_gives_none() {
+    let app = format!(
+        "{INSERT_APP}\n\ndef create(flag):\n    s.add(Item(id=\"a\", extra=\"x\", state=Status.NEW if flag else Status.DONE))\n"
+    );
+    assert_eq!(
+        inserts(INSERT_MODELS, &app),
+        [
+            r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item","values":[{"field":"id","value":{"literal":"\"a\""}},{"field":"note","value":{"literal":"\"none\""},"default":true}]}"#
+        ]
+    );
+}
+
+/// A constructor with no parameter for the object maps nothing; one maps
+/// only a parameter its top level assigns as it is to a stored field, and
+/// a variable or `**` argument gives nothing.
+#[test]
+fn a_constructor_maps_only_parameters_assigned_to_stored_fields() {
+    let models = r"from frame import Column, store
+
+Base = store()
+
+
+class Loose(Base):
+    id = Column(str, primary_key=True)
+
+    def __init__(*values):
+        pass
+
+
+class Labelled(Base):
+    id = Column(str, primary_key=True)
+    state = Column(str)
+
+    def __init__(self, ident, label, state):
+        self.id = ident
+        self.label = label
+        self.state = state.upper()
+";
+    let app = "from frame import Session\nfrom models import Labelled, Loose\n\ns = Session()\n\n\ndef create(ident, more):\n    s.add(Loose(\"a\"))\n    s.add(Labelled(ident, \"x\", state=\"y\"))\n    s.add(Labelled(\"b\", \"x\", \"y\", **more))\n";
+    assert_eq!(
+        inserts(models, app),
+        [
+            r#"effect:app-create-callee-s-add-0 {"site":"site:app-create-callee-loose"}"#,
+            r#"effect:app-create-callee-s-add-1 {"site":"site:app-create-callee-labelled-0"}"#,
+            r#"effect:app-create-callee-s-add-2 {"site":"site:app-create-callee-labelled-1","values":[{"field":"id","value":{"literal":"\"b\""}}]}"#,
+        ]
+    );
+}
+
+/// A `default_by` that selects no expression of the field call, as
+/// `receiver` gives `frame` in `frame.Column(…)`, gives no default.
+#[test]
+fn a_default_by_that_selects_no_expression_gives_no_default() {
+    let models = "import frame\nfrom frame import Column, store\n\nBase = store()\n\n\nclass Item(Base):\n    id = Column(str, primary_key=True)\n    state = frame.Column(str, default=\"NEW\")\n";
+    let app = "from frame import Session\nfrom models import Item\n\ns = Session()\n\n\ndef create():\n    s.add(Item(id=\"a\"))\n";
+    let declaration = FRAME.replace("default_by = \"kw:default\"", "default_by = \"receiver\"");
+    assert_eq!(
+        inserts_by(&declaration, models, app),
+        [
+            r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item","values":[{"field":"id","value":{"literal":"\"a\""}}]}"#
+        ]
+    );
+}
+
 #[test]
 fn a_stored_class_built_in_the_argument_is_an_insert() {
     let app = format!(
@@ -1323,7 +1413,8 @@ class User(Base):
 }
 
 /// `__mapper_args__` names its version column; one that names no stored
-/// field, or is assigned twice, names none.
+/// field, is assigned twice, is no dictionary, has no `version_id_col` or
+/// gives it a string names none.
 #[test]
 fn r3_a_version_id_col_is_the_stored_version() {
     let models = r#"from frame import Column, store
@@ -1346,10 +1437,31 @@ class Twice(Base):
     revision = Column(int)
     __mapper_args__ = {"version_id_col": revision}
     __mapper_args__ = {"version_id_col": revision}
+
+
+class Called(Base):
+    revision = Column(int)
+    __mapper_args__ = dict(version_id_col=revision)
+
+
+class Keyless(Base):
+    revision = Column(int)
+    __mapper_args__ = {"other": revision}
+
+
+class Named(Base):
+    revision = Column(int)
+    __mapper_args__ = {"version_id_col": "revision"}
 "#;
     assert_eq!(
         stored(&[("models.py", models)]),
         [
+            r#"{"id":"stored:models-called","class":{"module":"models","name":"Called"},"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:23 class Called(Base):",
+            r#"{"id":"stored:models-keyless","class":{"module":"models","name":"Keyless"},"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:28 class Keyless(Base):",
+            r#"{"id":"stored:models-named","class":{"module":"models","name":"Named"},"rule":"frame/rule:store-frame-store"}"#,
+            "  @models.py:33 class Named(Base):",
             r#"{"id":"stored:models-note","class":{"module":"models","name":"Note"},"rule":"frame/rule:store-frame-store"}"#,
             "  @models.py:11 class Note(Base):",
             r#"{"id":"stored:models-order","class":{"module":"models","name":"Order"},"version":"revision","rule":"frame/rule:store-frame-store"}"#,
