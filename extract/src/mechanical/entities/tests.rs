@@ -201,10 +201,10 @@ fn a_handlers_own_effects_are_required_ports_and_a_callees_are_not() {
     );
 }
 
-/// A literal that gives no slug, or one another literal gives, names no
-/// required port: its ID would be no ID, or another's.
+/// A literal that gives no slug, or one another literal gives, names its
+/// required port by its first effect, which touches no other target.
 #[test]
-fn a_named_target_with_no_slug_of_its_own_gives_no_port() {
+fn a_named_target_with_no_slug_of_its_own_takes_its_first_effect() {
     let mechanical = derived(&format!(
         r#"
         {TASK_BUILD}
@@ -217,6 +217,9 @@ fn a_named_target_with_no_slug_of_its_own_gives_no_port() {
     assert_eq!(
         jsonl::write(&mechanical.ports),
         r#"{"id":"app/worker/port:build","kind":{"provided":{"entry":"app/unit:app/entry:task-app-jobs-build"}}}
+{"id":"app/worker/port:named-app-jobs-build-callee-send-0","kind":{"required":{"on":{"named":"jobs"},"effects":["app/unit:app/effect:app-jobs-build-callee-send-0"]}}}
+{"id":"app/worker/port:named-app-jobs-build-callee-send-1","kind":{"required":{"on":{"named":"Jobs"},"effects":["app/unit:app/effect:app-jobs-build-callee-send-1"]}}}
+{"id":"app/worker/port:named-app-jobs-build-callee-send-2","kind":{"required":{"on":{"named":"42"},"effects":["app/unit:app/effect:app-jobs-build-callee-send-2"]}}}
 {"id":"app/worker/port:named-done","kind":{"required":{"on":{"named":"done"},"effects":["app/unit:app/effect:app-jobs-build-callee-send-3"]}}}
 "#
     );

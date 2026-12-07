@@ -240,7 +240,11 @@ fn ports(facts: &Facts, services: &BTreeMap<&Id, (Id, Id)>, stores: &Stores<'_>)
         }
     }
     for ((service, on), effects) in required {
-        let names = vec![required_slug(&on)];
+        let mut names = vec![required_slug(&on)];
+        if let PortOn::Named(_) = on {
+            let first = effects.first().expect("a required port has an effect");
+            names.push(slugify(&format!("named-{}", slug_of(first).as_str())));
+        }
         let kind = PortKind::Required { on, effects };
         ports_of.entry(service).or_default().push((names, kind));
     }
