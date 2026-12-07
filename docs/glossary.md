@@ -16,7 +16,7 @@ Most examples come from the sample repository in [`examples/report-jobs`](../exa
 | **Run** | One execution of the model by the interpreter. Four things identify it: the model version, the binding, the schedule and the edits. Given those four, a run always produces the same trace. |
 | **Trace** | The output of a run: the ordered list of steps that happened, with what caused each one. It is what you watch and step through. |
 | **Scenario** | A situation in plain language that someone wants to see, such as "the first upload fails, the retry succeeds". A scenario is turned into a binding; it is not a record of the model. |
-| **Finding** | Something the tools report as wrong or unknown: a race, a write the lifecycle forbids, input nothing handles, a gap in the model. |
+| **Finding** | Something the tools report as wrong or unknown: a race, a write the lifecycle forbids, input nothing handles, a gap in the model. A finding of a static check is a **prediction**, and says so, until a run confirms it with a witness. |
 
 ## Structure
 
@@ -94,16 +94,23 @@ In the Git example the repository is an entity even though it is "just a directo
 
 - **Open port:** a required port that nothing in the model is wired to. Closing the model gives it a stub.
 - **Exposure:** whether a provided port can be reached from outside the system (`external`) or only from inside (`internal`). It is decided from infrastructure files and framework rules, never guessed.
+- **Trigger:** what starts a provided port's behavior, from its entry point's kind: a `request` (a route), a `message` (a task), a `schedule` or a `command`. A person or a client can always make a request or run a command, and a schedule always comes again; a message exists only if the system sends it.
 - **Slot:** a place in a framework's model where the framework calls your code. FastAPI owns the socket and the router; your handler fills the slot for `POST /reports`. Slots are how provided ports are found.
 - **Route:** an entry point an HTTP request reaches: its handler, its method, its path as the decorator writes it, and its **router**, the object it is registered on, such as a `FastAPI` app or an `APIRouter`. *Example:* `POST /reports` on the router `app` of `app.api`. The full path, with the router's prefix, is composed only when a client is linked to the route.
 
 ## State
 
-**Store.** An entity that holds data which outlives a single interaction: a table, a queue, a bucket, a file, a cache.
+**Store.** An entity that holds data which outlives a single interaction: a table, a queue, a bucket, a file, a cache. In stage 3 the stores are the stored classes, as `reports/db/store:report` in the outside system `db`; buckets and queues become stores in stage 5, once the configuration and the broker that name them are bound.
+
+**Stored class, stored field.** A class whose instances an ORM keeps in a store, as `Report` is by SQLAlchemy's declarative base, and the class attributes it keeps. Its `stored` fact names its *unique* fields, which no two rows may share (`id`, `idempotency_key`), and its version column, if it has one.
 
 **State variable.** A stored field that code tests, in a condition or a query filter, and that changes after its row is created. *Example:* `reports.status`, one value per row, read to decide whether to work and written in four handlers. A field that is only tested is a key, and one that is only written is output; neither is a state variable.
 
-**Lifecycle machine.** The legal changes of one state variable: its values, the allowed moves between them, and the node that performs each move. It is derived from the write sites and the tests the code makes before them, so it states what the code relies on. *Example:* `PENDING → RUNNING → DONE`, `RUNNING → FAILED`, `RUNNING → PENDING` on retry. A write that is not a legal move is an **illegal write**.
+**Lifecycle machine.** The legal changes of one state variable: its values, the allowed changes between them, and the write that makes each. It is derived from the write sites and the tests the code makes before them, so it states what the code relies on. *Example:* `PENDING → RUNNING → DONE`, `RUNNING → FAILED`, `RUNNING → PENDING` on retry. A write that is not a legal change is an **illegal write**.
+
+**Transition, way in, exit.** One legal change of a machine: *from* a value, from *any* value when no test before the write established one, or from *no row* for an insert; *to* the value written, or to an unknown value; *by* the write that makes it. The transitions to a state are its *ways in*; those from it, its *exits*. *Example:* `create_report`'s insert is the way into `PENDING`; the claim is its only exit.
+
+**Stranded state.** A state that a row can enter and never leave: it has exits, and after some way in none of them is sure to happen, because each needs a message the system may never send. *Example:* `create_report` commits a `PENDING` row and then fails to queue its task; only that task's message moves the row on. `FAILED`, whose exit is a command a person runs, is not stranded.
 
 **Mechanism.** A recurring arrangement that keeps a promise for other code: a lock, a connection pool, a retry policy. A *known* mechanism comes from a pack (Celery's retry policy). An *improvised* one is built by hand in the code and shows up as a move. *Example:* the worker reads `status`, checks for `PENDING` and writes `RUNNING`; the column is being used as a lock, called a **claim**, and the move's verdict says whether the claim is safe.
 
@@ -118,13 +125,13 @@ In the Git example the repository is an entity even though it is "just a directo
 
 The summary must agree with the full graph; a check enforces it.
 
-**Node.** One action inside a behavior: read a state variable, write one, send a message, reply, branch, loop, take a lock.
+**Node.** One action inside a behavior, standing for one fact: an effect (`read`, `write`, `flush`, `send`, `request`, `clock`, `random`), a `call` of a function of the repository, or an obligation (`condition`, `loop`, `handler`, `exit`). A reply is a route's `exit`, and a lock is a `read` that locks. *Example:* `reports/worker/beh:generate-report/n:callee-s-get`, the read on line 28.
 
 **Case.** One guarded path through a behavior: a condition (`when`), an ordered list of nodes and an outcome. *Example:* "the report is pending and the upload succeeds → write `RUNNING`, upload, write `DONE`, acknowledge".
 
-**Predicate.** A named yes-or-no fact about one specific thing, tied to a test in the code. *Example:* `range-too-large` is `(req.end - req.start).days > 366` at `api.py:22`. A predicate is *about* a message field, a stored value, a config value or the answer of a port. Guards, input classes and assumptions are all formulas over predicates. A predicate that tests a state variable for one value (`status-is-pending`) says so with `equals`, so the tools know that two such predicates on one variable are never both true.
+**Predicate.** A named yes-or-no fact about one specific thing, tied to a test in the code: an operand of a condition, or a comparison in a query's filter. *Example:* `reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366` is `(req.end - req.start).days > 366` at `api.py:22`; its ID comes from the code's symbols, and a readable name such as `range-too-large` is added later. A predicate is *about* a message field, a stored value, a config value or the answer of a port. Guards, input classes and assumptions are all formulas over predicates. A predicate whose test compares a state variable with values (`report.status != ReportStatus.PENDING`) names the variable, and its fact's comparison says how, so the tools know which values it leaves.
 
-**Guard.** The condition on a case or an edge, written as a formula over predicates with `!`, `&`, `|` and parentheses. People read `!range-too-large & key-seen`; the stored form uses full IDs: `!reports/api/pred:range-too-large & reports/api/pred:key-seen`. A case with no guard is the *otherwise* case.
+**Guard.** The condition on a case or an edge, written as a formula over predicates with `!`, `&`, `|` and parentheses. People read `!range-too-large & key-seen`; the stored form uses full IDs: `!reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366 & reports/api/pred:app-api-create-report-condition-existing`. A case with no guard is the *otherwise* case.
 
 **Decides.** The predicates whose value becomes known at a node. *Example:* `upload-ok` is decided at the upload node, not before. The interpreter never uses a predicate's value before the node that decides it.
 
@@ -140,9 +147,17 @@ The summary must agree with the full graph; a check enforces it.
 
 **Setting.** A library option that the code fixes to a value and that a pack rule gives meaning. *Example:* `celery.conf.task_acks_late = True` makes delivery at-least-once.
 
+**Flow.** The stage 2 fact that says where each effect and obligation of one function sits: its statements reduced to those facts, nested as the code nests them (`if`, `loop`, `try`, `match`) and in the order they run. A full behavior is built from its handler's flow.
+
+**Comparison.** What a test compares, as a fact records it: a stored field, an operator (`eq`, `ne`, `lt` and so on) and the members or literals it compares with. *Example:* `report.status != ReportStatus.PENDING` compares `Report.status` `ne` `PENDING`. A condition obligation has one; a query's *filters* have one each.
+
+**Insert.** An effect that adds a new row: `session.add(report)` or Spring Data's `save(report)` of an object built by a call of the stored class. It carries the value the call gives each stored field, by keyword, by position through the constructor, or by the column default. An insert is the machine's way in from no row.
+
 **Pending write, flush.** The two parts of a write through an ORM. A *pending write* changes an object in memory: an assignment to a mapped attribute, or `session.add`. An assignment in a constructor to the object's own fields builds the object and is none. A *flush* sends the session's pending writes to the store and ends the transaction: `session.commit()`.
 
-**Evidence.** What the code does to make a group of nodes atomic: a transaction, a lock, a conditional update (`UPDATE … WHERE status = 'PENDING'`). Atomicity is computed from evidence, never declared.
+**Evidence.** What the code does to make a group of nodes atomic, from a closed list: the *isolation* level of its transaction, with where it came from (a setting, or the database's default); a *lock* (`with_for_update()`); a *conditional* update (`UPDATE … WHERE status = 'PENDING'`); a *version* column; a *unique* field that refuses a second insert. Atomicity is computed from evidence, never declared.
+
+**Isolation level.** How much one transaction sees of others running at once, from a closed list: `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`, `autocommit`. Under the first, the second and the last a transaction guards nothing; under the other two it guards a move on one row, and the second writer gets a serialization error. With no setting, the level is the database's default: READ COMMITTED for Postgres.
 
 ## Levels
 
@@ -150,9 +165,9 @@ The summary must agree with the full graph; a check enforces it.
 
 **Closing rule.** The rule that says when one step of a level ends, stated over things the model already has. *Example:* a goal closes when the actor's request is answered and the subject is at rest; an activation closes when it must wait.
 
-**Move.** A group of nodes that makes one change to shared state; it closes at the write. *Example:* in `generate_report`, "read the row, test `PENDING`, write `RUNNING`" is one move, the claim. A move is identified by its function and the order of its closing site in it.
+**Move.** A group of nodes that makes one change to shared state; it closes at its *closing node*, the node that sends the write to the store: the flush for a pending write. *Example:* in `generate_report`, "read the row, test `PENDING`, write `RUNNING`, commit" is one move, the claim, `reports/worker/beh:generate-report/move:callee-s-commit-0`. A move is identified by its function and the order of its closing site in it.
 
-**Verdict of a move.** *Atomic:* its reads and write can be reordered into one block nothing else can enter. *Guarded:* the write is conditional on what was read, inside the store (`UPDATE … WHERE status = 'PENDING'`). *Non-atomic:* it reads, decides in the program, then writes unconditionally. Non-atomic moves are where races live.
+**Verdict of a move.** *Atomic:* its reads and write can be reordered into one block nothing else can enter. *Guarded:* the write is conditional on what was read, inside the store: a conditional update (`UPDATE … WHERE status = 'PENDING'`), a lock, a version column, a unique field, or a transaction at a level that suffices. *Non-atomic:* it reads, decides in the program, then writes unconditionally. Non-atomic moves are where races live.
 
 **Subject.** A thing with identity and a lifecycle that the system works on: a report, a job. Outcomes and goals are stated about subjects.
 

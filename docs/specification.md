@@ -314,12 +314,14 @@ Extractors never guess. A fact carries an anchor, and output is deterministic.
 | Kind | ID | Fields |
 |---|---|---|
 | `entry` | `…/entry:task-app-tasks-generate-report`: the kind and the handler's name; a schedule takes its own name, or its handler's when it has none | `kind`, one of four, each holding its own fields: `route` with `handler`, `method`, `path` as the decorator writes it, and `router`, the definition of the object it is registered on, left out when that object has no definition in the repository, and on a Java route; `task` with `handler`, `name`, `queue`, `bound`, `max_retries` and `retry_delay`; `schedule` with `runs` (the `entry` it starts with a message, or the `handler` it calls), `name` and `every`; `command` with `handler`, `name` and `group`. Then `site`: the decorator or write that registers it |
-| `effect` | `…/effect:app-tasks-generate-report-callee-s-commit-0`: the slug of its site | `site`; `in`: the function's definition; `kind`: `read`, `write`, `flush`, `send`, `request`, `clock` or `random`; `pending`, on a write held until a flush; `on`: what it touches, one of `store` (the mapped `class`, with `field` when one attribute is touched), `config` (the configuration read that names a bucket or a URL), `entry` (the entry point a send starts) or `named` (a queue, bucket or address the code names by a literal); `values`: what a write can write, each a `member` of an enum or a `literal` as written; `through`: the accessor's definition; `raises`: the exceptions the rule names, as external targets; `timeout` |
+| `effect` | `…/effect:app-tasks-generate-report-callee-s-commit-0`: the slug of its site | `site`; `in`: the function's definition; `kind`: `read`, `write`, `flush`, `send`, `request`, `clock` or `random`; `pending`, on a write held until a flush; `on`: what it touches, one of `store` (the mapped `class`, with `field` when one attribute is touched), `config` (the configuration read that names a bucket or a URL), `entry` (the entry point a send starts) or `named` (a queue, bucket or address the code names by a literal); `values`: what a write can write, each a `member` of an enum or a `literal` as written; `through`: the accessor's definition; `raises`: the exceptions the rule names, as external targets; `timeout`. For stage 3 (proposed, below): `filters`, `rows` and `lock` on a read; `filters` on a conditional update; `insert` on an insert |
 | `field` | `…/field:app-models-report-status`: the owner and the attribute | `owner`: the class's definition; `name`; `tests`: the obligations and effects that test it; `writes`: the effects that write it; `implicit`: the pack rule by which the library writes it |
-| `obligation` | `…/ob:app-tasks-generate-report-condition-report-is-none`: the function, the kind and the text as written: a condition's operand, a loop's header, a handler's types, and for an exit its keyword alone (`exit-return`, `exit-raise`). An obligation outside any function belongs to its module | `in`; `kind`: `condition`, `loop`, `handler` or `exit` |
+| `obligation` | `…/ob:app-tasks-generate-report-condition-report-is-none`: the function, the kind and the text as written: a condition's operand, a loop's header, a handler's types, and for an exit its keyword alone (`exit-return`, `exit-raise`). An obligation outside any function belongs to its module | `in`; `kind`: `condition`, `loop`, `handler` or `exit`. For stage 3 (proposed, below): a condition's `text` and `compares` |
 | `call` | `…/call:app-api-create-report-to-app-tasks-generate-report` | `from`; `to`; `sites`. The target is a function or method of the repository. A call that names a class is no edge, and neither is a call to a method the repository only declares and a pack rule gives its meaning, as a Spring Data query method. A call through an accessor is an edge and an effect both |
 | `config` | `…/config:webhook-url`: the name read | `name`; `required`; `sites`, left out when the read is no site, as a subscript `os.environ["X"]` is not |
 | `setting` | `…/setting:celery-task-acks-late`: the package and the option | `name`; `value`, as written; `site`; `rule`: the pack rule that gives it meaning |
+| `stored` | `…/stored:app-models-report`: the stored class (proposed, below) | `class`; `unique`; `version`; `rule` |
+| `flow` | `…/flow:app-tasks-generate-report`: the function or module (proposed, below) | `in`; `steps` |
 | `pack` | `…/pack:celery`: the package | `pin`, left out for the standard library; `ecosystem`; `package`; `version`; `format`; `generator`; `digest`; `class`: `modelled` or `inert`; `closed` |
 
 Every fact has a `source`: `extractor`, or `pack` with the `id` of the model's `pack` record, and with `unchecked` when it rests on a member of a pack type ([6.6](#66-packs)). Durations (`every`, `retry_delay`, `timeout`) are whole milliseconds. Sets are sorted. Obligations are counted as sites are: two in one function with one slug get their order, from 0.
@@ -333,6 +335,27 @@ Every fact has a `source`: `extractor`, or `pack` with the `id` of the model's `
 - **The first value of a tracked field.** An insert, `session.add(report)` or Java's `save(new Report(…))`, carries `values`: for each stored field, the value the stored class's constructor call gives it by keyword, as a pending write's `values` are written. A constructor of the repository's own, and every Java constructor, maps a parameter to the field its body assigns it to (`self.status = status`), so an argument by position is followed through that map. A field the call leaves out takes its column default by a pack rule, since the library decides when a default applies: SQLAlchemy at the insert, Django when the object is built. Stage 3 reads the insert as the transition from no row to that value ([8](#8-stage-3-the-mechanical-model)).
 - **A router's routes.** FastAPI's declaration gets slots for `APIRouter`'s methods, and a route records its `router`, the definition of the object it is registered on, beside its `path` as written, as a command records its `group`. The full path, with the router's `prefix` and the `include_router` that mounts it, is composed in stage 5, where a client is linked to a route; until then `path` is the decorator's argument alone (F-G2).
 - **The isolation level is a setting.** `create_engine(isolation_level=…)` and `execution_options(isolation_level=…)` are settings by a rule of SQLAlchemy's pack, as `expire_on_commit` is; with none, the level is the default of the database the stack names, READ COMMITTED for Postgres ([8.1](#81-moves-and-verdicts)).
+
+**The facts stage 3 reads** (Proposed, pending the owner's yes (milestone 3 step 1); worked out on a [sample](plans/milestone-3-sample.md#1-stage-2-fields-that-stage-3-needs)). Stage 3 reads facts and packs only, so what it needs from the code is a stage 2 field, and Java's facts feed the same stage 3:
+
+- **An insert.** An effect whose rule's `inserts` selector finds a name bound once in its scope to a call of a stored class, as `s.add(report)` after `report = Report(…)` or Spring Data's `save(report)` after `new Report(…)`, has `insert`: `site`, the constructor call's site, and `values`, one `{"field", "value"}` per stored field the call gives a member or a literal, sorted by field. A value is given by keyword; by position, through the parameter-to-field map of a constructor of the repository's own, whose body assigns the parameter to the field (`self.status = status`, `this.status = status`) at its top level; or, for a field the call leaves out, by the column default the store rule's `default_by` names, and the entry then has `"default": true`. A field given anything else has no entry, and an insert with no entry still has `insert` with its `site`, since it is still the way into a row. A pending write's `values` stay the values one field can take.
+- **A comparison** says what a test compares: `store`, the stored class and field as in an effect's `on`; `op`, one of `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `in` and `not-in`, left out when the test is no such operator (`Order.created.between(…)`); and `values`, written as a pending write's, left out unless every value compared is a member or a literal. `is` is `eq`, `is not` is `ne`, and a `not` on the operand turns the operator round. A condition obligation has `text`, its operand as written with each run of whitespace made one space, and `compares` when the operand compares a stored field of an instance or of its class.
+- **A query's tests.** A read, and a write with a `WHERE` (a conditional update), has `filters`: one `{"text", "compares"}` per comparison its rule's `filters` selectors find, sorted, `text` as written and `compares` as above when it applies. A read has `rows`, `one` or `many`, from its rule, and `lock`, `true`, when its rule's `lock` selector finds a value other than `False` or `None`: the rows it returns stay locked until its transaction ends (`with_for_update`).
+- **A stored class** is a `stored` fact: its `class`; `unique`, the stored fields the store rule's `unique_by` makes unique, sorted; `version`, the field its `version_by` names as a version column; and `rule`, the store rule.
+- **The flow of a function** is a `flow` fact, one per function or module that holds an effect, an obligation or a call step: its statements reduced to those facts, nested as the code nests them and in the order they run, with an effect inside an expression before the statement that holds it. Its ID is its scope's slug as sites make it ([6.1](#61-parse-and-list-sites)), counted as sites are when two give one. `steps` is a list of steps, each one of:
+
+| Step | Holds |
+|---|---|
+| `effect` | an effect's ID |
+| `call` | the site of a call of a repository function that is no accessor |
+| `return`, `raise`, `break`, `continue` | the exit obligation; Java's `throw` is `raise` |
+| `if` | `test`; `then` and `else`, lists of steps. An `elif` is an `if` in `else`, and a conditional expression is an `if` whose arms hold the effects of its branches |
+| `assert` | `test`; its false outcome raises `AssertionError` |
+| `loop` | `ob`, the loop obligation; `head`, the steps of a `while` test, run before each turn; `body`; `else`. A comprehension's `for` is a loop whose body holds its element and its `if`s |
+| `try` | `body`; `handlers`, each with `ob`, `types` (its handler-type sites, none for a bare `except:`) and `body`; `else`; `finally` |
+| `match` | `cases`, each with `ob` (the `case` obligation), `guard` and `body`; Java's `switch` is a `match` |
+
+A `test` is `{"ob": <condition obligation>}`, or `not`, `and` or `or` over tests, as the code combines the operands. Empty lists are left out. A `with` adds no step: its body stands in its place. A `def` or `class` inside the function has a flow of its own; a lambda's steps stand where the lambda is written.
 
 ### 6.6 Packs
 
@@ -360,13 +383,32 @@ A **pack** is a model of a library, framework, runtime or outside system. The re
 | Rule kind | Says | Fields |
 |---|---|---|
 | `slot` | the symbol registers an entry point | one of `route` (`handler`, `method`, `path`, `router`: `receiver` alone, whose definition is the one step of the pack lookup from a name), `task` (`handler`, `name`, `queue`, `bound`, `max_retries`, `retry_delay`), `schedule` (`each`, `name`, `runs`, `every`: one entry per item of `each`), `command` (`handler`, `name`, `group`) |
-| `effect` | a call of the symbol reaches outside | `effect`: the effect's kind; `pending`; `on`; `raises`; `timeout` |
-| `store` | the subclasses of what the symbol returns are stored | `field`: a class attribute assigned a call of this definition is a stored field; `written_by`: its keyword by which the library writes the field on every update |
+| `effect` | a call of the symbol reaches outside | `effect`: the effect's kind; `pending`; `on`; `raises`; `timeout`. For stage 3 (proposed, below): `inserts`; `filters`; `rows`; `lock`; `sets` |
+| `store` | the subclasses of what the symbol returns are stored | `field`: a class attribute assigned a call of this definition is a stored field; `written_by`: its keyword by which the library writes the field on every update. For stage 3 (proposed, below): `default_by`; `unique_by`; `unique_raises`; `version_by`; `version_raises` |
 | `type` | what the checker cannot tell | `gives`: a definition or a pack type; `to`: what takes it; `when`: a selector it needs, with `equals` a literal |
 | `config` | the symbol reads the environment | `access`: `call` or `subscript`; `name`; `required` |
-| `setting` | the symbol fixes an option that changes behavior | `name`; `value` |
+| `setting` | the symbol fixes an option that changes behavior | `name`; `value`. For stage 3 (proposed, below): `means`; `raises` |
 
 A field that comes from the code holds a **selector**, a closed list: `arg:<i>` and `kw:<name>` (an argument of the call), `receiver` (the object the symbol is a member of), `origin:arg:<i>` (an argument of the first call of the receiver's chain, as `Report` in `s.query(Report).filter().all()`), `decorated` and `decorated:name` (the function decorated, by its path or its own name), `param:<i>` (a parameter of that function), `result`, `assigned` (the value assigned to the member), `key` and `item:<key>` (in an item of `each`, or a subscript). A duration is a selector with its `unit`, `s` or `ms`, and is written to a fact in milliseconds.
+
+**The rule fields stage 3 needs** (Proposed, pending the owner's yes (milestone 3 step 1); [sample](plans/milestone-3-sample.md)). One selector is added to the closed list: `chain:<member>`, the arguments of a call of that member in the receiver's chain, as `filter` in `s.query(Report).filter(…).all()`.
+
+| Rule kind | Field | Says | SQLAlchemy's |
+|---|---|---|---|
+| `effect` | `inserts` | the selector of the argument that makes the effect an insert when it is a name bound once in its scope to a call of a stored class ([6.5](#65-facts)) | `arg:0` on `Session.add`; Spring Data's `save` too |
+| `effect` | `filters` | the selectors whose arguments are the query's comparisons: each positional argument a comparison, each keyword an equality on the field it names | `chain:filter`, `chain:filter_by` on `Query`'s reads and on `Query.update` |
+| `effect` | `rows` | `one` or `many`: how many rows a read returns | `one` on `Session.get` and `Query.one_or_none`, `many` on `Query.all` |
+| `effect` | `lock` | the selector that asks for a row lock held until the transaction ends | `kw:with_for_update` on `Session.get`, `chain:with_for_update` on `Query`'s reads |
+| `effect` | `sets` | the selector of a mapping from fields to values that a write sets; with one item, the effect's `on` names its field and `values` its value | `arg:0` on `Query.update` |
+| `store` | `default_by` | the keyword of the field call whose value the library gives a field the constructor call leaves out | `default` (`server_default` is the database's, and gives no value) |
+| `store` | `unique_by` | the keywords of the field call that make the field unique when `True` | `primary_key`, `unique` |
+| `store` | `unique_raises` | what a flush raises when an insert or write gives a unique field a value another row holds | `sqlalchemy.exc:IntegrityError` |
+| `store` | `version_by` | the class attribute and key that name a version column | `__mapper_args__.version_id_col` |
+| `store` | `version_raises` | what a flush raises when the row's version changed since it was read | `sqlalchemy.orm.exc:StaleDataError` |
+| `setting` | `means` | what the option is, from a closed list: `isolation`, the isolation level of the transactions | `isolation` on `create_engine` and on `execution_options`, both with `name` `isolation_level` |
+| `setting` | `raises` | what a flush raises when the level makes a second writer fail | `sqlalchemy.exc:OperationalError` |
+
+**A database's declaration** names what the database decides when the code says nothing: `database`, its name; `drivers`, the packages whose pin says a unit talks to it; `isolation`, its default level from the closed list of [8.1](#81-moves-and-verdicts); and `version`, the server version it describes, since no pin gives one. Its pack holds one `rule` of kind `setting` with no symbol, `name` `isolation_level`, `means` `isolation` and `value` the level, whose ID is `postgres/rule:setting-isolation-level`; the pack's `pin` is left out, as the standard library's is. `packs/python/postgres.toml` names `read-committed`. Until a second database has a declaration, every unit with a stored class uses Postgres', whichever drivers it pins: deployment files, which say what runs, are read only later.
 
 **The stopgap's declarations** are TOML files in `packs/python/`, one per package and compiled into `mentalc`: the package, the `versions` they were written for, `closed` or `inert`, and one table per rule, `[[slot]]`, `[[effect]]` and so on, with the fields above (owner choice, 2026-11-30). The user store is `~/.mental/packs/`, or `$MENTAL_HOME/packs/` when that is set (owner choice, 2026-11-30).
 
@@ -436,17 +478,18 @@ The model is a flat set of **records** that refer to each other by ID. Every rec
 
 | Kind | Example |
 |---|---|
-| entity | `reports/worker` |
+| entity | `reports/worker`, `reports/db` |
 | store, actor | `reports/db/store:report`, `reports/actor:operator` |
-| port | `reports/api/port:post-reports` |
-| wire | `reports/api/port:enqueue-generate/wire:broker-tasks` |
-| state variable, machine | `reports/db/store:report/var:status`, `…/var:status/machine:lifecycle` |
-| predicate | `reports/api/pred:range-too-large` |
-| characteristic, input class | `reports/api/port:post-reports/in:range`, `…/in:range/class:too-large` |
-| behavior, case, node | `reports/worker/beh:generate-report`, `…/case:skip`, `…/n:claim` |
+| port | `reports/api/port:create-report`, `reports/api/port:store-report` |
+| wire | `reports/api/port:entry-task-app-tasks-generate-report/wire:broker-tasks` |
+| state variable, machine | `reports/db/store:report/var:status`, `…/var:status/machine:status` |
+| predicate | `reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366` |
+| characteristic, input class | `reports/api/port:create-report/in:range`, `…/in:range/class:too-large` |
+| behavior, node, move | `reports/worker/beh:generate-report`, `…/n:callee-s-get`, `…/move:callee-s-commit-0` |
+| case | `reports/worker/beh:generate-report/case:skip` |
 | build unit, pin | `reports/unit:reports`, `reports/unit:reports/pin:sqlalchemy` |
 | site | `reports/unit:reports/site:app-tasks-generate-report-callee-s-commit-0` |
-| fact | `reports/unit:reports/entry:task-app-tasks-generate-report`, `…/effect:…`, `…/field:…`, `…/ob:…`, `…/call:…`, `…/config:…`, `…/setting:…`, `…/pack:celery` ([6.5](#65-facts)) |
+| fact | `reports/unit:reports/entry:task-app-tasks-generate-report`, `…/effect:…`, `…/field:…`, `…/ob:…`, `…/call:…`, `…/config:…`, `…/setting:…`, `…/stored:…`, `…/flow:…`, `…/pack:celery` ([6.5](#65-facts)) |
 | pack, rule (in a pack) | `celery`, `celery/rule:effect-celery-app-task-task-delay` |
 
 Rules:
@@ -457,6 +500,8 @@ Rules:
 - An ID gives its parent, the ID without its last segment, and its kind, the prefix of that segment. A system has neither.
 - Every ID is unique across the model.
 - **A move is identified** by its function and the order of its closing site in that function, never by a line number (F-L9).
+
+**Stage 3's slugs come from code names alone** (Proposed, pending the owner's yes (milestone 3 step 1)). Names an LLM gives, such as the claim's `n:claim` or a `machine:lifecycle`, are display names, added in stage 4 without changing an ID. Each stage 3 slug is taken from a name the code or a fact already has ([8.3](#83-records)): a service from its entry points' kind and the outside system of stored classes as `db`; a store from its class; a provided port from its handler, or a schedule from its own name; a required port from the kind and slug of what it touches; a state variable from its field; a machine from its variable; a behavior from its port; a node from its effect's, call site's or obligation's slug without its handler's slug; a predicate from its obligation's slug, or from its read's slug and its filter's text; a move from its closing node's slug, which keeps its site's order in its group and so its function and the order of its closing site. The only counters are those the slugs carry from sites and obligations, and a predicate of a filter, counted as obligations are when two filters of one read give one slug.
 
 ### 7.3 Anchors
 
@@ -475,8 +520,8 @@ A quote that repeats in a file and whose anchored lines still hold a copy reads 
 | Written by | Kinds |
 |---|---|
 | Stage 1 | `build_unit`, `pin` ([5.1](#51-records)) |
-| Stage 2 | `site` (a reference site with its outcome); the facts `entry`, `effect`, `field`, `obligation`, `call`, `config`, `setting`, from which stage 3 derives its records; `pack` (a pack the build used) ([milestone 2 plan](plans/milestone-2-facts.md)) |
-| Stage 3 | `entity`, `port`, `state_var`, `machine`, `predicate`, `behavior` at full detail, `move` ([8](#8-stage-3-the-mechanical-model)) |
+| Stage 2 | `site` (a reference site with its outcome); the facts `entry`, `effect`, `field`, `obligation`, `call`, `config`, `setting`, and, proposed for milestone 3, `stored` and `flow`, from which stage 3 derives its records; `pack` (a pack the build used) ([milestone 2 plan](plans/milestone-2-facts.md)) |
+| Stage 3 | `entity`, `store`, `port`, `state_var`, `machine`, `predicate`, `behavior` at full detail, `move`; their fields are proposed in [8.3](#83-records), pending the owner's yes (milestone 3 step 1) |
 | Stage 4 | names on the above; `characteristic` with its input classes; `behavior` summaries; `term` ([9](#9-stage-4-what-the-llm-adds)) |
 | Stage 5 | `wire`, actor and stub entities, `assumption` ([10](#10-stage-5-link-load-close)) |
 | Stage 6 | `level`, `step_class` ([11](#11-stage-6-levels)) |
@@ -510,30 +555,30 @@ The fields of each kind are fixed in the implementation plan of the milestone th
 
 ## 8. Stage 3: the mechanical model
 
-**Status: Proposed.**
+**Status: Proposed.** The rules of this section that name a record's field, the checks' codes and [8.3](#83-records) are proposed, pending the owner's yes (milestone 3 step 1), from a hand-written [sample](plans/milestone-3-sample.md) of both references.
 
 From the facts alone, with no LLM, `mentalc` writes a model that is complete and unreadable: correct structure, raw conditions, no summaries.
 
 | Record | Built from |
 |---|---|
-| **entity**, **port** | entry points become provided ports, grouped into services by the pack slot they come from. A service's slug is the name the pack gives that kind of slot (`api` for an HTTP application, `worker` for a task worker, `scheduler`, `command`), with the module of its application object added when two services would share it; effects on outside systems become required ports; tables, queues and buckets become **stores** |
-| **predicate** | each test the code makes, with the code's own expression, what it is about and the node that decides it. Its slug comes from the expression's symbols; its display name comes later |
-| **behavior**, full detail | per provided port, a graph of **nodes** (read, write, send, call, reply, branch, lock, commit, raise, …) and guarded edges, one obligation per branch. A node lists the predicates it **decides**; a node that touches shared state carries the **evidence** the code gives for atomicity: a transaction, a lock, a conditional update |
-| **state variable** | the stored value code branches on, its domain (from the enum or the literals written), its scope and constraints |
-| **machine** | the lifecycle of a state variable, derived from its write sites: each write is a transition to the written value, from the value that a test before the write established, or from any value when no test did; an insert is the transition from no row to the value its `values` give the field ([6.5](#65-facts)), as verifiers of database programs give each record an `alive` field that an insert sets |
-| **move** | a group of nodes that makes one change to shared state, with a verdict ([8.1](#81-moves-and-verdicts)) |
+| **entity**, **port**, **store** | entry points become provided ports, one each, grouped into services by their kind: routes make `api`, tasks `worker`, schedules `scheduler` and commands `command`; when two build units both have entry points of one kind, each such service adds its unit's slug, `api-<unit>`. A provided port's **trigger** follows its entry's kind: `request`, `message`, `schedule` or `command`. The effects a service's handlers reach, along call edges as the gate reaches them, become its required ports, one per thing they touch. Stored classes become **stores** of the outside system `db`. Buckets and queues become stores in stage 5, which binds the configuration that names a bucket and the broker that holds a queue; until then a bucket is a configuration read, and a queue the task it starts |
+| **predicate** | each test the code makes: each operand of a condition, and each comparison of a query's filters. Its expression and comparison stay in its fact, and its slug is its fact's, made from the code's symbols; its display name comes later |
+| **behavior**, full detail | per provided port, a graph built from its handler's flow ([6.5](#65-facts)): a node per effect, call and obligation, and edges guarded by a condition's outcome, a loop's turn or an exception. A node lists the predicates it **decides**: a condition its own, a read those of its filters |
+| **state variable** | a tracked field, with its domain: the values its writes, inserts and comparisons name |
+| **machine** | the lifecycle of a state variable whose domain has a value, derived from its write sites: each value a write can write is a transition to it, from the value its path last established, by a test (a condition or a query filter) that leaves one value or by the activation's own earlier write of the variable, on every path to the write; from any value when neither did. A test leaves a value when it compares the variable `eq` one value and is true, or `ne` one value and is false; `in` true and `not-in` false leave their values, one transition from each. An insert is the transition from no row to the value its `insert` gives the field, or to an unknown value when it gives none ([6.5](#65-facts)), as verifiers of database programs give each record an `alive` field that an insert sets |
+| **move** | a group of nodes that makes one change to shared state, with a verdict and its evidence ([8.1](#81-moves-and-verdicts)) |
 
-The derived machine states what the code *relies on*, not what it enforces. The worker tests for `PENDING` and then writes `RUNNING`: the transition is `PENDING → RUNNING`. When a second activation writes `RUNNING` over `RUNNING`, that write is illegal, and that is the race.
+The derived machine states what the code *relies on*, not what it enforces. The worker tests for `PENDING` and then writes `RUNNING`: the transition is `PENDING → RUNNING`. When a second activation writes `RUNNING` over `RUNNING`, that write is illegal, and that is the race. An unknown value is no state: the machine check does not count it.
 
 ### 8.1 Moves and verdicts
 
-A **move** closes at a write to shared state. Consecutive writes to the same key with nothing read in between are one move (the `write-run` rule, measured on rq and report-jobs, F-L2, F-L8). Each move gets a verdict from its own reads and writes and the pack's rules, by Lipton's reduction:
+A **move** closes at a write to shared state, at a **closing node**: a flush that inserts, or that has a pending write to a store on some path to it since the last flush, or a write to a store that is not pending. Its nodes are every node on a path from the previous closing node, or from the start, to it, so a node may lie in two moves. Consecutive closing nodes on one store with no read of it between are one move, closing at the last (the `write-run` rule, measured on rq and report-jobs, F-L2, F-L8). A move *reads* when it holds a read of a store it writes, or a condition that compares a field of one. Each move gets a verdict from its own reads and writes and the pack's rules, by Lipton's reduction:
 
 | Verdict | Condition |
 |---|---|
-| **atomic** | its reads and write can be reordered into one block that nothing else can enter |
-| **guarded** | the write is conditional on what was read, inside the store: `UPDATE … WHERE status = 'PENDING'`, a lock, a sufficient transaction |
-| **non-atomic** | it reads, decides in the program, then writes unconditionally |
+| **atomic** | it reads nothing it writes: its write can be placed in one block that nothing else can enter |
+| **guarded** | it reads, and its evidence guards it: the write is conditional on what was read, inside the store: `UPDATE … WHERE status = 'PENDING'`, a lock, a sufficient transaction, a unique field |
+| **non-atomic** | it reads, decides in the program, then writes with nothing in the store to stop another activation |
 
 **When a transaction is sufficient** (owner choice, 2026-12-07). A move is never atomic or guarded only because it runs in a transaction: what a transaction prevents depends on the isolation level, which verifiers of database programs take as a parameter of the analysis ([plan, D4](plans/milestone-3-mechanical-model.md#3-decisions)). The level is a `setting` fact ([6.5](#65-facts)), else the default of the database the stack names.
 
@@ -545,18 +590,54 @@ A **move** closes at a write to shared state. Consecutive writes to the same key
 
 How READ COMMITTED re-checks a row a conditional update waited for is the database pack's own lower level, with the interpreter in milestone 5 (F-Z4).
 
-Moves are the first rung of the level ladder ([11](#11-stage-6-levels)), and they are also where concurrency bugs live. In report-jobs the claim in `generate_report` (read the row, test `PENDING`, write `RUNNING`) is one non-atomic move: no isolation level is set, so its transaction runs under READ COMMITTED. Whether the verdict is a good enough pointer for search has not been measured (experiment M1).
+**The evidence of a move** (Proposed, pending the owner's yes (milestone 3 step 1)) is a closed list, and a move lists every piece that applies:
+
+| Evidence | Fields | Comes from | Guards |
+|---|---|---|---|
+| `isolation` | `level`; `from`, `{"setting": <setting>}` or `{"default": <the database's rule>}`; `raises`, at `repeatable-read` and `serializable` | the transaction the move runs in; every move has it | at `repeatable-read` or `serializable`, a move whose reads all have `rows` `one` |
+| `lock` | `node` | a read with `lock` | always |
+| `conditional` | `node` | a write whose `filters` compare a field the move read | always |
+| `version` | `field`; `raises` | the store's `version` | always |
+| `unique` | `fields`, the store's unique fields; `raises` | an insert into a store with `unique` fields | always: the store refuses a second row with one value, and the second insert fails |
+
+The level comes from the `setting` whose rule `means` `isolation`, else from the database's rule ([6.6](#66-packs)). Levels are a closed list: `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable` and `autocommit`. A setting's value, without its quotes, in capitals and with `_` read as a space, must be one of `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE` and `AUTOCOMMIT`; any other is the error `isolation-unknown`, which names the value and the levels known and asks for a literal one. `read-uncommitted` and `autocommit` guard nothing, as `read-committed` does not. A level's `raises` is what its setting's rule `raises`: the serialization error the second writer gets. Java's repository calls each run in a transaction of their own, so the claim's read and write are two transactions; how such a move takes its level is settled with Java's packs, after version one.
+
+Moves are the first rung of the level ladder ([11](#11-stage-6-levels)), and they are also where concurrency bugs live. In report-jobs the claim in `generate_report` (read the row, test `PENDING`, write `RUNNING`) is one non-atomic move: no isolation level is set, so its transaction runs under READ COMMITTED. `create_report`'s lookup and insert is guarded by the unique `idempotency_key`, and the `IntegrityError` the second insert gets is the composition check's. Whether the verdict is a good enough pointer for search has not been measured (experiment M1).
 
 ### 8.2 Static checks
 
-| Check | Rule | Finds in report-jobs |
-|---|---|---|
-| **Atomicity** | a non-atomic move on a state variable that another activation can write, given the channel's delivery rule from the pack. Any port can be activated again while one of its activations runs | the duplicate claim (two activations of one task, at-least-once delivery, F-S13); `requeue_stuck` overwriting `DONE` |
-| **Composition** | every outcome a callee or a store can produce is handled by its caller | the unique-constraint violation on a duplicate idempotency key, answered with a 500 |
-| **Machine** | no state is **stranded**: its only exits need a message that may never exist | the `PENDING` row left when queueing fails (F-S7) |
-| **Structural, anchor** | every reference names a record; every quote is found in its file | — |
+**Codes and rules: Proposed, pending the owner's yes (milestone 3 step 1).**
 
-Each finding is a prediction, labelled as such until `mentalvm` confirms it with a witness. These four are the acceptance facts of the compiler (F-S11).
+| Check | Code | Rule | Finds in report-jobs |
+|---|---|---|---|
+| **Atomicity** | `move-race` | a `non-atomic` move that writes a state variable, when another activation can change the variable from the value the move's path established, or from any value when it established none: the variable's machine has a transition from that value, or from any value, made in the behavior of a port whose trigger is not `command`, or of a command's port other than the move's own. Any port can be activated again while one of its activations runs, but a command, which a person runs once at a time; the channel's delivery rule from the pack (F-S13) refines this when stage 5 binds the channel | the duplicate claim (two activations of one task); `requeue_stuck` overwriting `DONE` |
+| **Composition** | `outcome-unhandled` | every outcome a store gives from its state is handled where the move that causes it closes: for each `raises` in a move's evidence (a unique conflict, a serialization failure, a stale version), the closing node's edge for it does not leave the behavior. A failure of an outside system, such as a broker that is down, is a fault, which the interpreter injects in milestone 5; this check covers what two correct activations cause by themselves | the unique-constraint violation on a duplicate idempotency key, answered with a 500 |
+| **Machine** | `state-stranded` | no state is **stranded**: a state with an exit, for which some **way in** (a transition to it) has no sure exit. An exit is sure for a way in when its port's trigger is `request`, `command` or `schedule`; when a schedule's behavior starts its port's entry; when the way in's own behavior makes it later, on every path; or when the way in's behavior sends its port's message on every path, leaving the send by its normal edge. Paths start at the normal edges of the way in's closing node and end where the behavior is left | the `PENDING` row left when queueing fails (F-S7) |
+| **Structural** | `reference-missing` | every reference names a record | — |
+| **Anchor** | `anchor-broken` | every quote is found in its file | — |
+
+A finding of the first three checks is a warning: a prediction, and its message says so ("prediction: …") until `mentalvm` confirms it with a witness, so a build that predicts findings succeeds. It is about the move, or for a stranded state the machine, one finding per move or per stranded state; its message names the variable, the values, what can come in between or the ways in with no sure exit, and a fix. `reference-missing` and `anchor-broken` are errors: a model that fails them is broken, not suspect. The first four findings are the acceptance facts of the compiler (F-S11): on report-jobs exactly two `move-race`, one `outcome-unhandled` and one `state-stranded`, as the [sample](plans/milestone-3-sample.md#7-the-four-findings) works through. Report-jobs' `FAILED` state, whose only exit is the `reportctl retry` command, is not stranded, and `retry`'s own move is no finding, since only a second run of the command could change `FAILED` under it.
+
+### 8.3 Records
+
+**Status: Proposed, pending the owner's yes (milestone 3 step 1).** Worked out on a hand-written [sample](plans/milestone-3-sample.md) of both references. IDs follow [7.2](#72-semantic-ids). A stage 3 record stores no `source`: each is derived by stage 3 from facts that carry theirs. Sets are sorted; a list whose order has meaning says so.
+
+| Kind | ID | Fields |
+|---|---|---|
+| `entity` | `reports/worker`, `reports/db`: a service's kind, or `db` for the system of the stored classes | `kind`: `service`, with `unit`, the build unit it runs from; or `system`, an outside system that holds stores |
+| `store` | `reports/db/store:report`: its class's name, with the module when two give one slug | `stored`: the `stored` fact |
+| `port` | `reports/worker/port:generate-report`: a provided port by its handler's name, a schedule's by its own; `reports/worker/port:store-report`: a required port by the kind and slug of what it touches (`store-`, `config-`, `entry-` or `named-`). Of two ports of one entity with one slug, a provided one adds its handler's module | `kind`: `provided`, with `entry` and `trigger`; or `required`, with `on` (`store`, a stage 3 store; `config`; `entry`; or `named`, as in an effect) and `effects` |
+| `state_var` | `reports/db/store:report/var:status`: its field's name | `field`: the `field` fact; `domain`: values, as a pending write writes them |
+| `machine` | `…/var:status/machine:status`: its variable's name | `transitions`, each with `from`: `none` (no row), `any`, or a value; `to`: a value, left out when unknown; `by`: the write or insert effect. Sorted by `from` (`none`, then `any`, then values as a domain sorts them), then `to` (unknown first), then `by` |
+| `predicate` | `reports/worker/pred:app-tasks-generate-report-condition-report-is-none`: its obligation's slug, or its read's slug and its filter's text; under the service of its handler | `from`: `{"obligation": …}`, or `{"filter": {"effect", "text"}}`; `var`, the state variable it compares |
+| `behavior` | `reports/worker/beh:generate-report`: its port's slug | `port`; `flow`, left out for a schedule that starts a task by a message; `nodes`, a list in the order of the flow; `edges` |
+| node, in a behavior | `…/beh:generate-report/n:callee-s-get`: its effect's, call site's or obligation's slug without its handler's slug; a schedule's send takes the slug of the entry it starts | `id`; `kind`: `read`, `write`, `flush`, `send`, `request`, `clock` or `random` (its effect's kind), `call`, or `condition`, `loop`, `handler` or `exit` (its obligation's kind); one of `effect`, `site`, `obligation` and `starts` (the entry a schedule's message starts); `decides`: predicates |
+| edge, in a behavior | none | `from`, left out on the edge that enters; `to`, left out on an edge that leaves; `when`: `true` or `false` out of a condition, `iterate` or `done` out of a loop, `raise` for a `raise` whose exception no fact names, or `{"raises": <definition>}`, left out on an edge always taken. Sorted by `from`, `to`, then `when` in that order of its forms |
+| `move` | `…/beh:generate-report/move:callee-s-commit-0`: its closing node's slug | `closes`: the closing node; `nodes`; `writes`: the state variables its writes and its insert give a value; `verdict`; `evidence` ([8.1](#81-moves-and-verdicts)) |
+
+**A behavior from a flow.** Each step that is an effect, a call or an exit is a node, and so is each obligation of a test, a loop, a handler or a case. A node's edge goes to the next step that runs: after an arm of an `if`, the step after it; after a loop's body, back to the loop; from `break`, the step after its loop; from `continue`, its loop; from `return`, out. A condition has a `true` and a `false` edge, an `and` or an `or` goes on to its next operand only where the code does, and an `if` with no arms has both edges go to the next step. A loop has `iterate` into its `head` and `body`, and `done` to its `else` and on. An exception goes to the first handler of the innermost enclosing `try` body that takes it, else out of the behavior: an effect has an edge for each exception it `raises`; a call node, for each its callee lets out, found through the callee's flow and the calls in it; a `raise` exit an edge `raise` to each handler of each enclosing `try` body and one out; and a closing node, for each `raises` of its move's evidence. A handler takes an exception its `types` name, `Exception` or `BaseException`, or any when it has no types; shortcut: a handler of another base class takes nothing, until a project catches one. Shortcut: a `finally`'s steps stand once, after its `try`, until a project with an effect in one is measured. A behavior allows every path its handler has, and some it has not, such as the `done` edge of `while True`.
+
+**Anchors.** A `store` stands at its class's `class` line, a `state_var` at its field's assignment, a provided `port` at its entry's site, a `behavior` at its handler's `def` line or a schedule's write, a `predicate` at its obligation's or its read's lines, a `move` at its closing node's line, and the facts `stored` and `flow` at the `class` or `def` line, or a module's first line. An `entity`, a required `port` and a `machine` stand for no one place and have no anchor.
 
 ## 9. Stage 4: what the LLM adds
 
