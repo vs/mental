@@ -63,7 +63,7 @@ fn each_name_or_attribute_handed_to_a_call_is_an_escape_candidate() {
 
 #[test]
 fn a_subscripted_callee_is_asked_at_what_is_subscripted() {
-    let source = "Repo[A]()\nm.Repo[A]()\nmake()[0]()\n@table[0](1)\ndef f():\n    pass\n";
+    let source = "Repo[A]()\nm.Repo[A]()\nmake()[0]()\n@rows[0](1)\ndef f():\n    pass\n";
     let parsed =
         ruff_python_parser::parse_unchecked_source(source, ruff_python_ast::PySourceType::Python);
     let asked: Vec<(String, Option<&str>, Option<&str>)> = sites("m", &parsed.syntax().body)
@@ -84,7 +84,7 @@ fn a_subscripted_callee_is_asked_at_what_is_subscripted() {
             ("callee Repo[]".to_owned(), Some("Repo"), Some("Repo")),
             ("callee m.Repo[]".to_owned(), Some("Repo"), Some("m.Re")),
             ("callee make()[]".to_owned(), None, None),
-            ("decorator table[]".to_owned(), Some("tabl"), Some("tabl")),
+            ("decorator rows[]".to_owned(), Some("rows"), Some("rows")),
         ]
     );
 }
