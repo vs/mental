@@ -100,7 +100,7 @@ A new fact kind, `stored`, one per stored class: its unique fields and its versi
 
 ### 1.4 The insert's values
 
-`s.add(report)` on line 30 adds an object that line 28 built by a call of the stored class: the effect is an insert, by the rule's `inserts = "arg:0"`. Its values are one per stored field the call gives a member or literal, by keyword (D1), through a constructor's parameter-to-field map (D2) or by the column default (D3). `id=str(uuid.uuid4())`, `idempotency_key=idempotency_key`, `start=req.start` and `end=req.end` give no member or literal; `url` and `updated_at` are left out and have no `default=`. `status` is given by keyword, so its `default=ReportStatus.PENDING` on `models.py` line 23 is not used.
+`s.add(report)` on line 30 adds an object that line 28 built by a call of the stored class: the effect is an insert, by the rule's `inserts = "arg:0"`; `s.add(Report(…))`, with the call in the argument, would be one too. Its values are one per stored field the call gives a member or literal, by keyword (D1), through a constructor's parameter-to-field map (D2) or by the column default (D3). `id=str(uuid.uuid4())`, `idempotency_key=idempotency_key`, `start=req.start` and `end=req.end` give no member or literal; `url` and `updated_at` are left out and have no `default=`. `status` is given by keyword, so its `default=ReportStatus.PENDING` on `models.py` line 23 is not used.
 
 ```json
 {"id":"U/effect:app-api-create-report-callee-s-add","site":"U/site:app-api-create-report-callee-s-add",
@@ -129,7 +129,7 @@ A service is named by the kind of its entry points: routes make `api`, tasks `wo
 
 **Provided ports**, one per entry point, named by the handler, or a schedule by its own name:
 
-| Port | `entry` | `trigger` |
+| Port | `entry` | trigger, read from the entry's kind |
 |---|---|---|
 | `reports/api/port:create-report` | `U/entry:route-app-api-create-report` | `request` |
 | `reports/api/port:get-report` | `U/entry:route-app-api-get-report` | `request` |
@@ -151,7 +151,7 @@ A service is named by the kind of its entry points: routes make `api`, tasks `wo
 | `reports/worker/port:store-order`, `…/port:store-report` | `store` | the reads and writes of each |
 
 ```json
-{"id":"reports/api/port:create-report","kind":{"provided":{"entry":"U/entry:route-app-api-create-report","trigger":"request"}}}
+{"id":"reports/api/port:create-report","kind":{"provided":{"entry":"U/entry:route-app-api-create-report"}}}
 {"id":"reports/api/port:store-report","kind":{"required":{"on":{"store":"reports/db/store:report"},
  "effects":["U/effect:app-api-create-report-callee-s-add","U/effect:app-api-create-report-callee-s-query-filter-by-one-or-none",
             "U/effect:app-api-get-report-callee-s-get"]}}}
@@ -196,7 +196,7 @@ Without the second rule, the writes of lines 50 and 57 would start from any valu
 
 One per condition operand and one per comparison of a query filter, under the service of the handler. `generate_report` decides seven:
 
-| Predicate (`reports/worker/pred:app-tasks-generate-report-…`) | `from` | `var` |
+| Predicate (`reports/worker/pred:app-tasks-generate-report-…`) | `from` | compares, from its fact's `compares` |
 |---|---|---|
 | `condition-report-is-none` | its obligation | |
 | `condition-report-status-reportstatus-pending-0` | its obligation | `status` |
@@ -208,8 +208,7 @@ One per condition operand and one per comparison of a query filter, under the se
 
 ```json
 {"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0",
- "from":{"obligation":"U/ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-0"},
- "var":"reports/db/store:report/var:status"}
+ "from":{"obligation":"U/ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-0"}}
 {"id":"reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end",
  "from":{"filter":{"effect":"U/effect:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all",
                    "text":"Order.created.between(report.start, report.end)"}}}
@@ -293,7 +292,7 @@ The edges, sorted as stored: an edge with no `from` enters the behavior, one wit
 The record, with the first nodes and edges:
 
 ```json
-{"id":"reports/worker/beh:generate-report","port":"reports/worker/port:generate-report","flow":"U/flow:app-tasks-generate-report",
+{"id":"reports/worker/beh:generate-report","port":"reports/worker/port:generate-report",
  "nodes":[{"id":"B/n:callee-s-get","kind":"read","effect":"U/effect:app-tasks-generate-report-callee-s-get"},
           {"id":"B/n:condition-report-is-none","kind":"condition","obligation":"U/ob:app-tasks-generate-report-condition-report-is-none",
            "decides":["reports/worker/pred:app-tasks-generate-report-condition-report-is-none"]},
@@ -315,7 +314,7 @@ The other behaviors, in short:
 
 ## 6. Moves and verdicts
 
-A move closes at a node that sends a write to a store: a flush with pending writes before it, or a write that is not pending. Its nodes are every node on a path from the previous closing node, or the start, to it. A move is named by its closing node, so by its function and the order of its closing site (F-L9). Report-jobs has six:
+A move closes at a node that sends a write to a store: a flush with pending writes before it, or a write that is not pending. Its nodes are the closing node and every node on a path to it that starts after the previous closing node, or at the start. No two closing nodes merge by the `write-run` rule: a read of `orders` lies between the claim and each later flush, and the flushes on lines 52 and 59 lie on different paths. A move is named by its closing node, so by its function and the order of its closing site (F-L9). Report-jobs has six:
 
 | Move (`…/beh:`) | Nodes | Reads what it writes | Verdict | Evidence |
 |---|---|---|---|---|
@@ -324,7 +323,7 @@ A move closes at a node that sends a write to a store: a flush with pending writ
 | `generate-report/move:callee-s-commit-2` | 9: the loop, the upload, lines 57–59 | none | `atomic` | the same |
 | `requeue-stuck/move:callee-s-commit` (in `worker`) | 5: lines 67–73 | the read and its filter on `status` | `non-atomic` | the same |
 | `retry/move:callee-s-commit` (in `command`) | 5: `cli.py` lines 17–23 | `s.get`, two conditions | `non-atomic` | the same |
-| `create-report/move:callee-s-commit` (in `api`) | 6: lines 22–31 | the lookup by `idempotency_key` | `guarded` | the same, and the unique fields `id`, `idempotency_key` |
+| `create-report/move:callee-s-commit` (in `api`) | 6: lines 22–31 | the lookup by `idempotency_key` | `guarded` | the same, and the unique field `idempotency_key`, which the lookup filters by `eq`; `id` is unique too, but no read filters by it |
 
 ```json
 {"id":"reports/worker/beh:generate-report/move:callee-s-commit-0","closes":"B/n:callee-s-commit-0",
@@ -342,7 +341,7 @@ A move closes at a node that sends a write to a store: a flush with pending writ
           "B/n:condition-existing","B/n:condition-req-end-req-start-days-366"],
  "writes":["reports/db/store:report/var:status"],"verdict":"guarded",
  "evidence":[{"isolation":{"level":"read-committed","from":{"default":"postgres/rule:setting-isolation-level"}}},
-             {"unique":{"fields":["id","idempotency_key"],
+             {"unique":{"fields":["idempotency_key"],
                         "raises":{"package":{"pin":"U/pin:sqlalchemy"},"module":"sqlalchemy.exc","name":"IntegrityError"}}}]}
 ```
 
@@ -354,7 +353,7 @@ What the checks of [specification 8.2](../specification.md#82-static-checks) wri
 
 | `id` | `code` | `message` |
 |---|---|---|
-| `reports/api/beh:create-report/move:callee-s-commit` | `outcome-unhandled` | prediction: the flush on app/api.py:31 raises sqlalchemy.exc.IntegrityError when another activation has inserted a row with the same id or idempotency_key first, and create_report does not handle it, so the request ends in the framework's error answer; catch it and answer with the existing report |
+| `reports/api/beh:create-report/move:callee-s-commit` | `outcome-unhandled` | prediction: the flush on app/api.py:31 raises sqlalchemy.exc.IntegrityError when another activation has inserted a row with the same idempotency_key first, and create_report does not handle it, so the request ends in the framework's error answer; catch it and answer with the existing report |
 | `reports/db/store:report/var:status/machine:status` | `state-stranded` | prediction: a Report left PENDING may never leave it: its only exit, PENDING to RUNNING in generate_report, needs a message, and after the insert of create_report (app/api.py:31), the write of retry, the write of requeue_stuck and the write of generate_report on line 50 that message may not be sent; send it in the same transaction as the write, or let a schedule pick such rows up |
 | `reports/worker/beh:generate-report/move:callee-s-commit-0` | `move-race` | prediction: the move closing at app/tasks.py:32 reads Report.status as PENDING and writes RUNNING with nothing in the store to stop another activation, and a second activation of generate_report can make the same change in between; lock the row with with_for_update(), or make the write conditional |
 | `reports/worker/beh:requeue-stuck/move:callee-s-commit` | `move-race` | prediction: the move closing at app/tasks.py:73 reads Report.status as RUNNING and writes PENDING with nothing in the store to stop another activation, and generate_report can write DONE, FAILED or PENDING in between; lock the rows, or make the write conditional |
@@ -401,7 +400,7 @@ The same kinds, with Java's differences. `generateReport`, `ReportTasks.java` li
 | 20–22 | `callee-report-setstatus-2`, `callee-report-seturl`, `callee-reports-save-2` | | 81–83 |
 | 23–24 | `condition-webhookurl-isempty`, `callee-http-post-uri-body-retrieve-tobodilessentity` (`request`) | | 85–86 |
 
-The call node has an edge that leaves on `org.springframework.amqp.AmqpException`, which `ReportQueue.delay`'s send raises and nothing there handles.
+The call node has an edge that leaves on `org.springframework.amqp.AmqpException`, which `ReportQueue.delay`'s send raises and nothing there handles. The send itself is in no behavior, by the shortcut of [specification 8.3](../specification.md#83-records): stage 3 sees none of `ReportQueue.delay`'s four callers send.
 
 ```json
 {"id":"reports/worker/beh:generatereport/move:callee-reports-save-0","closes":"B/n:callee-reports-save-0",

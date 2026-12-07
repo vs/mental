@@ -94,7 +94,7 @@ In the Git example the repository is an entity even though it is "just a directo
 
 - **Open port:** a required port that nothing in the model is wired to. Closing the model gives it a stub.
 - **Exposure:** whether a provided port can be reached from outside the system (`external`) or only from inside (`internal`). It is decided from infrastructure files and framework rules, never guessed.
-- **Trigger:** what starts a provided port's behavior, from its entry point's kind: a `request` (a route), a `message` (a task), a `schedule` or a `command`. A person or a client can always make a request or run a command, and a schedule always comes again; a message exists only if the system sends it.
+- **Trigger:** (proposed, milestone 3 step 1) what starts a provided port's behavior, from its entry point's kind: a `request` (a route), a `message` (a task), a `schedule` or a `command`. A person or a client can always make a request or run a command, and a schedule always comes again; a message exists only if the system sends it.
 - **Slot:** a place in a framework's model where the framework calls your code. FastAPI owns the socket and the router; your handler fills the slot for `POST /reports`. Slots are how provided ports are found.
 - **Route:** an entry point an HTTP request reaches: its handler, its method, its path as the decorator writes it, and its **router**, the object it is registered on, such as a `FastAPI` app or an `APIRouter`. *Example:* `POST /reports` on the router `app` of `app.api`. The full path, with the router's prefix, is composed only when a client is linked to the route.
 
@@ -102,15 +102,15 @@ In the Git example the repository is an entity even though it is "just a directo
 
 **Store.** An entity that holds data which outlives a single interaction: a table, a queue, a bucket, a file, a cache. In stage 3 the stores are the stored classes, as `reports/db/store:report` in the outside system `db`; buckets and queues become stores in stage 5, once the configuration and the broker that name them are bound.
 
-**Stored class, stored field.** A class whose instances an ORM keeps in a store, as `Report` is by SQLAlchemy's declarative base, and the class attributes it keeps. Its `stored` fact names its *unique* fields, which no two rows may share (`id`, `idempotency_key`), and its version column, if it has one.
+**Stored class, stored field.** *Proposed (milestone 3 step 1).* A class whose instances an ORM keeps in a store, as `Report` is by SQLAlchemy's declarative base, and the class attributes it keeps. Its `stored` fact names its *unique* fields, which no two rows may share (`id`, `idempotency_key`), and its version column, if it has one.
 
 **State variable.** A stored field that code tests, in a condition or a query filter, and that changes after its row is created. *Example:* `reports.status`, one value per row, read to decide whether to work and written in four handlers. A field that is only tested is a key, and one that is only written is output; neither is a state variable.
 
 **Lifecycle machine.** The legal changes of one state variable: its values, the allowed changes between them, and the write that makes each. It is derived from the write sites and the tests the code makes before them, so it states what the code relies on. *Example:* `PENDING → RUNNING → DONE`, `RUNNING → FAILED`, `RUNNING → PENDING` on retry. A write that is not a legal change is an **illegal write**.
 
-**Transition, way in, exit.** One legal change of a machine: *from* a value, from *any* value when no test before the write established one, or from *no row* for an insert; *to* the value written, or to an unknown value; *by* the write that makes it. The transitions to a state are its *ways in*; those from it, its *exits*. *Example:* `create_report`'s insert is the way into `PENDING`; the claim is its only exit.
+**Transition, way in, exit.** *Proposed (milestone 3 step 1).* One legal change of a machine: *from* a value, from *any* value when no test before the write established one, or from *no row* for an insert; *to* the value written, or to an unknown value; *by* the write that makes it. The transitions to a state are its *ways in*; those from it, its *exits*; a transition from any value is an exit of every state. *Example:* `create_report`'s insert is the way into `PENDING`; the claim is its only exit.
 
-**Stranded state.** A state that a row can enter and never leave: it has exits, and after some way in none of them is sure to happen, because each needs a message the system may never send. *Example:* `create_report` commits a `PENDING` row and then fails to queue its task; only that task's message moves the row on. `FAILED`, whose exit is a command a person runs, is not stranded.
+**Stranded state.** *Proposed (milestone 3 step 1).* A state that a row can enter and never leave: it has exits, and after some way in none of them is sure to happen, because each needs a message the system may never send. *Example:* `create_report` commits a `PENDING` row and then fails to queue its task; only that task's message moves the row on. `FAILED`, whose exit is a command a person runs, is not stranded.
 
 **Mechanism.** A recurring arrangement that keeps a promise for other code: a lock, a connection pool, a retry policy. A *known* mechanism comes from a pack (Celery's retry policy). An *improvised* one is built by hand in the code and shows up as a move. *Example:* the worker reads `status`, checks for `PENDING` and writes `RUNNING`; the column is being used as a lock, called a **claim**, and the move's verdict says whether the claim is safe.
 
@@ -147,17 +147,17 @@ The summary must agree with the full graph; a check enforces it.
 
 **Setting.** A library option that the code fixes to a value and that a pack rule gives meaning. *Example:* `celery.conf.task_acks_late = True` makes delivery at-least-once.
 
-**Flow.** The stage 2 fact that says where each effect and obligation of one function sits: its statements reduced to those facts, nested as the code nests them (`if`, `loop`, `try`, `match`) and in the order they run. A full behavior is built from its handler's flow.
+**Flow.** *Proposed (milestone 3 step 1).* The stage 2 fact that says where each effect and obligation of one function sits: its statements reduced to those facts, nested as the code nests them (`if`, `loop`, `try`, `match`) and in the order they run. A full behavior is built from its handler's flow.
 
-**Comparison.** What a test compares, as a fact records it: a stored field, an operator (`eq`, `ne`, `lt` and so on) and the members or literals it compares with. *Example:* `report.status != ReportStatus.PENDING` compares `Report.status` `ne` `PENDING`. A condition obligation has one; a query's *filters* have one each.
+**Comparison.** *Proposed (milestone 3 step 1).* What a test compares, as a fact records it: a stored field, an operator (`eq`, `ne`, `lt` and so on) and the members or literals it compares with. *Example:* `report.status != ReportStatus.PENDING` compares `Report.status` `ne` `PENDING`. A condition obligation has one; a query's *filters* have one each.
 
-**Insert.** An effect that adds a new row: `session.add(report)` or Spring Data's `save(report)` of an object built by a call of the stored class. It carries the value the call gives each stored field, by keyword, by position through the constructor, or by the column default. An insert is the machine's way in from no row.
+**Insert.** *Proposed (milestone 3 step 1).* An effect that adds a new row: its argument is a call of the stored class, as in `session.add(Report(…))` or Spring Data's `save(new Report(…))`, or a name bound once to one, as in `session.add(report)`. It carries the value the call gives each stored field, by keyword, by position through the constructor, or by the column default. An insert is the machine's way in from no row.
 
 **Pending write, flush.** The two parts of a write through an ORM. A *pending write* changes an object in memory: an assignment to a mapped attribute, or `session.add`. An assignment in a constructor to the object's own fields builds the object and is none. A *flush* sends the session's pending writes to the store and ends the transaction: `session.commit()`.
 
-**Evidence.** What the code does to make a group of nodes atomic, from a closed list: the *isolation* level of its transaction, with where it came from (a setting, or the database's default); a *lock* (`with_for_update()`); a *conditional* update (`UPDATE … WHERE status = 'PENDING'`); a *version* column; a *unique* field that refuses a second insert. Atomicity is computed from evidence, never declared.
+**Evidence.** *Proposed (milestone 3 step 1).* What the code does to make a group of nodes atomic, from a closed list: the *isolation* level of its transaction, with where it came from (a setting, or the database's default); a *lock* (`with_for_update()`) on a read of a store the group writes; a *conditional* update (`UPDATE … WHERE status = 'PENDING'`); a *version* column; a *unique* field that a read in the group filters by, which refuses a second insert. Atomicity is computed from evidence, never declared.
 
-**Isolation level.** How much one transaction sees of others running at once, from a closed list: `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`, `autocommit`. Under the first, the second and the last a transaction guards nothing; under the other two it guards a move on one row, and the second writer gets a serialization error. With no setting, the level is the database's default: READ COMMITTED for Postgres.
+**Isolation level.** *Proposed (milestone 3 step 1).* How much one transaction sees of others running at once, from a closed list: `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`, `autocommit`. Under the first, the second and the last a transaction guards nothing; under the other two it guards a move on one row, and the second writer gets a serialization error. With no setting, the level is the database's default: READ COMMITTED for Postgres.
 
 ## Levels
 
