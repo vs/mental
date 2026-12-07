@@ -398,6 +398,10 @@ pub struct Facts {
     pub fields: Vec<Field>,
     pub stored: Vec<Stored>,
     pub anchors: Vec<Anchor>,
+    /// Each setting found in more than one place, so not kept, with the
+    /// anchor of each place, in the order of their IDs: the gate warns of
+    /// an isolation level among them.
+    pub repeated_settings: Vec<(Setting, Anchor)>,
 }
 
 /// What ty finds at an offset of one file.
@@ -559,6 +563,7 @@ impl Analysis<'_> {
         }
         entries::schedules(scheduled, &self.unit.id, &mut entries);
         entries.finish(&mut found.entries, &mut found.anchors);
+        found.repeated_settings = settings.repeated().cloned().collect();
         settings.finish(&mut found.settings, &mut found.anchors);
         config::records(reads, &self.unit.id, found);
         calls::edges(made, &self.unit.id, found);
@@ -670,7 +675,8 @@ impl Analysis<'_> {
     /// import of a module that is nowhere, whose fix names those of the
     /// groups `left_out` that are the unit's, a configuration value read
     /// with a default everywhere, and a setting of the isolation level, by
-    /// a rule of a reached declaration, that names no level.
+    /// a rule of a reached declaration, that names no level; and, wherever
+    /// it is, an isolation level set in more than one place.
     ///
     /// # Panics
     ///

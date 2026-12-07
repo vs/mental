@@ -23,6 +23,9 @@ pub enum Code {
     EntryMissing,
     /// The project has no `.venv`.
     EnvironmentMissing,
+    /// The isolation level is set in more than one place, so no setting
+    /// holds it and the database's default stands.
+    IsolationRepeated,
     /// A setting an entry point reaches gives the isolation level a value
     /// that names no level.
     IsolationUnknown,
@@ -77,12 +80,13 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 21] = [
+    pub const ALL: [Code; 22] = [
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
         Code::EntryMissing,
         Code::EnvironmentMissing,
+        Code::IsolationRepeated,
         Code::IsolationUnknown,
         Code::IsolationUnknownUnreached,
         Code::LockAmbiguous,
@@ -121,6 +125,7 @@ impl Code {
             | Code::PythonVersionUnknown
             | Code::SiteUnresolved => Severity::Error,
             Code::ConfigOptional
+            | Code::IsolationRepeated
             | Code::IsolationUnknownUnreached
             | Code::ModuleMissingUnreached
             | Code::ModuleOptional

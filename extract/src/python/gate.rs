@@ -11,13 +11,13 @@
 //! read. A unit with sites and no entry point reaches nothing, which is an
 //! error of its own. Beside the gaps, a setting of the isolation level
 //! that names no level is an error where an entry point reaches it and a
-//! warning elsewhere.
+//! warning elsewhere, and one set in more than one place is a warning.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{
-    Code, Config, Definition, Diagnostic, Entry, EntryKind, Id, IsolationLevel, Outcome, Package,
-    Reason, Runs, Setting, Site, SiteKind, slugify,
+    Anchor, Code, Config, Definition, Diagnostic, Entry, EntryKind, Id, IsolationLevel, Location,
+    Outcome, Package, Reason, Runs, Setting, Site, SiteKind, slugify,
 };
 
 use super::Facts;
@@ -100,7 +100,8 @@ pub struct Gated {
     /// everywhere, where an entry point reaches a read; and for each setting
     /// of the isolation level whose value names no level, an
     /// `isolation-unknown` where an entry point reaches it and an
-    /// `isolation-unknown-unreached` elsewhere.
+    /// `isolation-unknown-unreached` elsewhere; and an `isolation-repeated`
+    /// for each isolation level set in more than one place.
     pub problems: Vec<Diagnostic>,
 }
 
@@ -126,6 +127,10 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Gated {
             &known.facts.settings,
             known.isolation,
             &reached,
+        ))
+        .chain(repeated_levels(
+            &known.facts.repeated_settings,
+            known.isolation,
         ))
         .collect();
     let causes = if known.facts.entries.is_empty() {
@@ -291,6 +296,47 @@ fn unknown_levels<'a>(
                 ),
             }
         })
+}
+
+/// The `isolation-repeated` of each setting among `repeated`, whose places
+/// are next to each other, that a rule of `isolation` makes in one of its
+/// places, at the first.
+fn repeated_levels(repeated: &[(Setting, Anchor)], isolation: &BTreeSet<&Id>) -> Vec<Diagnostic> {
+    repeated
+        .chunk_by(|one, other| one.0.id == other.0.id)
+        .filter(|found| {
+            found
+                .iter()
+                .any(|(setting, _)| isolation.contains(&setting.rule))
+        })
+        .map(|found| {
+            let (setting, first) = &found[0];
+            let at: Vec<String> = found
+                .iter()
+                .map(|(_, anchor)| {
+                    format!("`{}:{}`", anchor.path, <[u32; 2]>::from(anchor.lines)[0])
+                })
+                .collect();
+            let (last, rest) = at
+                .split_last()
+                .expect("a setting is repeated in two places or more");
+            Diagnostic {
+                id: None,
+                code: Code::IsolationRepeated,
+                at: Some(Location {
+                    path: first.path.clone(),
+                    lines: first.lines,
+                }),
+                message: format!(
+                    "the isolation level is set in more than one place, at {} and {last}, so the \
+                     model keeps none of them and stage 3 takes the database's default level; set \
+                     `{}` in one place",
+                    rest.join(", "),
+                    setting.name
+                ),
+            }
+        })
+        .collect()
 }
 
 /// The counting gaps among `seen`, one per root cause, given the entry

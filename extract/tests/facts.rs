@@ -13,8 +13,8 @@ use mental_extract::{
     UsedPack, analyse, reached_packs, read_declaration,
 };
 use mental_model::{
-    BuildUnit, Code, Diagnostic, Id, Origin, Pack, PackClass, Pin, Python, PythonFrom, Source,
-    jsonl,
+    BuildUnit, Code, Diagnostic, Id, Lines, Location, Origin, Pack, PackClass, Pin, Python,
+    PythonFrom, Source, jsonl,
 };
 use tempfile::TempDir;
 
@@ -1381,10 +1381,39 @@ fn r3_isolation_level_is_a_setting_from_either_call() {
     );
 }
 
+/// A level set twice is no setting, so stage 3 takes the database's
+/// default; `isolation-repeated` names each place and starts at the first.
 #[test]
 fn r3_an_isolation_level_set_twice_gives_no_setting() {
     let app = "from frame import App, make\n\nENGINE = make(isolation_level=\"SERIALIZABLE\")\napp = App(isolation_level=\"READ COMMITTED\")\n";
-    assert_eq!(facts(&[("app.py", app)]), Vec::<String>::new());
+    let other = "from frame import make\n\nOTHER = make(isolation_level=\"SERIALIZABLE\")\n";
+    assert_eq!(
+        facts(&[("app.py", app), ("other.py", other)]),
+        [
+            "IsolationRepeated the isolation level is set in more than one place, at `app.py:3`, \
+             `app.py:4` and `other.py:3`, so the model keeps none of them and stage 3 takes the \
+             database's default level; set `isolation_level` in one place"
+        ]
+    );
+    let (_, problems) = analysed(&[("app.py", app)]);
+    assert_eq!(
+        problems
+            .iter()
+            .map(|problem| (
+                problem.id.clone(),
+                problem.at.clone(),
+                problem.code.severity()
+            ))
+            .collect::<Vec<_>>(),
+        [(
+            None,
+            Some(Location {
+                path: "app.py".to_owned(),
+                lines: Lines::new(3, 3).expect("a line"),
+            }),
+            mental_model::Severity::Warning
+        )]
+    );
 }
 
 /// An app whose route reaches its module, which sets the isolation level
