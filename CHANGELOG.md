@@ -30,3 +30,4 @@ All notable changes, newest first. Versions follow semantic versioning.
 - `extract`: a call of a subscripted class, as `HttpRepo[A, B](…)`, resolves to the class; it was `dynamic`, as a subscript that is no class still is.
 - `mentalc build`: the fix of an `unreachable` site says the type checker narrowed a type and may be wrong, and no longer says to remove the code.
 - `mentalc build`: a build unit with code and no entry point fails with the new error `entry-missing`, which names the packages whose slots matched nothing; such a build passed with nothing checked.
+- `mentalc build`: finds the routes registered on FastAPI's `APIRouter`, and a route's entry records its `router`, the name the app or router it is registered on is assigned to, beside its `path` as the decorator writes it.

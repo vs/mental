@@ -322,10 +322,18 @@ impl<'a> Lookup<'a> {
     /// The value `expr` is assigned, when it names a name assigned once:
     /// the file it is in and the value.
     pub(super) fn value_of(&self, context: &Context, expr: &Expr) -> Option<(usize, &'a Expr)> {
+        self.assigned
+            .get(&self.assigned_name(context, expr)?)
+            .copied()
+            .flatten()
+    }
+
+    /// The name `expr` names, when it is a name assigned once.
+    pub(super) fn assigned_name(&self, context: &Context, expr: &Expr) -> Option<Definition> {
         let Outcome::Resolved(at) = context.defined(expr)? else {
             return None;
         };
-        self.assigned.get(&at).copied().flatten()
+        self.assigned.get(&at).copied().flatten().map(|_| at)
     }
 
     /// The class attribute `expr` names, when the repository assigns it a

@@ -495,6 +495,51 @@ fn r3_a_route_on_an_imported_router_names_its_definition() {
     );
 }
 
+/// A router is named only by a name assigned once in its scope, as the
+/// pack lookup names one: a parameter or an attribute is no definition of
+/// the object.
+#[test]
+fn r3_a_router_that_is_a_parameter_or_an_attribute_is_left_out() {
+    let app = r#"from frame import Router
+
+
+def register(r: Router):
+    @r.get("/p")
+    def by_parameter():
+        pass
+
+
+class Holder:
+    def __init__(self):
+        self.router = Router()
+
+        @self.router.get("/q")
+        def by_attribute():
+            pass
+"#;
+    assert_eq!(
+        facts(&[("app.py", app)]),
+        [
+            r#"{"id":"entry:route-app-holder-init-by-attribute","kind":{"route":{"handler":{"module":"app","name":"Holder.__init__.by_attribute"},"method":"GET","path":"/q"}},"site":"site:app-holder-init-by-attribute-decorator-self-router-get"}"#,
+            "  @app.py:14 @self.router.get(\"/q\")",
+            r#"{"id":"entry:route-app-register-by-parameter","kind":{"route":{"handler":{"module":"app","name":"register.by_parameter"},"method":"GET","path":"/p"}},"site":"site:app-register-by-parameter-decorator-r-get"}"#,
+            "  @app.py:5 @r.get(\"/p\")",
+        ]
+    );
+}
+
+#[test]
+fn r3_a_router_a_library_defines_is_left_out() {
+    let app = "from frame import default\n\n\n@default.get(\"/z\")\ndef show():\n    pass\n";
+    assert_eq!(
+        facts(&[("app.py", app)]),
+        [
+            r#"{"id":"entry:route-app-show","kind":{"route":{"handler":{"module":"app","name":"show"},"method":"GET","path":"/z"}},"site":"site:app-show-decorator-default-get"}"#,
+            "  @app.py:4 @default.get(\"/z\")",
+        ]
+    );
+}
+
 #[test]
 fn settings_are_kept_as_written_from_writes_and_arguments() {
     let app = r"from frame import App, make

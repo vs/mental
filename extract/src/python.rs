@@ -479,7 +479,7 @@ impl Analysis<'_> {
             .collect();
         let lookup = lookup::Lookup::new(&contexts, &syntaxes);
         let mut found = Facts::default();
-        let (configs_at, problems) = self.declared_facts(&contexts, &syntaxes, &mut found);
+        let (configs_at, problems) = self.declared_facts(&contexts, &syntaxes, &lookup, &mut found);
         let raised = self.raised(packs);
         let known = effects::Known {
             lookup: &lookup,
@@ -531,6 +531,7 @@ impl Analysis<'_> {
         &self,
         contexts: &[facts::Context],
         syntaxes: &[facts::Syntax],
+        lookup: &lookup::Lookup,
         found: &mut Facts,
     ) -> (effects::ConfigsAt, Vec<Diagnostic>) {
         let functions: BTreeSet<Definition> = syntaxes
@@ -546,7 +547,7 @@ impl Analysis<'_> {
         for (index, ((file, syntax), context)) in
             self.files.iter().zip(syntaxes).zip(contexts).enumerate()
         {
-            let (registered, timers) = entries::entries(context, syntax);
+            let (registered, timers) = entries::entries(context, syntax, lookup);
             for (entry, range) in registered {
                 entries.add(&entry.id.clone(), entry, file, range);
             }
