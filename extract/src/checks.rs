@@ -35,6 +35,7 @@ pub fn check(
         found.extend(machine::check(&model));
     }
     found.sort();
+    found.dedup();
     found
 }
 

@@ -61,6 +61,32 @@ fn a_reference_to_no_record_is_reference_missing() {
 }
 
 #[test]
+fn a_missing_node_two_edges_name_is_reported_once() {
+    let mut built = sound();
+    let gone = id("s/worker/beh:work/n:gone");
+    built.mechanical.behaviors[0].edges.extend([
+        Edge {
+            from: Some(id("s/worker/beh:work/n:commit")),
+            to: Some(gone.clone()),
+            when: None,
+        },
+        Edge {
+            from: Some(gone),
+            to: None,
+            when: None,
+        },
+    ]);
+    assert_eq!(
+        built.checked(),
+        [format!(
+            "reference-missing s/worker/beh:work: `s/worker/beh:work` names \
+             `s/worker/beh:work/n:gone` as its edge's end, and the model holds no such \
+             record; {FAULT}"
+        )]
+    );
+}
+
+#[test]
 fn a_moved_anchor_is_not_broken() {
     let mut built = sound();
     built
