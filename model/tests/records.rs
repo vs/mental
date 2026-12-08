@@ -312,6 +312,30 @@ fn a_node_kind_fits_its_fact() {
         )),
         "line 1, column 174: the node `shop/worker/beh:run/n:x` of kind `condition` names `effect`; an effect's node takes its kind, `starts` is a `send`'s, `site` a `call`'s and `obligation` a `condition`'s, `loop`'s, `handler`'s or `exit`'s"
     );
+    for (kind, field, fact, column) in [
+        (
+            "read",
+            "site",
+            "shop/unit:shop/site:shop-run-callee-s-get",
+            165,
+        ),
+        (
+            "call",
+            "obligation",
+            "shop/unit:shop/ob:shop-run-condition-x",
+            168,
+        ),
+        ("read", "starts", "shop/unit:shop/entry:shop-run", 155),
+    ] {
+        assert_eq!(
+            check::<Behavior>(&behavior(&format!(
+                r#"{{"id":"shop/worker/beh:run/n:x","kind":"{kind}","{field}":"{fact}"}}"#
+            ))),
+            format!(
+                "line 1, column {column}: the node `shop/worker/beh:run/n:x` of kind `{kind}` names `{field}`; an effect's node takes its kind, `starts` is a `send`'s, `site` a `call`'s and `obligation` a `condition`'s, `loop`'s, `handler`'s or `exit`'s"
+            )
+        );
+    }
 }
 
 #[test]
