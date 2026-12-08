@@ -32,9 +32,9 @@ A rule that only a reviewer can check is kept only when it prevents real bloat o
 One Cargo workspace at the repository root, with flat top-level crate folders:
 
 ```text
-model/      library   record format, IDs, guards, JSONL, checks, Diagnostic     deps: serde, serde_json, blake3
-extract/    library   build files, Python -> build model, facts -> mechanical model; no LLM   deps: model, ruff, ty, ...
-mentalc/    binary    pipeline, LLM tasks and backends, cache, ledger, checks, MCP; packs/ and prompts/ embedded
+model/      library   record format, IDs, guards, JSONL, Diagnostic     deps: serde, serde_json, blake3
+extract/    library   build model, facts, mechanical model and its static checks; no LLM   deps: model, ruff, ty, ...
+mentalc/    binary    pipeline, LLM tasks and backends, cache, ledger, LLM checks, MCP; packs/ and prompts/ embedded
 mentalvm/   library + thin binary   step, run, explore, replay; core does no I/O and compiles to WebAssembly
 mentaldbg/  library + thin binary   the snapshot a viewer draws; core does no I/O and compiles to WebAssembly   deps: model
 
