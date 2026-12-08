@@ -13,8 +13,8 @@ use mental_extract::{
     RootCause, UsedPack, analyse, reached_packs, read_declaration,
 };
 use mental_model::{
-    BuildUnit, Code, Diagnostic, External, Id, Lines, Location, Origin, Pack, PackClass, Package,
-    Pin, Python, PythonFrom, Rows, Source, jsonl,
+    BuildUnit, Code, Diagnostic, External, Id, Lines, Location, Operator, Origin, Pack, PackClass,
+    Package, Pin, Python, PythonFrom, Rows, Source, jsonl,
 };
 use tempfile::TempDir;
 
@@ -1121,16 +1121,17 @@ fn an_argument_by_position_follows_the_constructors_map() {
 
 /// The library gives a field the call leaves out its column default; a
 /// default that is no member or literal, as `now`, gives no value, and a
-/// call that may pass any field, by `**`, takes no default.
+/// call that may pass any field, by position or by `**`, takes no default.
 #[test]
 fn a_field_the_call_leaves_out_takes_its_column_default() {
     let app = format!(
-        "{INSERT_APP}\n\ndef create():\n    s.add(Item(id=\"a\"))\n\n\ndef spread(values):\n    s.add(Item(id=\"b\", **values))\n"
+        "{INSERT_APP}\n\ndef create():\n    s.add(Item(id=\"a\"))\n\n\ndef spread(values):\n    s.add(Item(id=\"b\", **values))\n\n\ndef positional():\n    s.add(Item(\"c\", note=\"x\"))\n"
     );
     assert_eq!(
         inserts(INSERT_MODELS, &app),
         [
             r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-item","values":[{"field":"id","value":{"literal":"\"a\""}},{"field":"note","value":{"literal":"\"none\""},"default":true},{"field":"state","value":{"member":{"module":"models","name":"Status.NEW"}},"default":true}]}"#,
+            r#"effect:app-positional-callee-s-add {"site":"site:app-positional-callee-item","values":[{"field":"note","value":{"literal":"\"x\""}}]}"#,
             r#"effect:app-spread-callee-s-add {"site":"site:app-spread-callee-item","values":[{"field":"id","value":{"literal":"\"b\""}}]}"#,
         ]
     );
@@ -1284,6 +1285,32 @@ class Labelled(Base):
             r#"effect:app-create-callee-s-add-1 {"site":"site:app-create-callee-labelled-0"}"#,
             r#"effect:app-create-callee-s-add-2 {"site":"site:app-create-callee-labelled-1","values":[{"field":"id","value":{"literal":"\"b\""}}]}"#,
         ]
+    );
+}
+
+/// A constructor maps only what it assigns to a field of the object itself
+/// from a parameter: `other.state = state` writes another object, and
+/// `self.id = made` assigns a local.
+#[test]
+fn a_constructor_maps_no_assignment_to_another_object_or_of_a_local() {
+    let models = r"from frame import Column, store
+
+Base = store()
+
+
+class Copied(Base):
+    id = Column(str, primary_key=True)
+    state = Column(str)
+
+    def __init__(self, ident, state, other):
+        made = ident
+        self.id = made
+        other.state = state
+";
+    let app = "from frame import Session\nfrom models import Copied\n\ns = Session()\n\n\ndef create(other):\n    s.add(Copied(\"a\", \"b\", other))\n";
+    assert_eq!(
+        inserts(models, app),
+        [r#"effect:app-create-callee-s-add {"site":"site:app-create-callee-copied"}"#]
     );
 }
 
@@ -1510,7 +1537,8 @@ fn r3_isolation_level_is_a_setting_from_either_call() {
 /// A stored class takes what its store rule raises on a repeated unique
 /// value and a stale version, and an isolation setting what its rule
 /// raises, each as the checker finds it in the unit; a setting of another
-/// meaning has no guard, and the database's default is the build's.
+/// meaning has no guard, a store rule that names nothing raised gives the
+/// class none, and the database's default is the build's.
 #[test]
 fn r3_a_stored_class_and_an_isolation_level_carry_what_their_rules_raise() {
     let app = "from frame import make, store\n\nBase = store()\nENGINE = make(isolation_level=\"SERIALIZABLE\", level=3)\n\n\nclass Item(Base):\n    pass\n";
@@ -1521,15 +1549,29 @@ fn r3_a_stored_class_and_an_isolation_level_carry_what_their_rules_raise() {
         name: "Error".to_owned(),
     };
     let item = Id::parse("fx/unit:fx/stored:app-item").unwrap();
+    let isolation = BTreeMap::from([(
+        Id::parse("fx/unit:fx/setting:frame-isolation-level").unwrap(),
+        Some(error.clone()),
+    )]);
     assert_eq!(
         facts.guards,
         Guards {
             unique_raises: BTreeMap::from([(item.clone(), error.clone())]),
-            version_raises: BTreeMap::from([(item, error.clone())]),
-            isolation: BTreeMap::from([(
-                Id::parse("fx/unit:fx/setting:frame-isolation-level").unwrap(),
-                Some(error)
-            )]),
+            version_raises: BTreeMap::from([(item, error)]),
+            isolation: isolation.clone(),
+            database: None,
+        }
+    );
+    let raising_nothing = FRAME
+        .replace("unique_raises = \"frame:Error\"\n", "")
+        .replace("version_raises = \"frame:Error\"\n", "");
+    let (facts, _) = analysed_with(&[("app.py", app)], &raising_nothing, true, false);
+    assert_eq!(
+        facts.guards,
+        Guards {
+            unique_raises: BTreeMap::new(),
+            version_raises: BTreeMap::new(),
+            isolation,
             database: None,
         }
     );
@@ -1763,6 +1805,60 @@ def work(item: Item, limit):
     );
 }
 
+/// Each operator compares from the field's side: on the left as written,
+/// on the right `==` as it is and `<=`, `>` and `>=` mirrored. A field on
+/// the right of `in`, a chain of comparisons, and a unary operator other
+/// than `not`, as `-`, compare nothing.
+#[test]
+fn r3_each_operator_compares_from_the_fields_side() {
+    let app = r#"from models import Item
+
+
+def work(item: Item):
+    if item.count <= 1:
+        return
+    if item.state not in ("a",):
+        return
+    if 1 == item.count:
+        return
+    if 1 <= item.count:
+        return
+    if 1 > item.count:
+        return
+    if 1 >= item.count:
+        return
+    if "a" in item.state:
+        return
+    if 1 < item.count < 5:
+        return
+    if -item.count:
+        return
+"#;
+    let (facts, _) = analysed(&[("models.py", COMPARED), ("app.py", app)]);
+    let compared: Vec<(&str, Option<Option<Operator>>)> = facts
+        .obligations
+        .iter()
+        .filter_map(|ob| {
+            let text = ob.text.as_deref()?;
+            Some((text, ob.compares.as_ref().map(|compares| compares.op)))
+        })
+        .collect();
+    assert_eq!(
+        compared,
+        [
+            ("1 == item.count", Some(Some(Operator::Eq))),
+            ("1 <= item.count", Some(Some(Operator::Ge))),
+            ("1 > item.count", Some(Some(Operator::Lt))),
+            ("1 >= item.count", Some(Some(Operator::Le))),
+            ("1 < item.count < 5", None),
+            ("\"a\" in item.state", None),
+            ("-item.count", None),
+            ("item.count <= 1", Some(Some(Operator::Le))),
+            ("item.state not in (\"a\",)", Some(Some(Operator::NotIn))),
+        ]
+    );
+}
+
 /// A read has the rows its rule gives, and a lock when the rule's lock
 /// keyword is given a value other than `False` or `None`.
 #[test]
@@ -1848,7 +1944,8 @@ def work(limit):
 }
 
 /// A query's update writes the field its one-item mapping names, with the
-/// value it sets, under the query's filters.
+/// value it sets, under the query's filters; an update with no mapping, or
+/// one of more items or of no dict, writes the class with no field.
 #[test]
 fn r3_an_update_writes_the_field_it_sets() {
     let app = r"from frame import Session
@@ -1857,8 +1954,11 @@ from models import Item, Status
 s = Session()
 
 
-def work():
+def work(values):
     s.query(Item).filter(Item.state == Status.NEW).update({Item.state: Status.DONE})
+    s.query(Item).update()
+    s.query(Item).update({Item.state: Status.DONE, Item.count: 1})
+    s.query(Item).update(values)
 ";
     let found = facts(&[("models.py", COMPARED), ("app.py", app)]);
     let effects: Vec<&String> = found
@@ -1868,7 +1968,10 @@ def work():
     assert_eq!(
         effects,
         [
-            r#"{"id":"effect:app-work-callee-s-query-filter-update","site":"site:app-work-callee-s-query-filter-update","in":{"module":"app","name":"work"},"kind":"write","on":{"store":{"class":{"module":"models","name":"Item"},"field":"state"}},"values":[{"member":{"module":"models","name":"Status.DONE"}}],"filters":[{"text":"Item.state == Status.NEW","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"state"},"op":"eq","values":[{"member":{"module":"models","name":"Status.NEW"}}]}}]}"#
+            r#"{"id":"effect:app-work-callee-s-query-filter-update","site":"site:app-work-callee-s-query-filter-update","in":{"module":"app","name":"work"},"kind":"write","on":{"store":{"class":{"module":"models","name":"Item"},"field":"state"}},"values":[{"member":{"module":"models","name":"Status.DONE"}}],"filters":[{"text":"Item.state == Status.NEW","compares":{"store":{"class":{"module":"models","name":"Item"},"field":"state"},"op":"eq","values":[{"member":{"module":"models","name":"Status.NEW"}}]}}]}"#,
+            r#"{"id":"effect:app-work-callee-s-query-update-0","site":"site:app-work-callee-s-query-update-0","in":{"module":"app","name":"work"},"kind":"write","on":{"store":{"class":{"module":"models","name":"Item"}}}}"#,
+            r#"{"id":"effect:app-work-callee-s-query-update-1","site":"site:app-work-callee-s-query-update-1","in":{"module":"app","name":"work"},"kind":"write","on":{"store":{"class":{"module":"models","name":"Item"}}}}"#,
+            r#"{"id":"effect:app-work-callee-s-query-update-2","site":"site:app-work-callee-s-query-update-2","in":{"module":"app","name":"work"},"kind":"write","on":{"store":{"class":{"module":"models","name":"Item"}}}}"#,
         ]
     );
 }

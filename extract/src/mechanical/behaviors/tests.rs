@@ -342,6 +342,8 @@ fn an_effect_is_one_node() {
     );
 }
 
+/// A call of a function with no steps, which has no flow, is no node, and
+/// in a callee lets out nothing.
 #[test]
 fn a_call_to_a_repository_function_is_one_call_node_with_its_callees_exceptions() {
     let callee = |name: &str| {
@@ -360,12 +362,14 @@ fn a_call_to_a_repository_function_is_one_call_node_with_its_callees_exceptions(
         callee("name"),
         r#"{"id":"app/unit:app/site:app-jobs-send-callee-send","kind":"callee","outcome":{"resolved":{"module":"app.jobs","name":"send"}},"checker":{"name":"ty","version":"0"},"source":"extractor"}"#.to_owned(),
         r#"{"id":"app/unit:app/site:app-jobs-send-callee-retry","kind":"callee","outcome":{"resolved":{"module":"app.jobs","name":"retry"}},"checker":{"name":"ty","version":"0"},"source":"extractor"}"#.to_owned(),
+        r#"{"id":"app/unit:app/site:app-jobs-send-callee-name","kind":"callee","outcome":{"resolved":{"module":"app.jobs","name":"name"}},"checker":{"name":"ty","version":"0"},"source":"extractor"}"#.to_owned(),
         r#"{"id":"app/unit:app/site:app-jobs-send-handler-type-lost","kind":"handler-type","outcome":{"external":{"package":{"pin":"app/unit:app/pin:frame"},"module":"frame.errors","name":"Lost"}},"checker":{"name":"ty","version":"0"},"source":"extractor"}"#.to_owned(),
         raising("send-callee-flush", "send", LOST),
         raising("retry-callee-publish", "retry", TIMEOUT),
         r#"{"id":"app/unit:app/ob:app-jobs-send-handler-lost","in":{"module":"app.jobs","name":"send"},"kind":"handler","source":"extractor"}"#.to_owned(),
         flow("send", r#"[
             {"call":"app/unit:app/site:app-jobs-send-callee-send"},
+            {"call":"app/unit:app/site:app-jobs-send-callee-name"},
             {"try":{"body":[{"effect":"app/unit:app/effect:app-jobs-send-callee-flush"}],"handlers":[
                 {"ob":"app/unit:app/ob:app-jobs-send-handler-lost","types":["app/unit:app/site:app-jobs-send-handler-type-lost"],"body":[{"call":"app/unit:app/site:app-jobs-send-callee-retry"}]}
             ]}}
@@ -387,6 +391,19 @@ fn a_call_to_a_repository_function_is_one_call_node_with_its_callees_exceptions(
             "callee-send -> - raises Timeout",
         ]
     );
+}
+
+/// A handler whose flow makes no node, as one that only calls a function
+/// with no flow, has no behavior.
+#[test]
+fn a_handler_whose_flow_makes_no_node_has_no_behavior() {
+    let mechanical = derived(&[
+        TASK_BUILD.to_owned(),
+        r#"{"id":"app/unit:app/site:app-jobs-build-callee-name","kind":"callee","outcome":{"resolved":{"module":"app.jobs","name":"name"}},"checker":{"name":"ty","version":"0"},"source":"extractor"}"#.to_owned(),
+        flow("build", r#"[{"call":"site:callee-name"}]"#),
+    ].join("\n"));
+    assert_eq!(mechanical.behaviors, []);
+    assert_eq!(mechanical.predicates, []);
 }
 
 #[test]

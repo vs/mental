@@ -128,6 +128,10 @@ fn slug_of_definition(function: &Definition) -> Slug {
 pub(super) struct Index<'f> {
     pub(super) effects: BTreeMap<&'f Id, &'f Effect>,
     sites: BTreeMap<&'f Id, &'f Site>,
+    /// The definition each site that resolves to one names: a constructor
+    /// call's class, and the function of each call step, whose site always
+    /// resolves.
+    pub(super) resolved: BTreeMap<&'f Id, &'f Definition>,
     /// The flows of each function, by its unit: more than one for two
     /// `def`s of one name or a Java method's overloads.
     pub(super) flows: BTreeMap<(Id, &'f Definition), Vec<&'f Flow>>,
@@ -144,6 +148,13 @@ impl<'f> Index<'f> {
         Index {
             effects: facts.effects.iter().map(|e| (&e.id, e)).collect(),
             sites: sites.iter().map(|site| (&site.id, site)).collect(),
+            resolved: sites
+                .iter()
+                .filter_map(|site| match &site.outcome {
+                    Outcome::Resolved(at) => Some((&site.id, at)),
+                    Outcome::External(_) | Outcome::Unresolved { .. } => None,
+                })
+                .collect(),
             flows,
             anchors: facts.anchors.iter().map(|a| (&a.id, a)).collect(),
         }
@@ -175,11 +186,7 @@ impl<'f> Index<'f> {
     /// The function a call site calls, when it has a flow in the site's
     /// unit; a call of a function with none, as an accessor, is no node.
     pub(super) fn callee(&self, site: &Id) -> Option<(Id, &'f Definition)> {
-        let site = self.sites[site];
-        let Outcome::Resolved(callee) = &site.outcome else {
-            return None;
-        };
-        let key = (unit_of(&site.id), callee);
+        let key = (unit_of(site), self.resolved[site]);
         self.flows.contains_key(&key).then_some(key)
     }
 

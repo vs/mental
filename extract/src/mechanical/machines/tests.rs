@@ -547,8 +547,9 @@ fn a_call_whose_callee_writes_the_variable_establishes_what_it_writes() {
 /// so it comes last. Each callee line names whether the callee writes
 /// on every path to its return (`always`), on some (`maybe`) or never
 /// returns (`never`); in its steps, `W` and `V` are the callee's two
-/// writes, `T` a test, `R` a `return`, `X` a `raise`, `A` an `assert`, and
-/// `Q` and `H` calls of `recurses` and `heads`.
+/// writes, `T` a test, `R` a `return`, `X` a `raise`, `A` an `assert`,
+/// `Q` and `H` calls of `recurses` and `heads`, and `P` a call of a
+/// function with no steps, which has no flow and so writes nothing.
 #[test]
 fn a_callee_writes_on_every_path_only_when_each_branch_does() {
     let notation = [
@@ -565,6 +566,10 @@ fn a_callee_writes_on_every_path_only_when_each_branch_does() {
         (
             "H",
             r#"{"call":"app/unit:app/site:app-jobs-build-callee-heads"}"#,
+        ),
+        (
+            "P",
+            r#"{"call":"app/unit:app/site:app-jobs-build-callee-passes"}"#,
         ),
     ];
     let callees = r#"
@@ -586,11 +591,13 @@ matches maybe [{"match":{"cases":[{"ob":"ob:","body":[W]}]}}]
 match-returns maybe [{"match":{"cases":[{"ob":"ob:","body":[R]}]}},W]
 recurses always [{"if":{"test":T,"then":[Q],"else":[W]}}]
 nested always [H]
+skips maybe [{"if":{"test":T,"then":[W],"else":[P]}}]
 never-returns never [X]"#;
     let mut writes = std::collections::BTreeSet::new();
     let mut lines = vec![
         test("condition-pending", "ne", &["PENDING"]),
         ob("exit-return", "exit"),
+        call_site("passes"),
     ];
     let mut steps = vec![
         r#"{"if":{"test":{"ob":"ob:condition-pending"},"then":[{"return":"ob:exit-return"}]}}"#

@@ -1,6 +1,8 @@
-use mental_model::{Evidence, Verdict};
+use std::collections::BTreeSet;
 
-use crate::checks::tests::{Fixture, id};
+use mental_model::{Evidence, Machine, StateVar, Transition, TransitionFrom, Verdict, jsonl};
+
+use crate::checks::tests::{Fixture, fact, id};
 
 /// The task `work`, which claims a job it read, and a schedule that
 /// starts it, so no state of the job is stranded.
@@ -48,6 +50,56 @@ fn a_non_atomic_move_another_activation_can_change_is_a_move_race() {
              nothing in the store to stop another activation, and in between a second \
              activation of work can write RUNNING, and reset can write PENDING; lock the rows \
              it reads, or make its write conditional on Job.status"
+        ]
+    );
+}
+
+/// A rival that can write more than one value names each, a literal as
+/// written, and a variable the move does not write is no part of its race.
+#[test]
+fn a_race_names_each_rival_value_of_only_the_variables_the_move_writes() {
+    let mut fixture = claim();
+    fixture
+        .behavior(
+            "command",
+            "reset",
+            &["write reset", "flush keep"],
+            &["->reset", "reset>keep", "keep>-"],
+        )
+        .transition("PENDING", "RUNNING", "claim")
+        .transition("any", "PENDING", "reset")
+        .transition("any", "'done'", "reset")
+        .r#move("work", "commit", &["get", "claim"], Verdict::NonAtomic, &[]);
+    let mut built = fixture.build();
+    let field = fact("field", "app-job-kind");
+    built.facts.fields.extend(
+        jsonl::read(&format!(
+            r#"{{"id":"{field}","owner":{{"module":"app","name":"Job"}},"name":"kind","source":"extractor"}}
+"#
+        ))
+        .expect("a field record"),
+    );
+    built.mechanical.state_vars.push(StateVar {
+        id: id("s/db/store:job/var:kind"),
+        field,
+        domain: BTreeSet::new(),
+    });
+    built.mechanical.machines.push(Machine {
+        id: id("s/db/store:job/var:kind/machine:kind"),
+        transitions: BTreeSet::from([Transition {
+            from: TransitionFrom::Any,
+            to: None,
+            by: fact("effect", "reset"),
+        }]),
+    });
+    assert_eq!(
+        built.checked(),
+        [
+            "move-race s/worker/beh:work/move:commit: prediction: the move closing at \
+             src/commit.py:1 in work reads Job.status as PENDING and writes RUNNING with \
+             nothing in the store to stop another activation, and in between a second \
+             activation of work can write RUNNING, and reset can write 'done' or PENDING; \
+             lock the rows it reads, or make its write conditional on Job.status"
         ]
     );
 }

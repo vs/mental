@@ -372,6 +372,43 @@ fn create(filter: &str) -> Vec<String> {
 
 const UNIQUE: &str = r#","unique":["id","idempotency_key"]"#;
 
+/// An insert of a row of another class, or of another unit's `Item`, gives
+/// no state variable of this unit's `Item` a value: of three inserts, only
+/// the one of this unit's `Item` writes.
+#[test]
+fn an_insert_of_another_class_or_unit_writes_no_state_variable() {
+    let given = |field: &str| format!(r#"[{{"field":"{field}","value":{}}}]"#, member("PENDING"));
+    let field = |name: &str| {
+        format!(
+            r#"{{"id":"app/unit:app/field:app-models-item-{name}","owner":{ITEM},"name":"{name}","source":"extractor"}}"#
+        )
+    };
+    let lines = [
+        field("status"),
+        field("kind"),
+        constructor("app", "callee-item", "Item"),
+        insert("app", "callee-s-add", "callee-item", &given("status")),
+        constructor("other", "callee-item", "Item"),
+        constructor("app", "callee-order", "Order"),
+        insert("app", "callee-s-add-order", "callee-order", &given("kind")),
+        insert("other", "callee-s-add-other", "callee-item", &given("kind")),
+        flush("callee-s-commit"),
+        flow(
+            r#"[
+            {"effect":"effect:callee-s-add"},
+            {"effect":"effect:callee-s-add-order"},
+            {"effect":"app/unit:other/effect:app-jobs-build-callee-s-add-other"},
+            {"effect":"effect:callee-s-commit"}
+        ]"#,
+        ),
+    ];
+    let found = moves(&lines);
+    assert_eq!(
+        only(&found).writes,
+        BTreeSet::from([Id::parse("app/db/store:item/var:status").unwrap()])
+    );
+}
+
 #[test]
 fn a_unique_field_a_read_filters_by_eq_guards_the_insert() {
     let mut lines = create(&filter("Item", "idempotency_key", "eq"));

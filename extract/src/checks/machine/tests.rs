@@ -1,6 +1,8 @@
-use mental_model::Verdict;
+use std::collections::BTreeSet;
 
-use crate::checks::tests::{Fixture, MACHINE};
+use mental_model::{Port, PortKind, PortOn, Verdict};
+
+use crate::checks::tests::{Fixture, MACHINE, fact, id};
 
 /// The route `create`, which inserts a job and then sends `work` its
 /// message with `queue`, by `edges` after its flush; and the task `work`,
@@ -92,6 +94,74 @@ fn a_transition_from_any_value_is_an_exit_of_every_state() {
 fn a_state_a_schedule_starts_the_exit_of_is_not_stranded() {
     let mut fixture = queued(&[], &["commit>-"]);
     fixture.schedule("tick", "work");
+    assert_eq!(fixture.checked(), Vec::<String>::new());
+}
+
+#[test]
+fn a_schedule_that_starts_another_entry_point_makes_no_exit_sure() {
+    let mut fixture = queued(
+        &["send queue>work"],
+        &["commit>queue", "queue>-", "queue>-:raises"],
+    );
+    fixture
+        .behavior("task", "other", &["read look"], &["->look", "look>-"])
+        .schedule("tick", "other");
+    assert_eq!(
+        fixture.checked(),
+        [stranded("the insert at src/add.py:1 in create")]
+    );
+}
+
+/// A send to a queue the code names, which no entry point is known to
+/// consume, starts no exit.
+#[test]
+fn a_send_to_a_named_queue_makes_no_exit_sure() {
+    let fixture = queued(&["send queue"], &["commit>queue", "queue>-"]);
+    let mut built = fixture.build();
+    built.mechanical.ports.push(Port {
+        id: id("s/api/port:named-work-queue"),
+        kind: PortKind::Required {
+            on: PortOn::Named("work".to_owned()),
+            effects: BTreeSet::from([fact("effect", "queue")]),
+        },
+    });
+    assert_eq!(
+        built.checked(),
+        [stranded("the insert at src/add.py:1 in create")]
+    );
+}
+
+/// A loop after the way in comes back to a node it passed; each pass
+/// that goes on to the exit makes it sure.
+#[test]
+fn a_loop_that_goes_on_to_the_exit_makes_it_sure() {
+    let mut fixture = Fixture::new();
+    fixture
+        .behavior(
+            "task",
+            "work",
+            &[
+                "write add",
+                "flush commit",
+                "loop each",
+                "read look",
+                "write claim",
+                "flush save",
+            ],
+            &[
+                "->add",
+                "add>commit",
+                "commit>each",
+                "each>look:iterate",
+                "look>each",
+                "each>claim:done",
+                "claim>save",
+                "save>-",
+            ],
+        )
+        .transition("none", "PENDING", "add")
+        .transition("PENDING", "RUNNING", "claim")
+        .r#move("work", "commit", &["add"], Verdict::Atomic, &[]);
     assert_eq!(fixture.checked(), Vec::<String>::new());
 }
 

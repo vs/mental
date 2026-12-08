@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{
     Behavior, Comparison, Definition, Edge, EdgeWhen, Effect, Field, Id, Kind, Machine, Node,
-    Operator, Outcome, Site, StandsFor, Step, Transition, TransitionFrom, Written,
+    Operator, Site, StandsFor, Step, Transition, TransitionFrom, Written,
 };
 
 use super::Mechanical;
@@ -28,13 +28,6 @@ pub(super) fn derive(facts: &Facts, sites: &[Site], mechanical: &mut Mechanical)
             .obligations
             .iter()
             .filter_map(|ob| Some((&ob.id, ob.compares.as_ref()?)))
-            .collect(),
-        classes: sites
-            .iter()
-            .filter_map(|site| match &site.outcome {
-                Outcome::Resolved(class) => Some((&site.id, class)),
-                Outcome::External(_) | Outcome::Unresolved { .. } => None,
-            })
             .collect(),
     };
     let mut machines = Vec::new();
@@ -99,12 +92,11 @@ fn known_or_unknown(values: &BTreeSet<Written>) -> Established {
 
 /// The facts transitions are read from, by their IDs.
 struct Index<'f> {
-    /// The effects and the flows of the functions calls call.
+    /// The effects, the flows of the functions calls call, and the class
+    /// each constructor call builds.
     facts: behaviors::Index<'f>,
     /// What each condition compares, by its `ob` ID.
     comparisons: BTreeMap<&'f Id, &'f Comparison>,
-    /// The class each constructor call builds, by its `site` ID.
-    classes: BTreeMap<&'f Id, &'f Definition>,
 }
 
 /// How the paths through some steps pass a write of the variable.
@@ -390,7 +382,7 @@ impl<'f> Variable<'_, 'f> {
     fn inserted(&self, effect: &Effect) -> Option<Established> {
         let insert = effect.insert.as_ref()?;
         let ours = unit_of(&effect.id) == unit_of(&self.field.id)
-            && self.index.classes.get(&insert.site) == Some(&&self.field.owner);
+            && self.index.facts.resolved.get(&insert.site) == Some(&&self.field.owner);
         ours.then(|| {
             let given = insert.values.iter();
             let mut given = given.filter(|given| given.field == self.field.name);

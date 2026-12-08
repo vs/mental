@@ -136,7 +136,7 @@ fn mapped(
         .map(|parameter| parameter.parameter.name.as_str())
         .filter(|name| name != this)
         .collect();
-    let fields = assigned(this, &named, &init.body);
+    let fields = assigned(this, &init.body);
     let by_position = built
         .arguments
         .args
@@ -168,14 +168,9 @@ fn mapped(
     given
 }
 
-/// Each field of `this` that a statement of `body`'s top level assigns one
-/// of `parameters`, with that parameter, when the body assigns the field
-/// nowhere else.
-fn assigned<'a>(
-    this: &str,
-    parameters: &BTreeSet<&str>,
-    body: &'a [Stmt],
-) -> BTreeMap<&'a str, &'a str> {
+/// Each field of `this` that a statement of `body`'s top level assigns a
+/// name, with that name, when the body assigns the field nowhere else.
+fn assigned<'a>(this: &str, body: &'a [Stmt]) -> BTreeMap<&'a str, &'a str> {
     let mut writes = Writes {
         this,
         counts: BTreeMap::new(),
@@ -186,19 +181,18 @@ fn assigned<'a>(
             let Stmt::Assign(assign) = statement else {
                 return None;
             };
-            let ([Expr::Attribute(target)], Expr::Name(parameter)) =
+            if let ([Expr::Attribute(target)], Expr::Name(name)) =
                 (assign.targets.as_slice(), &*assign.value)
-            else {
-                return None;
-            };
-            let field = target.attr.as_str();
-            let mapped = target
-                .value
-                .as_name_expr()
-                .is_some_and(|name| name.id == this)
-                && parameters.contains(parameter.id.as_str())
-                && writes.counts.get(field) == Some(&1);
-            mapped.then_some((field, parameter.id.as_str()))
+                && target
+                    .value
+                    .as_name_expr()
+                    .is_some_and(|object| object.id == this)
+                && writes.counts.get(target.attr.as_str()) == Some(&1)
+            {
+                Some((target.attr.as_str(), name.id.as_str()))
+            } else {
+                None
+            }
         })
         .collect()
 }

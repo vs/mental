@@ -212,13 +212,10 @@ fn from(from: &TransitionFrom) -> &str {
     }
 }
 
-/// A definition outside the repository by its dotted path.
+/// An exception outside the repository by its dotted path: an exception is
+/// a class, so it has a name in its module.
 fn external(external: &External) -> String {
-    if external.name.is_empty() {
-        external.module.clone()
-    } else {
-        format!("{}.{}", external.module, external.name)
-    }
+    format!("{}.{}", external.module, external.name)
 }
 
 /// The items as a list in prose: `a, b or c`.

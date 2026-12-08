@@ -457,12 +457,15 @@ impl<'b, 'f> Graph<'b, 'f> {
                         .iter()
                         .filter(|node| *node != closes)
                         .all(to_earlier);
-                assert!(
-                    !continues || (!region.from_start && earlier != closes),
-                    "a path to a closing node from the start besides its earlier one, or round \
-                     a loop back to it, passes a test, a loop or a handler, so no write-run",
-                );
-                continues.then_some((*closes, *earlier))
+                let only_after_earlier =
+                    matches!((region.from_start, earlier == closes), (false, false));
+                continues.then(|| {
+                    only_after_earlier.then_some((*closes, *earlier)).expect(
+                        "a path to a closing node from the start besides its earlier one, or \
+                         round a loop back to it, passes a test, a loop or a handler, so no \
+                         write-run",
+                    )
+                })
             })
             .collect();
         let continued_into: BTreeSet<&Id> = continued.values().copied().collect();

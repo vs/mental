@@ -47,8 +47,11 @@ pub(super) fn read_committed() -> Evidence {
     }
 }
 
-/// The value `Status.<name>`.
+/// The value `Status.<name>`, or the literal `name` when it is quoted.
 fn value(name: &str) -> Written {
+    if name.starts_with('\'') {
+        return Written::Literal(name.to_owned());
+    }
     Written::Member(mental_model::Definition {
         module: "app".to_owned(),
         name: format!("Status.{name}"),
@@ -263,7 +266,8 @@ impl Fixture {
     }
 
     /// Adds a transition of `status` from `from` (`none`, `any` or a
-    /// value's name) to `to` (`?` for an unknown value) by the effect `by`.
+    /// value, see [`value`]) to `to` (`?` for an unknown value) by the
+    /// effect `by`.
     pub(super) fn transition(&mut self, from: &str, to: &str, by: &str) -> &mut Fixture {
         self.transitions.insert(Transition {
             from: match from {

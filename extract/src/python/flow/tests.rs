@@ -144,6 +144,7 @@ fn a_function_with_no_effect_obligation_or_call_has_no_flow() {
     );
 }
 
+/// A dict comprehension's element is its key, then its value.
 #[test]
 fn a_comprehension_is_a_loop_whose_ifs_decide_its_element() {
     assert_eq!(
@@ -152,6 +153,27 @@ fn a_comprehension_is_a_loop_whose_ifs_decide_its_element() {
             r#"m @1 [{"effect":"effect:list"},"#,
             r#"{"loop":{"ob":"ob:loop-for-x-in-e-list","body":["#,
             r#"{"if":{"test":{"ob":"ob:condition-x"},"then":[{"effect":"effect:put"}]}}]}}]"#,
+        )
+    );
+    assert_eq!(
+        check("xs = {e_key(k): e_put(v) for k, v in e_list()}\n"),
+        concat!(
+            r#"m @1 [{"effect":"effect:list"},"#,
+            r#"{"loop":{"ob":"ob:loop-for-k-v-in-e-list","body":["#,
+            r#"{"effect":"effect:key"},{"effect":"effect:put"}]}}]"#,
+        )
+    );
+}
+
+/// A `with` runs each item's context, then what its `as` target evaluates,
+/// then its body.
+#[test]
+fn a_with_runs_its_items_then_its_body() {
+    assert_eq!(
+        check("def f(o):\n    with e_lock(), e_open() as o[e_key()]:\n        e_put()\n"),
+        concat!(
+            r#"m.f @1 [{"effect":"effect:lock"},{"effect":"effect:open"},"#,
+            r#"{"effect":"effect:key"},{"effect":"effect:put"}]"#,
         )
     );
 }

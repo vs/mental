@@ -464,6 +464,7 @@ fn a_database_declaration_names_its_level_and_nothing_else() {
         database.to_owned(),
         format!("{database}{level}versions = \">=1\"\n"),
         format!("{database}{level}closed = true\n"),
+        format!("{database}{level}inert = true\n"),
         format!("{database}{level}[[effect]]\nsymbol = \"lib:f\"\neffect = \"clock\"\n"),
         format!("{OPEN}{level}closed = true\n"),
         "versions = \">=1\"\nclosed = true\n".to_owned(),

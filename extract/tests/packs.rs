@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 
 use mental_extract::{
     Declaration, DistRecord, Environment, Generated, PythonFile, ResolveError, analyse,
-    reached_packs, read_declaration,
+    generate_database, reached_packs, read_declaration,
 };
 use mental_model::{
-    BuildUnit, Checker, Code, Diagnostic, External, Id, Origin, Outcome, Package, Pin, Python,
-    PythonFrom, Site, SiteKind, Source,
+    BuildUnit, Checker, Code, Diagnostic, External, Id, Origin, Outcome, Pack, PackClass, Package,
+    Pin, Python, PythonFrom, Site, SiteKind, Source,
 };
 
 const SITE_PACKAGES: &str = ".venv/lib/python3.12/site-packages";
@@ -234,6 +234,32 @@ fn a_pin_named_as_a_database_reaches_no_declaration() {
         .map(|reached| reached.declaration.declared.package.as_str())
         .collect();
     assert_eq!(reached, ["greet"]);
+}
+
+/// A database's declaration names no package to check: its pack has no
+/// version, and its rules are the declaration's.
+#[test]
+fn a_database_declaration_is_its_pack_with_no_version() {
+    let declared = read_declaration(
+        "postgres.toml",
+        "database = \"postgres\"\nisolation = \"read-committed\"\n",
+    )
+    .expect("the declaration reads");
+    let generated = generate_database(&declared, "g");
+    assert_eq!(
+        generated.pack,
+        Pack {
+            id: Id::parse("postgres").expect("a pack ID"),
+            ecosystem: "python".to_owned(),
+            package: "postgres".to_owned(),
+            version: None,
+            generator: "g".to_owned(),
+            class: PackClass::Modelled,
+            closed: false,
+            source: Source::Extractor,
+        }
+    );
+    assert_eq!(generated.rules, declared.rules);
 }
 
 #[test]

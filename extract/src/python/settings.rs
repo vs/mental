@@ -56,29 +56,30 @@ fn setting(
     place: &Place,
     range: TextRange,
 ) -> Option<(Setting, TextRange)> {
-    let RuleKind::Setting {
+    if let RuleKind::Setting {
         name,
         value: SettingValue::From(value),
         ..
     } = &rule.kind
-    else {
-        return None;
-    };
-    let value = select(value, place, context.text)?.written(context.text);
-    let words = format!("{} {name}", used.pack.pack.package);
-    let slug = slugify(&words).expect("a setting's words hold its package's name");
-    let id = context.unit.child(Kind::Setting, &slug);
-    Some((
-        Setting {
-            id,
-            name: name.clone(),
-            value,
-            site: site.clone(),
-            rule: rule.id.clone(),
-            source: source(used.record),
-        },
-        range,
-    ))
+    {
+        let value = select(value, place, context.text)?.written(context.text);
+        let words = format!("{} {name}", used.pack.pack.package);
+        let slug = slugify(&words).expect("a setting's words hold its package's name");
+        let id = context.unit.child(Kind::Setting, &slug);
+        Some((
+            Setting {
+                id,
+                name: name.clone(),
+                value,
+                site: site.clone(),
+                rule: rule.id.clone(),
+                source: source(used.record),
+            },
+            range,
+        ))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

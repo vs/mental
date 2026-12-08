@@ -441,13 +441,11 @@ fn the_extras_a_unit_asks_of_others_stay() {
 
 #[test]
 fn a_group_left_out_is_listed_with_its_packages() {
-    let text = grouped(GROUPS);
-    let (lockfile, _) = read(&text, "uv.lock");
-    let lockfile = lockfile.unwrap();
     let unit = Id::parse("shop/unit:shop").unwrap();
     let shop = slugify("shop").unwrap();
-    let left_out = |groups: &DefaultGroups| {
-        let found = lockfile.pins(&unit, &shop, groups).left_out;
+    let left_out = |text: &str, groups: &DefaultGroups| {
+        let (lockfile, _) = read(text, "uv.lock");
+        let found = lockfile.unwrap().pins(&unit, &shop, groups).left_out;
         let listed: Vec<String> = found
             .iter()
             .map(|(group, packages)| {
@@ -457,14 +455,22 @@ fn a_group_left_out_is_listed_with_its_packages() {
             .collect();
         listed.join("; ")
     };
+    let text = grouped(GROUPS);
     assert_eq!(
-        left_out(&DefaultGroups::default()),
+        left_out(&text, &DefaultGroups::default()),
         "lint: ruff",
         "`pytest` of `lint` is pinned, and `docs` installs nothing that is not"
     );
     assert_eq!(
-        left_out(&named(&[])),
+        left_out(&text, &named(&[])),
         "dev: pluggy pytest; lint: pluggy pytest ruff"
     );
-    assert_eq!(left_out(&DefaultGroups::All), "");
+    assert_eq!(left_out(&text, &DefaultGroups::All), "");
+    let asks_the_project =
+        grouped("dev = [{ name = \"pytest\" }]\ndocs = [{ name = \"shop\", extra = [\"cli\"] }]\n");
+    assert_eq!(
+        left_out(&asks_the_project, &DefaultGroups::default()),
+        "docs: click",
+        "the project a group asks for is no package it leaves out"
+    );
 }

@@ -26,7 +26,7 @@ use std::fmt::Write;
 use mental_model::{
     Anchor, BuildUnit, Call, Checker, Config, Definition, Diagnostic, Effect, EffectKind, Entry,
     External, Field, Flow, Id, IsolationLevel, Kind, Means, Obligation, ObligationKind, Outcome,
-    Package, Pin, Rule, RuleKind, Setting, Site, SiteKind, Slug, Source, Stored, Touched, slugify,
+    Package, Pin, RuleKind, Setting, Site, SiteKind, Slug, Source, Stored, Touched, slugify,
 };
 use ruff_python_ast::ModModule;
 use ruff_text_size::{TextLen, TextRange, TextSize};
@@ -820,34 +820,44 @@ fn guards(
     stored: &[Stored],
     settings: &[Setting],
 ) -> Guards {
-    let rules: BTreeMap<&Id, &Rule> = packs
+    let rules: BTreeMap<&Id, &RuleKind> = packs
         .iter()
         .flat_map(|used| &used.pack.rules)
-        .map(|rule| (&rule.id, rule))
+        .map(|rule| (&rule.id, &rule.kind))
+        .collect();
+    let store_raises: BTreeMap<&Id, [&Option<Definition>; 2]> = rules
+        .iter()
+        .filter_map(|(id, kind)| {
+            if let RuleKind::Store {
+                unique_raises,
+                version_raises,
+                ..
+            } = kind
+            {
+                Some((*id, [unique_raises, version_raises]))
+            } else {
+                None
+            }
+        })
         .collect();
     let found = |named: &Option<Definition>| named.as_ref().and_then(|at| raised.get(at)).cloned();
     let mut guards = Guards::default();
     for stored in stored {
-        if let Some(RuleKind::Store {
-            unique_raises,
-            version_raises,
-            ..
-        }) = rules.get(&stored.rule).map(|rule| &rule.kind)
-        {
-            if let Some(raises) = found(unique_raises) {
-                guards.unique_raises.insert(stored.id.clone(), raises);
-            }
-            if let Some(raises) = found(version_raises) {
-                guards.version_raises.insert(stored.id.clone(), raises);
-            }
+        let [unique_raises, version_raises] = store_raises[&stored.rule];
+        if let Some(raises) = found(unique_raises) {
+            guards.unique_raises.insert(stored.id.clone(), raises);
+        }
+        if let Some(raises) = found(version_raises) {
+            guards.version_raises.insert(stored.id.clone(), raises);
         }
     }
     for setting in settings {
-        if let Some(RuleKind::Setting {
+        let kind = rules[&setting.rule];
+        if let RuleKind::Setting {
             means: Some(Means::Isolation),
             raises,
             ..
-        }) = rules.get(&setting.rule).map(|rule| &rule.kind)
+        } = kind
         {
             guards.isolation.insert(setting.id.clone(), found(raises));
         }

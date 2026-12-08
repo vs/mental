@@ -359,7 +359,7 @@ impl<'a> Lookup<'a> {
         let call = value.as_call_expr()?;
         let (_, rules) = contexts[file].rules_at(call.range(), SiteKind::Callee)?;
         rules.iter().find_map(|(rule, pack)| {
-            let RuleKind::Store {
+            if let RuleKind::Store {
                 field,
                 abstract_by,
                 written_by,
@@ -369,20 +369,21 @@ impl<'a> Lookup<'a> {
                 version_by,
                 ..
             } = &rule.kind
-            else {
-                return None;
-            };
-            Some(Store {
-                rule,
-                field,
-                abstract_by: abstract_by.as_deref(),
-                written_by: written_by.as_ref(),
-                default_by: default_by.as_ref(),
-                key_by: key_by.as_ref(),
-                unique_by,
-                version_by: version_by.as_ref(),
-                pack: *pack,
-            })
+            {
+                Some(Store {
+                    rule,
+                    field,
+                    abstract_by: abstract_by.as_deref(),
+                    written_by: written_by.as_ref(),
+                    default_by: default_by.as_ref(),
+                    key_by: key_by.as_ref(),
+                    unique_by,
+                    version_by: version_by.as_ref(),
+                    pack: *pack,
+                })
+            } else {
+                None
+            }
         })
     }
 
