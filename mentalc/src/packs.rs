@@ -182,11 +182,10 @@ pub(crate) fn database(unit: &Id, shipped: &[Shipped]) -> (PackUse, (Id, Isolati
         .rules
         .iter()
         .find_map(|rule| {
-            let RuleKind::Setting {
-                value: SettingValue::Level(level),
-                ..
-            } = &rule.kind
-            else {
+            let RuleKind::Setting { value, .. } = &rule.kind else {
+                return None;
+            };
+            let SettingValue::Level(level) = value else {
                 return None;
             };
             Some((rule.id.clone(), *level))

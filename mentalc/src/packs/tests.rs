@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use mental_extract::{Declaration, Installed};
-use mental_model::{IsolationLevel, PackClass};
+use mental_model::{IsolationLevel, Means, PackClass};
 
 use super::*;
 
@@ -270,6 +270,54 @@ fn the_database_pack_is_postgres_default_isolation_level() {
                 Id::parse("postgres/rule:setting-isolation-level").unwrap(),
                 IsolationLevel::ReadCommitted
             )
+        )
+    );
+}
+
+/// The default level is the rule that names a level, wherever it is among
+/// the database's rules: neither another kind of rule nor a setting whose
+/// value the code gives, even one that means isolation, is the default.
+#[test]
+fn the_default_level_is_the_rule_that_names_a_level() {
+    let unit = Id::parse("app/unit:app").unwrap();
+    let mut shipped = shipped();
+    let sqlalchemy = &shipped
+        .iter()
+        .find(|shipped| shipped.declared.package == "sqlalchemy")
+        .expect("SQLAlchemy's declaration is shipped")
+        .declared
+        .rules;
+    let store = sqlalchemy
+        .iter()
+        .find(|rule| matches!(rule.kind, RuleKind::Store { .. }))
+        .expect("SQLAlchemy's declaration has a store rule")
+        .clone();
+    let set_by_code = sqlalchemy
+        .iter()
+        .find(|rule| {
+            matches!(
+                &rule.kind,
+                RuleKind::Setting {
+                    value: SettingValue::From(_),
+                    means: Some(Means::Isolation),
+                    ..
+                }
+            )
+        })
+        .expect("SQLAlchemy's declaration has an isolation setting the code gives")
+        .clone();
+    shipped
+        .iter_mut()
+        .find(|shipped| shipped.declared.package == "postgres")
+        .expect("Postgres' declaration is shipped")
+        .declared
+        .rules
+        .splice(0..0, [store, set_by_code]);
+    assert_eq!(
+        database(&unit, &shipped).1,
+        (
+            Id::parse("postgres/rule:setting-isolation-level").unwrap(),
+            IsolationLevel::ReadCommitted
         )
     );
 }

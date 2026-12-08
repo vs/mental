@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 use insta_cmd::assert_cmd_snapshot;
-use mental_model::{Anchor, BuildUnit, jsonl};
+use mental_model::{Anchor, BuildUnit, Id, PackUse, jsonl};
 use tempfile::TempDir;
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/report-jobs");
@@ -574,5 +574,117 @@ fn a_missing_module_in_a_script_warns_and_builds() {
          \"code\":\"module-missing-unreached\",\"message\":\"the import `faker` names a module \
          that is neither under a root nor in the environment; no entry point reaches it; run \
          `uv sync`, or add the package that provides it with `uv add`\"}\n"
+    );
+}
+
+/// Installs a `sqlalchemy` that has every symbol its declaration names,
+/// with what each returns where the code's types depend on it.
+fn install_sqlalchemy(dir: &TempDir) {
+    install(
+        dir,
+        "sqlalchemy-2.0.58",
+        &[
+            ("sqlalchemy/__init__.py", ""),
+            (
+                "sqlalchemy/exc.py",
+                "class IntegrityError(Exception): ...\nclass OperationalError(Exception): ...\n",
+            ),
+            ("sqlalchemy/engine/__init__.py", ""),
+            (
+                "sqlalchemy/engine/base.py",
+                "class Connection:\n    def execution_options(self, **options): ...\n\n\
+                 class Engine:\n    def execution_options(self, **options): ...\n",
+            ),
+            (
+                "sqlalchemy/engine/create.py",
+                "from sqlalchemy.engine.base import Engine\n\n\
+                 def create_engine(url, **options) -> Engine: ...\n",
+            ),
+            ("sqlalchemy/orm/__init__.py", ""),
+            (
+                "sqlalchemy/orm/decl_api.py",
+                "def declarative_base() -> type: ...\n",
+            ),
+            (
+                "sqlalchemy/orm/exc.py",
+                "class StaleDataError(Exception): ...\n",
+            ),
+            (
+                "sqlalchemy/orm/query.py",
+                "class Query:\n    def all(self): ...\n    def first(self): ...\n    \
+                 def one(self): ...\n    def one_or_none(self): ...\n    \
+                 def update(self, values): ...\n",
+            ),
+            (
+                "sqlalchemy/orm/session.py",
+                "class Session:\n    def get(self, entity, ident): ...\n    \
+                 def add(self, instance): ...\n    def delete(self, instance): ...\n    \
+                 def commit(self): ...\n    def flush(self): ...\n\n\
+                 def sessionmaker(**options): ...\n",
+            ),
+            ("sqlalchemy/sql/__init__.py", ""),
+            (
+                "sqlalchemy/sql/schema.py",
+                "class Column:\n    def __init__(self, *args, **kwargs): ...\n",
+            ),
+        ],
+    );
+}
+
+/// A unit with a stored class uses the database's pack, and its moves take
+/// the level of the database's rule when the code sets none.
+#[test]
+fn a_stored_class_takes_the_databases_default_level() {
+    let dir = report_jobs();
+    sync(&dir);
+    install_click(&dir);
+    install_sqlalchemy(&dir);
+    fs::write(
+        dir.path().join("src/main.py"),
+        "from click.core import Group\n\
+         from sqlalchemy.orm.decl_api import declarative_base\n\
+         from sqlalchemy.orm.session import Session\n\
+         from sqlalchemy.sql.schema import Column\n\n\
+         Base = declarative_base()\n\n\n\
+         class Job(Base):\n    __tablename__ = \"job\"\n    id = Column(primary_key=True)\n    \
+         status = Column()\n\n\n\
+         grp = Group()\n\n\n\
+         @grp.command()\ndef run():\n    s = Session()\n    job: Job | None = s.get(Job, 1)\n    \
+         if job is not None:\n        job.status = \"done\"\n    s.commit()\n",
+    )
+    .expect("`src/` is writable");
+    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let packs: Vec<(String, Option<Id>, Option<String>)> =
+        jsonl::read::<PackUse>(&written(&dir, "model/pack.jsonl"))
+            .unwrap()
+            .into_iter()
+            .map(|pack| (pack.package, pack.pin, pack.version))
+            .collect();
+    let pin =
+        |package: &str| Some(Id::parse(&format!("reports/unit:reports/pin:{package}")).unwrap());
+    assert_eq!(
+        packs,
+        [
+            ("click".to_owned(), pin("click"), Some("8.5.1".to_owned())),
+            ("postgres".to_owned(), None, None),
+            (
+                "sqlalchemy".to_owned(),
+                pin("sqlalchemy"),
+                Some("2.0.58".to_owned())
+            ),
+        ]
+    );
+    assert_eq!(
+        written(&dir, "model/move.jsonl"),
+        "{\"id\":\"reports/command/beh:run/move:callee-s-commit\",\
+         \"closes\":\"reports/command/beh:run/n:callee-s-commit\",\
+         \"nodes\":[\"reports/command/beh:run/n:callee-s-commit\",\
+         \"reports/command/beh:run/n:callee-s-get\",\
+         \"reports/command/beh:run/n:condition-job-is-not-none\",\
+         \"reports/command/beh:run/n:write-receiver-job-status\"],\
+         \"verdict\":\"non-atomic\",\"evidence\":[{\"isolation\":{\"level\":\"read-committed\",\
+         \"from\":{\"default\":\"postgres/rule:setting-isolation-level\"}}}]}\n"
     );
 }
