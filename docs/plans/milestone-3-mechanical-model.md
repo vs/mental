@@ -1,6 +1,6 @@
 # Implementation plan: milestone 3, the mechanical model
 
-**Status:** proposed, 2026-12-07. The decisions of [section 3](#3-decisions) were settled with the owner on 2026-12-07 and are in the specification; step 0a is built. The records of [section 4](#4-records) and the steps after step 0 are a proposal: the record fields go to the owner in step 1, as in milestone 2. **Specifies:** [stage 3](../specification/08-mechanical-model.md#8-stage-3-the-mechanical-model): entities, ports, state variables, machines, predicates, full behaviors, moves with verdicts, and the static checks. **Rules it follows:** the [guidelines](../guidelines/README.md) and the [testing playbook](../guidelines/testing.md). **Research:** [how PyCharm, Pyright and ty handle the gaps of F-B9](../research/build-gaps-prior-art/report.md); the prior art each decision follows is named beside it and listed in [section 12](#12-sources).
+**Status:** built on a branch, 2026-12-08: steps 0 to 10, with the upstream issue of step 0f drafted and held for the owner, and the record fields of step 1 written into the specification as a proposal that awaits the owner's yes. The decisions of [section 3](#3-decisions) were settled with the owner on 2026-12-07 and are in the specification. Step 10's measurements are [findings, section C](../findings.md#c-stage-3-and-the-checks-on-outside-projects) and F-G7 to F-G9 in [section G](../findings.md#g-the-gate-on-outside-projects). **Specifies:** [stage 3](../specification/08-mechanical-model.md#8-stage-3-the-mechanical-model): entities, ports, state variables, machines, predicates, full behaviors, moves with verdicts, and the static checks. **Rules it follows:** the [guidelines](../guidelines/README.md) and the [testing playbook](../guidelines/testing.md). **Research:** [how PyCharm, Pyright and ty handle the gaps of F-B9](../research/build-gaps-prior-art/report.md); the prior art each decision follows is named beside it and listed in [section 12](#12-sources).
 
 ## 1. Goal
 
@@ -102,7 +102,7 @@ Each step is one pull request that leaves every gate green, with its tests in th
 | 7 | Machines: a transition per write, from the value a test before it established, and from no row for an insert | `status` has a transition for each of its five writes, and its way in |
 | 8 | Moves and verdicts: `write-run` moves, each with its verdict and evidence by D4 and D5 | goal 2; the fixtures of each verdict |
 | 9 | The static checks and their findings | goals 3 and 4 |
-| 10 | Measured on rq and full-stack-fastapi-template: records per kind, non-atomic moves, findings; and R3 on Mealie and Redash | findings |
+| 10 | Done, 2026-12-08: measured on rq, full-stack-fastapi-template, Mealie and Redash ([findings, section C](../findings.md#c-stage-3-and-the-checks-on-outside-projects), F-G7 to F-G9). Stage 3 runs on none: each stops at the gate (rq 62 root causes, the template 7, Mealie 477, Redash `entry-missing` with no Flask declaration). With the gate bypassed in a local build, no project has a store, so none has a move, a non-atomic move or a finding; Mealie's reads and writes all sit in called functions, behind the call nodes of the behavior shortcut. No production code changed; questions left for the owner: FastAPI's `patch` slot, SQLAlchemy 2.1 and `mapped_column`, what one acceptance covers, opening call nodes, a Flask declaration | findings |
 
 ## 9. Risks
 
@@ -117,7 +117,7 @@ Each step is one pull request that leaves every gate green, with its tests in th
 
 Not decided here, and not blocking the steps above:
 
-- **Mealie and Redash for R3.** Measured after steps 0c to 0e; `mentalc.toml` and acceptances are designed only then.
+- **Acceptances and Redash for R3.** Mealie was measured in step 10 (F-G8); Redash waits for a Flask declaration (F-G9). `mentalc.toml` and acceptances are designed from those counts.
 - **The viewer's UI, accessibility, performance and auth.** Each is a session of its own on the [alpha specification](../alpha/specification.md#not-settled-yet); they are needed before the next large change to the viewer, not for stage 3.
 - **How READ COMMITTED re-checks a row,** and what a snapshot sees: the Postgres pack's lower level, with the interpreter (milestone 5).
 - **Django's positional arguments** and its defaults at construction: with a Django declaration.
