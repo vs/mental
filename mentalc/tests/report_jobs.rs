@@ -188,7 +188,39 @@ fn r1_report_jobs_builds_to_its_reference() {
         );
     }
     assert_eq!(written(&dir, "anchors.jsonl"), reference("anchors.jsonl"));
-    assert_eq!(findings(&dir), four_findings());
+    assert_eq!(
+        written(&dir, "diagnostics.jsonl"),
+        "{\"id\":\"reports/api/beh:create-report/move:callee-s-commit\",\
+         \"code\":\"outcome-unhandled\",\"message\":\"prediction: the move closing at \
+         src/app/api.py:31 in create_report raises sqlalchemy.exc.IntegrityError when another \
+         activation has inserted a row with the same idempotency_key first, and create_report \
+         does not catch it, so it ends with the error; catch sqlalchemy.exc.IntegrityError and \
+         use the row the other activation inserted\"}\n\
+         {\"id\":\"reports/db/store:report/var:status/machine:status\",\
+         \"code\":\"state-stranded\",\"message\":\"prediction: Report.status can stay PENDING \
+         for good: its exits (to RUNNING by the write at src/app/tasks.py:31 in \
+         generate_report) are not sure to come after the insert at src/app/api.py:30 in \
+         create_report, the write at src/app/cli.py:22 in retry, the write at \
+         src/app/tasks.py:50 in generate_report or the write at src/app/tasks.py:72 in \
+         requeue_stuck; send the message of each exit on every path after these writes, or let \
+         a schedule move such rows on\"}\n\
+         {\"id\":\"reports/unit:reports/config:webhook-url\",\"code\":\"config-optional\",\
+         \"message\":\"every read of `WEBHOOK_URL` has a default, so the model carries both the \
+         case where it is set and the case where it is not; nothing needs fixing\"}\n\
+         {\"id\":\"reports/worker/beh:generate-report/move:callee-s-commit-0\",\
+         \"code\":\"move-race\",\"message\":\"prediction: the move closing at \
+         src/app/tasks.py:32 in generate_report reads Report.status as PENDING and writes \
+         RUNNING with nothing in the store to stop another activation, and in between a second \
+         activation of generate_report can write RUNNING, and requeue_stuck can write PENDING; \
+         lock the rows it reads, or make its write conditional on Report.status\"}\n\
+         {\"id\":\"reports/worker/beh:requeue-stuck/move:callee-s-commit\",\
+         \"code\":\"move-race\",\"message\":\"prediction: the move closing at \
+         src/app/tasks.py:73 in requeue_stuck reads Report.status as PENDING or RUNNING and \
+         writes PENDING with nothing in the store to stop another activation, and in between a \
+         second activation of requeue_stuck can write PENDING, and generate_report can write \
+         DONE, FAILED, PENDING or RUNNING; lock the rows it reads, or make its write \
+         conditional on Report.status\"}\n"
+    );
     let sites: Vec<Site> = jsonl::read(&written(&dir, "model/site.jsonl")).unwrap();
     let status_writes: Vec<&Outcome> = sites
         .iter()
