@@ -61,11 +61,17 @@ fn a_reference_to_no_record_is_reference_missing() {
 }
 
 #[test]
-fn a_broken_anchor_is_anchor_broken() {
+fn a_moved_anchor_is_not_broken() {
     let mut built = sound();
     built
         .files
         .insert("src/get.py".to_owned(), "\nget\n".to_owned());
+    assert_eq!(built.checked(), Vec::<String>::new());
+}
+
+#[test]
+fn a_broken_anchor_is_anchor_broken() {
+    let mut built = sound();
     built
         .files
         .insert("src/claim.py".to_owned(), "claimed\n".to_owned());
@@ -80,10 +86,6 @@ fn a_broken_anchor_is_anchor_broken() {
             format!(
                 "anchor-broken s/unit:s/effect:commit: the anchor of `s/unit:s/effect:commit` \
                  names src/commit.py, which the build did not read; {FAULT}"
-            ),
-            format!(
-                "anchor-broken s/unit:s/effect:get: the anchor of `s/unit:s/effect:get` puts \
-                 its quote at lines 1-1 of src/get.py, and it stands at lines 2-2; {FAULT}"
             ),
         ]
     );

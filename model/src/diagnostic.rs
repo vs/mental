@@ -10,8 +10,8 @@ use crate::{Id, Lines};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Code {
-    /// An anchor of a stage 2 or 3 record points at a file the build did
-    /// not read, or at lines past its end.
+    /// An anchor of a stage 2 or 3 record names a file the build did not
+    /// read, or quotes text that is nowhere in that file.
     AnchorBroken,
     /// Every read of a configuration value has a default.
     ConfigOptional,

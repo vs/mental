@@ -221,7 +221,7 @@ fn in_behaviors(mechanical: &Mechanical, known: &Known) -> Vec<Diagnostic> {
 }
 
 /// An `anchor-broken` error for each anchor of stages 2 and 3 whose quote
-/// is not where it says in the file the build read.
+/// is nowhere in the file the build read, or whose file it did not read.
 fn anchors(
     mechanical: &Mechanical,
     facts: &Facts,
@@ -236,20 +236,12 @@ fn anchors(
         .chain(&mechanical.anchors);
     all.filter_map(|anchor| {
         let text = texts.get(anchor.path.as_str()).copied();
-        let [first, last] = <[u32; 2]>::from(anchor.lines);
         let (path, id) = (&anchor.path, &anchor.id);
         let problem = match (text, anchor.status(text)) {
-            (_, AnchorStatus::Exact) => return None,
-            (None, _) => format!("names {path}, which the build did not read"),
+            (_, AnchorStatus::Exact | AnchorStatus::Moved(_)) => return None,
+            (None, AnchorStatus::Broken) => format!("names {path}, which the build did not read"),
             (Some(_), AnchorStatus::Broken) => {
                 format!("quotes text that is not in {path} as the build read it")
-            }
-            (Some(_), AnchorStatus::Moved(lines)) => {
-                let [from, to] = <[u32; 2]>::from(lines);
-                format!(
-                    "puts its quote at lines {first}-{last} of {path}, and it stands at lines \
-                     {from}-{to}"
-                )
             }
         };
         Some(Diagnostic {
