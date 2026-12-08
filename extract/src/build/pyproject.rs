@@ -1,10 +1,12 @@
-//! `pyproject.toml`: the project's name and `requires-python`, and the
-//! members of the uv workspace it is the root of.
+//! `pyproject.toml`: the project's name, `requires-python` and default
+//! groups, and the members of the uv workspace it is the root of.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use mental_model::{Code, Diagnostic, Slug, slugify};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use toml::Spanned;
 
 pub(super) const PATH: &str = "pyproject.toml";
@@ -17,6 +19,33 @@ pub(super) struct Project {
     /// Where the name stands, for the build unit's anchor.
     pub(super) name: Range<usize>,
     pub(super) requires_python: Option<String>,
+    pub(super) default_groups: DefaultGroups,
+}
+
+/// The project's groups that `uv sync` installs: `[tool.uv]
+/// default-groups`, a list of names or `"all"`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum DefaultGroups {
+    /// Each name as uv normalizes it, as `uv.lock` writes it.
+    Named(BTreeSet<String>),
+    All,
+}
+
+impl Default for DefaultGroups {
+    /// uv's, when the project sets none.
+    fn default() -> DefaultGroups {
+        DefaultGroups::Named(BTreeSet::from(["dev".to_owned()]))
+    }
+}
+
+impl DefaultGroups {
+    /// Whether `uv sync` installs `group`, named as `uv.lock` names it.
+    pub(super) fn installs(&self, group: &str) -> bool {
+        match self {
+            DefaultGroups::Named(groups) => groups.contains(group),
+            DefaultGroups::All => true,
+        }
+    }
 }
 
 /// What a `pyproject.toml` declares: a project, a workspace, or both.
@@ -71,9 +100,13 @@ fn segment_matches(pattern: &str, name: &str) -> bool {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct File {
     project: Option<Table>,
     tool: Option<Tool>,
+    /// Only which groups are defined, which `default-groups` may name.
+    #[serde(default)]
+    dependency_groups: toml::Table,
 }
 
 #[derive(Deserialize)]
@@ -89,8 +122,14 @@ struct Tool {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
 struct Uv {
     workspace: Option<WorkspaceTable>,
+    /// Read as any value, so that one uv does not read is named as
+    /// `default-groups` rather than as a file that does not read.
+    default_groups: Option<Spanned<toml::Value>>,
+    /// Defines the group `dev`, as uv's older form of it.
+    dev_dependencies: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -140,10 +179,13 @@ pub(super) fn read(text: &str, path: &str) -> Result<Declared, Diagnostic> {
             ));
         }
     };
-    let workspace = file
+    let (workspace, default_groups, dev_dependencies) = file
         .tool
         .and_then(|tool| tool.uv)
-        .and_then(|uv| uv.workspace)
+        .map_or((None, None, None), |uv| {
+            (uv.workspace, uv.default_groups, uv.dev_dependencies)
+        });
+    let workspace = workspace
         .map(|table| patterns(text, path, table))
         .transpose()?;
     let Some(table) = file.project else {
@@ -177,14 +219,82 @@ pub(super) fn read(text: &str, path: &str) -> Result<Declared, Diagnostic> {
             ),
         });
     };
+    let defined: BTreeSet<String> = file
+        .dependency_groups
+        .keys()
+        .map(|group| normalized(group))
+        .chain(dev_dependencies.map(|_| "dev".to_owned()))
+        .collect();
+    let default_groups = default_groups
+        .map(|value| groups(text, path, &value, &defined))
+        .transpose()?
+        .unwrap_or_default();
     Ok(Declared {
         project: Some(Project {
             slug,
             name: name.span(),
             requires_python: table.requires_python,
+            default_groups,
         }),
         workspace,
     })
+}
+
+/// The default groups `value` names, as `[tool.uv] default-groups` in the
+/// file `text` at `path`, each of which the file must have `defined`.
+fn groups(
+    text: &str,
+    path: &str,
+    value: &Spanned<toml::Value>,
+    defined: &BTreeSet<String>,
+) -> Result<DefaultGroups, Diagnostic> {
+    let written = value.get_ref();
+    if written.as_str() == Some("all") {
+        return Ok(DefaultGroups::All);
+    }
+    let invalid = |message: String| Diagnostic {
+        id: None,
+        code: Code::ProjectInvalid,
+        at: Some(crate::anchor::location(path, text, value.span())),
+        message,
+    };
+    let names: Option<Vec<&str>> = written
+        .as_array()
+        .and_then(|names| names.iter().map(toml::Value::as_str).collect());
+    let Some(names) = names else {
+        return Err(invalid(format!(
+            "`[tool.uv] default-groups` in `{path}` is neither `\"all\"` nor a list of group \
+             names, which is all uv reads there; write it as a list of the groups `uv sync` \
+             installs, such as `default-groups = [\"dev\"]`, or as `default-groups = \"all\"`"
+        )));
+    };
+    if let Some(undefined) = names
+        .iter()
+        .find(|name| !defined.contains(&normalized(name)))
+    {
+        return Err(invalid(format!(
+            "the default group `{undefined}` in `[tool.uv] default-groups` of `{path}` is not \
+             defined in its `[dependency-groups]`, so `uv sync` refuses to run; define the group \
+             there, or take it out of `default-groups`"
+        )));
+    }
+    Ok(DefaultGroups::Named(
+        names.into_iter().map(normalized).collect(),
+    ))
+}
+
+/// A group's name as uv normalizes it, as it does a package's (PEP 735):
+/// in lowercase, with each run of `-`, `_` and `.` one `-`.
+fn normalized(name: &str) -> String {
+    let mut normal = String::with_capacity(name.len());
+    for c in name.chars() {
+        if !matches!(c, '-' | '_' | '.') {
+            normal.push(c.to_ascii_lowercase());
+        } else if !normal.ends_with('-') {
+            normal.push('-');
+        }
+    }
+    normal
 }
 
 /// The member and exclude patterns, each a relative folder in which only

@@ -9,7 +9,7 @@
 - the six stages of the [specification](../specification.md#4-the-build-at-a-glance), in one function, and the gate between stages 2 and 3;
 - tasks, prompts and answer types;
 - the LLM backends and the task protocol (`task next`, `task submit`);
-- the static checks, and repairs; checks that need a run belong to `mentalvm check`;
+- running the static checks of `extract::checks` after stage 3, the checks of the LLM stages, and repairs; checks that need a run belong to `mentalvm check`;
 - the answer cache and the call ledger;
 - the CLI and the MCP stdio server;
 - the packs and prompts, as data embedded in the binary.
@@ -36,7 +36,7 @@ mentalc/
     task.rs           Task, RenderedTask, next_task and accept (the build state machine)
     answer.rs         answer types (deny_unknown_fields) and schema derivation
     prompt.rs         embedded templates, rendering, prompts.lock check
-    check/            coverage.rs guard.rs composition.rs agreement.rs machine.rs atomicity.rs
+    check/            coverage.rs guard.rs agreement.rs  (the checks of the LLM stages)
     repair.rs         failure list -> repair task
     cache.rs          content-addressed answer store                                [edge: fs]
     ledger.rs         calls.jsonl and raw answers by hash                           [edge: fs]
@@ -50,7 +50,7 @@ mentalc/
   tests/              cli.rs  mcp.rs  report_jobs.rs  fixtures/<repo>/answers/
 ```
 
-Structural and anchor checks come from `model` ([M12](model.md#m12-checking-is-one-pure-pass-that-never-stops-early)); phase 2 is `extract::extract`. `build.rs` returns the model files as bytes and writes nothing; `repo.rs` writes them to `.mental/model/`.
+The static checks (structural, anchor, atomicity, composition and machine) come from `extract::checks` ([M12](model.md#m12-checking-is-one-pure-pass-that-never-stops-early)); phase 2 is `extract::extract`. `build.rs` returns the model files as bytes and writes nothing; `repo.rs` writes them to `.mental/model/`.
 
 ## Dependency allowlist
 

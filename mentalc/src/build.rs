@@ -1,17 +1,20 @@
-//! The build: stage 1's model and, when stage 1 found no error, stage 2's
-//! sites, the packs they reach, the facts and the obligations, assembled
-//! into the model's files and the diagnostics. It reads and writes
-//! nothing; `repo` and `store` do.
+//! The build: stage 1's model; when stage 1 found no error, stage 2's
+//! sites, the packs they reach and the facts; and when stage 2 found none
+//! either, stage 3's records derived from them and what the checks
+//! predict from those, all assembled into the model's files and the
+//! diagnostics. It reads and writes nothing; `repo` and `store` do.
 
-use mental_extract::{BuildModel, Facts, Obligations, RootCause, Sites};
-use mental_model::{Diagnostic, PackUse, Resolution, Severity, Tally, jsonl};
+use mental_extract::{BuildModel, Facts, PythonFile, RootCause, Sites, check, mechanical};
+use mental_model::{Anchor, Diagnostic, PackUse, Resolution, Severity, Tally, jsonl};
 
 use crate::Status;
 
 /// What stage 2 found in every build unit.
 pub(crate) struct StageTwo {
+    /// Each Python file the build read, by its path in the project, with
+    /// its text: the checks hold every anchor to it.
+    pub(crate) files: Vec<(String, String)>,
     pub(crate) sites: Sites,
-    pub(crate) obligations: Obligations,
     pub(crate) facts: Facts,
     /// The model's record of each pack the build used.
     pub(crate) packs: Vec<PackUse>,
@@ -29,14 +32,29 @@ pub(crate) struct Totals {
     pub(crate) calls: usize,
     pub(crate) configs: usize,
     pub(crate) settings: usize,
+    pub(crate) stored: usize,
     pub(crate) obligations: usize,
+    pub(crate) flows: usize,
+}
+
+/// How many records of each kind stage 3 derived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Derived {
+    pub(crate) entities: usize,
+    pub(crate) stores: usize,
+    pub(crate) ports: usize,
+    pub(crate) state_vars: usize,
+    pub(crate) machines: usize,
+    pub(crate) predicates: usize,
+    pub(crate) behaviors: usize,
+    pub(crate) moves: usize,
 }
 
 pub(crate) struct Built {
     /// Each file of `.mental/`, by its path in it, with its text. A file
     /// with no text is removed: with no build unit that is every file, and
-    /// a directory that is no project gets no `.mental/`; when stage 2 did
-    /// not run, its files. The packs in `.mental/packs/` are `store`'s.
+    /// a directory that is no project gets no `.mental/`; when stage 2 or 3
+    /// did not run, its files. The packs in `.mental/packs/` are `store`'s.
     pub(crate) files: Vec<(&'static str, Option<String>)>,
     pub(crate) units: usize,
     pub(crate) pins: usize,
@@ -44,6 +62,8 @@ pub(crate) struct Built {
     pub(crate) sites: Option<Tally>,
     /// How many facts of each kind stage 2 found, when it ran.
     pub(crate) facts: Option<Totals>,
+    /// How many records of each kind stage 3 derived, when it ran.
+    pub(crate) derived: Option<Derived>,
     /// Every diagnostic, in the order they are printed: sorted, then the
     /// gate's, largest effect first; `diagnostics.jsonl` holds them sorted.
     pub(crate) diagnostics: Vec<Diagnostic>,
@@ -59,9 +79,9 @@ impl Built {
     }
 }
 
-fn failed(diagnostics: &[Diagnostic]) -> bool {
+fn failed<'a>(diagnostics: impl IntoIterator<Item = &'a Diagnostic>) -> bool {
     diagnostics
-        .iter()
+        .into_iter()
         .any(|diagnostic| diagnostic.code.severity() == Severity::Error)
 }
 
@@ -81,31 +101,18 @@ pub(crate) fn build(
     let found = stage_two.map(|found| {
         diagnostics.extend(found.diagnostics);
         causes = found.causes;
-        anchors.extend(found.sites.anchors);
-        anchors.extend(found.obligations.anchors);
-        anchors.extend(found.facts.anchors);
+        let gaps = causes.iter().map(|cause| &cause.diagnostic);
+        let derived = (!failed(diagnostics.iter().chain(gaps))).then(|| {
+            let (files, totals, predicted) =
+                stage_three(&found.files, &found.facts, &found.sites, &mut anchors);
+            diagnostics.extend(predicted);
+            (files, totals)
+        });
+        let (files, totals) = stage_two_files(&found.sites, &found.packs, &found.facts);
         let resolution = Resolution::of(&found.sites.sites);
-        let files = [
-            jsonl::write(&found.sites.sites),
-            jsonl::write(&found.packs),
-            jsonl::write(&found.facts.entries),
-            jsonl::write(&found.facts.calls),
-            jsonl::write(&found.facts.configs),
-            jsonl::write(&found.facts.settings),
-            jsonl::write(&found.facts.effects),
-            jsonl::write(&found.facts.fields),
-            jsonl::write(&found.obligations.obligations),
-        ];
-        let totals = Totals {
-            entries: found.facts.entries.len(),
-            effects: found.facts.effects.len(),
-            fields: found.facts.fields.len(),
-            calls: found.facts.calls.len(),
-            configs: found.facts.configs.len(),
-            settings: found.facts.settings.len(),
-            obligations: found.obligations.obligations.len(),
-        };
-        (files, resolution, totals)
+        anchors.extend(found.sites.anchors);
+        anchors.extend(found.facts.anchors);
+        (files, resolution, totals, derived)
     });
     diagnostics.sort();
     causes.sort_by(RootCause::order);
@@ -116,9 +123,27 @@ pub(crate) fn build(
     diagnostics.extend(causes);
     let written = !model.units.is_empty();
     let file = |path, text: String| (path, written.then_some(text));
-    let (stage_two_files, resolution, facts) = match found {
-        Some((files, resolution, totals)) => (files.map(Some), Some(resolution), Some(totals)),
-        None => (Default::default(), None, None),
+    let (stage_two_files, resolution, facts, derived) = match found {
+        Some((files, resolution, totals, derived)) => {
+            (files.map(Some), Some(resolution), Some(totals), derived)
+        }
+        None => (Default::default(), None, None, None),
+    };
+    let (
+        [
+            entity,
+            store,
+            port,
+            state_var,
+            machine,
+            predicate,
+            behavior,
+            moves,
+        ],
+        derived,
+    ) = match derived {
+        Some((files, totals)) => (files.map(Some), Some(totals)),
+        None => (Default::default(), None),
     };
     let [
         sites,
@@ -129,7 +154,9 @@ pub(crate) fn build(
         settings,
         effects,
         fields,
+        stored,
         obligations,
+        flows,
     ] = stage_two_files;
     Built {
         files: vec![
@@ -144,7 +171,17 @@ pub(crate) fn build(
             ("model/setting.jsonl", settings),
             ("model/effect.jsonl", effects),
             ("model/field.jsonl", fields),
+            ("model/stored.jsonl", stored),
             ("model/obligation.jsonl", obligations),
+            ("model/flow.jsonl", flows),
+            ("model/entity.jsonl", entity),
+            ("model/store.jsonl", store),
+            ("model/port.jsonl", port),
+            ("model/state_var.jsonl", state_var),
+            ("model/machine.jsonl", machine),
+            ("model/predicate.jsonl", predicate),
+            ("model/behavior.jsonl", behavior),
+            ("model/move.jsonl", moves),
             file("anchors.jsonl", jsonl::write(&anchors)),
             file("diagnostics.jsonl", diagnostics_file),
             (
@@ -156,8 +193,80 @@ pub(crate) fn build(
         pins: model.pins.len(),
         sites: resolution.map(|resolution| resolution.all),
         facts,
+        derived,
         diagnostics,
     }
+}
+
+/// Stage 2's files, from `site.jsonl` to `flow.jsonl`, with how many facts
+/// of each kind it found.
+fn stage_two_files(sites: &Sites, packs: &[PackUse], facts: &Facts) -> ([String; 11], Totals) {
+    let files = [
+        jsonl::write(&sites.sites),
+        jsonl::write(packs),
+        jsonl::write(&facts.entries),
+        jsonl::write(&facts.calls),
+        jsonl::write(&facts.configs),
+        jsonl::write(&facts.settings),
+        jsonl::write(&facts.effects),
+        jsonl::write(&facts.fields),
+        jsonl::write(&facts.stored),
+        jsonl::write(&facts.obligations),
+        jsonl::write(&facts.flows),
+    ];
+    let totals = Totals {
+        entries: facts.entries.len(),
+        effects: facts.effects.len(),
+        fields: facts.fields.len(),
+        calls: facts.calls.len(),
+        configs: facts.configs.len(),
+        settings: facts.settings.len(),
+        stored: facts.stored.len(),
+        obligations: facts.obligations.len(),
+        flows: facts.flows.len(),
+    };
+    (files, totals)
+}
+
+/// Stage 3's files, `entity.jsonl`, `store.jsonl`, `port.jsonl`,
+/// `state_var.jsonl`, `machine.jsonl`, `predicate.jsonl`,
+/// `behavior.jsonl` and `move.jsonl`, with how many records each holds,
+/// and what the checks found in them; the anchors of its records go to
+/// `anchors`.
+fn stage_three(
+    files: &[(String, String)],
+    facts: &Facts,
+    sites: &Sites,
+    anchors: &mut Vec<Anchor>,
+) -> ([String; 8], Derived, Vec<Diagnostic>) {
+    let derived = mechanical(facts, &sites.sites);
+    let read: Vec<PythonFile> = files
+        .iter()
+        .map(|(path, text)| PythonFile { path, text })
+        .collect();
+    let predicted = check(&derived, facts, sites, &read);
+    let totals = Derived {
+        entities: derived.entities.len(),
+        stores: derived.stores.len(),
+        ports: derived.ports.len(),
+        state_vars: derived.state_vars.len(),
+        machines: derived.machines.len(),
+        predicates: derived.predicates.len(),
+        behaviors: derived.behaviors.len(),
+        moves: derived.moves.len(),
+    };
+    anchors.extend(derived.anchors);
+    let files = [
+        jsonl::write(&derived.entities),
+        jsonl::write(&derived.stores),
+        jsonl::write(&derived.ports),
+        jsonl::write(&derived.state_vars),
+        jsonl::write(&derived.machines),
+        jsonl::write(&derived.predicates),
+        jsonl::write(&derived.behaviors),
+        jsonl::write(&derived.moves),
+    ];
+    (files, totals, predicted)
 }
 
 #[cfg(test)]

@@ -11,8 +11,9 @@
 - anchors;
 - guard expressions, their evaluator and the partition check;
 - reading and writing canonical sorted JSONL;
-- the structural, reference and anchor checks;
-- the `Diagnostic` record that every tool reports with.
+- the `Diagnostic` record that every tool reports with, and its codes.
+
+The checks that read a model live in `extract::checks` ([M12](#m12-checking-is-one-pure-pass-that-never-stops-early)).
 
 **It never:** touches the file system, the clock or the network (callers pass strings in and get strings out); knows about Python, any library, LLMs, tasks or repairs (it holds the records of packs and their IDs, and nothing of what a pack says); runs a model. It depends on no workspace crate.
 
@@ -24,12 +25,10 @@ model/
     lib.rs          the public surface and FORMAT_VERSION
     id.rs           Id, Kind, the slug alphabet, slugify        (+ id/tests.rs)
     record.rs       the Record trait (fn id(&self) -> &Id) and the Model struct
-    record/         build.rs  site.rs  fact.rs  structure.rs  state.rs  behavior.rs  above.rs (term, level, ...)
+    record/         build.rs  site.rs  fact.rs  pack.rs  mechanical.rs (stage 3)  above.rs (term, level, ...)
     anchor.rs
     guard.rs        Expr, parse, Display, the Logic trait, eval, the partition check
     jsonl.rs        read(&str) and write(&[T]) -> String
-    check.rs        check(&Model, &Sources) -> Vec<Diagnostic>
-    check/          refs.rs  sets.rs  anchors.rs  guards.rs
     diagnostic.rs   Diagnostic, Code, Severity
     testkit.rs      behind the `testkit` feature: the fixture DSL and the invariant check
   tests/            public-API tests; data/ok/ and data/err/<code>/ fixtures; tidy.rs
@@ -103,7 +102,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M8. Sets are `BTreeSet`s
 
-- **Rule:** set-like fields (`roots`, `checks`, `tags`, `decides`, `evidence`) are `BTreeSet`s, which write sorted and without repeats; `Vec`s are used only where order has meaning (`steps`, `transitions`). An unsorted or repeated element in a file is then rejected as not canonical when read ([M7](#m7-canonical-jsonl)), so no checker diagnostic is needed. Chosen over sorted `Vec`s on 2026-11-19, when `roots` became the first set field.
+- **Rule:** set-like fields (`roots`, `checks`, `tags`, `decides`, `evidence`, `transitions`) are `BTreeSet`s, which write sorted and without repeats; `Vec`s are used only where order has meaning (`steps`, a behavior's `nodes`). An unsorted or repeated element in a file is then rejected as not canonical when read ([M7](#m7-canonical-jsonl)), so no checker diagnostic is needed. Chosen over sorted `Vec`s on 2026-11-19, when `roots` became the first set field.
 - **Why:** forced order on an unordered set makes output non-deterministic and diffs spurious.
 - **Source:** [Glean schema design advice][gl-design].
 - **Enforced by:** the field's type; unit test that an unsorted or repeated element is rejected when read.
@@ -133,10 +132,10 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M12. Checking is one pure pass that never stops early
 
-- **Rule:** `check(&Model, &Sources) -> Vec<Diagnostic>` reports every problem, sorted by `(id, code, field)` and deduplicated; `Sources` is the file text the caller already read.
-- **Why:** the user sees every problem at once, and the order doesn't change when message wording does.
+- **Rule:** `extract::checks::check(mechanical, facts, sites, files) -> Vec<Diagnostic>` reports every problem, sorted by `(id, code, at, message)` and deduplicated; `files` is the source text the caller already read. The structural pass (references and anchors) reports all its errors; when it finds any, the checks that trust those references (atomicity, composition, machine) do not run, and only the structural errors are returned.
+- **Why:** the user sees every problem at once, and the order doesn't change when message wording does; a check run over a dangling reference would report noise or fail.
 - **Source:** [SCIP `errorSet.Unique()`][scip-lint-set]; Kythe's first-error `ValidEntry` is the counterexample.
-- **Enforced by:** snapshot of the diagnostics for a fixture with many errors.
+- **Enforced by:** unit tests in `extract/src/checks/tests.rs` and `extract/src/checks/structure/tests.rs` (a broken model gives only its structural errors, each once).
 
 #### M13. Diagnostic codes are closed and complete
 

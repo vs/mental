@@ -20,7 +20,7 @@ fn the_reads_of_a_name_are_one_record_required_when_any_read_is() {
     };
     let unit = Id::parse("app/unit:app").unwrap();
     let mut found = Facts::default();
-    let problems = records(
+    records(
         vec![
             (&file, read("HOME", false, Some("app-callee-get-0"), 0)),
             (&file, read("HOME", true, None, 2)),
@@ -43,9 +43,4 @@ fn the_reads_of_a_name_are_one_record_required_when_any_read_is() {
         .map(|anchor| anchor.lines.into())
         .collect();
     assert_eq!(lines, [[1, 1], [4, 4]], "each record at its first read");
-    let warned: Vec<(Code, &str)> = problems
-        .iter()
-        .map(|problem| (problem.code, problem.id.as_ref().unwrap().as_str()))
-        .collect();
-    assert_eq!(warned, [(Code::ConfigOptional, "app/unit:app/config:url")]);
 }

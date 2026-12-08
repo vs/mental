@@ -20,7 +20,7 @@ Date: 2026-11-29. The design that follows from it is `specification.md`, beside 
 | `diagnostics.jsonl` | gaps and warnings | `Diagnostic`, `model/src/diagnostic.rs` |
 | `resolution.json` | counts of outcomes per site kind | `Resolution`, `model/src/report.rs` |
 
-There are no entities, ports, wires, behaviors or state variables yet. The main specification gives them to milestones 3 (entities, ports, behaviors, machines, moves) and 5 (wires, actors), and says a kind's fields are fixed in the plan of the milestone that first writes it ([7.4](../../../specification.md#74-record-kinds)). Milestone 2 adds facts: the call graph, effects, state variables and entry points.
+There are no entities, ports, wires, behaviors or state variables yet. The main specification gives them to milestones 3 (entities, ports, behaviors, machines, moves) and 5 (wires, actors), and says a kind's fields are fixed in the plan of the milestone that first writes it ([7.4](../../../specification/07-model.md#74-record-kinds)). Milestone 2 adds facts: the call graph, effects, state variables and entry points.
 
 What can be drawn as an edge today:
 
@@ -33,9 +33,9 @@ Two hand-written reference models are in the repository and read as canonical JS
 ### 1.2 What the format guarantees a reader
 
 - Files are sorted by ID, one record per line, and reading is strict: an unknown field or a line that differs in a byte from the written form is an error (`model/src/jsonl.rs:39`).
-- One format version, no migrations: a model in another version is rebuilt ([7.5](../../../specification.md#75-storage)).
-- The record kind is not stored. It is the last prefix of the ID and the file the record sits in ([7.1](../../../specification.md#71-shape)).
-- An anchor's status (`exact`, `moved`, `broken`) is not stored; a check computes it against the files as they are ([7.3](../../../specification.md#73-anchors)).
+- One format version, no migrations: a model in another version is rebuilt ([7.5](../../../specification/07-model.md#75-storage)).
+- The record kind is not stored. It is the last prefix of the ID and the file the record sits in ([7.1](../../../specification/07-model.md#71-shape)).
+- An anchor's status (`exact`, `moved`, `broken`) is not stored; a check computes it against the files as they are ([7.3](../../../specification/07-model.md#73-anchors)).
 - The `model` crate touches no file, clock or network (`model/src/lib.rs:1`), so it can be compiled to WebAssembly as it is.
 
 ### 1.3 What is already decided about the viewer
@@ -44,10 +44,10 @@ Two hand-written reference models are in the repository and read as canonical JS
 |---|---|
 | The viewer is "the graphical front end of `mentaldbg`: a web application that draws the model and plays traces" | [glossary](../../../glossary.md), Tools and products |
 | The model and the picture are separate: model, run, view state, skin; stage and script were added between view state and skin | P11 in the [specification](../../../specification.md#2-principles); [trace visualization](../../../research/trace-visualization/report.md) |
-| The viewer, the terminal and the coding agent attach to one session, and the focus is the agent's context | P12; [13](../../../specification.md#13-mentaldbg-and-the-viewer) |
-| Fixed requirements: zoom in space, time, message layers and data; values shown as classes; an example value labelled as one; a hypothetical record never shown as fact; nothing hides an error, an assumption or a non-atomic move | [13](../../../specification.md#13-mentaldbg-and-the-viewer) |
+| The viewer, the terminal and the coding agent attach to one session, and the focus is the agent's context | P12; [13](../../../specification/13-mentaldbg.md#13-mentaldbg-and-the-viewer) |
+| Fixed requirements: zoom in space, time, message layers and data; values shown as classes; an example value labelled as one; a hypothetical record never shown as fact; nothing hides an error, an assumption or a non-atomic move | [13](../../../specification/13-mentaldbg.md#13-mentaldbg-and-the-viewer) |
 | `mentalvm`'s core compiles to `wasm32-unknown-unknown` for the viewer | [V16](../../../guidelines/mentalvm.md#v16-the-core-builds-for-webassembly) |
-| Products (Mental for Claude Code, Mental for Codex, Mental Desktop) are thin shells and hold no format of their own | [13](../../../specification.md#13-mentaldbg-and-the-viewer) |
+| Products (Mental for Claude Code, Mental for Codex, Mental Desktop) are thin shells and hold no format of their own | [13](../../../specification/13-mentaldbg.md#13-mentaldbg-and-the-viewer) |
 | Everything runs locally; no hosted service | R9 in [docs/alpha/specification.md](../../specification.md) |
 | Colors, type, shape and icons | [design language](../../design-language.md) |
 

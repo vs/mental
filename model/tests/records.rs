@@ -1,6 +1,9 @@
 //! What the record types accept when read.
 
-use mental_model::{BuildUnit, Call, Effect, Entry, Obligation, PackUse, Pin, Site, jsonl};
+use mental_model::{
+    Behavior, BuildUnit, Call, Effect, Entry, Machine, Move, Obligation, PackUse, Pin, Port,
+    Predicate, Site, jsonl,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -131,6 +134,23 @@ fn a_route_names_its_path() {
     );
 }
 
+/// A line reads only when it is written back to the same bytes.
+#[test]
+fn a_route_may_name_its_router() {
+    assert_eq!(
+        check::<Entry>(
+            r#"{"id":"shop/unit:shop/entry:route-shop-api-create","kind":{"route":{"handler":{"module":"shop.api","name":"create"},"method":"POST","path":"/orders","router":{"module":"shop.routes","name":"router"}}},"site":"shop/unit:shop/site:shop-api-create-decorator-router-post","source":"extractor"}"#
+        ),
+        "ok"
+    );
+    assert_eq!(
+        check::<Entry>(
+            r#"{"id":"shop/unit:shop/entry:route-shop-api-create","kind":{"route":{"handler":{"module":"shop.api","name":"create"},"method":"POST","path":"/orders"}},"site":"shop/unit:shop/site:shop-api-create-decorator-router-post","source":"extractor"}"#
+        ),
+        "ok"
+    );
+}
+
 #[test]
 fn a_task_takes_no_field_of_a_route() {
     assert_eq!(
@@ -238,5 +258,240 @@ fn a_schedule_runs_an_entry_or_a_handler() {
             r#"{"id":"shop/unit:shop/entry:schedule-sweep","kind":{"schedule":{"runs":{"function":"sweep"},"every":60000}},"site":"shop/unit:shop/site:shop-sweep-decorator-scheduled","source":"extractor"}"#
         ),
         "line 1, column 82: unknown variant `function`, expected `entry` or `handler`"
+    );
+}
+
+/// A behavior of one node, `node`, with its edge in.
+fn behavior(node: &str) -> String {
+    format!(
+        r#"{{"id":"shop/worker/beh:run","port":"shop/worker/port:run","nodes":[{node}],"edges":[{{"to":"shop/worker/beh:run/n:x"}}]}}"#
+    )
+}
+
+#[test]
+fn a_node_reads_as_written() {
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"condition","obligation":"shop/unit:shop/ob:shop-run-condition-x","decides":["shop/worker/pred:shop-run-condition-x"]}"#
+        )),
+        "ok"
+    );
+}
+
+#[test]
+fn an_unknown_node_kind_is_rejected() {
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"branch","obligation":"shop/unit:shop/ob:shop-run-condition-x"}"#
+        )),
+        "line 1, column 114: unknown variant `branch`, expected one of `read`, `write`, `flush`, `send`, `request`, `clock`, `random`, `call`, `condition`, `loop`, `handler`, `exit`"
+    );
+}
+
+#[test]
+fn a_node_stands_for_one_fact() {
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"read"}"#
+        )),
+        "line 1, column 114: the node `shop/worker/beh:run/n:x` names none of `effect`, `site`, `obligation` and `starts`; give it the one fact it stands for"
+    );
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"read","effect":"shop/unit:shop/effect:shop-run-callee-s-get","site":"shop/unit:shop/site:shop-run-callee-s-get"}"#
+        )),
+        "line 1, column 220: the node `shop/worker/beh:run/n:x` names more than one of `effect`, `site`, `obligation` and `starts`; keep the one fact it stands for"
+    );
+}
+
+#[test]
+fn a_node_kind_fits_its_fact() {
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"condition","effect":"shop/unit:shop/effect:shop-run-callee-s-get"}"#
+        )),
+        "line 1, column 174: the node `shop/worker/beh:run/n:x` of kind `condition` names `effect`; an effect's node takes its kind, `starts` is a `send`'s, `site` a `call`'s and `obligation` a `condition`'s, `loop`'s, `handler`'s or `exit`'s"
+    );
+    for (kind, field, fact, column) in [
+        (
+            "read",
+            "site",
+            "shop/unit:shop/site:shop-run-callee-s-get",
+            165,
+        ),
+        (
+            "call",
+            "obligation",
+            "shop/unit:shop/ob:shop-run-condition-x",
+            168,
+        ),
+        ("read", "starts", "shop/unit:shop/entry:shop-run", 155),
+    ] {
+        assert_eq!(
+            check::<Behavior>(&behavior(&format!(
+                r#"{{"id":"shop/worker/beh:run/n:x","kind":"{kind}","{field}":"{fact}"}}"#
+            ))),
+            format!(
+                "line 1, column {column}: the node `shop/worker/beh:run/n:x` of kind `{kind}` names `{field}`; an effect's node takes its kind, `starts` is a `send`'s, `site` a `call`'s and `obligation` a `condition`'s, `loop`'s, `handler`'s or `exit`'s"
+            )
+        );
+    }
+}
+
+#[test]
+fn an_unsorted_decides_is_not_canonical() {
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"condition","obligation":"shop/unit:shop/ob:shop-run-condition-x","decides":["shop/worker/pred:y","shop/worker/pred:x"]}"#
+        )),
+        "line 1, column 202: the line differs here from how the record is written"
+    );
+}
+
+#[test]
+fn a_behavior_names_no_flow() {
+    assert_eq!(
+        check::<Behavior>(
+            r#"{"id":"shop/worker/beh:run","port":"shop/worker/port:run","flow":"shop/unit:shop/flow:shop-run","nodes":[],"edges":[]}"#
+        ),
+        "line 1, column 64: unknown field `flow`, expected one of `id`, `port`, `nodes`, `edges`"
+    );
+}
+
+#[test]
+fn a_port_with_a_trigger_is_rejected() {
+    assert_eq!(
+        check::<Port>(
+            r#"{"id":"shop/worker/port:run","kind":{"provided":{"entry":"shop/unit:shop/entry:task-shop-run","trigger":"message"}}}"#
+        ),
+        "line 1, column 103: unknown field `trigger`, expected `entry`"
+    );
+}
+
+#[test]
+fn a_predicate_names_no_variable() {
+    assert_eq!(
+        check::<Predicate>(
+            r#"{"id":"shop/worker/pred:shop-run-condition-x","from":{"obligation":"shop/unit:shop/ob:shop-run-condition-x"},"var":"shop/db/store:order/var:status"}"#
+        ),
+        "line 1, column 114: unknown field `var`, expected `id` or `from`"
+    );
+}
+
+#[test]
+fn a_transition_starts_from_no_row_any_value_or_a_value() {
+    assert_eq!(
+        check::<Machine>(
+            r#"{"id":"shop/db/store:order/var:status/machine:status","transitions":[{"from":"some","to":{"literal":"'paid'"},"by":"shop/unit:shop/effect:shop-run-write-receiver-order-status"}]}"#
+        ),
+        r#"line 1, column 83: a transition starts from `none`, `any` or a value, `{"member":…}` or `{"literal":…}`"#
+    );
+}
+
+/// A move with one piece of `evidence` and `verdict`.
+fn moved(evidence: &str, verdict: &str) -> String {
+    format!(
+        r#"{{"id":"shop/worker/beh:run/move:callee-s-commit","closes":"shop/worker/beh:run/n:callee-s-commit","nodes":["shop/worker/beh:run/n:callee-s-commit"],"verdict":"{verdict}","evidence":[{evidence}]}}"#
+    )
+}
+
+const READ_COMMITTED: &str = r#"{"isolation":{"level":"read-committed","from":{"default":"postgres/rule:setting-isolation-level"}}}"#;
+
+#[test]
+fn a_move_reads_as_written() {
+    assert_eq!(check::<Move>(&moved(READ_COMMITTED, "atomic")), "ok");
+}
+
+#[test]
+fn an_unknown_verdict_is_rejected() {
+    assert_eq!(
+        check::<Move>(&moved(READ_COMMITTED, "racy")),
+        "line 1, column 164: unknown variant `racy`, expected one of `atomic`, `guarded`, `non-atomic`"
+    );
+}
+
+#[test]
+fn an_unknown_evidence_is_rejected() {
+    assert_eq!(
+        check::<Move>(&moved(
+            r#"{"timeout":{"node":"shop/worker/beh:run/n:callee-s-commit"}}"#,
+            "guarded"
+        )),
+        "line 1, column 190: unknown variant `timeout`, expected one of `isolation`, `lock`, `conditional`, `version`, `unique`"
+    );
+}
+
+#[test]
+fn an_unknown_level_is_rejected() {
+    assert_eq!(
+        check::<Move>(&moved(
+            r#"{"isolation":{"level":"snapshot","from":{"default":"postgres/rule:setting-isolation-level"}}}"#,
+            "atomic"
+        )),
+        "line 1, column 211: unknown variant `snapshot`, expected one of `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`, `autocommit`"
+    );
+}
+
+const EMPTY: &str = "the list is empty, and this field always has a member: write its members, or leave out the record, which then stands for nothing";
+
+#[test]
+fn a_machine_has_a_transition() {
+    assert_eq!(
+        check::<Machine>(
+            r#"{"id":"shop/db/store:order/var:status/machine:status","transitions":[]}"#
+        ),
+        format!("line 1, column 71: {EMPTY}")
+    );
+}
+
+#[test]
+fn a_behavior_has_nodes_and_edges() {
+    assert_eq!(
+        check::<Behavior>(
+            r#"{"id":"shop/worker/beh:run","port":"shop/worker/port:run","nodes":[],"edges":[{"to":"shop/worker/beh:run/n:x"}]}"#
+        ),
+        format!("line 1, column 68: {EMPTY}")
+    );
+    assert_eq!(
+        check::<Behavior>(&behavior(
+            r#"{"id":"shop/worker/beh:run/n:x","kind":"read","effect":"shop/unit:shop/effect:shop-run-callee-s-get"}"#
+        ).replace(r#"[{"to":"shop/worker/beh:run/n:x"}]"#, "[]")),
+        format!("line 1, column 181: {EMPTY}")
+    );
+}
+
+#[test]
+fn a_move_has_nodes_and_evidence() {
+    assert_eq!(
+        check::<Move>(&moved(READ_COMMITTED, "atomic").replace(
+            r#""nodes":["shop/worker/beh:run/n:callee-s-commit"]"#,
+            r#""nodes":[]"#
+        )),
+        format!("line 1, column 108: {EMPTY}")
+    );
+    assert_eq!(
+        check::<Move>(&moved("", "atomic")),
+        format!("line 1, column 181: {EMPTY}")
+    );
+}
+
+#[test]
+fn a_required_port_has_effects() {
+    assert_eq!(
+        check::<Port>(
+            r#"{"id":"shop/worker/port:store-order","kind":{"required":{"on":{"store":"shop/db/store:order"},"effects":[]}}}"#
+        ),
+        format!("line 1, column 107: {EMPTY}")
+    );
+}
+
+#[test]
+fn unique_evidence_names_its_fields() {
+    assert_eq!(
+        check::<Move>(&moved(
+            r#"{"unique":{"fields":[],"raises":{"package":"stdlib","module":"sqlite3","name":"IntegrityError"}}}"#,
+            "guarded"
+        )),
+        format!("line 1, column 202: {EMPTY}")
     );
 }

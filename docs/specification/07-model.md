@@ -1,0 +1,91 @@
+# 7. The model
+
+**Status: Decided** for IDs, anchors and storage (2026-11-14). The record kinds are grouped by the stage that writes them.
+
+## 7.1 Shape
+
+The model is a flat set of **records** that refer to each other by ID. Every record has an `id`, a `provenance` (`inferred`, `attested`, `assumed`, `observed`, `hypothetical`), a `source` (an extractor, a pack with its version, a checker with its version, the user, or an LLM call in the ledger) and the `checks` it passed. The record's kind is not stored: it is the last prefix of the ID and the file the record sits in.
+
+## 7.2 Semantic IDs
+
+`<parent-id>/<kind-prefix>:<slug>`, with the slug taken from a name in the code.
+
+| Kind | Example |
+|---|---|
+| entity | `reports/worker`, `reports/db` |
+| store, actor | `reports/db/store:report`, `reports/actor:operator` |
+| port | `reports/api/port:create-report`, `reports/api/port:store-report` |
+| wire | `reports/api/port:entry-task-app-tasks-generate-report/wire:broker-tasks` |
+| state variable, machine | `reports/db/store:report/var:status`, `…/var:status/machine:status` |
+| predicate | `reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366` |
+| characteristic, input class | `reports/api/port:create-report/in:range`, `…/in:range/class:too-large` |
+| behavior, node, move | `reports/worker/beh:generate-report`, `…/n:callee-s-get`, `…/move:callee-s-commit-0` |
+| case | `reports/worker/beh:generate-report/case:skip` |
+| build unit, pin | `reports/unit:reports`, `reports/unit:reports/pin:sqlalchemy` |
+| site | `reports/unit:reports/site:app-tasks-generate-report-callee-s-commit-0` |
+| fact | `reports/unit:reports/entry:task-app-tasks-generate-report`, `…/effect:…`, `…/field:…`, `…/ob:…`, `…/call:…`, `…/config:…`, `…/setting:…`, `…/stored:…`, `…/flow:…`, `…/pack:celery` ([6.5](06-facts.md#65-facts)) |
+| pack, rule (in a pack) | `celery`, `celery/rule:effect-celery-app-task-task-delay` |
+
+Rules:
+
+- The root slug is the system's name: the project's name in `pyproject.toml`.
+- Slugs are ASCII `[a-z0-9]+(-[a-z0-9]+)*` with at least one letter, made from a code name by one function: ASCII letters lowercased, digits kept, and each run of other characters made one hyphen, with none at either end, so `app.tasks.generate_report` becomes `app-tasks-generate-report` and `SQLAlchemy` becomes `sqlalchemy`. A name with no ASCII letter has no slug. No counters and no positions; a collision is resolved by adding another code name. The exceptions are reference sites and obligations, which are counted within a group ([6.1](06-sites.md#61-parse-and-list-sites), [6.5](06-facts.md#65-facts)), and, decided for milestone 3, the predicates of two filters of one read whose texts give one slug, counted as obligations are, and the slugs stage 3 takes from sites and obligations, which keep their counters ([8.3](08-mechanical-model.md#83-records)).
+- An ID has one canonical text form; a non-canonical ID is rejected, never normalized. Stored references are always full IDs.
+- An ID gives its parent, the ID without its last segment, and its kind, the prefix of that segment. A system has neither. An entity directly under the system is its slug alone, with no prefix, as `reports/worker`; every segment below the second has a prefix.
+- Every ID is unique across the model.
+- **A move is identified** by its function and the order of its closing site in that function, never by a line number (F-L9).
+
+**Stage 3's slugs come from code names alone** (Decided by the owner, 2026-12-08). Names an LLM gives, such as the claim's `n:claim` or a `machine:lifecycle`, are display names, added in stage 4 without changing an ID. Each stage 3 slug is taken from a name the code or a fact already has ([8.3](08-mechanical-model.md#83-records)): a service from its entry points' kind and the outside system of stored classes as `db`; a store from its class; a provided port from its handler, or a schedule from its own name; a required port from the kind and slug of what it touches; a state variable from its field; a machine from its variable; a behavior from its port; a node from its effect's, call site's or obligation's slug without its handler's slug; a predicate from its obligation's slug, or from its read's slug and its filter's text; a move from its closing node's slug, which keeps its site's order in its group and so its function and the order of its closing site. The only counters are those the slugs carry from sites and obligations, and a predicate of a filter, counted as obligations are when two filters of one read give one slug.
+
+## 7.3 Anchors
+
+Anchors live apart from the records, in `anchors.jsonl`, so moving code without changing it touches only that file (F-S9). An anchor has the record's `id`, a `path` relative to the project directory, the `lines` as `[first, last]` counted from 1, and the `quote` the record rests on. Its status, `exact`, `moved` or `broken`, is not stored: the anchor check works it out against the files as they are. A record with a broken anchor fails the anchor check.
+
+The check compares whole lines, without a `\r` at their end:
+
+- **exact:** the anchored lines hold the quote;
+- **moved:** they do not, and the quote stands elsewhere in the file. With several copies, it has moved to the one whose first line is nearest the anchor's, the earlier on a tie;
+- **broken:** the quote is nowhere in the file, or the file is gone.
+
+A quote that repeats in a file and whose anchored lines still hold a copy reads as exact; no check on text can tell the copies apart.
+
+## 7.4 Record kinds
+
+| Written by | Kinds |
+|---|---|
+| Stage 1 | `build_unit`, `pin` ([5.1](05-build-model.md#51-records)) |
+| Stage 2 | `site` (a reference site with its outcome); the facts `entry`, `effect`, `field`, `obligation`, `call`, `config`, `setting`, and, decided for milestone 3, `stored` and `flow`, from which stage 3 derives its records; `pack` (a pack the build used) ([milestone 2 plan](../plans/milestone-2-facts.md)) |
+| Stage 3 | `entity`, `store`, `port`, `state_var`, `machine`, `predicate`, `behavior` at full detail, `move`; their fields are decided in [8.3](08-mechanical-model.md#83-records) (by the owner, 2026-12-08) |
+| Stage 4 | names on the above; `characteristic` with its input classes; `behavior` summaries; `term` ([9](09-llm.md#9-stage-4-what-the-llm-adds)) |
+| Stage 5 | `wire`, actor and stub entities, `assumption` ([10](10-link-load-close.md#10-stage-5-link-load-close)) |
+| Stage 6 | `level`, `step_class` ([11](11-levels.md#11-stage-6-levels)) |
+
+The fields of each kind are fixed in the implementation plan of the milestone that first writes it, and written back here. A field is added to the specification before it is added to a struct.
+
+## 7.5 Storage
+
+```text
+.mental/                       not committed
+  model/                       one sorted JSONL file per record kind, plus format.json
+  packs/                       the project store: every pack a build used, kept as a cache
+  anchors.jsonl                record ID → file, lines, quote
+  diagnostics.jsonl            gaps, findings, assumptions, failed checks
+  resolution.json              the resolution report: outcomes per site kind, root causes
+  calls.jsonl                  the LLM call ledger
+  answers/                     every raw LLM answer, by content hash
+  cache/                       accepted answers, keyed by task content
+  runs/                        saved runs
+```
+
+- **Text is the stored form.** One record per line, sorted by ID in byte order, fields in a fixed order, absent and empty fields omitted, sets sorted. Two models can be compared with ordinary text tools.
+- **Strict reading.** An unknown field, an unknown kind or a missing required field is an error, and so is a line that differs in any byte from how the record would be written, so a file that reads is written back to the same bytes.
+- **Diagnostics** are written one per line too, sorted by the record they are about, those about no record first, then by code name: an `id` when one record is the subject, a `code` such as `environment-missing`, `at` (a path and lines) for a place no record stands for, such as a syntax error, and a `message` that says what is wrong and how to fix it. The code fixes the severity: an `error` fails the command, a `warning` does not.
+- **One format version, no migrations.** A model in another format says "rebuild": a reader checks `model/format.json` first, and a file that is not exactly `{"version":3}` and a newline stops it with that fix.
+- **The resolution report** counts the sites of a build, as one line of JSON: for all sites and for each kind, how many are `resolved`, `external`, and `unresolved` by reason. Milestone 1 has no root causes to add, since it fills in no `cause`. `mentalc build` prints the totals in its last line, with the facts once stage 2 has run and the records of stage 3 once it has: `wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6; mechanical model: entities 5, stores 2, ports 15, state variables 2, machines 1, predicates 15, behaviors 6, moves 6)`.
+- **Stage 2 only after stage 1.** `mentalc build` resolves sites only when the build model has no error, as the build stops at the first stage that fails; a build that stops there removes the `site.jsonl` and `resolution.json` of an earlier build.
+- **Stage 3 only after stage 2** (Decided by the owner, 2026-12-08). `mentalc build` derives the records of stage 3 only when stage 2, the gate's gaps included, has no error; a build that stops before stage 3 removes the stage 3 files of an earlier build (`entity.jsonl`, `store.jsonl`, `port.jsonl`, `state_var.jsonl`, `machine.jsonl`, `predicate.jsonl`, `behavior.jsonl` and `move.jsonl`) and keeps stage 2's. Stage 3 reads the facts and sites of every build unit at once, since a service and a store are named apart from those of other units.
+- **Written whole or not at all.** `mentalc build` writes every file of `.mental/` beside its place before it moves any into place, so a build that fails to write keeps the earlier model. A build that finds no build unit (no `pyproject.toml`, or one that does not read) writes no `.mental/`, and removes a model an earlier build left there.
+- **The model is derived.** It is never edited by hand and never merged; after a merge the merged code is compiled again.
+- **`mentalc` reads the working tree,** the files as they are on disk. Reading a commit's objects without a checkout is Later ([source access](../research/source-access/report.md)).
+
+Part of the [specification](../specification.md).

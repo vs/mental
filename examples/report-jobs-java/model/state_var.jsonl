@@ -1,0 +1,2 @@
+{"id":"reports/db/store:report/var:status","field":"reports/unit:reports/field:app-report-status","domain":[{"member":{"module":"app","name":"ReportStatus.DONE"}},{"member":{"module":"app","name":"ReportStatus.FAILED"}},{"member":{"module":"app","name":"ReportStatus.PENDING"}},{"member":{"module":"app","name":"ReportStatus.RUNNING"}}]}
+{"id":"reports/db/store:report/var:updatedat","field":"reports/unit:reports/field:app-report-updatedat"}

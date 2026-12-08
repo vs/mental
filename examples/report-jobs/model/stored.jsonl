@@ -1,0 +1,2 @@
+{"id":"reports/unit:reports/stored:app-models-order","class":{"module":"app.models","name":"Order"},"unique":["id"],"rule":"sqlalchemy/rule:store-sqlalchemy-orm-decl-api-declarative-base","source":{"pack":{"id":"reports/unit:reports/pack:sqlalchemy"}}}
+{"id":"reports/unit:reports/stored:app-models-report","class":{"module":"app.models","name":"Report"},"unique":["id","idempotency_key"],"rule":"sqlalchemy/rule:store-sqlalchemy-orm-decl-api-declarative-base","source":{"pack":{"id":"reports/unit:reports/pack:sqlalchemy"}}}

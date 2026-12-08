@@ -1,0 +1,5 @@
+{"id":"reports/api","kind":{"service":{"unit":"reports/unit:reports"}}}
+{"id":"reports/command","kind":{"service":{"unit":"reports/unit:reports"}}}
+{"id":"reports/db","kind":"system"}
+{"id":"reports/scheduler","kind":{"service":{"unit":"reports/unit:reports"}}}
+{"id":"reports/worker","kind":{"service":{"unit":"reports/unit:reports"}}}

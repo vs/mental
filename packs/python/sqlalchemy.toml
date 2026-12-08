@@ -7,38 +7,65 @@ closed = true
 [[store]]
 symbol = "sqlalchemy.orm.decl_api:declarative_base"
 field = "sqlalchemy.sql.schema:Column"
+abstract_by = "__abstract__"
 written_by = "kw:onupdate"
+default_by = "kw:default"
+key_by = "kw:primary_key"
+unique_by = ["kw:unique"]
+unique_raises = "sqlalchemy.exc:IntegrityError"
+version_by = { attribute = "__mapper_args__", key = "version_id_col" }
+version_raises = "sqlalchemy.orm.exc:StaleDataError"
 
 [[effect]]
 symbol = "sqlalchemy.orm.session:Session.get"
 effect = "read"
 on = "arg:0"
+rows = "one"
+lock = "kw:with_for_update"
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.all"
 effect = "read"
 on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
+rows = "many"
+lock = "chain:with_for_update"
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.first"
 effect = "read"
 on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
+lock = "chain:with_for_update"
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.one"
 effect = "read"
 on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
+lock = "chain:with_for_update"
 
 [[effect]]
 symbol = "sqlalchemy.orm.query:Query.one_or_none"
 effect = "read"
 on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
+rows = "one"
+lock = "chain:with_for_update"
+
+[[effect]]
+symbol = "sqlalchemy.orm.query:Query.update"
+effect = "write"
+on = "origin:arg:0"
+filters = ["chain:filter", "chain:filter_by"]
+sets = "arg:0"
 
 [[effect]]
 symbol = "sqlalchemy.orm.session:Session.add"
 effect = "write"
 pending = true
 on = "arg:0"
+inserts = "arg:0"
 
 [[effect]]
 symbol = "sqlalchemy.orm.session:Session.delete"
@@ -58,3 +85,24 @@ effect = "flush"
 symbol = "sqlalchemy.orm.session:sessionmaker"
 name = "expire_on_commit"
 value = "kw:expire_on_commit"
+
+[[setting]]
+symbol = "sqlalchemy.engine.create:create_engine"
+name = "isolation_level"
+value = "kw:isolation_level"
+means = "isolation"
+raises = "sqlalchemy.exc:OperationalError"
+
+[[setting]]
+symbol = "sqlalchemy.engine.base:Engine.execution_options"
+name = "isolation_level"
+value = "kw:isolation_level"
+means = "isolation"
+raises = "sqlalchemy.exc:OperationalError"
+
+[[setting]]
+symbol = "sqlalchemy.engine.base:Connection.execution_options"
+name = "isolation_level"
+value = "kw:isolation_level"
+means = "isolation"
+raises = "sqlalchemy.exc:OperationalError"

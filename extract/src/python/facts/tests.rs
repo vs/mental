@@ -3,7 +3,7 @@ use ruff_python_ast::{ModModule, Stmt};
 use ruff_python_parser::parse_expression;
 
 use super::*;
-use crate::pack::read_declaration;
+use crate::pack::{generate_database, read_declaration};
 
 fn expr(text: &str) -> Expr {
     parse_expression(text).unwrap().into_expr()
@@ -247,7 +247,7 @@ fn generated() -> Generated {
             id: Id::parse("lib").unwrap(),
             ecosystem: "python".to_owned(),
             package: "lib".to_owned(),
-            version: "1.0".to_owned(),
+            version: Some("1.0".to_owned()),
             generator: "g".to_owned(),
             class: PackClass::Modelled,
             closed: false,
@@ -265,14 +265,38 @@ fn external(module: &str, name: &str) -> Outcome {
     })
 }
 
+/// A database's rule is about no definition, so no lookup finds it.
 #[test]
 fn rules_are_found_by_what_a_library_defines() {
     let pack = generated();
     let record = Id::parse("app/unit:app/pack:lib").unwrap();
-    let rules = Rules::new(&[UsedPack {
-        record: &record,
-        pack: &pack,
-    }]);
+    let postgres = "database = \"postgres\"\nisolation = \"read-committed\"\n";
+    let database = generate_database(&read_declaration("postgres.toml", postgres).unwrap(), "g");
+    let database_record = Id::parse("app/unit:app/pack:postgres").unwrap();
+    let rules = Rules::new(&[
+        UsedPack {
+            record: &record,
+            pack: &pack,
+        },
+        UsedPack {
+            record: &database_record,
+            pack: &database,
+        },
+    ]);
+    let about: Vec<&str> = rules
+        .by_symbol
+        .values()
+        .flatten()
+        .map(|(rule, _)| rule.id.as_str())
+        .collect();
+    assert_eq!(
+        about,
+        [
+            "lib/rule:setting-lib-app-conf-acks",
+            "lib/rule:config-lib-read",
+            "lib/rule:effect-made-put",
+        ]
+    );
     let found: Vec<&str> = rules
         .of(&external("lib", "read"))
         .iter()

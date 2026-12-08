@@ -5,14 +5,15 @@
 //! registers nothing: the extractor does not guess it.
 
 use mental_model::{
-    Definition, Entry, EntryKind, Id, Kind, Measure, RuleKind, Runs, Selector, SiteKind, Slot,
-    Source, slugify,
+    Definition, Entry, EntryKind, Id, Kind, Measure, RouterSelector, RuleKind, Runs, Selector,
+    SiteKind, Slot, Source, slugify,
 };
 use ruff_python_ast::Expr;
 use ruff_text_size::{Ranged, TextRange};
 
 use super::PythonFile;
-use super::facts::{Context, Kept, Place, Syntax, Value, select};
+use super::facts::{Context, Kept, Place, Syntax, Value, receiver, select};
+use super::lookup::Lookup;
 
 /// A timer, before the task it starts is known by its entry.
 pub(super) struct Scheduled {
@@ -30,6 +31,7 @@ pub(super) struct Scheduled {
 pub(super) fn entries(
     context: &Context,
     syntax: &Syntax,
+    lookup: &Lookup,
 ) -> (Vec<(Entry, TextRange)>, Vec<Scheduled>) {
     let mut found = Vec::new();
     for (def, at) in &syntax.decorated {
@@ -47,7 +49,7 @@ pub(super) fn entries(
                 let RuleKind::Slot(slot) = &rule.kind else {
                     continue;
                 };
-                let Some((kind, handler)) = registered(slot, &place, context.text) else {
+                let Some((kind, handler)) = registered(slot, &place, context, lookup) else {
                     continue;
                 };
                 let words = format!("{} {}.{}", kind_word(&kind), handler.module, handler.name);
@@ -150,7 +152,13 @@ pub(super) fn schedules(
 }
 
 /// What `slot` registers at `place`, with the handler that names it.
-fn registered(slot: &Slot, place: &Place<'_>, text: &str) -> Option<(EntryKind, Definition)> {
+fn registered(
+    slot: &Slot,
+    place: &Place<'_>,
+    context: &Context,
+    lookup: &Lookup,
+) -> Option<(EntryKind, Definition)> {
+    let text = context.text;
     let take = |selector: &Selector| select(selector, place, text);
     let string = |selector: &Selector| take(selector)?.string();
     match slot {
@@ -158,12 +166,16 @@ fn registered(slot: &Slot, place: &Place<'_>, text: &str) -> Option<(EntryKind, 
             handler,
             method,
             path,
+            router,
         } => {
             let handler = take(handler)?.definition()?;
             let kind = EntryKind::Route {
                 handler: handler.clone(),
                 method: method.clone(),
                 path: string(path)?,
+                router: router.and_then(|RouterSelector::Receiver| {
+                    lookup.assigned_name(context, receiver(place)?)
+                }),
             };
             Some((kind, handler))
         }

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 use insta_cmd::assert_cmd_snapshot;
-use mental_model::{Anchor, BuildUnit, jsonl};
+use mental_model::{Anchor, BuildUnit, Id, PackUse, jsonl};
 use tempfile::TempDir;
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/report-jobs");
@@ -49,8 +49,8 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
     fs::write(dist_info.join("RECORD"), record.join("\n")).expect("site-packages is writable");
 }
 
-/// Every file a build with both stages writes.
-const FILES: [&str; 15] = [
+/// Every file a build with every stage writes.
+const FILES: [&str; 25] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
@@ -62,7 +62,17 @@ const FILES: [&str; 15] = [
     "model/setting.jsonl",
     "model/effect.jsonl",
     "model/field.jsonl",
+    "model/stored.jsonl",
     "model/obligation.jsonl",
+    "model/flow.jsonl",
+    "model/entity.jsonl",
+    "model/store.jsonl",
+    "model/port.jsonl",
+    "model/state_var.jsonl",
+    "model/machine.jsonl",
+    "model/predicate.jsonl",
+    "model/behavior.jsonl",
+    "model/move.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
     "resolution.json",
@@ -117,7 +127,7 @@ fn build_without_an_environment() {
         })
         .collect();
     assert_eq!(written(&dir, "anchors.jsonl"), jsonl::write(&build_anchors));
-    assert_eq!(written(&dir, "model/format.json"), "{\"version\":2}\n");
+    assert_eq!(written(&dir, "model/format.json"), "{\"version\":3}\n");
     assert_eq!(
         written(&dir, "diagnostics.jsonl"),
         "{\"id\":\"reports/unit:reports\",\"code\":\"environment-missing\",\"message\":\"the project has no environment (`.venv/pyvenv.cfg`); run `uv sync` to make it\"}\n"
@@ -137,17 +147,17 @@ fn build_json_prints_the_diagnostics_lines() {
     "#);
 }
 
-/// After `uv sync`, with no Python file: both stages run, and stage 2
-/// finds no site.
+/// After `uv sync`, with no Python file: every stage runs, stage 2 finds no
+/// site and stage 3 derives no record.
 #[test]
-fn build_with_an_environment_runs_both_stages() {
+fn build_with_an_environment_runs_every_stage() {
     let dir = report_jobs();
     sync(&dir);
     assert_cmd_snapshot!(mentalc(&dir, &["build"]), @r"
     success: true
     exit_code: 0
     ----- stdout -----
-    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0)
 
     ----- stderr -----
     ");
@@ -172,7 +182,7 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let left: Vec<&str> = FILES[3..12]
+    let left: Vec<&str> = FILES[3..22]
         .iter()
         .copied()
         .chain(["resolution.json"])
@@ -312,7 +322,7 @@ fn a_declared_symbol_the_installed_version_lacks_fails_the_build() {
     ----- stdout -----
     error[declaration-symbol-missing] reports/unit:reports/pin:celery: the declaration `packs/python/celery.toml` names `celery.app.task:Task.retry`, which celery 5.7.0 does not define there: the type checker finds nothing by that name; correct the declaration for this version
     error[entry-missing] reports/unit:reports: the unit has 1 sites and no entry point, so nothing in it is reachable and no gap is checked: no slot in the declarations of `celery` matched a site; register a route, task, schedule or command a declaration has a slot for, or add the slot the code registers with to the declaration of its library in mentalc
-    wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 1: resolved 0, external 1, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0)
 
     ----- stderr -----
     ");
@@ -368,6 +378,35 @@ fn stdlib_pack(dir: &TempDir, store: &str) -> String {
     format!("{versions}/{name}")
 }
 
+/// Stage 3 runs only when stage 2 found no error, and its files from an
+/// earlier build go when it does not run.
+#[test]
+fn a_gap_in_the_facts_stops_before_stage_three() {
+    let dir = importing_os();
+    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert_eq!(
+        written(&dir, "model/port.jsonl"),
+        "{\"id\":\"reports/command/port:run\",\"kind\":{\"provided\":{\"entry\":\
+         \"reports/unit:reports/entry:command-main-run\"}}}\n"
+    );
+    fs::write(
+        dir.path().join("src/main.py"),
+        "from click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run(x):\n    x.go()\n",
+    )
+    .expect("`src/` is writable");
+    assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
+    let left: Vec<&str> = FILES
+        .iter()
+        .copied()
+        .filter(|path| dir.path().join(".mental").join(path).exists())
+        .collect();
+    assert_eq!(
+        left,
+        [&FILES[..14], &FILES[22..]].concat(),
+        "stage 2's files stay"
+    );
+}
+
 /// Every file of `.mental/` but the stores.
 fn model(dir: &TempDir) -> Vec<String> {
     FILES.map(|path| written(dir, path)).to_vec()
@@ -388,9 +427,13 @@ fn a_second_build_reads_each_pack_from_a_store() {
     assert!(
         stdlib.starts_with(
             "{\"id\":\"reports/unit:reports/pack:stdlib\",\"ecosystem\":\"python\",\
-             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":2,\"generator\":\""
+             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":3,\"generator\":\""
         ) && stdlib.ends_with("\"class\":\"modelled\",\"closed\":true,\"source\":\"extractor\"}"),
         "{stdlib}"
+    );
+    assert!(
+        !used.contains("pack:postgres"),
+        "a unit with no stored class uses no database"
     );
     let in_project = stdlib_pack(&dir, ".mental/packs");
     let in_home = stdlib_pack(&dir, ".home/packs");
@@ -433,7 +476,8 @@ fn a_stored_pack_that_does_not_read_fails_the_build() {
              `pack.jsonl`, line 1, column 2: missing field `id`; delete that folder and build \
              again\n\
              wrote .mental/ (build units: 1, pins: 40, sites: 4: resolved 0, external 4, \
-             unresolved 0; facts: entries 1, effects 0, fields 0, calls 0, configs 0, settings 0, obligations 0)\n"
+             unresolved 0; facts: entries 1, effects 0, fields 0, calls 0, configs 0, settings 0, \
+             stored 0, obligations 0, flows 0)\n"
         )
     );
     assert!(!written(&dir, "model/pack.jsonl").contains("pack:stdlib"));
@@ -512,5 +556,135 @@ fn a_counting_gap_fails_the_build() {
             "reports/unit:reports/site:app-cli-run-callee-x-go",
             "reports/unit:reports/site:app-cli-run-callee-y-a"
         ]
+    );
+}
+
+/// A development script no entry point reaches imports a module that is
+/// nowhere: a warning, and the build goes on.
+#[test]
+fn a_missing_module_in_a_script_warns_and_builds() {
+    let dir = importing_os();
+    fs::write(dir.path().join("src/seed.py"), "import faker\n").expect("`src/` is writable");
+    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        written(&dir, "diagnostics.jsonl"),
+        "{\"id\":\"reports/unit:reports/site:seed-import-faker\",\
+         \"code\":\"module-missing-unreached\",\"message\":\"the import `faker` names a module \
+         that is neither under a root nor in the environment; no entry point reaches it; run \
+         `uv sync`, or add the package that provides it with `uv add`\"}\n"
+    );
+}
+
+/// Installs a `sqlalchemy` that has every symbol its declaration names,
+/// with what each returns where the code's types depend on it.
+fn install_sqlalchemy(dir: &TempDir) {
+    install(
+        dir,
+        "sqlalchemy-2.0.58",
+        &[
+            ("sqlalchemy/__init__.py", ""),
+            (
+                "sqlalchemy/exc.py",
+                "class IntegrityError(Exception): ...\nclass OperationalError(Exception): ...\n",
+            ),
+            ("sqlalchemy/engine/__init__.py", ""),
+            (
+                "sqlalchemy/engine/base.py",
+                "class Connection:\n    def execution_options(self, **options): ...\n\n\
+                 class Engine:\n    def execution_options(self, **options): ...\n",
+            ),
+            (
+                "sqlalchemy/engine/create.py",
+                "from sqlalchemy.engine.base import Engine\n\n\
+                 def create_engine(url, **options) -> Engine: ...\n",
+            ),
+            ("sqlalchemy/orm/__init__.py", ""),
+            (
+                "sqlalchemy/orm/decl_api.py",
+                "def declarative_base() -> type: ...\n",
+            ),
+            (
+                "sqlalchemy/orm/exc.py",
+                "class StaleDataError(Exception): ...\n",
+            ),
+            (
+                "sqlalchemy/orm/query.py",
+                "class Query:\n    def all(self): ...\n    def first(self): ...\n    \
+                 def one(self): ...\n    def one_or_none(self): ...\n    \
+                 def update(self, values): ...\n",
+            ),
+            (
+                "sqlalchemy/orm/session.py",
+                "class Session:\n    def get(self, entity, ident): ...\n    \
+                 def add(self, instance): ...\n    def delete(self, instance): ...\n    \
+                 def commit(self): ...\n    def flush(self): ...\n\n\
+                 def sessionmaker(**options): ...\n",
+            ),
+            ("sqlalchemy/sql/__init__.py", ""),
+            (
+                "sqlalchemy/sql/schema.py",
+                "class Column:\n    def __init__(self, *args, **kwargs): ...\n",
+            ),
+        ],
+    );
+}
+
+/// A unit with a stored class uses the database's pack, and its moves take
+/// the level of the database's rule when the code sets none.
+#[test]
+fn a_stored_class_takes_the_databases_default_level() {
+    let dir = report_jobs();
+    sync(&dir);
+    install_click(&dir);
+    install_sqlalchemy(&dir);
+    fs::write(
+        dir.path().join("src/main.py"),
+        "from click.core import Group\n\
+         from sqlalchemy.orm.decl_api import declarative_base\n\
+         from sqlalchemy.orm.session import Session\n\
+         from sqlalchemy.sql.schema import Column\n\n\
+         Base = declarative_base()\n\n\n\
+         class Job(Base):\n    __tablename__ = \"job\"\n    id = Column(primary_key=True)\n    \
+         status = Column()\n\n\n\
+         grp = Group()\n\n\n\
+         @grp.command()\ndef run():\n    s = Session()\n    job: Job | None = s.get(Job, 1)\n    \
+         if job is not None:\n        job.status = \"done\"\n    s.commit()\n",
+    )
+    .expect("`src/` is writable");
+    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let packs: Vec<(String, Option<Id>, Option<String>)> =
+        jsonl::read::<PackUse>(&written(&dir, "model/pack.jsonl"))
+            .unwrap()
+            .into_iter()
+            .map(|pack| (pack.package, pack.pin, pack.version))
+            .collect();
+    let pin =
+        |package: &str| Some(Id::parse(&format!("reports/unit:reports/pin:{package}")).unwrap());
+    assert_eq!(
+        packs,
+        [
+            ("click".to_owned(), pin("click"), Some("8.5.1".to_owned())),
+            ("postgres".to_owned(), None, None),
+            (
+                "sqlalchemy".to_owned(),
+                pin("sqlalchemy"),
+                Some("2.0.58".to_owned())
+            ),
+        ]
+    );
+    assert_eq!(
+        written(&dir, "model/move.jsonl"),
+        "{\"id\":\"reports/command/beh:run/move:callee-s-commit\",\
+         \"closes\":\"reports/command/beh:run/n:callee-s-commit\",\
+         \"nodes\":[\"reports/command/beh:run/n:callee-s-commit\",\
+         \"reports/command/beh:run/n:callee-s-get\",\
+         \"reports/command/beh:run/n:condition-job-is-not-none\",\
+         \"reports/command/beh:run/n:write-receiver-job-status\"],\
+         \"verdict\":\"non-atomic\",\"evidence\":[{\"isolation\":{\"level\":\"read-committed\",\
+         \"from\":{\"default\":\"postgres/rule:setting-isolation-level\"}}}]}\n"
     );
 }

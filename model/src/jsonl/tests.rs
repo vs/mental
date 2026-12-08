@@ -129,7 +129,7 @@ fn an_unknown_code_is_named() {
             r#"{"code":"lock-lost","message":"m"}
 "#
         ),
-        "line 1, column 19: unknown variant `lock-lost`, expected one of `config-optional`, `declaration-symbol-missing`, `declaration-version`, `entry-missing`, `environment-missing`, `lock-ambiguous`, `lock-invalid`, `lock-missing`, `lock-version-unknown`, `module-missing`, `module-optional`, `pack-invalid`, `pack-missing`, `project-invalid`, `project-missing`, `python-version-unknown`, `site-unresolved`, `syntax-error`"
+        "line 1, column 19: unknown variant `lock-lost`, expected one of `anchor-broken`, `config-optional`, `declaration-symbol-missing`, `declaration-version`, `entry-missing`, `environment-missing`, `isolation-repeated`, `isolation-unknown`, `isolation-unknown-unreached`, `lock-ambiguous`, `lock-invalid`, `lock-missing`, `lock-version-unknown`, `module-missing`, `module-missing-unreached`, `module-optional`, `move-race`, `outcome-unhandled`, `pack-invalid`, `pack-missing`, `project-invalid`, `project-missing`, `python-version-unknown`, `reference-missing`, `site-unresolved`, `state-stranded`, `syntax-error`"
     );
 }
 
@@ -163,7 +163,7 @@ fn read_format_rejects_another_version() {
     assert_eq!(error, FormatError::Version { found: 1 });
     assert_eq!(
         error.to_string(),
-        "the model is in format version 1 and this build reads version 2; \
+        "the model is in format version 1 and this build reads version 3; \
          run `mentalc build` to write the model again"
     );
 }

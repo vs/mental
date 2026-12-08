@@ -34,14 +34,12 @@ fn the_gaps_of_every_unit_print_largest_first_and_are_written_sorted() {
         }],
         pins: Vec::new(),
         anchors: Vec::new(),
+        left_out: Vec::new(),
     };
     let stage_two = StageTwo {
+        files: Vec::new(),
         sites: Sites {
             sites: Vec::new(),
-            anchors: Vec::new(),
-        },
-        obligations: Obligations {
-            obligations: Vec::new(),
             anchors: Vec::new(),
         },
         facts: Facts::default(),

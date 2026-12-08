@@ -1,6 +1,7 @@
 //! The acceptance of milestone 1 on report-jobs with its environment
-//! (goals 2 to 4), and goal 5 of milestone 2, packs read back from a store:
-//! the real `mentalc` on a copy of the project whose `.venv`
+//! (goals 2 to 4), goal 5 of milestone 2, packs read back from a store, and
+//! the records of stage 3 that milestone 3 derives and the findings its
+//! checks predict: the real `mentalc` on a copy of the project whose `.venv`
 //! links to report-jobs' own. `uv sync` makes that environment; these tests
 //! run when `RUN_SLOW_TESTS` is set. CI cannot make it yet (CONTRIBUTING.md,
 //! Exceptions).
@@ -11,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use insta_cmd::assert_cmd_snapshot;
-use mental_model::{Anchor, Definition, Outcome, PackUse, Site, SiteKind, jsonl};
+use mental_model::{
+    Code, Definition, Diagnostic, Move, Outcome, PackUse, Site, SiteKind, Verdict, jsonl,
+};
 use tempfile::TempDir;
 
 const SITE_PACKAGES: &str = "lib/python3.12/site-packages";
@@ -74,9 +77,68 @@ fn written(dir: &TempDir, path: &str) -> String {
     fs::read_to_string(dir.path().join(".mental").join(path)).expect("the build wrote it")
 }
 
+/// The copy's file at `path` with `from` replaced by `to`.
+fn change(dir: &TempDir, path: &str, from: &str, to: &str) {
+    let path = dir.path().join(path);
+    let text = fs::read_to_string(&path).expect("report-jobs has the file");
+    assert!(text.contains(from), "{} holds `{from}`", path.display());
+    fs::write(&path, text.replace(from, to)).expect("the copy's file can be written");
+}
+
+/// Each diagnostic of `diagnostics.jsonl`, by its code and its record.
+fn findings(dir: &TempDir) -> Vec<(Code, String)> {
+    jsonl::read::<Diagnostic>(&written(dir, "diagnostics.jsonl"))
+        .expect("the build writes diagnostics it reads")
+        .into_iter()
+        .map(|diagnostic| {
+            let id = diagnostic.id.map(|id| id.as_str().to_owned());
+            (diagnostic.code, id.unwrap_or_default())
+        })
+        .collect()
+}
+
+/// The verdict of each move of `move.jsonl`, with the move's ID.
+fn verdicts(dir: &TempDir) -> Vec<(Verdict, String)> {
+    jsonl::read::<Move>(&written(dir, "model/move.jsonl"))
+        .expect("the build writes moves it reads")
+        .into_iter()
+        .map(|found| (found.verdict, found.id.as_str().to_owned()))
+        .collect()
+}
+
+fn listed<const N: usize, T>(items: [(T, &str); N]) -> Vec<(T, String)> {
+    items
+        .into_iter()
+        .map(|(item, id)| (item, id.to_owned()))
+        .collect()
+}
+
+const CREATE_REPORT: &str = "reports/api/beh:create-report/move:callee-s-commit";
+const RETRY: &str = "reports/command/beh:retry/move:callee-s-commit";
+const CLAIM: &str = "reports/worker/beh:generate-report/move:callee-s-commit-0";
+const FAIL: &str = "reports/worker/beh:generate-report/move:callee-s-commit-1";
+const FINISH: &str = "reports/worker/beh:generate-report/move:callee-s-commit-2";
+const REQUEUE_STUCK: &str = "reports/worker/beh:requeue-stuck/move:callee-s-commit";
+const STATUS: &str = "reports/db/store:report/var:status/machine:status";
+const WEBHOOK_URL: &str = "reports/unit:reports/config:webhook-url";
+
+/// report-jobs' diagnostics as it is: its four predicted findings and its
+/// optional config.
+fn four_findings() -> Vec<(Code, String)> {
+    listed([
+        (Code::OutcomeUnhandled, CREATE_REPORT),
+        (Code::StateStranded, STATUS),
+        (Code::ConfigOptional, WEBHOOK_URL),
+        (Code::MoveRace, CLAIM),
+        (Code::MoveRace, REQUEUE_STUCK),
+    ])
+}
+
 /// Goals 2 and 4: every site has the outcome the reference gives it, and
 /// every `report.status = …` resolves to `Report`; with milestone 2's
-/// facts and obligations equal to the reference.
+/// facts and obligations, and milestone 3's flows, entities, stores,
+/// ports, state variables, machines, predicates, behaviors and moves, and
+/// the anchors of all, equal to the reference.
 #[test]
 fn r1_report_jobs_builds_to_its_reference() {
     let Some(venv) = environment() else {
@@ -87,8 +149,12 @@ fn r1_report_jobs_builds_to_its_reference() {
     success: true
     exit_code: 0
     ----- stdout -----
+    warning[outcome-unhandled] reports/api/beh:create-report/move:callee-s-commit: prediction: the move closing at src/app/api.py:31 in create_report raises sqlalchemy.exc.IntegrityError when another activation has inserted a row with the same idempotency_key first, and create_report does not catch it, so it ends with the error; catch sqlalchemy.exc.IntegrityError and use the row the other activation inserted
+    warning[state-stranded] reports/db/store:report/var:status/machine:status: prediction: Report.status can stay PENDING for good: its exits (to RUNNING by the write at src/app/tasks.py:31 in generate_report) are not sure to come after the insert at src/app/api.py:30 in create_report, the write at src/app/cli.py:22 in retry, the write at src/app/tasks.py:50 in generate_report or the write at src/app/tasks.py:72 in requeue_stuck; send the message of each exit on every path after these writes, or let a schedule move such rows on
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, obligations 28)
+    warning[move-race] reports/worker/beh:generate-report/move:callee-s-commit-0: prediction: the move closing at src/app/tasks.py:32 in generate_report reads Report.status as PENDING and writes RUNNING with nothing in the store to stop another activation, and in between a second activation of generate_report can write RUNNING, and requeue_stuck can write PENDING; lock the rows it reads, or make its write conditional on Report.status
+    warning[move-race] reports/worker/beh:requeue-stuck/move:callee-s-commit: prediction: the move closing at src/app/tasks.py:73 in requeue_stuck reads Report.status as PENDING or RUNNING and writes PENDING with nothing in the store to stop another activation, and in between a second activation of requeue_stuck can write PENDING, and generate_report can write DONE, FAILED, PENDING or RUNNING; lock the rows it reads, or make its write conditional on Report.status
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6; mechanical model: entities 5, stores 2, ports 15, state variables 2, machines 1, predicates 15, behaviors 6, moves 6)
 
     ----- stderr -----
     ");
@@ -103,7 +169,17 @@ fn r1_report_jobs_builds_to_its_reference() {
         "setting.jsonl",
         "effect.jsonl",
         "field.jsonl",
+        "stored.jsonl",
         "obligation.jsonl",
+        "flow.jsonl",
+        "entity.jsonl",
+        "store.jsonl",
+        "port.jsonl",
+        "state_var.jsonl",
+        "machine.jsonl",
+        "predicate.jsonl",
+        "behavior.jsonl",
+        "move.jsonl",
     ] {
         assert_eq!(
             written(&dir, &format!("model/{name}")),
@@ -111,27 +187,39 @@ fn r1_report_jobs_builds_to_its_reference() {
             "{name}"
         );
     }
-    let built_so_far: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
-        .unwrap()
-        .into_iter()
-        .filter(|anchor| {
-            let kind = anchor.id.as_str().rsplit('/').next();
-            kind.is_some_and(|kind| {
-                [
-                    "unit:", "pin:", "site:", "entry:", "call:", "config:", "setting:", "effect:",
-                    "field:", "ob:",
-                ]
-                .iter()
-                .any(|built| kind.starts_with(built))
-            })
-        })
-        .collect();
-    assert_eq!(written(&dir, "anchors.jsonl"), jsonl::write(&built_so_far));
+    assert_eq!(written(&dir, "anchors.jsonl"), reference("anchors.jsonl"));
     assert_eq!(
         written(&dir, "diagnostics.jsonl"),
-        "{\"id\":\"reports/unit:reports/config:webhook-url\",\"code\":\"config-optional\",\
+        "{\"id\":\"reports/api/beh:create-report/move:callee-s-commit\",\
+         \"code\":\"outcome-unhandled\",\"message\":\"prediction: the move closing at \
+         src/app/api.py:31 in create_report raises sqlalchemy.exc.IntegrityError when another \
+         activation has inserted a row with the same idempotency_key first, and create_report \
+         does not catch it, so it ends with the error; catch sqlalchemy.exc.IntegrityError and \
+         use the row the other activation inserted\"}\n\
+         {\"id\":\"reports/db/store:report/var:status/machine:status\",\
+         \"code\":\"state-stranded\",\"message\":\"prediction: Report.status can stay PENDING \
+         for good: its exits (to RUNNING by the write at src/app/tasks.py:31 in \
+         generate_report) are not sure to come after the insert at src/app/api.py:30 in \
+         create_report, the write at src/app/cli.py:22 in retry, the write at \
+         src/app/tasks.py:50 in generate_report or the write at src/app/tasks.py:72 in \
+         requeue_stuck; send the message of each exit on every path after these writes, or let \
+         a schedule move such rows on\"}\n\
+         {\"id\":\"reports/unit:reports/config:webhook-url\",\"code\":\"config-optional\",\
          \"message\":\"every read of `WEBHOOK_URL` has a default, so the model carries both the \
-         case where it is set and the case where it is not; nothing needs fixing\"}\n"
+         case where it is set and the case where it is not; nothing needs fixing\"}\n\
+         {\"id\":\"reports/worker/beh:generate-report/move:callee-s-commit-0\",\
+         \"code\":\"move-race\",\"message\":\"prediction: the move closing at \
+         src/app/tasks.py:32 in generate_report reads Report.status as PENDING and writes \
+         RUNNING with nothing in the store to stop another activation, and in between a second \
+         activation of generate_report can write RUNNING, and requeue_stuck can write PENDING; \
+         lock the rows it reads, or make its write conditional on Report.status\"}\n\
+         {\"id\":\"reports/worker/beh:requeue-stuck/move:callee-s-commit\",\
+         \"code\":\"move-race\",\"message\":\"prediction: the move closing at \
+         src/app/tasks.py:73 in requeue_stuck reads Report.status as PENDING or RUNNING and \
+         writes PENDING with nothing in the store to stop another activation, and in between a \
+         second activation of requeue_stuck can write PENDING, and generate_report can write \
+         DONE, FAILED, PENDING or RUNNING; lock the rows it reads, or make its write \
+         conditional on Report.status\"}\n"
     );
     let sites: Vec<Site> = jsonl::read(&written(&dir, "model/site.jsonl")).unwrap();
     let status_writes: Vec<&Outcome> = sites
@@ -167,7 +255,8 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
         .iter()
         .map(|pack| {
             let pin = pack.pin.as_ref().map_or("", |pin| pin.as_str());
-            format!("{} {} {pin}", pack.package, pack.version)
+            let version = pack.version.as_deref().unwrap_or("-");
+            format!("{} {version} {pin}", pack.package)
         })
         .collect();
     assert_eq!(
@@ -179,6 +268,7 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
             "click 8.5.1 reports/unit:reports/pin:click",
             "fastapi 0.165.0 reports/unit:reports/pin:fastapi",
             "kombu 5.7.0 reports/unit:reports/pin:kombu",
+            "postgres - ",
             "pydantic 2.14.3 reports/unit:reports/pin:pydantic",
             "requests 2.34.2 reports/unit:reports/pin:requests",
             "sqlalchemy 2.0.58 reports/unit:reports/pin:sqlalchemy",
@@ -193,7 +283,17 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
         "model/setting.jsonl",
         "model/effect.jsonl",
         "model/field.jsonl",
+        "model/stored.jsonl",
         "model/obligation.jsonl",
+        "model/flow.jsonl",
+        "model/entity.jsonl",
+        "model/store.jsonl",
+        "model/port.jsonl",
+        "model/state_var.jsonl",
+        "model/machine.jsonl",
+        "model/predicate.jsonl",
+        "model/behavior.jsonl",
+        "model/move.jsonl",
         "anchors.jsonl",
         "diagnostics.jsonl",
         "resolution.json",
@@ -233,8 +333,104 @@ fn r1_a_package_missing_from_the_environment_fails_the_build() {
     ----- stdout -----
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
     error[module-missing] reports/unit:reports/site:app-tasks-import-requests: the import `requests` names a module that is neither under a root nor in the environment; run `uv sync`, or add the package that provides it with `uv add`
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 103, unresolved 9; facts: entries 6, effects 26, fields 2, calls 0, configs 4, settings 2, obligations 28)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 103, unresolved 9; facts: entries 6, effects 26, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6)
 
     ----- stderr -----
     ");
+}
+
+/// Goal 4 of milestone 3: with the claim's read locking its row, the
+/// claim's move is guarded and the duplicate claim is no longer predicted;
+/// `requeue_stuck`'s overwrite still is.
+#[test]
+fn r4_with_for_update_guards_the_claim() {
+    let Some(venv) = environment() else {
+        return;
+    };
+    let dir = report_jobs(|link| symlink(&venv, link).unwrap());
+    change(
+        &dir,
+        "src/app/tasks.py",
+        "report = s.get(Report, report_id)",
+        "report = s.get(Report, report_id, with_for_update=True)",
+    );
+    assert!(mentalc(&dir).status().unwrap().success());
+    assert!(verdicts(&dir).contains(&(Verdict::Guarded, CLAIM.to_owned())));
+    assert_eq!(
+        findings(&dir),
+        listed([
+            (Code::OutcomeUnhandled, CREATE_REPORT),
+            (Code::StateStranded, STATUS),
+            (Code::ConfigOptional, WEBHOOK_URL),
+            (Code::MoveRace, REQUEUE_STUCK),
+        ])
+    );
+}
+
+/// Goal 4 of milestone 3: under `SERIALIZABLE` the claim's move and
+/// `retry`'s are guarded and the duplicate claim is no longer predicted,
+/// `requeue_stuck`'s stays non-atomic, and every move can fail with the
+/// serialization error, which no caller catches.
+#[test]
+fn r4_serializable_guards_the_claim_and_asks_each_move_for_the_error() {
+    let Some(venv) = environment() else {
+        return;
+    };
+    let dir = report_jobs(|link| symlink(&venv, link).unwrap());
+    change(
+        &dir,
+        "src/app/db.py",
+        "create_engine(os.environ[\"DATABASE_URL\"])",
+        "create_engine(os.environ[\"DATABASE_URL\"], isolation_level=\"SERIALIZABLE\")",
+    );
+    assert!(mentalc(&dir).status().unwrap().success());
+    let verdicts = verdicts(&dir);
+    assert!(verdicts.contains(&(Verdict::Guarded, CLAIM.to_owned())));
+    assert!(verdicts.contains(&(Verdict::Guarded, RETRY.to_owned())));
+    assert!(verdicts.contains(&(Verdict::NonAtomic, REQUEUE_STUCK.to_owned())));
+    assert_eq!(
+        findings(&dir),
+        listed([
+            (Code::OutcomeUnhandled, CREATE_REPORT),
+            (Code::OutcomeUnhandled, RETRY),
+            (Code::StateStranded, STATUS),
+            (Code::ConfigOptional, WEBHOOK_URL),
+            (Code::OutcomeUnhandled, CLAIM),
+            (Code::OutcomeUnhandled, FAIL),
+            (Code::OutcomeUnhandled, FINISH),
+            (Code::MoveRace, REQUEUE_STUCK),
+            (Code::OutcomeUnhandled, REQUEUE_STUCK),
+        ])
+    );
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&written(&dir, "diagnostics.jsonl")).unwrap();
+    let serialization = "raises sqlalchemy.exc.OperationalError when another activation's \
+                         transaction conflicts with its own at the serializable level";
+    for diagnostic in &diagnostics {
+        if diagnostic.code == Code::OutcomeUnhandled {
+            assert!(diagnostic.message.contains(serialization), "{diagnostic:?}");
+        }
+    }
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("sqlalchemy.exc.IntegrityError")
+    );
+}
+
+/// Goal 1 of milestone 3: the build needs no LLM and runs no program:
+/// with no API key and an empty `PATH` it builds report-jobs and predicts
+/// its four findings.
+#[test]
+fn r4_report_jobs_builds_with_no_llm_and_nothing_run() {
+    let Some(venv) = environment() else {
+        return;
+    };
+    let dir = report_jobs(|link| symlink(&venv, link).unwrap());
+    let mut command = mentalc(&dir);
+    command
+        .env_clear()
+        .env("PATH", "")
+        .env("MENTAL_HOME", dir.path().join(".home"));
+    assert!(command.status().unwrap().success());
+    assert_eq!(findings(&dir), four_findings());
 }

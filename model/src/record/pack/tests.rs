@@ -39,6 +39,7 @@ fn every_selector_reads_back_as_written() {
         "assigned",
         "key",
         "item:task",
+        "chain:filter_by",
         "kw:_x1",
         "arg:4294967295",
     ] {
@@ -71,15 +72,68 @@ fn a_text_that_is_no_selector_is_rejected_whole() {
         "arg:4294967296",
         "param:01",
         "origin:arg:01",
+        "chain:",
+        "chain:a.b",
     ] {
         assert_eq!(
             check(text),
             format!(
                 "`{text}` is not a selector; the selectors are arg:<i>, kw:<name>, receiver, \
-                 origin:arg:<i>, decorated, decorated:name, param:<i>, result, assigned, key \
-                 and item:<key>"
+                 origin:arg:<i>, chain:<member>, decorated, decorated:name, param:<i>, result, \
+                 assigned, key and item:<key>"
             ),
             "{text}"
         );
     }
+}
+
+#[test]
+fn a_route_slot_takes_a_router_selector() {
+    let slot = |router: &str| {
+        format!(
+            r#"{{"route":{{"handler":"decorated","method":"GET","path":"arg:0","router":"{router}"}}}}"#
+        )
+    };
+    let read: Slot = serde_json::from_str(&slot("receiver")).unwrap();
+    assert_eq!(serde_json::to_string(&read).unwrap(), slot("receiver"));
+    assert_eq!(
+        serde_json::from_str::<Slot>(&slot("kw:x"))
+            .unwrap_err()
+            .to_string(),
+        "unknown variant `kw:x`, expected `receiver` at line 1 column 77"
+    );
+}
+
+/// A setting's value is a selector where the code gives it, or on a
+/// database's rule its default level; the two lists share no word.
+#[test]
+fn a_setting_value_is_a_selector_or_a_level() {
+    for (text, value) in [
+        (
+            "\"kw:isolation_level\"",
+            SettingValue::From(Selector::Kw("isolation_level".to_owned())),
+        ),
+        ("\"assigned\"", SettingValue::From(Selector::Assigned)),
+        (
+            "\"read-committed\"",
+            SettingValue::Level(IsolationLevel::ReadCommitted),
+        ),
+        (
+            "\"autocommit\"",
+            SettingValue::Level(IsolationLevel::Autocommit),
+        ),
+    ] {
+        let read: SettingValue = serde_json::from_str(text).unwrap();
+        assert_eq!(read, value, "{text}");
+        assert_eq!(serde_json::to_string(&read).unwrap(), text);
+    }
+    assert_eq!(
+        serde_json::from_str::<SettingValue>("\"READ COMMITTED\"")
+            .unwrap_err()
+            .to_string(),
+        "`READ COMMITTED` is neither a selector nor an isolation level; the selectors are \
+         arg:<i>, kw:<name>, receiver, origin:arg:<i>, chain:<member>, decorated, \
+         decorated:name, param:<i>, result, assigned, key and item:<key>, and the levels read-uncommitted, read-committed, \
+         repeatable-read, serializable and autocommit"
+    );
 }

@@ -3,7 +3,6 @@
 //! A value is taken only as the code writes it: a literal, a name, or the
 //! function a decorator decorates; anything else gives no value.
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{Anchor, Definition, Id, Outcome, Rule, Selector, SiteKind, Symbol, Unit};
@@ -35,10 +34,9 @@ impl<'a> Rules<'a> {
         let mut by_symbol: BTreeMap<&Symbol, Vec<_>> = BTreeMap::new();
         for used in packs {
             for rule in &used.pack.rules {
-                by_symbol
-                    .entry(&rule.symbol)
-                    .or_default()
-                    .push((rule, *used));
+                if let Some(symbol) = &rule.symbol {
+                    by_symbol.entry(symbol).or_default().push((rule, *used));
+                }
             }
         }
         Rules { by_symbol }
@@ -142,14 +140,7 @@ pub(super) fn select<'a>(selector: &Selector, place: &Place<'a>, text: &str) -> 
                 .find_positional(*index as usize)
                 .map(Value::Expr)
         }
-        (Selector::Receiver, Place::Write { receiver, .. }) => named(receiver, text),
-        (Selector::Receiver, Place::Decorator { expression, .. }) => {
-            let called = call.map_or(*expression, |call| &*call.func);
-            named(&called.as_attribute_expr()?.value, text)
-        }
-        (Selector::Receiver, Place::Call(call)) => {
-            named(&call.func.as_attribute_expr()?.value, text)
-        }
+        (Selector::Receiver, _) => named(receiver(place)?, text),
         (Selector::Decorated, Place::Decorator { decorated, .. }) => {
             Some(Value::Definition(decorated.clone()))
         }
@@ -174,6 +165,21 @@ pub(super) fn select<'a>(selector: &Selector, place: &Place<'a>, text: &str) -> 
                 .map(|item| Value::Expr(&item.value))
         }
         _ => None,
+    }
+}
+
+/// The object the symbol at `place` is a member of.
+pub(super) fn receiver<'a>(place: &Place<'a>) -> Option<&'a Expr> {
+    match place {
+        Place::Write { receiver, .. } => Some(receiver),
+        Place::Decorator { expression, .. } => {
+            let called = expression
+                .as_call_expr()
+                .map_or(*expression, |call| &*call.func);
+            Some(&called.as_attribute_expr()?.value)
+        }
+        Place::Call(call) => Some(&call.func.as_attribute_expr()?.value),
+        Place::Subscript(_) | Place::Item { .. } => None,
     }
 }
 
@@ -282,7 +288,8 @@ fn decimal(written: &str, places: u32) -> Option<u64> {
 /// and the sites they rest on stay open, as `celery.conf.acks` written
 /// twice does not say which value the build ends with.
 pub(super) struct Kept<T> {
-    by_id: BTreeMap<Id, Option<(T, Anchor)>>,
+    /// Each record found with an ID, and its anchor, in the order found.
+    by_id: BTreeMap<Id, Vec<(T, Anchor)>>,
 }
 
 impl<T> Kept<T> {
@@ -294,32 +301,49 @@ impl<T> Kept<T> {
 
     /// Adds `record`, whose ID is `id`, anchored at `range` of `file`.
     pub(super) fn add(&mut self, id: &Id, record: T, file: &PythonFile, range: TextRange) {
-        match self.by_id.entry(id.clone()) {
-            Entry::Vacant(vacant) => {
-                let anchor = crate::anchor::anchor(id.clone(), file.path, file.text, range.into());
-                vacant.insert(Some((record, anchor)));
-            }
-            Entry::Occupied(mut taken) => {
-                taken.insert(None);
-            }
-        }
+        let anchor = crate::anchor::anchor(id.clone(), file.path, file.text, range.into());
+        self.by_id
+            .entry(id.clone())
+            .or_default()
+            .push((record, anchor));
     }
 
     /// Whether a record with the ID `id` is kept so far.
     pub(super) fn holds(&self, id: &Id) -> bool {
-        self.by_id.get(id).is_some_and(Option::is_some)
+        self.by_id.get(id).is_some_and(|found| found.len() == 1)
     }
 
     /// The records kept so far.
     pub(super) fn records(&self) -> impl Iterator<Item = &T> {
-        self.by_id.values().flatten().map(|(record, _)| record)
+        self.kept().map(|(record, _)| record)
+    }
+
+    /// The records kept so far, each with its anchor.
+    fn kept(&self) -> impl Iterator<Item = &(T, Anchor)> {
+        self.by_id
+            .values()
+            .filter_map(|found| match found.as_slice() {
+                [one] => Some(one),
+                _ => None,
+            })
+    }
+
+    /// The records found with an ID another shares, so not kept, each with
+    /// its anchor, in the order of their IDs and then as found.
+    pub(super) fn repeated(&self) -> impl Iterator<Item = &(T, Anchor)> {
+        self.by_id
+            .values()
+            .filter(|found| found.len() > 1)
+            .flatten()
     }
 
     /// Moves the records kept, in the order of their IDs, and their anchors.
     pub(super) fn finish(self, records: &mut Vec<T>, anchors: &mut Vec<Anchor>) {
-        for (record, anchor) in self.by_id.into_values().flatten() {
-            records.push(record);
-            anchors.push(anchor);
+        for found in self.by_id.into_values() {
+            if let Ok([(record, anchor)]) = <[_; 1]>::try_from(found) {
+                records.push(record);
+                anchors.push(anchor);
+            }
         }
     }
 }

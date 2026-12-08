@@ -7,6 +7,8 @@ use mental_model::{Anchor, Code, Diagnostic, Id, Kind, Lock, Origin, Pin, Slug, 
 use serde::Deserialize;
 use toml::Spanned;
 
+use super::pyproject::DefaultGroups;
+
 /// The schema version this build reads.
 const VERSION: u32 = 1;
 const FIX: &str = "run `uv lock` to write it again";
@@ -19,13 +21,17 @@ pub(super) struct Lockfile<'t> {
     packages: BTreeMap<String, Vec<Package>>,
 }
 
-/// A unit's pins, their anchors, and the packages it reaches that cannot be
-/// pinned.
+/// A unit's pins, their anchors, the packages it reaches that cannot be
+/// pinned, and the groups `uv sync` leaves out.
 #[derive(Default)]
 pub(super) struct Reached {
     pub(super) pins: Vec<Pin>,
     pub(super) anchors: Vec<Anchor>,
     pub(super) diagnostics: Vec<Diagnostic>,
+    /// Each group of the unit's project that `uv sync` leaves out, as it is
+    /// no default group, named as `uv.lock` names it, with the slug of each
+    /// package it reaches that the unit does not pin; never empty.
+    pub(super) left_out: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// How the lock pins a package, for each unit that reaches it.
@@ -61,8 +67,8 @@ struct Package {
     /// By extra: what each extra of the package adds.
     #[serde(default)]
     optional_dependencies: BTreeMap<String, Vec<Dependency>>,
-    /// By group: a project's development dependencies, which `uv sync`
-    /// installs.
+    /// By group: a project's dependency groups, of which `uv sync`
+    /// installs the default ones.
     #[serde(default)]
     dev_dependencies: BTreeMap<String, Vec<Dependency>>,
 }
@@ -155,10 +161,12 @@ pub(super) fn read<'t>(text: &'t str, path: &str) -> (Option<Lockfile<'t>>, Vec<
 
 impl Lockfile<'_> {
     /// The pins of the unit `unit`, whose project is `project`, with their
-    /// anchors: one for each package its dependencies reach, with every
-    /// extra and development group of its own. Another project it reaches
-    /// is a pin too, by its path; one that cannot be pinned is a diagnostic.
-    pub(super) fn pins(&self, unit: &Id, project: &Slug) -> Reached {
+    /// anchors: one for each package that `uv sync` installs for it, which
+    /// its dependencies and its default groups `groups` reach, and no extra
+    /// of its own that none of them asks for. Another project it reaches is
+    /// a pin too, by its path; one that cannot be pinned is a diagnostic.
+    /// Each group that is left out and would add a package is listed.
+    pub(super) fn pins(&self, unit: &Id, project: &Slug, groups: &DefaultGroups) -> Reached {
         let mut pins = Reached::default();
         let Some(own) = self.packages.get(project.as_str()) else {
             pins.diagnostics.push(Diagnostic {
@@ -174,10 +182,32 @@ impl Lockfile<'_> {
             });
             return pins;
         };
-        for slug in self.reach(own) {
-            if slug == project.as_str() {
-                continue;
+        let mut installed: Vec<Dependency> = Vec::new();
+        let mut left_out: BTreeMap<&str, Vec<Dependency>> = BTreeMap::new();
+        for package in own {
+            installed.extend(package.dependencies.iter().cloned());
+            for (group, dependencies) in &package.dev_dependencies {
+                if groups.installs(group) {
+                    installed.extend(dependencies.iter().cloned());
+                } else {
+                    let listed = left_out.entry(group).or_default();
+                    listed.extend(dependencies.iter().cloned());
+                }
             }
+        }
+        let mut reached = self.reach(installed);
+        reached.remove(project.as_str());
+        for (group, dependencies) in left_out {
+            let packages: BTreeSet<String> = self
+                .reach(dependencies)
+                .into_iter()
+                .filter(|slug| slug != project.as_str() && !reached.contains(slug))
+                .collect();
+            if !packages.is_empty() {
+                pins.left_out.insert(group.to_owned(), packages);
+            }
+        }
+        for slug in reached {
             let found = match pinned(&self.lock.path, self.text, &self.packages[&slug]) {
                 Ok(pinned) => pinned,
                 Err(problem) => {
@@ -207,22 +237,11 @@ impl Lockfile<'_> {
         pins
     }
 
-    /// The slugs of the packages that `own`, a project's entries, depends
-    /// on directly or through others, itself included: through each one's
-    /// dependencies and the extras asked of it.
-    fn reach(&self, own: &[Package]) -> BTreeSet<String> {
-        let mut todo: Vec<Dependency> = own
-            .iter()
-            .flat_map(|package| {
-                let extras = package.optional_dependencies.values();
-                let groups = package.dev_dependencies.values();
-                package
-                    .dependencies
-                    .iter()
-                    .chain(extras.chain(groups).flatten())
-            })
-            .cloned()
-            .collect();
+    /// The slugs of the locked packages that `dependencies` name, directly
+    /// or through others: through each one's dependencies and the extras
+    /// asked of it.
+    fn reach(&self, dependencies: Vec<Dependency>) -> BTreeSet<String> {
+        let mut todo = dependencies;
         let mut seen: BTreeSet<(String, Option<String>)> = BTreeSet::new();
         while let Some(dependency) = todo.pop() {
             let Some(slug) = slugify(&dependency.name) else {

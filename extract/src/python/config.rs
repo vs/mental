@@ -3,9 +3,7 @@
 //! whose name the code writes as a literal. A subscript is no site; the
 //! one step of the pack lookup finds what it reads.
 
-use mental_model::{
-    Access, Code, Config, Diagnostic, Id, Kind, Rule, RuleKind, SiteKind, Source, slugify,
-};
+use mental_model::{Access, Config, Id, Kind, Rule, RuleKind, SiteKind, Source, slugify};
 use ruff_text_size::{Ranged, TextRange};
 
 use super::entries::source;
@@ -81,13 +79,8 @@ fn named(rule: &Rule, access: Access, place: &Place, text: &str) -> Option<(Stri
 }
 
 /// The reads of each name as one record, added to `found`, anchored at the
-/// first read: required when any read is, with the sites of every read. A
-/// record no read of which is required gives a `config-optional`.
-pub(super) fn records(
-    reads: Vec<(&PythonFile, Read)>,
-    unit: &Id,
-    found: &mut Facts,
-) -> Vec<Diagnostic> {
+/// first read: required when any read is, with the sites of every read.
+pub(super) fn records(reads: Vec<(&PythonFile, Read)>, unit: &Id, found: &mut Facts) {
     let mut by_id: BTreeMap<Id, (Config, &PythonFile, TextRange)> = BTreeMap::new();
     for (file, read) in reads {
         let Some(slug) = slugify(&read.name) else {
@@ -116,21 +109,6 @@ pub(super) fn records(
         ));
         found.configs.push(config);
     }
-    found
-        .configs
-        .iter()
-        .filter(|config| !config.required)
-        .map(|config| Diagnostic {
-            id: Some(config.id.clone()),
-            code: Code::ConfigOptional,
-            at: None,
-            message: format!(
-                "every read of `{}` has a default, so the model carries both the case where \
-                 it is set and the case where it is not; nothing needs fixing",
-                config.name
-            ),
-        })
-        .collect()
 }
 
 #[cfg(test)]

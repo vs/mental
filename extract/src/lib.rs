@@ -4,12 +4,20 @@
 
 mod anchor;
 mod build;
+mod checks;
+mod mechanical;
 mod pack;
 mod python;
 
-pub use build::{BuildModel, Member, ProjectFiles, Root, Workspace, build_model, workspace};
-pub use pack::{DeclarationError, Declared, Generated, Installed, read_declaration};
+pub use build::{
+    BuildModel, LeftOut, Member, ProjectFiles, Root, Workspace, build_model, workspace,
+};
+pub use checks::check;
+pub use mechanical::{Mechanical, mechanical};
+pub use pack::{
+    DeclarationError, Declared, Generated, Installed, generate_database, read_declaration,
+};
 pub use python::{
-    Analysis, Declaration, DistRecord, Environment, Facts, Obligations, PythonFile, Reached,
-    ResolveError, RootCause, Sites, UsedPack, analyse, extract_obligations, reached_packs,
+    Analysis, Declaration, DistRecord, Environment, Facts, Gated, Guards, PythonFile, Reached,
+    ResolveError, RootCause, Sites, UsedPack, analyse, reached_packs,
 };

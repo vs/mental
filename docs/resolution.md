@@ -2,7 +2,7 @@
 
 **Status: Proposed.** Nothing here is built.
 
-This document gives the detail under [section 6 of the specification](specification.md#6-stage-2-from-code-to-facts): what `mentalc` does when it cannot tell what a name in the code refers to. That can be an import that leads nowhere, a call on a value of unknown type, a library with no pack, or a dependency with no exact version. Individual sites are resolved by a type checker; this document covers the inputs it needs, what counts as a gap, when a build fails and how an accepted gap enters the model.
+This document gives the detail under [section 6 of the specification](specification/06-sites.md#6-stage-2-from-code-to-facts): what `mentalc` does when it cannot tell what a name in the code refers to. That can be an import that leads nowhere, a call on a value of unknown type, a library with no pack, or a dependency with no exact version. Individual sites are resolved by a type checker; this document covers the inputs it needs, what counts as a gap, when a build fails and how an accepted gap enters the model.
 
 Evidence is cited as **F-U numbers**, defined with their sources in [findings, section U](findings.md#u-unresolved-references-and-dependencies). The research behind them is in [`research/unresolved-references/`](research/unresolved-references/report.md).
 
@@ -149,7 +149,7 @@ A closed list. Each reason belongs to one of three groups, and the group decides
 | | `unparsed` | the target lies in a file region the parser could not recover | fix the file, or set the Python version |
 | **Outside the rules** | `no_type` | the receiver has no type that its own statement gives it: an unannotated parameter, an element of an untyped container | an annotation |
 | | `not_found` | the module or class is known and does not define the name | usually a real defect or generated code; inspect |
-| | `ambiguous` | several definitions can be meant: a conditional definition, a `try`/`except ImportError` pair whose modules both exist (one that is missing is a guarded import). Definitions with one module and name are one target and not ambiguous, as a name defined on both sides of `if TYPE_CHECKING:` in one module; across modules, the side that runs is the target ([specification 6.2](specification.md#62-resolve-with-a-type-checker)) | an acceptance that picks one, or both become candidates |
+| | `ambiguous` | several definitions can be meant: a conditional definition, a `try`/`except ImportError` pair whose modules both exist (one that is missing is a guarded import). Definitions with one module and name are one target and not ambiguous, as a name defined on both sides of `if TYPE_CHECKING:` in one module; across modules, the side that runs is the target ([specification 6.2](specification/06-sites.md#62-resolve-with-a-type-checker)) | an acceptance that picks one, or both become candidates |
 | | `not_converged` | the bounded fixpoint over module-level bindings ran out | raise the bound; report as a tool limit |
 | **Dynamic by construction** | `dynamic_attr`, `dynamic_import`, `eval`, `wildcard_import` | the code computes the name at run time | an acceptance, which turns the site into an assumption |
 
@@ -162,7 +162,7 @@ Two rules apply to every reason:
 
 **Status: Proposed.**
 
-Milestone 1 identifies an external symbol by where the type checker found its definition: the package (a pin, or the standard library), the module and the qualified name, such as `sqlalchemy.orm.session` and `Session.commit` (owner choice, 2026-11-20). Building an access path from the import needs value tracking of Mental's own, which X1 and X9 rule out, so the form below waited for the packs. Since 2026-11-29 packs name symbols in the milestone 1 form too, and the access-path form below is superseded ([specification 6.6](specification.md#66-packs)). A library that moves a definition between its modules changes the symbol across versions.
+Milestone 1 identifies an external symbol by where the type checker found its definition: the package (a pin, or the standard library), the module and the qualified name, such as `sqlalchemy.orm.session` and `Session.commit` (owner choice, 2026-11-20). Building an access path from the import needs value tracking of Mental's own, which X1 and X9 rule out, so the form below waited for the packs. Since 2026-11-29 packs name symbols in the milestone 1 form too, and the access-path form below is superseded ([specification 6.6](specification/06-packs.md#66-packs)). A library that moves a definition between its modules changes the symbol across versions.
 
 ### 5.1 Identity by access path (later)
 
@@ -186,7 +186,7 @@ The package is written as a [package URL](https://github.com/package-url/purl-sp
 
 ### 5.3 From import name to package
 
-`import yaml` names a module; the package is `PyYAML`. The mapping comes from the observed environment alone ([section 6.3](#63-rung-2-the-observed-environment)): the type checker finds the file that defines the name, and the pin whose distribution's `RECORD` lists that file is its package. A name defined in a file that no pinned package installed leaves its site unresolved, and a module nothing provides is `module-missing`. A declaration names the package it describes, not the modules it provides.
+`import yaml` names a module; the package is `PyYAML`. The mapping comes from the observed environment alone ([section 6.3](#63-rung-2-the-observed-environment)): the type checker finds the file that defines the name, and the pin whose distribution's `RECORD` lists that file is its package. A name defined in a file that no pinned package installed leaves its site unresolved, and a module nothing provides is `module-missing`. When the distribution whose `RECORD` lists the file is one a dependency group the unit leaves out has, as after `uv sync --group dev`, the site stays unresolved and its diagnostic names that group ([specification, section 5](specification/05-build-model.md#5-stage-1-the-build-model)). A declaration names the package it describes, not the modules it provides.
 
 Equality of names (`import requests` is distribution `requests`) is **not** evidence: it is a guess that happens to be right often.
 
@@ -206,13 +206,13 @@ Evidence is gathered in rungs. Each rung only reads files. A higher rung never o
 
 The last row is not a rung. `mentalc` never takes it. It names the command and fails ([section 12](#12-execution-and-trust)).
 
-Individual sites are answered by a type checker set up from these inputs ([specification, section 6](specification.md#6-stage-2-from-code-to-facts)), not by a resolver of Mental's own.
+Individual sites are answered by a type checker set up from these inputs ([specification, section 6](specification/06-sites.md#6-stage-2-from-code-to-facts)), not by a resolver of Mental's own.
 
 ### 6.1 Rung 0: the repository
 
 **Import roots.** A module name is a path relative to an import root, so the roots decide what every import means. The roots are those of the two standard project layouts: `src/` when the project has one, else the project directory.
 
-A directory with Python files is a package whether or not it has an `__init__.py`. An absolute import must resolve under exactly one root: under none it is a `missing_module` candidate (the other rungs may still claim it), under two it is `ambiguous`.
+A directory with Python files is a package whether or not it has an `__init__.py`. A file whose path under its root is no module name, as with `code-generation/gen.py` or an alembic migration, is named by that path, `/` and `.py` kept, so its definitions are `Resolved` and the name is never taken for a module's ([specification 6.2](specification/06-sites.md#62-resolve-with-a-type-checker)). An absolute import must resolve under exactly one root: under none it is a `missing_module` candidate (the other rungs may still claim it), under two it is `ambiguous`.
 
 *In report-jobs,* the `app/` folder has no `__init__.py` and lives under `src/`, not the project directory. `src/` is the root by the standard layout. Without it every `from app.db import …` in the example is a missing module.
 
@@ -260,7 +260,7 @@ Packs supply everything about behavior. For resolution a declaration adds two th
 
 ## 7. Packages, pins and packs
 
-**Status: Decided** for milestone 2 ([specification 6.6](specification.md#66-packs), owner choice 2026-11-29; rewritten with the gate in step 8 of the [milestone 2 plan](plans/milestone-2-facts.md)).
+**Status: Decided** for milestone 2 ([specification 6.6](specification/06-packs.md#66-packs), owner choice 2026-11-29; rewritten with the gate in step 8 of the [milestone 2 plan](plans/milestone-2-facts.md)).
 
 ### 7.1 Package classes
 
@@ -276,13 +276,13 @@ A repository uses tens of packages, and each is classified once. **Closed** is a
 
 ### 7.2 Pins
 
-A package is a **pin** of the build unit, from its `uv.lock`, at one exact version ([specification 5](specification.md#5-stage-1-the-build-model)), or the standard library at the unit's Python version. A site's external target names the pin, and the pin holds the version, so the identity of a symbol does not change when the version does (P9). There is no `deps.jsonl`: the model's `pin` records hold what it would.
+A package is a **pin** of the build unit, from its `uv.lock`, at one exact version ([specification 5](specification/05-build-model.md#5-stage-1-the-build-model)), or the standard library at the unit's Python version. A site's external target names the pin, and the pin holds the version, so the identity of a symbol does not change when the version does (P9). There is no `deps.jsonl`: the model's `pin` records hold what it would.
 
 ### 7.3 From pin to pack
 
-A declaration states the `versions` it was written for. A pin whose version lies in that range gets the pack generated for that exact version, with each symbol the declaration names checked against the installed code; a version outside it is `declaration-version`, and a symbol the version lacks is `declaration-symbol-missing` ([specification 6.6](specification.md#66-packs)). A pack's coordinates are its ecosystem, package, exact version, format and the hash of what generated it; the model's `pack` record names it with its digest, and the stores keep it. A package from `git`, a URL or a path gets the pack of its version like any other: whether a fork behaves like the release is not checked.
+A declaration states the `versions` it was written for. A pin whose version lies in that range gets the pack generated for that exact version, with each symbol the declaration names checked against the installed code; a version outside it is `declaration-version`, and a symbol the version lacks is `declaration-symbol-missing` ([specification 6.6](specification/06-packs.md#66-packs)). A pack's coordinates are its ecosystem, package, exact version, format and the hash of what generated it; the model's `pack` record names it with its digest, and the stores keep it. A package from `git`, a URL or a path gets the pack of its version like any other: whether a fork behaves like the release is not checked.
 
-Ranges, sliding versions and packs for a range of versions come later, as [Later](specification.md#151-later) says; what this section proposed for them before (a pack per boundary, a gap when a range crosses one) is the starting point then.
+Ranges, sliding versions and packs for a range of versions come later, as [Later](specification/15-later.md#151-later) says; what this section proposed for them before (a pack per boundary, a gap when a range crosses one) is the starting point then.
 
 ### 7.4 What a declaration states
 
@@ -291,9 +291,11 @@ Ranges, sliding versions and packs for a range of versions come later, as [Later
 | `package` | the normalized name of the package, or `stdlib` |
 | `versions` | the range it was written for |
 | `closed` or `inert` | whether its rules list every effect and slot, or the package does nothing the model tracks |
-| one table per rule | `slot`, `effect`, `store`, `type`, `config` or `setting`, each about a symbol the type checker names ([specification 6.6](specification.md#66-packs)) |
+| one table per rule | `slot`, `effect`, `store`, `type`, `config` or `setting`, each about a symbol the type checker names ([specification 6.6](specification/06-packs.md#66-packs)) |
 
 The standard library's declaration is closed: rules for what reaches outside (the environment, the clock, randomness), and everything else does nothing the model tracks.
+
+A database's declaration has two fields alone, `database`, its name, and `isolation`, the level it takes when the code sets none, as `packs/python/postgres.toml` names `read-committed`; any other field, or a rule table, and it does not read. It is no package's: no pin reaches it, whatever a pin is named, it names no symbol to check, and its pack, which has no version, is generated in every build whose unit has a stored class and kept in no store ([specification 6.6](specification/06-packs.md#66-packs)).
 
 ## 8. Gaps
 
@@ -318,7 +320,7 @@ Each gap is named by its consequence, because the consequence is what the reader
 | **possible effect** | an unresolved or unknown-package callee | error |
 | **possible write** | an attribute write whose receiver is unresolved | error |
 | **unknown base** | an unresolved or unknown-package base class | error |
-| **missing module** | an import that nothing provides | error |
+| **missing module** | an import that nothing provides | error where an entry point reaches the import (8.3), else the warning `module-missing-unreached` |
 | **guarded import** | a missing module imported in a `try` whose handler names `ImportError` or `ModuleNotFoundError` | warning: the handler runs (F-B4) |
 | **version decides** | a pin that fails the rule of 7.3 | error |
 | **imprecise handler** | an unresolved exception type in an `except` | warning |
@@ -334,9 +336,9 @@ A gap **counts** when it lies where it can reach the model:
 - at module level in a module imported, directly or indirectly, by such a function's module;
 - on any decorator, base class or escape in such a module, whether or not a call reaches it, since these create entry points and stores themselves.
 
-A gap elsewhere, in code no entry point reaches, is recorded in the resolution report and raises no diagnostic. Test code and scripts are the usual case.
+A gap elsewhere, in code no entry point reaches, is recorded in the resolution report and raises no diagnostic. Test code and scripts are the usual case. A missing module there is the warning `module-missing-unreached` rather than the error `module-missing`, since the fix, `uv sync`, may still be wanted.
 
-A build unit with sites and no entry point reaches nothing, so by this rule nothing in it would count and the gate would pass having checked nothing. That is the error `entry-missing` ([specification 6.4](specification.md#64-gaps-and-the-gate)).
+A build unit with sites and no entry point reaches nothing, so by this rule nothing in it would count and the gate would pass having checked nothing. That is the error `entry-missing` ([specification 6.4](specification/06-sites.md#64-gaps-and-the-gate)).
 
 A site the type checker calls `unreachable` counts like any other: its narrowing assumes no one else changes the value, which a model of concurrent code cannot assume. The branch stays in the model.
 

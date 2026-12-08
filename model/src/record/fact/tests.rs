@@ -35,3 +35,18 @@ fn an_effect_kind_names_no_library() {
         kinds
     );
 }
+
+/// A test's negation holds exactly where the test does not: `<` turns to
+/// `>=`, never to `>`, and negating twice gives the test back.
+#[test]
+fn an_operator_negates_to_its_complement() {
+    for (operator, negation) in [
+        (Operator::Eq, Operator::Ne),
+        (Operator::Lt, Operator::Ge),
+        (Operator::Le, Operator::Gt),
+        (Operator::In, Operator::NotIn),
+    ] {
+        assert_eq!(operator.negated(), negation, "{operator:?}");
+        assert_eq!(negation.negated(), operator, "{negation:?}");
+    }
+}

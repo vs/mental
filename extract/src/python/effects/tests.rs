@@ -16,6 +16,31 @@ fn an_effect_carries_its_sites_slug() {
 }
 
 #[test]
+fn a_lock_is_a_keyword_given_a_value_or_a_member_the_chain_calls() {
+    let locked = |selector: &str, text: &str| {
+        let expr = parse_expression(text).unwrap().into_expr();
+        let call = expr.as_call_expr().unwrap();
+        locks(&selector.parse().unwrap(), call, text)
+    };
+    let kw = "kw:with_for_update";
+    assert!(locked(kw, "s.get(R, 1, with_for_update=True)"));
+    assert!(locked(kw, "s.get(R, 1, with_for_update=flag)"));
+    assert!(!locked(kw, "s.get(R, 1, with_for_update=False)"));
+    assert!(!locked(kw, "s.get(R, 1, with_for_update=None)"));
+    assert!(!locked(kw, "s.get(R, 1)"));
+    let chain = "chain:with_for_update";
+    assert!(locked(
+        chain,
+        "s.query(R).with_for_update().filter(x).all()"
+    ));
+    assert!(!locked(chain, "s.query(R).filter(x).all()"));
+    assert!(
+        !locked(chain, "with_for_update()"),
+        "the call itself is no link of its chain"
+    );
+}
+
+#[test]
 fn a_write_writes_literals_and_members_or_nothing_known() {
     let unit = Id::parse("app/unit:app").unwrap();
     let rules = Rules::new(&[]);

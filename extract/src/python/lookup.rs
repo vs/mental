@@ -8,11 +8,13 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use mental_model::{Definition, Id, Outcome, Rule, RuleKind, Selector, SiteKind, Symbol, When};
+use mental_model::{
+    Definition, Id, Outcome, Rule, RuleKind, Selector, SiteKind, Symbol, VersionBy, When,
+};
 use ruff_python_ast::{Expr, StmtClassDef, StmtFunctionDef};
 use ruff_text_size::{Ranged, TextRange};
 
-use super::facts::{Context, Place, Syntax, UsedPack, select};
+use super::facts::{Context, Place, Syntax, UsedPack, Value, select};
 
 /// A stored field of a stored class.
 pub(super) struct Stored<'a> {
@@ -22,17 +24,29 @@ pub(super) struct Stored<'a> {
     pub(super) range: TextRange,
     /// The rule by which the library writes it on every update.
     pub(super) implicit: Option<&'a Id>,
+    /// What the store rule's `default_by` gives in its call: the value
+    /// the library gives it when the constructor call leaves it out.
+    pub(super) default: Option<&'a Expr>,
+    /// Whether the store rule's `key_by` is `True` in its call.
+    pub(super) key: bool,
+    /// Whether a keyword of the store rule's `unique_by` is `True` in its call.
+    pub(super) unique: bool,
     pub(super) pack: UsedPack<'a>,
 }
 
 /// The store rule that stores a class, with its pack.
 #[derive(Clone, Copy)]
 pub(super) struct Store<'a> {
-    rule: &'a Rule,
+    pub(super) rule: &'a Rule,
     /// What a class attribute is assigned a call of when it is stored.
     field: &'a Definition,
+    abstract_by: Option<&'a str>,
     written_by: Option<&'a Selector>,
-    pack: UsedPack<'a>,
+    default_by: Option<&'a Selector>,
+    key_by: Option<&'a Selector>,
+    unique_by: &'a BTreeSet<Selector>,
+    pub(super) version_by: Option<&'a VersionBy>,
+    pub(super) pack: UsedPack<'a>,
 }
 
 pub(super) struct Lookup<'a> {
@@ -46,8 +60,16 @@ pub(super) struct Lookup<'a> {
     once_bound: BTreeSet<Definition>,
     /// Each stored class, with the store rule and its pack.
     pub(super) stores: BTreeMap<Definition, Store<'a>>,
+    /// Each class the store rule's `abstract_by` makes no stored class,
+    /// with the rule that stores its subclasses.
+    abstract_stores: BTreeMap<Definition, Store<'a>>,
     /// Each stored field, by its class and name.
     pub(super) fields: BTreeMap<(Definition, String), Stored<'a>>,
+    /// Where each stored class is defined: its file and the range of its name.
+    pub(super) stored_at: BTreeMap<Definition, (usize, TextRange)>,
+    /// Each stored class with no constructor of its own that inherits one
+    /// from a class of the repository.
+    pub(super) inherits_constructor: BTreeSet<Definition>,
 }
 
 impl<'a> Lookup<'a> {
@@ -62,7 +84,10 @@ impl<'a> Lookup<'a> {
             members: BTreeSet::new(),
             once_bound: BTreeSet::new(),
             stores: BTreeMap::new(),
+            abstract_stores: BTreeMap::new(),
             fields: BTreeMap::new(),
+            stored_at: BTreeMap::new(),
+            inherits_constructor: BTreeSet::new(),
         };
         let mut bindings: BTreeMap<&Definition, usize> = BTreeMap::new();
         for at in syntaxes.iter().flat_map(|syntax| &syntax.bound) {
@@ -165,37 +190,59 @@ impl<'a> Lookup<'a> {
 
     /// The stored classes among `classes`, each with its file and node, and
     /// their stored fields: a class is stored when a base is a name
-    /// assigned from a call a store rule is about, or is a stored class;
-    /// its stored fields are the attributes its body assigns a call of the
-    /// rule's `field`, plainly or with an annotation.
+    /// assigned from a call a store rule is about, or is a stored class,
+    /// unless the rule's `abstract_by` makes it abstract: then its
+    /// subclasses are stored. Its stored fields are the attributes its body
+    /// assigns a call of the rule's `field`, plainly or with an annotation.
     fn stored(
         &mut self,
         contexts: &[Context<'a>],
         syntaxes: &[Syntax<'a>],
         classes: &[(usize, &'a StmtClassDef, &Definition)],
     ) {
+        let found = |lookup: &Self| lookup.stores.len() + lookup.abstract_stores.len();
         loop {
-            let before = self.stores.len();
+            let before = found(self);
             for (file, class, at) in classes {
-                if self.stores.contains_key(*at) {
+                if self.stores.contains_key(*at) || self.abstract_stores.contains_key(*at) {
                     continue;
                 }
-                let found = class
+                let Some(store) = class
                     .bases()
                     .iter()
-                    .find_map(|base| self.store_rule(contexts, &contexts[*file], base));
-                if let Some(found) = found {
-                    self.stores.insert((*at).clone(), found);
+                    .find_map(|base| self.store_rule(contexts, &contexts[*file], base))
+                else {
+                    continue;
+                };
+                if self.is_abstract(at, store) {
+                    self.abstract_stores.insert((*at).clone(), store);
+                } else {
+                    self.stores.insert((*at).clone(), store);
                 }
             }
-            if self.stores.len() == before {
+            if found(self) == before {
                 break;
             }
         }
-        for (file, _, class) in classes {
+        let by_name: BTreeMap<&Definition, (usize, &StmtClassDef)> = classes
+            .iter()
+            .map(|(file, class, at)| (*at, (*file, *class)))
+            .collect();
+        self.inherits_constructor = self
+            .stores
+            .keys()
+            .filter(|class| {
+                !self.constructs(class)
+                    && self.inherits(contexts, &by_name, class, &mut BTreeSet::new())
+            })
+            .cloned()
+            .collect();
+        for (file, node, class) in classes {
             let Some(store) = self.stores.get(*class).copied() else {
                 continue;
             };
+            self.stored_at
+                .insert((*class).clone(), (*file, node.name.range()));
             let context = &contexts[*file];
             for (at, value, range) in &syntaxes[*file].assigned {
                 let attribute = at
@@ -217,21 +264,82 @@ impl<'a> Lookup<'a> {
                 if made != *store.field {
                     continue;
                 }
+                let place = Place::Call(call);
                 let implicit = store
                     .written_by
-                    .and_then(|selector| select(selector, &Place::Call(call), context.text))
+                    .and_then(|selector| select(selector, &place, context.text))
                     .map(|_| &store.rule.id);
+                let default = store.default_by.and_then(|selector| {
+                    match select(selector, &place, context.text)? {
+                        Value::Expr(expr) => Some(expr),
+                        Value::Definition(_) | Value::Text(_) => None,
+                    }
+                });
+                let set = |selector: &Selector| {
+                    select(selector, &place, context.text).and_then(|value| value.boolean())
+                        == Some(true)
+                };
+                let key = store.key_by.is_some_and(set);
+                let unique = store.unique_by.iter().any(set);
                 self.fields.insert(
                     ((*class).clone(), attribute.to_owned()),
                     Stored {
                         file: *file,
                         range: *range,
                         implicit,
+                        default,
+                        key,
+                        unique,
                         pack: store.pack,
                     },
                 );
             }
         }
+    }
+
+    /// Whether `class` assigns the attribute `store`'s `abstract_by` names
+    /// `True`, once.
+    fn is_abstract(&self, class: &Definition, store: Store) -> bool {
+        store.abstract_by.is_some_and(|attribute| {
+            let at = Definition {
+                module: class.module.clone(),
+                name: format!("{}.{attribute}", class.name),
+            };
+            matches!(
+                self.value_at(&at),
+                Some((_, Expr::BooleanLiteral(literal))) if literal.value
+            )
+        })
+    }
+
+    /// Whether the repository defines a constructor of `class`.
+    fn constructs(&self, class: &Definition) -> bool {
+        self.functions.contains_key(&Definition {
+            module: class.module.clone(),
+            name: format!("{}.__init__", class.name),
+        })
+    }
+
+    /// Whether a class of the repository among the bases of `class`, or
+    /// theirs, defines a constructor; `seen` holds the classes looked at.
+    fn inherits<'b>(
+        &self,
+        contexts: &[Context<'a>],
+        classes: &BTreeMap<&'b Definition, (usize, &StmtClassDef)>,
+        class: &Definition,
+        seen: &mut BTreeSet<&'b Definition>,
+    ) -> bool {
+        let (file, node) = classes[class];
+        node.bases().iter().any(|base| {
+            let Some(Outcome::Resolved(at)) = contexts[file].defined(base) else {
+                return false;
+            };
+            let Some((base, _)) = classes.get_key_value(&at) else {
+                return false;
+            };
+            seen.insert(base)
+                && (self.constructs(base) || self.inherits(contexts, classes, base, seen))
+        })
     }
 
     /// The store rule a class with the base `base` is stored by.
@@ -244,22 +352,38 @@ impl<'a> Lookup<'a> {
         let Outcome::Resolved(at) = context.defined(base)? else {
             return None;
         };
-        if let Some(found) = self.stores.get(&at) {
+        if let Some(found) = self.stores.get(&at).or(self.abstract_stores.get(&at)) {
             return Some(*found);
         }
         let (file, value) = self.assigned.get(&at).copied().flatten()?;
         let call = value.as_call_expr()?;
         let (_, rules) = contexts[file].rules_at(call.range(), SiteKind::Callee)?;
         rules.iter().find_map(|(rule, pack)| {
-            let RuleKind::Store { field, written_by } = &rule.kind else {
-                return None;
-            };
-            Some(Store {
-                rule,
+            if let RuleKind::Store {
                 field,
-                written_by: written_by.as_ref(),
-                pack: *pack,
-            })
+                abstract_by,
+                written_by,
+                default_by,
+                key_by,
+                unique_by,
+                version_by,
+                ..
+            } = &rule.kind
+            {
+                Some(Store {
+                    rule,
+                    field,
+                    abstract_by: abstract_by.as_deref(),
+                    written_by: written_by.as_ref(),
+                    default_by: default_by.as_ref(),
+                    key_by: key_by.as_ref(),
+                    unique_by,
+                    version_by: version_by.as_ref(),
+                    pack: *pack,
+                })
+            } else {
+                None
+            }
         })
     }
 
@@ -322,10 +446,26 @@ impl<'a> Lookup<'a> {
     /// The value `expr` is assigned, when it names a name assigned once:
     /// the file it is in and the value.
     pub(super) fn value_of(&self, context: &Context, expr: &Expr) -> Option<(usize, &'a Expr)> {
+        self.value_at(&self.assigned_name(context, expr)?)
+    }
+
+    /// The value the name `at` is assigned, when it is assigned once: the
+    /// file it is in and the value.
+    pub(super) fn value_at(&self, at: &Definition) -> Option<(usize, &'a Expr)> {
+        self.assigned.get(at).copied().flatten()
+    }
+
+    /// The function the repository defines as `at`.
+    pub(super) fn function(&self, at: &Definition) -> Option<&'a StmtFunctionDef> {
+        self.functions.get(at).copied()
+    }
+
+    /// The name `expr` names, when it is a name assigned once.
+    pub(super) fn assigned_name(&self, context: &Context, expr: &Expr) -> Option<Definition> {
         let Outcome::Resolved(at) = context.defined(expr)? else {
             return None;
         };
-        self.assigned.get(&at).copied().flatten()
+        self.assigned.get(&at).copied().flatten().map(|_| at)
     }
 
     /// The class attribute `expr` names, when the repository assigns it a

@@ -1,5 +1,7 @@
-//! Semantic IDs: `<system>/<kind>:<slug>/<kind>:<slug>…`, built only by
-//! [`Id::parse`] or from slugs, so every `Id` has its one canonical text form.
+//! Semantic IDs: `<system>/<kind>:<slug>/<kind>:<slug>…`, where the segment
+//! after the system may be an entity's bare slug (`reports/worker/…`), built
+//! only by [`Id::parse`] or from slugs, so every `Id` has its one canonical
+//! text form.
 
 use std::fmt;
 use std::ops::Range;
@@ -29,14 +31,37 @@ pub enum Kind {
     Config,
     /// A library setting: `reports/unit:reports/setting:celery-task-acks-late`.
     Setting,
+    /// A stored class: `reports/unit:reports/stored:app-models-report`.
+    Stored,
+    /// The flow of a function or module: `reports/unit:reports/flow:app-tasks-generate-report`.
+    Flow,
     /// A pack the build used: `reports/unit:reports/pack:celery`.
     Pack,
     /// A rule of a pack, under the package: `celery/rule:effect-celery-app-task-task-delay`.
     Rule,
+    /// A service or an outside system, directly under the system and with
+    /// no prefix: `reports/worker`, `reports/db`.
+    Entity,
+    /// A store of an outside system: `reports/db/store:report`.
+    Store,
+    /// A port of an entity: `reports/api/port:create-report`.
+    Port,
+    /// A state variable: `reports/db/store:report/var:status`.
+    StateVar,
+    /// The machine of a state variable: `reports/db/store:report/var:status/machine:status`.
+    Machine,
+    /// A predicate: `reports/worker/pred:app-tasks-generate-report-condition-report-is-none`.
+    Predicate,
+    /// The behavior of a provided port: `reports/worker/beh:generate-report`.
+    Behavior,
+    /// A node of a behavior: `reports/worker/beh:generate-report/n:callee-s-get`.
+    Node,
+    /// A move of a behavior: `reports/worker/beh:generate-report/move:callee-s-commit-0`.
+    Move,
 }
 
 impl Kind {
-    const ALL: [Kind; 12] = [
+    const ALL: [Kind; 23] = [
         Kind::Unit,
         Kind::Pin,
         Kind::Site,
@@ -47,12 +72,24 @@ impl Kind {
         Kind::Call,
         Kind::Config,
         Kind::Setting,
+        Kind::Stored,
+        Kind::Flow,
         Kind::Pack,
         Kind::Rule,
+        Kind::Entity,
+        Kind::Store,
+        Kind::Port,
+        Kind::StateVar,
+        Kind::Machine,
+        Kind::Predicate,
+        Kind::Behavior,
+        Kind::Node,
+        Kind::Move,
     ];
 
-    fn prefix(self) -> &'static str {
-        match self {
+    /// The prefix of the kind's segment; an entity's segment has none.
+    fn prefix(self) -> Option<&'static str> {
+        Some(match self {
             Kind::Unit => "unit",
             Kind::Pin => "pin",
             Kind::Site => "site",
@@ -63,13 +100,26 @@ impl Kind {
             Kind::Call => "call",
             Kind::Config => "config",
             Kind::Setting => "setting",
+            Kind::Stored => "stored",
+            Kind::Flow => "flow",
             Kind::Pack => "pack",
             Kind::Rule => "rule",
-        }
+            Kind::Entity => return None,
+            Kind::Store => "store",
+            Kind::Port => "port",
+            Kind::StateVar => "var",
+            Kind::Machine => "machine",
+            Kind::Predicate => "pred",
+            Kind::Behavior => "beh",
+            Kind::Node => "n",
+            Kind::Move => "move",
+        })
     }
 
     fn from_prefix(prefix: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|kind| kind.prefix() == prefix)
+        Kind::ALL
+            .into_iter()
+            .find(|kind| kind.prefix() == Some(prefix))
     }
 }
 
@@ -117,7 +167,7 @@ impl Id {
     pub fn parse(text: &str) -> Result<Id, IdError> {
         let mut at = 0;
         for (index, segment) in text.split('/').enumerate() {
-            parse_segment(segment, at, index == 0).map_err(|(span, reason)| IdError {
+            parse_segment(segment, at, index).map_err(|(span, reason)| IdError {
                 input: text.to_owned(),
                 span,
                 reason,
@@ -133,9 +183,20 @@ impl Id {
         Id(name.0.clone())
     }
 
+    /// # Panics
+    ///
+    /// When `kind` is [`Kind::Entity`] and `self` is no system: an entity
+    /// lies directly under its system.
     #[must_use]
     pub fn child(&self, kind: Kind, slug: &Slug) -> Id {
-        Id(format!("{}/{}:{}", self.0, kind.prefix(), slug.0))
+        if let Some(prefix) = kind.prefix() {
+            return Id(format!("{}/{prefix}:{}", self.0, slug.0));
+        }
+        assert!(
+            !self.0.contains('/'),
+            "an entity lies directly under its system, and `{self}` is no system"
+        );
+        Id(format!("{}/{}", self.0, slug.0))
     }
 
     /// The ID this one lies under; `None` for a system.
@@ -149,8 +210,10 @@ impl Id {
     #[must_use]
     pub fn kind(&self) -> Option<Kind> {
         let (_, segment) = self.0.rsplit_once('/')?;
-        let (prefix, _) = segment.split_once(':')?;
-        Kind::from_prefix(prefix)
+        match segment.split_once(':') {
+            Some((prefix, _)) => Kind::from_prefix(prefix),
+            None => Some(Kind::Entity),
+        }
     }
 
     #[must_use]
@@ -208,9 +271,11 @@ impl fmt::Display for IdError {
             IdReason::KindOnRoot => {
                 "the first segment is the system's name and takes no kind".to_owned()
             }
-            IdReason::MissingKind => format!("`{shown}` has no kind; write it as `<kind>:<slug>`"),
+            IdReason::MissingKind => format!(
+                "`{shown}` has no kind; write it as `<kind>:<slug>`; only an entity, directly under the system, has none"
+            ),
             IdReason::UnknownKind => {
-                let kinds: Vec<&str> = Kind::ALL.into_iter().map(Kind::prefix).collect();
+                let kinds: Vec<&str> = Kind::ALL.into_iter().filter_map(Kind::prefix).collect();
                 format!(
                     "`{shown}` is not a kind; the kinds are {}",
                     kinds.join(", ")
@@ -234,17 +299,22 @@ impl std::error::Error for IdError {}
 
 type Fault = (Range<usize>, IdReason);
 
-fn parse_segment(segment: &str, at: usize, is_root: bool) -> Result<(), Fault> {
+/// Parses segment `index` of an ID: the system's name at 0, an entity or a
+/// kinded segment at 1, a kinded segment below.
+fn parse_segment(segment: &str, at: usize, index: usize) -> Result<(), Fault> {
     if segment.is_empty() {
         return Err((at..at, IdReason::EmptySegment));
     }
-    if is_root {
+    if index == 0 {
         if let Some(colon) = segment.find(':') {
             return Err((at + colon..at + colon + 1, IdReason::KindOnRoot));
         }
         return parse_slug(segment, at);
     }
     let Some((prefix, slug)) = segment.split_once(':') else {
+        if index == 1 {
+            return parse_slug(segment, at);
+        }
         return Err((at..at + segment.len(), IdReason::MissingKind));
     };
     if Kind::from_prefix(prefix).is_none() {

@@ -4,7 +4,7 @@ mod lock;
 mod pyproject;
 mod python;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{Anchor, BuildUnit, Code, Diagnostic, Id, Kind, Pin, Slug, Source, slugify};
 
@@ -55,12 +55,28 @@ pub struct Member<'a> {
     pub has_src: bool,
 }
 
-/// The records of stage 1, with the anchor of each.
+/// The records of stage 1, with the anchor of each, and the groups `uv
+/// sync` leaves out of each unit, which no record holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildModel {
     pub units: Vec<BuildUnit>,
     pub pins: Vec<Pin>,
     pub anchors: Vec<Anchor>,
+    /// One for each unit that `uv sync` leaves a group out of.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// The groups of a unit's project that `uv sync` leaves out, as they are
+/// no default groups, with what each would add to the unit's pins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    pub unit: Id,
+    /// The unit's `pyproject.toml`, relative to the build directory, whose
+    /// `[tool.uv] default-groups` says which groups `uv sync` installs.
+    pub pyproject: String,
+    /// Each group, named as `uv.lock` names it, with the slug of each
+    /// package it reaches that the unit does not pin; neither is empty.
+    pub groups: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// A project to build, as its `pyproject.toml` declares it.
@@ -81,6 +97,7 @@ pub fn build_model(files: &ProjectFiles) -> (BuildModel, Vec<Diagnostic>) {
         units: Vec::new(),
         pins: Vec::new(),
         anchors: Vec::new(),
+        left_out: Vec::new(),
     };
     let mut diagnostics = Vec::new();
     let (system, projects) = match declared(files, &mut diagnostics) {
@@ -111,10 +128,19 @@ pub fn build_model(files: &ProjectFiles) -> (BuildModel, Vec<Diagnostic>) {
                 None
             }
         };
+        let pyproject = join(declared.dir, pyproject::PATH);
         if let Some(lockfile) = &lockfile {
-            let reached = lockfile.pins(&unit, &declared.project.slug);
+            let project = &declared.project;
+            let reached = lockfile.pins(&unit, &project.slug, &project.default_groups);
             model.pins.extend(reached.pins);
             model.anchors.extend(reached.anchors);
+            if !reached.left_out.is_empty() {
+                model.left_out.push(LeftOut {
+                    unit: unit.clone(),
+                    pyproject: pyproject.clone(),
+                    groups: reached.left_out,
+                });
+            }
             diagnostics.extend(reached.diagnostics);
         } else if files.lock.is_none() {
             let lock = join(shared, LOCK);
@@ -128,7 +154,6 @@ pub fn build_model(files: &ProjectFiles) -> (BuildModel, Vec<Diagnostic>) {
             );
             diagnostics.push(gap(Code::EnvironmentMissing, message));
         }
-        let pyproject = join(declared.dir, pyproject::PATH);
         let name = declared.project.name;
         model
             .anchors

@@ -3,7 +3,7 @@
 # sentence never means rewrapping its paragraph.
 
 [global]
-exclude = [".claude/alpha/state/", ".claude/alpha/notes/", ".claude/settings.local.json", ".claude/worktrees/", ".DS_Store", ".claude/alpha/hooks/__pycache__/", ".claude/alpha/checks/__pycache__/", ".env", ".env.*", "**/.env", "**/.env.*", "/target/", "model/**/coverage.xml", "extract/**/coverage.xml", "mentalc/**/coverage.xml", "mentaldbg/**/coverage.xml", "viewer/**/node_modules/", "viewer/**/dist/", "viewer/**/coverage/", "Cargo.lock", "viewer/pnpm-lock.yaml", "docs/research/*/experiments/results/"]
+exclude = [".claude/alpha/state/", ".claude/alpha/notes/", ".claude/settings.local.json", ".claude/worktrees/", ".DS_Store", ".claude/alpha/hooks/__pycache__/", ".claude/alpha/checks/__pycache__/", ".env", ".env.*", "**/.env", "**/.env.*", "/target/", "model/**/coverage.xml", "extract/**/coverage.xml", "mentalc/**/coverage.xml", "Cargo.lock", "docs/research/*/experiments/results/"]
 
 [MD013]
 paragraphs = false

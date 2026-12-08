@@ -19,8 +19,6 @@ Then set up each component:
 - `model`: `cd model && cargo fetch`
 - `extract`: `cd extract && cargo fetch`
 - `mentalc`: `cd mentalc && cargo fetch`
-- `mentaldbg`: `cd mentaldbg && cargo fetch`
-- `viewer`: `cd viewer && pnpm install`
 
 ## Components
 
@@ -31,8 +29,6 @@ Layout: monorepo.
 | model | model | library | rust | nontrivial_logic |
 | extract | extract | library | rust | nontrivial_logic |
 | mentalc | mentalc | cli | rust | network_calls, nontrivial_logic |
-| mentaldbg | mentaldbg | cli | rust | nontrivial_logic |
-| viewer | viewer | frontend | typescript | has_ui, network_calls, nontrivial_logic |
 
 Components communicate with each other; keep their contract explicit.
 
@@ -41,7 +37,6 @@ Not code: `examples/`, `docs/research/*/experiments/`, `extract/tests/fixtures/`
 ### Tool choices
 
 - rust: rustfmt, clippy, cargo-llvm-cov, cargo-machete. Commands: `cargo fetch`, `cargo test`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo fmt`, `cargo fmt --check`, `cargo check --all-targets`, `cargo machete`. Its components form one workspace at the repository root (`Cargo.toml`, `clippy.toml`, `rust-toolchain.toml`, one lockfile); each command covers the component it runs in
-- typescript: typescript, vitest, @vitest/coverage-v8, @biomejs/biome, @types/node, knip, dependency-cruiser, @swc/core. Commands: `pnpm install`, `pnpm vitest run`, `pnpm biome lint --error-on-warnings .`, `pnpm biome format --write .`, `pnpm biome format .`, `pnpm tsc --noEmit`, `pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .`
 
 ## Checks
 
@@ -51,8 +46,6 @@ mise run check
 ```
 
 `mise install` installs the pinned tools; `mise run check` runs every component's checks and the repository checks below, the same as CI.
-
-`mise run generate` writes the viewer's contract and its WebAssembly core, `viewer/src/core/pkg/`, and CI fails when it changes them; `mise run check`, `mise run viewer` and the other viewer tasks run it first. Cargo mixes the build host into the core's bytes, so the committed core is the one `x86_64-unknown-linux-gnu` builds: CI builds it there, and any other machine builds it in the pinned Rust image under Docker, which these tasks then need. Under emulation, as on Apple silicon, the first build takes several minutes; later ones reuse `target/wasm`.
 
 The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:<name>`: a name in the table is that check, and `ci:tree` is when every CI job ends by checking that the checks left the tree unchanged; `ci:diff-coverage` is when a pull request's job fails when its tests cover less of the changed lines than `testing.diff_coverage`.
 
@@ -85,8 +78,6 @@ Conventional commits: `type(scope): description`.
 | model | unit, contract |
 | extract | unit, contract |
 | mentalc | unit, integration, end-to-end, contract |
-| mentaldbg | unit, integration, contract |
-| viewer | unit, end-to-end, contract |
 
 Unit tests sit in a `tests.rs` beside the module they test (`#[cfg(test)] mod tests;`), and behavior through the public API in `<crate>/tests/*.rs`, one file per level or area ([T1](docs/guidelines/testing.md#t1-where-tests-live)); Cargo finds no test in a deeper folder of `tests/`.
 
@@ -110,14 +101,14 @@ alpha's docs (the specification, the principles, the dependency log) live in `do
 
 | When these change | Update |
 |---|---|
-| `model/src/lib.rs`, `model/src/id.rs`, `model/src/record.rs`, `model/src/record/**`, `model/src/anchor.rs`, `model/src/guard.rs`, `model/src/diagnostic.rs` | `docs/specification.md`, `docs/glossary.md` |
-| `extract/src/lib.rs`, `extract/src/build.rs`, `extract/src/build/**` | `docs/specification.md`, `docs/glossary.md` |
-| `extract/src/python/resolve.rs`, `extract/src/pack.rs`, `extract/src/pack/**` | `docs/resolution.md`, `docs/specification.md` |
-| `mentalc/src/cli.rs`, `mentalc/src/mcp.rs`, `mentalc/src/config.rs` | `docs/specification.md`, `docs/glossary.md` |
+| `model/src/lib.rs`, `model/src/id.rs`, `model/src/record.rs`, `model/src/record/**`, `model/src/anchor.rs`, `model/src/guard.rs`, `model/src/diagnostic.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
+| `extract/src/lib.rs`, `extract/src/build.rs`, `extract/src/build/**` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
+| `extract/src/python/resolve.rs`, `extract/src/pack.rs`, `extract/src/pack/**` | `docs/resolution.md`, `docs/specification.md`, `docs/specification/**` |
+| `mentalc/src/cli.rs`, `mentalc/src/mcp.rs`, `mentalc/src/config.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 | `model/Cargo.toml` | `docs/guidelines/model.md` |
 | `extract/Cargo.toml` | `docs/guidelines/extract.md` |
 | `mentalc/Cargo.toml` | `docs/guidelines/mentalc.md` |
-| `mentalc/src/build.rs`, `mentalc/src/repo.rs`, `extract/src/python/sites.rs` | `docs/specification.md`, `docs/glossary.md` |
+| `mentalc/src/build.rs`, `mentalc/src/repo.rs`, `extract/src/python/sites.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 
 The Stop hook blocks a change to these paths that leaves the docs untouched.
 
@@ -138,8 +129,6 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | model | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | extract | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | mentalc | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
-| mentaldbg | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
-| viewer | `pnpm install`, `pnpm biome format .`, `pnpm biome lint --error-on-warnings .`, `pnpm tsc --noEmit`, `pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .`, `pnpm vitest run` |
 
 ### Artifacts and hosting
 
@@ -148,8 +137,6 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | model | none | - |
 | extract | none | - |
 | mentalc | binary | - |
-| mentaldbg | binary | - |
-| viewer | static-site | - |
 
 ### Environments
 
@@ -186,7 +173,6 @@ Claude can't edit these. Lockfiles change only through the package manager; chan
 - `**/*.pem`
 - `**/*.key`
 - `Cargo.lock`
-- `viewer/pnpm-lock.yaml`
 
 ## Exceptions
 
@@ -212,6 +198,4 @@ A check skipped or loosened in one place, or a baseline loosened, needs a row he
 | `docs/research/*/experiments/results/` | `links` | the same recorded output; the prompts as sent hold links relative to the projects they were written for; `lychee.toml` excludes it |
 | `extract/tests/sites.rs`, `mentalc/tests/report_jobs.rs` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget), plan D9) | the tests that need report-jobs' real environment run only under `RUN_SLOW_TESTS`: alpha generates CI from each stack's commands and cannot add `uv sync` to a Cargo workspace member's job without breaking the workspace. CI still checks report-jobs' IDs, kinds and anchors against the fixtures' environment, and every fixture outcome. Lifted when alpha can (owner choice, 2026-11-20) |
 | `extract/tests/java_reference.rs` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | the check of report-jobs-java's reference against javac and Maven runs only under `RUN_SLOW_TESTS`: it needs a JDK 25 and Maven's cache, which alpha's generated Cargo jobs cannot install either. CI still checks the reference's canonical form and anchors (`model/tests/reference.rs`). Lifted with the row above ([plan](docs/plans/java-reference.md), owner choice 2026-11-27) |
-| `viewer/src/contract/*.ts` | knip unused exported types | generated by json-schema-to-typescript, which exports every type a schema names, the inner ones used only by the outer; an unused contract file is still reported |
-| `viewer/tests/e2e/**` | end-to-end tests in CI ("Test what ships") | the viewer's end-to-end tests run only under `mise run viewer:e2e`, on a machine with Chrome: alpha's generated viewer job has neither a browser nor the Rust toolchain that builds `mentaldbg`. CI still runs every viewer unit test, the panels against the real core included, and every `serve` test. Lifted when alpha can add the steps (owner choice, 2026-12-03) |
 | `**/*.md` | `markdown` (MD013) | headings are not length-checked, so their anchors and the links to them stay stable, and code blocks may run to 120 columns for layouts, JSON examples and formulas (owner choice, 2026-11-18) |

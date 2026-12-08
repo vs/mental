@@ -34,7 +34,11 @@ fn a_definition_on_no_search_path_is_not_found() {
         project_dir: &project,
         records: &[],
     };
-    let resolver = Resolver::new(&unit, &[], &environment, &[]).unwrap();
+    let symbols = PythonFile {
+        path: "symbols.py",
+        text: "",
+    };
+    let resolver = Resolver::new(&unit, &[], &environment, &[], &symbols).unwrap();
     let outside = SystemPathBuf::from(format!("{crate_dir}/src/lib.rs"));
     let file = system_path_to_file(&resolver.db, &outside).unwrap();
     let (outcome, _) = resolver.target(file, TextRange::default());

@@ -31,7 +31,7 @@ use ty_python_semantic::types::{Type, TypeVarKind};
 use ty_python_semantic::{HasType, SemanticModel};
 
 use super::sites::Listed;
-use super::{Environment, PythonFile};
+use super::{Environment, PythonFile, module_of};
 use packages::Packages;
 
 /// The version of ty that the pinned ruff commit builds.
@@ -90,20 +90,29 @@ pub(super) struct Checked {
     /// which can be called, as `__name__` is a `str`: handed to a call, it
     /// hands over no code.
     pub(super) uncallable: bool,
+    /// For a `not_found` target ty found in an installed distribution the
+    /// unit does not pin: the slug of the distribution's name.
+    pub(super) unpinned: Option<String>,
 }
 
 pub(super) struct Resolver {
     db: ProjectDatabase,
     project: SystemPathBuf,
     packages: Packages,
+    roots: BTreeSet<String>,
+    /// The paths of the unit's files, relative to the project directory.
+    files: BTreeSet<String>,
 }
 
 impl Resolver {
+    /// Opens the unit's `files` in ty, with `symbols`, which stands for no
+    /// file of the repository.
     pub(super) fn new(
         unit: &BuildUnit,
         pins: &[Pin],
         environment: &Environment,
         files: &[PythonFile],
+        symbols: &PythonFile,
     ) -> Result<Resolver, ResolveError> {
         let project = SystemPathBuf::from(environment.project_dir);
         if !project.is_absolute() || project.components().any(|part| part.as_str() == "..") {
@@ -121,6 +130,7 @@ impl Resolver {
         let version = version(&python.version)?;
         let texts = files
             .iter()
+            .chain([symbols])
             .map(|file| (project.join(file.path), file.text.to_owned()))
             .collect();
         let system = system::ReadOnly::new(&project, texts);
@@ -140,6 +150,8 @@ impl Resolver {
             db,
             project,
             packages: Packages::new(&unit.id, pins, environment.records),
+            roots: unit.roots.clone(),
+            files: files.iter().map(|file| file.path.to_owned()).collect(),
         })
     }
 
@@ -236,6 +248,14 @@ impl Resolver {
         let mut found = found.into_iter();
         match (found.next(), found.next()) {
             (Some((outcome, definition)), None) => Checked {
+                unpinned: matches!(
+                    outcome,
+                    Outcome::Unresolved {
+                        reason: Reason::NotFound
+                    }
+                )
+                .then(|| self.unpinned(program, ask))
+                .flatten(),
                 outcome,
                 definition,
                 uncallable: false,
@@ -295,6 +315,24 @@ impl Resolver {
                 self.target(at.file(), at.range())
             });
         Called::Runs(merged(runs))
+    }
+
+    /// The installed distribution, one the unit does not pin, that holds
+    /// what the name at `ask` is declared as, by the slug of its name: why
+    /// a target ty found is `not_found`.
+    fn unpinned(&self, program: ProgramFile, ask: TextSize) -> Option<String> {
+        let found = goto_declaration(&self.db, program, ask)?;
+        found.value.into_iter().find_map(|target| {
+            let file = target.file();
+            let resolver_file = self.db.program_file(file).resolver_file(&self.db);
+            let search_path = file_to_module(&self.db, resolver_file)?.search_path(&self.db)?;
+            if !search_path.is_site_packages() {
+                return None;
+            }
+            let path = file.path(&self.db).as_system_path()?;
+            let installed = relative(path, search_path.as_system_path()?)?;
+            self.packages.unpinned(installed).map(str::to_owned)
+        })
     }
 
     /// Why ty found nothing a site names.
@@ -388,7 +426,8 @@ impl Resolver {
 
     /// The outcome a definition ty found stands for, and whether it is a
     /// `def` or `class`. ty names the definition's module and says whether
-    /// it lies in a root, the standard library or `site-packages`.
+    /// it lies in a root, the standard library or `site-packages`; a file of
+    /// the unit that is no module is named by its path under the root.
     fn target(&self, file: File, focus: TextRange) -> (Outcome, bool) {
         let (name, definition) = qualified(&self.db, file, focus);
         let not_found = (
@@ -399,7 +438,19 @@ impl Resolver {
         );
         let resolver_file = self.db.program_file(file).resolver_file(&self.db);
         let Some(found) = file_to_module(&self.db, resolver_file) else {
-            return not_found;
+            let no_module = file
+                .path(&self.db)
+                .as_system_path()
+                .and_then(|path| relative(path, &self.project))
+                .filter(|path| self.files.contains(*path))
+                .and_then(|path| module_of(path, &self.roots).err());
+            return match no_module {
+                Some(path) => {
+                    let module = path.to_owned();
+                    (Outcome::Resolved(Definition { module, name }), definition)
+                }
+                None => not_found,
+            };
         };
         let module = found.name(&self.db).to_string();
         let search_path = found
@@ -534,6 +585,7 @@ fn unresolved(reason: Reason) -> Checked {
         outcome: Outcome::Unresolved { reason },
         definition: false,
         uncallable: false,
+        unpinned: None,
     }
 }
 

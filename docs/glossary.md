@@ -16,7 +16,7 @@ Most examples come from the sample repository in [`examples/report-jobs`](../exa
 | **Run** | One execution of the model by the interpreter. Four things identify it: the model version, the binding, the schedule and the edits. Given those four, a run always produces the same trace. |
 | **Trace** | The output of a run: the ordered list of steps that happened, with what caused each one. It is what you watch and step through. |
 | **Scenario** | A situation in plain language that someone wants to see, such as "the first upload fails, the retry succeeds". A scenario is turned into a binding; it is not a record of the model. |
-| **Finding** | Something the tools report as wrong or unknown: a race, a write the lifecycle forbids, input nothing handles, a gap in the model. |
+| **Finding** | Something the tools report as wrong or unknown: a race, a write the lifecycle forbids, input nothing handles, a gap in the model. A finding of a static check is a **prediction**, and says so, until a run confirms it with a witness. |
 
 ## Structure
 
@@ -24,6 +24,8 @@ Most examples come from the sample repository in [`examples/report-jobs`](../exa
 
 - *Examples:* the `api` service, a worker process, the Postgres server, the `reports` table, the user, the function `create_report`, a lock.
 - *Test:* if you can ask "what goes in and out of it?", it is an entity.
+
+**Service.** *Decided by the owner, 2026-12-08.* An entity that runs the code. In stage 3 a service holds the entry points of one kind in one build unit, each as a provided port: `api` (routes), `worker` (tasks), `scheduler` (schedules) or `command` (commands), with the unit's slug added when two units have entry points of that kind (`api-web`). Its required ports are what its handlers' own effects touch: a store, a configuration read, an entry point it starts, or a literal it names.
 
 **Boundary and interior.** The boundary is the set of an entity's ports. The interior is what is inside: child entities and the wires between them. A *closed* entity shows only its boundary. An *open* entity shows its interior too. Opening an entity must explain every one of its ports: each port is connected to something inside, or the gap is reported.
 
@@ -94,15 +96,23 @@ In the Git example the repository is an entity even though it is "just a directo
 
 - **Open port:** a required port that nothing in the model is wired to. Closing the model gives it a stub.
 - **Exposure:** whether a provided port can be reached from outside the system (`external`) or only from inside (`internal`). It is decided from infrastructure files and framework rules, never guessed.
+- **Trigger:** (decided by the owner, 2026-12-08) what starts a provided port's behavior, from its entry point's kind: a `request` (a route), a `message` (a task), a `schedule` or a `command`. A person or a client can always make a request or run a command, and a schedule always comes again; a message exists only if the system sends it.
 - **Slot:** a place in a framework's model where the framework calls your code. FastAPI owns the socket and the router; your handler fills the slot for `POST /reports`. Slots are how provided ports are found.
+- **Route:** an entry point an HTTP request reaches: its handler, its method, its path as the decorator writes it, and its **router**, the object it is registered on, such as a `FastAPI` app or an `APIRouter`. *Example:* `POST /reports` on the router `app` of `app.api`. The full path, with the router's prefix, is composed only when a client is linked to the route.
 
 ## State
 
-**Store.** An entity that holds data which outlives a single interaction: a table, a queue, a bucket, a file, a cache.
+**Store.** An entity that holds data which outlives a single interaction: a table, a queue, a bucket, a file, a cache. In stage 3 the stores are the stored classes, as `reports/db/store:report` in the outside system `db`; buckets and queues become stores in stage 5, once the configuration and the broker that name them are bound.
+
+**Stored class, stored field.** *Decided by the owner, 2026-12-08.* A class whose instances an ORM keeps in a store, as `Report` is by SQLAlchemy's declarative base, and the class attributes it keeps. Its `stored` fact names its *unique* fields, which no two rows may share (`id`, `idempotency_key`), and its version column, if it has one.
 
 **State variable.** A stored field that code tests, in a condition or a query filter, and that changes after its row is created. *Example:* `reports.status`, one value per row, read to decide whether to work and written in four handlers. A field that is only tested is a key, and one that is only written is output; neither is a state variable.
 
-**Lifecycle machine.** The legal changes of one state variable: its values, the allowed moves between them, and the node that performs each move. It is derived from the write sites and the tests the code makes before them, so it states what the code relies on. *Example:* `PENDING → RUNNING → DONE`, `RUNNING → FAILED`, `RUNNING → PENDING` on retry. A write that is not a legal move is an **illegal write**.
+**Lifecycle machine.** The legal changes of one state variable: its values, the allowed changes between them, and the write that makes each. It is derived from the write sites and the tests the code makes before them, so it states what the code relies on. *Example:* `PENDING → RUNNING → DONE`, `RUNNING → FAILED`, `RUNNING → PENDING` on retry. A write that is not a legal change is an **illegal write**.
+
+**Transition, way in, exit.** *Decided by the owner, 2026-12-08.* One legal change of a machine: *from* a value, from *any* value when no test before the write established one, or from *no row* for an insert; *to* the value written, or to an unknown value; *by* the write that makes it. The transitions to a state are its *ways in*; those from it, its *exits*; a transition from any value is an exit of every state, and one from a value to that same value is neither an exit nor a way in, though the atomicity check still counts it. *Example:* `create_report`'s insert is the way into `PENDING`; the claim is its only exit.
+
+**Stranded state.** *Decided by the owner, 2026-12-08.* A state that a row can enter and never leave: it has exits, and after some way in none of them is sure to happen, because each needs a message the system may never send. *Example:* `create_report` commits a `PENDING` row and then fails to queue its task; only that task's message moves the row on. `FAILED`, whose exit is a command a person runs, is not stranded.
 
 **Mechanism.** A recurring arrangement that keeps a promise for other code: a lock, a connection pool, a retry policy. A *known* mechanism comes from a pack (Celery's retry policy). An *improvised* one is built by hand in the code and shows up as a move. *Example:* the worker reads `status`, checks for `PENDING` and writes `RUNNING`; the column is being used as a lock, called a **claim**, and the move's verdict says whether the claim is safe.
 
@@ -117,13 +127,13 @@ In the Git example the repository is an entity even though it is "just a directo
 
 The summary must agree with the full graph; a check enforces it.
 
-**Node.** One action inside a behavior: read a state variable, write one, send a message, reply, branch, loop, take a lock.
+**Node.** One action inside a behavior, standing for one fact: an effect (`read`, `write`, `flush`, `send`, `request`, `clock`, `random`), a `call` of a function of the repository, or an obligation (`condition`, `loop`, `handler`, `exit`). A reply is a route's `exit`, and a lock is a `read` that locks. *Example:* `reports/worker/beh:generate-report/n:callee-s-get`, the read on line 28.
 
 **Case.** One guarded path through a behavior: a condition (`when`), an ordered list of nodes and an outcome. *Example:* "the report is pending and the upload succeeds → write `RUNNING`, upload, write `DONE`, acknowledge".
 
-**Predicate.** A named yes-or-no fact about one specific thing, tied to a test in the code. *Example:* `range-too-large` is `(req.end - req.start).days > 366` at `api.py:22`. A predicate is *about* a message field, a stored value, a config value or the answer of a port. Guards, input classes and assumptions are all formulas over predicates. A predicate that tests a state variable for one value (`status-is-pending`) says so with `equals`, so the tools know that two such predicates on one variable are never both true.
+**Predicate.** A named yes-or-no fact about one specific thing, tied to a test in the code: an operand of a condition, or a comparison in a query's filter. *Example:* `reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366` is `(req.end - req.start).days > 366` at `api.py:22`; its ID comes from the code's symbols, and a readable name such as `range-too-large` is added later. A predicate is *about* a message field, a stored value, a config value or the answer of a port. Guards, input classes and assumptions are all formulas over predicates. A predicate whose test compares a state variable with values (`report.status != ReportStatus.PENDING`) names the variable, and its fact's comparison says how, so the tools know which values it leaves.
 
-**Guard.** The condition on a case or an edge, written as a formula over predicates with `!`, `&`, `|` and parentheses. People read `!range-too-large & key-seen`; the stored form uses full IDs: `!reports/api/pred:range-too-large & reports/api/pred:key-seen`. A case with no guard is the *otherwise* case.
+**Guard.** The condition on a case or an edge, written as a formula over predicates with `!`, `&`, `|` and parentheses. People read `!range-too-large & key-seen`; the stored form uses full IDs: `!reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366 & reports/api/pred:app-api-create-report-condition-existing`. A case with no guard is the *otherwise* case.
 
 **Decides.** The predicates whose value becomes known at a node. *Example:* `upload-ok` is decided at the upload node, not before. The interpreter never uses a predicate's value before the node that decides it.
 
@@ -139,9 +149,17 @@ The summary must agree with the full graph; a check enforces it.
 
 **Setting.** A library option that the code fixes to a value and that a pack rule gives meaning. *Example:* `celery.conf.task_acks_late = True` makes delivery at-least-once.
 
+**Flow.** *Decided by the owner, 2026-12-08.* The stage 2 fact that says where each effect and obligation of one function sits: its statements reduced to those facts, nested as the code nests them (`if`, `loop`, `try`, `match`) and in the order they run. A full behavior is built from its handler's flow.
+
+**Comparison.** *Decided by the owner, 2026-12-08.* What a test compares, as a fact records it: a stored field, an operator (`eq`, `ne`, `lt` and so on) and the members or literals it compares with. *Example:* `report.status != ReportStatus.PENDING` compares `Report.status` `ne` `PENDING`. A condition obligation has one; a query's *filters* have one each.
+
+**Insert.** *Decided by the owner, 2026-12-08.* An effect that adds a new row: its argument is a call of the stored class, as in `session.add(Report(…))` or Spring Data's `save(new Report(…))`, or a name bound once to one, as in `session.add(report)`. It carries the value the call gives each stored field, by keyword, by position through the constructor, or by the column default. An insert is the machine's way in from no row.
+
 **Pending write, flush.** The two parts of a write through an ORM. A *pending write* changes an object in memory: an assignment to a mapped attribute, or `session.add`. An assignment in a constructor to the object's own fields builds the object and is none. A *flush* sends the session's pending writes to the store and ends the transaction: `session.commit()`.
 
-**Evidence.** What the code does to make a group of nodes atomic: a transaction, a lock, a conditional update (`UPDATE … WHERE status = 'PENDING'`). Atomicity is computed from evidence, never declared.
+**Evidence.** *Decided by the owner, 2026-12-08.* What the code does to make a group of nodes atomic, from a closed list: the *isolation* level of its transaction, with where it came from (a setting, or the database's default); a *lock* (`with_for_update()`) on a read of a store the group writes; a *conditional* update (`UPDATE … WHERE status = 'PENDING'`); a *version* column; a *unique* field that a read in the group filters by, which refuses a second insert. Atomicity is computed from evidence, never declared.
+
+**Isolation level.** *Decided by the owner, 2026-12-08.* How much one transaction sees of others running at once, from a closed list: `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`, `autocommit`. Under the first, the second and the last a transaction guards nothing; under the other two it guards a move on one row, and the second writer gets a serialization error. With no setting, the level is the database's default: READ COMMITTED for Postgres.
 
 ## Levels
 
@@ -149,9 +167,9 @@ The summary must agree with the full graph; a check enforces it.
 
 **Closing rule.** The rule that says when one step of a level ends, stated over things the model already has. *Example:* a goal closes when the actor's request is answered and the subject is at rest; an activation closes when it must wait.
 
-**Move.** A group of nodes that makes one change to shared state; it closes at the write. *Example:* in `generate_report`, "read the row, test `PENDING`, write `RUNNING`" is one move, the claim. A move is identified by its function and the order of its closing site in it.
+**Move.** A group of nodes that makes one change to shared state; it closes at its *closing node*, the node that sends the write to the store: the flush for a pending write. *Example:* in `generate_report`, "read the row, test `PENDING`, write `RUNNING`, commit" is one move, the claim, `reports/worker/beh:generate-report/move:callee-s-commit-0`. A move is identified by its function and the order of its closing site in it.
 
-**Verdict of a move.** *Atomic:* its reads and write can be reordered into one block nothing else can enter. *Guarded:* the write is conditional on what was read, inside the store (`UPDATE … WHERE status = 'PENDING'`). *Non-atomic:* it reads, decides in the program, then writes unconditionally. Non-atomic moves are where races live.
+**Verdict of a move.** *Atomic:* its reads and write can be reordered into one block nothing else can enter. *Guarded:* the write is conditional on what was read, inside the store: a conditional update (`UPDATE … WHERE status = 'PENDING'`), a lock, a version column, a unique field, or a transaction at a level that suffices. *Non-atomic:* it reads, decides in the program, then writes unconditionally. Non-atomic moves are where races live.
 
 **Subject.** A thing with identity and a lifecycle that the system works on: a report, a job. Outcomes and goals are stated about subjects.
 
@@ -197,7 +215,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Checks.** The list of checks a record has passed.
 
-**Semantic ID.** A record's identity, written as a path of what the thing is: `reports/worker/beh:generate-report`. IDs are built from names in the code (symbols, routes, task names, tables), never from positions and never by the LLM, so they stay the same across rebuilds. Each ID has exactly one text form, and stored records always use the full ID; short forms such as `beh:generate-report` appear only on screen.
+**Semantic ID.** A record's identity, written as a path of what the thing is: `reports/worker/beh:generate-report`. Each segment names its kind by a prefix (`beh:`), except an entity directly under the system, which is its name alone (`reports/worker`). IDs are built from names in the code (symbols, routes, task names, tables), never from positions and never by the LLM, so they stay the same across rebuilds. Each ID has exactly one text form, and stored records always use the full ID; short forms such as `beh:generate-report` appear only on screen.
 
 **Assumption.** A record stating that a predicate was given a value by default, with the reason and the alternatives. Flipping an assumption re-runs with the other value.
 
@@ -213,7 +231,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Resolution report.** The count of a build's reference sites by outcome, for all sites and for each kind, with the unresolved ones by reason; written to `.mental/resolution.json`. *Example:* report-jobs' 140 sites: 28 resolved, 105 external, 7 unresolved.
 
-**Gap.** Something unknown that could change the model: an unresolved site, a call into a library with no pack, a missing input such as an environment. A gap *counts* when it lies in code an entry point can reach, or is a decorator, base class or escape.
+**Gap.** Something unknown that could change the model: an unresolved site, a call into a library with no pack, a missing input such as an environment. A gap *counts* when it lies in code an entry point can reach, or is a decorator, base class or escape. An import of a module that is nowhere follows the same line: an error where an entry point reaches it, a warning elsewhere.
 
 **Gate.** The point after the facts and before the first LLM call where a build with counting gaps fails, one diagnostic per root cause, each with its fix. An *acceptance* in `mentalc.toml` turns a gap into a visible assumption.
 
@@ -221,7 +239,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Pack.** A model of a library, framework, runtime or outside system, in the same format as the model of your code. Only `mentalc` writes a pack. A pack says what `session.commit()` does, how Celery retries, how Postgres behaves. Packs are data and never execute.
 
-**Declaration.** The short hand-written file a pack is generated from in version one: a library's symbols, each with what it is (a slot, an effect, a store, a type, a configuration read), or the statement that the package is inert. `mentalc` checks each symbol against the installed library.
+**Declaration.** The short hand-written file a pack is generated from in version one: a library's symbols, each with what it is (a slot, an effect, a store, a type, a configuration read), or the statement that the package is inert. `mentalc` checks each symbol against the installed library. *Decided by the owner, 2026-12-08:* a database's declaration names only the isolation level the database takes when the code sets none, as Postgres' names `read-committed`; it has no symbol to check and no version.
 
 **Pack type.** A type that a pack defines because the library builds it at run time and its code holds no definition. *Example:* what `boto3.client("s3")` returns, with the member `put_object`.
 
@@ -243,7 +261,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Build model.** A small model of how a project is built, made before anything else (like Maven's `pom.xml`): its build units, each with its source roots, Python version, pins and environment. *Example:* report-jobs has one build unit, named after its project, with a pin for each package in `uv.lock` other than the project itself. It is stage 1 of every build and is made by plain readers of build files.
 
-**Build unit.** One part of a project that is built on its own: a directory with a `pyproject.toml`. Each of its packages at an exact version is a **pin**. Not to be confused with a *component*, which is a box inside a service.
+**Build unit.** One part of a project that is built on its own: a directory with a `pyproject.toml`. Each of its packages at an exact version is a **pin**: its pins are what `uv sync` installs for it, its dependencies and its **default groups** (`[tool.uv] default-groups`, else `dev`), with none of its own extras. Not to be confused with a *component*, which is a box inside a service.
 
 **Build-tool model.** *Later.* A pack for the build layer: a model of one build tool at one version (uv, pip), with its concepts and the rules that turn build files into a build model. Written by an LLM from the tool's documentation, and accepted only after it agrees with the real tool's own output on a corpus.
 
@@ -287,7 +305,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Footprint.** What a node or step reads and writes.
 
-**Atomicity.** Whether a group of steps can be treated as one. Computed from footprints and evidence, never declared. For a move it is the move's verdict, *atomic*, *guarded* or *non-atomic* (see *Verdict of a move* above and [spec 8.1](specification.md#81-moves-and-verdicts)); in a non-atomic one, another activation can get in between.
+**Atomicity.** Whether a group of steps can be treated as one. Computed from footprints and evidence, never declared. For a move it is the move's verdict, *atomic*, *guarded* or *non-atomic* (see *Verdict of a move* above and [spec 8.1](specification/08-mechanical-model.md#81-moves-and-verdicts)); in a non-atomic one, another activation can get in between.
 
 **Race.** Two activations touch the same state, at least one writes, and no evidence orders them. A non-atomic check-then-act is the commonest form.
 
@@ -312,16 +330,6 @@ The summary must agree with the full graph; a check enforces it.
 **Session.** One loaded model with its runs, breakpoints and focus, held by `mentaldbg`. The viewer, the coding agent and the terminal all attach to the same session.
 
 **Focus.** What is currently selected in a session: an entity, a step, a field. The focus is what the agent receives as context.
-
-**Snapshot.** Everything a viewer knows about one model: a tree of nodes for its records and for what they point at, the edges between them, and the text of the anchored files. `mentaldbg`'s core makes it from the files of `.mental/`.
-
-**Derived node.** A node of a snapshot that stands for no record: the system, a source file, a module, the standard library, or a target a site names. It is always shown as derived.
-
-**Stage provider.** In the viewer, what turns a snapshot and a view state into a placed scene. The map stage, which lays each container out with ELK, is the first. Not a stage of a build.
-
-**Placed scene.** What a stage provider gives the renderer: for each shown container, its boxes, ports and bundles with positions, in the container's own coordinates. A skin draws it and never sees the snapshot.
-
-**Bundle.** In a placed scene, the snapshot's edges between two boxes of one container, drawn as one line with their count. Not a wire, which joins two ports.
 
 **View state.** Everything about how a run is shown and nothing about what it computes: zoom, collapsed parts, pins, the active lens. View state never changes a model or a run.
 
@@ -358,4 +366,4 @@ The summary must agree with the full graph; a check enforces it.
 | **`mentalvm`** | the interpreter, in a command or a tool's job; the product, in its website and published name | `mentalc`, the compiler, which is not the product's name |
 | **Task** | a request from `mentalc` to an LLM | a Celery task (always "Celery task") |
 | **Check** | a rule that an answer or the model must pass | a test in the repository |
-| **Stage** | one of the six parts of a build | the *stage* kind of level (a subject moving to its next stage); the viewer's *stage provider*, which places a snapshot as a scene |
+| **Stage** | one of the six parts of a build | the *stage* kind of level (a subject moving to its next stage) |

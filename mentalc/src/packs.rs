@@ -4,8 +4,11 @@
 //! 6.6). It reads and writes nothing; `store` does.
 
 use anyhow::bail;
-use mental_extract::{Declared, Generated, Reached, read_declaration};
-use mental_model::{Id, Kind, Pack, PackUse, Package, Source, jsonl, slugify};
+use mental_extract::{Declared, Generated, Reached, generate_database, read_declaration};
+use mental_model::{
+    Id, IsolationLevel, Kind, Pack, PackUse, Package, RuleKind, SettingValue, Source, jsonl,
+    slugify,
+};
 
 /// The name and text of `packs/python/<package>.toml` for each package.
 macro_rules! declarations {
@@ -18,13 +21,14 @@ macro_rules! declarations {
 }
 
 /// Each file of `packs/python/`, by name, with its text.
-const DECLARATIONS: [(&str, &str); 10] = declarations![
+const DECLARATIONS: [(&str, &str); 11] = declarations![
     "boto3",
     "botocore",
     "celery",
     "click",
     "fastapi",
     "kombu",
+    "postgres",
     "pydantic",
     "requests",
     "sqlalchemy",
@@ -132,12 +136,15 @@ pub(crate) fn read(reached: &Reached, texts: &[String; 3]) -> Result<Generated, 
     let declaration = reached.declaration;
     if pack.ecosystem != ECOSYSTEM
         || pack.package != declaration.declared.package
-        || pack.version != installed.version
+        || pack.version.as_deref() != Some(installed.version)
         || pack.generator != declaration.generator
     {
         return Err(format!(
             "`pack.jsonl` is the pack of {} {} {} by generator {}, which is kept elsewhere",
-            pack.ecosystem, pack.package, pack.version, pack.generator
+            pack.ecosystem,
+            pack.package,
+            pack.version.as_deref().unwrap_or("of no version"),
+            pack.generator
         ));
     }
     let rules = jsonl::read(rules).map_err(|error| format!("`rule.jsonl`, {error}"))?;
@@ -147,6 +154,47 @@ pub(crate) fn read(reached: &Reached, texts: &[String; 3]) -> Result<Generated, 
 /// The model's record that the unit `unit` used `pack`, the pack of
 /// `reached`.
 pub(crate) fn used(unit: &Id, reached: &Reached, pack: &Generated) -> PackUse {
+    let pin = match reached.installed.package {
+        Package::Pin(pin) => Some(pin.clone()),
+        Package::Stdlib => None,
+    };
+    record(unit, pin, pack)
+}
+
+/// The model's record that the unit `unit`, which has a stored class,
+/// used the pack of the database, with the pack's rule of the level a
+/// unit takes when its code sets none, and that level: the one database
+/// whose declaration `mentalc` ships, Postgres, until a second has one
+/// (specification 6.6). The pack is generated in every build, as it has no version to be
+/// kept under.
+///
+/// # Panics
+///
+/// When `shipped` holds no database's declaration: `mentalc` ships
+/// Postgres', and its tests read it.
+pub(crate) fn database(unit: &Id, shipped: &[Shipped]) -> (PackUse, (Id, IsolationLevel)) {
+    let database = shipped
+        .iter()
+        .find(|shipped| shipped.declared.versions.is_none())
+        .expect("mentalc ships the declaration of one database, Postgres");
+    let pack = generate_database(&database.declared, &database.generator);
+    let default = pack
+        .rules
+        .iter()
+        .find_map(|rule| {
+            let RuleKind::Setting { value, .. } = &rule.kind else {
+                return None;
+            };
+            let SettingValue::Level(level) = value else {
+                return None;
+            };
+            Some((rule.id.clone(), *level))
+        })
+        .expect("a database's declaration gives its default isolation level as a rule");
+    (record(unit, None, &pack), default)
+}
+
+fn record(unit: &Id, pin: Option<Id>, pack: &Generated) -> PackUse {
     let mut hasher = blake3::Hasher::new();
     for text in texts(pack) {
         hasher.update(text.as_bytes());
@@ -157,10 +205,7 @@ pub(crate) fn used(unit: &Id, reached: &Reached, pack: &Generated) -> PackUse {
             Kind::Pack,
             &slugify(&record.package).expect("a declared package is a normalized name, so a slug"),
         ),
-        pin: match reached.installed.package {
-            Package::Pin(pin) => Some(pin.clone()),
-            Package::Stdlib => None,
-        },
+        pin,
         ecosystem: record.ecosystem.clone(),
         package: record.package.clone(),
         version: record.version.clone(),

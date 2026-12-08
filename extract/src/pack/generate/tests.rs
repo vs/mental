@@ -134,7 +134,7 @@ fn a_declaration_whose_definitions_are_all_found_is_its_pack() {
             id: Id::parse("lib").unwrap(),
             ecosystem: "python".to_owned(),
             package: "lib".to_owned(),
-            version: "1.4.2".to_owned(),
+            version: Some("1.4.2".to_owned()),
             generator: "g".to_owned(),
             class: PackClass::Modelled,
             closed: true,

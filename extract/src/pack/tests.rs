@@ -27,7 +27,7 @@ const OPEN: &str = "package = \"lib\"\nversions = \">=1\"\n";
 fn a_declaration_with_one_rule_of_each_kind_reads() {
     let text = format!(
         "{HEAD}\
-         [[slot]]\nsymbol = \"lib.app:App.route\"\nentry = \"route\"\nhandler = \"decorated\"\nmethod = \"GET\"\npath = \"arg:0\"\n\
+         [[slot]]\nsymbol = \"lib.app:App.route\"\nentry = \"route\"\nhandler = \"decorated\"\nmethod = \"GET\"\npath = \"arg:0\"\nrouter = \"receiver\"\n\
          [[slot]]\nsymbol = \"lib.app:App.task\"\nentry = \"task\"\nhandler = \"decorated\"\nretry_delay = {{ from = \"kw:delay\", unit = \"s\" }}\n\
          [[slot]]\nsymbol = \"lib.app:App.conf\"\nmember = \"beat\"\nentry = \"schedule\"\neach = \"assigned\"\nname = \"key\"\nruns = \"item:task\"\nevery = {{ from = \"item:every\", unit = \"ms\" }}\n\
          [[slot]]\nsymbol = \"lib.cli:Group.command\"\nentry = \"command\"\nhandler = \"decorated\"\nname = \"decorated:name\"\n\
@@ -128,6 +128,21 @@ fn a_malformed_symbol_or_pack_type_is_rejected() {
         )),
         "`Column` is no symbol; write it as the checker names it, `module:qualified.name`"
     );
+    for raises in ["unique_raises", "version_raises"] {
+        assert_eq!(
+            check(&format!(
+                "{HEAD}[[store]]\nsymbol = \"lib:base\"\nfield = \"lib:Column\"\n{raises} = \"Oops\"\n"
+            )),
+            "`Oops` is no symbol; write it as the checker names it, `module:qualified.name`",
+            "{raises}"
+        );
+    }
+    assert_eq!(
+        check(&format!(
+            "{HEAD}[[setting]]\nsymbol = \"lib:f\"\nname = \"level\"\nvalue = \"kw:level\"\nraises = \"Oops\"\n"
+        )),
+        "`Oops` is no symbol; write it as the checker names it, `module:qualified.name`"
+    );
     assert_eq!(
         check(&format!(
             "{HEAD}[[type]]\nsymbol = \"lib:f\"\ngives = \"T\"\nto = \"result\"\n"
@@ -158,6 +173,13 @@ fn a_slot_takes_exactly_the_fields_of_its_entry() {
     assert_eq!(
         check(&slot("route", "method = \"GET\"\npath = \"arg:0\"\n")),
         "a route slot on `lib:s` needs `handler`"
+    );
+    assert_eq!(
+        check(&slot(
+            "task",
+            "handler = \"decorated\"\nrouter = \"receiver\"\n"
+        )),
+        "a task slot on `lib:s` takes no `router`"
     );
     assert_eq!(
         check(&slot("task", "name = \"decorated\"\n")),
@@ -224,8 +246,8 @@ fn what_toml_or_its_fields_reject_is_reported() {
     );
     assert_eq!(
         check(&format!("{HEAD}color = 1\n")),
-        "line 4: unknown field `color`, expected one of `package`, `versions`, `closed`, `inert`, \
-         `slot`, `effect`, `store`, `type`, `config`, `setting`"
+        "line 4: unknown field `color`, expected one of `package`, `versions`, `database`, \
+         `isolation`, `closed`, `inert`, `slot`, `effect`, `store`, `type`, `config`, `setting`"
     );
     assert_eq!(
         check(&format!(
@@ -239,8 +261,8 @@ fn what_toml_or_its_fields_reject_is_reported() {
             "{HEAD}[[config]]\nsymbol = \"lib:f\"\naccess = \"call\"\nname = \"args:0\"\nrequired = true\n"
         )),
         "line 7: `args:0` is not a selector; the selectors are arg:<i>, kw:<name>, receiver, \
-         origin:arg:<i>, decorated, decorated:name, param:<i>, result, assigned, key and \
-         item:<key>"
+         origin:arg:<i>, chain:<member>, decorated, decorated:name, param:<i>, result, \
+         assigned, key and item:<key>"
     );
 }
 
@@ -265,5 +287,198 @@ fn a_declaration_says_whether_it_is_closed_or_inert() {
         )),
         "say `closed = true` when the rules list every effect and slot of the package, or \
          `inert = true` when it has none: a declaration that is neither is not read yet"
+    );
+}
+
+/// The fields stage 3 reads reach the rules: an effect's `inserts`,
+/// `filters`, `rows`, `lock` and `sets`, a store's defaults, unique fields and version, and what a setting means
+/// and raises.
+#[test]
+fn the_fields_of_stage_3_reach_the_rules() {
+    let text = format!(
+        "{HEAD}\
+         [[effect]]\nsymbol = \"lib.orm:Session.add\"\neffect = \"write\"\ninserts = \"arg:0\"\n\
+         [[effect]]\nsymbol = \"lib.orm:Query.update\"\neffect = \"write\"\non = \"origin:arg:0\"\n\
+         filters = [\"chain:filter_by\", \"chain:filter\"]\nsets = \"arg:0\"\n\
+         [[effect]]\nsymbol = \"lib.orm:Session.get\"\neffect = \"read\"\non = \"arg:0\"\n\
+         rows = \"one\"\nlock = \"kw:with_for_update\"\n\
+         [[store]]\nsymbol = \"lib.orm:base\"\nfield = \"lib.orm:Column\"\ndefault_by = \"kw:default\"\n\
+         abstract_by = \"__abstract__\"\nkey_by = \"kw:primary_key\"\nunique_by = [\"kw:unique\", \"kw:also\"]\nunique_raises = \"lib.errors:Duplicate\"\n\
+         version_by = {{ attribute = \"__mapper_args__\", key = \"version_id_col\" }}\n\
+         version_raises = \"lib.errors:Stale\"\n\
+         [[setting]]\nsymbol = \"lib:engine\"\nname = \"isolation_level\"\nvalue = \"kw:isolation_level\"\n\
+         means = \"isolation\"\nraises = \"lib.errors:Serialization\"\n"
+    );
+    let declared = read_declaration("lib.toml", &text).unwrap();
+    let errors = |name: &str| Definition {
+        module: "lib.errors".to_owned(),
+        name: name.to_owned(),
+    };
+    let kinds: Vec<&RuleKind> = declared.rules.iter().map(|rule| &rule.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            &RuleKind::Effect {
+                effect: EffectKind::Write,
+                pending: false,
+                on: Some(Selector::Origin(0)),
+                raises: BTreeSet::new(),
+                timeout: None,
+                inserts: None,
+                filters: BTreeSet::from([
+                    Selector::Chain("filter".to_owned()),
+                    Selector::Chain("filter_by".to_owned()),
+                ]),
+                rows: None,
+                lock: None,
+                sets: Some(Selector::Arg(0)),
+            },
+            &RuleKind::Effect {
+                effect: EffectKind::Write,
+                pending: false,
+                on: None,
+                raises: BTreeSet::new(),
+                timeout: None,
+                inserts: Some(Selector::Arg(0)),
+                filters: BTreeSet::new(),
+                rows: None,
+                lock: None,
+                sets: None,
+            },
+            &RuleKind::Effect {
+                effect: EffectKind::Read,
+                pending: false,
+                on: Some(Selector::Arg(0)),
+                raises: BTreeSet::new(),
+                timeout: None,
+                inserts: None,
+                filters: BTreeSet::new(),
+                rows: Some(Rows::One),
+                lock: Some(Selector::Kw("with_for_update".to_owned())),
+                sets: None,
+            },
+            &RuleKind::Setting {
+                name: "isolation_level".to_owned(),
+                value: SettingValue::From(Selector::Kw("isolation_level".to_owned())),
+                means: Some(Means::Isolation),
+                raises: Some(errors("Serialization")),
+            },
+            &RuleKind::Store {
+                field: Definition {
+                    module: "lib.orm".to_owned(),
+                    name: "Column".to_owned(),
+                },
+                written_by: None,
+                default_by: Some(Selector::Kw("default".to_owned())),
+                abstract_by: Some("__abstract__".to_owned()),
+                key_by: Some(Selector::Kw("primary_key".to_owned())),
+                unique_by: BTreeSet::from([
+                    Selector::Kw("also".to_owned()),
+                    Selector::Kw("unique".to_owned()),
+                ]),
+                unique_raises: Some(errors("Duplicate")),
+                version_by: Some(VersionBy {
+                    attribute: "__mapper_args__".to_owned(),
+                    key: "version_id_col".to_owned(),
+                }),
+                version_raises: Some(errors("Stale")),
+            },
+        ]
+    );
+}
+
+/// A query's filters are the calls of members of its chain, so `filters`
+/// takes only `chain:` selectors.
+#[test]
+fn a_filter_is_a_chain_selector() {
+    assert_eq!(
+        check(&format!(
+            "{HEAD}[[effect]]\nsymbol = \"lib:Query.all\"\neffect = \"read\"\nfilters = [\"chain:filter\", \"arg:0\"]\n"
+        )),
+        "the effect on `lib:Query.all` filters by `arg:0`; a filter is the calls of a member of \
+         the query's chain, so write it as `chain:<member>`, as `chain:filter`"
+    );
+}
+
+/// A lock is a keyword of the call or a member of the query's chain, so
+/// `lock` takes only `kw:` and `chain:` selectors.
+#[test]
+fn a_lock_is_a_keyword_or_a_chain_selector() {
+    let lock = |selector: &str| {
+        check(&format!(
+            "{HEAD}[[effect]]\nsymbol = \"lib:Query.all\"\neffect = \"read\"\nlock = \"{selector}\"\n"
+        ))
+    };
+    assert_eq!(lock("kw:with_for_update"), "lib/rule:effect-lib-query-all");
+    assert_eq!(
+        lock("chain:with_for_update"),
+        "lib/rule:effect-lib-query-all"
+    );
+    assert_eq!(
+        lock("arg:1"),
+        "the effect on `lib:Query.all` locks by `arg:1`; a lock is a keyword of the call or a \
+         member of the query's chain, so write it as `kw:<name>` or `chain:<member>`, as \
+         `kw:with_for_update`"
+    );
+}
+
+/// A database's declaration names its default isolation level alone, and
+/// reads to one setting rule about no symbol, under no version range.
+#[test]
+fn a_database_declares_its_default_isolation_level() {
+    let declared = read_declaration(
+        "postgres.toml",
+        "database = \"postgres\"\nisolation = \"read-committed\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        declared,
+        Declared {
+            package: "postgres".to_owned(),
+            versions: None,
+            closed: false,
+            inert: false,
+            rules: vec![Rule {
+                id: Id::parse("postgres/rule:setting-isolation-level").unwrap(),
+                symbol: None,
+                member: None,
+                kind: RuleKind::Setting {
+                    name: "isolation_level".to_owned(),
+                    value: SettingValue::Level(IsolationLevel::ReadCommitted),
+                    means: Some(Means::Isolation),
+                    raises: None,
+                },
+                source: Source::Extractor,
+            }],
+        }
+    );
+}
+
+#[test]
+fn a_database_declaration_names_its_level_and_nothing_else() {
+    let database = "database = \"postgres\"\n";
+    let level = "isolation = \"read-committed\"\n";
+    let either = "a declaration names a package by `package` and `versions`, or a database by \
+                  `database` and `isolation` alone";
+    for text in [
+        database.to_owned(),
+        format!("{database}{level}versions = \">=1\"\n"),
+        format!("{database}{level}closed = true\n"),
+        format!("{database}{level}inert = true\n"),
+        format!("{database}{level}[[effect]]\nsymbol = \"lib:f\"\neffect = \"clock\"\n"),
+        format!("{OPEN}{level}closed = true\n"),
+        "versions = \">=1\"\nclosed = true\n".to_owned(),
+        "package = \"lib\"\nclosed = true\n".to_owned(),
+    ] {
+        assert_eq!(check(&text), either, "{text}");
+    }
+    assert_eq!(
+        check(&format!("database = \"Postgres\"\n{level}")),
+        "`Postgres` is no normalized package name"
+    );
+    assert_eq!(
+        check(&format!("{database}isolation = \"snapshot\"\n")),
+        "line 2: unknown variant `snapshot`, expected one of `read-uncommitted`, \
+         `read-committed`, `repeatable-read`, `serializable`, `autocommit`"
     );
 }

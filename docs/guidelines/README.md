@@ -32,18 +32,14 @@ A rule that only a reviewer can check is kept only when it prevents real bloat o
 One Cargo workspace at the repository root, with flat top-level crate folders:
 
 ```text
-model/      library   record format, IDs, guards, JSONL, checks, Diagnostic     deps: serde, serde_json, blake3
-extract/    library   build files, Python -> build model, facts; no LLM   deps: model, ruff, ty, ...
-mentalc/    binary    pipeline, LLM tasks and backends, cache, ledger, checks, MCP; packs/ and prompts/ embedded
+model/      library   record format, IDs, guards, JSONL, Diagnostic     deps: serde, serde_json, blake3
+extract/    library   build model, facts, mechanical model and its static checks; no LLM   deps: model, ruff, ty, ...
+mentalc/    binary    pipeline, LLM tasks and backends, cache, ledger, LLM checks, MCP; packs/ and prompts/ embedded
 mentalvm/   library + thin binary   step, run, explore, replay; core does no I/O and compiles to WebAssembly
-mentaldbg/  library + thin binary   the snapshot a viewer draws; core does no I/O and compiles to WebAssembly   deps: model
 
 model <- extract <- mentalc
 model <- mentalvm                 mentalc and mentalvm never depend on each other, only on files
-model <- mentaldbg                reads a model's files, as mentalvm does; depends on neither tool
 ```
-
-Decided by the owner on 2026-11-29, in the [model viewer's specification](../alpha/features/2026-11-29-model-viewer/specification.md): `mentaldbg` begins as the core of the viewer, a library with no I/O that turns a model's files into a snapshot, ahead of the debugger it will hold.
 
 Already decided by the owner: no async runtime in version one; clap derive; thiserror in libraries and context in binaries; JSON or JSONL for tool output, TOML for human-written input, no YAML; unit tests in a `tests.rs` beside each module and public-API tests in `tests/`; insta for snapshots; proptest with committed regressions; cargo-mutants on the PR diff; 100% diff line and branch coverage; the hand-written reference model at `examples/report-jobs/model/` as the golden file.
 
@@ -56,7 +52,7 @@ Also decided by the owner on 2026-11-14, when these guidelines were accepted:
 - `mentalvm`'s `clap` and `anyhow` sit behind a default `cli` feature, so its core builds for WebAssembly without them;
 - CI adds nextest, `cargo insta test --check` and `cargo fuzz build`;
 - any duplicate ID in a model is an error, even when the two lines are identical ([M6](model.md#m6-identity-is-the-key));
-- the format rules of the [specification](../specification.md#7-the-model): full IDs only, `equals` on enum predicates, one format version, one file per kind, no stored kind.
+- the format rules of the [specification](../specification/07-model.md#7-the-model): full IDs only, `equals` on enum predicates, one format version, one file per kind, no stored kind.
 
 Decided by the owner on 2026-11-18, in the [milestone 1 plan](../plans/milestone-1-build-model.md#3-decisions): ty reads the roots and the environment from disk itself, read-only, inside `extract/src/python/resolve.rs`. It is the one exception to `extract` doing no I/O, and it is not an edge of our own code.
 
@@ -68,7 +64,6 @@ Decided by the owner on 2026-11-18, in the [milestone 1 plan](../plans/milestone
 | `extract` | none of its own (`mentalc` hands it file contents; ty reads the roots and the environment, read-only) |
 | `mentalc` | `main.rs`, `cli.rs`, `repo.rs`, `store.rs`, `cache.rs`, `ledger.rs`, `backend/api.rs`, and the build script `mentalc/build.rs` with the `source.rs` it compiles |
 | `mentalvm` | `main.rs` |
-| `mentaldbg` | `main.rs`, `serve.rs` |
 
 Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixture files.
 
@@ -78,7 +73,7 @@ Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixt
 
 #### G1. Fixed crate graph
 
-- **Rule:** the workspace has exactly the edges `model <- extract <- mentalc`, `model <- mentalvm` and `model <- mentaldbg`; `model` depends on no workspace crate, and `mentalc`, `mentalvm` and `mentaldbg` exchange only files in the model format.
+- **Rule:** the workspace has exactly the edges `model <- extract <- mentalc` and `model <- mentalvm`; `model` depends on no workspace crate, and `mentalc` and `mentalvm` exchange only files in the model format.
 - **Why:** each tool can be built, tested and replaced alone (spec 3).
 - **Source:** [rust-analyzer style.md, "scale of changes"][ra-style-scale]; spec 3.
 - **Enforced by:** tidy test `crate_graph`, parsing each member's `Cargo.toml`.

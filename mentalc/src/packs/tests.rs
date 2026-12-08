@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use mental_extract::{Declaration, Installed};
-use mental_model::PackClass;
+use mental_model::{IsolationLevel, Means, PackClass};
 
 use super::*;
 
@@ -81,7 +81,7 @@ fn with_pack(version: &str, pinned: bool, test: impl FnOnce(&Reached, &Generated
             id: Id::parse("lib").unwrap(),
             ecosystem: "python".to_owned(),
             package: "lib".to_owned(),
-            version: version.to_owned(),
+            version: Some(version.to_owned()),
             generator: "g".to_owned(),
             class: PackClass::Modelled,
             closed: true,
@@ -97,7 +97,7 @@ fn a_pack_is_kept_by_its_coordinates() {
     with_pack("2.0.post1+local_1!x-y", true, |reached, _| {
         assert_eq!(
             place(reached).unwrap(),
-            "python/lib/2.0.post1+local_1!x-y/2-g"
+            "python/lib/2.0.post1+local_1!x-y/3-g"
         );
     });
 }
@@ -122,7 +122,7 @@ fn a_version_that_could_name_no_folder_has_no_place() {
 fn a_pack_reads_back_from_its_files() {
     with_pack("1.0", true, |reached, pack| {
         let texts = texts(pack);
-        assert_eq!(texts[0], "{\"version\":2}\n");
+        assert_eq!(texts[0], "{\"version\":3}\n");
         assert_eq!(texts[1].lines().count(), 1);
         assert_eq!(texts[2].lines().count(), 1);
         assert_eq!(read(reached, &texts).unwrap(), *pack);
@@ -140,7 +140,7 @@ fn files_that_are_not_the_pack_of_their_place_do_not_read() {
         };
         assert_eq!(
             changed(0, "{\"version\":1}\n"),
-            "`format.json` is `{\"version\":1}`, and this build reads only format 2"
+            "`format.json` is `{\"version\":1}`, and this build reads only format 3"
         );
         assert_eq!(
             changed(1, "{}\n"),
@@ -166,8 +166,12 @@ fn files_that_are_not_the_pack_of_their_place_do_not_read() {
             elsewhere("python lib2 1.0 by generator g")
         );
         assert_eq!(
-            other(|record| record.version = "1.1".to_owned()),
+            other(|record| record.version = Some("1.1".to_owned())),
             elsewhere("python lib 1.1 by generator g")
+        );
+        assert_eq!(
+            other(|record| record.version = None),
+            elsewhere("python lib of no version by generator g")
         );
         assert_eq!(
             other(|record| record.generator = "h".to_owned()),
@@ -206,8 +210,8 @@ fn the_record_of_a_used_pack_holds_its_coordinates_and_digest() {
                 pin: Some(Id::parse("app/unit:app/pin:lib").unwrap()),
                 ecosystem: "python".to_owned(),
                 package: "lib".to_owned(),
-                version: "1.0".to_owned(),
-                format: 2,
+                version: Some("1.0".to_owned()),
+                format: 3,
                 generator: "g".to_owned(),
                 digest,
                 class: PackClass::Modelled,
@@ -225,4 +229,95 @@ fn the_record_of_a_used_pack_holds_its_coordinates_and_digest() {
         let unit = Id::parse("app/unit:app").unwrap();
         assert_eq!(used(&unit, reached, pack).pin, None);
     });
+}
+
+/// A unit with a stored class uses Postgres' pack: its record has neither
+/// pin nor version, and the pack its one rule, the default level, which
+/// stage 3 takes with the rule's ID.
+#[test]
+fn the_database_pack_is_postgres_default_isolation_level() {
+    let unit = Id::parse("app/unit:app").unwrap();
+    let shipped = shipped();
+    let postgres = shipped
+        .iter()
+        .find(|shipped| shipped.declared.package == "postgres")
+        .expect("Postgres' declaration is shipped");
+    let pack = generate_database(&postgres.declared, &postgres.generator);
+    assert_eq!(
+        jsonl::write(&pack.rules),
+        "{\"id\":\"postgres/rule:setting-isolation-level\",\"kind\":{\"setting\":{\"name\":\"isolation_level\",\"value\":\"read-committed\",\"means\":\"isolation\"}},\"source\":\"extractor\"}\n"
+    );
+    let digest = blake3::hash(texts(&pack).concat().as_bytes())
+        .to_hex()
+        .to_string();
+    assert_eq!(
+        database(&unit, &shipped),
+        (
+            PackUse {
+                id: Id::parse("app/unit:app/pack:postgres").unwrap(),
+                pin: None,
+                ecosystem: "python".to_owned(),
+                package: "postgres".to_owned(),
+                version: None,
+                format: 3,
+                generator: postgres.generator.clone(),
+                digest,
+                class: PackClass::Modelled,
+                closed: false,
+                source: Source::Extractor,
+            },
+            (
+                Id::parse("postgres/rule:setting-isolation-level").unwrap(),
+                IsolationLevel::ReadCommitted
+            )
+        )
+    );
+}
+
+/// The default level is the rule that names a level, wherever it is among
+/// the database's rules: neither another kind of rule nor a setting whose
+/// value the code gives, even one that means isolation, is the default.
+#[test]
+fn the_default_level_is_the_rule_that_names_a_level() {
+    let unit = Id::parse("app/unit:app").unwrap();
+    let mut shipped = shipped();
+    let sqlalchemy = &shipped
+        .iter()
+        .find(|shipped| shipped.declared.package == "sqlalchemy")
+        .expect("SQLAlchemy's declaration is shipped")
+        .declared
+        .rules;
+    let store = sqlalchemy
+        .iter()
+        .find(|rule| matches!(rule.kind, RuleKind::Store { .. }))
+        .expect("SQLAlchemy's declaration has a store rule")
+        .clone();
+    let set_by_code = sqlalchemy
+        .iter()
+        .find(|rule| {
+            matches!(
+                &rule.kind,
+                RuleKind::Setting {
+                    value: SettingValue::From(_),
+                    means: Some(Means::Isolation),
+                    ..
+                }
+            )
+        })
+        .expect("SQLAlchemy's declaration has an isolation setting the code gives")
+        .clone();
+    shipped
+        .iter_mut()
+        .find(|shipped| shipped.declared.package == "postgres")
+        .expect("Postgres' declaration is shipped")
+        .declared
+        .rules
+        .splice(0..0, [store, set_by_code]);
+    assert_eq!(
+        database(&unit, &shipped).1,
+        (
+            Id::parse("postgres/rule:setting-isolation-level").unwrap(),
+            IsolationLevel::ReadCommitted
+        )
+    );
 }

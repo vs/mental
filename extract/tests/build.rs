@@ -2,14 +2,14 @@
 //! `tests/data/err/<code>/`, one with no gap in `tests/data/ok/`, and
 //! report-jobs against its hand-written reference.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use proptest::prelude::*;
 
-use mental_extract::{BuildModel, Member, ProjectFiles, Root, build_model};
-use mental_model::{Anchor, Diagnostic, jsonl};
+use mental_extract::{BuildModel, LeftOut, Member, ProjectFiles, Root, build_model};
+use mental_model::{Anchor, Diagnostic, Id, jsonl};
 
 /// The build files of a project directory, as `mentalc` reads them.
 struct Tree {
@@ -304,6 +304,37 @@ fn report_jobs_equals_its_reference() {
 const PYPROJECT: &str = include_str!("data/ok/flat/pyproject.toml");
 const LOCK: &str = include_str!("data/ok/flat/uv.lock");
 const PYVENV: &str = include_str!("data/ok/flat/.venv/pyvenv.cfg");
+/// `ok/flat` with the groups `dev` and `lint`, of which `uv sync` installs
+/// `dev`.
+const GROUPED_PYPROJECT: &str = concat!(
+    include_str!("data/ok/flat/pyproject.toml"),
+    "\n[dependency-groups]\ndev = [\"pytest\"]\nlint = [\"ruff\"]\n\n\
+     [tool.uv]\ndefault-groups = [\"dev\"]\n"
+);
+const GROUPED_LOCK: &str = concat!(
+    include_str!("data/ok/flat/uv.lock"),
+    "\n[package.dev-dependencies]\ndev = [{ name = \"pytest\" }]\nlint = [{ name = \"ruff\" }]\n\n\
+     [[package]]\nname = \"pytest\"\nversion = \"8.3.4\"\n\
+     source = { registry = \"https://pypi.org/simple\" }\n\n\
+     [[package]]\nname = \"ruff\"\nversion = \"0.8.4\"\n\
+     source = { registry = \"https://pypi.org/simple\" }\n"
+);
+
+/// The seed of the grouped files in [`damaged_files_build_the_same_twice`]
+/// is a project that builds, so damage to it reaches the groups' reading.
+#[test]
+fn the_grouped_seed_pins_dev_and_leaves_out_lint() {
+    let (model, diagnostics) =
+        flat(GROUPED_PYPROJECT, GROUPED_LOCK, Some("3.12\n"), PYVENV).build();
+    let pins: Vec<&str> = model.pins.iter().map(|pin| pin.package.as_str()).collect();
+    assert_eq!(
+        (pins, diagnostics),
+        (vec!["pytest", "requests"], Vec::new())
+    );
+    let left_out: Vec<_> = model.left_out.iter().map(|left| &left.groups).collect();
+    let lint = BTreeMap::from([("lint".to_owned(), BTreeSet::from(["ruff".to_owned()]))]);
+    assert_eq!(left_out, [&lint]);
+}
 
 /// `ok/flat` with these files in place of its own.
 fn flat(pyproject: &str, lock: &str, python_version: Option<&str>, pyvenv: &str) -> Tree {
@@ -367,8 +398,8 @@ proptest! {
     /// output twice and anchors every record it writes.
     #[test]
     fn damaged_files_build_the_same_twice(
-        pyproject in file(PYPROJECT),
-        lock in file(LOCK),
+        pyproject in prop_oneof![file(PYPROJECT), file(GROUPED_PYPROJECT)],
+        lock in prop_oneof![file(LOCK), file(GROUPED_LOCK)],
         python_version in file("3.12\n"),
         pyvenv in file(PYVENV),
         has_src: bool,
@@ -417,6 +448,51 @@ fn a_workspace_has_a_unit_per_member_with_the_pins_it_reaches() {
         .to_owned()
             + API
     );
+}
+
+/// As uv does, a member's pins follow the default groups of its own
+/// `pyproject.toml`, never the root's, and the groups `uv sync` leaves out
+/// are listed with the packages they would add.
+#[test]
+fn a_member_pins_its_own_default_groups_and_lists_those_left_out() {
+    let groups = "\n[dependency-groups]\nlint = [\"ruff\"]\ntest = [\"pytest\"]\n\n\
+                  [tool.uv]\ndefault-groups = [\"test\"]\n";
+    let lock_groups = "\n[package.dev-dependencies]\nlint = [{ name = \"ruff\" }]\n\
+                       test = [{ name = \"pytest\" }]\n";
+    let pytest = "\n[[package]]\nname = \"pytest\"\nversion = \"8.3.4\"\n\
+                  source = { registry = \"https://pypi.org/simple\" }\n";
+    let mut tree = Tree::read_in(
+        &fixture("ok/workspace"),
+        ".",
+        &["packages/api", "packages/core"],
+    );
+    let api = tree.members[0].1.take().expect("the fixture has api");
+    tree.members[0].1 = Some(api + groups);
+    tree.pyproject = tree
+        .pyproject
+        .map(|root| root + "\n[tool.uv]\ndefault-groups = \"all\"\n");
+    let lock = tree.lock.take().expect("the fixture has a lock");
+    let api_entry = "    { name = \"requests\" },\n]\n";
+    tree.lock = Some(lock.replacen(api_entry, &format!("{api_entry}{lock_groups}"), 1) + pytest);
+    let (model, diagnostics) = tree.build();
+    let pins: Vec<&str> = model.pins.iter().map(|pin| pin.id.as_str()).collect();
+    assert_eq!(
+        pins,
+        [
+            "workspace/unit:api/pin:core",
+            "workspace/unit:api/pin:pytest",
+            "workspace/unit:api/pin:requests"
+        ]
+    );
+    assert_eq!(
+        model.left_out,
+        [LeftOut {
+            unit: Id::parse("workspace/unit:api").unwrap(),
+            pyproject: "packages/api/pyproject.toml".to_owned(),
+            groups: BTreeMap::from([("lint".to_owned(), BTreeSet::from(["ruff".to_owned()]))]),
+        }]
+    );
+    assert_eq!(diagnostics, []);
 }
 
 #[test]

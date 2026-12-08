@@ -4,16 +4,24 @@
 
 mod build;
 mod fact;
+mod mechanical;
 mod pack;
 mod site;
 
 pub use build::{BuildUnit, Lock, Origin, Pin, Python, PythonFrom};
 pub use fact::{
-    Call, Config, Effect, EffectKind, Entry, EntryKind, Field, Obligation, ObligationKind,
-    PackClass, PackUse, Runs, Setting, Touched, Written,
+    Call, Case, Comparison, Config, Effect, EffectKind, Entry, EntryKind, Field, Filter, Flow,
+    Given, Handler, Insert, Obligation, ObligationKind, Operator, PackClass, PackUse, Rows, Runs,
+    Setting, Step, Stored, StoredField, Test, Touched, Written,
+};
+pub use mechanical::{
+    Behavior, Edge, EdgeWhen, Entity, EntityKind, Evidence, IsolationFrom, IsolationLevel, Machine,
+    Move, Node, NodeKind, Port, PortKind, PortOn, Predicate, PredicateFrom, StandsFor, StateVar,
+    Store, Transition, TransitionFrom, Verdict,
 };
 pub use pack::{
-    Access, Measure, Pack, Rule, RuleKind, Selector, SelectorError, Slot, Symbol, Unit, When,
+    Access, Means, Measure, Pack, RouterSelector, Rule, RuleKind, Selector, SelectorError,
+    SettingValue, Slot, Symbol, Unit, VersionBy, When,
 };
 pub use site::{Checker, Definition, External, Outcome, Package, Reason, Site, SiteKind};
 

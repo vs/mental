@@ -4,12 +4,20 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Anchor, BuildUnit, Checker, Definition, External, Id, Lines, Lock, Origin, Outcome, Package,
-    Pin, Python, PythonFrom, Reason, Site, SiteKind, Source, jsonl,
+    Anchor, Behavior, BuildUnit, Checker, Definition, Edge, EdgeWhen, Entity, EntityKind, Evidence,
+    External, Id, IsolationFrom, IsolationLevel, Lines, Lock, Machine, Move, Node, NodeKind,
+    Origin, Outcome, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Python,
+    PythonFrom, Reason, Site, SiteKind, Source, StandsFor, StateVar, Store, Transition,
+    TransitionFrom, Verdict, Written, jsonl,
 };
 
 fn id(text: &str) -> Id {
     Id::parse(text).expect("the test writes valid IDs")
+}
+
+/// A fact of report-jobs' build unit, as the sample's `U/` shortens it.
+fn fact(rest: &str) -> Id {
+    id(&format!("reports/unit:reports/{rest}"))
 }
 
 fn units() -> Vec<BuildUnit> {
@@ -150,7 +158,7 @@ fn anchors() -> Vec<Anchor> {
 
 #[test]
 fn format_version() {
-    insta::assert_snapshot!(jsonl::format_json(), @r#"{"version":2}"#);
+    insta::assert_snapshot!(jsonl::format_json(), @r#"{"version":3}"#);
 }
 
 #[test]
@@ -195,4 +203,529 @@ fn anchors_of_records() {
     let text = jsonl::write(&anchors());
     assert_eq!(jsonl::read::<Anchor>(&text).unwrap().len(), 1);
     insta::assert_snapshot!(text, @r#"{"id":"shop/unit:shop/pin:requests","path":"uv.lock","lines":[12,13],"quote":"name = \"requests\"\nversion = \"1.0.0\""}"#);
+}
+
+/// The file of `records`, which reads back to the same records, sorted.
+fn written<T>(records: &[T]) -> String
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + Ord + Clone + std::fmt::Debug,
+{
+    let text = jsonl::write(records);
+    let mut sorted = records.to_vec();
+    sorted.sort();
+    assert_eq!(jsonl::read::<T>(&text), Ok(sorted));
+    text
+}
+
+fn member(name: &str) -> Written {
+    Written::Member(Definition {
+        module: "app.models".to_owned(),
+        name: name.to_owned(),
+    })
+}
+
+/// The stage 3 records below are those of the milestone 3 sample
+/// (`docs/plans/milestone-3-sample.md`), with its shortened IDs written out.
+#[test]
+fn entities_of_report_jobs() {
+    let service = |name: &str| Entity {
+        id: id(&format!("reports/{name}")),
+        kind: EntityKind::Service {
+            unit: id("reports/unit:reports"),
+        },
+    };
+    let records = [
+        service("api"),
+        service("worker"),
+        service("scheduler"),
+        service("command"),
+        Entity {
+            id: id("reports/db"),
+            kind: EntityKind::System,
+        },
+    ];
+    insta::assert_snapshot!(written(&records), @r#"
+    {"id":"reports/api","kind":{"service":{"unit":"reports/unit:reports"}}}
+    {"id":"reports/command","kind":{"service":{"unit":"reports/unit:reports"}}}
+    {"id":"reports/db","kind":"system"}
+    {"id":"reports/scheduler","kind":{"service":{"unit":"reports/unit:reports"}}}
+    {"id":"reports/worker","kind":{"service":{"unit":"reports/unit:reports"}}}
+    "#);
+}
+
+#[test]
+fn stores_of_report_jobs() {
+    let records = [
+        Store {
+            id: id("reports/db/store:report"),
+            stored: fact("stored:app-models-report"),
+        },
+        Store {
+            id: id("reports/db/store:order"),
+            stored: fact("stored:app-models-order"),
+        },
+    ];
+    insta::assert_snapshot!(written(&records), @r#"
+    {"id":"reports/db/store:order","stored":"reports/unit:reports/stored:app-models-order"}
+    {"id":"reports/db/store:report","stored":"reports/unit:reports/stored:app-models-report"}
+    "#);
+}
+
+#[test]
+fn ports_provided_and_required() {
+    let required = |port: &str, on, effects: &[&str]| Port {
+        id: id(port),
+        kind: PortKind::Required {
+            on,
+            effects: effects
+                .iter()
+                .map(|slug| fact(&format!("effect:{slug}")))
+                .collect(),
+        },
+    };
+    let records = [
+        Port {
+            id: id("reports/api/port:create-report"),
+            kind: PortKind::Provided {
+                entry: fact("entry:route-app-api-create-report"),
+            },
+        },
+        required(
+            "reports/api/port:store-report",
+            PortOn::Store(id("reports/db/store:report")),
+            &[
+                "app-api-create-report-callee-s-add",
+                "app-api-create-report-callee-s-query-filter-by-one-or-none",
+                "app-api-get-report-callee-s-get",
+            ],
+        ),
+        required(
+            "reports/api/port:entry-task-app-tasks-generate-report",
+            PortOn::Entry(fact("entry:task-app-tasks-generate-report")),
+            &["app-api-create-report-callee-generate-report-delay"],
+        ),
+        required(
+            "reports/worker/port:config-webhook-url",
+            PortOn::Config(fact("config:webhook-url")),
+            &["app-tasks-generate-report-callee-requests-post"],
+        ),
+    ];
+    insta::assert_snapshot!(written(&records), @r#"
+    {"id":"reports/api/port:create-report","kind":{"provided":{"entry":"reports/unit:reports/entry:route-app-api-create-report"}}}
+    {"id":"reports/api/port:entry-task-app-tasks-generate-report","kind":{"required":{"on":{"entry":"reports/unit:reports/entry:task-app-tasks-generate-report"},"effects":["reports/unit:reports/effect:app-api-create-report-callee-generate-report-delay"]}}}
+    {"id":"reports/api/port:store-report","kind":{"required":{"on":{"store":"reports/db/store:report"},"effects":["reports/unit:reports/effect:app-api-create-report-callee-s-add","reports/unit:reports/effect:app-api-create-report-callee-s-query-filter-by-one-or-none","reports/unit:reports/effect:app-api-get-report-callee-s-get"]}}}
+    {"id":"reports/worker/port:config-webhook-url","kind":{"required":{"on":{"config":"reports/unit:reports/config:webhook-url"},"effects":["reports/unit:reports/effect:app-tasks-generate-report-callee-requests-post"]}}}
+    "#);
+}
+
+#[test]
+fn state_vars_with_and_without_a_domain() {
+    let records = [
+        StateVar {
+            id: id("reports/db/store:report/var:status"),
+            field: fact("field:app-models-report-status"),
+            domain: ["PENDING", "RUNNING", "DONE", "FAILED"]
+                .map(|name| member(&format!("ReportStatus.{name}")))
+                .into(),
+        },
+        StateVar {
+            id: id("reports/db/store:report/var:updated-at"),
+            field: fact("field:app-models-report-updated-at"),
+            domain: BTreeSet::new(),
+        },
+    ];
+    insta::assert_snapshot!(written(&records), @r#"
+    {"id":"reports/db/store:report/var:status","field":"reports/unit:reports/field:app-models-report-status","domain":[{"member":{"module":"app.models","name":"ReportStatus.DONE"}},{"member":{"module":"app.models","name":"ReportStatus.FAILED"}},{"member":{"module":"app.models","name":"ReportStatus.PENDING"}},{"member":{"module":"app.models","name":"ReportStatus.RUNNING"}}]}
+    {"id":"reports/db/store:report/var:updated-at","field":"reports/unit:reports/field:app-models-report-updated-at"}
+    "#);
+}
+
+#[test]
+fn the_machine_of_status() {
+    let status = |name: &str| member(&format!("ReportStatus.{name}"));
+    let transition = |from, to: &str, by: &str| Transition {
+        from,
+        to: Some(status(to)),
+        by: fact(&format!("effect:app-{by}")),
+    };
+    let from = |name: &str| TransitionFrom::Value(status(name));
+    let records = [Machine {
+        id: id("reports/db/store:report/var:status/machine:status"),
+        transitions: [
+            transition(
+                TransitionFrom::None,
+                "PENDING",
+                "api-create-report-callee-s-add",
+            ),
+            transition(
+                from("FAILED"),
+                "PENDING",
+                "cli-retry-write-receiver-report-status",
+            ),
+            transition(
+                from("PENDING"),
+                "RUNNING",
+                "tasks-generate-report-write-receiver-report-status-0",
+            ),
+            transition(
+                from("RUNNING"),
+                "DONE",
+                "tasks-generate-report-write-receiver-report-status-2",
+            ),
+            transition(
+                from("RUNNING"),
+                "FAILED",
+                "tasks-generate-report-write-receiver-report-status-1",
+            ),
+            transition(
+                from("RUNNING"),
+                "PENDING",
+                "tasks-generate-report-write-receiver-report-status-1",
+            ),
+            transition(
+                from("RUNNING"),
+                "PENDING",
+                "tasks-requeue-stuck-write-receiver-report-status",
+            ),
+        ]
+        .into(),
+    }];
+    insta::assert_snapshot!(written(&records), @r#"{"id":"reports/db/store:report/var:status/machine:status","transitions":[{"from":"none","to":{"member":{"module":"app.models","name":"ReportStatus.PENDING"}},"by":"reports/unit:reports/effect:app-api-create-report-callee-s-add"},{"from":{"member":{"module":"app.models","name":"ReportStatus.FAILED"}},"to":{"member":{"module":"app.models","name":"ReportStatus.PENDING"}},"by":"reports/unit:reports/effect:app-cli-retry-write-receiver-report-status"},{"from":{"member":{"module":"app.models","name":"ReportStatus.PENDING"}},"to":{"member":{"module":"app.models","name":"ReportStatus.RUNNING"}},"by":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-0"},{"from":{"member":{"module":"app.models","name":"ReportStatus.RUNNING"}},"to":{"member":{"module":"app.models","name":"ReportStatus.DONE"}},"by":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-2"},{"from":{"member":{"module":"app.models","name":"ReportStatus.RUNNING"}},"to":{"member":{"module":"app.models","name":"ReportStatus.FAILED"}},"by":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-1"},{"from":{"member":{"module":"app.models","name":"ReportStatus.RUNNING"}},"to":{"member":{"module":"app.models","name":"ReportStatus.PENDING"}},"by":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-1"},{"from":{"member":{"module":"app.models","name":"ReportStatus.RUNNING"}},"to":{"member":{"module":"app.models","name":"ReportStatus.PENDING"}},"by":"reports/unit:reports/effect:app-tasks-requeue-stuck-write-receiver-report-status"}]}"#);
+}
+
+/// A transition from any value, to a value no fact names.
+#[test]
+fn a_transition_from_any_value_to_an_unknown_one() {
+    let records = [Machine {
+        id: id("reports/db/store:report/var:status/machine:status"),
+        transitions: [Transition {
+            from: TransitionFrom::Any,
+            to: None,
+            by: fact("effect:app-tasks-reset-write-receiver-report-status"),
+        }]
+        .into(),
+    }];
+    insta::assert_snapshot!(written(&records), @r#"{"id":"reports/db/store:report/var:status/machine:status","transitions":[{"from":"any","by":"reports/unit:reports/effect:app-tasks-reset-write-receiver-report-status"}]}"#);
+}
+
+#[test]
+fn predicates_of_a_condition_and_a_filter() {
+    let records = [
+        Predicate {
+            id: id(
+                "reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0",
+            ),
+            from: PredicateFrom::Obligation(fact(
+                "ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-0",
+            )),
+        },
+        Predicate {
+            id: id(
+                "reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end",
+            ),
+            from: PredicateFrom::Filter {
+                effect: fact(
+                    "effect:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all",
+                ),
+                text: "Order.created.between(report.start, report.end)".to_owned(),
+            },
+        },
+    ];
+    insta::assert_snapshot!(written(&records), @r#"
+    {"id":"reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end","from":{"filter":{"effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all","text":"Order.created.between(report.start, report.end)"}}}
+    {"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0","from":{"obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-0"}}
+    "#);
+}
+
+fn node(behavior: &str, slug: &str, kind: NodeKind, stands_for: StandsFor) -> Node {
+    Node {
+        id: id(&format!("{behavior}/n:{slug}")),
+        kind,
+        stands_for,
+        decides: BTreeSet::new(),
+    }
+}
+
+fn edge(behavior: &str, from: Option<&str>, to: Option<&str>, when: Option<EdgeWhen>) -> Edge {
+    Edge {
+        from: from.map(|slug| id(&format!("{behavior}/n:{slug}"))),
+        to: to.map(|slug| id(&format!("{behavior}/n:{slug}"))),
+        when,
+    }
+}
+
+/// The scheduler's behavior whole, and the first nodes and edges the sample
+/// shows of `generate_report`'s.
+#[test]
+fn behaviors_with_their_nodes_and_edges() {
+    let scheduler = "reports/scheduler/beh:requeue-stuck";
+    let worker = "reports/worker/beh:generate-report";
+    let records = [
+        Behavior {
+            id: id(scheduler),
+            port: id("reports/scheduler/port:requeue-stuck"),
+            nodes: vec![node(
+                scheduler,
+                "task-app-tasks-requeue-stuck",
+                NodeKind::Send,
+                StandsFor::Starts(fact("entry:task-app-tasks-requeue-stuck")),
+            )],
+            edges: [
+                edge(scheduler, None, Some("task-app-tasks-requeue-stuck"), None),
+                edge(scheduler, Some("task-app-tasks-requeue-stuck"), None, None),
+            ]
+            .into(),
+        },
+        Behavior {
+            id: id(worker),
+            port: id("reports/worker/port:generate-report"),
+            nodes: vec![
+                node(
+                    worker,
+                    "callee-s-get",
+                    NodeKind::Read,
+                    StandsFor::Effect(fact("effect:app-tasks-generate-report-callee-s-get")),
+                ),
+                Node {
+                    decides: BTreeSet::from([id(
+                        "reports/worker/pred:app-tasks-generate-report-condition-report-is-none",
+                    )]),
+                    ..node(
+                        worker,
+                        "condition-report-is-none",
+                        NodeKind::Condition,
+                        StandsFor::Obligation(fact(
+                            "ob:app-tasks-generate-report-condition-report-is-none",
+                        )),
+                    )
+                },
+            ],
+            edges: [
+                edge(worker, None, Some("callee-s-get"), None),
+                edge(worker, Some("callee-requests-post"), None, None),
+                edge(
+                    worker,
+                    Some("callee-s3-put-object"),
+                    Some("handler-clienterror"),
+                    Some(EdgeWhen::Raises(External {
+                        package: Package::Pin(fact("pin:botocore")),
+                        module: "botocore.exceptions".to_owned(),
+                        name: "ClientError".to_owned(),
+                    })),
+                ),
+                edge(
+                    worker,
+                    Some("condition-not-orders"),
+                    Some("exit-break"),
+                    Some(EdgeWhen::True),
+                ),
+            ]
+            .into(),
+        },
+    ];
+    insta::assert_snapshot!(written(&records), @r#"
+    {"id":"reports/scheduler/beh:requeue-stuck","port":"reports/scheduler/port:requeue-stuck","nodes":[{"id":"reports/scheduler/beh:requeue-stuck/n:task-app-tasks-requeue-stuck","kind":"send","starts":"reports/unit:reports/entry:task-app-tasks-requeue-stuck"}],"edges":[{"to":"reports/scheduler/beh:requeue-stuck/n:task-app-tasks-requeue-stuck"},{"from":"reports/scheduler/beh:requeue-stuck/n:task-app-tasks-requeue-stuck"}]}
+    {"id":"reports/worker/beh:generate-report","port":"reports/worker/port:generate-report","nodes":[{"id":"reports/worker/beh:generate-report/n:callee-s-get","kind":"read","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-get"},{"id":"reports/worker/beh:generate-report/n:condition-report-is-none","kind":"condition","obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-is-none","decides":["reports/worker/pred:app-tasks-generate-report-condition-report-is-none"]}],"edges":[{"to":"reports/worker/beh:generate-report/n:callee-s-get"},{"from":"reports/worker/beh:generate-report/n:callee-requests-post"},{"from":"reports/worker/beh:generate-report/n:callee-s3-put-object","to":"reports/worker/beh:generate-report/n:handler-clienterror","when":{"raises":{"package":{"pin":"reports/unit:reports/pin:botocore"},"module":"botocore.exceptions","name":"ClientError"}}},{"from":"reports/worker/beh:generate-report/n:condition-not-orders","to":"reports/worker/beh:generate-report/n:exit-break","when":"true"}]}
+    "#);
+}
+
+/// The other edges of `generate_report`'s table in the sample, and the call
+/// node of report-jobs-java's worker with the condition before it.
+#[test]
+fn a_call_node_and_the_other_edges() {
+    let worker = "reports/worker/beh:generate-report";
+    let java = "reports/worker/beh:generatereport";
+    let records = [
+        Behavior {
+            id: id(worker),
+            port: id("reports/worker/port:generate-report"),
+            nodes: vec![
+                node(
+                    worker,
+                    "loop-for-o-in-orders",
+                    NodeKind::Loop,
+                    StandsFor::Obligation(fact(
+                        "ob:app-tasks-generate-report-loop-for-o-in-orders",
+                    )),
+                ),
+                node(
+                    worker,
+                    "exit-raise",
+                    NodeKind::Exit,
+                    StandsFor::Obligation(fact("ob:app-tasks-generate-report-exit-raise")),
+                ),
+            ],
+            edges: [
+                edge(
+                    worker,
+                    Some("condition-not-orders"),
+                    Some("loop-for-o-in-orders"),
+                    Some(EdgeWhen::False),
+                ),
+                edge(worker, Some("exit-raise"), None, Some(EdgeWhen::Raise)),
+                edge(
+                    worker,
+                    Some("loop-for-o-in-orders"),
+                    Some("loop-for-o-in-orders"),
+                    Some(EdgeWhen::Iterate),
+                ),
+                edge(
+                    worker,
+                    Some("loop-for-o-in-orders"),
+                    Some("loop-while-true"),
+                    Some(EdgeWhen::Done),
+                ),
+            ]
+            .into(),
+        },
+        Behavior {
+            id: id(java),
+            port: id("reports/worker/port:generatereport"),
+            nodes: vec![node(
+                java,
+                "callee-queue-delay",
+                NodeKind::Call,
+                StandsFor::Site(fact(
+                    "site:app-reporttasks-generatereport-callee-queue-delay",
+                )),
+            )],
+            edges: [edge(
+                java,
+                Some("condition-report-getstatus-reportstatus-pending-1"),
+                Some("callee-queue-delay"),
+                Some(EdgeWhen::True),
+            )]
+            .into(),
+        },
+    ];
+    insta::assert_snapshot!(written(&records), @r#"
+    {"id":"reports/worker/beh:generate-report","port":"reports/worker/port:generate-report","nodes":[{"id":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","kind":"loop","obligation":"reports/unit:reports/ob:app-tasks-generate-report-loop-for-o-in-orders"},{"id":"reports/worker/beh:generate-report/n:exit-raise","kind":"exit","obligation":"reports/unit:reports/ob:app-tasks-generate-report-exit-raise"}],"edges":[{"from":"reports/worker/beh:generate-report/n:condition-not-orders","to":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","when":"false"},{"from":"reports/worker/beh:generate-report/n:exit-raise","when":"raise"},{"from":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","to":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","when":"iterate"},{"from":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","to":"reports/worker/beh:generate-report/n:loop-while-true","when":"done"}]}
+    {"id":"reports/worker/beh:generatereport","port":"reports/worker/port:generatereport","nodes":[{"id":"reports/worker/beh:generatereport/n:callee-queue-delay","kind":"call","site":"reports/unit:reports/site:app-reporttasks-generatereport-callee-queue-delay"}],"edges":[{"from":"reports/worker/beh:generatereport/n:condition-report-getstatus-reportstatus-pending-1","to":"reports/worker/beh:generatereport/n:callee-queue-delay","when":"true"}]}
+    "#);
+}
+
+#[test]
+fn moves_with_their_verdicts_and_evidence() {
+    let read_committed = Evidence::Isolation {
+        level: IsolationLevel::ReadCommitted,
+        from: IsolationFrom::Default(id("postgres/rule:setting-isolation-level")),
+        raises: None,
+    };
+    let status = id("reports/db/store:report/var:status");
+    let nodes = |behavior: &str, slugs: &[&str]| -> BTreeSet<Id> {
+        slugs
+            .iter()
+            .map(|slug| id(&format!("{behavior}/n:{slug}")))
+            .collect()
+    };
+    let claim = "reports/worker/beh:generate-report";
+    let requeue = "reports/worker/beh:requeue-stuck";
+    let create = "reports/api/beh:create-report";
+    let records = [
+        Move {
+            id: id(&format!("{claim}/move:callee-s-commit-0")),
+            closes: id(&format!("{claim}/n:callee-s-commit-0")),
+            nodes: nodes(
+                claim,
+                &[
+                    "callee-s-commit-0",
+                    "callee-s-get",
+                    "condition-report-is-none",
+                    "condition-report-status-reportstatus-pending-0",
+                    "write-receiver-report-status-0",
+                ],
+            ),
+            writes: BTreeSet::from([status.clone()]),
+            verdict: Verdict::NonAtomic,
+            evidence: BTreeSet::from([read_committed.clone()]),
+        },
+        Move {
+            id: id(&format!("{requeue}/move:callee-s-commit")),
+            closes: id(&format!("{requeue}/n:callee-s-commit")),
+            nodes: nodes(
+                requeue,
+                &[
+                    "callee-datetime-utcnow",
+                    "callee-s-commit",
+                    "callee-s-query-filter-all",
+                    "loop-for-report-in-stuck-0",
+                    "write-receiver-report-status",
+                ],
+            ),
+            writes: BTreeSet::from([status.clone()]),
+            verdict: Verdict::NonAtomic,
+            evidence: BTreeSet::from([read_committed.clone()]),
+        },
+        Move {
+            id: id(&format!("{create}/move:callee-s-commit")),
+            closes: id(&format!("{create}/n:callee-s-commit")),
+            nodes: nodes(
+                create,
+                &[
+                    "callee-s-add",
+                    "callee-s-commit",
+                    "callee-s-query-filter-by-one-or-none",
+                    "callee-uuid-uuid4",
+                    "condition-existing",
+                    "condition-req-end-req-start-days-366",
+                ],
+            ),
+            writes: BTreeSet::from([status]),
+            verdict: Verdict::Guarded,
+            evidence: BTreeSet::from([
+                read_committed,
+                Evidence::Unique {
+                    fields: BTreeSet::from(["idempotency_key".to_owned()]),
+                    raises: External {
+                        package: Package::Pin(fact("pin:sqlalchemy")),
+                        module: "sqlalchemy.exc".to_owned(),
+                        name: "IntegrityError".to_owned(),
+                    },
+                },
+            ]),
+        },
+    ];
+    insta::assert_snapshot!(written(&records), @r#"
+    {"id":"reports/api/beh:create-report/move:callee-s-commit","closes":"reports/api/beh:create-report/n:callee-s-commit","nodes":["reports/api/beh:create-report/n:callee-s-add","reports/api/beh:create-report/n:callee-s-commit","reports/api/beh:create-report/n:callee-s-query-filter-by-one-or-none","reports/api/beh:create-report/n:callee-uuid-uuid4","reports/api/beh:create-report/n:condition-existing","reports/api/beh:create-report/n:condition-req-end-req-start-days-366"],"writes":["reports/db/store:report/var:status"],"verdict":"guarded","evidence":[{"isolation":{"level":"read-committed","from":{"default":"postgres/rule:setting-isolation-level"}}},{"unique":{"fields":["idempotency_key"],"raises":{"package":{"pin":"reports/unit:reports/pin:sqlalchemy"},"module":"sqlalchemy.exc","name":"IntegrityError"}}}]}
+    {"id":"reports/worker/beh:generate-report/move:callee-s-commit-0","closes":"reports/worker/beh:generate-report/n:callee-s-commit-0","nodes":["reports/worker/beh:generate-report/n:callee-s-commit-0","reports/worker/beh:generate-report/n:callee-s-get","reports/worker/beh:generate-report/n:condition-report-is-none","reports/worker/beh:generate-report/n:condition-report-status-reportstatus-pending-0","reports/worker/beh:generate-report/n:write-receiver-report-status-0"],"writes":["reports/db/store:report/var:status"],"verdict":"non-atomic","evidence":[{"isolation":{"level":"read-committed","from":{"default":"postgres/rule:setting-isolation-level"}}}]}
+    {"id":"reports/worker/beh:requeue-stuck/move:callee-s-commit","closes":"reports/worker/beh:requeue-stuck/n:callee-s-commit","nodes":["reports/worker/beh:requeue-stuck/n:callee-datetime-utcnow","reports/worker/beh:requeue-stuck/n:callee-s-commit","reports/worker/beh:requeue-stuck/n:callee-s-query-filter-all","reports/worker/beh:requeue-stuck/n:loop-for-report-in-stuck-0","reports/worker/beh:requeue-stuck/n:write-receiver-report-status"],"writes":["reports/db/store:report/var:status"],"verdict":"non-atomic","evidence":[{"isolation":{"level":"read-committed","from":{"default":"postgres/rule:setting-isolation-level"}}}]}
+    "#);
+}
+
+/// The rest of the evidence: the sample's serializable level and locked
+/// read, a conditional update and a version column; and a move that gives
+/// no state variable a value.
+#[test]
+fn evidence_of_every_kind() {
+    let raises = |module: &str, name: &str| External {
+        package: Package::Pin(fact("pin:sqlalchemy")),
+        module: module.to_owned(),
+        name: name.to_owned(),
+    };
+    let claim = "reports/worker/beh:generate-report";
+    let records = [Move {
+        id: id(&format!("{claim}/move:callee-s-commit-0")),
+        closes: id(&format!("{claim}/n:callee-s-commit-0")),
+        nodes: BTreeSet::from([id(&format!("{claim}/n:callee-s-commit-0"))]),
+        writes: BTreeSet::new(),
+        verdict: Verdict::Guarded,
+        evidence: BTreeSet::from([
+            Evidence::Isolation {
+                level: IsolationLevel::Serializable,
+                from: IsolationFrom::Setting(fact("setting:sqlalchemy-isolation-level")),
+                raises: Some(raises("sqlalchemy.exc", "OperationalError")),
+            },
+            Evidence::Lock {
+                node: id(&format!("{claim}/n:callee-s-get")),
+            },
+            Evidence::Conditional {
+                node: id(&format!("{claim}/n:callee-s-query-update")),
+            },
+            Evidence::Version {
+                field: "version".to_owned(),
+                raises: raises("sqlalchemy.orm.exc", "StaleDataError"),
+            },
+        ]),
+    }];
+    insta::assert_snapshot!(written(&records), @r#"{"id":"reports/worker/beh:generate-report/move:callee-s-commit-0","closes":"reports/worker/beh:generate-report/n:callee-s-commit-0","nodes":["reports/worker/beh:generate-report/n:callee-s-commit-0"],"verdict":"guarded","evidence":[{"isolation":{"level":"serializable","from":{"setting":"reports/unit:reports/setting:sqlalchemy-isolation-level"},"raises":{"package":{"pin":"reports/unit:reports/pin:sqlalchemy"},"module":"sqlalchemy.exc","name":"OperationalError"}}},{"lock":{"node":"reports/worker/beh:generate-report/n:callee-s-get"}},{"conditional":{"node":"reports/worker/beh:generate-report/n:callee-s-query-update"}},{"version":{"field":"version","raises":{"package":{"pin":"reports/unit:reports/pin:sqlalchemy"},"module":"sqlalchemy.orm.exc","name":"StaleDataError"}}}]}"#);
 }
