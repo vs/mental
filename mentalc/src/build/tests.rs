@@ -37,6 +37,7 @@ fn the_gaps_of_every_unit_print_largest_first_and_are_written_sorted() {
         left_out: Vec::new(),
     };
     let stage_two = StageTwo {
+        files: Vec::new(),
         sites: Sites {
             sites: Vec::new(),
             anchors: Vec::new(),

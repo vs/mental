@@ -28,7 +28,8 @@ fn every_code_has_a_stable_name_and_a_severity() {
         .collect();
     assert_eq!(
         lines.join("\n"),
-        r#"Warning {"code":"config-optional","message":"m"}
+        r#"Error {"code":"anchor-broken","message":"m"}
+Warning {"code":"config-optional","message":"m"}
 Error {"code":"declaration-symbol-missing","message":"m"}
 Error {"code":"declaration-version","message":"m"}
 Error {"code":"entry-missing","message":"m"}
@@ -43,12 +44,16 @@ Error {"code":"lock-version-unknown","message":"m"}
 Error {"code":"module-missing","message":"m"}
 Warning {"code":"module-missing-unreached","message":"m"}
 Warning {"code":"module-optional","message":"m"}
+Warning {"code":"move-race","message":"m"}
+Warning {"code":"outcome-unhandled","message":"m"}
 Error {"code":"pack-invalid","message":"m"}
 Error {"code":"pack-missing","message":"m"}
 Error {"code":"project-invalid","message":"m"}
 Error {"code":"project-missing","message":"m"}
 Error {"code":"python-version-unknown","message":"m"}
+Error {"code":"reference-missing","message":"m"}
 Error {"code":"site-unresolved","message":"m"}
+Warning {"code":"state-stranded","message":"m"}
 Warning {"code":"syntax-error","message":"m"}"#
     );
 }

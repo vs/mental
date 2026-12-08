@@ -10,6 +10,9 @@ use crate::{Id, Lines};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Code {
+    /// An anchor of a stage 2 or 3 record points at a file the build did
+    /// not read, or at lines past its end.
+    AnchorBroken,
     /// Every read of a configuration value has a default.
     ConfigOptional,
     /// A declaration names a symbol the installed version of its package
@@ -53,6 +56,12 @@ pub enum Code {
     /// guards names a module found neither under a root nor in the
     /// environment, so the handler runs instead.
     ModuleOptional,
+    /// Prediction: another activation can change what a non-atomic move
+    /// read between its read and its write.
+    MoveRace,
+    /// Prediction: an outcome the store gives a move from its state, such
+    /// as a unique conflict, leaves the behavior.
+    OutcomeUnhandled,
     /// A pack in a store does not read, or is in a format this build does
     /// not read.
     PackInvalid,
@@ -66,8 +75,13 @@ pub enum Code {
     ProjectMissing,
     /// Neither `.python-version` nor the environment states a Python version.
     PythonVersionUnknown,
+    /// A stage 3 record names a record the model does not hold.
+    ReferenceMissing,
     /// A site an entry point can reach has no target, and no fact closes it.
     SiteUnresolved,
+    /// Prediction: a state has an exit that is not sure to come after some
+    /// way in, so a row can stay in it.
+    StateStranded,
     /// A file does not parse; the recovered tree is used.
     SyntaxError,
 }
@@ -80,7 +94,8 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 22] = [
+    pub const ALL: [Code; 27] = [
+        Code::AnchorBroken,
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
@@ -96,19 +111,24 @@ impl Code {
         Code::ModuleMissing,
         Code::ModuleMissingUnreached,
         Code::ModuleOptional,
+        Code::MoveRace,
+        Code::OutcomeUnhandled,
         Code::PackInvalid,
         Code::PackMissing,
         Code::ProjectInvalid,
         Code::ProjectMissing,
         Code::PythonVersionUnknown,
+        Code::ReferenceMissing,
         Code::SiteUnresolved,
+        Code::StateStranded,
         Code::SyntaxError,
     ];
 
     #[must_use]
     pub fn severity(self) -> Severity {
         match self {
-            Code::DeclarationSymbolMissing
+            Code::AnchorBroken
+            | Code::DeclarationSymbolMissing
             | Code::DeclarationVersion
             | Code::EntryMissing
             | Code::EnvironmentMissing
@@ -123,12 +143,16 @@ impl Code {
             | Code::ProjectInvalid
             | Code::ProjectMissing
             | Code::PythonVersionUnknown
+            | Code::ReferenceMissing
             | Code::SiteUnresolved => Severity::Error,
             Code::ConfigOptional
             | Code::IsolationRepeated
             | Code::IsolationUnknownUnreached
             | Code::ModuleMissingUnreached
             | Code::ModuleOptional
+            | Code::MoveRace
+            | Code::OutcomeUnhandled
+            | Code::StateStranded
             | Code::SyntaxError => Severity::Warning,
         }
     }

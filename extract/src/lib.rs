@@ -4,6 +4,7 @@
 
 mod anchor;
 mod build;
+mod checks;
 mod mechanical;
 mod pack;
 mod python;
@@ -11,6 +12,7 @@ mod python;
 pub use build::{
     BuildModel, LeftOut, Member, ProjectFiles, Root, Workspace, build_model, workspace,
 };
+pub use checks::check;
 pub use mechanical::{Mechanical, mechanical};
 pub use pack::{
     DeclarationError, Declared, Generated, Installed, generate_database, read_declaration,

@@ -13,7 +13,7 @@ use std::process::Command;
 
 use mental_extract::{
     Analysis, Declaration, Declared, DistRecord, Environment, Facts, Generated, LeftOut,
-    PythonFile, Reached, ResolveError, Sites, UsedPack, analyse, mechanical, reached_packs,
+    PythonFile, Reached, ResolveError, Sites, UsedPack, analyse, check, mechanical, reached_packs,
     read_declaration,
 };
 use mental_model::{
@@ -1100,6 +1100,65 @@ fn r4_the_claim_and_requeue_stuck_are_non_atomic_moves() {
         let reference = fs::read_to_string(project.dir.join("model/move.jsonl"))
             .expect("the reference has its moves");
         assert_eq!(jsonl::write(&derived.moves), reference);
+    });
+}
+
+/// Step 9 of milestone 3 (F-S11): the checks predict report-jobs' four
+/// findings and no other: the duplicate claim and `requeue_stuck`'s
+/// overwrite, the unique conflict `create_report` answers with an error,
+/// and the `PENDING` row left when queueing fails; every reference and
+/// anchor holds.
+#[test]
+fn r4_report_jobs_predicts_its_four_findings() {
+    let Some(project) = report_jobs() else {
+        return;
+    };
+    with_report_jobs_packs(&project, None, |analysis, _, generated| {
+        let facts = stage_3_facts(analysis, generated);
+        let sites = analysis.sites();
+        let derived = mechanical(&facts, &sites.sites);
+        let files: Vec<PythonFile> = project
+            .files
+            .iter()
+            .map(|(path, text)| PythonFile { path, text })
+            .collect();
+        let found = check(&derived, &facts, sites, &files);
+        let listed: Vec<(Code, &str)> = found
+            .iter()
+            .map(|diagnostic| {
+                (
+                    diagnostic.code,
+                    diagnostic.id.as_ref().map_or("", Id::as_str),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (
+                    Code::OutcomeUnhandled,
+                    "reports/api/beh:create-report/move:callee-s-commit"
+                ),
+                (
+                    Code::StateStranded,
+                    "reports/db/store:report/var:status/machine:status"
+                ),
+                (
+                    Code::MoveRace,
+                    "reports/worker/beh:generate-report/move:callee-s-commit-0"
+                ),
+                (
+                    Code::MoveRace,
+                    "reports/worker/beh:requeue-stuck/move:callee-s-commit"
+                ),
+            ],
+            "{found:#?}"
+        );
+        assert!(found[0].message.contains("sqlalchemy.exc.IntegrityError"));
+        assert!(found[1].message.contains("can stay PENDING for good"));
+        for diagnostic in &found {
+            assert!(diagnostic.message.starts_with("prediction: "));
+        }
     });
 }
 

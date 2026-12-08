@@ -11,6 +11,8 @@ use mental_model::{
     Anchor, Behavior, Entity, Machine, Move, Port, Predicate, Site, StateVar, Store,
 };
 
+pub(crate) use entities::handler;
+
 use crate::python::Facts;
 
 /// The records of stage 3, with the anchor of each that stands at one place.

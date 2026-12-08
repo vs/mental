@@ -107,6 +107,7 @@ fn stage_two(
         .collect();
     let stores = Stores::new(dir, home);
     let mut found = StageTwo {
+        files: Vec::new(),
         sites: Sites {
             sites: Vec::new(),
             anchors: Vec::new(),
@@ -182,6 +183,7 @@ fn stage_two(
             found.facts.guards.database = Some(default);
         }
         found.facts.stored.extend(facts.stored);
+        found.files.extend(sources.files);
     }
     Ok(found)
 }

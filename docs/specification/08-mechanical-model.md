@@ -51,7 +51,7 @@ Moves are the first rung of the level ladder ([11](11-levels.md#11-stage-6-level
 
 ## 8.2 Static checks
 
-**Codes and rules: Proposed, pending the owner's yes (milestone 3 step 1).**
+**Codes and rules: Proposed, pending the owner's yes (milestone 3 step 1). Built (milestone 3 step 9): `mentalc build` runs the checks after stage 3 and predicts report-jobs' four findings.**
 
 | Check | Code | Rule | Finds in report-jobs |
 |---|---|---|---|
