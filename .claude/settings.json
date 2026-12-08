@@ -15,14 +15,7 @@
       "Bash(git log:*)",
       "Bash(git status:*)",
       "Bash(mise run:*)",
-      "Bash(rustfmt --edition:*)",
-      "Bash(pnpm add:*)",
-      "Bash(pnpm biome:*)",
-      "Bash(pnpm depcruise:*)",
-      "Bash(pnpm install:*)",
-      "Bash(pnpm knip:*)",
-      "Bash(pnpm tsc:*)",
-      "Bash(pnpm vitest:*)"
+      "Bash(rustfmt --edition:*)"
     ],
     "deny": [
       "Bash(git push --force:*)",

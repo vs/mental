@@ -53,24 +53,6 @@ cargo test
 cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc -- build
 ```
 
-### mentaldbg (`mentaldbg/`)
-
-```sh
-cd mentaldbg
-cargo fetch
-cargo test
-mise run viewer
-```
-
-### viewer (`viewer/`)
-
-```sh
-cd viewer
-pnpm install
-pnpm vitest run
-mise run viewer
-```
-
 See [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.
 
 ## Documentation

@@ -86,7 +86,6 @@ Sections 1 to 4 are below; sections 5 to 15 are one file each in [specification/
 
 - The tools talk through files in a specified format ([7.5](specification/07-model.md#75-storage)), so each can be built and tested alone.
 - All three are written in Rust in one workspace. `mentalc` and `mentalvm` never depend on each other, and `mentaldbg` depends on neither.
-- **`mentaldbg` begins as the viewer's core** (owner choice, 2026-11-29): a library with no I/O that turns a model's files and the source files its anchors name into a **snapshot**, natively and as WebAssembly ([13](specification/13-mentaldbg.md#13-mentaldbg-and-the-viewer)). The debugger grows around it.
 - **Checks that need a run belong to `mentalvm`.** `mentalc` runs only static checks. `mentalvm check` runs the ones that need the interpreter and adds its diagnostics to the same file.
 - The LLM is a setting of the compiler: by default the user's own coding agent answers `mentalc`'s tasks ([9.3](specification/09-llm.md#93-llm-backends)).
 - **The product's primary name is `mentalvm`** (owner choice, 2026-11-26): it is the name of the website, at `mentalvm.dev`, `mentalvm.app` or `mentalvm.ai`, and the one the product is published under. "Mental" stays the name of the product family (Mental for Claude Code, Mental for Codex, Mental Desktop) and of the project in these docs; `mentalvm` is the name it is published under. `mentalc` and `mentaldbg` keep their jobs and names as tools of it. Which of the three is used is not settled; none was registered on 2026-11-26.
@@ -122,8 +121,6 @@ Three properties of this order:
 | `mentalc check` | re-runs the static checks on an existing model without calling an LLM |
 | `mentalc task next`, `mentalc task submit` | the task protocol of the `agent` backend ([9.3](specification/09-llm.md#93-llm-backends)); also offered as MCP tools by `mentalc mcp` |
 | `mentalvm run`, `explore`, `replay`, `check` | one run; a bounded search; a stored schedule replayed; the checks that need the interpreter |
-| `mentaldbg serve [DIR] [--port N] [--ui DIR]` | serves the viewer and the project's files on 127.0.0.1 and prints the URL to open; see [13](specification/13-mentaldbg.md#13-mentaldbg-and-the-viewer) |
-| `mentaldbg schema snapshot`, `mentaldbg schema project`, `mentaldbg schema revision` | prints the JSON Schema of the snapshot, of a project's files as `serve` hands them over, or of the revision it answers; `mise run generate` writes the viewer's TypeScript types from it |
 
 Every command has a `--json` form. `--offline` forbids every LLM call: answers come from the cache only, and a miss is an error. Human-written input is TOML, tool output is JSON or JSONL.
 

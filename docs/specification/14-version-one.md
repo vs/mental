@@ -28,7 +28,7 @@
 | 6 | **Levels.** Step classes, the step map, names, charters, the pair check | the race is shown at the goal level as "delivered twice" and its cause at the move level | names |
 | 7 | **Debugger.** Sessions, the terminal debugger, MCP tools | a person and an agent step the witness together | no |
 
-The viewer's model half does not wait for these milestones: it shows the model as far as the milestones have built it, and a kind a milestone adds gets its mapping in the snapshot then ([specification](../alpha/features/2026-11-29-model-viewer/specification.md); `mise run viewer`). Its trace half follows milestone 7.
+The viewer follows milestone 7 ([13](13-mentaldbg.md#13-mentaldbg-and-the-viewer)).
 
 ## 14.3 What to measure along the way
 

@@ -392,36 +392,6 @@
         "ml": false,
         "nontrivial_logic": true
       }
-    },
-    {
-      "name": "mentaldbg",
-      "path": "mentaldbg",
-      "kind": "cli",
-      "stack": "rust",
-      "run": "mise run viewer",
-      "traits": {
-        "has_ui": false,
-        "deployed": false,
-        "network_calls": false,
-        "persisted_data": false,
-        "ml": false,
-        "nontrivial_logic": true
-      }
-    },
-    {
-      "name": "viewer",
-      "path": "viewer",
-      "kind": "frontend",
-      "stack": "typescript",
-      "run": "mise run viewer",
-      "traits": {
-        "has_ui": true,
-        "deployed": false,
-        "network_calls": true,
-        "persisted_data": false,
-        "ml": false,
-        "nontrivial_logic": true
-      }
     }
   ],
   "testing": {
@@ -445,22 +415,6 @@
         "levels": [
           "unit",
           "integration",
-          "end-to-end",
-          "contract"
-        ]
-      },
-      {
-        "name": "mentaldbg",
-        "levels": [
-          "unit",
-          "integration",
-          "contract"
-        ]
-      },
-      {
-        "name": "viewer",
-        "levels": [
-          "unit",
           "end-to-end",
           "contract"
         ]
@@ -584,16 +538,6 @@
         "name": "mentalc",
         "artifact": "binary",
         "hosting": ""
-      },
-      {
-        "name": "mentaldbg",
-        "artifact": "binary",
-        "hosting": ""
-      },
-      {
-        "name": "viewer",
-        "artifact": "static-site",
-        "hosting": ""
       }
     ]
   },
@@ -711,20 +655,6 @@
           "model",
           "extract"
         ]
-      },
-      {
-        "name": "mentaldbg",
-        "responsibility": "Shows a model: its core turns the files of .mental/ and the anchored source into a snapshot, natively and as WebAssembly, with no I/O; its serve command hands a project's files to the viewer on localhost.",
-        "calls": [
-          "model"
-        ]
-      },
-      {
-        "name": "viewer",
-        "responsibility": "Draws a snapshot in the browser: runs the core in a worker, indexes the snapshot, places it with a stage provider, draws it in a skin and shows the tree, details and code beside the picture.",
-        "calls": [
-          "mentaldbg"
-        ]
       }
     ],
     "contracts": {
@@ -736,9 +666,7 @@
         "model/src/anchor.rs",
         "model/src/guard.rs",
         "model/src/diagnostic.rs",
-        "model/src/jsonl.rs",
-        "mentaldbg/src/snapshot.rs",
-        "viewer/src/contract/**"
+        "model/src/jsonl.rs"
       ]
     },
     "glossary": [
@@ -789,14 +717,6 @@
       {
         "name": "mentalc",
         "format": "message-and-exit-code"
-      },
-      {
-        "name": "mentaldbg",
-        "format": "message-and-exit-code"
-      },
-      {
-        "name": "viewer",
-        "format": "user-message"
       }
     ],
     "categories": [

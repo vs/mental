@@ -2,7 +2,7 @@
 # on purpose, add it under [default.extend-words], e.g. `ser = "ser"`.
 
 [files]
-extend-exclude = [".claude/alpha/state/", ".claude/alpha/notes/", ".claude/settings.local.json", ".claude/worktrees/", ".DS_Store", ".claude/alpha/hooks/__pycache__/", ".claude/alpha/checks/__pycache__/", ".env", ".env.*", "**/.env", "**/.env.*", "/target/", "model/**/coverage.xml", "extract/**/coverage.xml", "mentalc/**/coverage.xml", "mentaldbg/**/coverage.xml", "viewer/**/node_modules/", "viewer/**/dist/", "viewer/**/coverage/", "Cargo.lock", "viewer/pnpm-lock.yaml", "CHANGELOG.md", "docs/research/*/experiments/results/"]
+extend-exclude = [".claude/alpha/state/", ".claude/alpha/notes/", ".claude/settings.local.json", ".claude/worktrees/", ".DS_Store", ".claude/alpha/hooks/__pycache__/", ".claude/alpha/checks/__pycache__/", ".env", ".env.*", "**/.env", "**/.env.*", "/target/", "model/**/coverage.xml", "extract/**/coverage.xml", "mentalc/**/coverage.xml", "Cargo.lock", "CHANGELOG.md", "docs/research/*/experiments/results/"]
 
 [default]
 # Commit hashes in research notes and tables, such as `04ba6b7`.

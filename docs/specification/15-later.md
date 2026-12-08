@@ -13,7 +13,7 @@
 | **Reading commits without a checkout; several repositories; sharing models; a pack registry** | — |
 | **Deployment** | artifacts, launches, configuration inputs and replica counts, read from Dockerfiles and compose files; the chain from source to running process, checked against a deployed artifact's digest; a space of alternative deployments |
 | **Observed traces** | aligning logs and tracing data with model steps |
-| **The viewer's trace half; the desktop product; more languages** | The model half is built ([13](13-mentaldbg.md#13-mentaldbg-and-the-viewer)). On a generated model of 5,000 sites its first picture takes 0.7 s, but the whole picture waits 3.8 s on a first visit for a 546-box container's layout; a reload uses the kept layout ([measured](../alpha/features/2026-11-29-model-viewer/research.md#6-measured)). Java's sites are decided ([6.7](06-packs.md#67-java-sites)) and [`examples/report-jobs-java`](../../examples/report-jobs-java) has its reference and its checker is chosen, a thin tool on javac; its build model is open |
+| **The viewer; the desktop product; more languages** | The first viewer was deleted (2026-12-08) and is designed again ([13](13-mentaldbg.md#13-mentaldbg-and-the-viewer)). Java's sites are decided ([6.7](06-packs.md#67-java-sites)) and [`examples/report-jobs-java`](../../examples/report-jobs-java) has its reference and its checker is chosen, a thin tool on javac; its build model is open |
 
 ## 15.2 Experiments
 
@@ -34,7 +34,6 @@
 - Whether the default component split matches how developers see their project.
 - How precisely a field can be followed through serialization, and what is shown when the trail is lost.
 - Database isolation below the verdicts of [8.1](08-mechanical-model.md#81-moves-and-verdicts): how READ COMMITTED re-checks a row and what a snapshot sees belong to the Postgres pack's own lower level, with milestone 5 (F-Z4). Which level makes a transaction sufficient is decided (2026-12-07).
-- The viewer's UI, accessibility, performance and auth are not settled; each is a session of its own ([alpha specification](../alpha/specification.md#not-settled-yet)).
 - What the viewer looks like.
 - Whether the result is easier for a person. Every reader measured so far was an LLM.
 

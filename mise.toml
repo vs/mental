@@ -19,72 +19,8 @@ typos = "1.52.0"
 rumdl = "0.3.2"
 lychee = "0.24.2"
 "github:agent-sh/agnix" = "0.61.0"
-# `generate` runs the viewer's contract script, in CI's repository job too.
-node = "26.13.1"
-pnpm = "12.21.0"
-# Writes the JavaScript glue of mentaldbg's WebAssembly core; its version
-# must equal the wasm-bindgen crate's in Cargo.lock.
-"github:wasm-bindgen/wasm-bindgen" = "0.2.130"
 
 [tasks]
-
-[tasks.generate]
-description = "Write the viewer's contract from mentaldbg's types"
-run = [
-  "cargo run --quiet -p mental-mentaldbg -- schema snapshot > viewer/src/contract/snapshot.schema.json",
-  "cargo run --quiet -p mental-mentaldbg -- schema project > viewer/src/contract/project.schema.json",
-  "cargo run --quiet -p mental-mentaldbg -- schema revision > viewer/src/contract/revision.schema.json",
-  "pnpm --dir viewer install --frozen-lockfile",
-  "pnpm --dir viewer contract",
-  # The core as WebAssembly, in a target folder of its own, with the cargo
-  # home remapped out of its bytes. Cargo also mixes the host into its crate
-  # hashes, so the committed bytes are x86_64-unknown-linux-gnu's, as CI
-  # builds them: any other host builds in the pinned Rust image.
-  '''
-  build="cargo build --quiet --release --lib -p mental-mentaldbg --target wasm32-unknown-unknown --no-default-features --features wasm"
-  host=$(rustc -vV | sed -n 's/^host: //p')
-  if [ "$host" = "x86_64-unknown-linux-gnu" ]; then
-    CARGO_TARGET_DIR=target/wasm RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" $build
-  elif command -v docker >/dev/null; then
-    docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
-      -v mental-cargo-registry:/usr/local/cargo/registry -v mental-rustup-1.99.1:/usr/local/rustup \
-      -e CARGO_TARGET_DIR=target/wasm -e RUSTFLAGS=--remap-path-prefix=/usr/local/cargo=/cargo \
-      rust:1.99.1@sha256:3ddd9771c00ed2c214d75ba497ad28691ebeaf2279476068dd191cf39b4be033 $build
-  else
-    echo "building the viewer's core on $host needs Docker, since its bytes must equal CI's x86_64-unknown-linux-gnu build; install Docker and run the task again" >&2
-    exit 1
-  fi
-  ''',
-  "wasm-bindgen --target web --out-dir viewer/src/core/pkg target/wasm/wasm32-unknown-unknown/release/mentaldbg.wasm",
-]
-
-[tasks.viewer]
-description = "Build report-jobs' model and the viewer, then serve them on 127.0.0.1"
-depends = ["generate"]
-run = [
-  "cd examples/report-jobs && uv sync --locked && cargo run --quiet -p mental-mentalc -- build",
-  "pnpm --dir viewer exec vite build",
-  "cargo run --quiet -p mental-mentaldbg -- serve examples/report-jobs --ui viewer/dist",
-]
-
-[tasks."viewer:e2e"]
-description = "Drive the built viewer through the real mentaldbg serve, in this machine's Chrome"
-depends = ["generate"]
-run = [
-  "cargo build --quiet -p mental-mentaldbg",
-  "pnpm --dir viewer exec vite build",
-  "pnpm --dir viewer exec playwright test",
-]
-
-[tasks."viewer:bench"]
-description = "Measure the built viewer and the native core on a generated model of 5,000 sites"
-depends = ["generate"]
-run = [
-  "cargo build --quiet -p mental-mentaldbg",
-  "pnpm --dir viewer exec vite build",
-  "pnpm --dir viewer exec playwright test --config bench/playwright.config.ts",
-  "cargo run --quiet --release -p mental-mentaldbg --example bench -- target/bench/project",
-]
 
 [tasks."check:actions"]
 run = "jactionlint"
@@ -93,7 +29,7 @@ run = "jactionlint"
 run = "python3 .claude/alpha/checks/secret_scan.py betterleaks dir --no-banner --no-color --config .betterleaks.toml"
 
 [tasks."check:vulns"]
-run = "osv-scanner scan source --no-ignore . viewer"
+run = "osv-scanner scan source --no-ignore ."
 
 [tasks."check:typos"]
 run = "typos"
@@ -128,20 +64,10 @@ run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps
 dir = "mentalc"
 run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
 
-[tasks."check:component:mentaldbg"]
-dir = "mentaldbg"
-# `generate` rewrites the contract and the core these tests read.
-depends = ["generate"]
-run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
-
-[tasks."check:component:viewer"]
-dir = "viewer"
-depends = ["generate"]
-run = ["pnpm install", "pnpm biome format .", "pnpm biome lint --error-on-warnings .", "pnpm tsc --noEmit", "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .", "pnpm vitest run"]
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
-depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:review-dates", "generate"]
+depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:review-dates"]
 
 [tasks.scheduled]
 description = "Run the repository checks CI runs on a schedule"
@@ -149,4 +75,4 @@ depends = ["check:vulns", "check:links-online", "check:review-dates"]
 
 [tasks.check]
 description = "Run the pull-request checks and every component's checks"
-depends = ["ci", "check:component:model", "check:component:extract", "check:component:mentalc", "check:component:mentaldbg", "check:component:viewer"]
+depends = ["ci", "check:component:model", "check:component:extract", "check:component:mentalc"]
