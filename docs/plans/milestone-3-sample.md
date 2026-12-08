@@ -1,6 +1,6 @@
 # Milestone 3: a sample of the stage 3 records
 
-**Status:** proposed, 2026-12-07, pending the owner's yes (milestone 3 step 1). A sample written by hand to settle the fields of the stage 3 records, and the stage 2 fields they need, before the whole reference is written, as [milestone 2's sample](milestone-2-sample.md) did for the facts. It covers [report-jobs](../../examples/report-jobs/src/app/): `generate_report` as one behavior with every node and edge, its claim and `requeue_stuck`'s write as moves, `Report.status` with its machine, the predicates `generate_report` decides, the port `POST /reports`, the entities and the store `reports`, the insert of `s.add(report)`, and the four findings the checks predict; then [report-jobs-java](../../examples/report-jobs-java/src/main/java/app/)'s worker. The whole reference, written from it by the specification's rules, is in each example's `model/` folder (milestone 3 step 3); where the two differ, the reference is what the rules give. The fields it settles are in [specification 6.5, 6.6, 7.2, 8.1 to 8.3](../specification/08-mechanical-model.md#83-records).
+**Status:** decided by the owner, 2026-12-08 (proposed 2026-12-07). A sample written by hand to settle the fields of the stage 3 records, and the stage 2 fields they need, before the whole reference is written, as [milestone 2's sample](milestone-2-sample.md) did for the facts. It covers [report-jobs](../../examples/report-jobs/src/app/): `generate_report` as one behavior with every node and edge, its claim and `requeue_stuck`'s write as moves, `Report.status` with its machine, the predicates `generate_report` decides, the port `POST /reports`, the entities and the store `reports`, the insert of `s.add(report)`, and the four findings the checks predict; then [report-jobs-java](../../examples/report-jobs-java/src/main/java/app/)'s worker. The whole reference, written from it by the specification's rules, is in each example's `model/` folder (milestone 3 step 3); where the two differ, the reference is what the rules give. The fields it settles are in [specification 6.5, 6.6, 7.2, 8.1 to 8.3](../specification/08-mechanical-model.md#83-records).
 
 **How it is written.** A stored record is one line with full IDs; the lines below are wrapped, and they shorten IDs by two prefixes: `U/` stands for `reports/unit:reports/`, and inside a behavior's or a move's record `B/` stands for that behavior's own ID. Line numbers are those of the files linked above.
 
@@ -191,7 +191,7 @@ The machine of `status` has the transition from no row and one per value each of
   … five more, in the order of the table]}
 ```
 
-Without the second rule, the writes of lines 50 and 57 would start from any value, and a `DONE` row would seem a legal place for them; the code relies on having written `RUNNING` itself. The same rule gives `requeue_stuck`'s write, which is in a loop, a transition from `PENDING`: the rule does not tell one turn's row from the next. A transition to its own value is then no exit of its state, or it would make `PENDING`'s exit sure and the stranded row would not be predicted (proposed, pending the owner's yes).
+Without the second rule, the writes of lines 50 and 57 would start from any value, and a `DONE` row would seem a legal place for them; the code relies on having written `RUNNING` itself. The same rule gives `requeue_stuck`'s write, which is in a loop, a transition from `PENDING`: the rule does not tell one turn's row from the next. A transition to its own value is then no exit of its state, or it would make `PENDING`'s exit sure and the stranded row would not be predicted (decided by the owner, 2026-12-08).
 
 ## 4. Predicates
 
@@ -428,7 +428,7 @@ The Java reference is checked for form and anchors only. Two of the checks could
 
 ## 10. What the sample showed
 
-Points where the plan's proposal did not fit, each with what the sample does; the owner's yes is pending on all of them.
+Points where the plan's proposal did not fit, each with what the sample does; all of them decided by the owner, 2026-12-08.
 
 1. **Order and nesting are a fact of their own.** A field on each effect and obligation cannot say how `report is None or report.status != PENDING` combines its two operands, where a `try` with no obligation begins, or that a conditional expression decides before its write. A `flow` per function says all three.
 2. **Tests need their comparison.** Machines start a transition from the value a test established, and the obligation's slug has lost the operator. A condition has `text` and `compares`; a query filter is the same test inside the store and gets the same form.
