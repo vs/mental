@@ -180,3 +180,44 @@ fn a_way_in_no_behavior_makes_has_no_sure_exit() {
     fixture.effect("load").transition("DONE", "PENDING", "load");
     assert_eq!(fixture.checked(), [stranded("the write at src/load.py:1")]);
 }
+
+#[test]
+fn a_self_transition_is_no_exit() {
+    let mut fixture = queued(
+        &["send queue>work"],
+        &["commit>queue", "queue>-", "queue>-:raises"],
+    );
+    fixture
+        .behavior(
+            "command",
+            "touch",
+            &["write keep", "flush save"],
+            &["->keep", "keep>save", "save>-"],
+        )
+        .transition("PENDING", "PENDING", "keep");
+    assert_eq!(
+        fixture.checked(),
+        [stranded("the insert at src/add.py:1 in create")]
+    );
+}
+
+#[test]
+fn a_self_transition_is_no_way_in() {
+    let mut fixture = Fixture::new();
+    fixture
+        .behavior(
+            "task",
+            "touch",
+            &["write keep", "flush save"],
+            &["->keep", "keep>save", "save>-"],
+        )
+        .behavior(
+            "task",
+            "work",
+            &["write claim", "flush done"],
+            &["->claim", "claim>done", "done>-"],
+        )
+        .transition("PENDING", "PENDING", "keep")
+        .transition("PENDING", "RUNNING", "claim");
+    assert_eq!(fixture.checked(), Vec::<String>::new());
+}

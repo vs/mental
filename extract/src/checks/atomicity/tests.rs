@@ -148,3 +148,31 @@ fn a_move_that_read_any_value_races_every_change_of_a_row() {
         ]
     );
 }
+
+#[test]
+fn a_change_from_any_value_is_no_rival_of_an_insert() {
+    let mut fixture = Fixture::new();
+    fixture
+        .behavior(
+            "command",
+            "create",
+            &["read find", "write add", "flush insert"],
+            &["->find", "find>add", "add>insert", "insert>-"],
+        )
+        .behavior(
+            "command",
+            "reset",
+            &["write reset", "flush keep"],
+            &["->reset", "reset>keep", "keep>-"],
+        )
+        .transition("none", "PENDING", "add")
+        .transition("any", "DONE", "reset")
+        .r#move(
+            "create",
+            "insert",
+            &["find", "add"],
+            Verdict::NonAtomic,
+            &[],
+        );
+    assert_eq!(fixture.checked(), Vec::<String>::new());
+}
