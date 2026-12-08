@@ -87,7 +87,7 @@ Sections 1 to 4 are below; sections 5 to 15 are one file each in [specification/
 - The tools talk through files in a specified format ([7.5](specification/07-model.md#75-storage)), so each can be built and tested alone.
 - All three are written in Rust in one workspace. `mentalc` and `mentalvm` never depend on each other, and `mentaldbg` depends on neither.
 - **Checks that need a run belong to `mentalvm`.** `mentalc` runs only static checks. `mentalvm check` runs the ones that need the interpreter and adds its diagnostics to the same file.
-- The LLM is a setting of the compiler: by default the user's own coding agent answers `mentalc`'s tasks ([9.3](specification/09-llm.md#93-llm-backends)).
+- The LLM is a setting of the compiler: by default the user's own coding agent, run headless by `mentalc` with a fresh context for each call, answers `mentalc`'s tasks ([9.3](specification/09-llm.md#93-llm-backends)).
 - **The product's primary name is `mentalvm`** (owner choice, 2026-11-26): it is the name of the website, at `mentalvm.dev`, `mentalvm.app` or `mentalvm.ai`, and the one the product is published under. "Mental" stays the name of the product family (Mental for Claude Code, Mental for Codex, Mental Desktop) and of the project in these docs; `mentalvm` is the name it is published under. `mentalc` and `mentaldbg` keep their jobs and names as tools of it. Which of the three is used is not settled; none was registered on 2026-11-26.
 
 ## 4. The build at a glance

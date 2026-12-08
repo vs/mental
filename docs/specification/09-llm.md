@@ -1,6 +1,6 @@
 # 9. Stage 4: what the LLM adds
 
-**Status: Decided** for the task protocol, ledger and cache; **Proposed** for the narrowed list of tasks.
+**Status: Decided** for the task protocol, the backends, ledger and cache; **Proposed** for the narrowed list of tasks.
 
 ## 9.1 Tasks
 
@@ -21,19 +21,22 @@ A failed check produces a **repair** task naming exactly what failed. After a fi
 
 ## 9.3 LLM backends
 
-Every LLM step is a **task** that `mentalc` writes and a backend answers. Prompts, answer shapes, checks, repairs and the cache stay in `mentalc`, so an answer is judged the same way whichever backend gave it. The build is a state machine with two operations, `next_task()` and `accept(task, answer)`; backends are synchronous.
+Every LLM step is a **task** that `mentalc` writes and a backend answers. Prompts, answer shapes, checks, repairs and the cache stay in `mentalc`, so an answer is judged the same way whichever backend gave it. The build is a state machine with two operations: `ready_tasks()` returns every task whose inputs are ready, which is one **round**, and `accept(task, answer)` takes one answer back. A round holds every unit whose callees are all summarized, and the repairs of the round before; backends are synchronous and answer a whole round before the next one is asked for.
+
+A task carries only its input slice: the LLM needs no access to the repository, so tasks need no agent loop and no tools. Under `agent-cli` and `api` each call starts from a fresh context and puts what is stable first (the system prompt, the template, the glossary slice and the answer schema) and the unit last, so that prompt caching serves the shared prefix. A repair repeats its unit's call with the failed answer and what failed appended, so the cached prefix serves it too.
 
 | Backend | How it works | Use |
 |---|---|---|
-| **`agent`** (default) | the user's coding agent pulls work: `mentalc task next` returns a task, `mentalc task submit` returns the answer and gets a repair or the next task. Also offered as two fixed MCP tools. No session file: the state is the cache and the ledger | everyday local builds; needs no API key |
-| **`api`** | `mentalc` calls an LLM API itself | automated builds |
+| **`agent-cli`** (default) | `mentalc` runs the user's coding agent headless, one fresh process per call, with no tools, no saved session and the answer schema enforced (Claude Code in version one: `claude --bare -p --tools "" --no-session-persistence --system-prompt … --json-schema …`). It runs in an empty working directory outside the repository, so the repository's agent settings, hooks and MCP servers never load (P10). Small tasks (names, terms, groups) are packed several to a call; a summary is one call | everyday local builds; needs no API key |
+| **`agent`** | the user's coding agent pulls work: `mentalc task next` returns a task, `mentalc task submit` returns the answer and gets a repair or the next task. Also offered as two fixed MCP tools. No session file: the state is the cache and the ledger. Every task the agent pulls stays in its context, so the agent should run the loop in a subagent with no file tools | agents with no headless mode; needs no API key |
+| **`api`** | `mentalc` calls the Anthropic Messages API itself over HTTP: answers constrained by structured outputs, the stable prefix marked for prompt caching, a model and an effort level per task kind (a small model at low effort for names, a stronger one for summaries). Each round is sent as one Message Batch | automated builds; needs an API key |
 | **`replay`** | answers come only from stored answers; a miss is an error | tests, CI, `--offline` |
 
-`local` and `agent-cli` backends are Later. A missing or failing backend fails the build (P9).
+Version one supports Anthropic's models and Claude Code only (owner choice, 2026-12-09); other agent CLIs and other providers' APIs are added when someone needs them, each as a thin adapter, since the task protocol names no provider. Agent frameworks and hosted agents are not used: a task is a bounded slice that needs no exploration. A `local` backend is Later. A missing or failing backend fails the build with the fix named, and never falls back to another backend (P9).
 
 ## 9.4 Ledger and cache
 
-- **The call ledger.** Every LLM call, repairs and failures included, appends one line to `calls.jsonl`: role, backend, the LLM and how its identity is known, the prompt template with version and hash, task and answer hashes, the records produced, checks, cost. Each LLM-written record points to its call.
+- **The call ledger.** Every LLM call, repairs and failures included, appends one line to `calls.jsonl`: role, backend, the LLM and how its identity is known, the prompt template with version and hash, task and answer hashes, the records produced, checks, tokens (input, cached and output) and cost. Each LLM-written record points to its call.
 - **The cache key is content:** the role, the template's hash, the answer schema's hash and the hashes of the exact input slices. The LLM's identity is never in the key. Only accepted answers are cached, checks re-run on every hit, and every miss is explained.
 - After a code change only units whose inputs changed are recompiled.
 
