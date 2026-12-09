@@ -60,8 +60,8 @@ The static checks (structural, anchor, atomicity, composition and machine) come 
 | Kind | Crates |
 |---|---|
 | workspace | `model`, `extract` |
-| normal | `serde`, `serde_json`, `toml` (config, packs), `blake3` (cache keys, prompt hashes, a pack's generator hash and digest), `clap` (derive), `thiserror` (typed errors of cache, ledger, backends), `anyhow` (context at the binary layer), `biodivine-lib-bdd` (the reach conditions that stage 4's summary checks compare guards with, [M18](model.md#m18-reach-conditions-as-bdds)), `ureq` (blocking HTTP with rustls, `api` backend), `schemars` (answer schemas) |
-| dev | `insta` (with `json`, `filters`, `redactions`), `insta-cmd`, `proptest`, `tempfile`; `model` with the `testkit` feature |
+| normal | `serde`, `serde_json`, `toml` (config, packs), `blake3` (cache keys, prompt hashes, a pack's generator hash and digest), `clap` (derive), `thiserror` (typed errors of cache, ledger, backends), `anyhow` (context at the binary layer), `biodivine-lib-bdd` (the reach conditions that stage 4's summary checks compare guards with, [M18](model.md#m18-reach-conditions-as-bdds)), `ureq` (blocking HTTP with rustls, `api` backend), `schemars` (answer schemas), `tempfile` (the `agent-cli` backend's empty folder and stdio files) |
+| dev | `insta` (with `json`, `filters`, `redactions`), `insta-cmd`, `proptest`; `model` with the `testkit` feature |
 
 Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `salsa`, `comemo`, `mockall`, `assert_cmd`, `wiremock` ([G16](README.md#g16-banned-weight)).
 
