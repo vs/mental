@@ -2,6 +2,7 @@
 //! `--llm` picks, behind one trait, so the round driver asks each the same
 //! way.
 
+mod agent_cli;
 mod replay;
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,7 @@ use crate::Env;
 use crate::ledger::Tokens;
 use crate::stage4::Task;
 
+pub use agent_cli::AgentCli;
 #[cfg(test)]
 pub(crate) use replay::Line;
 pub use replay::Replay;
@@ -109,14 +111,11 @@ impl FromStr for Llm {
 ///
 /// # Errors
 ///
-/// When `llm` is `api` and `ANTHROPIC_API_KEY` is not set, or its replay
-/// file does not read.
+/// When `llm` is `agent-cli` and `claude` is not on `PATH`, `api` and
+/// `ANTHROPIC_API_KEY` is not set, or its replay file does not read.
 pub(crate) fn open(llm: &Llm, dir: &Path, env: &Env) -> Result<Box<dyn Backend>, BackendError> {
     match llm {
-        Llm::AgentCli => Ok(Box::new(Unbuilt {
-            name: "agent-cli",
-            task: 13,
-        })),
+        Llm::AgentCli => Ok(Box::new(AgentCli::new(env.path.as_deref())?)),
         Llm::Agent => Ok(Box::new(Unbuilt {
             name: "agent",
             task: 15,
@@ -134,8 +133,8 @@ pub(crate) fn open(llm: &Llm, dir: &Path, env: &Env) -> Result<Box<dyn Backend>,
     }
 }
 
-// shortcut: the agent-cli, agent and api backends answer nothing until
-// milestone 4's tasks 13 to 15 build them; this goes when the last does.
+// shortcut: the agent and api backends answer nothing until milestone 4's
+// tasks 14 and 15 build them; this goes when the last does.
 struct Unbuilt {
     name: &'static str,
     task: u8,

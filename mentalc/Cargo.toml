@@ -21,6 +21,7 @@ clap.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 
 [build-dependencies]
 blake3.workspace = true
@@ -32,4 +33,3 @@ workspace = true
 insta.workspace = true
 insta-cmd.workspace = true
 proptest.workspace = true
-tempfile.workspace = true

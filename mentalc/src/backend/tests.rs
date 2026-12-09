@@ -67,11 +67,7 @@ fn llm_reads_each_backend_and_names_them_all_for_anything_else() {
 fn an_unbuilt_backend_opens_and_fails_its_first_round_naming_its_task() {
     let dir = Path::new(".");
     let summary = task(Role::Summarize, "reports/api/beh:get-report", "k");
-    for (llm, name, number) in [
-        (Llm::AgentCli, "agent-cli", 13),
-        (Llm::Agent, "agent", 15),
-        (Llm::Api, "api", 14),
-    ] {
+    for (llm, name, number) in [(Llm::Agent, "agent", 15), (Llm::Api, "api", 14)] {
         let mut backend = open(&llm, dir, &env(Some("key"))).unwrap();
         assert_eq!(backend.name(), name);
         let (attempts, stopped) = backend.answer(std::slice::from_ref(&summary));
@@ -86,12 +82,6 @@ fn an_unbuilt_backend_opens_and_fails_its_first_round_naming_its_task() {
         assert!(message.contains(&summary.about()), "{message}");
         assert!(message.contains("`--llm replay=<file>`"), "{message}");
     }
-}
-
-#[test]
-fn the_api_backend_without_a_key_fails_naming_it() {
-    let message = error(open(&Llm::Api, Path::new("."), &env(None)));
-    assert!(message.contains("needs ANTHROPIC_API_KEY"), "{message}");
 }
 
 #[test]

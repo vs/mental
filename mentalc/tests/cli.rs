@@ -583,6 +583,112 @@ fn an_offline_build_opens_no_backend() {
     }
 }
 
+/// `mentalc build` with `args` on a copy whose answers a fake `claude`
+/// running `script` gives, found on a `PATH` of its own besides the
+/// system's tools.
+#[cfg(unix)]
+fn with_fake_claude(dir: &TempDir, script: &str, args: &[&str]) -> std::process::Output {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.path().join(".bin");
+    fs::create_dir(&bin).expect("the copy has no `.bin/` yet");
+    fs::write(bin.join("claude"), format!("#!/bin/sh\n{script}\n")).expect("`.bin/` is writable");
+    let executable = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(bin.join("claude"), executable).expect("the fake is ours to change");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    mentalc(dir, args)
+        .env("PATH", path)
+        .output()
+        .expect("`mentalc` runs")
+}
+
+/// The result a real `claude -p --output-format json` prints when it
+/// answers `answer`.
+#[cfg(unix)]
+fn claude_result(answer: &str) -> String {
+    format!(
+        r#"{{"type":"result","subtype":"success","is_error":false,"result":"","stop_reason":"end_turn","total_cost_usd":0.5,"usage":{{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}},"modelUsage":{{"claude-haiku-5-5":{{}}}},"structured_output":{answer}}}"#
+    )
+}
+
+/// The default backend answers through `claude`, by the schema each call
+/// is held to: the vocabulary in one call, the unit's two names packed
+/// into another.
+#[cfg(unix)]
+#[test]
+fn a_build_answers_through_claude_packing_the_names() {
+    let dir = importing_os();
+    let names = r#"{"names":[{"id":"reports/command","text":"Command"},{"id":"reports/command/port:run","text":"Run"}]}"#;
+    let script = format!(
+        "cat >/dev/null\ncase \"$*\" in\n*'\"names\"'*) printf '%s' '{}' ;;\n*) printf '%s' '{}' ;;\nesac",
+        claude_result(names),
+        claude_result(r#"{"terms":[]}"#)
+    );
+    let output = with_fake_claude(&dir, &script, &["build"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 3, from the cache 0, calls 2, repairs 0, tokens 30, cost $1.00\n"
+        ),
+        "{stdout}"
+    );
+    assert!(written(&dir, "model/entity.jsonl").contains(r#""name":{"text":"Command""#));
+    assert!(written(&dir, "model/port.jsonl").contains(r#""name":{"text":"Run""#));
+}
+
+/// A `claude` that is not signed in stops the build with exit 2 and the
+/// way to sign in, writing nothing.
+#[cfg(unix)]
+#[test]
+fn a_claude_not_signed_in_exits_2_naming_login() {
+    let dir = importing_os();
+    let reply = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","stop_reason":null,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{}}"#;
+    let script = format!("cat >/dev/null\nprintf '%s' '{reply}'\nexit 1");
+    let output = with_fake_claude(&dir, &script, &["build"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("run `claude` and `/login`, or pass `--llm api`"),
+        "{stderr}"
+    );
+    assert!(
+        !dir.path().join(".mental/model").exists(),
+        "nothing is written"
+    );
+}
+
+/// With no `claude` on `PATH`, the default backend exits 2 naming how to
+/// install it, or what to use instead.
+#[test]
+fn r9_no_claude_on_the_path_exits_2_naming_the_install() {
+    let dir = importing_os();
+    let empty = TempDir::new().unwrap();
+    let output = mentalc(&dir, &["build"])
+        .env("PATH", empty.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("install Claude Code, or pass `--llm api` with `ANTHROPIC_API_KEY`"),
+        "{stderr}"
+    );
+}
+
+/// `--llm api` without `ANTHROPIC_API_KEY` exits 2 naming the variable.
+#[test]
+fn r9_api_without_a_key_exits_2_naming_anthropic_api_key() {
+    let dir = importing_os();
+    let output = mentalc(&dir, &["build", "--llm", "api"])
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("the `api` backend needs ANTHROPIC_API_KEY"), "{stderr}");
+}
+
 #[test]
 fn a_stored_pack_that_does_not_read_fails_the_build() {
     let dir = importing_os();
