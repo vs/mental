@@ -164,7 +164,7 @@ Three surveys of published work. Full reports: [static analysis and LLM system m
 
 ## M. Stage 4 by `agent-cli` on report-jobs
 
-**What was done.** On 2026-12-09, `r9_agent_cli_builds_are_deterministic` (`mentalc/tests/report_jobs.rs`) built a fresh copy of `examples/report-jobs` twice with the default `--llm agent-cli`, at commit `0428d6f`. It used the user's Claude Code 2.1.337, signed in to a subscription, with `ANTHROPIC_API_KEY` removed. It was run once, with the owner's yes, since it spends tokens. The test's temporary folder was not kept, so neither was its call ledger.
+**What was done.** On 2026-12-09, `r9_agent_cli_builds_are_deterministic` (`mentalc/tests/report_jobs.rs`) built a fresh copy of `examples/report-jobs` twice with the default `--llm agent-cli`: the `mentalc` of commit `0428d6f`, and the test as committed in `d9a34b3`. It used the user's Claude Code 2.1.337, signed in to a subscription, with `ANTHROPIC_API_KEY` removed. It was run once, with the owner's yes, since it spends tokens. The test's temporary folder was not kept, so neither was its call ledger.
 
 | # | Finding | Consequence for the design |
 |---|---|---|
