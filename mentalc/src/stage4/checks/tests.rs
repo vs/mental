@@ -1686,6 +1686,30 @@ fn a_term_quoting_text_not_in_its_file_fails_the_vocabulary_check() {
 }
 
 #[test]
+fn a_term_quote_loses_one_trailing_newline() {
+    let term = (
+        "report",
+        "A report.",
+        "src/app/models.py",
+        "class Report(Base):\n",
+    );
+    let anchors: Vec<Anchor> = check_vocabulary(&[term], &SOURCES)
+        .unwrap()
+        .into_iter()
+        .map(|(_, anchor)| anchor)
+        .collect();
+    assert_eq!(
+        anchors,
+        [anchor(
+            "report",
+            "src/app/models.py",
+            (16, 16),
+            "class Report(Base):"
+        )]
+    );
+}
+
+#[test]
 fn a_term_anchors_at_its_first_match() {
     let terms = [
         ("retry", "Another try.", "a.py", "retry"),
@@ -1795,12 +1819,50 @@ fn a_name_with_a_word_no_term_or_code_name_has_passes() {
 }
 
 #[test]
+fn a_code_name_or_term_matches_only_as_its_whole_phrase() {
+    for (record, text) in [
+        ("reports/api/port:get-report", "Look at a report"),
+        (
+            "reports/worker/port:generate-report",
+            "Create the report file and upload it",
+        ),
+        (
+            "reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror",
+            "Upload fails at S3",
+        ),
+    ] {
+        assert_eq!(check_reference_name(record, text), Ok(()), "{text}");
+    }
+}
+
+#[test]
+fn a_phrase_no_record_touches_passes() {
+    for (record, text) in [
+        ("reports/api/port:create-report", "Queue a new report"),
+        (
+            "reports/api/port:create-report",
+            "Create a report for a date range",
+        ),
+        (
+            "reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366",
+            "Date range longer than 366 days",
+        ),
+        (
+            "reports/worker/port:generate-report",
+            "Build the CSV of orders and upload it to S3",
+        ),
+    ] {
+        assert_eq!(check_reference_name(record, text), Ok(()), "{text}");
+    }
+}
+
+#[test]
 fn plural_forms_are_not_matched() {
     let record = "reports/api/port:get-report";
     assert_eq!(
-        check_reference_name(record, "Get reports"),
+        check_reference_name(record, "Get an order"),
         Err(format!(
-            "names: the name `Get reports` of `{record}` says `reports`, which the record does \
+            "names: the name `Get an order` of `{record}` says `order`, which the record does \
              not read, write or reach; name only what it touches"
         ))
     );
@@ -1841,7 +1903,7 @@ fn a_named_target_is_a_code_name_by_its_literal() {
         check_name_of("reports/api/port:get-report", text, &[], &derived),
         Err(
             "names: the name `Send to the audit log` of `reports/api/port:get-report` says \
-             `audit`, `log`, which the record does not read, write or reach; name only what it \
+             `audit log`, which the record does not read, write or reach; name only what it \
              touches"
                 .to_owned()
         )
@@ -1858,6 +1920,14 @@ fn a_name_may_say_the_value_its_record_writes() {
         call: "call".to_owned(),
     };
     let mut derived = derived();
+    let archive = |by: &str| Transition {
+        from: TransitionFrom::Any,
+        to: Some(mental_model::Written::Literal("archived".to_owned())),
+        by: id(&format!("reports/unit:reports/effect:{by}")),
+    };
+    derived.machines[0].transitions.insert(archive(
+        "app-tasks-requeue-stuck-write-receiver-report-status",
+    ));
     assert_eq!(
         check_name_of(record, text, std::slice::from_ref(&archived), &derived),
         Err(format!(
@@ -1865,10 +1935,8 @@ fn a_name_may_say_the_value_its_record_writes() {
              read, write or reach; name only what it touches"
         ))
     );
-    derived.machines[0].transitions.insert(Transition {
-        from: TransitionFrom::Any,
-        to: Some(mental_model::Written::Literal("archived".to_owned())),
-        by: id("reports/unit:reports/effect:app-cli-retry-write-receiver-report-status"),
-    });
+    derived.machines[0]
+        .transitions
+        .insert(archive("app-cli-retry-write-receiver-report-status"));
     assert_eq!(check_name_of(record, text, &[archived], &derived), Ok(()));
 }

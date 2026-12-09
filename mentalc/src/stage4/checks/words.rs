@@ -1,6 +1,6 @@
 //! The checks of a term and a name (specification 9.2): a term's quote
-//! stands in its file, and a name mentions, by whole slug words, only what
-//! its record touches.
+//! stands in its file, and a name mentions, by whole phrases, only what its
+//! record touches.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,13 +57,15 @@ pub(crate) fn check_terms(
 }
 
 /// The anchor of `written`, a term of `system`, at its quote's first match
-/// in `files`, or why it has none.
+/// in `files`, or why it has none. One trailing newline is dropped from the
+/// quote, as an LLM often ends a quote of whole lines with one.
 fn anchor(
     written: &TermAnswer,
     system: &Id,
     files: &[(String, String)],
 ) -> Result<Anchor, Failure> {
-    let (term, quote, path) = (&written.term, &written.quote, &written.path);
+    let (term, path) = (&written.term, &written.path);
+    let quote = written.quote.strip_suffix('\n').unwrap_or(&written.quote);
     let Some(slug) = slugify(term) else {
         let message = format_args!(
             "the term `{term}` has no ASCII letter to make its ID from; write the word as the \
@@ -85,7 +87,7 @@ fn anchor(
         path: path.clone(),
         lines: Lines::new(1, 1)
             .expect("line 1 is a range of lines, from which the quote moves to its first match"),
-        quote: quote.clone(),
+        quote: quote.to_owned(),
     };
     match anchor.status(text) {
         AnchorStatus::Exact => {}
@@ -101,9 +103,10 @@ fn anchor(
     Ok(anchor)
 }
 
-/// Checks `text`, the name of `record`: each of its words that is a word of
-/// one of `terms` or of a code name of a store, field or port in `derived`
-/// must be in the record's footprint.
+/// Checks `text`, the name of `record`: each phrase of one of `terms` or of
+/// a code name of a store, field or port in `derived` that the name says,
+/// its words in a row, must be held by the record's footprint when some
+/// record's footprint holds it.
 pub(crate) fn check_name(
     record: &Id,
     text: &str,
@@ -116,20 +119,37 @@ pub(crate) fn check_name(
         );
         return Err(failure(Check::Names, None, message));
     };
-    let mut checked = code_words(derived);
-    checked.extend(terms.iter().flat_map(|term| words(&term.id)));
+    let said = format!("-{}-", slug.as_str());
+    let port_names: Vec<String> = derived
+        .ports
+        .iter()
+        .flat_map(|port| code_names(port, derived))
+        .collect();
+    let phrases: BTreeSet<&str> = (derived.stores.iter().map(|store| own_slug(&store.id)))
+        .chain(derived.state_vars.iter().map(|var| own_slug(&var.id)))
+        .chain(port_names.iter().map(String::as_str))
+        .chain(terms.iter().map(|term| own_slug(&term.id)))
+        .collect();
+    let records = (derived.entities.iter().map(|entity| &entity.id))
+        .chain(derived.ports.iter().map(|port| &port.id))
+        .chain(derived.state_vars.iter().map(|var| &var.id))
+        .chain(derived.predicates.iter().map(|predicate| &predicate.id))
+        .chain(derived.moves.iter().map(|made| &made.id));
+    let footprints: Vec<BTreeSet<String>> = records.map(|id| footprint(id, derived)).collect();
     let footprint = footprint(record, derived);
-    // shortcut: words match whole, so a plural is not its singular ("reports"
-    // is not "report"); add stemming when a measured build flags a right name for it.
-    let stray: BTreeSet<&str> = slug
-        .as_str()
-        .split('-')
-        .filter(|word| checked.contains(*word) && !footprint.contains(*word))
+    // shortcut: phrases match by whole words, so a plural is not its singular
+    // ("orders" is not "order"); add stemming when a measured build flags a
+    // right name for it.
+    let stray: Vec<String> = phrases
+        .into_iter()
+        .filter(|phrase| said.contains(&format!("-{phrase}-")))
+        .filter(|phrase| footprints.iter().any(|touched| holds(touched, phrase)))
+        .filter(|phrase| !holds(&footprint, phrase))
+        .map(|phrase| format!("`{}`", phrase.replace('-', " ")))
         .collect();
     if stray.is_empty() {
         return Ok(());
     }
-    let stray: Vec<String> = stray.iter().map(|word| format!("`{word}`")).collect();
     let message = format_args!(
         "the name `{text}` of `{record}` says {}, which the record does not read, write or \
          reach; name only what it touches",
@@ -138,13 +158,18 @@ pub(crate) fn check_name(
     Err(failure(Check::Names, None, message))
 }
 
+/// Whether `footprint` holds every word of `phrase`, a slug.
+fn holds(footprint: &BTreeSet<String>, phrase: &str) -> bool {
+    phrase.split('-').all(|word| footprint.contains(word))
+}
+
 /// The words of what `record` touches, with its own: an entity's stores and
 /// its ports' footprints, a port's code names and what it reaches, a state
 /// variable's field and store, and what the nodes that decide a predicate or
 /// make up a move reach.
 pub(crate) fn footprint(record: &Id, derived: &Mechanical) -> BTreeSet<String> {
     let under = |id: &Id| id.parent().as_ref() == Some(record);
-    let mut footprint: BTreeSet<String> = words(record).into_iter().collect();
+    let mut footprint: BTreeSet<String> = words(record).collect();
     let stores = derived.stores.iter().filter(|store| under(&store.id));
     footprint.extend(stores.flat_map(|store| words(&store.id)));
     let ports = derived
@@ -167,11 +192,12 @@ pub(crate) fn footprint(record: &Id, derived: &Mechanical) -> BTreeSet<String> {
     footprint
 }
 
-/// A port's own words and code names, with what its behavior's nodes reach
-/// when it is provided, or what its effects reach when it is required.
+/// A port's own words and its code names' words, with what its behavior's
+/// nodes reach when it is provided, or what its effects reach when it is
+/// required.
 fn port_footprint(port: &Port, derived: &Mechanical) -> BTreeSet<String> {
-    let mut footprint: BTreeSet<String> = words(&port.id).into_iter().collect();
-    footprint.extend(code_names(port, derived));
+    let mut footprint: BTreeSet<String> = words(&port.id).collect();
+    footprint.extend(code_words(port, derived));
     match &port.kind {
         PortKind::Provided { .. } => {
             let behaviors = derived.behaviors.iter().filter(|b| b.port == port.id);
@@ -204,12 +230,12 @@ fn node_words(node: &Node, derived: &Mechanical) -> BTreeSet<String> {
 /// it reaches: the code names of the ports it goes through or starts, and
 /// the state variables its transitions write, with the values they write.
 fn reach_words(fact: &Id, derived: &Mechanical) -> BTreeSet<String> {
-    let mut reached: BTreeSet<String> = words(fact).into_iter().collect();
+    let mut reached: BTreeSet<String> = words(fact).collect();
     let ports = derived.ports.iter().filter(|port| match &port.kind {
         PortKind::Provided { entry } => entry == fact,
         PortKind::Required { effects, .. } => effects.contains(fact),
     });
-    reached.extend(ports.flat_map(|port| code_names(port, derived)));
+    reached.extend(ports.flat_map(|port| code_words(port, derived)));
     for machine in &derived.machines {
         for transition in machine.transitions.iter().filter(|t| t.by == *fact) {
             reached.extend(machine.id.parent().iter().flat_map(words));
@@ -219,63 +245,57 @@ fn reach_words(fact: &Id, derived: &Mechanical) -> BTreeSet<String> {
     reached
 }
 
-/// The words of every code name of a store, field or port in `derived`; a
-/// field's code name is its state variable's.
-fn code_words(derived: &Mechanical) -> BTreeSet<String> {
-    let stores = derived.stores.iter().map(|store| &store.id);
-    let fields = derived.state_vars.iter().map(|var| &var.id);
-    let mut code_words: BTreeSet<String> = stores.chain(fields).flat_map(words).collect();
-    code_words.extend(
-        derived
-            .ports
-            .iter()
-            .flat_map(|port| code_names(port, derived)),
-    );
-    code_words
+/// The words of a port's code names.
+fn code_words(port: &Port, derived: &Mechanical) -> Vec<String> {
+    let names = code_names(port, derived);
+    let words = names.iter().flat_map(|name| name.split('-'));
+    words.map(str::to_owned).collect()
 }
 
-/// The words of a port's code names: a provided port's own, the store or
+/// A port's code names, as slugs: a provided port's own, the store or
 /// configuration a required one reaches, the provided ports of the entry it
 /// starts, or the literal it names.
 fn code_names(port: &Port, derived: &Mechanical) -> Vec<String> {
     let PortKind::Required { on, .. } = &port.kind else {
-        return words(&port.id);
+        return vec![own_slug(&port.id).to_owned()];
     };
     match on {
-        PortOn::Store(target) | PortOn::Config(target) => words(target),
+        PortOn::Store(target) | PortOn::Config(target) => vec![own_slug(target).to_owned()],
         PortOn::Entry(entry) => derived
             .ports
             .iter()
             .filter(
                 |started| matches!(&started.kind, PortKind::Provided { entry: at } if at == entry),
             )
-            .flat_map(|started| words(&started.id))
+            .map(|started| own_slug(&started.id).to_owned())
             .collect(),
-        PortOn::Named(literal) => slug_words(literal),
+        PortOn::Named(literal) => slugify(literal)
+            .map(|slug| slug.as_str().to_owned())
+            .into_iter()
+            .collect(),
     }
 }
 
-/// The words of a value a transition writes.
+/// The words of a value a transition writes; none without an ASCII letter.
 fn written_words(value: &Written) -> Vec<String> {
-    match value {
-        Written::Member(member) => slug_words(&member.name),
-        Written::Literal(literal) => slug_words(literal),
-    }
-}
-
-/// The words of `id`'s own slug: the part after its last `/` and prefix.
-fn words(id: &Id) -> Vec<String> {
-    let slug = id
-        .as_str()
-        .rsplit(['/', ':'])
-        .next()
-        .expect("a split yields at least one part, the whole text when nothing splits it");
-    slug_words(slug)
-}
-
-/// The `-`-separated words of `text`'s slug; none without an ASCII letter.
-fn slug_words(text: &str) -> Vec<String> {
+    let text = match value {
+        Written::Member(member) => &member.name,
+        Written::Literal(literal) => literal,
+    };
     slugify(text).map_or_else(Vec::new, |slug| {
         slug.as_str().split('-').map(str::to_owned).collect()
     })
+}
+
+/// The words of `id`'s own slug.
+fn words(id: &Id) -> impl Iterator<Item = String> + '_ {
+    own_slug(id).split('-').map(str::to_owned)
+}
+
+/// The slug of `id`'s last segment: the part after its last `/` and prefix.
+fn own_slug(id: &Id) -> &str {
+    id.as_str()
+        .rsplit(['/', ':'])
+        .next()
+        .expect("a split yields at least one part, the whole text when nothing splits it")
 }

@@ -305,7 +305,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Bound exceeded.** The result when one of the tool's own hard caps is hit (search depth, minimizer rounds, a fixpoint). It says nothing about the model and is never reported as "none within these bounds".
 
-**Footprint.** What a node or step reads and writes. For the name check, a record's footprint is the slug words of its own ID and of what it touches: the stores, fields and ports its nodes read, write or send to, and the values they write ([spec 9.2](specification/09-llm.md#92-checks-and-repair)). *Example:* the footprint of `reports/api/port:get-report` holds "report" but not "s3", so while "S3" is a term, the name "Fetch a report from S3" fails.
+**Footprint.** What a node or step reads and writes. For the name check, a record's footprint is the slug words of its own ID and of what it touches: the stores, fields and ports its nodes read, write or send to, and the values they write. A name may say a term or code name only if the record's footprint holds every word of it, or no record's footprint does ([spec 9.2](specification/09-llm.md#92-checks-and-repair)). *Example:* "s3" is in the footprint of `reports/worker/port:generate-report` but not in that of `reports/api/port:get-report`, so while "S3" is a term, the name "Fetch a report from S3" fails for get-report.
 
 **Atomicity.** Whether a group of steps can be treated as one. Computed from footprints and evidence, never declared. For a move it is the move's verdict, *atomic*, *guarded* or *non-atomic* (see *Verdict of a move* above and [spec 8.1](specification/08-mechanical-model.md#81-moves-and-verdicts)); in a non-atomic one, another activation can get in between.
 

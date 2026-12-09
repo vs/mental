@@ -33,10 +33,10 @@ A term and a name are checked on their own:
 
 | Check | Rule |
 |---|---|
-| Vocabulary | a term has an ASCII letter, and no two terms give the same slug; its quote is whole lines of the file it names, and its anchor is the quote's first match there |
-| Names | a name has an ASCII letter; each of its words that is a word of a term or of a code name is in the record's footprint |
+| Vocabulary | a term has an ASCII letter, and no two terms give the same slug; its quote, less one trailing newline, is whole lines of the file it names, and its anchor is the quote's first match there |
+| Names | a name has an ASCII letter; each phrase of a term or of a code name that the name says, and that some record's footprint holds, is held by the record's footprint |
 
-A word is a `-`-separated part of a slug, and words match whole: there is no stemming, so "reports" does not match "report". The code names are those of the stores, the fields (by their state variables' slugs) and the ports. A provided port's code name is its own slug; a required port's is the store or configuration it reaches, the provided ports of the entry it starts, or the literal it names. A record's **footprint** is the words of its own ID and of what it touches:
+A word is a `-`-separated part of a slug, and a phrase is the slug of a term or a code name. A name says a phrase when the phrase's words stand in a row in the name's slug, so the code name `updated-at` makes neither "at" nor "updated" a checked word on its own. A footprint holds a phrase when it has every word of it. A phrase no record's footprint holds can't be checked, so it passes: the term "queue" in "Queue a new report". Words match whole: there is no stemming, so "orders" does not match "order". The code names are those of the stores, the fields (by their state variables' slugs) and the ports. A provided port's code name is its own slug; a required port's is the store or configuration it reaches, the provided ports of the entry it starts, or the literal it names. A record's **footprint** is the words of its own ID and of what it touches:
 
 - an entity: its stores, and its ports' footprints;
 - a port: its code names, and what its behavior's nodes reach, or for a required port what its effects reach;
@@ -44,7 +44,7 @@ A word is a `-`-separated part of a slug, and words match whole: there is no ste
 - a predicate: what the nodes that decide it reach;
 - a move: what its nodes reach.
 
-A node reaches what it stands for, the predicates it decides, the ports it goes through or starts, and the state variables its transitions write, with the values they write. A failure names the term or the record and the words at fault, and says how to fix the answer.
+A node reaches what it stands for, the predicates it decides, the ports it goes through or starts, and the state variables its transitions write, with the values they write. A failure names the term or the record and the phrases at fault, and says how to fix the answer.
 
 A failed check produces a **repair** task naming exactly what failed. After a fixed number of failed repairs the build fails. It never writes a model with the LLM parts missing.
 
