@@ -2,23 +2,23 @@
   <title id="t">The code of one activation and the states of two activations at once</title>
   <desc id="d">The claim code of generate_report has four steps. Two activations of it at once give a four-by-four grid of states. The highlighted path reads twice before either writes and ends in a double claim.</desc>
   <style>
-    .h { font-family: 'Fixel Display', system-ui, sans-serif; font-weight: 600; font-size: 15px; letter-spacing: -0.025em; fill: #262521; }
-    .p { font-family: 'Fixel Text', system-ui, sans-serif; font-size: 14px; fill: #262521; }
-    .m { font-family: 'Cascadia Mono', 'SF Mono', ui-monospace, monospace; font-weight: 500; font-size: 12px; fill: #696960; }
-    .box { fill: #ffffff; stroke: #d8d5d0; stroke-width: 1; }
-    .grid { stroke: #d8d5d0; stroke-width: 1; }
-    .node { fill: #ffffff; stroke: #696960; stroke-width: 1; }
-    .flow { fill: none; stroke: #696960; stroke-width: 1.25; }
+    .h { font-family: 'Archivo', system-ui, sans-serif; font-weight: 700; font-size: 15px; letter-spacing: -0.02em; fill: #121211; }
+    .p { font-family: 'Archivo', system-ui, sans-serif; font-size: 14px; fill: #121211; }
+    .m { font-family: 'Cascadia Mono', 'SF Mono', ui-monospace, monospace; font-weight: 500; font-size: 12px; fill: #625f55; }
+    .box { fill: #fffdf8; stroke: #d9d4c6; stroke-width: 1; }
+    .grid { stroke: #d9d4c6; stroke-width: 1; }
+    .node { fill: #fffdf8; stroke: #625f55; stroke-width: 1; }
+    .flow { fill: none; stroke: #625f55; stroke-width: 1.25; }
   </style>
   <defs>
     <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto">
-      <path d="M0,0 L8,4 L0,8 z" fill="#696960"/>
+      <path d="M0,0 L8,4 L0,8 z" fill="#625f55"/>
     </marker>
     <marker id="v" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto">
-      <path d="M0,0 L8,4 L0,8 z" fill="#b7493f"/>
+      <path d="M0,0 L8,4 L0,8 z" fill="#b8443a"/>
     </marker>
   </defs>
-  <rect width="1000" height="350" fill="#fdfcfa"/>
+  <rect width="1000" height="350" fill="#f5f2ea"/>
 
   <text class="h" x="40" y="40">Code: one activation</text>
   <rect class="box" x="40" y="56" width="180" height="40" rx="9"/>
@@ -51,12 +51,12 @@
   <circle class="node" cx="400" cy="230" r="8"/><circle class="node" cx="480" cy="230" r="8"/><circle class="node" cx="640" cy="230" r="8"/>
   <circle class="node" cx="400" cy="290" r="8"/><circle class="node" cx="480" cy="290" r="8"/><circle class="node" cx="560" cy="290" r="8"/><circle class="node" cx="640" cy="290" r="8"/>
 
-  <path d="M408,110 H472 M480,118 V162 M488,170 H552 M560,178 V218" fill="none" stroke="#b7493f" stroke-width="1.5" stroke-dasharray="4 3"/>
-  <path d="M560,212 V219" fill="none" stroke="#b7493f" stroke-width="1.5" marker-end="url(#v)"/>
-  <circle cx="480" cy="170" r="9" fill="#ffffff" stroke="#886914" stroke-width="2"/>
-  <text class="m" x="470" y="194" text-anchor="end" style="fill:#886914">both read PENDING</text>
-  <circle cx="560" cy="230" r="9" fill="#ffffff" stroke="#b7493f" stroke-width="2"/>
-  <text class="m" x="572" y="254" style="fill:#b7493f">both claimed</text>
+  <path d="M408,110 H472 M480,118 V162 M488,170 H552 M560,178 V218" fill="none" stroke="#b8443a" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <path d="M560,212 V219" fill="none" stroke="#b8443a" stroke-width="1.5" marker-end="url(#v)"/>
+  <circle cx="480" cy="170" r="9" fill="#fffdf8" stroke="#8a6a10" stroke-width="2"/>
+  <text class="m" x="470" y="194" text-anchor="end" style="fill:#8a6a10">both read PENDING</text>
+  <circle cx="560" cy="230" r="9" fill="#fffdf8" stroke="#b8443a" stroke-width="2"/>
+  <text class="m" x="572" y="254" style="fill:#b8443a">both claimed</text>
 
   <rect class="box" x="700" y="40" width="280" height="70" rx="12"/>
   <text class="h" x="714" y="64">Explosion</text>

@@ -202,7 +202,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
 
 `feat(viewer): draw a placed scene in a skin`
 
-- Files: create `viewer/src/skin/skin.ts`, `default.ts`, `viewer/src/render/drawlist.ts`, `hit.ts`, `pixi.ts`, `mount.ts`, with `drawlist.test.ts`, `hit.test.ts`, `pixi.test.ts`, `viewer/tests/skins/test-skin.ts`, `viewer/public/fonts/` (Fixel Display SemiBold, Fixel Text Regular, Cascadia Mono Medium, with their licences); change `viewer/package.json` (`pixi.js`).
+- Files: create `viewer/src/skin/skin.ts`, `default.ts`, `viewer/src/render/drawlist.ts`, `hit.ts`, `pixi.ts`, `mount.ts`, with `drawlist.test.ts`, `hit.test.ts`, `pixi.test.ts`, `viewer/tests/skins/test-skin.ts`, `viewer/public/fonts/` (Archivo Bold, Archivo Regular, Cascadia Mono Medium, with their licences); change `viewer/package.json` (`pixi.js`).
 - Interfaces: consumes `PlacedScene`, `Store`, `ViewState`. Produces:
 
   ```ts
@@ -225,7 +225,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
 
   `drawList` holds no color and no font: only style names. A sprite item is added with the first skin that has sprites.
 - Steps:
-  1. Write `f10_draw_list_names_styles_only`, `f10_focus_and_dimmed_styles` (the focus has `focus`; with `related` given, everything outside it has `dimmed`), `f10_problem_marker_on_closed_box` (a `problem` rect and its count as text), `f10_derived_nodes_use_derived_style`, `f10_skin_changes_looks_only` (the same items through the default and the test skin give Pixi trees with equal positions and sizes, and fills and fonts from each skin), `f10_default_skin_is_the_design_language` (every color of the default skin is in the palette of `docs/alpha/principles.toml`, read by the test; its fonts are Fixel Display, Fixel Text and Cascadia Mono), `hit_returns_innermost_box`, `hit_misses_outside`. Run. Expected: fails.
+  1. Write `f10_draw_list_names_styles_only`, `f10_focus_and_dimmed_styles` (the focus has `focus`; with `related` given, everything outside it has `dimmed`), `f10_problem_marker_on_closed_box` (a `problem` rect and its count as text), `f10_derived_nodes_use_derived_style`, `f10_skin_changes_looks_only` (the same items through the default and the test skin give Pixi trees with equal positions and sizes, and fills and fonts from each skin), `f10_default_skin_is_the_design_language` (every color of the default skin is in the palette of `docs/alpha/principles.toml`, read by the test; its fonts are Archivo and Cascadia Mono), `hit_returns_innermost_box`, `hit_misses_outside`. Run. Expected: fails.
   2. Write the modules. `mount` picks WebGPU or WebGL through PixiJS, pans and zooms with the pointer and wheel, calls `hit` for picking, and answers `unsupported` when PixiJS finds neither. `mount.ts` cannot run under jsdom: record it with `python3 .claude/alpha/hooks/untested.py`, naming task 13's `f10_default_skin` as what exercises it.
   3. Run `pnpm vitest run src/render src/skin`. Expected: pass. Add the dependency rows for PixiJS and the fonts. Commit.
 

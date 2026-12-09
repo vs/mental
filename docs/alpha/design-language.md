@@ -6,31 +6,45 @@ The reviewer checks changed visuals against this page, and is shown each color o
 
 ## Character
 
-Warm, quiet and precise: warm paper-white neutrals, one copper accent, hairline borders, depth only for floating panels; dense, tool-like layouts with monospace for anything the machine produced (IDs, values, traces).
+Warm, quiet and precise, taken from the logo: a green ball of yarn beside the word Mental. Two themes of one temperature: warm paper for light, warm graphite for dark (a wet stone, with panels as the places where it has dried). One green accent, hairline borders, depth only for floating panels; dense, tool-like layouts with monospace for anything the machine produced (IDs, values, traces).
 
 ## Colors
 
 | Name | Value | Use |
 |---|---|---|
-| background | `#fdfcfa` | page and diagram background |
-| surface | `#f3f2f0` | panels and groups, such as a system boundary in a diagram |
-| raised | `#ffffff` | boxes and cards: components, records, steps |
-| inset | `#f7f6f4` | code blocks and terminal output |
-| text | `#262521` | titles and body text |
-| muted-text | `#696960` | secondary labels, captions, annotations |
-| line | `#d8d5d0` | hairline borders, dividers and arrows |
-| accent | `#b35017` | the subject of a diagram, the path being explained, primary actions |
-| accent-fill | `#f6ebe3` | the fill behind an accented element |
-| accent-text | `#9a4310` | accented text and links |
-| success | `#517734` | fixed, passed, matched |
-| warning | `#886914` | a preemption, an assumption, a heuristic match |
-| danger | `#b7493f` | a violation, an illegal write, a failed check |
+| background | `#f5f2ea` | page and diagram background in the light theme: warm paper |
+| surface | `#ece8dd` | panels and groups, such as a system boundary in a diagram |
+| raised | `#fffdf8` | boxes and cards: components, records, steps |
+| inset | `#f0ece2` | code blocks and terminal output |
+| text | `#121211` | titles and body text; the page background of the dark theme |
+| muted-text | `#625f55` | secondary labels, captions, annotations |
+| line | `#d9d4c6` | hairline borders, dividers and arrows |
+| accent | `#3daf6a` | the green of the logo's yarn: fills of primary actions and of the subject, in both themes, with `text` on top |
+| accent-fill | `#ddf2e5` | the fill behind an accented or selected element |
+| accent-text | `#1c7a44` | accented text, links, and the outline of the subject of a diagram |
+| success | `#1c7a44` | fixed, passed, matched |
+| warning | `#8a6a10` | a preemption, an assumption, a heuristic match |
+| danger | `#b8443a` | a violation, an illegal write, a failed check |
 | info | `#2c6ebd` | neutral highlights and notes |
+| dark-background | `#121211` | page background in the dark theme: warm graphite, a wet stone |
+| dark-surface | `#1d1d1b` | panels and groups in the dark theme: the stone where it has dried |
+| dark-raised | `#282826` | boxes and cards in the dark theme |
+| dark-inset | `#0c0c0b` | code blocks and terminal output in the dark theme |
+| dark-text | `#f4f3ef` | titles and body text in the dark theme; the word in the logo on dark |
+| dark-muted-text | `#a19f98` | secondary labels, captions, annotations in the dark theme |
+| dark-line | `#383835` | hairline borders, dividers and arrows in the dark theme |
+| dark-accent-fill | `#0c3a20` | the fill behind an accented or selected element in the dark theme; the gaps between threads in the logo |
+| dark-accent-text | `#5ccb87` | accented text and links in the dark theme |
+| dark-success | `#5ccb87` | success in the dark theme |
+| dark-warning | `#e0b341` | warning in the dark theme |
+| dark-danger | `#e8796b` | danger in the dark theme |
+| dark-info | `#6fa8e8` | info in the dark theme |
+| logo-thread | `#46b773` | the threads that form the M in the logo's yarn ball; nowhere else |
 | chart-series | `oklch(68% .12 230), oklch(68% .12 145), oklch(70% .13 95), oklch(65% .14 45)` | chart series 1 to 4, in that order |
 
 ## Typography
 
-Fixel Display SemiBold for headings, letter-spacing -0.025em; Fixel Text Regular for prose; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono
+Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regular for prose and interface text; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono
 
 ## Shape
 
@@ -38,8 +52,8 @@ Fixel Display SemiBold for headings, letter-spacing -0.025em; Fixel Text Regular
 
 ## Icons and imagery
 
-Remix Icon line icons at 12 to 24 px
+Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M; the icon is the M alone over the ball. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. A video embedded in a page sits in a 16 px frame with a hairline border, and nothing is laid over it but a play button in accent.
 
 ## Diagrams and charts
 
-SVG source committed in docs/images/, light theme: groups are surface panels, components are raised boxes with a line-colored hairline, flows are muted arrows, the subject is in the accent; status colors only for findings (danger a violation, warning a preemption or assumption, success fixed); titles in Fixel, labels in Cascadia Mono; every image has alt text
+SVG source committed in docs/images/, light theme: groups are surface panels, components are raised boxes with a line-colored hairline, flows are muted arrows, the subject has an accent-fill fill and an accent-text outline; status colors only for findings (danger a violation, warning a preemption or assumption, success fixed); a fixed component keeps its hairline and carries a success disc with a check on its top right corner, never a green outline, which belongs to the subject; titles in Archivo, labels in Cascadia Mono; every image has alt text
