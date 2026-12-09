@@ -331,7 +331,7 @@
     "architecture": "done",
     "errors": "done",
     "design_language": "done",
-    "ui": "open",
+    "ui": "done",
     "accessibility": "open",
     "observability": "open",
     "data": "open",
@@ -906,5 +906,8 @@
     "docs/research/*/experiments",
     "extract/tests/fixtures",
     "extract/tests/data"
-  ]
+  ],
+  "ui": {
+    "components": []
+  }
 }
