@@ -4,7 +4,7 @@ expression: rendered(&task)
 ---
 role: summarize
 subject: reports/worker/beh:generate-report
-key: 3a1c74e7801381395343939f033e14049d51ea1613c52ffafc41a24f673d040f
+key: 20ea3d52e948e9c44806c42b96249afe391ec2d3c6b917f6ff127f0f91075798
 model: claude-sonnet-5-5
 effort: medium
 
@@ -25,7 +25,7 @@ The task gives you one behavior, what a provided port does, as a graph of nodes 
 How to read the graph:
 
 - A node's `kind` is an effect (`read`, `write`, `flush`, `send`, `request`, `clock` or `random`), a `call`, or a point of control (`condition`, `loop`, `handler` or `exit`). Its `decides` lists the predicates it decides.
-- An edge with no `from` enters the behavior, and an edge with no `to` leaves it. An edge with no `when` is always taken.
+- An edge with no `from` enters the behavior, and an edge with no `to` leaves it. An edge with no `when`, like a `raise` edge, is taken unless its node raises the exception of one of its `raises` edges, which is then taken instead.
 - Out of a condition, `true` is taken when its predicate holds and `false` when it does not. Out of a loop, `iterate` is taken when its `turns` predicate holds and `done` when it does not; a loop counts as zero or one turn. A `raises` edge is taken when its exception is raised, which the node's `raises` predicate for that exception stands for when it has one.
 - The ways of leaving are distinct: returning, raising an exception no fact names (a `raise` edge out), and raising each named exception.
 
@@ -198,18 +198,18 @@ The guard grammar, with `a`, `b` and `c` standing for predicate IDs:
 </predicates>
 
 <anchors>
-{"id":"reports/worker/beh:generate-report","path":"src/app/tasks.py","lines":[26,26],"quote":"def generate_report(self, report_id: str):"}
-{"id":"reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end","path":"src/app/tasks.py","lines":[38,40],"quote":"            orders = (s.query(Order)\n                      .filter(Order.created.between(report.start, report.end))\n                      .order_by(Order.id).offset(page * 1000).limit(1000).all())"}
-{"id":"reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror","path":"src/app/tasks.py","lines":[48,48],"quote":"            s3.put_object(Bucket=BUCKET, Key=key, Body=buf.getvalue())"}
-{"id":"reports/worker/pred:app-tasks-generate-report-callee-self-retry-raises-retry","path":"src/app/tasks.py","lines":[54,54],"quote":"                raise self.retry(exc=exc)"}
-{"id":"reports/worker/pred:app-tasks-generate-report-condition-not-orders","path":"src/app/tasks.py","lines":[41,41],"quote":"            if not orders:"}
-{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-is-none","path":"src/app/tasks.py","lines":[29,29],"quote":"        if report is None or report.status != ReportStatus.PENDING:"}
-{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0","path":"src/app/tasks.py","lines":[29,29],"quote":"        if report is None or report.status != ReportStatus.PENDING:"}
-{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-1","path":"src/app/tasks.py","lines":[53,53],"quote":"            if report.status == ReportStatus.PENDING:"}
-{"id":"reports/worker/pred:app-tasks-generate-report-condition-self-request-retries-self-max-retries","path":"src/app/tasks.py","lines":[50,50],"quote":"            report.status = (ReportStatus.FAILED if self.request.retries >= self.max_retries"}
-{"id":"reports/worker/pred:app-tasks-generate-report-condition-webhook-url","path":"src/app/tasks.py","lines":[61,61],"quote":"    if WEBHOOK_URL:"}
-{"id":"reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns","path":"src/app/tasks.py","lines":[43,43],"quote":"            writer.writerows((o.id, o.created, o.total_cents) for o in orders)"}
-{"id":"reports/worker/pred:app-tasks-generate-report-loop-while-true-turns","path":"src/app/tasks.py","lines":[37,37],"quote":"        while True:"}
+{"id":"reports/worker/beh:generate-report","path":"src/app/tasks.py","quote":"def generate_report(self, report_id: str):"}
+{"id":"reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end","path":"src/app/tasks.py","quote":"            orders = (s.query(Order)\n                      .filter(Order.created.between(report.start, report.end))\n                      .order_by(Order.id).offset(page * 1000).limit(1000).all())"}
+{"id":"reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror","path":"src/app/tasks.py","quote":"            s3.put_object(Bucket=BUCKET, Key=key, Body=buf.getvalue())"}
+{"id":"reports/worker/pred:app-tasks-generate-report-callee-self-retry-raises-retry","path":"src/app/tasks.py","quote":"                raise self.retry(exc=exc)"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-not-orders","path":"src/app/tasks.py","quote":"            if not orders:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-is-none","path":"src/app/tasks.py","quote":"        if report is None or report.status != ReportStatus.PENDING:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0","path":"src/app/tasks.py","quote":"        if report is None or report.status != ReportStatus.PENDING:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-1","path":"src/app/tasks.py","quote":"            if report.status == ReportStatus.PENDING:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-self-request-retries-self-max-retries","path":"src/app/tasks.py","quote":"            report.status = (ReportStatus.FAILED if self.request.retries >= self.max_retries"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-webhook-url","path":"src/app/tasks.py","quote":"    if WEBHOOK_URL:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns","path":"src/app/tasks.py","quote":"            writer.writerows((o.id, o.created, o.total_cents) for o in orders)"}
+{"id":"reports/worker/pred:app-tasks-generate-report-loop-while-true-turns","path":"src/app/tasks.py","quote":"        while True:"}
 </anchors>
 
 </behavior>

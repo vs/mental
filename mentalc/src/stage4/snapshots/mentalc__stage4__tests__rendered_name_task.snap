@@ -101,8 +101,8 @@ Name a predicate by what holds when it is true, such as `Report not found`, and 
 </records>
 
 <anchors>
-{"id":"reports/api/beh:create-report/move:callee-s-commit","path":"src/app/api.py","lines":[31,31],"quote":"        s.commit()"}
-{"id":"reports/api/port:create-report","path":"src/app/api.py","lines":[20,20],"quote":"@app.post(\"/reports\", status_code=202)"}
-{"id":"reports/api/pred:app-api-create-report-condition-existing","path":"src/app/api.py","lines":[26,26],"quote":"        if existing:"}
-{"id":"reports/db/store:report/var:status","path":"src/app/models.py","lines":[23,23],"quote":"    status = Column(Enum(ReportStatus), nullable=False, default=ReportStatus.PENDING)"}
+{"id":"reports/api/beh:create-report/move:callee-s-commit","path":"src/app/api.py","quote":"        s.commit()"}
+{"id":"reports/api/port:create-report","path":"src/app/api.py","quote":"@app.post(\"/reports\", status_code=202)"}
+{"id":"reports/api/pred:app-api-create-report-condition-existing","path":"src/app/api.py","quote":"        if existing:"}
+{"id":"reports/db/store:report/var:status","path":"src/app/models.py","quote":"    status = Column(Enum(ReportStatus), nullable=False, default=ReportStatus.PENDING)"}
 </anchors>

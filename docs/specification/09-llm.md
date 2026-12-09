@@ -6,15 +6,17 @@
 
 | Task | The LLM is given | It answers | Checked by |
 |---|---|---|---|
-| **vocabulary** | docs, identifiers, the schema, routes | **terms** with a sense, each anchored to code | the anchored symbol exists |
-| **name** | a predicate, a state, an entity or a move, with its code and the glossary slice | a display name | the glossary term is used; the name's nouns match what the thing reads, writes or decides (**name truth**, F-L4) |
-| **summarize** | one provided port: its full behavior, its obligations, pack summaries of what it calls | **summary cases**, each case a guarded path over existing predicates and nodes | coverage (every obligation appears), guard algebra (cases cover everything and do not overlap), **summary agreement** with the full graph |
+| **vocabulary** | the README; the provided ports, the stores and their state variables, with their anchors; and, whole, each source file one of those anchors stands in | **terms** with a sense, each anchored to a quote of whole lines | the quote is whole lines of the file it names; no two terms share a slug |
+| **name** | entities, ports, state variables, predicates or moves, with their anchors and the glossary | a display name for each | the phrases of terms and code names it says are in what the record reads, writes or decides (**name truth**, F-L4) |
+| **summarize** | one provided port's full behavior: its nodes and edges, the predicates its nodes decide, and the anchors of the behavior and those predicates, with the glossary | **summary cases**, each case a guarded path over existing predicates and nodes | coverage (every reached node appears), guard algebra (cases cover everything and do not overlap), **summary agreement** with the full graph |
+
+A task shows an anchor without its line numbers, so code added above a behavior doesn't change its summary's key. A summary task doesn't yet get the summaries of the handlers it calls: report-jobs has no calls between handlers, and they come with the first fixture that has some.
 
 The **group** task, which names components from packages and call-graph clusters and is checked by every function staying in exactly one box, comes with levels in milestone 6: nothing reads component boxes before then. **Input classes** (characteristics) come with milestone 5's drivers, their one consumer: no record says yet which predicates a port's input decides.
 
 What the LLM may not do: drop an obligation, declare a branch impossible, invent an ID or a predicate, write a lifecycle. A name is generated once and stored with its record, never regenerated on rebuild (F-L3).
 
-A **compile unit** is one provided port. Units are compiled bottom-up along the call graph, so each summary builds on those beneath it.
+A **compile unit** is one provided port. Units are compiled bottom-up along the call graph, so that once callee summaries are sent, each summary builds on those beneath it.
 
 ## 9.2 Checks and repair
 

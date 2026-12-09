@@ -5,7 +5,7 @@ The task gives you one behavior, what a provided port does, as a graph of nodes 
 How to read the graph:
 
 - A node's `kind` is an effect (`read`, `write`, `flush`, `send`, `request`, `clock` or `random`), a `call`, or a point of control (`condition`, `loop`, `handler` or `exit`). Its `decides` lists the predicates it decides.
-- An edge with no `from` enters the behavior, and an edge with no `to` leaves it. An edge with no `when` is always taken.
+- An edge with no `from` enters the behavior, and an edge with no `to` leaves it. An edge with no `when`, like a `raise` edge, is taken unless its node raises the exception of one of its `raises` edges, which is then taken instead.
 - Out of a condition, `true` is taken when its predicate holds and `false` when it does not. Out of a loop, `iterate` is taken when its `turns` predicate holds and `done` when it does not; a loop counts as zero or one turn. A `raises` edge is taken when its exception is raised, which the node's `raises` predicate for that exception stands for when it has one.
 - The ways of leaving are distinct: returning, raising an exception no fact names (a `raise` edge out), and raising each named exception.
 

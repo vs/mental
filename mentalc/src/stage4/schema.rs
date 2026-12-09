@@ -29,8 +29,8 @@ const REJECTED: [&str; 12] = [
 ///
 /// # Panics
 ///
-/// When `T`'s schema holds a keyword of [`REJECTED`] or an integer type;
-/// an answer type uses neither.
+/// When `T`'s schema holds a keyword of [`REJECTED`], an integer type or
+/// an object without properties, such as a map; an answer type has none.
 pub(crate) fn schema<T: JsonSchema>() -> Value {
     let mut settings = SchemaSettings::draft07();
     settings.inline_subschemas = true;
@@ -54,13 +54,22 @@ fn restrict(schema: &mut Schema) {
                 .and_then(Value::as_array)
                 .is_some_and(|all| all.contains(&integer));
         assert!(!typed_integer, "an answer schema holds an integer type");
+        let typed_object = types == Some(&Value::from("object"));
         if let Some(one_of) = object.remove("oneOf") {
             object.insert("anyOf".to_owned(), one_of);
         }
-        if let Some(Value::Object(properties)) = object.get("properties") {
-            let required = properties.keys().cloned().map(Value::String).collect();
-            object.insert("required".to_owned(), Value::Array(required));
-            object.insert("additionalProperties".to_owned(), Value::Bool(false));
+        let required: Option<Vec<Value>> = (object.get("properties"))
+            .and_then(Value::as_object)
+            .map(|properties| properties.keys().cloned().map(Value::String).collect());
+        match required {
+            Some(required) => {
+                object.insert("required".to_owned(), Value::Array(required));
+                object.insert("additionalProperties".to_owned(), Value::Bool(false));
+            }
+            None => assert!(
+                !typed_object,
+                "an answer schema holds an object without properties"
+            ),
         }
     }
     transform_subschemas(&mut restrict, schema);

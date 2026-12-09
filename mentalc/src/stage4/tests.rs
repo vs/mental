@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use mental_extract::Mechanical;
-use mental_model::{Anchor, Behavior, Id, Predicate, jsonl};
+use std::collections::BTreeMap;
+
+use mental_model::{Anchor, Behavior, Id, Lines, Predicate, jsonl};
 use proptest::prelude::*;
 use schemars::JsonSchema;
 use serde_json::{Value, json};
@@ -168,6 +170,25 @@ struct MaybeCounted {
 
 #[derive(JsonSchema)]
 #[expect(dead_code, reason = "only its schema is read")]
+struct Ranged {
+    #[schemars(range(min = 0.0))]
+    share: f64,
+}
+
+#[derive(JsonSchema)]
+#[expect(dead_code, reason = "only its schema is read")]
+struct Chain {
+    next: Vec<Chain>,
+}
+
+#[derive(JsonSchema)]
+#[expect(dead_code, reason = "only its schema is read")]
+struct Counts {
+    by_word: BTreeMap<String, String>,
+}
+
+#[derive(JsonSchema)]
+#[expect(dead_code, reason = "only its schema is read")]
 enum Shape {
     Circle { radius: String },
     Square { side: String },
@@ -177,6 +198,24 @@ enum Shape {
 #[should_panic(expected = "an answer schema holds Some(\"maxLength\")")]
 fn a_length_bound_is_refused() {
     schema::<Bounded>();
+}
+
+#[test]
+#[should_panic(expected = "an answer schema holds Some(\"minimum\")")]
+fn a_numeric_bound_is_refused() {
+    schema::<Ranged>();
+}
+
+#[test]
+#[should_panic(expected = "an answer schema holds Some(\"$ref\")")]
+fn a_recursive_type_is_refused() {
+    schema::<Chain>();
+}
+
+#[test]
+#[should_panic(expected = "an answer schema holds an object without properties")]
+fn a_map_is_refused() {
+    schema::<Counts>();
 }
 
 #[test]
@@ -199,37 +238,88 @@ fn one_of_becomes_any_of_with_every_variant_closed() {
     assert_restricted(&schema);
 }
 
+/// The templates whose hash differs from their line in `lock`, each with
+/// its hash; `Err` when a line is malformed, a template has no line or two,
+/// or a line names no template.
+fn stale(lock: &str) -> Result<Vec<(&str, String)>, String> {
+    let mut locked: BTreeMap<&str, &str> = BTreeMap::new();
+    for line in lock.lines() {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let [name, version, hash] = fields[..] else {
+            return Err(format!(
+                "a lock line is `<template> <version> <blake3>`: {line}"
+            ));
+        };
+        if !version.parse::<u32>().is_ok_and(|version| version > 0) {
+            return Err(format!("a version is a number above 0: {line}"));
+        }
+        if locked.insert(name, hash).is_some() {
+            return Err(format!("{name} has two lock lines"));
+        }
+    }
+    let mut changed = Vec::new();
+    for (name, text) in TEMPLATES {
+        let hash = locked
+            .remove(name)
+            .ok_or_else(|| format!("{name} has no lock line"))?;
+        let actual = blake3::hash(text.as_bytes()).to_hex().to_string();
+        if actual != hash {
+            changed.push((name, actual));
+        }
+    }
+    match locked.keys().next() {
+        Some(extra) => Err(format!("{extra} is locked but is no template")),
+        None => Ok(changed),
+    }
+}
+
 #[test]
 fn prompts_lock_matches_every_template() {
-    let locked: Vec<(&str, u32, &str)> = LOCK
-        .lines()
-        .map(|line| {
-            let fields: Vec<&str> = line.split(' ').collect();
-            let [name, version, hash] = fields[..] else {
-                panic!("a lock line is `<template> <version> <blake3>`: {line}");
-            };
-            (name, version.parse().unwrap(), hash)
-        })
-        .collect();
-    let expected: Vec<(&str, u32, String)> = TEMPLATES
-        .iter()
-        .zip(&locked)
-        .map(|(&(name, text), &(_, version, _))| {
-            (
-                name,
-                version,
-                blake3::hash(text.as_bytes()).to_hex().to_string(),
-            )
-        })
-        .collect();
-    let locked: Vec<(&str, u32, String)> = (locked.into_iter())
-        .map(|(name, version, hash)| (name, version, hash.to_owned()))
-        .collect();
     assert_eq!(
-        locked, expected,
+        stale(LOCK),
+        Ok(Vec::new()),
         "a template changed: raise its version in mentalc/prompts.lock and write its new hash"
     );
-    assert!(locked.iter().all(|&(_, version, _)| version > 0));
+}
+
+#[test]
+fn a_lock_missing_a_template_or_naming_another_or_twice_is_stale() {
+    let without_repair: Vec<&str> = (LOCK.lines())
+        .filter(|line| !line.starts_with("repair.md "))
+        .collect();
+    assert_eq!(
+        stale(&without_repair.join("\n")),
+        Err("repair.md has no lock line".to_owned())
+    );
+    let extra = format!("{LOCK}group.md 1 00\n");
+    assert_eq!(
+        stale(&extra),
+        Err("group.md is locked but is no template".to_owned())
+    );
+    let twice = format!("{LOCK}{}\n", LOCK.lines().next().unwrap());
+    assert_eq!(
+        stale(&twice),
+        Err("system.md has two lock lines".to_owned())
+    );
+    let short = format!("{LOCK}name.md 1\n");
+    assert!(stale(&short).unwrap_err().starts_with("a lock line is"));
+    let worded = LOCK.replacen("system.md 1 ", "system.md one ", 1);
+    assert!(
+        stale(&worded)
+            .unwrap_err()
+            .starts_with("a version is a number")
+    );
+    let zero = LOCK.replacen("system.md 1 ", "system.md 0 ", 1);
+    assert!(
+        stale(&zero)
+            .unwrap_err()
+            .starts_with("a version is a number")
+    );
+    let edited = LOCK.replacen("repair.md 1 8", "repair.md 1 0", 1);
+    let changed: Vec<&str> = (stale(&edited).unwrap().iter())
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(changed, ["repair.md"]);
 }
 
 #[test]
@@ -246,6 +336,20 @@ fn a_summary_key_ignores_model_and_effort_and_changes_with_one_byte_of_slice() {
     assert_eq!(changed.prefix, task.prefix);
     assert_eq!(changed.slice.len(), task.slice.len() + 1);
     assert_ne!(changed.key, task.key);
+}
+
+#[test]
+fn a_summary_key_ignores_the_line_numbers_of_its_anchors() {
+    let derived = anchored();
+    let terms = reference_terms();
+    let summarized = behavior(&derived, "reports/api/beh:get-report");
+    let task = render_summary(&summarized, &derived, &terms);
+    let mut shifted = derived.clone();
+    for anchor in &mut shifted.anchors {
+        let [first, last] = <[u32; 2]>::from(anchor.lines);
+        anchor.lines = Lines::new(first + 1, last + 1).unwrap();
+    }
+    assert_eq!(render_summary(&summarized, &shifted, &terms).key, task.key);
 }
 
 #[test]

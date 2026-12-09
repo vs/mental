@@ -230,10 +230,26 @@ fn lines<'a, T: Serialize + 'a>(records: impl Iterator<Item = &'a T>) -> String 
     records.map(|record| json(record) + "\n").collect()
 }
 
+/// An anchor as a task shows it: without its line numbers, which move
+/// whenever code above it changes and would re-key a summary that didn't.
+#[derive(Serialize)]
+struct Quoted<'a> {
+    id: &'a Id,
+    path: &'a str,
+    quote: &'a str,
+}
+
 /// The anchors of `records` in `derived`, as a section of JSON lines.
 fn anchors(records: &BTreeSet<&Id>, derived: &Mechanical) -> String {
-    let anchored = (derived.anchors.iter()).filter(|anchor| records.contains(&anchor.id));
-    section("anchors", &lines(anchored))
+    let quoted: Vec<Quoted> = (derived.anchors.iter())
+        .filter(|anchor| records.contains(&anchor.id))
+        .map(|anchor| Quoted {
+            id: &anchor.id,
+            path: &anchor.path,
+            quote: &anchor.quote,
+        })
+        .collect();
+    section("anchors", &lines(quoted.iter()))
 }
 
 fn json<T: Serialize>(record: &T) -> String {
