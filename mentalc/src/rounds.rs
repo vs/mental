@@ -72,9 +72,71 @@ pub fn run<'b, B: DerefMut<Target = dyn Backend + 'b>>(
     let mut looked_up = BTreeSet::new();
     let mut called = BTreeSet::new();
     loop {
+        let open = from_cache(&mut stage, cache, offline, &mut looked_up, &mut asked)?;
+        if open.is_empty() {
+            break;
+        }
+        if opened.is_none() {
+            let open_backend = (open_backend.take())
+                .expect("an offline build stops at the first task the cache cannot settle");
+            opened = Some(open_backend()?);
+        }
+        let backend = (opened.as_deref_mut()).expect("the backend was opened above");
+        let open = stage.pack(open, backend.pack());
+        let (attempts, stopped) = backend.answer(&open);
+        let given = match &stopped {
+            Ok(()) => attempts.len() == open.len(),
+            Err(_) => attempts.len() <= open.len(),
+        };
+        assert!(
+            given,
+            "a backend gives one attempt per task of its round, or at most that many and its error"
+        );
+        let mut rest = open.iter();
+        for attempt in attempts {
+            let task = (rest.by_ref())
+                .find(|task| task.key == attempt.task)
+                .expect("a backend answers its round in order");
+            asked.calls += 1;
+            let mut again = false;
+            for unit in stage.units(task) {
+                again |= !called.insert(unit);
+            }
+            asked.repairs += usize::from(again);
+            let tokens = attempt.tokens;
+            asked.tokens += tokens.input + tokens.cached + tokens.output;
+            asked.cost_usd += attempt.cost_usd;
+            record(&mut stage, task, &attempt, backend.name(), cache, ledger)?;
+        }
+        stopped?;
+    }
+    Ok(Ran {
+        outcome: stage.finish(),
+        asked,
+    })
+}
+
+/// The open tasks of the next round of `stage` that has any, once each of
+/// its first-asked tasks not in `looked_up` is counted in `asked` and
+/// looked up in `cache`, and settled by a cached answer that passes its
+/// checks again; none once no round is left. A cached answer that fails is
+/// a miss in `asked`, and its unit is asked its task again.
+///
+/// # Errors
+///
+/// When the cache fails, or the build is `offline` and a task's cached
+/// answer is missing or fails its checks.
+fn from_cache(
+    stage: &mut Stage4,
+    cache: &Cache,
+    offline: bool,
+    looked_up: &mut BTreeSet<String>,
+    asked: &mut Asked,
+) -> anyhow::Result<Vec<Task>> {
+    loop {
         let round = stage.ready_tasks();
         if round.is_empty() {
-            break;
+            return Ok(round);
         }
         let first_asked = (round.iter()).filter(|task| task.role != Role::Repair);
         for task in first_asked.filter(|task| looked_up.insert(task.key.clone())) {
@@ -108,64 +170,37 @@ pub fn run<'b, B: DerefMut<Target = dyn Backend + 'b>>(
         let open: Vec<Task> = (stage.ready_tasks().into_iter())
             .filter(|task| round.iter().any(|asked| asked.key == task.key))
             .collect();
-        if open.is_empty() {
-            continue;
+        if !open.is_empty() {
+            return Ok(open);
         }
-        if opened.is_none() {
-            let open_backend = (open_backend.take())
-                .expect("an offline build stops at the first task the cache cannot settle");
-            opened = Some(open_backend()?);
-        }
-        let backend = (opened.as_deref_mut()).expect("the backend was opened above");
-        let open = stage.pack(open, backend.pack());
-        let (attempts, stopped) = backend.answer(&open);
-        let given = match &stopped {
-            Ok(()) => attempts.len() == open.len(),
-            Err(_) => attempts.len() <= open.len(),
-        };
-        assert!(
-            given,
-            "a backend gives one attempt per task of its round, or at most that many and its error"
-        );
-        let mut rest = open.iter();
-        for attempt in attempts {
-            let task = (rest.by_ref())
-                .find(|task| task.key == attempt.task)
-                .expect("a backend answers its round in order");
-            asked.calls += 1;
-            let units = stage.units(task);
-            let mut again = false;
-            for unit in &units {
-                again |= !called.insert(unit.clone());
-            }
-            asked.repairs += usize::from(again);
-            let tokens = attempt.tokens;
-            asked.tokens += tokens.input + tokens.cached + tokens.output;
-            asked.cost_usd += attempt.cost_usd;
-            let (answer, accepted) = match &attempt.outcome {
-                Outcome::Answered(answer) => {
-                    (Some(cache.keep(answer)?), stage.accept(task, answer))
-                }
-                Outcome::Failed(reason) => (None, stage.fail(task, reason)),
-            };
-            ledger.append(&line(
-                task,
-                units,
-                &attempt,
-                backend.name(),
-                answer,
-                &accepted,
-            ))?;
-            for (key, own) in &accepted.items {
-                cache.put(key, own)?;
-            }
-        }
-        stopped?;
     }
-    Ok(Ran {
-        outcome: stage.finish(),
-        asked,
-    })
+}
+
+/// Settles `task` of `stage` by `attempt`, `backend`'s call to it: its
+/// answer kept in `cache` first, then its line appended to `ledger`, then
+/// each item it passed cached, so a record's `call` always names a line.
+///
+/// # Errors
+///
+/// When the cache or the ledger fails.
+fn record(
+    stage: &mut Stage4,
+    task: &Task,
+    attempt: &Attempt,
+    backend: &str,
+    cache: &Cache,
+    ledger: &mut Ledger,
+) -> anyhow::Result<()> {
+    let units = stage.units(task);
+    let (answer, accepted) = match &attempt.outcome {
+        Outcome::Answered(answer) => (Some(cache.keep(answer)?), stage.accept(task, answer)),
+        Outcome::Failed(reason) => (None, stage.fail(task, reason)),
+    };
+    ledger.append(&line(task, units, attempt, backend, answer, &accepted))?;
+    for (key, own) in &accepted.items {
+        cache.put(key, own)?;
+    }
+    Ok(())
 }
 
 /// The ledger line of `attempt`, `backend`'s call to `task` about `units`,
