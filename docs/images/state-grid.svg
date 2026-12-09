@@ -15,7 +15,7 @@
       <path d="M0,0 L8,4 L0,8 z" fill="#625f55"/>
     </marker>
     <marker id="v" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto">
-      <path d="M0,0 L8,4 L0,8 z" fill="#c2493d"/>
+      <path d="M0,0 L8,4 L0,8 z" fill="#b8443a"/>
     </marker>
   </defs>
   <rect width="1000" height="350" fill="#f5f2ea"/>
@@ -51,12 +51,12 @@
   <circle class="node" cx="400" cy="230" r="8"/><circle class="node" cx="480" cy="230" r="8"/><circle class="node" cx="640" cy="230" r="8"/>
   <circle class="node" cx="400" cy="290" r="8"/><circle class="node" cx="480" cy="290" r="8"/><circle class="node" cx="560" cy="290" r="8"/><circle class="node" cx="640" cy="290" r="8"/>
 
-  <path d="M408,110 H472 M480,118 V162 M488,170 H552 M560,178 V218" fill="none" stroke="#c2493d" stroke-width="1.5" stroke-dasharray="4 3"/>
-  <path d="M560,212 V219" fill="none" stroke="#c2493d" stroke-width="1.5" marker-end="url(#v)"/>
+  <path d="M408,110 H472 M480,118 V162 M488,170 H552 M560,178 V218" fill="none" stroke="#b8443a" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <path d="M560,212 V219" fill="none" stroke="#b8443a" stroke-width="1.5" marker-end="url(#v)"/>
   <circle cx="480" cy="170" r="9" fill="#fffdf8" stroke="#8a6a10" stroke-width="2"/>
   <text class="m" x="470" y="194" text-anchor="end" style="fill:#8a6a10">both read PENDING</text>
-  <circle cx="560" cy="230" r="9" fill="#fffdf8" stroke="#c2493d" stroke-width="2"/>
-  <text class="m" x="572" y="254" style="fill:#c2493d">both claimed</text>
+  <circle cx="560" cy="230" r="9" fill="#fffdf8" stroke="#b8443a" stroke-width="2"/>
+  <text class="m" x="572" y="254" style="fill:#b8443a">both claimed</text>
 
   <rect class="box" x="700" y="40" width="280" height="70" rx="12"/>
   <text class="h" x="714" y="64">Explosion</text>

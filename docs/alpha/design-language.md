@@ -24,7 +24,7 @@ Warm, quiet and precise, taken from the logo: a green ball of yarn beside the wo
 | accent-text | `#1c7a44` | accented text, links, and the outline of the subject of a diagram |
 | success | `#1c7a44` | fixed, passed, matched |
 | warning | `#8a6a10` | a preemption, an assumption, a heuristic match |
-| danger | `#c2493d` | a violation, an illegal write, a failed check |
+| danger | `#b8443a` | a violation, an illegal write, a failed check |
 | info | `#2c6ebd` | neutral highlights and notes |
 | dark-background | `#121211` | page background in the dark theme: warm graphite, a wet stone |
 | dark-surface | `#1d1d1b` | panels and groups in the dark theme: the stone where it has dried |
@@ -51,7 +51,7 @@ Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regu
 
 ## Icons and imagery
 
-Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M; the icon is the M alone over the ball. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. Frames of the film sit in a 16 px frame with a hairline border, and nothing is laid over them but the accent play control.
+Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M; the icon is the M alone over the ball. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. A video embedded in a page sits in a 16 px frame with a hairline border, and nothing is laid over it but a play button in accent.
 
 ## Diagrams and charts
 

@@ -793,7 +793,7 @@
       },
       {
         "name": "danger",
-        "value": "#c2493d",
+        "value": "#b8443a",
         "use": "a violation, an illegal write, a failed check"
       },
       {
@@ -874,7 +874,7 @@
     ],
     "typography": "Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regular for prose and interface text; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono",
     "shape": "6 px corners on small elements, 9 px on controls, 12 px on cards and panels, 16 px on large frames; hairline low-contrast borders; flat by default, soft layered shadows only on floating panels and popovers; small uppercase labels used sparingly; 150 ms transitions",
-    "imagery": "Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M; the icon is the M alone over the ball. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. Frames of the film sit in a 16 px frame with a hairline border, and nothing is laid over them but the accent play control.",
+    "imagery": "Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M; the icon is the M alone over the ball. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. A video embedded in a page sits in a 16 px frame with a hairline border, and nothing is laid over it but a play button in accent.",
     "diagrams": "SVG source committed in docs/images/, light theme: groups are surface panels, components are raised boxes with a line-colored hairline, flows are muted arrows, the subject has an accent-fill fill and an accent-text outline; status colors only for findings (danger a violation, warning a preemption or assumption, success fixed); titles in Archivo, labels in Cascadia Mono; every image has alt text",
     "source": "",
     "palette_check": "advise",
