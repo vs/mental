@@ -196,23 +196,29 @@ fn after(retries: u32) -> String {
     }
 }
 
-/// The error of an answer of `status` with the body `text`, while
-/// `doing`, after `retries`.
-fn refused(status: u16, text: &str, doing: &str, retries: u32) -> BackendError {
+/// The error of an answer of `status` with the body `text` to a request
+/// to `url`, while `doing`, after `retries`.
+fn refused(status: u16, text: &str, url: &str, doing: &str, retries: u32) -> BackendError {
     let said = match serde_json::from_str::<Refusal>(text) {
         Ok(Refusal { error }) => format!("{status} {}: {}", error.kind, error.message),
         Err(_) => format!("{status}: {}", text.trim()),
     };
-    if status == 401 {
-        return BackendError(format!(
+    let after = after(retries);
+    BackendError(match status {
+        401 => format!(
             "the Anthropic API refused ANTHROPIC_API_KEY ({said}) while {doing}; set it to a \
              valid API key, or pass another `--llm`"
-        ));
-    }
-    BackendError(format!(
-        "the Anthropic API answered {said} while {doing}{}; {RERUN} once the cause is fixed",
-        after(retries)
-    ))
+        ),
+        300..=399 => format!(
+            "the Anthropic API answered {url} with a redirect ({said}) while {doing}{after}; \
+             mentalc follows none, so the key goes only to the API; {RERUN} once it answers \
+             there"
+        ),
+        _ => format!(
+            "the Anthropic API answered {said} while {doing}{after}; {RERUN} once the cause is \
+             fixed"
+        ),
+    })
 }
 
 /// `text`, an answer of the API while `doing`, read as a `T`.
@@ -421,7 +427,7 @@ impl Api {
                     let header = |name| response.headers().get(name)?.to_str().ok();
                     let says = header("x-should-retry").and_then(|says| says.parse().ok());
                     if retries == RETRIES || !retried(status, says, repeatable) {
-                        return Err(refused(status, &text, doing, retries));
+                        return Err(refused(status, &text, url, doing, retries));
                     }
                     header("retry-after").and_then(|seconds| seconds.parse().ok())
                 }
@@ -482,14 +488,16 @@ impl Api {
     }
 }
 
-/// The HTTP client of every request, with no proxy: `mentalc` reads its
-/// environment only in `main.rs`.
+/// The HTTP client of every request, with no proxy, since `mentalc` reads
+/// its environment only in `main.rs`, and following no redirect, since
+/// `ureq` would send `x-api-key` on to wherever one points.
 fn agent(timeout: Duration) -> Agent {
     Agent::config_builder()
         .timeout_connect(Some(CONNECT))
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .proxy(None)
+        .max_redirects(0)
         .build()
         .new_agent()
 }

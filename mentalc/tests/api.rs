@@ -820,6 +820,35 @@ fn results_elsewhere_are_never_fetched() {
     assert_eq!(server.lines(), [CREATE]);
 }
 
+/// A redirect is never followed, since the key would go with it to
+/// wherever it points: it is the error, naming the URL that answered it.
+#[test]
+fn a_redirect_is_never_followed() {
+    let elsewhere = Server::start(|_| Vec::new());
+    let location: &'static str = format!("{}/results", elsewhere.base).leak();
+    let server = Server::start(|base| {
+        vec![
+            batch("ended", base),
+            Reply::Status(302, vec![("location", location)], String::new()),
+        ]
+    });
+    let (attempts, stopped) = server.api(Duration::ZERO, 3).answer(&[name()]);
+    assert!(attempts.is_empty());
+    let message = error(stopped);
+    assert_eq!(
+        message,
+        format!(
+            "the Anthropic API answered {}/v1/messages/batches/{BATCH}/results with a redirect \
+             (302: ) while reading the results of batch {BATCH}; mentalc follows none, so the \
+             key goes only to the API; {RERUN} once it answers there",
+            server.base
+        )
+    );
+    assert!(!message.contains(KEY), "{message}");
+    assert_eq!(server.lines(), [CREATE.to_owned(), fetch()]);
+    assert_eq!(elsewhere.lines(), Vec::<String>::new());
+}
+
 /// A results line that does not read, or names a task the batch did not
 /// ask, is named in the error; every line that reads still counts, so a
 /// batch that answered every task still gives every attempt with it.
