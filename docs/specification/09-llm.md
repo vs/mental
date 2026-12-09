@@ -29,6 +29,23 @@ A **compile unit** is one provided port. Units are compiled bottom-up along the 
 
 A case's ID is its behavior's ID with `case:` and the slug of its name. Every failure names the check, the case when one is to blame, and a concrete assignment of every variable from the BDD (for a split, one assignment on each side), and says how to fix the answer.
 
+A term and a name are checked on their own:
+
+| Check | Rule |
+|---|---|
+| Vocabulary | a term has an ASCII letter, and no two terms give the same slug; its quote is whole lines of the file it names, and its anchor is the quote's first match there |
+| Names | a name has an ASCII letter; each of its words that is a word of a term or of a code name is in the record's footprint |
+
+A word is a `-`-separated part of a slug, and words match whole: there is no stemming, so "reports" does not match "report". The code names are those of the stores, the fields (by their state variables' slugs) and the ports. A provided port's code name is its own slug; a required port's is the store or configuration it reaches, the provided ports of the entry it starts, or the literal it names. A record's **footprint** is the words of its own ID and of what it touches:
+
+- an entity: its stores, and its ports' footprints;
+- a port: its code names, and what its behavior's nodes reach, or for a required port what its effects reach;
+- a state variable: its field and store;
+- a predicate: what the nodes that decide it reach;
+- a move: what its nodes reach.
+
+A node reaches what it stands for, the predicates it decides, the ports it goes through or starts, and the state variables its transitions write, with the values they write. A failure names the term or the record and the words at fault, and says how to fix the answer.
+
 A failed check produces a **repair** task naming exactly what failed. After a fixed number of failed repairs the build fails. It never writes a model with the LLM parts missing.
 
 ## 9.3 LLM backends

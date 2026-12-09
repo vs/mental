@@ -1,10 +1,12 @@
-//! The checks a behavior's summary passes before stage 4 accepts it
-//! (specification 9.2): each guard and each case's reaches is compared with
-//! the reach conditions of the behavior's nodes.
+//! The checks an answer passes before stage 4 accepts it (specification
+//! 9.2): a summary's guards and each case's reaches are compared with the
+//! reach conditions of the behavior's nodes; a term's quote with its file,
+//! and a name's words with what its record touches.
 
 mod reach;
 #[cfg(test)]
 mod tests;
+mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -14,8 +16,9 @@ use mental_model::{Behavior, Guard, Id, Kind, NodeKind, Predicate, SummaryCase, 
 
 use crate::stage4::answer::{CaseAnswer, SummaryAnswer};
 use reach::Reach;
+pub(crate) use words::{check_name, check_terms};
 
-/// What a summary is checked for, in the order the checks run.
+/// What an answer is checked for; a summary's checks in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Check {
     /// The guards split the paths that reach an exit, each path into one case.
@@ -31,6 +34,11 @@ pub(crate) enum Check {
     /// Names, guards and reaches are well formed and name the behavior's
     /// own predicates and nodes.
     Ids,
+    /// A term has an ID, and its quote stands in its file as whole lines.
+    Vocabulary,
+    /// A name's words that are terms or code names belong to what its
+    /// record touches.
+    Names,
 }
 
 impl fmt::Display for Check {
@@ -41,12 +49,14 @@ impl fmt::Display for Check {
             Check::Agreement => "agreement",
             Check::Coverage => "coverage",
             Check::Ids => "IDs",
+            Check::Vocabulary => "vocabulary",
+            Check::Names => "names",
         })
     }
 }
 
-/// Why a summary is turned down: the check, the case when one is to blame,
-/// and a message that names an assignment and says how to fix it.
+/// Why an answer is turned down: the check, the case when one is to blame,
+/// and a message that says how to fix it; a summary's names an assignment.
 #[derive(Debug)]
 pub(crate) struct Failure {
     pub check: Check,

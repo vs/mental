@@ -1,15 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use biodivine_lib_bdd::BddValuation;
+use mental_extract::Mechanical;
 use mental_model::{
-    Behavior, Edge, EdgeWhen, External, Guard, Id, Node, NodeKind, Package, Predicate,
-    PredicateFrom, StandsFor, SummaryCase, jsonl,
+    Anchor, Behavior, Edge, EdgeWhen, External, Guard, Id, Lines, Node, NodeKind, Package, Port,
+    PortKind, PortOn, Predicate, PredicateFrom, StandsFor, SummaryCase, Term, Transition,
+    TransitionFrom, jsonl,
 };
 use proptest::prelude::*;
 
 use super::reach::{Leaving, Reach};
-use super::{Check, Failure, check_summary};
-use crate::stage4::answer::{CaseAnswer, SummaryAnswer};
+use super::{Check, Failure, check_name, check_summary, check_terms};
+use crate::stage4::answer::{CaseAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
 
 const BEHAVIORS: &str = include_str!("../../../../examples/report-jobs/model/behavior.jsonl");
 const PREDICATES: &str = include_str!("../../../../examples/report-jobs/model/predicate.jsonl");
@@ -1244,4 +1246,629 @@ proptest! {
         let checked = check_summary(&behavior, &predicates, &SummaryAnswer { cases });
         prop_assert!(checked.is_ok(), "{:#?}", checked.err());
     }
+}
+
+const ENTITIES: &str = include_str!("../../../../examples/report-jobs/model/entity.jsonl");
+const STORES: &str = include_str!("../../../../examples/report-jobs/model/store.jsonl");
+const PORTS: &str = include_str!("../../../../examples/report-jobs/model/port.jsonl");
+const STATE_VARS: &str = include_str!("../../../../examples/report-jobs/model/state_var.jsonl");
+const MACHINES: &str = include_str!("../../../../examples/report-jobs/model/machine.jsonl");
+const MOVES: &str = include_str!("../../../../examples/report-jobs/model/move.jsonl");
+
+/// report-jobs' sources the reference vocabulary quotes, by path.
+const SOURCES: [(&str, &str); 4] = [
+    (
+        "src/app/api.py",
+        include_str!("../../../../examples/report-jobs/src/app/api.py"),
+    ),
+    (
+        "src/app/cli.py",
+        include_str!("../../../../examples/report-jobs/src/app/cli.py"),
+    ),
+    (
+        "src/app/models.py",
+        include_str!("../../../../examples/report-jobs/src/app/models.py"),
+    ),
+    (
+        "src/app/tasks.py",
+        include_str!("../../../../examples/report-jobs/src/app/tasks.py"),
+    ),
+];
+
+/// A term as the LLM answers it: the word, its sense, the path it is
+/// anchored in, and the quote.
+type WrittenTerm<'a> = (&'a str, &'a str, &'a str, &'a str);
+
+/// report-jobs' vocabulary, as a right answer gives it.
+const REFERENCE_VOCABULARY: [WrittenTerm; 18] = [
+    (
+        "report",
+        "A request for a CSV of the orders between two dates, and the file built for it.",
+        "src/app/models.py",
+        "class Report(Base):",
+    ),
+    (
+        "order",
+        "A sale, with the date it was created and its total, that reports list.",
+        "src/app/models.py",
+        "class Order(Base):",
+    ),
+    (
+        "report status",
+        "Where a report is in its life: pending, running, done or failed.",
+        "src/app/models.py",
+        "class ReportStatus(enum.Enum):",
+    ),
+    (
+        "pending",
+        "Waiting for a worker to build it.",
+        "src/app/models.py",
+        "    PENDING = \"PENDING\"",
+    ),
+    (
+        "running",
+        "Claimed by a worker that is building it.",
+        "src/app/models.py",
+        "    RUNNING = \"RUNNING\"",
+    ),
+    (
+        "done",
+        "Built and uploaded, with the URL of its file.",
+        "src/app/models.py",
+        "    DONE = \"DONE\"",
+    ),
+    (
+        "failed",
+        "Given up on after the upload failed on every retry.",
+        "src/app/models.py",
+        "    FAILED = \"FAILED\"",
+    ),
+    (
+        "idempotency key",
+        "The key a client sends so that asking twice creates one report.",
+        "src/app/models.py",
+        "    idempotency_key = Column(String, unique=True, nullable=False)",
+    ),
+    (
+        "date range",
+        "The start and end dates a report covers, at most 366 days apart.",
+        "src/app/api.py",
+        "        raise HTTPException(400, \"date range longer than 366 days\")",
+    ),
+    (
+        "queue",
+        "Where report tasks wait for a worker.",
+        "src/app/api.py",
+        "        raise HTTPException(503, \"queue unavailable\")",
+    ),
+    (
+        "retry",
+        "Another try at building a report, by the worker or by an operator.",
+        "src/app/cli.py",
+        "def retry(report_id):",
+    ),
+    (
+        "stuck",
+        "Running for more than 15 minutes since its last update.",
+        "src/app/tasks.py",
+        "        stuck = s.query(Report).filter(Report.status == ReportStatus.RUNNING,\n                                       Report.updated_at < cutoff).all()",
+    ),
+    (
+        "requeue",
+        "To queue a report's task again.",
+        "src/app/tasks.py",
+        "def requeue_stuck():",
+    ),
+    (
+        "bucket",
+        "The S3 bucket report files are uploaded to.",
+        "src/app/tasks.py",
+        "BUCKET = os.environ[\"REPORTS_BUCKET\"]",
+    ),
+    (
+        "webhook",
+        "An address told when a report is done, if one is set.",
+        "src/app/tasks.py",
+        "WEBHOOK_URL = os.environ.get(\"WEBHOOK_URL\")",
+    ),
+    (
+        "S3",
+        "The object store report files are uploaded to.",
+        "src/app/tasks.py",
+        "s3 = boto3.client(\"s3\")",
+    ),
+    (
+        "CSV",
+        "The format of a report's file: one row per order.",
+        "src/app/tasks.py",
+        "        key = f\"reports/{report.id}.csv\"",
+    ),
+    (
+        "cutoff",
+        "The time before which a running report's last update makes it stuck.",
+        "src/app/tasks.py",
+        "    cutoff = datetime.utcnow() - timedelta(minutes=15)",
+    ),
+];
+
+/// A name of each of report-jobs' records, as a right answer gives it.
+const REFERENCE_NAMES: [(&str, &str); 53] = [
+    ("reports/api", "Report API"),
+    ("reports/command", "Operator command line"),
+    ("reports/db", "Report and order database"),
+    ("reports/scheduler", "Requeue schedule"),
+    ("reports/worker", "Report worker"),
+    ("reports/api/port:create-report", "Create a report"),
+    (
+        "reports/api/port:entry-task-app-tasks-generate-report",
+        "Report generation task",
+    ),
+    ("reports/api/port:get-report", "Get a report"),
+    ("reports/api/port:store-report", "Report table"),
+    (
+        "reports/command/port:entry-task-app-tasks-generate-report",
+        "Report generation task",
+    ),
+    ("reports/command/port:retry", "Retry a failed report"),
+    ("reports/command/port:store-report", "Report table"),
+    ("reports/scheduler/port:requeue-stuck", "Requeue stuck jobs"),
+    (
+        "reports/worker/port:config-reports-bucket",
+        "Reports bucket setting",
+    ),
+    (
+        "reports/worker/port:config-webhook-url",
+        "Webhook URL setting",
+    ),
+    (
+        "reports/worker/port:entry-task-app-tasks-generate-report",
+        "Report generation task",
+    ),
+    (
+        "reports/worker/port:generate-report",
+        "Generate a report and upload it to S3",
+    ),
+    ("reports/worker/port:requeue-stuck", "Requeue stuck jobs"),
+    ("reports/worker/port:store-order", "Order table"),
+    ("reports/worker/port:store-report", "Report table"),
+    ("reports/db/store:report/var:status", "Report status"),
+    (
+        "reports/db/store:report/var:updated-at",
+        "Last update of a report",
+    ),
+    (
+        "reports/api/pred:app-api-create-report-callee-generate-report-delay-raises-operationalerror",
+        "Task broker is down",
+    ),
+    (
+        "reports/api/pred:app-api-create-report-callee-s-commit-raises-integrityerror",
+        "Commit breaks a unique constraint",
+    ),
+    (
+        "reports/api/pred:app-api-create-report-callee-s-query-filter-by-one-or-none-idempotency-key-idempotency-key",
+        "Report with the same idempotency key",
+    ),
+    (
+        "reports/api/pred:app-api-create-report-condition-existing",
+        "An earlier report exists",
+    ),
+    (
+        "reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366",
+        "Span longer than 366 days",
+    ),
+    (
+        "reports/api/pred:app-api-get-report-condition-report-is-none",
+        "Report not found",
+    ),
+    (
+        "reports/command/pred:app-cli-retry-callee-generate-report-delay-raises-operationalerror",
+        "Task broker is down",
+    ),
+    (
+        "reports/command/pred:app-cli-retry-condition-report-is-none",
+        "No such report",
+    ),
+    (
+        "reports/command/pred:app-cli-retry-condition-report-status-reportstatus-failed",
+        "Report has failed",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end",
+        "Order created in the report's dates",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror",
+        "S3 upload fails",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-callee-self-retry-raises-retry",
+        "Retry is raised",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-condition-not-orders",
+        "No orders on this page",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-condition-report-is-none",
+        "Report not found",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0",
+        "Report status is not pending",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-1",
+        "Report is pending again",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-condition-self-request-retries-self-max-retries",
+        "Retries are used up",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-condition-webhook-url",
+        "Webhook URL is set",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns",
+        "More orders to write",
+    ),
+    (
+        "reports/worker/pred:app-tasks-generate-report-loop-while-true-turns",
+        "Another page to read",
+    ),
+    (
+        "reports/worker/pred:app-tasks-requeue-stuck-callee-generate-report-delay-raises-operationalerror",
+        "Task broker is down",
+    ),
+    (
+        "reports/worker/pred:app-tasks-requeue-stuck-callee-s-query-filter-all-report-status-reportstatus-running",
+        "Report is running",
+    ),
+    (
+        "reports/worker/pred:app-tasks-requeue-stuck-callee-s-query-filter-all-report-updated-at-cutoff",
+        "Updated before the cutoff",
+    ),
+    (
+        "reports/worker/pred:app-tasks-requeue-stuck-loop-for-report-in-stuck-0-turns",
+        "Another stuck report",
+    ),
+    (
+        "reports/worker/pred:app-tasks-requeue-stuck-loop-for-report-in-stuck-1-turns",
+        "Another stuck report to restart",
+    ),
+    (
+        "reports/api/beh:create-report/move:callee-s-commit",
+        "Store a new pending report",
+    ),
+    (
+        "reports/command/beh:retry/move:callee-s-commit",
+        "Reset a failed report to pending",
+    ),
+    (
+        "reports/worker/beh:generate-report/move:callee-s-commit-0",
+        "Claim a pending report as running",
+    ),
+    (
+        "reports/worker/beh:generate-report/move:callee-s-commit-1",
+        "Mark the report failed or pending",
+    ),
+    (
+        "reports/worker/beh:generate-report/move:callee-s-commit-2",
+        "Mark the report done",
+    ),
+    (
+        "reports/worker/beh:requeue-stuck/move:callee-s-commit",
+        "Reset each stuck report to pending",
+    ),
+];
+
+/// report-jobs' stage 3 records, without their anchors.
+fn derived() -> Mechanical {
+    Mechanical {
+        entities: jsonl::read(ENTITIES).unwrap(),
+        stores: jsonl::read(STORES).unwrap(),
+        ports: jsonl::read(PORTS).unwrap(),
+        state_vars: jsonl::read(STATE_VARS).unwrap(),
+        machines: jsonl::read(MACHINES).unwrap(),
+        predicates: jsonl::read(PREDICATES).unwrap(),
+        behaviors: jsonl::read(BEHAVIORS).unwrap(),
+        moves: jsonl::read(MOVES).unwrap(),
+        anchors: Vec::new(),
+    }
+}
+
+/// Checks `terms` as the vocabulary of the system `reports` against
+/// `files`, each a path and its text; the failure messages on failure.
+fn check_vocabulary(
+    terms: &[WrittenTerm],
+    files: &[(&str, &str)],
+) -> Result<Vec<(Term, Anchor)>, Vec<String>> {
+    let answer = VocabularyAnswer {
+        terms: terms
+            .iter()
+            .map(|&(term, sense, path, quote)| TermAnswer {
+                term: term.to_owned(),
+                sense: sense.to_owned(),
+                path: path.to_owned(),
+                quote: quote.to_owned(),
+            })
+            .collect(),
+    };
+    let files: Vec<(String, String)> = files
+        .iter()
+        .map(|&(path, text)| (path.to_owned(), text.to_owned()))
+        .collect();
+    check_terms(&answer, &id("reports"), "call", &files).map_err(|failures| {
+        failures
+            .into_iter()
+            .map(|failure| {
+                assert_eq!((failure.check, failure.case), (Check::Vocabulary, None));
+                failure.message
+            })
+            .collect()
+    })
+}
+
+fn reference_terms() -> Vec<Term> {
+    let terms = check_vocabulary(&REFERENCE_VOCABULARY, &SOURCES).unwrap();
+    terms.into_iter().map(|(term, _)| term).collect()
+}
+
+/// Checks `text` as the name of `record` in `derived`, with `terms`; the
+/// failure message on failure.
+fn check_name_of(
+    record: &str,
+    text: &str,
+    terms: &[Term],
+    derived: &Mechanical,
+) -> Result<(), String> {
+    check_name(&id(record), text, terms, derived).map_err(|failure| {
+        assert_eq!((failure.check, failure.case), (Check::Names, None));
+        failure.message
+    })
+}
+
+/// Checks `text` as the name of `record` in report-jobs, with its
+/// reference vocabulary.
+fn check_reference_name(record: &str, text: &str) -> Result<(), String> {
+    check_name_of(record, text, &reference_terms(), &derived())
+}
+
+fn anchor(term: &str, path: &str, (first, last): (u32, u32), quote: &str) -> Anchor {
+    Anchor {
+        id: id(&format!("reports/term:{term}")),
+        path: path.to_owned(),
+        lines: Lines::new(first, last).unwrap(),
+        quote: quote.to_owned(),
+    }
+}
+
+#[test]
+fn the_reference_names_and_terms_pass() {
+    let terms = check_vocabulary(&REFERENCE_VOCABULARY, &SOURCES).unwrap();
+    let (term, sense, path, quote) = REFERENCE_VOCABULARY[11];
+    let stuck = Term {
+        id: id("reports/term:stuck"),
+        sense: sense.to_owned(),
+        call: "call".to_owned(),
+    };
+    assert_eq!(terms[11], (stuck, anchor(term, path, (69, 70), quote)));
+    let terms: Vec<Term> = terms.into_iter().map(|(term, _)| term).collect();
+    let derived = derived();
+    let named: BTreeSet<&str> = REFERENCE_NAMES.iter().map(|(record, _)| *record).collect();
+    let records: BTreeSet<&str> = (derived.entities.iter().map(|e| &e.id))
+        .chain(derived.ports.iter().map(|p| &p.id))
+        .chain(derived.state_vars.iter().map(|v| &v.id))
+        .chain(derived.predicates.iter().map(|p| &p.id))
+        .chain(derived.moves.iter().map(|m| &m.id))
+        .map(Id::as_str)
+        .collect();
+    assert_eq!(named, records);
+    let failed: Vec<String> = REFERENCE_NAMES
+        .iter()
+        .filter_map(|(record, text)| check_name_of(record, text, &terms, &derived).err())
+        .collect();
+    assert_eq!(failed, Vec::<String>::new());
+}
+
+#[test]
+fn a_term_quoting_text_not_in_its_file_fails_the_vocabulary_check() {
+    let quote = "WEBHOOK = os.environ[\"WEBHOOK\"]";
+    let term = ("webhook", "An address.", "src/app/tasks.py", quote);
+    assert_eq!(
+        check_vocabulary(&[term], &SOURCES),
+        Err(vec![format!(
+            "vocabulary: the term `webhook` quotes `{quote}`, which is not whole lines of \
+             `src/app/tasks.py`, or there is no such file; quote the lines that use the term \
+             as they stand"
+        )])
+    );
+}
+
+#[test]
+fn a_term_anchors_at_its_first_match() {
+    let terms = [
+        ("retry", "Another try.", "a.py", "retry"),
+        ("requeue", "Queue again.", "b.py", "requeue"),
+    ];
+    let files = [
+        ("a.py", "x\nretry\nretry\n"),
+        ("b.py", "requeue\nrequeue\n"),
+    ];
+    let anchors: Vec<Anchor> = check_vocabulary(&terms, &files)
+        .unwrap()
+        .into_iter()
+        .map(|(_, anchor)| anchor)
+        .collect();
+    assert_eq!(
+        anchors,
+        [
+            anchor("retry", "a.py", (2, 2), "retry"),
+            anchor("requeue", "b.py", (1, 1), "requeue"),
+        ]
+    );
+}
+
+#[test]
+fn a_term_quoting_nothing_fails_the_vocabulary_check() {
+    let term = ("retry", "Another try.", "src/app/cli.py", " \n");
+    assert_eq!(
+        check_vocabulary(&[term], &SOURCES),
+        Err(vec![
+            "vocabulary: the term `retry` quotes nothing; quote the lines that use the term as \
+             they stand"
+                .to_owned()
+        ])
+    );
+}
+
+#[test]
+fn a_term_without_a_letter_fails_the_vocabulary_check() {
+    let term = (
+        "366",
+        "The longest range.",
+        "src/app/api.py",
+        "app = FastAPI()",
+    );
+    assert_eq!(
+        check_vocabulary(&[term], &SOURCES),
+        Err(vec![
+            "vocabulary: the term `366` has no ASCII letter to make its ID from; write the word \
+             as the code spells it"
+                .to_owned()
+        ])
+    );
+}
+
+#[test]
+fn every_term_after_the_first_with_one_id_fails_the_vocabulary_check() {
+    let term = |word| {
+        (
+            word,
+            "A report.",
+            "src/app/models.py",
+            "class Report(Base):",
+        )
+    };
+    assert_eq!(
+        check_vocabulary(&[term("report"), term("Report"), term("REPORT")], &SOURCES),
+        Err(["Report", "REPORT"]
+            .map(|word| format!(
+                "vocabulary: the term `{word}` has the ID `reports/term:report`, as the term \
+                 `report` does; keep one of them"
+            ))
+            .to_vec())
+    );
+}
+
+#[test]
+fn a_name_mentioning_a_store_its_record_does_not_touch_fails_the_name_check() {
+    assert_eq!(
+        check_reference_name(
+            "reports/api/port:get-report",
+            "Fetch a report and its order from S3"
+        ),
+        Err("names: the name `Fetch a report and its order from S3` of \
+             `reports/api/port:get-report` says `order`, `s3`, which the record does not read, \
+             write or reach; name only what it touches"
+            .to_owned())
+    );
+}
+
+#[test]
+fn a_name_using_a_word_of_its_own_footprint_passes() {
+    assert_eq!(
+        check_reference_name(
+            "reports/worker/port:generate-report",
+            "Upload an order report to S3"
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_name_with_a_word_no_term_or_code_name_has_passes() {
+    assert_eq!(
+        check_reference_name("reports/api/port:get-report", "Look up a document"),
+        Ok(())
+    );
+}
+
+#[test]
+fn plural_forms_are_not_matched() {
+    let record = "reports/api/port:get-report";
+    assert_eq!(
+        check_reference_name(record, "Get reports"),
+        Err(format!(
+            "names: the name `Get reports` of `{record}` says `reports`, which the record does \
+             not read, write or reach; name only what it touches"
+        ))
+    );
+    assert_eq!(check_reference_name(record, "Get orders"), Ok(()));
+}
+
+#[test]
+fn a_name_without_a_letter_fails_the_name_check() {
+    assert_eq!(
+        check_reference_name("reports/api/port:get-report", "404"),
+        Err(
+            "names: the name `404` of `reports/api/port:get-report` has no ASCII letter; name \
+             the record in words"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_named_target_is_a_code_name_by_its_literal() {
+    let mut derived = derived();
+    derived.ports.push(Port {
+        id: id("reports/worker/port:named-audit-log"),
+        kind: PortKind::Required {
+            on: PortOn::Named("audit-log".to_owned()),
+            effects: BTreeSet::from([id(
+                "reports/unit:reports/effect:app-tasks-generate-report-callee-requests-post",
+            )]),
+        },
+        name: None,
+    });
+    let text = "Send to the audit log";
+    assert_eq!(
+        check_name_of("reports/worker/port:generate-report", text, &[], &derived),
+        Ok(())
+    );
+    assert_eq!(
+        check_name_of("reports/api/port:get-report", text, &[], &derived),
+        Err(
+            "names: the name `Send to the audit log` of `reports/api/port:get-report` says \
+             `audit`, `log`, which the record does not read, write or reach; name only what it \
+             touches"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_name_may_say_the_value_its_record_writes() {
+    let record = "reports/command/beh:retry/move:callee-s-commit";
+    let text = "Mark the report archived";
+    let archived = Term {
+        id: id("reports/term:archived"),
+        sense: "Kept but no longer served.".to_owned(),
+        call: "call".to_owned(),
+    };
+    let mut derived = derived();
+    assert_eq!(
+        check_name_of(record, text, std::slice::from_ref(&archived), &derived),
+        Err(format!(
+            "names: the name `{text}` of `{record}` says `archived`, which the record does not \
+             read, write or reach; name only what it touches"
+        ))
+    );
+    derived.machines[0].transitions.insert(Transition {
+        from: TransitionFrom::Any,
+        to: Some(mental_model::Written::Literal("archived".to_owned())),
+        by: id("reports/unit:reports/effect:app-cli-retry-write-receiver-report-status"),
+    });
+    assert_eq!(check_name_of(record, text, &[archived], &derived), Ok(()));
 }
