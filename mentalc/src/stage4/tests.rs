@@ -1069,3 +1069,89 @@ fn a_stage_with_nothing_to_name_or_summarize_asks_nothing() {
     assert!(finished.names.is_empty() && finished.summaries.is_empty());
     assert_eq!(finished.terms, []);
 }
+
+/// Stage 4 of report-jobs whose cached vocabulary failed its recheck for
+/// its first term alone, with its vocabulary task and the terms it keeps.
+fn kept_stage() -> (Stage4, Task, Vec<TermAnswer>) {
+    let mut terms = vocabulary_terms();
+    terms[0].quote = "a line in no file".to_owned();
+    let kept = terms[1..].to_vec();
+    let cached = serde_json::to_value(VocabularyAnswer { terms }).unwrap();
+    let mut stage = stage();
+    let task = stage.ready_tasks().remove(0);
+    assert!(!stage.recheck(&task, &cached).is_empty());
+    (stage, task, kept)
+}
+
+/// The kept terms as the vocabulary's own answer.
+fn kept_answer(kept: &[TermAnswer]) -> Value {
+    serde_json::to_value(VocabularyAnswer {
+        terms: kept.to_vec(),
+    })
+    .unwrap()
+}
+
+/// The warning of a vocabulary keyed `key` that stands on its `kept` terms
+/// after its last try to add to them failed with `last`.
+fn kept_warning(key: &str, kept: usize, last: &str) -> Diagnostic {
+    Diagnostic {
+        id: Some(id("reports")),
+        code: Code::TermAdditionUnchecked,
+        at: None,
+        message: format!(
+            "the LLM gave no terms to add to the {kept} kept ones that pass their checks in 4 \
+             tries, the last failing with: {last}; the kept terms stand; to ask for more, delete \
+             `.mental/cache/{key}.json` and build again"
+        ),
+    }
+}
+
+/// A term is dropped only when its anchor breaks: a vocabulary whose
+/// additions fail their last try keeps the terms that hold, and its names
+/// and summaries are asked with them.
+#[test]
+fn four_failing_additions_settle_the_vocabulary_on_its_kept_terms() {
+    let (mut stage, task, kept) = kept_stage();
+    let nowhere = json!({"terms": [{
+        "term": "nowhere", "sense": "A file that is not there.",
+        "path": "src/app/nowhere.py", "quote": "nowhere = 1"
+    }]});
+    let mut tries = Vec::new();
+    for _ in 0..4 {
+        tries.push(stage.accept(&stage.ready_tasks()[0], &nowhere));
+    }
+    let last = tries.pop().unwrap();
+    assert!(tries.iter().all(|accepted| accepted.items.is_empty()));
+    let own = kept_answer(&kept);
+    assert_eq!(last.items, [(task.key.clone(), own.clone())]);
+    let roles: BTreeSet<Role> = stage.ready_tasks().iter().map(|task| task.role).collect();
+    assert_eq!(roles, BTreeSet::from([Role::Name, Role::Summarize]));
+    let finished = finish_rightly(stage).unwrap();
+    let call = canonical(&own).1;
+    assert_eq!(finished.terms.len(), kept.len());
+    assert!(finished.terms.iter().all(|(term, _)| term.call == call));
+    let failed = messages(&last.failures).join("; ");
+    assert_eq!(
+        finished.warnings,
+        [kept_warning(&task.key, kept.len(), &failed)]
+    );
+}
+
+#[test]
+fn a_refused_last_try_settles_the_vocabulary_on_its_kept_terms() {
+    let (mut stage, task, kept) = kept_stage();
+    for _ in 0..3 {
+        let accepted = stage.fail(&stage.ready_tasks()[0], "the LLM refused");
+        assert!(accepted.items.is_empty() && accepted.failures.is_empty());
+    }
+    let accepted = stage.fail(&stage.ready_tasks()[0], "the answer hit max_tokens");
+    assert_eq!(accepted.items, [(task.key.clone(), kept_answer(&kept))]);
+    assert_eq!(
+        finish_rightly(stage).unwrap().warnings,
+        [kept_warning(
+            &task.key,
+            kept.len(),
+            "the answer hit max_tokens"
+        )]
+    );
+}

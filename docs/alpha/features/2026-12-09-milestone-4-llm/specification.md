@@ -94,6 +94,7 @@ A failure becomes a repair task that names the check, the case and a concrete as
 | An `agent-cli` call past its limit | killed; the task and the limit named | 2 |
 | Refusal, `max_tokens`, `error_max_structured_output_retries` | a failed attempt: in the ledger, never cached, counted against the unit's 3 | 1 when all fail |
 | 3 failed repairs of a unit | `summary-unchecked`, `name-unchecked` or `term-unchecked` on the unit, quoting the last failure; the stage 1 to 3 files written as stage 3 made them, with no name or summary, and `term.jsonl` removed, as the gate does for stage 3. A stage 4 is written whole or not at all; nothing is lost, since accepted answers stay in the cache | 1 |
+| 3 failed repairs of the terms added to a vocabulary's kept terms | the kept terms alone are the vocabulary, its names and summaries are asked, and `term-addition-unchecked` warns on the system, quoting the last failure and naming the cache entry to delete to ask for more; a term is dropped only when its anchor breaks | 0 |
 | A miss under `--offline` or in the replay file | the role, the subject and how to fill it | 2 |
 | A corrupt cache entry; a torn last ledger line | the path and the fix; never treated as a miss | 2 |
 | A cached answer that fails its checks | an explained miss: asked again, or exit 2 offline | — |

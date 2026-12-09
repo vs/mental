@@ -140,7 +140,7 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C11. Repairs are capped and the build fails closed
 
-- **Rule:** repairs are capped at 3 per unit (the vocabulary, one record's name, one behavior's summary), a constant in code, not config; a call that gives no answer counts as a failed one. On exhaustion the build fails with one `term-unchecked`, `name-unchecked` or `summary-unchecked` per unit, quoting its last failure. There is no fail-open path and no "model with gaps".
+- **Rule:** repairs are capped at 3 per unit (the vocabulary, one record's name, one behavior's summary), a constant in code, not config; a call that gives no answer counts as a failed one. On exhaustion the build fails with one `term-unchecked`, `name-unchecked` or `summary-unchecked` per unit, quoting its last failure. There is no fail-open path and no "model with gaps". The one exception is a vocabulary with kept terms (spec 9.3): those passed their checks, so once the answers adding to them are exhausted, the kept terms stand, with a `term-addition-unchecked` warning.
 - **Why:** fail rather than degrade (spec 9.3); Specula's stop gate fails open and is the counterexample.
 - **Source:** [Aider `max_reflections = 3`][aider-loop]; [SysMoBench correction loop][smb-method]; [Specula `stop_gate.py`][specula-gate].
 - **Enforced by:** limit tests at 2, 3 and 4 failed answers of one unit ([T13](testing.md#t13-test-every-limit-at-its-edges)); a mutant that skips the cap must be caught.

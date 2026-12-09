@@ -236,6 +236,7 @@ fn reference_finished() -> Finished {
         names,
         summaries,
         terms,
+        warnings: Vec::new(),
     }
 }
 
@@ -244,6 +245,7 @@ fn assert_finished(ran: &Ran, expected: &Finished) {
     assert_eq!(finished.names, expected.names);
     assert_eq!(finished.summaries, expected.summaries);
     assert_eq!(finished.terms, expected.terms);
+    assert_eq!(finished.warnings, expected.warnings);
 }
 
 /// Each line of the ledger in `mental`.

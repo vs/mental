@@ -90,6 +90,9 @@ pub enum Code {
     SummaryUnchecked,
     /// A file does not parse; the recovered tree is used.
     SyntaxError,
+    /// The LLM gave no terms to add to a vocabulary's kept terms that pass
+    /// their checks, after the last repair; the kept terms stand.
+    TermAdditionUnchecked,
     /// The LLM gave no vocabulary that passes its checks, after the last
     /// repair.
     TermUnchecked,
@@ -103,7 +106,7 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 30] = [
+    pub const ALL: [Code; 31] = [
         Code::AnchorBroken,
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
@@ -133,6 +136,7 @@ impl Code {
         Code::StateStranded,
         Code::SummaryUnchecked,
         Code::SyntaxError,
+        Code::TermAdditionUnchecked,
         Code::TermUnchecked,
     ];
 
@@ -168,7 +172,8 @@ impl Code {
             | Code::MoveRace
             | Code::OutcomeUnhandled
             | Code::StateStranded
-            | Code::SyntaxError => Severity::Warning,
+            | Code::SyntaxError
+            | Code::TermAdditionUnchecked => Severity::Warning,
         }
     }
 }

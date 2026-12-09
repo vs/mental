@@ -57,6 +57,7 @@ Error {"code":"site-unresolved","message":"m"}
 Warning {"code":"state-stranded","message":"m"}
 Error {"code":"summary-unchecked","message":"m"}
 Warning {"code":"syntax-error","message":"m"}
+Warning {"code":"term-addition-unchecked","message":"m"}
 Error {"code":"term-unchecked","message":"m"}"#
     );
 }

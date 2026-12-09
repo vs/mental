@@ -135,9 +135,10 @@ fn a_finished_stage_four_writes_the_reference_files() {
             (term, anchor.clone())
         })
         .collect();
-    let paths = STAGE_THREE
-        .into_iter()
-        .chain(["model/term.jsonl", "anchors.jsonl"]);
+    let paths =
+        STAGE_THREE
+            .into_iter()
+            .chain(["model/term.jsonl", "anchors.jsonl", "diagnostics.jsonl"]);
     let mut built = Built {
         files: paths.map(|path| (path, None)).collect(),
         units: 1,
@@ -154,13 +155,23 @@ fn a_finished_stage_four_writes_the_reference_files() {
         gaps: 0,
         anchors: Vec::new(),
     };
+    let warning = Diagnostic {
+        id: Some(Id::parse("reports").unwrap()),
+        code: Code::TermAdditionUnchecked,
+        at: None,
+        message: "the kept terms stand".to_owned(),
+    };
     built.finish(Ok(Finished {
         names,
         summaries,
         terms,
+        warnings: vec![warning.clone()],
     }));
     for (path, text) in &built.files[..9] {
         let name = path.trim_start_matches("model/");
         assert_eq!(text.as_deref(), Some(&*reference_text(name)), "{path}");
     }
+    assert_eq!(built.diagnostics, std::slice::from_ref(&warning));
+    assert_eq!(built.files[10].1, Some(jsonl::write(&[warning])));
+    assert_eq!(built.status(), Status::Success);
 }

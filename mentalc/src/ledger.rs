@@ -29,8 +29,9 @@ pub struct Line {
     /// The hash of the answer as a whole; `None` for a call that gave no
     /// answer.
     pub answer: Option<String>,
-    /// Each item the answer passed, under its cache key: a packed names
-    /// answer gives one per name it got right.
+    /// Each item the call settled, under its cache key: a packed names
+    /// answer gives one per name it got right, and the vocabulary's last
+    /// failed try gives its kept terms.
     pub items: Vec<Item>,
     /// What the task asks about: the system, the records it names, or the
     /// behavior it summarizes.

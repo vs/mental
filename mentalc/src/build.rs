@@ -112,24 +112,28 @@ impl Built {
     }
 
     /// Writes stage 4's records into stage 3's, with `term.jsonl` and the
-    /// terms' anchors, or else adds the diagnostic of each unit no answer
-    /// passed and leaves stage 3's records unnamed.
+    /// terms' anchors, and adds its warnings; or else adds the diagnostic of
+    /// each unit no answer passed and leaves stage 3's records unnamed.
     ///
     /// # Panics
     ///
     /// When stage 3 did not run clean, as stage 4 then does not run.
     pub(crate) fn finish(&mut self, stage_four: Result<Finished, Vec<Diagnostic>>) {
-        let mut named = match stage_four {
-            Ok(named) => named,
-            Err(unchecked) => {
-                let sorted = self.diagnostics.len() - self.gaps;
-                let added = unchecked.len();
-                self.diagnostics.splice(sorted..sorted, unchecked);
-                self.diagnostics[..sorted + added].sort();
-                let text = jsonl::write(&self.diagnostics);
-                self.set("diagnostics.jsonl", text);
-                return;
+        let (named, added) = match stage_four {
+            Ok(mut named) => {
+                let warnings = std::mem::take(&mut named.warnings);
+                (Some(named), warnings)
             }
+            Err(unchecked) => (None, unchecked),
+        };
+        let sorted = self.diagnostics.len() - self.gaps;
+        let count = added.len();
+        self.diagnostics.splice(sorted..sorted, added);
+        self.diagnostics[..sorted + count].sort();
+        let text = jsonl::write(&self.diagnostics);
+        self.set("diagnostics.jsonl", text);
+        let Some(mut named) = named else {
+            return;
         };
         let three = self.stage_three.as_mut();
         let derived = &mut three.expect("stage 4 follows a clean stage 3").derived;

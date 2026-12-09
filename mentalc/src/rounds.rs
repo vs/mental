@@ -121,10 +121,7 @@ pub fn run(
                 Outcome::Answered(answer) => {
                     (Some(cache.keep(answer)?), stage.accept(task, answer))
                 }
-                Outcome::Failed(reason) => {
-                    stage.fail(task, reason);
-                    (None, Accepted::default())
-                }
+                Outcome::Failed(reason) => (None, stage.fail(task, reason)),
             };
             ledger.append(&line(task, &attempt, backend.name(), answer, &accepted))?;
             for (key, own) in &accepted.items {

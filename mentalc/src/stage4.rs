@@ -51,6 +51,8 @@ pub struct Stage4 {
     units: BTreeMap<Id, Unit>,
     /// Set with the names' units, once the vocabulary is accepted.
     phrases: Option<Phrases>,
+    /// Set when the vocabulary stands on its kept terms alone.
+    warnings: Vec<Diagnostic>,
 }
 
 /// What one unit is asked, the answers it turned down, and where it stands.
@@ -88,12 +90,13 @@ pub struct Accepted {
 }
 
 /// Stage 4's records once every unit is accepted, each map in ID order and
-/// the terms in ID order too.
+/// the terms in ID order too, with its warnings.
 #[derive(Debug)]
 pub struct Finished {
     pub names: BTreeMap<Id, Name>,
     pub summaries: BTreeMap<Id, Summary>,
     pub terms: Vec<(Term, Anchor)>,
+    pub warnings: Vec<Diagnostic>,
 }
 
 impl Stage4 {
@@ -120,6 +123,7 @@ impl Stage4 {
             kept: Vec::new(),
             units,
             phrases: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -197,18 +201,24 @@ impl Stage4 {
 
     /// Counts a call to `task` that gave no answer, for `reason`, against
     /// each of its units: each is asked the same task again, or is
-    /// unchecked after its last repair.
+    /// unchecked after its last repair. Returns the kept terms, when the
+    /// vocabulary is left standing on them.
     ///
     /// # Panics
     ///
     /// As [`Stage4::accept`] does.
-    pub fn fail(&mut self, task: &Task, reason: &str) {
+    pub fn fail(&mut self, task: &Task, reason: &str) -> Accepted {
         self.assert_open(task);
         for subject in &task.subject {
             let unit = self.units.get_mut(subject).expect(OPEN);
             let again = unit.asking().cloned().expect(OPEN);
             unit.count(again, reason.to_owned());
         }
+        let mut accepted = Accepted::default();
+        if task.subject == [self.system.clone()] {
+            self.stand_on_kept(&mut accepted);
+        }
+        accepted
     }
 
     /// Stage 4's records.
@@ -216,7 +226,7 @@ impl Stage4 {
     /// # Errors
     ///
     /// One `term-unchecked`, `summary-unchecked` or `name-unchecked` per
-    /// unit that failed its last repair.
+    /// unit that failed its last repair, with the warnings.
     ///
     /// # Panics
     ///
@@ -226,6 +236,7 @@ impl Stage4 {
             names: BTreeMap::new(),
             summaries: BTreeMap::new(),
             terms: Vec::new(),
+            warnings: self.warnings,
         };
         let mut unchecked = Vec::new();
         for (id, Unit { state, .. }) in self.units {
@@ -259,6 +270,7 @@ impl Stage4 {
         if unchecked.is_empty() {
             Ok(finished)
         } else {
+            unchecked.extend(finished.warnings);
             Err(unchecked)
         }
     }
@@ -288,7 +300,45 @@ impl Stage4 {
         let mut accepted = Accepted::default();
         let unit = self.units.get_mut(&self.system).expect(OPEN);
         unit.settle(own, checked.map(Item::Terms), &mut accepted);
+        self.stand_on_kept(&mut accepted);
         accepted
+    }
+
+    /// Accepts the kept terms alone, with a `term-addition-unchecked`
+    /// warning, once the vocabulary failed its last repair and has kept
+    /// terms: a term is dropped only when its anchor breaks. The item goes
+    /// to `accepted`.
+    fn stand_on_kept(&mut self, accepted: &mut Accepted) {
+        let unit = self.units.get_mut(&self.system).expect(OPEN);
+        let State::Unchecked(last) = &unit.state else {
+            return;
+        };
+        if self.kept.is_empty() {
+            return;
+        }
+        let kept = VocabularyAnswer {
+            terms: self.kept.clone(),
+        };
+        let own = serde_json::to_value(&kept).expect("a vocabulary is strings");
+        let call = canonical(&own).1;
+        let terms = check_terms(&kept, &self.system, &call, &self.files)
+            .expect("kept terms are those whose anchors hold, each ID once");
+        let key = &unit.task.key;
+        self.warnings.push(Diagnostic {
+            id: Some(self.system.clone()),
+            code: Code::TermAdditionUnchecked,
+            at: None,
+            message: format!(
+                "the LLM gave no terms to add to the {} kept ones that pass their checks in {} \
+                 tries, the last failing with: {last}; the kept terms stand; to ask for more, \
+                 delete `.mental/cache/{key}.json` and build again",
+                kept.terms.len(),
+                REPAIRS + 1
+            ),
+        });
+        accepted.items.push((key.clone(), own));
+        unit.state = State::Accepted(Item::Terms(terms.clone()));
+        self.open_named(&terms);
     }
 
     /// Opens a unit for the name of each entity, port, state variable,

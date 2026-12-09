@@ -129,7 +129,7 @@ fn an_unknown_code_is_named() {
             r#"{"code":"lock-lost","message":"m"}
 "#
         ),
-        "line 1, column 19: unknown variant `lock-lost`, expected one of `anchor-broken`, `config-optional`, `declaration-symbol-missing`, `declaration-version`, `entry-missing`, `environment-missing`, `isolation-repeated`, `isolation-unknown`, `isolation-unknown-unreached`, `lock-ambiguous`, `lock-invalid`, `lock-missing`, `lock-version-unknown`, `module-missing`, `module-missing-unreached`, `module-optional`, `move-race`, `name-unchecked`, `outcome-unhandled`, `pack-invalid`, `pack-missing`, `project-invalid`, `project-missing`, `python-version-unknown`, `reference-missing`, `site-unresolved`, `state-stranded`, `summary-unchecked`, `syntax-error`, `term-unchecked`"
+        "line 1, column 19: unknown variant `lock-lost`, expected one of `anchor-broken`, `config-optional`, `declaration-symbol-missing`, `declaration-version`, `entry-missing`, `environment-missing`, `isolation-repeated`, `isolation-unknown`, `isolation-unknown-unreached`, `lock-ambiguous`, `lock-invalid`, `lock-missing`, `lock-version-unknown`, `module-missing`, `module-missing-unreached`, `module-optional`, `move-race`, `name-unchecked`, `outcome-unhandled`, `pack-invalid`, `pack-missing`, `project-invalid`, `project-missing`, `python-version-unknown`, `reference-missing`, `site-unresolved`, `state-stranded`, `summary-unchecked`, `syntax-error`, `term-addition-unchecked`, `term-unchecked`"
     );
 }
 
