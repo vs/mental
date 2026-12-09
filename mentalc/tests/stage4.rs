@@ -182,21 +182,15 @@ impl Backend for Nothing {
     }
 }
 
-/// Runs report-jobs' stage 4 with `derived` as its stage 3 in `mental`.
+/// Runs report-jobs' stage 4 with `derived` as its stage 3 in `mental`,
+/// asking `backend`, or offline with none.
 fn build(
     mental: &Path,
     derived: &Mechanical,
-    backend: &mut dyn Backend,
-    offline: bool,
+    backend: Option<&mut dyn Backend>,
 ) -> anyhow::Result<Ran> {
     let mut ledger = Ledger::open(mental)?;
-    run(
-        stage(derived),
-        backend,
-        &Cache::open(mental),
-        &mut ledger,
-        offline,
-    )
+    run(stage(derived), backend, &Cache::open(mental), &mut ledger)
 }
 
 /// The records stage 4 gives report-jobs, from its reference.
@@ -285,7 +279,7 @@ fn no_cases() -> Outcome {
 fn r5_the_reference_answers_build_the_reference_stage_4() {
     let mental = TempDir::new().unwrap();
     let mut replay = Replay::open(&example().join("answers.jsonl")).unwrap();
-    let ran = build(mental.path(), &derived(), &mut replay, false).unwrap();
+    let ran = build(mental.path(), &derived(), Some(&mut replay)).unwrap();
     assert_finished(&ran, &reference_finished());
     assert_eq!((ran.asked.tasks, ran.asked.calls), (TASKS, TASKS));
     assert_eq!((ran.asked.cached, ran.asked.repairs), (0, 0));
@@ -299,7 +293,7 @@ fn r5_the_reference_answers_build_the_reference_stage_4() {
 fn fail_get_report(wrong: Outcome, times: usize) -> (TempDir, Ran, Scripted) {
     let mental = TempDir::new().expect("a temporary folder");
     let mut backend = Scripted::failing(&[GET_REPORT], wrong, times);
-    let ran = build(mental.path(), &derived(), &mut backend, false).expect("the build runs");
+    let ran = build(mental.path(), &derived(), Some(&mut backend)).expect("the build runs");
     (mental, ran, backend)
 }
 
@@ -340,7 +334,7 @@ fn four_failures_exit_1_with_summary_unchecked_and_no_term_file() {
 fn a_second_build_offline_calls_nothing_and_writes_the_same_bytes() {
     let (mental, first, _) = fail_get_report(no_cases(), 1);
     let written = tree(mental.path());
-    let second = build(mental.path(), &derived(), &mut Nothing, true).unwrap();
+    let second = build(mental.path(), &derived(), None).unwrap();
     assert_finished(&second, first.outcome.as_ref().unwrap());
     assert_eq!(tree(mental.path()), written);
     assert_eq!((second.asked.tasks, second.asked.cached), (TASKS, TASKS));
@@ -371,9 +365,9 @@ fn changed_get_report() -> Mechanical {
 #[test]
 fn a_changed_handler_asks_only_its_summary_again_and_keeps_every_passing_name() {
     let mental = TempDir::new().unwrap();
-    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    build(mental.path(), &derived(), Some(&mut Scripted::right())).unwrap();
     let mut backend = Scripted::right();
-    let ran = build(mental.path(), &changed_get_report(), &mut backend, false).unwrap();
+    let ran = build(mental.path(), &changed_get_report(), Some(&mut backend)).unwrap();
     assert_eq!(backend.asked, [(Role::Summarize, vec![id(GET_REPORT)])]);
     assert_eq!((ran.asked.cached, ran.asked.calls), (TASKS - 1, 1));
     assert_eq!(ran.asked.misses, Vec::<String>::new());
@@ -393,13 +387,13 @@ fn without_orders() -> Mechanical {
 #[test]
 fn a_change_that_fails_a_name_asks_only_that_name() {
     let mental = TempDir::new().unwrap();
-    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    build(mental.path(), &derived(), Some(&mut Scripted::right())).unwrap();
     let mut backend = Scripted::right();
     backend.answers.insert(
         (Role::Name, vec![id("reports/db")]),
         json!({"names": [{"id": "reports/db", "text": "Report database"}]}),
     );
-    let ran = build(mental.path(), &without_orders(), &mut backend, false).unwrap();
+    let ran = build(mental.path(), &without_orders(), Some(&mut backend)).unwrap();
     assert_eq!(backend.asked, [(Role::Name, vec![id("reports/db")])]);
     let finished = ran.outcome.unwrap();
     assert_eq!(finished.names[&id("reports/db")].text, "Report database");
@@ -409,12 +403,11 @@ fn a_change_that_fails_a_name_asks_only_that_name() {
 #[test]
 fn a_cached_answer_failing_its_checks_is_an_explained_miss() {
     let mental = TempDir::new().unwrap();
-    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    build(mental.path(), &derived(), Some(&mut Scripted::right())).unwrap();
     let ran = build(
         mental.path(),
         &without_orders(),
-        &mut Scripted::right(),
-        false,
+        Some(&mut Scripted::right()),
     )
     .unwrap();
     assert_eq!(
@@ -434,7 +427,7 @@ fn a_cached_answer_failing_its_checks_is_an_explained_miss() {
 #[test]
 fn a_miss_under_offline_exits_2_naming_role_and_subject() {
     let mental = TempDir::new().unwrap();
-    let error = build(mental.path(), &derived(), &mut Nothing, true).unwrap_err();
+    let error = build(mental.path(), &derived(), None).unwrap_err();
     assert_eq!(
         error.to_string(),
         "`--offline` forbids every LLM call, and the cache has no answer to the vocabulary task \
@@ -445,8 +438,8 @@ fn a_miss_under_offline_exits_2_naming_role_and_subject() {
 #[test]
 fn a_failing_cached_answer_under_offline_exits_2_naming_it() {
     let mental = TempDir::new().unwrap();
-    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
-    let error = build(mental.path(), &without_orders(), &mut Nothing, true).unwrap_err();
+    build(mental.path(), &derived(), Some(&mut Scripted::right())).unwrap();
+    let error = build(mental.path(), &without_orders(), None).unwrap_err();
     let message = error.to_string();
     assert!(
         message.starts_with(
@@ -459,11 +452,11 @@ fn a_failing_cached_answer_under_offline_exits_2_naming_it() {
 #[test]
 fn a_corrupt_entry_exits_2_naming_it() {
     let mental = TempDir::new().unwrap();
-    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    build(mental.path(), &derived(), Some(&mut Scripted::right())).unwrap();
     let entries = tree(&mental.path().join("cache"));
     let entry = entries.keys().next().unwrap();
     fs::write(entry, "{").unwrap();
-    let error = build(mental.path(), &derived(), &mut Nothing, false).unwrap_err();
+    let error = build(mental.path(), &derived(), Some(&mut Nothing)).unwrap_err();
     let message = error.to_string();
     assert!(
         message.starts_with(&format!("the cache entry `{}` ", entry.display()))
@@ -519,11 +512,11 @@ fn the_ledger_has_a_line_per_call_and_every_call_field_names_an_answer_in_it() {
 #[test]
 fn a_torn_ledger_exits_2_naming_it() {
     let mental = TempDir::new().unwrap();
-    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    build(mental.path(), &derived(), Some(&mut Scripted::right())).unwrap();
     let path = mental.path().join("calls.jsonl");
     let text = fs::read_to_string(&path).unwrap();
     fs::write(&path, &text[..text.len() - 10]).unwrap();
-    let error = build(mental.path(), &derived(), &mut Nothing, false).unwrap_err();
+    let error = build(mental.path(), &derived(), Some(&mut Nothing)).unwrap_err();
     assert!(
         error.to_string().contains(&format!("`{}`", path.display())),
         "{error}"
@@ -538,7 +531,7 @@ fn a_failed_cache_write_exits_2_and_a_rerun_asks_once_more() {
     let mut permissions = fs::metadata(&cache).unwrap().permissions();
     permissions.set_readonly(true);
     fs::set_permissions(&cache, permissions.clone()).unwrap();
-    let error = build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap_err();
+    let error = build(mental.path(), &derived(), Some(&mut Scripted::right())).unwrap_err();
     assert!(error.to_string().starts_with("cannot write `"), "{error}");
     let left = fs::read_dir(&cache).unwrap().count();
     assert_eq!(left, 0, "no entry and no temp file");
@@ -555,7 +548,7 @@ fn a_failed_cache_write_exits_2_and_a_rerun_asks_once_more() {
     permissions.set_readonly(false);
     fs::set_permissions(&cache, permissions).unwrap();
     let mut backend = Scripted::right();
-    let ran = build(mental.path(), &derived(), &mut backend, false).unwrap();
+    let ran = build(mental.path(), &derived(), Some(&mut backend)).unwrap();
     assert_eq!(backend.asked[0], (Role::Vocabulary, vec![id("reports")]));
     assert_eq!(ran.asked.calls, TASKS);
     assert_eq!(ledger(mental.path()).len(), 1 + TASKS);
@@ -674,13 +667,13 @@ fn r5_every_failed_call_is_repaired_or_reported() {
     let derived = get_report_alone();
     let clean_dir = TempDir::new().unwrap();
     let mut clean_backend = Scripted::right();
-    let clean = build(clean_dir.path(), &derived, &mut clean_backend, false).unwrap();
+    let clean = build(clean_dir.path(), &derived, Some(&mut clean_backend)).unwrap();
     let expected = clean.outcome.as_ref().expect("every answer passes");
     assert_eq!((clean.asked.calls, clean.asked.repairs), (3, 0));
     for k in 1..=clean.asked.calls {
         let mental = TempDir::new().unwrap();
         let mut refused = Countdown::new(k, Failing::Attempt);
-        let ran = build(mental.path(), &derived, &mut refused, false).unwrap();
+        let ran = build(mental.path(), &derived, Some(&mut refused)).unwrap();
         assert_finished(&ran, expected);
         let calls = (ran.asked.calls, ran.asked.repairs);
         assert_eq!(calls, (clean.asked.calls + 1, 1), "call {k} refused");
@@ -693,13 +686,13 @@ fn r5_every_failed_call_is_repaired_or_reported() {
 
         let mental = TempDir::new().unwrap();
         let mut broken = Countdown::new(k, Failing::Backend);
-        let error = build(mental.path(), &derived, &mut broken, false).unwrap_err();
+        let error = build(mental.path(), &derived, Some(&mut broken)).unwrap_err();
         assert_eq!(error.to_string(), broken.failure());
         assert_eq!(broken.answered, k - 1, "call {k}");
         assert_eq!(ledger(mental.path()).len(), k - 1, "call {k}");
         assert_every_entry_logged(mental.path());
         let mut rest = Scripted::right();
-        let rerun = build(mental.path(), &derived, &mut rest, false).unwrap();
+        let rerun = build(mental.path(), &derived, Some(&mut rest)).unwrap();
         assert_finished(&rerun, expected);
         assert_eq!(rest.asked, clean_backend.asked[k - 1..], "call {k} broken");
         assert_eq!(rerun.asked.cached, k - 1, "call {k} broken");

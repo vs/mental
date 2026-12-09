@@ -564,6 +564,25 @@ fn a_second_build_reads_each_pack_from_a_store() {
     );
 }
 
+/// `--offline` asks no backend, so it opens none: a cached build needs no
+/// key for `api`, nor `claude` for the default `agent-cli`.
+#[test]
+fn an_offline_build_opens_no_backend() {
+    let dir = importing_os();
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
+    let first = model(&dir);
+    for llm in ["api", "agent-cli"] {
+        let output = mentalc(&dir, &["build", "--offline", "--llm", llm])
+            .env_remove("ANTHROPIC_API_KEY")
+            .env("PATH", "")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "--llm {llm}: {stderr}");
+        assert_eq!(model(&dir), first, "--llm {llm}");
+    }
+}
+
 #[test]
 fn a_stored_pack_that_does_not_read_fails_the_build() {
     let dir = importing_os();

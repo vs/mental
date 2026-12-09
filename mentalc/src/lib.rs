@@ -32,7 +32,7 @@ use mental_extract::{
 };
 use mental_model::{BuildUnit, Diagnostic, PackUse};
 
-use crate::backend::Llm;
+use crate::backend::{Backend, Llm};
 use crate::build::{StageThree, StageTwo};
 use crate::cache::Cache;
 use crate::ledger::Ledger;
@@ -121,7 +121,8 @@ pub fn run(cli: &Cli, dir: &Path, env: &Env, out: &mut dyn Write) -> anyhow::Res
 }
 
 /// Stage 4 of `three`, the project in `dir`: its answers from the cache in
-/// `.mental/`, else from the backend `llm` picks, which `offline` forbids.
+/// `.mental/`, else from the backend `llm` picks, which `offline` forbids:
+/// an offline build opens none, so it needs no `claude` and no key.
 fn stage_four(
     dir: &Path,
     env: &Env,
@@ -138,14 +139,14 @@ fn stage_four(
     );
     let mental = dir.join(".mental");
     let mut ledger = Ledger::open(&mental)?;
-    let mut backend = backend::open(llm, dir, env)?;
-    rounds::run(
-        stage,
-        &mut *backend,
-        &Cache::open(&mental),
-        &mut ledger,
-        offline,
-    )
+    let mut opened;
+    let backend: Option<&mut dyn Backend> = if offline {
+        None
+    } else {
+        opened = backend::open(llm, dir, env)?;
+        Some(&mut *opened)
+    };
+    rounds::run(stage, backend, &Cache::open(&mental), &mut ledger)
 }
 
 /// Stage 2 of every build unit of `model`, in the project in `dir`, whose

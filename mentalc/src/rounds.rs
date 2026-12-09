@@ -39,16 +39,17 @@ pub struct Asked {
 }
 
 /// Runs `stage` to its end: each round's tasks from `cache`, a cached
-/// answer checked again, and the rest from `backend`. Each call gets a
-/// line in `ledger`, after its answer is kept and before its accepted
-/// items are, so a record's `call` always names a line. When the backend
-/// stops partway through a round, the calls before are logged and kept
-/// first. With `offline`, a task the cache cannot settle is an error.
+/// answer checked again, and the rest from `backend`; with none, the build
+/// is offline, and a task the cache cannot settle is an error. Each call
+/// gets a line in `ledger`, after its answer is kept and before its
+/// accepted items are, so a record's `call` always names a line. When the
+/// backend stops partway through a round, the calls before are logged and
+/// kept first.
 ///
 /// # Errors
 ///
-/// When the cache, the ledger or the backend fails, or `offline` and a
-/// task's cached answer is missing or fails its checks.
+/// When the cache, the ledger or the backend fails, or the build is
+/// offline and a task's cached answer is missing or fails its checks.
 ///
 /// # Panics
 ///
@@ -56,10 +57,9 @@ pub struct Asked {
 /// order, or fewer with its error.
 pub fn run(
     mut stage: Stage4,
-    backend: &mut dyn Backend,
+    mut backend: Option<&mut dyn Backend>,
     cache: &Cache,
     ledger: &mut Ledger,
-    offline: bool,
 ) -> anyhow::Result<Ran> {
     let mut asked = Asked::default();
     let mut looked_up = BTreeSet::new();
@@ -73,7 +73,7 @@ pub fn run(
         for task in first_asked.filter(|task| looked_up.insert(task.key.clone())) {
             asked.tasks += 1;
             let Some(answer) = cache.get(&task.key)? else {
-                if offline {
+                if backend.is_none() {
                     bail!(
                         "`--offline` forbids every LLM call, and the cache has no answer to {}; \
                          build without `--offline` to ask it",
@@ -93,7 +93,7 @@ pub fn run(
                 task.about(),
                 failed.join("; ")
             );
-            if offline {
+            if backend.is_none() {
                 bail!("{miss}; build without `--offline` to ask it again");
             }
             asked.misses.push(format!("{miss}; asked again"));
@@ -104,6 +104,9 @@ pub fn run(
         if open.is_empty() {
             continue;
         }
+        let backend = backend
+            .as_deref_mut()
+            .expect("an offline build stops at the first task the cache cannot settle");
         let (attempts, stopped) = backend.answer(&open);
         let given = match &stopped {
             Ok(()) => attempts.len() == open.len(),

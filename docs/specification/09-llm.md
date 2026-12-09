@@ -83,7 +83,7 @@ A task carries only its input slice: the LLM needs no access to the repository, 
 
 Version one supports Anthropic's models and Claude Code only (owner choice, 2026-12-09); other agent CLIs and other providers' APIs are added when someone needs them, each as a thin adapter, since the task protocol names no provider. Agent frameworks and hosted agents are not used: a task is a bounded slice that needs no exploration. A `local` backend is Later. A missing or failing backend fails the build with the fix named, and never falls back to another backend (P9).
 
-`--offline` is not a backend: under any backend it forbids every call, so every task must be settled from the cache, and a missing or failing cached answer stops the build with exit 2 naming it.
+`--offline` is not a backend: under any backend it forbids every call, so every task must be settled from the cache, and a missing or failing cached answer stops the build with exit 2 naming it. An offline build opens no backend, so it needs neither `claude` nor an API key.
 
 ## 9.4 Ledger and cache
 
