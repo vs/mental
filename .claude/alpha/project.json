@@ -629,7 +629,7 @@
       {
         "id": "R9",
         "text": "Everything runs locally with the user's own coding agent as the LLM, and output is deterministic.",
-        "acceptance": "Given report-jobs, when mentalc build runs twice with the agent backend and no API key, then both runs succeed and write byte-identical model files; and given the api backend with no key, then it fails with an error naming the variable."
+        "acceptance": "Given report-jobs, when mentalc build runs twice with the agent-cli backend and no API key, then both runs succeed and write byte-identical model files; given agent-cli with claude not on the PATH, then it fails with an error naming the fix; and given the api backend with no key, then it fails with an error naming the variable."
       }
     ],
     "domain_jargon": true

@@ -251,7 +251,9 @@ The summary must agree with the full graph; a check enforces it.
 
 **Task and answer.** A task is one request to the LLM written by `mentalc`: its role, its prompt, its inputs and the exact shape of the expected answer. An answer is the records that come back. An answer becomes part of the model only after it passes the checks.
 
-**LLM backend.** Whatever turns a task into an answer: the user's coding agent, an API, or *replay*, which answers only from stored answers and is what tests use. The backend is a setting of `mentalc`.
+**LLM backend.** Whatever turns a task into an answer: the user's coding agent run headless by `mentalc` (*agent-cli*, the default) or pulling tasks itself (*agent*), an API, or *replay*, which answers only from stored answers and is what tests use. The backend is a setting of `mentalc`.
+
+**Round.** The tasks of a build that are ready at once: the units whose callees are summarized, and the repairs of the round before. The `api` backend sends a round as one batch.
 
 **Call ledger.** The log of every LLM call made during builds: role, model, prompt template with its version and hash, the task and answer hashes, checks passed. Each LLM-written record points to its call.
 

@@ -33,7 +33,7 @@ mentalc/
     stage/            gate.rs mechanical.rs vocabulary.rs name.rs summarize.rs group.rs
                       link.rs load.rs close.rs levels.rs  (each a pure function; LLM stages have plan and apply)
                       (stages 1 and 2 are extract::build_model and extract::extract; levels.rs is the closing-rules strategy)
-    task.rs           Task, RenderedTask, next_task and accept (the build state machine)
+    task.rs           Task, RenderedTask, ready_tasks and accept (the build state machine)
     answer.rs         answer types (deny_unknown_fields) and schema derivation
     prompt.rs         embedded templates, rendering, prompts.lock check
     check/            coverage.rs guard.rs agreement.rs  (the checks of the LLM stages)
@@ -41,7 +41,8 @@ mentalc/
     cache.rs          content-addressed answer store                                [edge: fs]
     ledger.rs         calls.jsonl and raw answers by hash                           [edge: fs]
     backend.rs        trait Backend
-    backend/api.rs    the api backend: HTTP to the LLM API                          [edge: network]
+    backend/agent_cli.rs  the agent-cli backend: Claude Code headless, a process per call [edge: process]
+    backend/api.rs    the api backend: a Message Batch per round over HTTP          [edge: network]
     backend/replay.rs answers only from stored answers, read through cache.rs
     mcp.rs            serve(reader: impl BufRead, writer: impl Write)
   build.rs            the build script: hashes the source into a pack's generator     [edge: fs]
@@ -89,7 +90,7 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C4. One judge for every backend
 
-- **Rule:** the LLM core is a state machine with two operations, `next_task() -> Option<Task>` and `accept(task_id, raw: &str) -> Verdict` (`Accepted | Repair(Task) | Failed(Error)`). All checking, repair, caching and ledger writes happen inside `accept`; backends never call them. Commands are stateless: `task next` and `task submit` rerun the pipeline from the repository plus `.mental/` until the first cache miss, so no session file exists.
+- **Rule:** the LLM core is a state machine with two operations, `ready_tasks() -> Vec<Task>` and `accept(task_id, raw: &str) -> Verdict` (`Accepted | Repair(Task) | Failed(Error)`). `ready_tasks` returns one round (spec 9.3): every task whose inputs are ready, and the repairs of the round before; it is empty when the build is done. All checking, repair, caching and ledger writes happen inside `accept`; backends never call them. Commands are stateless: `task next` returns one task of the current round, and `task next` and `task submit` rerun the pipeline from the repository plus `.mental/` until the first cache miss, so no session file exists.
 - **Why:** the pull backend inverts control, every backend must be judged identically (spec 9.3), and nothing can drift between calls.
 - **Source:** [rust-analyzer "stateless a-la HTTP", architecture.md L241-L245][ra-arch-stateless]; [SysMoBench in-memory attempt counter][smb-server] (counterexample).
 - **Enforced by:** a test that every backend goes through `accept`; the pull-protocol property test ([C23](#c23-the-pull-protocol-is-tested-at-three-layers)).
@@ -98,17 +99,17 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C5. The backend is synchronous
 
-- **Rule:** `trait Backend { fn caps(&self) -> Caps; fn complete(&self, task: &RenderedTask) -> Result<RawAnswer, BackendError>; }`, implemented only by the push backends of version one, `api` and `replay`. The `agent` backend implements nothing: it is the CLI and MCP surface over `next_task` and `accept`.
-- **Why:** 15 calls per build need no concurrency, and an async runtime would add dozens of crates. Accepted and written into spec 9.3.
+- **Rule:** `trait Backend { fn caps(&self) -> Caps; fn complete(&self, round: &[RenderedTask]) -> Vec<Result<RawAnswer, BackendError>>; }`, one result per task in the round's order, implemented by the push backends of version one, `agent-cli`, `api` and `replay`. The `agent` backend implements nothing: it is the CLI and MCP surface over `ready_tasks` and `accept`. `agent-cli` runs its calls one after another, each a `claude` process started with the flags of spec 9.3 in a fresh empty temporary directory, with a time limit of 10 min per process: on the limit the process is killed and the task gets a `BackendError` that says which limit was hit. A missing `claude` binary, a failed sign-in, a non-zero exit or output that is not the expected JSON is a `BackendError` that names the fix (install Claude Code, run `claude` once to sign in, or rerun to reuse every answer already cached).
+- **Why:** 15 calls per build need no concurrency, and an async runtime would add dozens of crates. A round, not a task, is the unit so that `api` can send it as one batch and `agent-cli` can pack small tasks. Accepted and written into spec 9.3.
 - **Source:** [rmcp `Cargo.toml`, tokio mandatory][rmcp-cargo]; spec 9.1 cost estimate (F-S10).
-- **Enforced by:** tidy tests `banned_crates` and `no_async`.
+- **Enforced by:** tidy tests `banned_crates` and `no_async`; `agent-cli` tests that put a stub `claude` on `PATH` which answers, exits non-zero, prints malformed JSON or never exits (with the limit passed in short), and a test with no `claude` on `PATH`.
 
 #### C6. A small blocking API client
 
-- **Rule:** the `api` backend sends the raw Messages API through `ureq`: model IDs come from config, never from code; `temperature`, `top_p` and `top_k` are never sent; only 408, 409, 429, 5xx, 529 and transport errors are retried, with exponential backoff, jitter, `retry-after` and a maximum attempt count; `stop_reason` `refusal` or `max_tokens` is a `BackendError`, never a repair; a missing key is an error that names the variable to set. Every request has a connect timeout of 10 s and a total timeout of 10 min, set on the `ureq` agent. A timeout is a transport error: it is retried like one, since a Messages call changes nothing on the server and is safe to repeat, and after the last attempt it is a `BackendError` (exit 2) that says which limit was hit and that a rerun reuses every answer already cached.
-- **Why:** there is no official Rust SDK, and clust shows a typed wrapper's bloat and staleness; repairing a refusal wastes calls; sampling parameters are rejected by the current API version. `ureq` has no timeout by default, so a stalled socket would hang the build instead of failing it.
+- **Rule:** the `api` backend sends each round as one Message Batch of raw Messages API requests through `ureq`, one request per task with the task's ID as its `custom_id`: it creates the batch, polls it with backoff until it has ended, then reads its results. It waits at most 24 h, the batch's own expiry; past that, or on an `errored`, `expired` or `canceled` result, the task gets a `BackendError` (exit 2) that names the batch ID and says that a rerun reuses every answer already cached. Creating a batch is retried only on 429 and 529, which create nothing; polling and reading results are safe to repeat and are retried like any request below. Model IDs come from config, never from code; `temperature`, `top_p` and `top_k` are never sent; only 408, 409, 429, 5xx, 529 and transport errors are retried, with exponential backoff, jitter, `retry-after` and a maximum attempt count; `stop_reason` `refusal` or `max_tokens` is a `BackendError`, never a repair; a missing key is an error that names the variable to set. Every request has a connect timeout of 10 s and a total timeout of 10 min, set on the `ureq` agent. A timeout of a poll or a read is a transport error: it is retried like one, since neither changes anything on the server, and after the last attempt it is a `BackendError` (exit 2) that says which limit was hit and that a rerun reuses every answer already cached. A timeout while creating a batch is that `BackendError` at once, since the batch may exist.
+- **Why:** a batch costs half as much as the same requests sent one by one, and a round is already a set of independent tasks; there is no official Rust SDK, and clust shows a typed wrapper's bloat and staleness; repairing a refusal wastes calls; sampling parameters are rejected by the current API version. `ureq` has no timeout by default, so a stalled socket would hang the build instead of failing it.
 - **Source:** [Codex retry policy][codex-retry]; [clust's hard-coded model enum][clust-model]; Anthropic claude-api reference (`shared/tool-use-concepts.md`, `shared/error-codes.md`).
-- **Enforced by:** insta snapshot of the serialized request; unit tests of response parsing on recorded bodies (success, refusal, `max_tokens`, 429 with `retry-after`, 529); unit tests of the retry classification as a pure function; a test against a local listener that accepts and never answers, with the timeouts passed in short, asserting the retry count and the error text.
+- **Enforced by:** insta snapshot of the serialized batch request; unit tests of response parsing on recorded bodies (a batch in progress and ended; results that succeeded, errored, expired and were canceled; refusal, `max_tokens`, 429 with `retry-after`, 529); a limit test of the batch wait at, just below and just above its value, passed in short; unit tests of the retry classification as a pure function; a test against a local listener that accepts and never answers, with the timeouts passed in short, asserting the retry count and the error text.
 
 ### Answers and prompts
 
@@ -234,7 +235,7 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C23. The pull protocol is tested at three layers
 
-- **Rule:** (1) a property test drives `next_task` and `accept` through generated operation sequences (`Next`, `Submit(valid or invalid)`, `SubmitStale`, `SubmitTwice`, `Reopen`, `CrashMidWrite`) and checks: the final model equals an uninterrupted run's, every ledger line is well formed, each accepted task appears once, repairs never exceed the cap, a stale or duplicate submit changes nothing; (2) a few subprocess tests run `env!("CARGO_BIN_EXE_mentalc")` for `task next` and `task submit`; (3) MCP transcripts run through `serve` in memory.
+- **Rule:** (1) a property test drives `ready_tasks` and `accept` through generated operation sequences (`Next`, `Submit(valid or invalid)`, `SubmitStale`, `SubmitTwice`, `Reopen`, `CrashMidWrite`) and checks: the final model equals an uninterrupted run's, every ledger line is well formed, each accepted task appears once, repairs never exceed the cap, a stale or duplicate submit changes nothing; (2) a few subprocess tests run `env!("CARGO_BIN_EXE_mentalc")` for `task next` and `task submit`; (3) MCP transcripts run through `serve` in memory.
 - **Why:** crash and resume are where pipelines break; every command being a fresh process gives "attach after kill" by construction.
 - **Source:** [Specula fault-injection e2e suite][specula-faults].
 - **Enforced by:** the tests; mutation testing on `task.rs` and `mcp.rs`.
