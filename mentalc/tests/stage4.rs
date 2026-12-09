@@ -140,7 +140,7 @@ impl Backend for Scripted {
         "scripted"
     }
 
-    fn answer(&mut self, round: &[Task]) -> Result<Vec<Attempt>, BackendError> {
+    fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>) {
         let attempts = round.iter().map(|task| {
             self.asked.push((task.role, task.subject.clone()));
             let outcome = if task.subject == self.failing && self.times > 0 {
@@ -165,7 +165,7 @@ impl Backend for Scripted {
                 model: Some("scripted-llm".to_owned()),
             }
         });
-        Ok(attempts.collect())
+        (attempts.collect(), Ok(()))
     }
 }
 
@@ -177,7 +177,7 @@ impl Backend for Nothing {
         "nothing"
     }
 
-    fn answer(&mut self, round: &[Task]) -> Result<Vec<Attempt>, BackendError> {
+    fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>) {
         panic!("asked {} with every answer cached", round[0].about());
     }
 }
@@ -582,7 +582,7 @@ fn get_report_alone() -> Mechanical {
 enum Failing {
     /// The call gives no answer, as a refusal or a timeout does.
     Attempt,
-    /// The backend cannot answer at all, so the call's round fails.
+    /// The backend cannot answer at all, so it stops at the call.
     Backend,
 }
 
@@ -615,17 +615,23 @@ impl Backend for Countdown {
         self.inner.name()
     }
 
-    fn answer(&mut self, round: &[Task]) -> Result<Vec<Attempt>, BackendError> {
+    fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>) {
         let failed = (self.k.checked_sub(self.answered + 1)).filter(|at| *at < round.len());
-        if failed.is_some() && self.failing == Failing::Backend {
-            return Err(BackendError(self.failure()));
-        }
-        let mut attempts = self.inner.answer(round)?;
-        if let Some(at) = failed {
-            attempts[at].outcome = Outcome::Failed(self.failure());
-        }
-        self.answered += round.len();
-        Ok(attempts)
+        let (mut attempts, answered) = self.inner.answer(round);
+        answered.expect("a scripted backend answers every task");
+        let stopped = match failed {
+            Some(at) if self.failing == Failing::Backend => {
+                attempts.truncate(at);
+                Err(BackendError(self.failure()))
+            }
+            Some(at) => {
+                attempts[at].outcome = Outcome::Failed(self.failure());
+                Ok(())
+            }
+            None => Ok(()),
+        };
+        self.answered += attempts.len();
+        (attempts, stopped)
     }
 }
 
@@ -661,12 +667,14 @@ fn assert_every_entry_logged(mental: &Path) {
 /// answer is asked again and the build ends as a clean one does. A backend
 /// that cannot answer stops the build with its error, which `mentalc
 /// build` exits 2 with before it writes a model file; the cache and the
-/// ledger keep the rounds before it, and a rerun asks only the rest.
+/// ledger keep every call before it, its own round's included, and a
+/// rerun asks only from the failed call on.
 #[test]
 fn r5_every_failed_call_is_repaired_or_reported() {
     let derived = get_report_alone();
     let clean_dir = TempDir::new().unwrap();
-    let clean = build(clean_dir.path(), &derived, &mut Scripted::right(), false).unwrap();
+    let mut clean_backend = Scripted::right();
+    let clean = build(clean_dir.path(), &derived, &mut clean_backend, false).unwrap();
     let expected = clean.outcome.as_ref().expect("every answer passes");
     assert_eq!((clean.asked.calls, clean.asked.repairs), (3, 0));
     for k in 1..=clean.asked.calls {
@@ -687,13 +695,13 @@ fn r5_every_failed_call_is_repaired_or_reported() {
         let mut broken = Countdown::new(k, Failing::Backend);
         let error = build(mental.path(), &derived, &mut broken, false).unwrap_err();
         assert_eq!(error.to_string(), broken.failure());
-        assert_eq!(broken.answered, usize::from(k > 1), "call {k}");
-        assert_eq!(ledger(mental.path()).len(), broken.answered, "call {k}");
+        assert_eq!(broken.answered, k - 1, "call {k}");
+        assert_eq!(ledger(mental.path()).len(), k - 1, "call {k}");
         assert_every_entry_logged(mental.path());
-        let rerun = build(mental.path(), &derived, &mut Scripted::right(), false).unwrap();
+        let mut rest = Scripted::right();
+        let rerun = build(mental.path(), &derived, &mut rest, false).unwrap();
         assert_finished(&rerun, expected);
-        let asked = (rerun.asked.cached, rerun.asked.calls);
-        let rest = clean.asked.calls - broken.answered;
-        assert_eq!(asked, (broken.answered, rest), "call {k} broken");
+        assert_eq!(rest.asked, clean_backend.asked[k - 1..], "call {k} broken");
+        assert_eq!(rerun.asked.cached, k - 1, "call {k} broken");
     }
 }

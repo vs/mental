@@ -74,7 +74,9 @@ fn an_unbuilt_backend_opens_and_fails_its_first_round_naming_its_task() {
     ] {
         let mut backend = open(&llm, dir, &env(Some("key"))).unwrap();
         assert_eq!(backend.name(), name);
-        let message = error(backend.answer(std::slice::from_ref(&summary)));
+        let (attempts, stopped) = backend.answer(std::slice::from_ref(&summary));
+        assert!(attempts.is_empty());
+        let message = error(stopped);
         assert!(
             message.starts_with(&format!(
                 "the `{name}` backend is not built yet (milestone 4, task {number})"
@@ -104,7 +106,8 @@ fn replay_answers_a_task_and_its_repair_from_its_units_line() {
         task(Role::Summarize, "reports/api/beh:get-report", "first"),
         task(Role::Repair, "reports/api/beh:get-report", "repair"),
     ];
-    let attempts = backend.answer(&round).unwrap();
+    let (attempts, answered) = backend.answer(&round);
+    answered.unwrap();
     let keys: Vec<&str> = attempts.iter().map(|attempt| &*attempt.task).collect();
     assert_eq!(keys, ["first", "repair"]);
     for attempt in &attempts {
@@ -116,12 +119,22 @@ fn replay_answers_a_task_and_its_repair_from_its_units_line() {
     }
 }
 
+/// The tasks before the miss keep their attempts, so the driver keeps
+/// what they answered.
 #[test]
 fn a_replay_miss_names_the_role_the_subject_the_file_and_the_line_to_add() {
-    let (_dir, path) = replay("");
+    let line = json!({"role": "vocabulary", "subject": ["reports"], "answer": {}});
+    let (_dir, path) = replay(&format!("{line}\n"));
     let mut backend = Replay::open(&path).unwrap();
-    let names = task(Role::Repair, "reports/api", "k");
-    let message = error(backend.answer(&[names]));
+    let round = [
+        task(Role::Vocabulary, "reports", "vocabulary"),
+        task(Role::Repair, "reports/api", "k"),
+        task(Role::Vocabulary, "reports", "never asked"),
+    ];
+    let (attempts, stopped) = backend.answer(&round);
+    let keys: Vec<&str> = attempts.iter().map(|attempt| &*attempt.task).collect();
+    assert_eq!(keys, ["vocabulary"]);
+    let message = error(stopped);
     let file = format!("the replay file `{}`", path.display());
     assert!(message.starts_with(&file), "{message}");
     assert!(

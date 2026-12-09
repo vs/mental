@@ -41,8 +41,9 @@ pub struct Asked {
 /// Runs `stage` to its end: each round's tasks from `cache`, a cached
 /// answer checked again, and the rest from `backend`. Each call gets a
 /// line in `ledger`, after its answer is kept and before its accepted
-/// items are, so a record's `call` always names a line. With `offline`,
-/// a task the cache cannot settle is an error.
+/// items are, so a record's `call` always names a line. When the backend
+/// stops partway through a round, the calls before are logged and kept
+/// first. With `offline`, a task the cache cannot settle is an error.
 ///
 /// # Errors
 ///
@@ -52,7 +53,7 @@ pub struct Asked {
 /// # Panics
 ///
 /// When `backend` does not give one attempt per task of its round, in its
-/// order.
+/// order, or fewer with its error.
 pub fn run(
     mut stage: Stage4,
     backend: &mut dyn Backend,
@@ -103,11 +104,14 @@ pub fn run(
         if open.is_empty() {
             continue;
         }
-        let attempts = backend.answer(&open)?;
-        assert_eq!(
-            attempts.len(),
-            open.len(),
-            "a backend gives one attempt per task of its round"
+        let (attempts, stopped) = backend.answer(&open);
+        let given = match &stopped {
+            Ok(()) => attempts.len() == open.len(),
+            Err(_) => attempts.len() < open.len(),
+        };
+        assert!(
+            given,
+            "a backend gives one attempt per task of its round, or fewer and its error"
         );
         for (task, attempt) in open.iter().zip(attempts) {
             assert_eq!(
@@ -130,6 +134,7 @@ pub fn run(
                 cache.put(key, own)?;
             }
         }
+        stopped?;
     }
     Ok(Ran {
         outcome: stage.finish(),

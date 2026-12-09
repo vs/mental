@@ -27,14 +27,12 @@ pub trait Backend {
     /// The backend's name, as the call ledger keeps it.
     fn name(&self) -> &'static str;
 
-    /// One attempt at each task of `round`, in its order.
-    ///
-    /// # Errors
-    ///
-    /// When the backend cannot answer at all; the message says how to make
-    /// it answer. A task it was asked but did not answer is a failed
-    /// attempt instead.
-    fn answer(&mut self, round: &[Task]) -> Result<Vec<Attempt>, BackendError>;
+    /// One attempt at each task of `round`, in its order, until the backend
+    /// cannot answer at all: then the attempts before, with the error, whose
+    /// message says how to make it answer, so the driver keeps what the
+    /// round already paid for. A task it was asked but did not answer is a
+    /// failed attempt instead.
+    fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>);
 }
 
 /// One call's attempt at a task.
@@ -142,14 +140,15 @@ impl Backend for Unbuilt {
         self.name
     }
 
-    fn answer(&mut self, round: &[Task]) -> Result<Vec<Attempt>, BackendError> {
-        Err(BackendError(format!(
+    fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>) {
+        let error = BackendError(format!(
             "the `{}` backend is not built yet (milestone 4, task {}), so nothing can answer {}; \
              pass `--llm replay=<file>` with a file of answers, or `--offline` once the cache \
              holds them",
             self.name,
             self.task,
             round[0].about()
-        )))
+        ));
+        (Vec::new(), Err(error))
     }
 }

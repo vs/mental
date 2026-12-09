@@ -94,28 +94,29 @@ impl Backend for Replay {
         "replay"
     }
 
-    fn answer(&mut self, round: &[Task]) -> Result<Vec<Attempt>, BackendError> {
-        let attempt = |task: &Task| {
+    fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>) {
+        let mut attempts = Vec::new();
+        for task in round {
             let role = task.unit_role();
-            let answer = self.answers.get(&(role, task.subject.clone()));
-            let answer = answer.ok_or_else(|| {
+            let Some(answer) = self.answers.get(&(role, task.subject.clone())) else {
                 let subject = serde_json::to_string(&task.subject).expect("IDs are strings");
-                BackendError(format!(
+                let error = BackendError(format!(
                     "the replay file `{}` has no answer to {}; add the line \
                      {{\"role\":\"{}\",\"subject\":{subject},\"answer\":{{…}}}} to it",
                     self.path.display(),
                     task.about(),
                     role.word()
-                ))
-            })?;
-            Ok(Attempt {
+                ));
+                return (attempts, Err(error));
+            };
+            attempts.push(Attempt {
                 task: task.key.clone(),
                 outcome: Outcome::Answered(answer.clone()),
                 tokens: Tokens::default(),
                 cost_usd: 0.0,
                 model: None,
-            })
-        };
-        round.iter().map(attempt).collect()
+            });
+        }
+        (attempts, Ok(()))
     }
 }
