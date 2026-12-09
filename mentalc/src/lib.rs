@@ -187,12 +187,14 @@ fn task(
     let next = match submitted {
         None => open.into_iter().next(),
         Some((hash, answer)) => {
-            let asked = (open.into_iter().find(|task| task.hash() == *hash)).with_context(|| {
-                format!(
-                    "`{hash}` is no open task: it is answered, out of tries, or asked anew since \
-                     its code changed; run `mentalc task next` for the task open now"
-                )
-            })?;
+            let asked =
+                (open.into_iter().find(|task| task.hash() == *hash)).with_context(|| {
+                    format!(
+                        "`{hash}` is no open task: it is answered, already tried, out of tries, or \
+                     asked anew since its code changed; run `mentalc task next` for the task open \
+                     now"
+                    )
+                })?;
             let attempt = Attempt {
                 task: asked.key.clone(),
                 outcome: Outcome::Answered(answer),

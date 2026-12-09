@@ -436,7 +436,10 @@ fn an_answer_sent_again_to_an_answered_repair_counts_nothing() {
     for answered in [&repair.task, &first.task] {
         assert_exit_2(
             &submit(&dir, answered, WRONG_TERMS),
-            &["is no open task", "run `mentalc task next`"],
+            &[
+                "is no open task: it is answered, already tried,",
+                "run `mentalc task next`",
+            ],
         );
     }
     assert_eq!(written(&dir), before);
