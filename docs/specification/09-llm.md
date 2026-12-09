@@ -56,7 +56,7 @@ Every answer is also checked as a whole:
 | Schema | the answer reads as its task's answer schema |
 | IDs | a names answer names each record its task lists once, and no record it doesn't list |
 
-A failed check produces a **repair** task naming exactly what failed. A call that gives no answer (a refusal, an answer cut off at `max_tokens`, a schema the backend gave up on) counts as a failed answer, and its task is asked again. A unit gets 3 repairs, a number fixed in the code: once its fourth answer fails too, it is **unchecked**, and the build fails (exit 1) with one diagnostic per unchecked unit that quotes its last failure:
+A failed check produces a **repair** task naming exactly what failed. A call that gives no answer (a refusal, an answer cut off at `max_tokens`, a schema the backend gave up on) counts as a failed answer, and its task is asked again. Every call after a unit's first is a repair, the retry of a call that gave no answer included, and the build's last line counts them. A unit gets 3 repairs, a number fixed in the code: once its fourth answer fails too, it is **unchecked**, and the build fails (exit 1) with one diagnostic per unchecked unit that quotes its last failure:
 
 | Code | On |
 |---|---|

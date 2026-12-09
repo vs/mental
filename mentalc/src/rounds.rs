@@ -30,6 +30,7 @@ pub struct Asked {
     pub cached: usize,
     /// The calls to the backend, repairs included.
     pub calls: usize,
+    /// The calls after a unit's first, a refused call's retry included.
     pub repairs: usize,
     pub tokens: u64,
     pub cost_usd: f64,
@@ -61,6 +62,7 @@ pub fn run(
 ) -> anyhow::Result<Ran> {
     let mut asked = Asked::default();
     let mut looked_up = BTreeSet::new();
+    let mut called = BTreeSet::new();
     loop {
         let round = stage.ready_tasks();
         if round.is_empty() {
@@ -113,7 +115,7 @@ pub fn run(
                 "a backend answers its round in order"
             );
             asked.calls += 1;
-            asked.repairs += usize::from(task.role == Role::Repair);
+            asked.repairs += usize::from(!called.insert(task.key.clone()));
             let tokens = attempt.tokens;
             asked.tokens += tokens.input + tokens.cached + tokens.output;
             asked.cost_usd += attempt.cost_usd;

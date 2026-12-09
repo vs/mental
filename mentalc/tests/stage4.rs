@@ -308,13 +308,13 @@ fn two_failures_then_a_right_answer_build() {
 }
 
 /// A refused call gives no answer to repair, so its task is asked again
-/// as it was.
+/// as it was, and each call after the first counts as a repair.
 #[test]
 fn three_failures_then_a_right_answer_build() {
     let refused = Outcome::Failed("the LLM refused".to_owned());
     let (_mental, ran, backend) = fail_get_report(refused, 3);
     assert_finished(&ran, &reference_finished());
-    assert_eq!((ran.asked.calls, ran.asked.repairs), (TASKS + 3, 0));
+    assert_eq!((ran.asked.calls, ran.asked.repairs), (TASKS + 3, 3));
     let asked = (backend.asked.iter()).filter(|(_, subject)| *subject == [id(GET_REPORT)]);
     assert!(asked.map(|(role, _)| *role).eq([Role::Summarize; 4]));
 }
@@ -534,6 +534,8 @@ fn a_failed_cache_write_exits_2_and_a_rerun_asks_once_more() {
     fs::set_permissions(&cache, permissions.clone()).unwrap();
     let error = build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap_err();
     assert!(error.to_string().starts_with("cannot write `"), "{error}");
+    let left = fs::read_dir(&cache).unwrap().count();
+    assert_eq!(left, 0, "no entry and no temp file");
     let logged = ledger(mental.path());
     assert_eq!(
         logged.len(),
