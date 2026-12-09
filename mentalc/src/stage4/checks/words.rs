@@ -192,12 +192,12 @@ pub(crate) fn footprint(record: &Id, derived: &Mechanical) -> BTreeSet<String> {
     footprint
 }
 
-/// A port's own words and its code names' words, with what its behavior's
+/// A port's own words and its [`port_words`], with what its behavior's
 /// nodes reach when it is provided, or what its effects reach when it is
 /// required.
 fn port_footprint(port: &Port, derived: &Mechanical) -> BTreeSet<String> {
     let mut footprint: BTreeSet<String> = words(&port.id).collect();
-    footprint.extend(code_words(port, derived));
+    footprint.extend(port_words(port, derived));
     match &port.kind {
         PortKind::Provided { .. } => {
             let behaviors = derived.behaviors.iter().filter(|b| b.port == port.id);
@@ -227,15 +227,16 @@ fn node_words(node: &Node, derived: &Mechanical) -> BTreeSet<String> {
 }
 
 /// The words of `fact`, an effect, site, obligation or entry, and of what
-/// it reaches: the code names of the ports it goes through or starts, and
-/// the state variables its transitions write, with the values they write.
+/// it reaches: the [`port_words`] of the ports it goes through or starts,
+/// and the state variables its transitions write, with the values they
+/// write.
 fn reach_words(fact: &Id, derived: &Mechanical) -> BTreeSet<String> {
     let mut reached: BTreeSet<String> = words(fact).collect();
     let ports = derived.ports.iter().filter(|port| match &port.kind {
         PortKind::Provided { entry } => entry == fact,
         PortKind::Required { effects, .. } => effects.contains(fact),
     });
-    reached.extend(ports.flat_map(|port| code_words(port, derived)));
+    reached.extend(ports.flat_map(|port| port_words(port, derived)));
     for machine in &derived.machines {
         for transition in machine.transitions.iter().filter(|t| t.by == *fact) {
             reached.extend(machine.id.parent().iter().flat_map(words));
@@ -245,11 +246,26 @@ fn reach_words(fact: &Id, derived: &Mechanical) -> BTreeSet<String> {
     reached
 }
 
-/// The words of a port's code names.
-fn code_words(port: &Port, derived: &Mechanical) -> Vec<String> {
+/// The words of a port's code names, with those of the state variables of
+/// the store it reads or writes, since stage 3 records the row a port
+/// touches but not which of its fields.
+fn port_words(port: &Port, derived: &Mechanical) -> Vec<String> {
     let names = code_names(port, derived);
-    let words = names.iter().flat_map(|name| name.split('-'));
-    words.map(str::to_owned).collect()
+    let mut port_words: Vec<String> = names
+        .iter()
+        .flat_map(|name| name.split('-'))
+        .map(str::to_owned)
+        .collect();
+    if let PortKind::Required {
+        on: PortOn::Store(store),
+        ..
+    } = &port.kind
+    {
+        let vars = derived.state_vars.iter();
+        let vars = vars.filter(|var| var.id.parent().as_ref() == Some(store));
+        port_words.extend(vars.flat_map(|var| words(&var.id)));
+    }
+    port_words
 }
 
 /// A port's code names, as slugs: a provided port's own, the store or

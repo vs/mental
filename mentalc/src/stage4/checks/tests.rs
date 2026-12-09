@@ -1836,6 +1836,20 @@ fn a_code_name_or_term_matches_only_as_its_whole_phrase() {
 }
 
 #[test]
+fn a_record_reading_a_store_may_name_its_state_variables() {
+    for text in [
+        "Get the report status",
+        "Get when the report was updated at",
+    ] {
+        assert_eq!(
+            check_reference_name("reports/api/port:get-report", text),
+            Ok(()),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn a_phrase_no_record_touches_passes() {
     for (record, text) in [
         ("reports/api/port:create-report", "Queue a new report"),
