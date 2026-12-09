@@ -128,6 +128,7 @@ impl Fixture {
         self.ports.push(Port {
             id: port.clone(),
             kind: PortKind::Provided { entry },
+            name: None,
         });
         let behavior = id(&format!("s/{service}/beh:{handler}"));
         let node = |slug: &str| id(&format!("{behavior}/n:{slug}"));
@@ -153,6 +154,7 @@ impl Fixture {
                             on: PortOn::Entry(fact("entry", started)),
                             effects: BTreeSet::from([effect.clone()]),
                         },
+                        name: None,
                     });
                 }
                 (kind, StandsFor::Effect(effect))
@@ -207,6 +209,7 @@ impl Fixture {
             port,
             nodes: built,
             edges,
+            summary: None,
         });
         self
     }
@@ -224,6 +227,7 @@ impl Fixture {
         self.ports.push(Port {
             id: port.clone(),
             kind: PortKind::Provided { entry },
+            name: None,
         });
         let behavior = id(&format!("s/scheduler/beh:{name}"));
         let node = id(&format!("{behavior}/n:{handler}"));
@@ -248,6 +252,7 @@ impl Fixture {
                     when: None,
                 },
             ]),
+            summary: None,
         });
         self
     }
@@ -315,6 +320,7 @@ impl Fixture {
             writes: BTreeSet::from([id(VAR)]),
             verdict,
             evidence: all,
+            name: None,
         });
         self
     }
@@ -331,11 +337,13 @@ impl Fixture {
             .map(|service| Entity {
                 id: id(&format!("s/{service}")),
                 kind: EntityKind::Service { unit: id(UNIT) },
+                name: None,
             })
             .collect();
         entities.push(Entity {
             id: id("s/db"),
             kind: EntityKind::System,
+            name: None,
         });
         let stored = fact("stored", "app-job");
         let field = fact("field", "app-job-status");
@@ -361,6 +369,7 @@ impl Fixture {
                 id: id(VAR),
                 field: field.clone(),
                 domain,
+                name: None,
             }],
             machines: if self.transitions.is_empty() {
                 Vec::new()

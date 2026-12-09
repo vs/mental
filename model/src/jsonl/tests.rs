@@ -159,11 +159,11 @@ fn read_format_accepts_what_format_json_writes() {
 
 #[test]
 fn read_format_rejects_another_version() {
-    let error = read_format("{\"version\":1}\n").unwrap_err();
-    assert_eq!(error, FormatError::Version { found: 1 });
+    let error = read_format("{\"version\":3}\n").unwrap_err();
+    assert_eq!(error, FormatError::Version { found: 3 });
     assert_eq!(
         error.to_string(),
-        "the model is in format version 1 and this build reads version 3; \
+        "the model is in format version 3 and this build reads version 4; \
          run `mentalc build` to write the model again"
     );
 }

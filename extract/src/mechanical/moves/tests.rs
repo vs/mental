@@ -565,6 +565,7 @@ fn a_closing_node_raises_what_its_evidence_raises_to_the_handler_that_takes_it()
                 node: node("callee-s-commit"),
                 exception: frame_error(),
             },
+            name: None,
         })
     );
 }

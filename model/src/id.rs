@@ -58,10 +58,14 @@ pub enum Kind {
     Node,
     /// A move of a behavior: `reports/worker/beh:generate-report/move:callee-s-commit-0`.
     Move,
+    /// A case of a behavior's summary: `reports/worker/beh:generate-report/case:upload-fails`.
+    Case,
+    /// A term of the project's vocabulary, under the system: `reports/term:report`.
+    Term,
 }
 
 impl Kind {
-    const ALL: [Kind; 23] = [
+    const ALL: [Kind; 25] = [
         Kind::Unit,
         Kind::Pin,
         Kind::Site,
@@ -85,6 +89,8 @@ impl Kind {
         Kind::Behavior,
         Kind::Node,
         Kind::Move,
+        Kind::Case,
+        Kind::Term,
     ];
 
     /// The prefix of the kind's segment; an entity's segment has none.
@@ -113,6 +119,8 @@ impl Kind {
             Kind::Behavior => "beh",
             Kind::Node => "n",
             Kind::Move => "move",
+            Kind::Case => "case",
+            Kind::Term => "term",
         })
     }
 

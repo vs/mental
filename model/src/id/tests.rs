@@ -98,7 +98,7 @@ fn a_segment_below_an_entity_needs_a_kind() {
 fn an_unknown_kind_is_rejected_with_the_known_ones() {
     assert_eq!(
         check("reports/table:report"),
-        "invalid ID `reports/table:report` at byte 8: `table` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, stored, flow, pack, rule, store, port, var, machine, pred, beh, n, move"
+        "invalid ID `reports/table:report` at byte 8: `table` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, stored, flow, pack, rule, store, port, var, machine, pred, beh, n, move, case, term"
     );
 }
 
@@ -226,7 +226,9 @@ fn ids_are_built_from_slugs() {
             "reports/pred:sqlalchemy",
             "reports/beh:sqlalchemy",
             "reports/n:sqlalchemy",
-            "reports/move:sqlalchemy"
+            "reports/move:sqlalchemy",
+            "reports/case:sqlalchemy",
+            "reports/term:sqlalchemy"
         ]
     );
 }
@@ -409,6 +411,28 @@ fn parent_and_kind_of_every_stage_3_id() {
             "reports/worker/beh:generate-report",
             Kind::Move,
         ),
+    ];
+    for (text, parent, kind) in cases {
+        assert_eq!(check(text), "ok", "{text}");
+        let id = Id::parse(text).unwrap();
+        let parent = Id::parse(parent).unwrap();
+        assert_eq!(id.kind(), Some(kind), "{text}");
+        assert_eq!(id.parent().as_ref(), Some(&parent), "{text}");
+        assert_eq!(parent.child(kind, &slugify(last_slug(&id)).unwrap()), id);
+    }
+}
+
+/// Stage 4's kinds: a case lies under its behavior, a term under the
+/// system.
+#[test]
+fn f4_case_and_term_ids_parse_and_name_their_parent() {
+    let cases = [
+        (
+            "reports/worker/beh:generate-report/case:upload-fails",
+            "reports/worker/beh:generate-report",
+            Kind::Case,
+        ),
+        ("reports/term:report", "reports", Kind::Term),
     ];
     for (text, parent, kind) in cases {
         assert_eq!(check(text), "ok", "{text}");

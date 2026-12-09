@@ -97,7 +97,7 @@ fn a_pack_is_kept_by_its_coordinates() {
     with_pack("2.0.post1+local_1!x-y", true, |reached, _| {
         assert_eq!(
             place(reached).unwrap(),
-            "python/lib/2.0.post1+local_1!x-y/3-g"
+            "python/lib/2.0.post1+local_1!x-y/4-g"
         );
     });
 }
@@ -122,7 +122,7 @@ fn a_version_that_could_name_no_folder_has_no_place() {
 fn a_pack_reads_back_from_its_files() {
     with_pack("1.0", true, |reached, pack| {
         let texts = texts(pack);
-        assert_eq!(texts[0], "{\"version\":3}\n");
+        assert_eq!(texts[0], "{\"version\":4}\n");
         assert_eq!(texts[1].lines().count(), 1);
         assert_eq!(texts[2].lines().count(), 1);
         assert_eq!(read(reached, &texts).unwrap(), *pack);
@@ -140,7 +140,7 @@ fn files_that_are_not_the_pack_of_their_place_do_not_read() {
         };
         assert_eq!(
             changed(0, "{\"version\":1}\n"),
-            "`format.json` is `{\"version\":1}`, and this build reads only format 3"
+            "`format.json` is `{\"version\":1}`, and this build reads only format 4"
         );
         assert_eq!(
             changed(1, "{}\n"),
@@ -211,7 +211,7 @@ fn the_record_of_a_used_pack_holds_its_coordinates_and_digest() {
                 ecosystem: "python".to_owned(),
                 package: "lib".to_owned(),
                 version: Some("1.0".to_owned()),
-                format: 3,
+                format: 4,
                 generator: "g".to_owned(),
                 digest,
                 class: PackClass::Modelled,
@@ -259,7 +259,7 @@ fn the_database_pack_is_postgres_default_isolation_level() {
                 ecosystem: "python".to_owned(),
                 package: "postgres".to_owned(),
                 version: None,
-                format: 3,
+                format: 4,
                 generator: postgres.generator.clone(),
                 digest,
                 class: PackClass::Modelled,

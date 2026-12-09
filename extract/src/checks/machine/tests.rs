@@ -124,6 +124,7 @@ fn a_send_to_a_named_queue_makes_no_exit_sure() {
             on: PortOn::Named("work".to_owned()),
             effects: BTreeSet::from([fact("effect", "queue")]),
         },
+        name: None,
     });
     assert_eq!(
         built.checked(),

@@ -6,6 +6,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 use crate::id::{Id, IdError};
 
 /// A guard. Its `Display` is the canonical text: one space on each side of
@@ -92,6 +94,22 @@ impl FromStr for Guard {
             return Err(GuardError::NotCanonical { canonical });
         }
         Ok(guard)
+    }
+}
+
+/// Written as its canonical text.
+impl Serialize for Guard {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+/// Read through [`FromStr`], so a text that is not canonical fails with the
+/// parser's message.
+impl<'de> Deserialize<'de> for Guard {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Guard, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::jsonl;
 use crate::record::fact::{EffectKind, ObligationKind};
 
 const NODE_KINDS: [NodeKind; 12] = [
@@ -105,4 +106,184 @@ fn a_levels_word_is_the_one_it_is_written_as() {
     }
     let written: BTreeSet<String> = IsolationLevel::ALL.iter().map(word).collect();
     assert_eq!(written.len(), 5);
+}
+
+/// Reads a stage 3 file of the report-jobs reference, checks that no record
+/// in it is named or summarized, and returns what it writes back.
+fn rewritten<T: serde::de::DeserializeOwned + Serialize + Ord>(
+    text: &str,
+    named: impl Fn(&T) -> bool,
+) -> String {
+    let records = jsonl::read::<T>(text).unwrap();
+    assert!(!records.is_empty());
+    assert!(!records.iter().any(named));
+    jsonl::write(&records)
+}
+
+/// Stage 3 writes no name and no summary, so its files keep their bytes:
+/// only `format.json` tells format 4 from format 3.
+#[test]
+fn f4_a_record_without_a_name_writes_no_name_field() {
+    macro_rules! reference {
+        ($file:literal) => {
+            include_str!(concat!("../../../../examples/report-jobs/model/", $file))
+        };
+    }
+    let files = [
+        (
+            reference!("entity.jsonl"),
+            rewritten(reference!("entity.jsonl"), |r: &Entity| r.name.is_some()),
+        ),
+        (
+            reference!("port.jsonl"),
+            rewritten(reference!("port.jsonl"), |r: &Port| r.name.is_some()),
+        ),
+        (
+            reference!("state_var.jsonl"),
+            rewritten(reference!("state_var.jsonl"), |r: &StateVar| {
+                r.name.is_some()
+            }),
+        ),
+        (
+            reference!("predicate.jsonl"),
+            rewritten(reference!("predicate.jsonl"), |r: &Predicate| {
+                r.name.is_some()
+            }),
+        ),
+        (
+            reference!("move.jsonl"),
+            rewritten(reference!("move.jsonl"), |r: &Move| r.name.is_some()),
+        ),
+        (
+            reference!("behavior.jsonl"),
+            rewritten(reference!("behavior.jsonl"), |r: &Behavior| {
+                r.summary.is_some()
+            }),
+        ),
+    ];
+    for (text, written) in files {
+        assert_eq!(written, text);
+    }
+}
+
+const BEHAVIOR: &str = "reports/worker/beh:generate-report";
+const UPLOAD_RAISES: &str =
+    "reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror";
+const IS_NONE: &str = "reports/worker/pred:app-tasks-generate-report-condition-report-is-none";
+
+/// A behavior line of one node and one edge, with `summary` as its last field.
+fn summarized(summary: &str) -> String {
+    format!(
+        "{{\"id\":\"{BEHAVIOR}\",\"port\":\"reports/worker/port:generate-report\",\
+         \"nodes\":[{{\"id\":\"{BEHAVIOR}/n:exit\",\"kind\":\"exit\",\
+         \"obligation\":\"reports/unit:reports/ob:app-tasks-generate-report-exit\"}}],\
+         \"edges\":[{{\"to\":\"{BEHAVIOR}/n:exit\"}}],\"summary\":{summary}}}\n"
+    )
+}
+
+/// Reads `text` as a behavior file: `ok` when it writes back to its bytes,
+/// else the error.
+fn read_behavior(text: &str) -> String {
+    match jsonl::read::<Behavior>(text) {
+        Ok(records) => {
+            assert_eq!(jsonl::write(&records), text);
+            "ok".to_owned()
+        }
+        Err(error) => error.to_string(),
+    }
+}
+
+#[test]
+fn f4_a_summary_case_round_trips_with_and_without_a_guard() {
+    let text = summarized(&format!(
+        "{{\"call\":\"c0ffee\",\"cases\":[\
+         {{\"id\":\"{BEHAVIOR}/case:upload-fails\",\"name\":\"upload fails\",\
+         \"guard\":\"!{IS_NONE} & {UPLOAD_RAISES}\",\"reaches\":[\"{BEHAVIOR}/n:exit\"]}},\
+         {{\"id\":\"{BEHAVIOR}/case:otherwise\",\"name\":\"otherwise\",\
+         \"reaches\":[\"{BEHAVIOR}/n:exit\"]}}]}}"
+    ));
+    assert_eq!(read_behavior(&text), "ok");
+    let [behavior] = <[Behavior; 1]>::try_from(jsonl::read::<Behavior>(&text).unwrap()).unwrap();
+    let id = |text: &str| Id::parse(text).unwrap();
+    let exit: BTreeSet<Id> = [id(&format!("{BEHAVIOR}/n:exit"))].into();
+    assert_eq!(
+        behavior.summary,
+        Some(Summary {
+            call: "c0ffee".to_owned(),
+            cases: vec![
+                SummaryCase {
+                    id: id(&format!("{BEHAVIOR}/case:upload-fails")),
+                    name: "upload fails".to_owned(),
+                    guard: Some(Guard::And(vec![
+                        Guard::Not(Box::new(Guard::Pred(id(IS_NONE)))),
+                        Guard::Pred(id(UPLOAD_RAISES)),
+                    ])),
+                    reaches: exit.clone(),
+                },
+                SummaryCase {
+                    id: id(&format!("{BEHAVIOR}/case:otherwise")),
+                    name: "otherwise".to_owned(),
+                    guard: None,
+                    reaches: exit,
+                },
+            ],
+        })
+    );
+}
+
+/// A guard is read through its parser, so a guard the parser would not
+/// accept fails with the parser's own message and is never normalized.
+#[test]
+fn f4_a_summary_case_guard_reads_only_its_canonical_text() {
+    let case = |guard: &str| {
+        summarized(&format!(
+            "{{\"call\":\"c0ffee\",\"cases\":[{{\"id\":\"{BEHAVIOR}/case:skip\",\
+             \"name\":\"skip\",\"guard\":\"{guard}\",\"reaches\":[\"{BEHAVIOR}/n:exit\"]}}]}}"
+        ))
+    };
+    for guard in [
+        format!("({IS_NONE})"),
+        format!("{IS_NONE} &"),
+        String::new(),
+    ] {
+        let message = guard.parse::<Guard>().unwrap_err().to_string();
+        let read = read_behavior(&case(&guard));
+        assert!(
+            read.starts_with("line 1, column ") && read.ends_with(&format!(": {message}")),
+            "{read}"
+        );
+    }
+}
+
+#[test]
+fn f4_an_unknown_field_in_a_summary_fails_to_read() {
+    let case = format!(
+        "{{\"id\":\"{BEHAVIOR}/case:skip\",\"name\":\"skip\",\"reaches\":[\"{BEHAVIOR}/n:exit\"]"
+    );
+    let cases = [
+        (
+            format!("{{\"call\":\"c0ffee\",\"cases\":[{case}}}],\"when\":\"x\"}}"),
+            "unknown field `when`, expected `call` or `cases`",
+        ),
+        (
+            format!("{{\"call\":\"c0ffee\",\"cases\":[{case},\"outcome\":\"done\"}}]}}"),
+            "unknown field `outcome`, expected one of `id`, `name`, `guard`, `reaches`",
+        ),
+        (
+            "{\"call\":\"c0ffee\",\"cases\":[]}".to_owned(),
+            "the list is empty, and this field always has a member: write its members, or \
+             leave out the record, which then stands for nothing",
+        ),
+    ];
+    for (summary, expected) in cases {
+        let read = read_behavior(&summarized(&summary));
+        assert!(read.ends_with(&format!(": {expected}")), "{read}");
+    }
+    let named = "{\"id\":\"reports/worker\",\"kind\":\"system\",\
+                 \"name\":{\"text\":\"Worker\",\"call\":\"c0ffee\",\"by\":\"llm\"}}\n";
+    let read = jsonl::read::<Entity>(named).unwrap_err().to_string();
+    assert!(
+        read.ends_with(": unknown field `by`, expected `text` or `call`"),
+        "{read}"
+    );
 }

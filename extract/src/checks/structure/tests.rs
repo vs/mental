@@ -96,6 +96,7 @@ fn required(on: PortOn, effects: &[Id]) -> Port {
             on,
             effects: effects.iter().cloned().collect(),
         },
+        name: None,
     }
 }
 
@@ -180,6 +181,7 @@ const ROWS: [Row; 27] = [
         b.mechanical.predicates.push(Predicate {
             id: id("s/worker/pred:p"),
             from: PredicateFrom::Obligation(fact("ob", "gone")),
+            name: None,
         });
     }),
     ("s/worker/pred:p", "effect", "s/unit:s/effect:gone", |b| {
@@ -189,6 +191,7 @@ const ROWS: [Row; 27] = [
                 effect: fact("effect", "gone"),
                 text: "x".to_owned(),
             },
+            name: None,
         });
     }),
     ("s/worker/pred:p", "node", GONE_NODE, |b| {
@@ -202,12 +205,14 @@ const ROWS: [Row; 27] = [
                     name: "OSError".to_owned(),
                 },
             },
+            name: None,
         });
     }),
     ("s/worker/pred:p", "node", "s/worker/beh:gone/n:loop", |b| {
         b.mechanical.predicates.push(Predicate {
             id: id("s/worker/pred:p"),
             from: PredicateFrom::Turns(id("s/worker/beh:gone/n:loop")),
+            name: None,
         });
     }),
     (BEHAVIOR, "port", "s/worker/port:gone", |b| {

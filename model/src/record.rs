@@ -4,6 +4,7 @@
 
 mod build;
 mod fact;
+mod llm;
 mod mechanical;
 mod pack;
 mod site;
@@ -14,10 +15,11 @@ pub use fact::{
     Given, Handler, Insert, Obligation, ObligationKind, Operator, PackClass, PackUse, Rows, Runs,
     Setting, Step, Stored, StoredField, Test, Touched, Written,
 };
+pub use llm::Term;
 pub use mechanical::{
     Behavior, Edge, EdgeWhen, Entity, EntityKind, Evidence, IsolationFrom, IsolationLevel, Machine,
-    Move, Node, NodeKind, Port, PortKind, PortOn, Predicate, PredicateFrom, StandsFor, StateVar,
-    Store, Transition, TransitionFrom, Verdict,
+    Move, Name, Node, NodeKind, Port, PortKind, PortOn, Predicate, PredicateFrom, StandsFor,
+    StateVar, Store, Summary, SummaryCase, Transition, TransitionFrom, Verdict,
 };
 pub use pack::{
     Access, Means, Measure, Pack, RouterSelector, Rule, RuleKind, Selector, SelectorError,

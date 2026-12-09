@@ -596,6 +596,7 @@ fn the_record_kept_for_a_predicate_is_the_lowest_behaviors() {
         let predicate = Predicate {
             id,
             from: PredicateFrom::Turns(node),
+            name: None,
         };
         (Id::parse(behavior).unwrap(), predicate, anchor)
     };

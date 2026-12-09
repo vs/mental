@@ -69,6 +69,7 @@ pub(super) fn derive<'f>(
                         when: None,
                     })
                     .collect(),
+                summary: None,
             });
             mechanical.anchors.push(index.anchor(&behavior, &entry.id));
             continue;
@@ -101,6 +102,7 @@ pub(super) fn derive<'f>(
             port: port.id.clone(),
             nodes,
             edges,
+            summary: None,
         });
         mechanical.anchors.push(index.anchor(&behavior, &flow.id));
     }
@@ -171,6 +173,7 @@ pub(super) fn exception_predicates(facts: &Facts, sites: &[Site], mechanical: &m
                         node: node.id.clone(),
                         exception: exception.clone(),
                     },
+                    name: None,
                 };
                 let anchor = index.anchor(&id, effect);
                 keep(&mut predicates, &behavior.id, predicate, anchor);
@@ -556,6 +559,7 @@ impl<'f> Build<'_, 'f> {
         let predicate = Predicate {
             id: id.clone(),
             from,
+            name: None,
         };
         keep(self.predicates, self.behavior, predicate, anchor);
     }

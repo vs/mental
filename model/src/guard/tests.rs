@@ -15,18 +15,27 @@ fn not(guard: Guard) -> Guard {
     Guard::Not(Box::new(guard))
 }
 
-/// Parses `text`, which must be canonical, checks that it prints back to the
-/// same bytes, and returns the guard.
+/// Parses `text`, which must be canonical, directly and through serde,
+/// checks that both agree and print back to the same bytes, and returns the
+/// guard.
 #[track_caller]
 fn round_trip(text: &str) -> Guard {
     let guard: Guard = text.parse().unwrap();
     assert_eq!(guard.to_string(), text);
+    let json = serde_json::to_string(text).unwrap();
+    assert_eq!(serde_json::from_str::<Guard>(&json).unwrap(), guard);
+    assert_eq!(serde_json::to_string(&guard).unwrap(), json);
     guard
 }
 
+/// The error of parsing `text`, which serde must give with the same message.
 #[track_caller]
 fn error(text: &str) -> GuardError {
-    text.parse::<Guard>().unwrap_err()
+    let error = text.parse::<Guard>().unwrap_err();
+    let json = serde_json::to_string(text).unwrap();
+    let through_serde = serde_json::from_str::<Guard>(&json).unwrap_err();
+    assert_eq!(through_serde.to_string(), error.to_string());
+    error
 }
 
 #[test]
