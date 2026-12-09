@@ -41,6 +41,9 @@ toml = { version = "1.2.1", default-features = false, features = ["std", "serde"
 # The one hash of the workspace (G7): the generator hash of a pack, over its
 # declaration and the version of `mentalc` (mentalc).
 blake3 = "1.8.9"
+# Reduced ordered BDDs over a behavior's predicates: the reach conditions
+# that stage 4's summary checks compare guards with (mentalc).
+biodivine-lib-bdd = "0.6.3"
 
 # ruff's parser and syntax tree, which list a Python file's reference
 # sites, from the ruff commit ty 0.0.105 is built from; every ruff and ty
