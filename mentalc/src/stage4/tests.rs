@@ -530,20 +530,14 @@ fn stage() -> Stage4 {
     Stage4::new(&id("reports"), &anchored(), &files(), Some(README))
 }
 
-/// report-jobs' vocabulary as a right answer gives it, without the terms
-/// at `left_out`.
-fn vocabulary_without(left_out: &[usize]) -> Value {
-    let terms: Vec<Value> = (REFERENCE_VOCABULARY.iter().enumerate())
-        .filter(|(at, _)| !left_out.contains(at))
-        .map(|(_, &(term, sense, path, quote))| {
+/// report-jobs' vocabulary as a right answer gives it.
+fn vocabulary() -> Value {
+    let terms: Vec<Value> = (REFERENCE_VOCABULARY.iter())
+        .map(|&(term, sense, path, quote)| {
             json!({"term": term, "sense": sense, "path": path, "quote": quote})
         })
         .collect();
     json!({"terms": terms})
-}
-
-fn vocabulary() -> Value {
-    vocabulary_without(&[])
 }
 
 fn summary(answer: &SummaryAnswer) -> Value {
@@ -931,30 +925,6 @@ fn an_answer_off_its_schema_fails_the_schema_check_and_is_repaired() {
         let repair = render_repair(&packed(&[record]), &unnamed, &accepted.failures);
         assert_eq!(ready(&stage, record), repair);
     }
-}
-
-#[test]
-fn a_repaired_vocabulary_keeps_every_term_that_passed() {
-    let mut stage = stage();
-    let cutoff = REFERENCE_VOCABULARY.len() - 1;
-    let mut broken = vocabulary();
-    broken["terms"][cutoff]["quote"] = json!("    cutoff = None");
-    let task = stage.ready_tasks().remove(0);
-    let accepted = stage.accept(&task, &broken);
-    assert_eq!(accepted.failures.len(), 1);
-    let dropped = vocabulary_without(&[1, cutoff]);
-    let accepted = stage.accept(&stage.ready_tasks()[0], &dropped);
-    assert_eq!(
-        messages(&accepted.failures),
-        [
-            "vocabulary: the term `order` passed in an earlier answer and is missing; give every \
-             term that passed again, and fix only those that failed"
-        ]
-    );
-    let kept = vocabulary_without(&[cutoff]);
-    let accepted = stage.accept(&stage.ready_tasks()[0], &kept);
-    assert_eq!(accepted.items, [(task.key, kept)]);
-    assert_eq!(finish_rightly(stage).unwrap().terms.len(), cutoff);
 }
 
 #[test]

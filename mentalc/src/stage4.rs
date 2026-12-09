@@ -12,13 +12,13 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_extract::Mechanical;
-use mental_model::{Anchor, Code, Diagnostic, Id, Kind, Name, Predicate, Summary, Term, slugify};
+use mental_model::{Anchor, Code, Diagnostic, Id, Kind, Name, Predicate, Summary, Term};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use answer::{NameAnswer, NamesAnswer, SummaryAnswer, VocabularyAnswer};
-use checks::{Check, Failure, Phrases, check_name, check_summary, check_terms, failure, own_slug};
-use task::{Role, Task, render_names, render_repair, render_summary, render_vocabulary};
+use checks::{Check, Failure, Phrases, check_name, check_summary, check_terms, failure};
+use task::{Task, render_names, render_repair, render_summary, render_vocabulary};
 
 /// The repairs a unit is asked after its first answer fails (specification
 /// 9.2), so a unit gets 4 answers at most.
@@ -38,9 +38,6 @@ pub struct Stage4 {
     /// Each unit under the ID it is about: the system for the vocabulary, a
     /// behavior for its summary, and a record for its name.
     units: BTreeMap<Id, Unit>,
-    /// The terms that passed in a turned-down vocabulary, which each of its
-    /// repairs must give again.
-    kept: BTreeSet<Id>,
     /// Set with the names' units, once the vocabulary is accepted.
     phrases: Option<Phrases>,
 }
@@ -100,7 +97,6 @@ impl Stage4 {
             derived: derived.clone(),
             files: files.to_vec(),
             units: BTreeMap::from([(system.clone(), Unit::new(vocabulary))]),
-            kept: BTreeSet::new(),
             phrases: None,
         }
     }
@@ -130,10 +126,10 @@ impl Stage4 {
     pub fn accept(&mut self, task: &Task, answer: &Value) -> Accepted {
         self.assert_open(task);
         let subject = &task.subject[0];
-        match self.units[subject].task.role {
-            Role::Vocabulary => self.accept_vocabulary(answer),
-            Role::Summarize => self.accept_summary(subject, answer),
-            Role::Name | Role::Repair => self.accept_names(task, answer),
+        match subject.kind() {
+            None => self.accept_vocabulary(answer),
+            Some(Kind::Behavior) => self.accept_summary(subject, answer),
+            Some(_) => self.accept_names(task, answer),
         }
     }
 
@@ -166,7 +162,12 @@ impl Stage4 {
             terms: Vec::new(),
         };
         let mut unchecked = Vec::new();
-        for (id, Unit { task, state, .. }) in self.units {
+        for (id, Unit { state, .. }) in self.units {
+            let code = match id.kind() {
+                None => Code::TermUnchecked,
+                Some(Kind::Behavior) => Code::SummaryUnchecked,
+                Some(_) => Code::NameUnchecked,
+            };
             match state {
                 State::Accepted(Item::Terms(terms)) => finished.terms = terms,
                 State::Accepted(Item::Summary(summary)) => {
@@ -177,11 +178,7 @@ impl Stage4 {
                 }
                 State::Unchecked(last) => unchecked.push(Diagnostic {
                     id: Some(id),
-                    code: match task.role {
-                        Role::Vocabulary => Code::TermUnchecked,
-                        Role::Summarize => Code::SummaryUnchecked,
-                        Role::Name | Role::Repair => Code::NameUnchecked,
-                    },
+                    code,
                     at: None,
                     message: format!(
                         "the LLM gave no answer that passes its checks in {} tries, the last \
@@ -206,8 +203,9 @@ impl Stage4 {
     }
 
     fn accept_vocabulary(&mut self, answer: &Value) -> Accepted {
+        let call = call(answer);
         let checked = read::<VocabularyAnswer>(answer)
-            .and_then(|vocabulary| self.check_vocabulary(&vocabulary, answer));
+            .and_then(|vocabulary| check_terms(&vocabulary, &self.system, &call, &self.files));
         if let Ok(terms) = &checked {
             self.open_named(terms);
         }
@@ -215,49 +213,6 @@ impl Stage4 {
         let unit = self.units.get_mut(&self.system).expect(OPEN);
         unit.settle(answer.clone(), checked.map(Item::Terms), &mut accepted);
         accepted
-    }
-
-    /// The terms of `vocabulary`, whose answer is `answer`, once each passes
-    /// and it gives every term that passed in a turned-down answer; else
-    /// every failure, and the terms that passed alone are kept for the
-    /// repair to give.
-    fn check_vocabulary(
-        &mut self,
-        vocabulary: &VocabularyAnswer,
-        answer: &Value,
-    ) -> Result<Vec<(Term, Anchor)>, Vec<Failure>> {
-        let (system, call) = (&self.system, call(answer));
-        let check =
-            |vocabulary: &VocabularyAnswer| check_terms(vocabulary, system, &call, &self.files);
-        let given: BTreeSet<Id> = (vocabulary.terms.iter())
-            .filter_map(|written| slugify(&written.term))
-            .map(|slug| system.child(Kind::Term, &slug))
-            .collect();
-        let missing = self.kept.iter().filter(|id| !given.contains(id)).map(|id| {
-            let message = format_args!(
-                "the term `{}` passed in an earlier answer and is missing; give every term that \
-                 passed again, and fix only those that failed",
-                own_slug(id).replace('-', " ")
-            );
-            failure(Check::Vocabulary, None, message)
-        });
-        let (terms, mut failures) = match check(vocabulary) {
-            Ok(terms) => (terms, Vec::new()),
-            Err(failures) => (Vec::new(), failures),
-        };
-        failures.extend(missing);
-        if failures.is_empty() {
-            return Ok(terms);
-        }
-        let alone = (vocabulary.terms.iter()).map(|written| VocabularyAnswer {
-            terms: vec![written.clone()],
-        });
-        let passed: Vec<Id> = (alone.filter_map(|one| check(&one).ok()))
-            .flatten()
-            .map(|(term, _)| term.id)
-            .collect();
-        self.kept.extend(passed);
-        Err(failures)
     }
 
     /// Opens a unit for the name of each entity, port, state variable,
