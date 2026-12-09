@@ -42,5 +42,11 @@ fn run(cli: &Cli) -> anyhow::Result<Status> {
         path: std::env::var_os("PATH"),
         api_key,
     };
-    mentalc::run(cli, &dir, &env, &mut io::stdout().lock())
+    mentalc::run(
+        cli,
+        &dir,
+        &env,
+        &mut io::stdin().lock(),
+        &mut io::stdout().lock(),
+    )
 }

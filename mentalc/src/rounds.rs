@@ -1,14 +1,15 @@
 //! The round driver (specification 9.3): asks stage 4's tasks round by
 //! round, from the cache first and the backend for the rest, logs each call
-//! in the ledger and keeps each accepted item in the cache.
+//! in the ledger and keeps each accepted item in the cache. Under the `agent`
+//! backend it settles stage 4 from the cache and the agent's logged answers.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::DerefMut;
 
 use anyhow::bail;
 use mental_model::Diagnostic;
 
-use crate::backend::{Attempt, Backend, BackendError, Outcome};
+use crate::backend::{AGENT, Attempt, Backend, BackendError, Outcome};
 use crate::cache::{Cache, canonical};
 use crate::ledger::{Item, KnownBy, Ledger, Line, Verdict};
 use crate::stage4::{Accepted, Finished, Role, Stage4, Task, template};
@@ -116,6 +117,67 @@ pub fn run<'b, B: DerefMut<Target = dyn Backend + 'b>>(
     })
 }
 
+/// Stage 4 under the `agent` backend, as far as `cache` and the agent's
+/// answers in the ledger's `lines` take it.
+pub struct Settled {
+    pub stage: Stage4,
+    /// The tasks of the round where it stops, each waiting for the agent's
+    /// answer; none once every unit is accepted or unchecked.
+    pub open: Vec<Task>,
+    pub asked: Asked,
+}
+
+/// Runs `stage` as far as it goes without asking anything: each round's
+/// tasks from `cache`, then each task left open settled by the agent's
+/// answer to it in `lines`, the call ledger's, as many rounds as these
+/// settle. The agent answers each task in its own process, so a unit's
+/// tries are counted from its failed lines (specification 9.4): those since
+/// its last acceptance, each to the task the unit was asked then. A line
+/// to a task the unit is no longer asked, as before its code changed,
+/// counts none, so a fix asks a unit out of tries anew. An answer the
+/// checks pass settles its unit here alone, uncached, as when the checks
+/// changed since the agent's answer failed them.
+///
+/// # Errors
+///
+/// When the cache fails, or an answer a line names is no longer kept.
+///
+/// # Panics
+///
+/// When an `agent` line keeps no answer, which `task submit` never writes.
+pub fn settle(mut stage: Stage4, cache: &Cache, lines: &[Line]) -> anyhow::Result<Settled> {
+    let mut asked = Asked::default();
+    let mut looked_up = BTreeSet::new();
+    let mut read_to = BTreeMap::new();
+    loop {
+        let open = from_cache(&mut stage, cache, false, &mut looked_up, &mut asked)?;
+        let mut answered = false;
+        for task in &open {
+            let units = stage.units(task);
+            let since = (read_to.entry(units.clone())).or_insert_with(|| {
+                let accepted =
+                    |line: &Line| line.items.iter().any(|item| units.contains(&item.key));
+                lines.iter().rposition(accepted).map_or(0, |at| at + 1)
+            });
+            let hash = task.hash();
+            let Some(at) = (*since..lines.len()).find(|&at| {
+                let line = &lines[at];
+                line.backend == AGENT && line.units == units && line.task == hash
+            }) else {
+                continue;
+            };
+            *since = at + 1;
+            let answer = (lines[at].answer.as_deref())
+                .expect("an `agent` line keeps its answer, as `task submit` takes only JSON");
+            stage.accept(task, &cache.answer(answer)?);
+            answered = true;
+        }
+        if !answered {
+            return Ok(Settled { stage, open, asked });
+        }
+    }
+}
+
 /// The open tasks of the next round of `stage` that has any, once each of
 /// its first-asked tasks not in `looked_up` is counted in `asked` and
 /// looked up in `cache`, and settled by a cached answer that passes its
@@ -183,7 +245,7 @@ fn from_cache(
 /// # Errors
 ///
 /// When the cache or the ledger fails.
-fn record(
+pub(crate) fn record(
     stage: &mut Stage4,
     task: &Task,
     attempt: &Attempt,
@@ -231,6 +293,7 @@ fn line(
             None => KnownBy::Requested,
         },
         template: template(task.role),
+        task: task.hash(),
         units,
         answer,
         items: items.collect(),

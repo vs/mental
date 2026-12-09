@@ -23,6 +23,9 @@ pub struct Line {
     pub model: String,
     pub model_known_by: KnownBy,
     pub template: Template,
+    /// The hash of the task as it was asked, which a repair's key does not
+    /// tell apart from its unit's first task.
+    pub task: String,
     /// The key of each unit the call asked for: one, or a unit per record
     /// of a packed names call. A repair shares its unit's key.
     pub units: Vec<String>,
@@ -87,6 +90,8 @@ pub struct Tokens {
 #[derive(Debug)]
 pub struct Ledger {
     path: PathBuf,
+    /// Every line, in the order appended.
+    lines: Vec<Line>,
 }
 
 #[derive(Debug)]
@@ -154,23 +159,32 @@ impl Ledger {
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(LedgerError::Unreadable { path, error }),
         };
+        let mut lines = Vec::new();
         for (index, line) in text.split_inclusive('\n').enumerate() {
             let read = match line.strip_suffix('\n') {
                 Some(line) => serde_json::from_str::<Line>(line)
-                    .map(drop)
                     .map_err(|error| format!("does not read ({error})")),
                 None => Err("does not end its line".to_owned()),
             };
-            if let Err(reason) = read {
-                let number = index + 1;
-                return Err(LedgerError::Torn {
-                    path,
-                    number,
-                    reason,
-                });
+            match read {
+                Ok(line) => lines.push(line),
+                Err(reason) => {
+                    let number = index + 1;
+                    return Err(LedgerError::Torn {
+                        path,
+                        number,
+                        reason,
+                    });
+                }
             }
         }
-        Ok(Ledger { path })
+        Ok(Ledger { path, lines })
+    }
+
+    /// Every line, those this ledger appended included, in their order.
+    #[must_use]
+    pub fn lines(&self) -> &[Line] {
+        &self.lines
     }
 
     /// Appends `line` with one write, so a crash leaves it whole or torn,
@@ -204,7 +218,9 @@ impl Ledger {
             .map_err(|error| LedgerError::Unwritable {
                 path: self.path.clone(),
                 error,
-            })
+            })?;
+        self.lines.push(line.clone());
+        Ok(())
     }
 }
 

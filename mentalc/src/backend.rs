@@ -83,26 +83,38 @@ const RERUN: &str = "build again to reuse every answer already cached";
 /// The backend `--llm` picks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Llm {
+    /// The coding agent running `mentalc task next` and `mentalc task
+    /// submit`, task by task, which `build` only reads back from the cache.
+    Agent,
+    Driven(Driven),
+}
+
+/// A backend `build` drives itself, asking each round's tasks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Driven {
     /// The coding agent's CLI, `claude -p`.
     AgentCli,
-    /// The coding agent running `mentalc`, task by task.
-    Agent,
     /// The Anthropic API, with `ANTHROPIC_API_KEY`.
     Api,
     /// The answers of a file, one `{"role","subject","answer"}` line each.
     Replay(PathBuf),
 }
 
+/// The name the call ledger keeps for the `agent` backend's calls.
+pub const AGENT: &str = "agent";
+
 impl FromStr for Llm {
     type Err = String;
 
     fn from_str(given: &str) -> Result<Llm, String> {
         match given {
-            "agent-cli" => Ok(Llm::AgentCli),
-            "agent" => Ok(Llm::Agent),
-            "api" => Ok(Llm::Api),
+            "agent-cli" => Ok(Llm::Driven(Driven::AgentCli)),
+            AGENT => Ok(Llm::Agent),
+            "api" => Ok(Llm::Driven(Driven::Api)),
             _ => match given.strip_prefix("replay=") {
-                Some(path) if !path.is_empty() => Ok(Llm::Replay(PathBuf::from(path))),
+                Some(path) if !path.is_empty() => {
+                    Ok(Llm::Driven(Driven::Replay(PathBuf::from(path))))
+                }
                 _ => Err(format!(
                     "`{given}` is no backend; pass `agent-cli`, `agent`, `api` or \
                      `replay=<file>`, a file of answers"
@@ -112,52 +124,23 @@ impl FromStr for Llm {
     }
 }
 
-/// The backend `llm` picks, for the project in `dir`, from which a relative
-/// replay file is read; `api` calls the Anthropic API at `base`.
+/// The backend `driven` picks, for the project in `dir`, from which a
+/// relative replay file is read; `api` calls the Anthropic API at `base`.
 ///
 /// # Errors
 ///
-/// When `llm` is `agent-cli` and `claude` is not on `PATH`, `api` and
+/// When `driven` is `agent-cli` and `claude` is not on `PATH`, `api` and
 /// `ANTHROPIC_API_KEY` is not set or cannot be sent, or its replay file does
 /// not read.
 pub(crate) fn open(
-    llm: &Llm,
+    driven: &Driven,
     dir: &Path,
     env: &Env,
     base: &str,
 ) -> Result<Box<dyn Backend>, BackendError> {
-    match llm {
-        Llm::AgentCli => Ok(Box::new(AgentCli::new(env.path.as_deref())?)),
-        Llm::Agent => Ok(Box::new(Unbuilt {
-            name: "agent",
-            task: 15,
-        })),
-        Llm::Api => Ok(Box::new(Api::new(env.api_key.as_deref(), base)?)),
-        Llm::Replay(path) => Ok(Box::new(Replay::open(&dir.join(path))?)),
-    }
-}
-
-// shortcut: the agent backend answers nothing until milestone 4's task 15
-// builds it; this goes then.
-struct Unbuilt {
-    name: &'static str,
-    task: u8,
-}
-
-impl Backend for Unbuilt {
-    fn name(&self) -> &'static str {
-        self.name
-    }
-
-    fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>) {
-        let error = BackendError(format!(
-            "the `{}` backend is not built yet (milestone 4, task {}), so nothing can answer {}; \
-             pass `--llm replay=<file>` with a file of answers, or `--offline` once the cache \
-             holds them",
-            self.name,
-            self.task,
-            round[0].about()
-        ));
-        (Vec::new(), Err(error))
+    match driven {
+        Driven::AgentCli => Ok(Box::new(AgentCli::new(env.path.as_deref())?)),
+        Driven::Api => Ok(Box::new(Api::new(env.api_key.as_deref(), base)?)),
+        Driven::Replay(path) => Ok(Box::new(Replay::open(&dir.join(path))?)),
     }
 }

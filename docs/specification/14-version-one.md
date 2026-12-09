@@ -26,7 +26,7 @@
 | 4 | **LLM.** The task protocol, `agent-cli`, `agent`, `api` and `replay` backends, ledger, cache, the three tasks (vocabulary, name, summarize) and their checks | every port has a named summary that passes coverage, guard algebra and summary agreement | yes |
 | 5 | **Run.** Link, load, close; characteristics, the input classes of each port; `mentalvm` with concrete runs, search, replay, the minimizer | search confirms the duplicate claim with a witness; after the fix a fresh search is clean | no |
 | 6 | **Levels.** Step classes, the step map, names, charters, the group task and its component names, the pair check | the race is shown at the goal level as "delivered twice" and its cause at the move level | names, group |
-| 7 | **Debugger.** Sessions, the terminal debugger, MCP tools | a person and an agent step the witness together | no |
+| 7 | **Debugger.** Sessions, the terminal debugger, MCP tools, `task next` and `task submit` among them | a person and an agent step the witness together | no |
 
 The viewer follows milestone 7 ([13](13-mentaldbg.md#13-mentaldbg-and-the-viewer)).
 

@@ -44,6 +44,12 @@ pub enum CacheError {
         entry: PathBuf,
         reason: String,
     },
+    /// An answer the call ledger names that is missing, cannot be read or
+    /// does not hash to its name.
+    Lost {
+        answer: PathBuf,
+        reason: String,
+    },
     Unwritable {
         path: PathBuf,
         error: io::Error,
@@ -57,6 +63,12 @@ impl fmt::Display for CacheError {
                 f,
                 "the cache entry `{}` {reason}; delete it and build again",
                 entry.display()
+            ),
+            CacheError::Lost { answer, reason } => write!(
+                f,
+                "the answer `{}`, which the call ledger names, {reason}; put it back, or remove \
+                 the ledger's lines that name it, and run again",
+                answer.display()
             ),
             CacheError::Unwritable { path, error } => write!(
                 f,
@@ -100,28 +112,38 @@ impl Cache {
         };
         let Entry { answer: hash } = serde_json::from_str(&text)
             .map_err(|error| unusable(format!("does not read ({error})")))?;
-        let path = self.answers.join(format!("{hash}.json"));
-        let text = fs::read_to_string(&path).map_err(|error| {
-            let reason = if error.kind() == io::ErrorKind::NotFound {
-                "is missing".to_owned()
-            } else {
-                format!("cannot be read ({error})")
-            };
+        self.read(&hash).map(Some).map_err(|(path, reason)| {
             unusable(format!(
                 "names the answer `{}`, which {reason}",
                 path.display()
             ))
-        })?;
-        serde_json::from_str(&text)
-            .ok()
-            .filter(|answer| canonical(answer).1 == hash)
-            .map(Some)
-            .ok_or_else(|| {
-                unusable(format!(
-                    "names the answer `{}`, which does not hash to its name",
-                    path.display()
-                ))
-            })
+        })
+    }
+
+    /// The answer kept under `hash`, which the call ledger names.
+    ///
+    /// # Errors
+    ///
+    /// When the answer is missing, cannot be read or does not hash to its
+    /// name.
+    pub fn answer(&self, hash: &str) -> Result<Value, CacheError> {
+        (self.read(hash)).map_err(|(answer, reason)| CacheError::Lost { answer, reason })
+    }
+
+    /// The answer kept under `hash`, else its path and why it cannot be had.
+    fn read(&self, hash: &str) -> Result<Value, (PathBuf, String)> {
+        let path = self.answers.join(format!("{hash}.json"));
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err((path, "is missing".to_owned()));
+            }
+            Err(error) => return Err((path, format!("cannot be read ({error})"))),
+        };
+        match serde_json::from_str(&text) {
+            Ok(answer) if canonical(&answer).1 == hash => Ok(answer),
+            Ok(_) | Err(_) => Err((path, "does not hash to its name".to_owned())),
+        }
     }
 
     /// Keeps `answer` under `key`, and returns its hash.

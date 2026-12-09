@@ -23,6 +23,7 @@ fn line(unit: &str, passed: bool) -> Line {
             version: 2,
             hash: "c20f".to_owned(),
         },
+        task: "7a5c".to_owned(),
         units: vec![unit.to_owned()],
         answer: Some(answer.clone()),
         items: if passed {
@@ -97,7 +98,8 @@ fn append_writes_one_whole_line() {
     );
     assert!(written[1].contains("\"answer\":null"), "{}", written[1]);
     assert_eq!(serde_json::from_str::<Line>(written[1]).unwrap(), second);
-    Ledger::open(&mental).unwrap();
+    assert_eq!(ledger.lines(), [first.clone(), second.clone()]);
+    assert_eq!(Ledger::open(&mental).unwrap().lines(), [first, second]);
 }
 
 #[test]
@@ -173,6 +175,10 @@ fn a_failed_append_is_an_error_naming_the_ledger() {
     assert!(
         message.starts_with("cannot append to the call ledger"),
         "{message}"
+    );
+    assert!(
+        ledger.lines().is_empty(),
+        "a line not written is not read back"
     );
 
     let mental = dir.path().join("file");

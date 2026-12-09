@@ -94,6 +94,14 @@ impl Task {
         let role = self.unit_role().word();
         format!("the {role} task about {}", subject.join(", "))
     }
+
+    /// The hash of the task as it is asked, which tells apart what its key
+    /// does not: a unit's first task from its repairs, and a task from the
+    /// one the unit is asked once its code changes.
+    #[must_use]
+    pub fn hash(&self) -> String {
+        key(&[self.role.word(), &self.prefix, &self.slice])
+    }
 }
 
 /// The vocabulary task of `system`: its README, the terms `kept` from an

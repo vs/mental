@@ -4,11 +4,14 @@
 use std::io::{self, Write};
 
 use clap::{Parser, Subcommand};
-use mental_model::{Diagnostic, Severity, jsonl};
+use mental_model::{Diagnostic, Id, Severity, jsonl};
+use serde::Serialize;
+use serde_json::Value;
 
 use crate::backend::Llm;
 use crate::build::Built;
 use crate::rounds::Asked;
+use crate::stage4::{Role, Task};
 
 /// Compiles a repository into a model of the system that you can run.
 #[derive(Debug, Parser)]
@@ -34,6 +37,56 @@ pub enum Command {
         #[arg(long)]
         offline: bool,
     },
+    /// Hands stage 4's tasks to the coding agent running mentalc, for `--llm agent`.
+    Task {
+        #[command(subcommand)]
+        action: TaskAction,
+    },
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub enum TaskAction {
+    /// Prints the first open task as JSON: its hash, role, subject, prompt and answer schema.
+    Next,
+    /// Checks the answer on stdin to the open task `<task>` and prints its repair, or the next
+    /// task.
+    Submit {
+        /// The hash of the task, as `mentalc task next` printed it.
+        task: String,
+    },
+}
+
+/// A task as `mentalc task next` and `mentalc task submit` print it.
+#[derive(Serialize)]
+struct Handed<'a> {
+    /// The hash of the task as it is asked, which `task submit` names.
+    task: String,
+    role: Role,
+    subject: &'a [Id],
+    /// The system prompt, the template, the glossary and the answer schema,
+    /// then the unit's slice.
+    prompt: String,
+    schema: &'a Value,
+}
+
+/// `task` as one JSON line, or with none, that no task is open.
+pub(crate) fn print_task(out: &mut dyn Write, task: Option<&Task>) -> io::Result<()> {
+    let Some(task) = task else {
+        return writeln!(
+            out,
+            "no task is open: every task is answered or out of tries; run `mentalc build --llm \
+             agent` to write the model"
+        );
+    };
+    let handed = Handed {
+        task: task.hash(),
+        role: task.role,
+        subject: &task.subject,
+        prompt: format!("{}{}", task.prefix, task.slice),
+        schema: &task.schema,
+    };
+    let line = serde_json::to_string(&handed).expect("a task is strings and JSON");
+    writeln!(out, "{line}")
 }
 
 pub(crate) fn print_json(out: &mut dyn Write, diagnostics: &[Diagnostic]) -> io::Result<()> {

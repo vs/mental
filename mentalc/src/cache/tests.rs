@@ -133,6 +133,39 @@ fn a_kept_answer_is_stored_by_its_hash_with_no_entry() {
         canonical(&answer()).0
     );
     assert!(!dir.path().join(".mental/cache").exists());
+    assert_eq!(cache.answer(&hash).unwrap(), answer());
+}
+
+/// An answer the ledger names that is missing, unreadable, or no longer
+/// hashes to its name is an error naming it and the fix.
+#[test]
+fn a_lost_answer_is_an_error_naming_it() {
+    let (cache, dir) = cache();
+    let hash = cache.keep(&answer()).unwrap();
+    let kept = answer_file(&dir, &hash);
+    fs::write(&kept, "{\"names\":[]}").unwrap();
+    let mut reasons = vec![error_of(&cache, &hash, &kept)];
+    fs::remove_file(&kept).unwrap();
+    reasons.push(error_of(&cache, &hash, &kept));
+    fs::create_dir(&kept).unwrap();
+    reasons.push(error_of(&cache, &hash, &kept));
+    assert!(
+        reasons[0].contains("does not hash to its name"),
+        "{}",
+        reasons[0]
+    );
+    assert!(reasons[1].contains("is missing"), "{}", reasons[1]);
+    assert!(reasons[2].contains("cannot be read"), "{}", reasons[2]);
+}
+
+/// The message of the error `cache` gives for the answer `hash`, which
+/// must name `kept` and the fix.
+#[track_caller]
+fn error_of(cache: &Cache, hash: &str, kept: &Path) -> String {
+    let message = naming(&cache.answer(hash).unwrap_err(), kept);
+    assert!(message.contains("which the call ledger names"), "{message}");
+    assert!(message.contains("put it back"), "{message}");
+    message
 }
 
 #[test]
