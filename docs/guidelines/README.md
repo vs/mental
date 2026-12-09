@@ -294,7 +294,7 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | Principle id | Title | Carries |
 |---|---|---|
 | `fixed-crate-graph` | Four crates, one direction | G1, G2 |
-| `pure-core` (alpha) | Logic in the middle, side effects at the edges | G4, G5, C2, C3, X5, V1, V16 |
+| `pure-core` (alpha) | Logic in the middle, side effects at the edges | G4, G5, C2, C4, X5, V1, V16 |
 | `deterministic-output` | Same inputs, same bytes | G6, G7, G8, M7, X16, V6, T18 |
 | `fail-rather-than-degrade` | A partial result is an error | G11, M9, M10, C11, C13 |
 | `no-bloat` | Every line and crate earns its place | G3, G15, G16, G17, M20, X17, V18 |
@@ -399,7 +399,6 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | X22 report-jobs acceptance | reviewer | acceptance test |
 | C1 One pipeline function | reviewer | phase-order test |
 | C2 Pure phases | clippy:disallowed-methods | principle:pure-core |
-| C3 Plan and apply | principle:pure-core | reviewer |
 | C4 One judge for every backend | principle:one-judge-for-every-backend | protocol property test |
 | C5 Synchronous backend | tidy:banned_crates, no_async | spec change 1 |
 | C6 Small blocking API client | reviewer | request snapshot; parsing and retry tests |

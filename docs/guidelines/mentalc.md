@@ -31,7 +31,7 @@ mentalc/
     source.rs         the hash of the Rust source, compiled into build.rs           [edge: fs]
     build.rs          the pipeline: one function, phases in spec order
     stage/            gate.rs mechanical.rs group.rs
-                      link.rs load.rs close.rs levels.rs  (each a pure function; LLM stages have plan and apply)
+                      link.rs load.rs close.rs levels.rs  (each a pure function)
                       (stages 1 and 2 are extract::build_model and extract::extract; levels.rs is the closing-rules strategy)
     stage4.rs         stage 4: Stage4, its build state machine (ready_tasks, accept, fail, finish)
     stage4/           task.rs: Task and Role, each role's task and its repair rendered from the embedded templates
@@ -82,19 +82,12 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 - **Source:** [rust-analyzer ground state, architecture.md L25-L33][ra-arch-ground]; [typst `World`][typst-world].
 - **Enforced by:** clippy `disallowed-methods` ([G4](README.md#g4-io-and-ambient-inputs-only-at-named-edges)); reviewer.
 
-#### C3. LLM phases split into plan and apply
-
-- **Rule:** an LLM phase is two pure functions, `plan(inputs) -> Vec<Task>` and `apply(inputs, &Answers) -> (Output, Vec<Diagnostic>)`; only the driver between them looks up the cache and asks the backend. Bottom-up compilation iterates plan and apply level by level along the call graph.
-- **Why:** LLM steps stay snapshot-testable with canned answers, and no async code is needed.
-- **Source:** derived from [rust-analyzer's pure core][ra-arch-core]; no studied project has an LLM inside its pipeline.
-- **Enforced by:** G4's lint keeps backends out of phases; reviewer.
-
 #### C4. One judge for every backend
 
-- **Rule:** the LLM core is `Stage4`, a state machine with four operations (spec 9.3): `ready_tasks() -> Vec<Task>`, `accept(&Task, &Value) -> Accepted`, `fail(&Task, reason)` and `finish() -> Result<Finished, Vec<Diagnostic>>`. `ready_tasks` returns one round: every task whose inputs are ready, and the repairs of the round before; it is empty when the build is done. All checking and repair happen inside `accept`, which does no I/O: it returns each accepted item under its cache key with its own answer, and every failure, and the driver writes the cache and the ledger from that. Backends never call checks. Commands are stateless: `task next` returns one task of the current round, and `task next` and `task submit` rerun the pipeline from the repository plus `.mental/` until the first cache miss, so no session file exists.
-- **Why:** the pull backend inverts control, every backend must be judged identically (spec 9.3), and nothing can drift between calls.
-- **Source:** [rust-analyzer "stateless a-la HTTP", architecture.md L241-L245][ra-arch-stateless]; [SysMoBench in-memory attempt counter][smb-server] (counterexample).
-- **Enforced by:** a test that every backend goes through `accept`; the pull-protocol property test ([C23](#c23-the-pull-protocol-is-tested-at-three-layers)).
+- **Rule:** the LLM core is `Stage4`, a pure state machine with four operations (spec 9.3): `ready_tasks() -> Vec<Task>`, `accept(&Task, &Value) -> Accepted`, `fail(&Task, reason)` and `finish() -> Result<Finished, Vec<Diagnostic>>`. `ready_tasks` returns one round: every task whose inputs are ready, and the repairs of the round before; it is empty when the build is done. All checking and repair happen inside `accept`, which does no I/O: it returns each accepted item under its cache key with its own answer, and every failure. Only the driver around `Stage4` looks up and writes the cache, appends the ledger and asks the backend. Backends never call checks. Commands are stateless: `task next` returns one task of the current round, and `task next` and `task submit` rerun the pipeline from the repository plus `.mental/` until the first cache miss, so no session file exists.
+- **Why:** the pull backend inverts control, every backend must be judged identically (spec 9.3), and nothing can drift between calls; a pure core keeps stage 4 testable with canned answers and needs no async code.
+- **Source:** [rust-analyzer "stateless a-la HTTP", architecture.md L241-L245][ra-arch-stateless]; derived from [rust-analyzer's pure core][ra-arch-core], as no studied project has an LLM inside its pipeline; [SysMoBench in-memory attempt counter][smb-server] (counterexample).
+- **Enforced by:** G4's lint keeps the cache, the ledger and backends out of `Stage4`; a test that every backend goes through `accept`; the pull-protocol property test ([C23](#c23-the-pull-protocol-is-tested-at-three-layers)).
 
 ### Backends
 
