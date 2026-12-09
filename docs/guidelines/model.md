@@ -27,7 +27,7 @@ model/
     record.rs       the Record trait (fn id(&self) -> &Id) and the Model struct
     record/         build.rs  site.rs  fact.rs  pack.rs  mechanical.rs (stage 3)  above.rs (term, level, ...)
     anchor.rs
-    guard.rs        Expr, parse, Display, the Logic trait, eval, the partition check
+    guard.rs        Guard, parse, Display, the Logic trait, eval, the partition check
     jsonl.rs        read(&str) and write(&[T]) -> String
     diagnostic.rs   Diagnostic, Code, Severity
     testkit.rs      behind the `testkit` feature: the fixture DSL and the invariant check
@@ -160,7 +160,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M16. Parse errors carry input, span and reason
 
-- **Rule:** parse errors for IDs and guards hold the original input, a byte span and a reason enum; tests compare whole messages.
+- **Rule:** parse errors for IDs hold the original input, a byte span and a reason enum, and those for guards a byte position and what was expected there ([M17](#m17-a-tiny-guard-grammar)); tests compare whole messages.
 - **Why:** short inputs need no source map to give a precise message.
 - **Source:** [cfg-expr `error.rs` and `tests/parser.rs`][ce-error]; [cargo-platform `bad()`][cg-test-cfg].
 - **Enforced by:** `bad(s, msg)` tables ([M21](#m21-parser-tables-run-through-serde-too)).
@@ -169,10 +169,10 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M17. A tiny guard grammar
 
-- **Rule:** guards use `!`, `&`, `|`, parentheses and full predicate IDs, parsed into `enum Expr { Pred(Id), Not(Box<Expr>), And(Vec<Expr>), Or(Vec<Expr>) }` with a canonical `Display` (single spaces around `&` and `|`, minimal parentheses). A predicate that does not exist is a diagnostic, never `false`.
+- **Rule:** guards use `!`, `&`, `|`, parentheses and full predicate IDs, parsed by `FromStr` into `enum Guard { Pred(Id), Not(Box<Guard>), And(Vec<Guard>), Or(Vec<Guard>) }`, whose `Display` is the one canonical text: `&` binds tighter than `|`; `And` and `Or` hold two or more operands, flattened, in the order written; one space on each side of `&` and `|`, none after `!`; parentheses only where precedence needs them (`a | b & c`, `(a | b) & c`, `!!a`, `!(a & b)`); no leading or trailing space. Any other text fails: `GuardError::NotCanonical` names the canonical text, `Syntax` the byte position and what was expected there, `Id` the position of an operand that is not an ID. Nesting stops at 64 levels of `!` and `(`, so no text overflows the stack. The empty string is not a guard: the otherwise case has none. A predicate that does not exist is a diagnostic, never `false`.
 - **Why:** the spec's guards need nothing more; boolean_expression's `unwrap_or(false)` turns a typo into a silently dead case.
 - **Source:** [cargo-platform `CfgExpr`][cg-cfg-expr]; [boolean_expression `expr.rs` L129-L137][be-expr].
-- **Enforced by:** `good`/`bad` tables; round-trip property test; fixture `unknown-predicate`.
+- **Enforced by:** unit tests per error; property tests that random guards round-trip and random strings never panic; fixture `unknown-predicate`.
 
 #### M18. Partition by enumeration with a cap
 
@@ -183,7 +183,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M19. One evaluator for two and three values
 
-- **Rule:** `Expr::eval` is generic over a `Logic` trait implemented for `bool` and for `Option<bool>` (Kleene logic), so `mentalvm`'s "not decided yet" uses the same code.
+- **Rule:** `Guard::eval` is generic over a `Logic` trait implemented for `bool` and for `Option<bool>` (Kleene logic), so `mentalvm`'s "not decided yet" uses the same code.
 - **Why:** during a run a predicate has no value until the run decides it (φ, the predicate values assumed so far, in spec 12.1), so the interpreter evaluates guards in three values; one evaluator serves the checker and the interpreter.
 - **Source:** [cfg-expr `Logic` trait][ce-expr].
 - **Enforced by:** property test: with every predicate `Some(_)`, `Option<bool>` evaluation equals `bool` evaluation.
@@ -192,7 +192,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M20. A small public surface without IDE machinery
 
-- **Rule:** the public surface is `Id`, `Kind`, `Slug`, one struct per record kind, `Model` (one `Vec<T>` per kind, sorted by ID, looked up by binary search), `read`/`write`, `check`, `Expr`, `Diagnostic`. No arenas, interners, `SmallVec`, `smol_str` or index maps in version one.
+- **Rule:** the public surface is `Id`, `Kind`, `Slug`, one struct per record kind, `Model` (one `Vec<T>` per kind, sorted by ID, looked up by binary search), `read`/`write`, `check`, `Guard`, `Diagnostic`. No arenas, interners, `SmallVec`, `smol_str` or index maps in version one.
 - **Why:** a few thousand records need none of it, and each would add a dependency; a 30-line typed index in la-arena's style is the upgrade path if profiling ever asks.
 - **Source:** [la-arena][ra-arena] and `PathInterner` (rejected); [SCIP sorted list and binary search][scip-sort].
 - **Enforced by:** dependency allowlist (tidy test `dependencies_justified`); reviewer.
@@ -201,7 +201,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M21. Parser tables run through serde too
 
-- **Rule:** every parser (`Id`, `Slug`, `Expr`) has a table of `good(s)`, `bad(s, exact_message)` and, only if some normalization is ever accepted, `good_canon(s, canon)`; each case also runs through `serde_json`.
+- **Rule:** every parser (`Id`, `Slug`, `Guard`) has a table of `good(s)`, `bad(s, exact_message)` and, only if some normalization is ever accepted, `good_canon(s, canon)`; each case also runs through `serde_json`.
 - **Why:** proves text parsing and deserialization accept the same language with the same messages.
 - **Source:** [cargo-platform `test_cfg.rs` L49-L96][cg-test-cfg].
 - **Enforced by:** reviewer; diff branch coverage shows missing error branches.

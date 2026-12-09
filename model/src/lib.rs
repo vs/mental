@@ -5,6 +5,7 @@
 
 mod anchor;
 mod diagnostic;
+mod guard;
 mod id;
 pub mod jsonl;
 mod record;
@@ -12,6 +13,7 @@ mod report;
 
 pub use anchor::{Anchor, AnchorStatus, Lines};
 pub use diagnostic::{Code, Diagnostic, Location, Severity};
+pub use guard::{Guard, GuardError};
 pub use id::{Id, IdError, IdReason, Kind, Slug, slugify};
 pub use record::{
     Access, Behavior, BuildUnit, Call, Case, Checker, Comparison, Config, Definition, Edge,
