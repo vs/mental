@@ -7,8 +7,10 @@ mod entities;
 mod machines;
 mod moves;
 
+use std::collections::BTreeSet;
+
 use mental_model::{
-    Anchor, Behavior, Entity, Machine, Move, Port, Predicate, Site, StateVar, Store,
+    Anchor, Behavior, Entity, Id, Machine, Move, Port, Predicate, Site, StateVar, Store,
 };
 
 pub(crate) use entities::handler;
@@ -37,7 +39,8 @@ pub struct Mechanical {
 ///
 /// When a unit has a stored class that a move writes but
 /// `facts.guards.database` is `None`: the build gives every unit with a
-/// stored class the database's default isolation level.
+/// stored class the database's default isolation level. When two predicates
+/// share an ID: each predicate ID names one record.
 #[must_use]
 pub fn mechanical(facts: &Facts, sites: &[Site]) -> Mechanical {
     let mut mechanical = entities::derive(facts, sites);
@@ -45,6 +48,16 @@ pub fn mechanical(facts: &Facts, sites: &[Site]) -> Mechanical {
     machines::derive(facts, sites, &mut mechanical);
     moves::derive(facts, sites, &around, &mut mechanical);
     behaviors::exception_predicates(facts, sites, &mut mechanical);
+    let ids: BTreeSet<&Id> = mechanical
+        .predicates
+        .iter()
+        .map(|found| &found.id)
+        .collect();
+    assert_eq!(
+        ids.len(),
+        mechanical.predicates.len(),
+        "each predicate ID names one record"
+    );
     mechanical
 }
 

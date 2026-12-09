@@ -1,6 +1,9 @@
-use mental_model::{Behavior, EdgeWhen, Id, StandsFor, jsonl};
+use mental_model::{
+    Anchor, Behavior, EdgeWhen, Id, Lines, Predicate, PredicateFrom, StandsFor, jsonl,
+};
 
 use super::super::Mechanical;
+use super::{Predicates, keep};
 use crate::mechanical::tests::derived;
 
 const TASK_BUILD: &str = r#"{"id":"app/unit:app/entry:task-app-jobs-build","kind":{"task":{"handler":{"module":"app.jobs","name":"build"}}},"site":"app/unit:app/site:app-jobs-build-decorator-app-task","source":"extractor"}"#;
@@ -509,6 +512,103 @@ fn a_loop_gets_a_turns_predicate_its_node_decides() {
             "app/unit:app/ob:app-jobs-build-loop-while-more",
         ]
     );
+}
+
+/// One handler behind two routes gives one service two behaviors with the
+/// same predicates. Each predicate is one record, whose node is in the
+/// behavior with the lowest ID, and both behaviors' nodes decide it.
+#[test]
+fn a_handler_behind_two_entries_gives_each_predicate_once() {
+    let route = |n: usize, method: &str| {
+        format!(
+            r#"{{"id":"app/unit:app/entry:route-app-jobs-build-{n}","kind":{{"route":{{"handler":{{"module":"app.jobs","name":"build"}},"method":"{method}","path":"/"}}}},"site":"app/unit:app/site:app-jobs-build-decorator-app-{n}","source":"extractor"}}"#
+        )
+    };
+    let mechanical = derived(
+        &[
+            route(0, "GET"),
+            route(1, "POST"),
+            ob("condition-ready", "condition"),
+            ob("loop-while-more", "loop"),
+            effect("callee-send", "send", &format!(r#","raises":[{LOST}]"#)),
+            flow(
+                "build",
+                r#"[
+            {"if":{"test":{"ob":"ob:condition-ready"}}},
+            {"loop":{"ob":"ob:loop-while-more","body":[{"effect":"effect:callee-send"}]}}
+        ]"#,
+            ),
+        ]
+        .join("\n"),
+    );
+    let mut ids: Vec<&str> = mechanical
+        .predicates
+        .iter()
+        .map(|predicate| predicate.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        [
+            "app/api/pred:app-jobs-build-callee-send-raises-lost",
+            "app/api/pred:app-jobs-build-condition-ready",
+            "app/api/pred:app-jobs-build-loop-while-more-turns",
+        ]
+    );
+    let lowest = mechanical
+        .behaviors
+        .iter()
+        .map(|behavior| &behavior.id)
+        .min()
+        .expect("two behaviors");
+    assert_eq!(mechanical.behaviors.len(), 2);
+    for predicate in &mechanical.predicates {
+        if let PredicateFrom::Raises { node, .. } | PredicateFrom::Turns(node) = &predicate.from {
+            assert_eq!(node.parent().as_ref(), Some(lowest), "{}", predicate.id);
+        }
+        for behavior in &mechanical.behaviors {
+            assert!(
+                behavior
+                    .nodes
+                    .iter()
+                    .any(|node| node.decides.contains(&predicate.id)),
+                "{} decides {}",
+                behavior.id,
+                predicate.id
+            );
+        }
+    }
+}
+
+/// The record kept for a predicate is the one of the lowest behavior,
+/// whichever behavior comes first.
+#[test]
+fn the_record_kept_for_a_predicate_is_the_lowest_behaviors() {
+    let record = |behavior: &str| {
+        let id = Id::parse("app/api/pred:app-jobs-build-loop-turns").unwrap();
+        let node = Id::parse(&format!("{behavior}/n:loop")).unwrap();
+        let anchor = Anchor {
+            id: id.clone(),
+            path: "app/jobs.py".to_owned(),
+            lines: Lines::new(1, 1).unwrap(),
+            quote: behavior.to_owned(),
+        };
+        let predicate = Predicate {
+            id,
+            from: PredicateFrom::Turns(node),
+        };
+        (Id::parse(behavior).unwrap(), predicate, anchor)
+    };
+    let (low, high) = ("app/api/beh:a", "app/api/beh:b");
+    for order in [[low, high], [high, low]] {
+        let mut predicates = Predicates::new();
+        for behavior in order {
+            let (behavior, predicate, anchor) = record(behavior);
+            keep(&mut predicates, &behavior, predicate, anchor);
+        }
+        let kept: Vec<_> = predicates.into_values().collect();
+        assert_eq!(kept, [record(low)], "{order:?}");
+    }
 }
 
 /// A `raise` is an exit: where it goes is not decided at it.

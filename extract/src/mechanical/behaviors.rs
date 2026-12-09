@@ -37,7 +37,7 @@ pub(super) fn derive<'f>(
         .iter()
         .map(|entry| (&entry.id, entry))
         .collect();
-    let mut predicates: BTreeMap<Id, (Predicate, Anchor)> = BTreeMap::new();
+    let mut predicates = Predicates::new();
     for port in &mechanical.ports {
         let PortKind::Provided { entry } = &port.kind else {
             continue;
@@ -104,11 +104,32 @@ pub(super) fn derive<'f>(
         });
         mechanical.anchors.push(index.anchor(&behavior, &flow.id));
     }
-    for (predicate, anchor) in predicates.into_values() {
+    add(mechanical, predicates);
+    around
+}
+
+/// Each predicate by its ID: the behavior whose node it names, the record
+/// and its anchor.
+type Predicates = BTreeMap<Id, (Id, Predicate, Anchor)>;
+
+/// Keeps one record per predicate ID. A handler behind two entry points
+/// gives each of its behaviors the same predicates; the record kept names
+/// the node of the behavior with the lowest ID.
+fn keep(predicates: &mut Predicates, behavior: &Id, predicate: Predicate, anchor: Anchor) {
+    if predicates
+        .get(&predicate.id)
+        .is_none_or(|(kept, ..)| behavior < kept)
+    {
+        predicates.insert(predicate.id.clone(), (behavior.clone(), predicate, anchor));
+    }
+}
+
+/// Adds to `mechanical` the predicates kept, each with its anchor.
+fn add(mechanical: &mut Mechanical, predicates: Predicates) {
+    for (_, predicate, anchor) in predicates.into_values() {
         mechanical.predicates.push(predicate);
         mechanical.anchors.push(anchor);
     }
-    around
 }
 
 /// Gives each exception edge out of an effect's node, from the effect's own
@@ -118,6 +139,7 @@ pub(super) fn derive<'f>(
 /// effect.
 pub(super) fn exception_predicates(facts: &Facts, sites: &[Site], mechanical: &mut Mechanical) {
     let index = Index::new(facts, sites);
+    let mut predicates = Predicates::new();
     for behavior in &mut mechanical.behaviors {
         let service = behavior
             .id
@@ -143,18 +165,20 @@ pub(super) fn exception_predicates(facts: &Facts, sites: &[Site], mechanical: &m
                 .collect();
             for (exception, slug) in exceptions.into_iter().zip(counted(slugs.iter())) {
                 let id = service.child(Kind::Predicate, &slug);
-                mechanical.anchors.push(index.anchor(&id, effect));
-                mechanical.predicates.push(Predicate {
+                let predicate = Predicate {
                     id: id.clone(),
                     from: PredicateFrom::Raises {
                         node: node.id.clone(),
                         exception: exception.clone(),
                     },
-                });
+                };
+                let anchor = index.anchor(&id, effect);
+                keep(&mut predicates, &behavior.id, predicate, anchor);
                 node.decides.insert(id);
             }
         }
     }
+    add(mechanical, predicates);
 }
 
 /// Where `raised` goes from a node with the handlers `around` it: to the
@@ -356,7 +380,7 @@ struct Build<'b, 'f> {
     /// The handlers of each `try` whose body holds the step.
     tries: Vec<&'f [Handler]>,
     around: &'b mut Around<'f>,
-    predicates: &'b mut BTreeMap<Id, (Predicate, Anchor)>,
+    predicates: &'b mut Predicates,
 }
 
 impl<'f> Build<'_, 'f> {
@@ -533,7 +557,7 @@ impl<'f> Build<'_, 'f> {
             id: id.clone(),
             from,
         };
-        self.predicates.insert(id.clone(), (predicate, anchor));
+        keep(self.predicates, self.behavior, predicate, anchor);
     }
 
     /// Adds the edges of `steps`, which go on to `next`, and gives where
