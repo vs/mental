@@ -31,11 +31,22 @@ pub(crate) struct AnswerLine {
     pub(crate) answer: Value,
 }
 
-/// report-jobs' reference answers, a line of `answers.jsonl` each.
+/// report-jobs' reference answers, a line of `answers.jsonl` each, no two
+/// of one role about one subject.
 pub(crate) fn reference_answers() -> Vec<AnswerLine> {
-    (ANSWERS.lines())
+    let lines: Vec<AnswerLine> = (ANSWERS.lines())
         .map(|line| serde_json::from_str(line).expect("each line of answers.jsonl reads"))
-        .collect()
+        .collect();
+    for (at, line) in lines.iter().enumerate() {
+        let repeated = (lines[..at].iter())
+            .any(|earlier| earlier.role == line.role && earlier.subject == line.subject);
+        assert!(
+            !repeated,
+            "answers.jsonl answers {:?} about {:?} twice",
+            line.role, line.subject
+        );
+    }
+    lines
 }
 
 /// The reference answers to the tasks of `role`, each with its subject.
@@ -264,7 +275,7 @@ fn the_reference_summaries_pass_every_check() {
 #[test]
 fn a_summary_case_is_named_by_its_slug_under_its_behavior() {
     let get = get_report();
-    let cases = get.check(&get.answer(&[FOUND, MISSING])).unwrap();
+    let cases = get.check(&reference_summary(&get)).unwrap();
     assert_eq!(
         cases[0].id.as_str(),
         "reports/api/beh:get-report/case:report-found"
