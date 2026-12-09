@@ -190,7 +190,8 @@ fn build(
     backend: Option<&mut dyn Backend>,
 ) -> anyhow::Result<Ran> {
     let mut ledger = Ledger::open(mental)?;
-    run(stage(derived), backend, &Cache::open(mental), &mut ledger)
+    let open = backend.map(|backend| move || Ok(backend));
+    run(stage(derived), open, &Cache::open(mental), &mut ledger)
 }
 
 /// The records stage 4 gives report-jobs, from its reference.

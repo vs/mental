@@ -583,6 +583,44 @@ fn an_offline_build_opens_no_backend() {
     }
 }
 
+/// A build the cache answers whole makes no call, so the default backend
+/// is never opened and needs no `claude`.
+#[test]
+fn a_cached_build_needs_no_claude() {
+    let dir = importing_os();
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
+    let first = model(&dir);
+    let output = mentalc(&dir, &["build"]).env("PATH", "").output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 3, from the cache 3, calls 0, repairs 0, tokens 0, cost $0.00\n"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(model(&dir), first);
+}
+
+/// A project with nothing to name or summarize asks stage 4 nothing, so it
+/// builds with the default backend and no `claude`.
+#[test]
+fn a_build_with_nothing_to_ask_needs_no_claude() {
+    let dir = report_jobs();
+    sync(&dir);
+    let output = mentalc(&dir, &["build"]).env("PATH", "").output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 0, from the cache 0, calls 0, repairs 0, tokens 0, cost $0.00\n"
+        ),
+        "{stdout}"
+    );
+}
+
 /// `mentalc build` with `args` on a copy whose answers a fake `claude`
 /// running `script` gives, found on a `PATH` of its own besides the
 /// system's tools.
@@ -686,7 +724,10 @@ fn r9_api_without_a_key_exits_2_naming_anthropic_api_key() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("the `api` backend needs ANTHROPIC_API_KEY"), "{stderr}");
+    assert!(
+        stderr.contains("the `api` backend needs ANTHROPIC_API_KEY"),
+        "{stderr}"
+    );
 }
 
 #[test]

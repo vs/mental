@@ -10,14 +10,15 @@ use mentalc::backend::Llm;
 use mentalc::{Cli, Command, Env, Status, run};
 use tempfile::TempDir;
 
-/// `mentalc build --offline`, with `--json` when `json`: these projects
-/// give stage 4 nothing to ask, so they need no `claude`.
+/// `mentalc build`, with `--json` when `json`: these projects give stage
+/// 4 nothing to ask, so the default backend is never opened and needs no
+/// `claude`.
 fn build(json: bool) -> Cli {
     Cli {
         command: Command::Build {
             json,
             llm: Llm::AgentCli,
-            offline: true,
+            offline: false,
         },
     }
 }

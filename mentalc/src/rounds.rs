@@ -3,11 +3,12 @@
 //! in the ledger and keeps each accepted item in the cache.
 
 use std::collections::BTreeSet;
+use std::ops::DerefMut;
 
 use anyhow::bail;
 use mental_model::Diagnostic;
 
-use crate::backend::{Attempt, Backend, Outcome};
+use crate::backend::{Attempt, Backend, BackendError, Outcome};
 use crate::cache::{Cache, canonical};
 use crate::ledger::{Item, KnownBy, Ledger, Line, Verdict};
 use crate::stage4::{Accepted, Finished, Role, Stage4, Task, template};
@@ -40,28 +41,33 @@ pub struct Asked {
 }
 
 /// Runs `stage` to its end: each round's tasks from `cache`, a cached
-/// answer checked again, and the rest from `backend`, its names packed as
-/// many to a call as it asks; with none, the build is offline, and a task
-/// the cache cannot settle is an error. Each call gets one line in
-/// `ledger`, after its answer is kept and before its accepted items are,
-/// so a record's `call` always names a line. When the backend stops
-/// partway through a round, the calls before are logged and kept first.
+/// answer checked again, and the rest from the backend `open_backend`
+/// gives, its names packed as many to a call as it asks. `open_backend`
+/// is called at the first task the cache cannot settle, so a build the
+/// cache answers whole opens no backend; with none, the build is offline,
+/// and such a task is an error. Each call gets one line in `ledger`, after
+/// its answer is kept and before its accepted items are, so a record's
+/// `call` always names a line. When the backend stops partway through a
+/// round, the calls before are logged and kept first.
 ///
 /// # Errors
 ///
-/// When the cache, the ledger or the backend fails, or the build is
-/// offline and a task's cached answer is missing or fails its checks.
+/// When the cache, the ledger, opening the backend or the backend fails,
+/// or the build is offline and a task's cached answer is missing or fails
+/// its checks.
 ///
 /// # Panics
 ///
-/// When `backend` does not give one attempt per task of its round, in its
-/// order, or fewer with its error.
-pub fn run(
+/// When the backend does not give one attempt per task of its round, in
+/// its order, or fewer with its error.
+pub fn run<'b, B: DerefMut<Target = dyn Backend + 'b>>(
     mut stage: Stage4,
-    mut backend: Option<&mut dyn Backend>,
+    mut open_backend: Option<impl FnOnce() -> Result<B, BackendError>>,
     cache: &Cache,
     ledger: &mut Ledger,
 ) -> anyhow::Result<Ran> {
+    let offline = open_backend.is_none();
+    let mut opened: Option<B> = None;
     let mut asked = Asked::default();
     let mut looked_up = BTreeSet::new();
     let mut called = BTreeSet::new();
@@ -74,7 +80,7 @@ pub fn run(
         for task in first_asked.filter(|task| looked_up.insert(task.key.clone())) {
             asked.tasks += 1;
             let Some(answer) = cache.get(&task.key)? else {
-                if backend.is_none() {
+                if offline {
                     bail!(
                         "`--offline` forbids every LLM call, and the cache has no answer to {}; \
                          build without `--offline` to ask it",
@@ -94,7 +100,7 @@ pub fn run(
                 task.about(),
                 failed.join("; ")
             );
-            if backend.is_none() {
+            if offline {
                 bail!("{miss}; build without `--offline` to ask it again");
             }
             asked.misses.push(format!("{miss}; asked again"));
@@ -105,9 +111,12 @@ pub fn run(
         if open.is_empty() {
             continue;
         }
-        let backend = backend
-            .as_deref_mut()
-            .expect("an offline build stops at the first task the cache cannot settle");
+        if opened.is_none() {
+            let open_backend = (open_backend.take())
+                .expect("an offline build stops at the first task the cache cannot settle");
+            opened = Some(open_backend()?);
+        }
+        let backend = (opened.as_deref_mut()).expect("the backend was opened above");
         let open = stage.pack(open, backend.pack());
         let (attempts, stopped) = backend.answer(&open);
         let given = match &stopped {
