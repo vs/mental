@@ -16,11 +16,12 @@ use mental_model::{Anchor, Code, Diagnostic, Id, Kind, Name, Predicate, Summary,
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use answer::{NameAnswer, NamesAnswer, SummaryAnswer, VocabularyAnswer};
-pub(crate) use checks::Check;
-use checks::{Failure, Phrases, check_name, check_summary, check_terms, failure};
-pub(crate) use task::Role;
-use task::{Task, render_names, render_repair, render_summary, render_vocabulary};
+use answer::{NameAnswer, NamesAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
+pub use checks::{Check, Failure};
+use checks::{Phrases, check_name, check_summary, check_terms, failure, holding};
+pub(crate) use task::template;
+pub use task::{Role, Task};
+use task::{render_names, render_repair, render_summary, render_vocabulary};
 
 use crate::cache::canonical;
 
@@ -34,11 +35,17 @@ const OPEN: &str = "accept and fail take a task of ready_tasks, while its unit i
 /// vocabulary alone, then every name and summary, each failed answer asked
 /// again as its unit's repair in the next round. It calls nothing: a driver
 /// asks each round's tasks, hands each answer to [`Stage4::accept`] and
-/// keeps the items it returns.
+/// keeps the items it returns, and hands each cached answer to
+/// [`Stage4::recheck`].
 pub struct Stage4 {
     system: Id,
     derived: Mechanical,
     files: Vec<(String, String)>,
+    readme: Option<String>,
+    /// The terms of a cached vocabulary that failed its recheck whose
+    /// anchors still hold: the vocabulary task shows them, and its answer
+    /// adds to them.
+    kept: Vec<TermAnswer>,
     /// Each unit under the ID it is about: the system for the vocabulary, a
     /// behavior for its summary, and a record for its name.
     units: BTreeMap<Id, Unit>,
@@ -47,6 +54,7 @@ pub struct Stage4 {
 }
 
 /// What one unit is asked, the answers it turned down, and where it stands.
+#[derive(Clone)]
 struct Unit {
     /// The unit's first task, which each repair is rendered from.
     task: Task,
@@ -54,6 +62,7 @@ struct Unit {
     state: State,
 }
 
+#[derive(Clone)]
 enum State {
     /// Waiting for an answer to this task: the first, or a repair.
     Asking(Task),
@@ -62,6 +71,7 @@ enum State {
     Unchecked(String),
 }
 
+#[derive(Clone)]
 enum Item {
     Terms(Vec<(Term, Anchor)>),
     Summary(Summary),
@@ -88,19 +98,27 @@ pub struct Finished {
 
 impl Stage4 {
     /// Stage 4 of `system`, whose stage 3 is `derived`, with `files`, each
-    /// a path and its text, and its README.
+    /// a path and its text, and its README. It asks nothing when `derived`
+    /// has no record to name and no behavior to summarize, as a vocabulary
+    /// would then be the glossary of nothing.
     pub fn new(
         system: &Id,
         derived: &Mechanical,
         files: &[(String, String)],
         readme: Option<&str>,
     ) -> Stage4 {
-        let vocabulary = render_vocabulary(system, derived, files, readme);
+        let mut units = BTreeMap::new();
+        if named(derived).next().is_some() || !derived.behaviors.is_empty() {
+            let vocabulary = render_vocabulary(system, derived, files, readme, &[]);
+            units.insert(system.clone(), Unit::new(vocabulary));
+        }
         Stage4 {
             system: system.clone(),
             derived: derived.clone(),
             files: files.to_vec(),
-            units: BTreeMap::from([(system.clone(), Unit::new(vocabulary))]),
+            readme: readme.map(str::to_owned),
+            kept: Vec::new(),
+            units,
             phrases: None,
         }
     }
@@ -137,6 +155,46 @@ impl Stage4 {
         }
     }
 
+    /// Checks `answer`, the cached answer to `task`, as [`Stage4::accept`]
+    /// does, but a failure counts no try: each unit is asked `task` again.
+    /// A failing vocabulary's terms whose anchors still hold are kept, and
+    /// its task shows them. Returns the failures.
+    ///
+    /// # Panics
+    ///
+    /// As [`Stage4::accept`] does.
+    pub fn recheck(&mut self, task: &Task, answer: &Value) -> Vec<Failure> {
+        let before: Vec<(Id, Unit)> = (task.subject.iter())
+            .map(|subject| {
+                (
+                    subject.clone(),
+                    self.units.get(subject).expect(OPEN).clone(),
+                )
+            })
+            .collect();
+        let failures = self.accept(task, answer).failures;
+        if failures.is_empty() {
+            return failures;
+        }
+        self.units.extend(before);
+        if task.subject == [self.system.clone()] {
+            self.keep_holding(answer);
+        }
+        failures
+    }
+
+    /// Asks the vocabulary again with the terms of `stale`, a vocabulary
+    /// that failed its checks, whose anchors still hold.
+    fn keep_holding(&mut self, stale: &Value) {
+        let Ok(stale) = read::<VocabularyAnswer>(stale) else {
+            return;
+        };
+        self.kept = holding(&stale, &self.system, &self.files);
+        let readme = self.readme.as_deref();
+        let task = render_vocabulary(&self.system, &self.derived, &self.files, readme, &self.kept);
+        self.units.insert(self.system.clone(), Unit::new(task));
+    }
+
     /// Counts a call to `task` that gave no answer, for `reason`, against
     /// each of its units: each is asked the same task again, or is
     /// unchecked after its last repair.
@@ -153,8 +211,12 @@ impl Stage4 {
         }
     }
 
-    /// Stage 4's records, or one `term-unchecked`, `summary-unchecked` or
-    /// `name-unchecked` per unit that failed its last repair.
+    /// Stage 4's records.
+    ///
+    /// # Errors
+    ///
+    /// One `term-unchecked`, `summary-unchecked` or `name-unchecked` per
+    /// unit that failed its last repair.
     ///
     /// # Panics
     ///
@@ -206,16 +268,26 @@ impl Stage4 {
         assert!(task.subject.iter().all(open), "{OPEN}");
     }
 
+    /// Checks `answer` with the kept terms before its own: the unit's own
+    /// answer is the whole vocabulary.
     fn accept_vocabulary(&mut self, answer: &Value) -> Accepted {
-        let call = canonical(answer).1;
-        let checked = read::<VocabularyAnswer>(answer)
-            .and_then(|vocabulary| check_terms(&vocabulary, &self.system, &call, &self.files));
+        let (own, checked) = match read::<VocabularyAnswer>(answer) {
+            Ok(fresh) => {
+                let terms = self.kept.iter().cloned().chain(fresh.terms).collect();
+                let whole = VocabularyAnswer { terms };
+                let own = serde_json::to_value(&whole).expect("a vocabulary is strings");
+                let call = canonical(&own).1;
+                let checked = check_terms(&whole, &self.system, &call, &self.files);
+                (own, checked)
+            }
+            Err(failed) => (answer.clone(), Err(failed)),
+        };
         if let Ok(terms) = &checked {
             self.open_named(terms);
         }
         let mut accepted = Accepted::default();
         let unit = self.units.get_mut(&self.system).expect(OPEN);
-        unit.settle(answer.clone(), checked.map(Item::Terms), &mut accepted);
+        unit.settle(own, checked.map(Item::Terms), &mut accepted);
         accepted
     }
 
@@ -225,12 +297,7 @@ impl Stage4 {
     fn open_named(&mut self, terms: &[(Term, Anchor)]) {
         let terms: Vec<Term> = terms.iter().map(|(term, _)| term.clone()).collect();
         let derived = &self.derived;
-        let records = (derived.entities.iter().map(|record| &record.id))
-            .chain(derived.ports.iter().map(|record| &record.id))
-            .chain(derived.state_vars.iter().map(|record| &record.id))
-            .chain(derived.predicates.iter().map(|record| &record.id))
-            .chain(derived.moves.iter().map(|record| &record.id));
-        let names = records.map(|record| {
+        let names = named(derived).map(|record| {
             let task = render_names(std::slice::from_ref(record), derived, &terms);
             (record.clone(), Unit::new(task))
         });
@@ -369,6 +436,16 @@ impl Unit {
             State::Asking(next)
         };
     }
+}
+
+/// The ID of each entity, port, state variable, predicate and move of
+/// `derived`: the records stage 4 names.
+fn named(derived: &Mechanical) -> impl Iterator<Item = &Id> {
+    (derived.entities.iter().map(|record| &record.id))
+        .chain(derived.ports.iter().map(|record| &record.id))
+        .chain(derived.state_vars.iter().map(|record| &record.id))
+        .chain(derived.predicates.iter().map(|record| &record.id))
+        .chain(derived.moves.iter().map(|record| &record.id))
 }
 
 /// `answer` read as `T`, or the schema failure that says why it does not.

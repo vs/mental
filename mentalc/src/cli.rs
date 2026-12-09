@@ -6,7 +6,9 @@ use std::io::{self, Write};
 use clap::{Parser, Subcommand};
 use mental_model::{Diagnostic, Severity, jsonl};
 
+use crate::backend::Llm;
 use crate::build::Built;
+use crate::rounds::Asked;
 
 /// Compiles a repository into a model of the system that you can run.
 #[derive(Debug, Parser)]
@@ -16,13 +18,21 @@ pub struct Cli {
     pub command: Command,
 }
 
-#[derive(Clone, Copy, Debug, Subcommand)]
+#[derive(Clone, Debug, Subcommand)]
 pub enum Command {
     /// Builds the model of the project in the current directory into `.mental/`.
     Build {
         /// Print the diagnostics as JSON lines, one `diagnostics.jsonl` line each.
         #[arg(long)]
         json: bool,
+        /// What answers stage 4's tasks the cache cannot: `agent-cli`, `agent`, `api`, or
+        /// `replay=<file>`, a file of answers.
+        #[arg(long, default_value = "agent-cli")]
+        llm: Llm,
+        /// Call no LLM: every answer comes from the cache, and a task it cannot answer
+        /// fails the build.
+        #[arg(long)]
+        offline: bool,
     },
 }
 
@@ -30,10 +40,18 @@ pub(crate) fn print_json(out: &mut dyn Write, diagnostics: &[Diagnostic]) -> io:
     out.write_all(jsonl::write(diagnostics).as_bytes())
 }
 
-/// One line per diagnostic, then what was written.
-pub(crate) fn print_text(out: &mut dyn Write, built: &Built) -> io::Result<()> {
+/// One line per diagnostic and per cached answer asked again, then what was
+/// written, and how stage 4 got its answers when it ran.
+pub(crate) fn print_text(
+    out: &mut dyn Write,
+    built: &Built,
+    asked: Option<&Asked>,
+) -> io::Result<()> {
     for diagnostic in &built.diagnostics {
         writeln!(out, "{}", text(diagnostic))?;
+    }
+    for miss in asked.iter().flat_map(|asked| &asked.misses) {
+        writeln!(out, "note: {miss}")?;
     }
     if built.units == 0 {
         return writeln!(out, "wrote nothing: there is no build unit");
@@ -58,12 +76,24 @@ pub(crate) fn print_text(out: &mut dyn Write, built: &Built) -> io::Result<()> {
                     derived.moves
                 )
             });
+            let stage_four = asked.map_or(String::new(), |asked| {
+                format!(
+                    "\nstage 4: tasks {}, from the cache {}, calls {}, repairs {}, tokens {}, \
+                     cost ${:.2}",
+                    asked.tasks,
+                    asked.cached,
+                    asked.calls,
+                    asked.repairs,
+                    asked.tokens,
+                    asked.cost_usd
+                )
+            });
             writeln!(
                 out,
                 "wrote .mental/ (build units: {units}, pins: {pins}, sites: {all}: resolved \
                  {resolved}, external {external}, unresolved {unresolved}; facts: entries {}, \
                  effects {}, fields {}, calls {}, configs {}, settings {}, stored {}, obligations \
-                 {}, flows {}{derived})",
+                 {}, flows {}{derived}){stage_four}",
                 facts.entries,
                 facts.effects,
                 facts.fields,

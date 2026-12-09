@@ -50,7 +50,7 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
 }
 
 /// Every file a build with every stage writes.
-const FILES: [&str; 25] = [
+const FILES: [&str; 26] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
@@ -73,6 +73,7 @@ const FILES: [&str; 25] = [
     "model/predicate.jsonl",
     "model/behavior.jsonl",
     "model/move.jsonl",
+    "model/term.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
     "resolution.json",
@@ -148,7 +149,7 @@ fn build_json_prints_the_diagnostics_lines() {
 }
 
 /// After `uv sync`, with no Python file: every stage runs, stage 2 finds no
-/// site and stage 3 derives no record.
+/// site, stage 3 derives no record and stage 4 has nothing to ask.
 #[test]
 fn build_with_an_environment_runs_every_stage() {
     let dir = report_jobs();
@@ -158,6 +159,7 @@ fn build_with_an_environment_runs_every_stage() {
     exit_code: 0
     ----- stdout -----
     wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0)
+    stage 4: tasks 0, from the cache 0, calls 0, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
     ");
@@ -166,6 +168,7 @@ fn build_with_an_environment_runs_every_stage() {
         reference("build_unit.jsonl")
     );
     assert_eq!(written(&dir, "model/site.jsonl"), "");
+    assert_eq!(written(&dir, "model/term.jsonl"), "");
     assert_eq!(written(&dir, "diagnostics.jsonl"), "");
     assert_eq!(
         written(&dir, "resolution.json"),
@@ -182,7 +185,7 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let left: Vec<&str> = FILES[3..22]
+    let left: Vec<&str> = FILES[3..23]
         .iter()
         .copied()
         .chain(["resolution.json"])
@@ -343,9 +346,22 @@ fn install_click(dir: &TempDir) {
     );
 }
 
+/// `mentalc build` with its stage 4 answered from the project's
+/// `answers.jsonl`.
+const REPLAY: [&str; 3] = ["build", "--llm", "replay=answers.jsonl"];
+
+/// Writes `answers`, each a replay line, to the copy's `answers.jsonl`.
+fn answers(dir: &TempDir, answers: &[&str]) {
+    fs::write(dir.path().join("answers.jsonl"), answers.join("\n") + "\n")
+        .expect("the copy is writable");
+}
+
+/// An empty vocabulary, which passes its checks: no term is required.
+const NO_TERMS: &str = r#"{"role":"vocabulary","subject":["reports"],"answer":{"terms":[]}}"#;
+
 /// A copy of report-jobs with an environment and one file, which imports
 /// from the standard library and registers a command, so the unit has an
-/// entry point.
+/// entry point, and the answers that name its service and entry point.
 fn importing_os() -> TempDir {
     let dir = report_jobs();
     sync(&dir);
@@ -355,7 +371,50 @@ fn importing_os() -> TempDir {
         "import os\nfrom click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run():\n    pass\n",
     )
     .expect("`src/` is writable");
+    answers(
+        &dir,
+        &[
+            NO_TERMS,
+            r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
+            r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
+        ],
+    );
     dir
+}
+
+/// A cached answer that fails its checks on the changed code is asked
+/// again, and the build says why.
+#[test]
+fn a_cached_answer_failing_on_changed_code_is_noted_and_asked_again() {
+    let dir = importing_os();
+    let mut lines = fs::read_to_string(dir.path().join("answers.jsonl")).unwrap();
+    lines = lines.replace(
+        r#""terms":[]"#,
+        r#""terms":[{"term":"group","sense":"The command group.","path":"src/main.py","quote":"grp = Group()"}]"#,
+    );
+    fs::write(dir.path().join("answers.jsonl"), &lines).unwrap();
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
+    let main = fs::read_to_string(dir.path().join("src/main.py")).unwrap();
+    fs::write(dir.path().join("src/main.py"), main.replace("grp", "cli")).unwrap();
+    answers(&dir, &[NO_TERMS]);
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let note = stdout.lines().next().unwrap();
+    assert!(
+        note.starts_with(
+            "note: the cached answer to the vocabulary task about `reports` fails its checks \
+             now: "
+        ) && note.ends_with("; asked again"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 3, from the cache 2, calls 1, repairs 0, tokens 0, cost $0.00\n"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(written(&dir, "model/term.jsonl"), "");
 }
 
 /// The standard library's pack in the store at `store`, as a path from
@@ -383,18 +442,19 @@ fn stdlib_pack(dir: &TempDir, store: &str) -> String {
 #[test]
 fn a_gap_in_the_facts_stops_before_stage_three() {
     let dir = importing_os();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
     assert_eq!(
         written(&dir, "model/port.jsonl"),
         "{\"id\":\"reports/command/port:run\",\"kind\":{\"provided\":{\"entry\":\
-         \"reports/unit:reports/entry:command-main-run\"}}}\n"
+         \"reports/unit:reports/entry:command-main-run\"}},\"name\":{\"text\":\"Run\",\
+         \"call\":\"8eb3e132fa005368207577a0ae8dabeab5a70f1ebf703cf33b7a4b58ab4ed0f3\"}}\n"
     );
     fs::write(
         dir.path().join("src/main.py"),
         "from click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run(x):\n    x.go()\n",
     )
     .expect("`src/` is writable");
-    assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
+    assert_eq!(mentalc(&dir, &REPLAY).status().unwrap().code(), Some(1));
     let left: Vec<&str> = FILES
         .iter()
         .copied()
@@ -402,7 +462,7 @@ fn a_gap_in_the_facts_stops_before_stage_three() {
         .collect();
     assert_eq!(
         left,
-        [&FILES[..14], &FILES[22..]].concat(),
+        [&FILES[..14], &FILES[23..]].concat(),
         "stage 2's files stay"
     );
 }
@@ -413,11 +473,12 @@ fn model(dir: &TempDir) -> Vec<String> {
 }
 
 /// Goal 5 of milestone 2: a pack generated once is read from a store from
-/// then on, and the model is the same bytes whichever store it came from.
+/// then on, and the model is the same bytes whichever store it came from;
+/// stage 4's answers come from the cache, so `--offline` asks nothing.
 #[test]
 fn a_second_build_reads_each_pack_from_a_store() {
     let dir = importing_os();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
     let first = model(&dir);
     let used = &first[4];
     let stdlib = used
@@ -443,17 +504,27 @@ fn a_second_build_reads_each_pack_from_a_store() {
     assert_eq!(origin(&in_home), "{\"from\":\"generated\"}\n");
 
     fs::remove_dir_all(dir.path().join(".mental/packs")).unwrap();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(
+        mentalc(&dir, &["build", "--offline"])
+            .status()
+            .unwrap()
+            .success()
+    );
     assert_eq!(model(&dir), first);
     assert_eq!(origin(&in_project), "{\"from\":\"user\"}\n");
 
     fs::remove_dir_all(dir.path().join(".home")).unwrap();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(
+        mentalc(&dir, &["build", "--offline"])
+            .status()
+            .unwrap()
+            .success()
+    );
     assert_eq!(model(&dir), first, "the project store alone is enough");
     assert!(!dir.path().join(".home").exists());
 
     fs::write(dir.path().join(&in_project).join("rule.jsonl"), "").unwrap();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
     assert_ne!(
         written(&dir, "model/pack.jsonl"),
         *used,
@@ -464,10 +535,10 @@ fn a_second_build_reads_each_pack_from_a_store() {
 #[test]
 fn a_stored_pack_that_does_not_read_fails_the_build() {
     let dir = importing_os();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
     let pack = stdlib_pack(&dir, ".mental/packs");
     fs::write(dir.path().join(&pack).join("pack.jsonl"), "{}\n").unwrap();
-    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -488,7 +559,7 @@ fn a_stored_pack_that_does_not_read_fails_the_build() {
 fn the_user_store_is_in_home_unless_mental_home_is_set() {
     let dir = importing_os();
     for mental_home in [None, Some("")] {
-        let mut command = mentalc(&dir, &["build"]);
+        let mut command = mentalc(&dir, &REPLAY);
         command.env("HOME", dir.path().join(".user"));
         match mental_home {
             None => command.env_remove("MENTAL_HOME"),
@@ -505,7 +576,7 @@ fn the_user_store_is_in_home_unless_mental_home_is_set() {
 #[test]
 fn with_no_home_there_is_no_user_store() {
     let dir = importing_os();
-    let mut command = mentalc(&dir, &["build"]);
+    let mut command = mentalc(&dir, &REPLAY);
     command.env_remove("MENTAL_HOME").env_remove("HOME");
     assert_cmd_snapshot!(command, @r"
     success: false
@@ -565,7 +636,7 @@ fn a_counting_gap_fails_the_build() {
 fn a_missing_module_in_a_script_warns_and_builds() {
     let dir = importing_os();
     fs::write(dir.path().join("src/seed.py"), "import faker\n").expect("`src/` is writable");
-    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert_eq!(
@@ -631,10 +702,23 @@ fn install_sqlalchemy(dir: &TempDir) {
     );
 }
 
-/// A unit with a stored class uses the database's pack, and its moves take
-/// the level of the database's rule when the code sets none.
-#[test]
-fn a_stored_class_takes_the_databases_default_level() {
+/// The names of [`storing_job`]'s records.
+const STORING_JOB_NAMES: [&str; 6] = [
+    r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
+    r#"{"role":"name","subject":["reports/command/beh:run/move:callee-s-commit"],"answer":{"names":[{"id":"reports/command/beh:run/move:callee-s-commit","text":"Commit the job"}]}}"#,
+    r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
+    r#"{"role":"name","subject":["reports/command/port:store-job"],"answer":{"names":[{"id":"reports/command/port:store-job","text":"Job store"}]}}"#,
+    r#"{"role":"name","subject":["reports/command/pred:main-run-condition-job-is-not-none"],"answer":{"names":[{"id":"reports/command/pred:main-run-condition-job-is-not-none","text":"Job found"}]}}"#,
+    r#"{"role":"name","subject":["reports/db"],"answer":{"names":[{"id":"reports/db","text":"Database"}]}}"#,
+];
+
+/// The summary of [`storing_job`]'s command, a case for a job found and
+/// one for none.
+const STORING_JOB_SUMMARY: &str = r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[{"name":"job found","guard":"reports/command/pred:main-run-condition-job-is-not-none","reaches":["reports/command/beh:run/n:callee-s-get","reports/command/beh:run/n:condition-job-is-not-none","reports/command/beh:run/n:write-receiver-job-status","reports/command/beh:run/n:callee-s-commit"]},{"name":"no job","guard":"","reaches":["reports/command/beh:run/n:callee-s-get","reports/command/beh:run/n:condition-job-is-not-none","reports/command/beh:run/n:callee-s-commit"]}]}}"#;
+
+/// A copy of report-jobs whose command stores a job's status through
+/// `sqlalchemy`, with the answers that name and summarize its records.
+fn storing_job() -> TempDir {
     let dir = report_jobs();
     sync(&dir);
     install_click(&dir);
@@ -653,7 +737,17 @@ fn a_stored_class_takes_the_databases_default_level() {
          if job is not None:\n        job.status = \"done\"\n    s.commit()\n",
     )
     .expect("`src/` is writable");
-    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let lines = [NO_TERMS, STORING_JOB_SUMMARY];
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES[..]].concat());
+    dir
+}
+
+/// A unit with a stored class uses the database's pack, and its moves take
+/// the level of the database's rule when the code sets none.
+#[test]
+fn a_stored_class_takes_the_databases_default_level() {
+    let dir = storing_job();
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     let packs: Vec<(String, Option<Id>, Option<String>)> =
@@ -685,6 +779,49 @@ fn a_stored_class_takes_the_databases_default_level() {
          \"reports/command/beh:run/n:condition-job-is-not-none\",\
          \"reports/command/beh:run/n:write-receiver-job-status\"],\
          \"verdict\":\"non-atomic\",\"evidence\":[{\"isolation\":{\"level\":\"read-committed\",\
-         \"from\":{\"default\":\"postgres/rule:setting-isolation-level\"}}}]}\n"
+         \"from\":{\"default\":\"postgres/rule:setting-isolation-level\"}}}],\
+         \"name\":{\"text\":\"Commit the job\",\
+         \"call\":\"5302bdfb020473693fdb479f340e0200ac9ba15d3dc69e30813e158030f91d49\"}}\n"
     );
+}
+
+/// A summary that fails its checks four times fails the build: the stage
+/// 3 files are written bare, without the names the other answers gave, and
+/// an earlier build's terms go.
+#[test]
+fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
+    let dir = storing_job();
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
+    assert!(written(&dir, "model/entity.jsonl").contains("\"name\""));
+    fs::remove_dir_all(dir.path().join(".mental/cache")).unwrap();
+    let wrong =
+        r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[]}}"#;
+    let lines = [NO_TERMS, wrong];
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES[..]].concat());
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.starts_with("error[summary-unchecked] reports/command/beh:run: "),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 8, from the cache 0, calls 11, repairs 3, tokens 0, cost $0.00\n"
+        ),
+        "{stdout}"
+    );
+    let diagnostics = written(&dir, "diagnostics.jsonl");
+    let codes: Vec<&str> = (diagnostics.lines())
+        .map(|line| line.split('"').nth(7).unwrap())
+        .collect();
+    assert_eq!(codes, ["summary-unchecked"]);
+    for path in &FILES[14..22] {
+        let text = written(&dir, path);
+        assert!(
+            !text.contains("\"name\"") && !text.contains("\"summary\""),
+            "{path}: {text}"
+        );
+    }
+    assert!(!dir.path().join(".mental/model/term.jsonl").exists());
 }

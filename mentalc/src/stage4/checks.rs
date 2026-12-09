@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::stage4::answer::{CaseAnswer, SummaryAnswer};
 use reach::Reach;
-pub(crate) use words::{Phrases, check_name, check_terms, own_slug};
+pub(crate) use words::{Phrases, check_name, check_terms, holding, own_slug};
 
 /// What an answer is checked for; a summary's checks in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

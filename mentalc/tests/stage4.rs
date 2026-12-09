@@ -1,0 +1,553 @@
+//! Stage 4 as `mentalc build` runs it, through `rounds::run`: report-jobs'
+//! stage 3 records from its reference, asked of a scripted backend or of
+//! its `answers.jsonl`, with the cache and the call ledger in a temporary
+//! `.mental/`. An `Err` from `rounds::run` is what `mentalc build` exits 2
+//! with, writing nothing; a diagnostic outcome, exit 1.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use mental_extract::Mechanical;
+use mental_model::{Anchor, Code, Id, Name, Summary, Term, jsonl};
+use mentalc::backend::{Attempt, Backend, BackendError, Outcome, Replay};
+use mentalc::cache::Cache;
+use mentalc::ledger::{KnownBy, Ledger, Line, Tokens};
+use mentalc::rounds::{Ran, run};
+use mentalc::stage4::{Finished, Role, Stage4, Task};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const GET_REPORT: &str = "reports/api/beh:get-report";
+/// Every task of report-jobs' stage 4, a repair not counted: the
+/// vocabulary, 53 names and 6 summaries.
+const TASKS: usize = 60;
+
+fn example() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs")
+}
+
+fn id(text: &str) -> Id {
+    Id::parse(text).expect("the test's IDs are valid")
+}
+
+fn reference<T: serde::de::DeserializeOwned + serde::Serialize + Ord>(name: &str) -> Vec<T> {
+    let text = fs::read_to_string(example().join("model").join(name))
+        .expect("the example holds every file of its reference");
+    jsonl::read(&text).expect("the reference is canonical")
+}
+
+/// report-jobs' stage 3 records, as its reference holds them without what
+/// stage 4 gives, with the anchors of those records.
+fn derived() -> Mechanical {
+    let mut derived = Mechanical {
+        entities: reference("entity.jsonl"),
+        stores: reference("store.jsonl"),
+        ports: reference("port.jsonl"),
+        state_vars: reference("state_var.jsonl"),
+        machines: reference("machine.jsonl"),
+        predicates: reference("predicate.jsonl"),
+        behaviors: reference("behavior.jsonl"),
+        moves: reference("move.jsonl"),
+        anchors: Vec::new(),
+    };
+    derived.entities.iter_mut().for_each(|r| r.name = None);
+    derived.ports.iter_mut().for_each(|r| r.name = None);
+    derived.state_vars.iter_mut().for_each(|r| r.name = None);
+    derived.predicates.iter_mut().for_each(|r| r.name = None);
+    derived.moves.iter_mut().for_each(|r| r.name = None);
+    derived.behaviors.iter_mut().for_each(|r| r.summary = None);
+    let records: BTreeSet<Id> = (derived.entities.iter().map(|r| r.id.clone()))
+        .chain(derived.stores.iter().map(|r| r.id.clone()))
+        .chain(derived.ports.iter().map(|r| r.id.clone()))
+        .chain(derived.state_vars.iter().map(|r| r.id.clone()))
+        .chain(derived.predicates.iter().map(|r| r.id.clone()))
+        .chain(derived.behaviors.iter().map(|r| r.id.clone()))
+        .chain(derived.moves.iter().map(|r| r.id.clone()))
+        .collect();
+    derived.anchors = (reference::<Anchor>("anchors.jsonl").into_iter())
+        .filter(|anchor| records.contains(&anchor.id))
+        .collect();
+    derived
+}
+
+/// report-jobs' Python files, each a path and its text.
+fn files() -> Vec<(String, String)> {
+    ["api", "cli", "db", "models", "tasks"]
+        .map(|module| {
+            let path = format!("src/app/{module}.py");
+            let text = fs::read_to_string(example().join(&path)).expect("report-jobs has it");
+            (path, text)
+        })
+        .to_vec()
+}
+
+/// Stage 4 of report-jobs with `derived` as its stage 3.
+fn stage(derived: &Mechanical) -> Stage4 {
+    let readme = fs::read_to_string(example().join("README.md")).expect("report-jobs has one");
+    Stage4::new(&id("reports"), derived, &files(), Some(&readme))
+}
+
+#[derive(Deserialize)]
+struct AnswerLine {
+    role: Role,
+    subject: Vec<Id>,
+    answer: Value,
+}
+
+/// Each answer of `answers.jsonl`, by its role and subject.
+fn reference_answers() -> BTreeMap<(Role, Vec<Id>), Value> {
+    let text = fs::read_to_string(example().join("answers.jsonl")).expect("report-jobs has it");
+    (text.lines())
+        .map(|line| {
+            let line: AnswerLine = serde_json::from_str(line).expect("answers.jsonl reads");
+            ((line.role, line.subject), line.answer)
+        })
+        .collect()
+}
+
+/// A backend that answers each task from `answers.jsonl`, but gives
+/// `wrong` the first `times` it is asked about `failing`, and keeps the
+/// role and subject of each task it is asked. It says which LLM answered.
+struct Scripted {
+    answers: BTreeMap<(Role, Vec<Id>), Value>,
+    failing: Vec<Id>,
+    wrong: Outcome,
+    times: usize,
+    asked: Vec<(Role, Vec<Id>)>,
+}
+
+impl Scripted {
+    fn right() -> Scripted {
+        Scripted::failing(&[], Outcome::Failed(String::new()), 0)
+    }
+
+    fn failing(subject: &[&str], wrong: Outcome, times: usize) -> Scripted {
+        Scripted {
+            answers: reference_answers(),
+            failing: subject.iter().map(|s| id(s)).collect(),
+            wrong,
+            times,
+            asked: Vec::new(),
+        }
+    }
+}
+
+impl Backend for Scripted {
+    fn name(&self) -> &'static str {
+        "scripted"
+    }
+
+    fn answer(&mut self, round: &[Task]) -> Result<Vec<Attempt>, BackendError> {
+        let attempts = round.iter().map(|task| {
+            self.asked.push((task.role, task.subject.clone()));
+            let outcome = if task.subject == self.failing && self.times > 0 {
+                self.times -= 1;
+                match &self.wrong {
+                    Outcome::Answered(answer) => Outcome::Answered(answer.clone()),
+                    Outcome::Failed(reason) => Outcome::Failed(reason.clone()),
+                }
+            } else {
+                let unit = (task.unit_role(), task.subject.clone());
+                Outcome::Answered(self.answers[&unit].clone())
+            };
+            Attempt {
+                task: task.key.clone(),
+                outcome,
+                tokens: Tokens {
+                    input: 10,
+                    cached: 0,
+                    output: 1,
+                },
+                cost_usd: 0.25,
+                model: Some("scripted-llm".to_owned()),
+            }
+        });
+        Ok(attempts.collect())
+    }
+}
+
+/// A backend for a build that must ask nothing.
+struct Nothing;
+
+impl Backend for Nothing {
+    fn name(&self) -> &'static str {
+        "nothing"
+    }
+
+    fn answer(&mut self, round: &[Task]) -> Result<Vec<Attempt>, BackendError> {
+        panic!("asked {} with every answer cached", round[0].about());
+    }
+}
+
+/// Runs report-jobs' stage 4 with `derived` as its stage 3 in `mental`.
+fn build(
+    mental: &Path,
+    derived: &Mechanical,
+    backend: &mut dyn Backend,
+    offline: bool,
+) -> anyhow::Result<Ran> {
+    let mut ledger = Ledger::open(mental)?;
+    run(
+        stage(derived),
+        backend,
+        &Cache::open(mental),
+        &mut ledger,
+        offline,
+    )
+}
+
+/// The records stage 4 gives report-jobs, from its reference.
+fn reference_finished() -> Finished {
+    let mut names: BTreeMap<Id, Name> = BTreeMap::new();
+    let mut name = |id: &Id, given: Option<Name>| {
+        names.insert(id.clone(), given.expect("the reference names it"));
+    };
+    for r in reference::<mental_model::Entity>("entity.jsonl") {
+        name(&r.id, r.name);
+    }
+    for r in reference::<mental_model::Port>("port.jsonl") {
+        name(&r.id, r.name);
+    }
+    for r in reference::<mental_model::StateVar>("state_var.jsonl") {
+        name(&r.id, r.name);
+    }
+    for r in reference::<mental_model::Predicate>("predicate.jsonl") {
+        name(&r.id, r.name);
+    }
+    for r in reference::<mental_model::Move>("move.jsonl") {
+        name(&r.id, r.name);
+    }
+    let summaries: BTreeMap<Id, Summary> = (reference::<mental_model::Behavior>("behavior.jsonl"))
+        .into_iter()
+        .map(|b| (b.id, b.summary.expect("the reference summarizes it")))
+        .collect();
+    let anchors: BTreeMap<Id, Anchor> = (reference::<Anchor>("anchors.jsonl").into_iter())
+        .map(|anchor| (anchor.id.clone(), anchor))
+        .collect();
+    let terms = (reference::<Term>("term.jsonl").into_iter())
+        .map(|term| {
+            let anchor = anchors[&term.id].clone();
+            (term, anchor)
+        })
+        .collect();
+    Finished {
+        names,
+        summaries,
+        terms,
+    }
+}
+
+fn assert_finished(ran: &Ran, expected: &Finished) {
+    let finished = ran.outcome.as_ref().expect("every answer passes");
+    assert_eq!(finished.names, expected.names);
+    assert_eq!(finished.summaries, expected.summaries);
+    assert_eq!(finished.terms, expected.terms);
+}
+
+/// Each line of the ledger in `mental`.
+fn ledger(mental: &Path) -> Vec<Line> {
+    let text = fs::read_to_string(mental.join("calls.jsonl")).expect("the ledger is written");
+    (text.lines())
+        .map(|line| serde_json::from_str(line).expect("each ledger line reads"))
+        .collect()
+}
+
+/// Every file under `dir`, by its path, with its bytes.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(dir).expect("the folder reads") {
+        let path = entry.expect("an entry reads").path();
+        if path.is_dir() {
+            files.extend(tree(&path));
+        } else {
+            let bytes = fs::read(&path).expect("the file reads");
+            files.insert(path, bytes);
+        }
+    }
+    files
+}
+
+/// The summary of `GET /reports/{id}` that leaves out every case.
+fn no_cases() -> Outcome {
+    Outcome::Answered(json!({"cases": []}))
+}
+
+#[test]
+fn r5_the_reference_answers_build_the_reference_stage_4() {
+    let mental = TempDir::new().unwrap();
+    let mut replay = Replay::open(&example().join("answers.jsonl")).unwrap();
+    let ran = build(mental.path(), &derived(), &mut replay, false).unwrap();
+    assert_finished(&ran, &reference_finished());
+    assert_eq!((ran.asked.tasks, ran.asked.calls), (TASKS, TASKS));
+    assert_eq!((ran.asked.cached, ran.asked.repairs), (0, 0));
+    let lines = ledger(mental.path());
+    assert!((lines.iter()).all(|line| line.model_known_by == KnownBy::Requested));
+}
+
+/// Fails the summary of `GET /reports/{id}` `times` with `wrong`, and
+/// answers the rest rightly.
+fn fail_get_report(wrong: Outcome, times: usize) -> (TempDir, Ran, Scripted) {
+    let mental = TempDir::new().expect("a temporary folder");
+    let mut backend = Scripted::failing(&[GET_REPORT], wrong, times);
+    let ran = build(mental.path(), &derived(), &mut backend, false).expect("the build runs");
+    (mental, ran, backend)
+}
+
+#[test]
+fn two_failures_then_a_right_answer_build() {
+    let (_mental, ran, backend) = fail_get_report(no_cases(), 2);
+    assert_finished(&ran, &reference_finished());
+    assert_eq!((ran.asked.calls, ran.asked.repairs), (TASKS + 2, 2));
+    let asked = (backend.asked.iter()).filter(|(_, subject)| *subject == [id(GET_REPORT)]);
+    let roles: Vec<Role> = asked.map(|(role, _)| *role).collect();
+    assert_eq!(roles, [Role::Summarize, Role::Repair, Role::Repair]);
+}
+
+/// A refused call gives no answer to repair, so its task is asked again
+/// as it was.
+#[test]
+fn three_failures_then_a_right_answer_build() {
+    let refused = Outcome::Failed("the LLM refused".to_owned());
+    let (_mental, ran, backend) = fail_get_report(refused, 3);
+    assert_finished(&ran, &reference_finished());
+    assert_eq!((ran.asked.calls, ran.asked.repairs), (TASKS + 3, 0));
+    let asked = (backend.asked.iter()).filter(|(_, subject)| *subject == [id(GET_REPORT)]);
+    assert!(asked.map(|(role, _)| *role).eq([Role::Summarize; 4]));
+}
+
+#[test]
+fn four_failures_exit_1_with_summary_unchecked_and_no_term_file() {
+    let (_mental, ran, _) = fail_get_report(no_cases(), 4);
+    let unchecked = ran.outcome.expect_err("the summary fails its last repair");
+    let codes: Vec<(Code, Option<Id>)> = (unchecked.into_iter())
+        .map(|diagnostic| (diagnostic.code, diagnostic.id))
+        .collect();
+    assert_eq!(codes, [(Code::SummaryUnchecked, Some(id(GET_REPORT)))]);
+    assert_eq!((ran.asked.calls, ran.asked.repairs), (TASKS + 3, 3));
+}
+
+#[test]
+fn a_second_build_offline_calls_nothing_and_writes_the_same_bytes() {
+    let (mental, first, _) = fail_get_report(no_cases(), 1);
+    let written = tree(mental.path());
+    let second = build(mental.path(), &derived(), &mut Nothing, true).unwrap();
+    assert_finished(&second, first.outcome.as_ref().unwrap());
+    assert_eq!(tree(mental.path()), written);
+    assert_eq!((second.asked.tasks, second.asked.cached), (TASKS, TASKS));
+    assert_eq!((second.asked.calls, second.asked.tokens), (0, 0));
+    assert_eq!(second.asked.cost_usd, 0.0);
+}
+
+#[test]
+fn a_build_counts_the_tokens_and_cost_of_every_call() {
+    let (_mental, ran, _) = fail_get_report(no_cases(), 1);
+    let calls = u32::try_from(TASKS + 1).unwrap();
+    assert_eq!(ran.asked.tokens, 11 * u64::from(calls));
+    assert_eq!(ran.asked.cost_usd, 0.25 * f64::from(calls));
+}
+
+/// report-jobs' stage 3 with the code of `GET /reports/{id}` changed, as
+/// its anchor's quote shows it.
+fn changed_get_report() -> Mechanical {
+    let mut derived = derived();
+    let anchor = (derived.anchors.iter_mut()).find(|anchor| anchor.id == id(GET_REPORT));
+    anchor
+        .expect("the handler has an anchor")
+        .quote
+        .push_str("\n    # changed");
+    derived
+}
+
+#[test]
+fn a_changed_handler_asks_only_its_summary_again_and_keeps_every_passing_name() {
+    let mental = TempDir::new().unwrap();
+    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    let mut backend = Scripted::right();
+    let ran = build(mental.path(), &changed_get_report(), &mut backend, false).unwrap();
+    assert_eq!(backend.asked, [(Role::Summarize, vec![id(GET_REPORT)])]);
+    assert_eq!((ran.asked.cached, ran.asked.calls), (TASKS - 1, 1));
+    assert_eq!(ran.asked.misses, Vec::<String>::new());
+    assert_finished(&ran, &reference_finished());
+}
+
+/// report-jobs' stage 3 with no `order` table: the database's name,
+/// `Report and order database`, says what it no longer touches.
+fn without_orders() -> Mechanical {
+    let mut derived = derived();
+    derived
+        .stores
+        .retain(|store| store.id != id("reports/db/store:order"));
+    derived
+}
+
+#[test]
+fn a_change_that_fails_a_name_asks_only_that_name() {
+    let mental = TempDir::new().unwrap();
+    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    let mut backend = Scripted::right();
+    backend.answers.insert(
+        (Role::Name, vec![id("reports/db")]),
+        json!({"names": [{"id": "reports/db", "text": "Report database"}]}),
+    );
+    let ran = build(mental.path(), &without_orders(), &mut backend, false).unwrap();
+    assert_eq!(backend.asked, [(Role::Name, vec![id("reports/db")])]);
+    let finished = ran.outcome.unwrap();
+    assert_eq!(finished.names[&id("reports/db")].text, "Report database");
+}
+
+/// The backend answers the same name again, so it fails all four tries.
+#[test]
+fn a_cached_answer_failing_its_checks_is_an_explained_miss() {
+    let mental = TempDir::new().unwrap();
+    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    let ran = build(
+        mental.path(),
+        &without_orders(),
+        &mut Scripted::right(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        ran.asked.misses,
+        [
+            "the cached answer to the name task about `reports/db` fails its checks now: names: \
+             the name `Report and order database` of `reports/db` says `order`, which the record \
+             does not read, write or reach; name only what it touches; asked again"
+        ]
+    );
+    assert_eq!(
+        (ran.asked.tasks, ran.asked.cached, ran.asked.calls),
+        (TASKS, TASKS - 1, 4)
+    );
+}
+
+#[test]
+fn a_miss_under_offline_exits_2_naming_role_and_subject() {
+    let mental = TempDir::new().unwrap();
+    let error = build(mental.path(), &derived(), &mut Nothing, true).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "`--offline` forbids every LLM call, and the cache has no answer to the vocabulary task \
+         about `reports`; build without `--offline` to ask it"
+    );
+}
+
+#[test]
+fn a_failing_cached_answer_under_offline_exits_2_naming_it() {
+    let mental = TempDir::new().unwrap();
+    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    let error = build(mental.path(), &without_orders(), &mut Nothing, true).unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.starts_with(
+            "the cached answer to the name task about `reports/db` fails its checks now: "
+        ) && message.ends_with("; build without `--offline` to ask it again"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_corrupt_entry_exits_2_naming_it() {
+    let mental = TempDir::new().unwrap();
+    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    let entries = tree(&mental.path().join("cache"));
+    let entry = entries.keys().next().unwrap();
+    fs::write(entry, "{").unwrap();
+    let error = build(mental.path(), &derived(), &mut Nothing, false).unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.starts_with(&format!("the cache entry `{}` ", entry.display()))
+            && message.ends_with("; delete it and build again"),
+        "{message}"
+    );
+}
+
+#[test]
+fn the_ledger_has_a_line_per_call_and_every_call_field_names_an_answer_in_it() {
+    let (mental, ran, _) = fail_get_report(no_cases(), 2);
+    let lines = ledger(mental.path());
+    assert_eq!(lines.len(), ran.asked.calls);
+    let failed: Vec<&Line> = lines
+        .iter()
+        .filter(|line| !line.checks.is_empty())
+        .collect();
+    assert_eq!(failed.len(), 2);
+    assert!(failed.iter().all(|line| line.items.is_empty()));
+    for line in &lines {
+        let answer = line.answer.as_ref().expect("every scripted call answers");
+        assert!(
+            mental
+                .path()
+                .join("answers")
+                .join(format!("{answer}.json"))
+                .is_file()
+        );
+        assert_eq!(line.backend, "scripted");
+        assert_eq!(line.model, "scripted-llm");
+        assert_eq!(line.model_known_by, KnownBy::Reported);
+    }
+    let items: BTreeSet<&str> = (lines.iter())
+        .flat_map(|line| line.items.iter().map(|item| item.answer.as_str()))
+        .collect();
+    let finished = ran.outcome.unwrap();
+    let calls = (finished.names.values().map(|name| name.call.as_str()))
+        .chain(
+            finished
+                .summaries
+                .values()
+                .map(|summary| summary.call.as_str()),
+        )
+        .chain(finished.terms.iter().map(|(term, _)| term.call.as_str()));
+    for call in calls {
+        assert!(
+            items.contains(call),
+            "no ledger line gave the answer {call}"
+        );
+    }
+}
+
+#[test]
+fn a_torn_ledger_exits_2_naming_it() {
+    let mental = TempDir::new().unwrap();
+    build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap();
+    let path = mental.path().join("calls.jsonl");
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, &text[..text.len() - 10]).unwrap();
+    let error = build(mental.path(), &derived(), &mut Nothing, false).unwrap_err();
+    assert!(
+        error.to_string().contains(&format!("`{}`", path.display())),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_failed_cache_write_exits_2_and_a_rerun_asks_once_more() {
+    let mental = TempDir::new().unwrap();
+    let cache = mental.path().join("cache");
+    fs::create_dir(&cache).unwrap();
+    let mut permissions = fs::metadata(&cache).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&cache, permissions.clone()).unwrap();
+    let error = build(mental.path(), &derived(), &mut Scripted::right(), false).unwrap_err();
+    assert!(error.to_string().starts_with("cannot write `"), "{error}");
+    let logged = ledger(mental.path());
+    assert_eq!(
+        logged.len(),
+        1,
+        "the vocabulary's line is written before its entry"
+    );
+    #[expect(
+        clippy::permissions_set_readonly_false,
+        reason = "the test's own folder"
+    )]
+    permissions.set_readonly(false);
+    fs::set_permissions(&cache, permissions).unwrap();
+    let mut backend = Scripted::right();
+    let ran = build(mental.path(), &derived(), &mut backend, false).unwrap();
+    assert_eq!(backend.asked[0], (Role::Vocabulary, vec![id("reports")]));
+    assert_eq!(ran.asked.calls, TASKS);
+    assert_eq!(ledger(mental.path()).len(), 1 + TASKS);
+    assert_finished(&ran, &reference_finished());
+}

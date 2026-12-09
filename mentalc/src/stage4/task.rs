@@ -6,11 +6,12 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use mental_extract::Mechanical;
-use mental_model::{Behavior, Id, PortKind, Term};
+use mental_model::{Behavior, Id, Kind, PortKind, Term};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::stage4::answer::{NamesAnswer, SummaryAnswer, VocabularyAnswer};
+use crate::ledger::Template;
+use crate::stage4::answer::{NamesAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
 use crate::stage4::checks::{Failure, own_slug};
 use crate::stage4::schema::schema;
 
@@ -19,6 +20,9 @@ const VOCABULARY: &str = include_str!("../../prompts/vocabulary.md");
 const NAME: &str = include_str!("../../prompts/name.md");
 const SUMMARIZE: &str = include_str!("../../prompts/summarize.md");
 const REPAIR: &str = include_str!("../../prompts/repair.md");
+/// Each template's version and hash, one `<template> <version> <blake3>`
+/// line each; a test holds every hash to its template.
+pub(crate) const LOCK: &str = include_str!("../../prompts.lock");
 
 /// Names and the vocabulary: short answers a small model gives well.
 const SMALL: (&str, &str) = ("claude-haiku-5-5", "low");
@@ -26,7 +30,7 @@ const SMALL: (&str, &str) = ("claude-haiku-5-5", "low");
 const STRONG: (&str, &str) = ("claude-sonnet-5-5", "medium");
 
 /// What a task asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Vocabulary,
@@ -37,7 +41,8 @@ pub enum Role {
 }
 
 impl Role {
-    pub(crate) fn word(self) -> &'static str {
+    #[must_use]
+    pub fn word(self) -> &'static str {
         match self {
             Role::Vocabulary => "vocabulary",
             Role::Name => "name",
@@ -68,19 +73,47 @@ pub struct Task {
     pub effort: &'static str,
 }
 
-/// The vocabulary task of `system`: its README, its entry points, its
-/// stores with their state variables, and the files of `files`, each a path
-/// and its text, that any of them stands in, whole, so a term can quote
-/// any line of them.
+impl Task {
+    /// The role that first asks the task's unit, which a repair is about
+    /// too: the vocabulary of the system, the summary of a behavior, or
+    /// the name of any other record.
+    #[must_use]
+    pub fn unit_role(&self) -> Role {
+        match self.subject[0].kind() {
+            None => Role::Vocabulary,
+            Some(Kind::Behavior) => Role::Summarize,
+            Some(_) => Role::Name,
+        }
+    }
+
+    /// The task as a message names it, such as: the summarize task about
+    /// `reports/api/beh:get-report`.
+    #[must_use]
+    pub fn about(&self) -> String {
+        let subject: Vec<String> = self.subject.iter().map(|id| format!("`{id}`")).collect();
+        let role = self.unit_role().word();
+        format!("the {role} task about {}", subject.join(", "))
+    }
+}
+
+/// The vocabulary task of `system`: its README, the terms `kept` from an
+/// earlier vocabulary, its entry points, its stores with their state
+/// variables, and the files of `files`, each a path and its text, that any
+/// of them stands in, whole, so a term can quote any line of them. Its key
+/// is the system's, whatever it shows.
 pub(crate) fn render_vocabulary(
     system: &Id,
     derived: &Mechanical,
     files: &[(String, String)],
     readme: Option<&str>,
+    kept: &[TermAnswer],
 ) -> Task {
     let mut slice = String::new();
     if let Some(readme) = readme {
         slice.push_str(&section("readme", readme));
+    }
+    if !kept.is_empty() {
+        slice.push_str(&section("kept-terms", &lines(kept.iter())));
     }
     let entries = derived
         .ports
@@ -201,6 +234,25 @@ pub(crate) fn render_repair(unit: &Task, answer: &Value, failures: &[Failure]) -
         role: Role::Repair,
         slice,
         ..unit.clone()
+    }
+}
+
+/// The template `role` is asked with, with the version and hash of its
+/// line in [`LOCK`].
+pub(crate) fn template(role: Role) -> Template {
+    let name = format!("{}.md", role.word());
+    let line = (LOCK.lines())
+        .find_map(|line| line.strip_prefix(&format!("{name} ")))
+        .expect("prompts.lock has a line for each template, as a test checks");
+    let (version, hash) = line
+        .split_once(' ')
+        .expect("a lock line is `<template> <version> <blake3>`, as a test checks");
+    Template {
+        name,
+        version: version
+            .parse()
+            .expect("a lock line's version is a number, as a test checks"),
+        hash: hash.to_owned(),
     }
 }
 

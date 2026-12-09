@@ -56,6 +56,20 @@ pub(crate) fn check_terms(
     }
 }
 
+/// The terms of `answer`, a vocabulary of `system`, whose quotes still
+/// stand in `files`, the first of each ID.
+pub(crate) fn holding(
+    answer: &VocabularyAnswer,
+    system: &Id,
+    files: &[(String, String)],
+) -> Vec<TermAnswer> {
+    let mut ids = BTreeSet::new();
+    (answer.terms.iter())
+        .filter(|written| anchor(written, system, files).is_ok_and(|anchor| ids.insert(anchor.id)))
+        .cloned()
+        .collect()
+}
+
 /// The anchor of `written`, a term of `system`, at its quote's first match
 /// in `files`, or why it has none. One trailing newline is dropped from the
 /// quote, as an LLM often ends a quote of whole lines with one.

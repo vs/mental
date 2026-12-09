@@ -17,6 +17,7 @@ use serde_json::Value;
 /// as `serde_json` writes a value without its `preserve_order` feature, and
 /// the hex blake3 hash of that text, which an LLM-written record keeps as
 /// its `call`.
+#[must_use]
 pub fn canonical(answer: &Value) -> (String, String) {
     let text = answer.to_string();
     let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
@@ -73,6 +74,7 @@ impl std::error::Error for CacheError {}
 impl Cache {
     /// The cache in `mental`, the project's `.mental/` folder, which a put
     /// makes when it is not there.
+    #[must_use]
     pub fn open(mental: &Path) -> Cache {
         Cache {
             answers: mental.join("answers"),
@@ -128,6 +130,10 @@ impl Cache {
     ///
     /// When the answer or the entry cannot be written; the entry is then
     /// as it was.
+    ///
+    /// # Panics
+    ///
+    /// When an entry, one string field, does not serialize.
     pub fn put(&self, key: &str, answer: &Value) -> Result<String, CacheError> {
         let hash = self.keep(answer)?;
         let entry = Entry {

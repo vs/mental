@@ -9,4 +9,6 @@ Give each word as a term:
 - `path`: the path of a file the task gives, exactly as given, that uses the word.
 - `quote`: one or more whole lines copied exactly from that file, indentation included, that use the word. Never cut a line, and leave off the trailing newline (one is tolerated).
 
+When the task gives kept terms, they are already part of the vocabulary: give only terms to add to them, none with the slug of a kept term.
+
 Prefer the words a reader of the code meets often, and skip those every program shares, such as `function` or `error`.

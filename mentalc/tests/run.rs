@@ -6,8 +6,30 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use mental_model::{Code, Diagnostic, jsonl};
-use mentalc::{Cli, Command, Status, run};
+use mentalc::backend::Llm;
+use mentalc::{Cli, Command, Env, Status, run};
 use tempfile::TempDir;
+
+/// `mentalc build`, with `--json` when `json`.
+fn build(json: bool) -> Cli {
+    Cli {
+        command: Command::Build {
+            json,
+            llm: Llm::AgentCli,
+            offline: false,
+        },
+    }
+}
+
+/// An environment whose Mental folder is `.home` in `dir`, with no `PATH`
+/// and no API key.
+fn env(dir: &Path) -> Env {
+    Env {
+        home: dir.join(".home"),
+        path: None,
+        api_key: None,
+    }
+}
 
 /// A project with every build file, and `prepare` applied to its directory.
 fn project(prepare: impl Fn(&TempDir)) -> TempDir {
@@ -32,10 +54,7 @@ fn project(prepare: impl Fn(&TempDir)) -> TempDir {
 /// words for it, which differ by platform.
 #[track_caller]
 fn check(dir: &TempDir, out: &mut dyn Write) -> String {
-    let cli = Cli {
-        command: Command::Build { json: false },
-    };
-    match run(&cli, dir.path(), &dir.path().join(".home"), out) {
+    match run(&build(false), dir.path(), &env(dir.path()), out) {
         Ok(status) => format!("{status:?}"),
         Err(error) => error.to_string(),
     }
@@ -308,10 +327,7 @@ fn names_that_are_not_utf8_fail_the_tool() {
         inner.join(".venv/pyvenv.cfg"),
     )
     .unwrap();
-    let cli = Cli {
-        command: Command::Build { json: false },
-    };
-    let error = run(&cli, &inner, &inner.join(".home"), &mut io::sink())
+    let error = run(&build(false), &inner, &env(&inner), &mut io::sink())
         .unwrap_err()
         .to_string();
     assert!(
@@ -473,16 +489,8 @@ fn workspace() -> TempDir {
 /// `mentalc build` in `dir` below the workspace's root.
 #[track_caller]
 fn check_in(root: &TempDir, dir: &str) -> String {
-    let cli = Cli {
-        command: Command::Build { json: false },
-    };
-    let home = root.path().join(".home");
-    match run(
-        &cli,
-        &root.path().join("root").join(dir),
-        &home,
-        &mut io::sink(),
-    ) {
+    let dir = root.path().join("root").join(dir);
+    match run(&build(false), &dir, &env(root.path()), &mut io::sink()) {
         Ok(status) => format!("{status:?}"),
         Err(error) => error.to_string(),
     }
@@ -629,12 +637,9 @@ fn a_root_that_does_not_read_is_reported_from_a_member() {
         "[tool.uv.workspace]\nmembers = [\"packages/**\"]\n",
     )
     .unwrap();
-    let cli = Cli {
-        command: Command::Build { json: true },
-    };
     let mut out = Vec::new();
-    let home = dir.path().join(".home");
-    let status = run(&cli, &dir.path().join("root/packages/api"), &home, &mut out).unwrap();
+    let member = dir.path().join("root/packages/api");
+    let status = run(&build(true), &member, &env(dir.path()), &mut out).unwrap();
     let printed = String::from_utf8(out).unwrap();
     assert_eq!(status, Status::Failure);
     assert!(
@@ -657,12 +662,8 @@ fn a_project_below_a_folder_of_tool_settings_is_on_its_own() {
     for name in ["pyproject.toml", "uv.lock", ".python-version"] {
         fs::copy(project.path().join(name), svc.join(name)).unwrap();
     }
-    let cli = Cli {
-        command: Command::Build { json: false },
-    };
-    let home = outer.path().join(".home");
     assert_eq!(
-        run(&cli, &svc, &home, &mut io::sink()).unwrap(),
+        run(&build(false), &svc, &env(outer.path()), &mut io::sink()).unwrap(),
         Status::Failure
     );
     let units = fs::read_to_string(svc.join(".mental/model/build_unit.jsonl")).unwrap();

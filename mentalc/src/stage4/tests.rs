@@ -10,22 +10,22 @@ use proptest::prelude::*;
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
-use super::answer::{NamesAnswer, SummaryAnswer, VocabularyAnswer};
+use super::answer::{NamesAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
 use super::checks::tests::{
-    AnswerLine, SOURCES, derived, id, reference_answers, reference_records, reference_terms,
+    SOURCES, derived, id, reference_answers, reference_records, reference_terms,
 };
 use super::checks::{Check, Failure, check_summary};
 use super::schema::schema;
 use super::task::{
-    Role, Task, key, render_names, render_repair, render_summary, render_vocabulary,
+    LOCK, Role, Task, key, render_names, render_repair, render_summary, render_vocabulary, template,
 };
 use super::{Finished, Stage4};
+use crate::backend::Line;
 use crate::cache::canonical;
 
 const ANCHORS: &str = include_str!("../../../examples/report-jobs/model/anchors.jsonl");
 const TERMS: &str = include_str!("../../../examples/report-jobs/model/term.jsonl");
 const README: &str = include_str!("../../../examples/report-jobs/README.md");
-const LOCK: &str = include_str!("../../prompts.lock");
 const TEMPLATES: [(&str, &str); 5] = [
     ("system.md", include_str!("../../prompts/system.md")),
     ("vocabulary.md", include_str!("../../prompts/vocabulary.md")),
@@ -289,6 +289,17 @@ fn stale(lock: &str) -> Result<Vec<(&str, String)>, String> {
 }
 
 #[test]
+fn each_role_is_logged_with_its_templates_lock_line() {
+    let locked = |role: Role| {
+        let template = template(role);
+        format!("{} {} {}", template.name, template.version, template.hash)
+    };
+    let roles = [Role::Vocabulary, Role::Name, Role::Summarize, Role::Repair];
+    let lines: Vec<String> = roles.into_iter().map(locked).collect();
+    assert_eq!(lines, LOCK.lines().skip(1).collect::<Vec<_>>());
+}
+
+#[test]
 fn prompts_lock_matches_every_template() {
     assert_eq!(
         stale(LOCK),
@@ -384,13 +395,13 @@ fn a_name_key_depends_only_on_the_record_id() {
 
 #[test]
 fn rendered_vocabulary_task() {
-    let task = render_vocabulary(&id("reports"), &anchored(), &files(), Some(README));
+    let task = render_vocabulary(&id("reports"), &anchored(), &files(), Some(README), &[]);
     insta::assert_snapshot!(rendered(&task));
 }
 
 #[test]
 fn a_vocabulary_task_without_a_readme_has_no_readme_section() {
-    let task = render_vocabulary(&id("reports"), &anchored(), &files(), None);
+    let task = render_vocabulary(&id("reports"), &anchored(), &files(), None, &[]);
     assert!(task.slice.starts_with("<entry-points>\n"), "{}", task.slice);
 }
 
@@ -530,7 +541,7 @@ fn stage() -> Stage4 {
 }
 
 /// The line of `answers.jsonl` about `subject`.
-fn line(subject: &[Id]) -> AnswerLine {
+fn line(subject: &[Id]) -> Line {
     let found = reference_answers()
         .into_iter()
         .find(|line| line.subject == subject);
@@ -643,7 +654,7 @@ fn unchecked(subject: &str, code: Code, last: &str) -> Diagnostic {
 
 #[test]
 fn the_first_round_is_the_vocabulary_alone() {
-    let vocabulary = render_vocabulary(&id("reports"), &anchored(), &files(), Some(README));
+    let vocabulary = render_vocabulary(&id("reports"), &anchored(), &files(), Some(README), &[]);
     assert_eq!(stage().ready_tasks(), [vocabulary]);
 }
 
@@ -963,4 +974,98 @@ fn an_answer_to_a_unit_already_accepted_is_a_bug() {
 #[should_panic(expected = "accept and fail take a task of ready_tasks, while its unit is open")]
 fn a_name_task_before_the_vocabulary_is_a_bug() {
     stage().accept(&packed(&[DATABASE]), &names(&[(DATABASE, "Database")]));
+}
+
+#[test]
+fn a_cached_answer_that_passes_settles_its_unit() {
+    let mut stage = stage();
+    let task = stage.ready_tasks().remove(0);
+    assert_eq!(
+        messages(&stage.recheck(&task, &vocabulary())),
+        Vec::<String>::new()
+    );
+    assert_eq!(stage.ready_tasks(), named_stage().ready_tasks());
+}
+
+#[test]
+fn a_cached_answer_that_fails_counts_no_try() {
+    let mut stage = named_stage();
+    let task = ready(&stage, GET_REPORT);
+    assert!(!stage.recheck(&task, &gap()).is_empty());
+    assert_eq!(ready(&stage, GET_REPORT), task);
+    fail_get_report(&mut stage, 3);
+    let repair = ready(&stage, GET_REPORT);
+    assert_eq!(
+        messages(&stage.accept(&repair, &right(&repair)).failures),
+        Vec::<String>::new()
+    );
+}
+
+/// report-jobs' vocabulary answer, its terms as written.
+fn vocabulary_terms() -> Vec<TermAnswer> {
+    serde_json::from_value::<VocabularyAnswer>(vocabulary())
+        .unwrap()
+        .terms
+}
+
+#[test]
+fn a_stale_vocabulary_keeps_the_first_of_each_term_that_holds_and_is_added_to() {
+    let mut terms = vocabulary_terms();
+    let dropped = terms.remove(0);
+    let kept = terms.clone();
+    let broken = TermAnswer {
+        quote: "a line in no file".to_owned(),
+        ..dropped.clone()
+    };
+    let repeated = TermAnswer {
+        sense: "the same term again".to_owned(),
+        ..terms[0].clone()
+    };
+    terms.insert(0, broken);
+    terms.push(repeated);
+    let cached = serde_json::to_value(VocabularyAnswer { terms }).unwrap();
+    let mut stage = stage();
+    let task = stage.ready_tasks().remove(0);
+    assert!(!stage.recheck(&task, &cached).is_empty());
+    let asked = render_vocabulary(&id("reports"), &anchored(), &files(), Some(README), &kept);
+    assert!(asked.slice.contains("<kept-terms>"));
+    assert_eq!(asked.key, task.key);
+    assert_eq!(stage.ready_tasks(), std::slice::from_ref(&asked));
+    let fresh = serde_json::to_value(VocabularyAnswer {
+        terms: vec![dropped.clone()],
+    })
+    .unwrap();
+    let accepted = stage.accept(&asked, &fresh);
+    assert_eq!(messages(&accepted.failures), Vec::<String>::new());
+    let whole = VocabularyAnswer {
+        terms: kept.into_iter().chain([dropped]).collect(),
+    };
+    let own = serde_json::to_value(whole).unwrap();
+    assert_eq!(accepted.items, [(task.key, own)]);
+}
+
+#[test]
+fn a_stale_vocabulary_off_its_schema_keeps_nothing() {
+    let mut stage = stage();
+    let task = stage.ready_tasks().remove(0);
+    assert!(!stage.recheck(&task, &json!({"terms": 3})).is_empty());
+    assert_eq!(stage.ready_tasks(), [task]);
+}
+
+#[test]
+fn a_stage_with_nothing_to_name_or_summarize_asks_nothing() {
+    let mut derived = anchored();
+    derived.entities.clear();
+    derived.ports.clear();
+    derived.state_vars.clear();
+    derived.predicates.clear();
+    derived.moves.clear();
+    let summarized = Stage4::new(&id("reports"), &derived, &files(), None);
+    assert_eq!(summarized.ready_tasks().len(), 1);
+    derived.behaviors.clear();
+    let stage = Stage4::new(&id("reports"), &derived, &files(), None);
+    assert_eq!(stage.ready_tasks(), []);
+    let finished = stage.finish().unwrap();
+    assert!(finished.names.is_empty() && finished.summaries.is_empty());
+    assert_eq!(finished.terms, []);
 }

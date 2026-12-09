@@ -8,12 +8,11 @@ use mental_model::{
     TransitionFrom, jsonl,
 };
 use proptest::prelude::*;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 
 use super::reach::{Leaving, Reach};
 use super::{Check, Failure, Phrases, check_name, check_summary, check_terms};
+use crate::backend::{Line, lines};
 use crate::stage4::answer::{CaseAnswer, NamesAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
 use crate::stage4::task::Role;
 
@@ -21,32 +20,10 @@ const BEHAVIORS: &str = include_str!("../../../../examples/report-jobs/model/beh
 const PREDICATES: &str = include_str!("../../../../examples/report-jobs/model/predicate.jsonl");
 const ANSWERS: &str = include_str!("../../../../examples/report-jobs/answers.jsonl");
 
-/// One line of report-jobs' `answers.jsonl`: the right answer to the task
-/// of `role` about `subject`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AnswerLine {
-    pub(crate) role: Role,
-    pub(crate) subject: Vec<Id>,
-    pub(crate) answer: Value,
-}
-
 /// report-jobs' reference answers, a line of `answers.jsonl` each, no two
 /// of one role about one subject.
-pub(crate) fn reference_answers() -> Vec<AnswerLine> {
-    let lines: Vec<AnswerLine> = (ANSWERS.lines())
-        .map(|line| serde_json::from_str(line).expect("each line of answers.jsonl reads"))
-        .collect();
-    for (at, line) in lines.iter().enumerate() {
-        let repeated = (lines[..at].iter())
-            .any(|earlier| earlier.role == line.role && earlier.subject == line.subject);
-        assert!(
-            !repeated,
-            "answers.jsonl answers {:?} about {:?} twice",
-            line.role, line.subject
-        );
-    }
-    lines
+pub(crate) fn reference_answers() -> Vec<Line> {
+    lines(ANSWERS).expect("answers.jsonl is a replay file")
 }
 
 /// The reference answers to the tasks of `role`, each with its subject.

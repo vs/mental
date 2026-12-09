@@ -1,13 +1,30 @@
 //! The build: stage 1's model; when stage 1 found no error, stage 2's
-//! sites, the packs they reach and the facts; and when stage 2 found none
+//! sites, the packs they reach and the facts; when stage 2 found none
 //! either, stage 3's records derived from them and what the checks
-//! predict from those, all assembled into the model's files and the
-//! diagnostics. It reads and writes nothing; `repo` and `store` do.
+//! predict from those; and when stage 3 found none, stage 4's names,
+//! summaries and terms, all assembled into the model's files and the
+//! diagnostics. It reads and writes nothing and calls no LLM; `repo`,
+//! `store` and `rounds` do.
 
-use mental_extract::{BuildModel, Facts, PythonFile, RootCause, Sites, check, mechanical};
-use mental_model::{Anchor, Diagnostic, PackUse, Resolution, Severity, Tally, jsonl};
+use mental_extract::{
+    BuildModel, Facts, Mechanical, PythonFile, RootCause, Sites, check, mechanical,
+};
+use mental_model::{Anchor, Diagnostic, Id, PackUse, Resolution, Severity, Tally, Term, jsonl};
 
 use crate::Status;
+use crate::stage4::Finished;
+
+/// Stage 3's files, in the order `.mental/` lists them.
+const STAGE_THREE: [&str; 8] = [
+    "model/entity.jsonl",
+    "model/store.jsonl",
+    "model/port.jsonl",
+    "model/state_var.jsonl",
+    "model/machine.jsonl",
+    "model/predicate.jsonl",
+    "model/behavior.jsonl",
+    "model/move.jsonl",
+];
 
 /// What stage 2 found in every build unit.
 pub(crate) struct StageTwo {
@@ -50,11 +67,21 @@ pub(crate) struct Derived {
     pub(crate) moves: usize,
 }
 
+/// Stage 3 of a build that found no error: what stage 4 names and
+/// summarizes.
+pub(crate) struct StageThree {
+    pub(crate) system: Id,
+    pub(crate) derived: Mechanical,
+    /// Each Python file the build read, by its path, with its text.
+    pub(crate) files: Vec<(String, String)>,
+}
+
 pub(crate) struct Built {
     /// Each file of `.mental/`, by its path in it, with its text. A file
     /// with no text is removed: with no build unit that is every file, and
-    /// a directory that is no project gets no `.mental/`; when stage 2 or 3
-    /// did not run, its files. The packs in `.mental/packs/` are `store`'s.
+    /// a directory that is no project gets no `.mental/`; when stage 2, 3
+    /// or 4 did not run, its files. The packs in `.mental/packs/` are
+    /// `store`'s.
     pub(crate) files: Vec<(&'static str, Option<String>)>,
     pub(crate) units: usize,
     pub(crate) pins: usize,
@@ -67,6 +94,12 @@ pub(crate) struct Built {
     /// Every diagnostic, in the order they are printed: sorted, then the
     /// gate's, largest effect first; `diagnostics.jsonl` holds them sorted.
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// Set when stage 3 ran and the build found no error, for
+    /// [`Built::finish`].
+    pub(crate) stage_three: Option<StageThree>,
+    /// How many of the last `diagnostics` are the gate's.
+    gaps: usize,
+    anchors: Vec<Anchor>,
 }
 
 impl Built {
@@ -76,6 +109,63 @@ impl Built {
         } else {
             Status::Success
         }
+    }
+
+    /// Writes stage 4's records into stage 3's, with `term.jsonl` and the
+    /// terms' anchors, or else adds the diagnostic of each unit no answer
+    /// passed and leaves stage 3's records unnamed.
+    ///
+    /// # Panics
+    ///
+    /// When stage 3 did not run clean, as stage 4 then does not run.
+    pub(crate) fn finish(&mut self, stage_four: Result<Finished, Vec<Diagnostic>>) {
+        let mut named = match stage_four {
+            Ok(named) => named,
+            Err(unchecked) => {
+                let sorted = self.diagnostics.len() - self.gaps;
+                let added = unchecked.len();
+                self.diagnostics.splice(sorted..sorted, unchecked);
+                self.diagnostics[..sorted + added].sort();
+                let text = jsonl::write(&self.diagnostics);
+                self.set("diagnostics.jsonl", text);
+                return;
+            }
+        };
+        let three = self.stage_three.as_mut();
+        let derived = &mut three.expect("stage 4 follows a clean stage 3").derived;
+        let mut name = |id: &Id| named.names.remove(id);
+        for record in &mut derived.entities {
+            record.name = name(&record.id);
+        }
+        for record in &mut derived.ports {
+            record.name = name(&record.id);
+        }
+        for record in &mut derived.state_vars {
+            record.name = name(&record.id);
+        }
+        for record in &mut derived.predicates {
+            record.name = name(&record.id);
+        }
+        for record in &mut derived.moves {
+            record.name = name(&record.id);
+        }
+        for behavior in &mut derived.behaviors {
+            behavior.summary = named.summaries.remove(&behavior.id);
+        }
+        let texts = stage_three_files(derived);
+        for (path, text) in STAGE_THREE.into_iter().zip(texts) {
+            self.set(path, text);
+        }
+        let (terms, anchors): (Vec<Term>, Vec<Anchor>) = named.terms.into_iter().unzip();
+        self.set("model/term.jsonl", jsonl::write(&terms));
+        self.anchors.extend(anchors);
+        let text = jsonl::write(&self.anchors);
+        self.set("anchors.jsonl", text);
+    }
+
+    fn set(&mut self, path: &str, text: String) {
+        let file = (self.files.iter_mut()).find(|(at, _)| *at == path);
+        file.expect("each file set is one of the build's").1 = Some(text);
     }
 }
 
@@ -103,10 +193,10 @@ pub(crate) fn build(
         causes = found.causes;
         let gaps = causes.iter().map(|cause| &cause.diagnostic);
         let derived = (!failed(diagnostics.iter().chain(gaps))).then(|| {
-            let (files, totals, predicted) =
-                stage_three(&found.files, &found.facts, &found.sites, &mut anchors);
+            let (derived, predicted) = stage_three(&found.files, &found.facts, &found.sites);
+            anchors.extend(derived.anchors.iter().cloned());
             diagnostics.extend(predicted);
-            (files, totals)
+            (derived, found.files)
         });
         let (files, totals) = stage_two_files(&found.sites, &found.packs, &found.facts);
         let resolution = Resolution::of(&found.sites.sites);
@@ -116,11 +206,8 @@ pub(crate) fn build(
     });
     diagnostics.sort();
     causes.sort_by(RootCause::order);
-    let causes: Vec<Diagnostic> = causes.into_iter().map(|cause| cause.diagnostic).collect();
-    let mut written_diagnostics: Vec<&Diagnostic> = diagnostics.iter().chain(&causes).collect();
-    written_diagnostics.sort();
-    let diagnostics_file = jsonl::write(&written_diagnostics);
-    diagnostics.extend(causes);
+    let gaps = causes.len();
+    diagnostics.extend(causes.into_iter().map(|cause| cause.diagnostic));
     let written = !model.units.is_empty();
     let file = |path, text: String| (path, written.then_some(text));
     let (stage_two_files, resolution, facts, derived) = match found {
@@ -129,22 +216,20 @@ pub(crate) fn build(
         }
         None => (Default::default(), None, None, None),
     };
-    let (
-        [
-            entity,
-            store,
-            port,
-            state_var,
-            machine,
-            predicate,
-            behavior,
-            moves,
-        ],
-        derived,
-    ) = match derived {
-        Some((files, totals)) => (files.map(Some), Some(totals)),
+    let (stage_three_texts, totals) = match &derived {
+        Some((derived, _)) => (
+            stage_three_files(derived).map(Some),
+            Some(totals_of(derived)),
+        ),
         None => (Default::default(), None),
     };
+    let stage_three = derived
+        .filter(|_| !failed(&diagnostics))
+        .map(|(derived, files)| StageThree {
+            system: (model.units[0].id.parent()).expect("a build unit is under its system"),
+            derived,
+            files,
+        });
     let [
         sites,
         packs,
@@ -158,43 +243,43 @@ pub(crate) fn build(
         obligations,
         flows,
     ] = stage_two_files;
+    let mut files = vec![
+        file("model/format.json", jsonl::format_json()),
+        file("model/build_unit.jsonl", jsonl::write(&model.units)),
+        file("model/pin.jsonl", jsonl::write(&model.pins)),
+        ("model/site.jsonl", sites),
+        ("model/pack.jsonl", packs),
+        ("model/entry.jsonl", entries),
+        ("model/call.jsonl", calls),
+        ("model/config.jsonl", configs),
+        ("model/setting.jsonl", settings),
+        ("model/effect.jsonl", effects),
+        ("model/field.jsonl", fields),
+        ("model/stored.jsonl", stored),
+        ("model/obligation.jsonl", obligations),
+        ("model/flow.jsonl", flows),
+    ];
+    files.extend(STAGE_THREE.into_iter().zip(stage_three_texts));
+    files.extend([
+        ("model/term.jsonl", None),
+        file("anchors.jsonl", jsonl::write(&anchors)),
+        file("diagnostics.jsonl", jsonl::write(&diagnostics)),
+        (
+            "resolution.json",
+            resolution.as_ref().map(Resolution::to_json),
+        ),
+    ]);
     Built {
-        files: vec![
-            file("model/format.json", jsonl::format_json()),
-            file("model/build_unit.jsonl", jsonl::write(&model.units)),
-            file("model/pin.jsonl", jsonl::write(&model.pins)),
-            ("model/site.jsonl", sites),
-            ("model/pack.jsonl", packs),
-            ("model/entry.jsonl", entries),
-            ("model/call.jsonl", calls),
-            ("model/config.jsonl", configs),
-            ("model/setting.jsonl", settings),
-            ("model/effect.jsonl", effects),
-            ("model/field.jsonl", fields),
-            ("model/stored.jsonl", stored),
-            ("model/obligation.jsonl", obligations),
-            ("model/flow.jsonl", flows),
-            ("model/entity.jsonl", entity),
-            ("model/store.jsonl", store),
-            ("model/port.jsonl", port),
-            ("model/state_var.jsonl", state_var),
-            ("model/machine.jsonl", machine),
-            ("model/predicate.jsonl", predicate),
-            ("model/behavior.jsonl", behavior),
-            ("model/move.jsonl", moves),
-            file("anchors.jsonl", jsonl::write(&anchors)),
-            file("diagnostics.jsonl", diagnostics_file),
-            (
-                "resolution.json",
-                resolution.as_ref().map(Resolution::to_json),
-            ),
-        ],
+        files,
         units: model.units.len(),
         pins: model.pins.len(),
         sites: resolution.map(|resolution| resolution.all),
         facts,
-        derived,
+        derived: totals,
         diagnostics,
+        stage_three,
+        gaps,
+        anchors,
     }
 }
 
@@ -228,24 +313,25 @@ fn stage_two_files(sites: &Sites, packs: &[PackUse], facts: &Facts) -> ([String;
     (files, totals)
 }
 
-/// Stage 3's files, `entity.jsonl`, `store.jsonl`, `port.jsonl`,
-/// `state_var.jsonl`, `machine.jsonl`, `predicate.jsonl`,
-/// `behavior.jsonl` and `move.jsonl`, with how many records each holds,
-/// and what the checks found in them; the anchors of its records go to
-/// `anchors`.
+/// Stage 3 of the build that found `facts`, `sites` and `files`, each a
+/// path and its text, with what the checks predict from it.
 fn stage_three(
     files: &[(String, String)],
     facts: &Facts,
     sites: &Sites,
-    anchors: &mut Vec<Anchor>,
-) -> ([String; 8], Derived, Vec<Diagnostic>) {
+) -> (Mechanical, Vec<Diagnostic>) {
     let derived = mechanical(facts, &sites.sites);
     let read: Vec<PythonFile> = files
         .iter()
         .map(|(path, text)| PythonFile { path, text })
         .collect();
     let predicted = check(&derived, facts, sites, &read);
-    let totals = Derived {
+    (derived, predicted)
+}
+
+/// How many records of each kind `derived` holds.
+fn totals_of(derived: &Mechanical) -> Derived {
+    Derived {
         entities: derived.entities.len(),
         stores: derived.stores.len(),
         ports: derived.ports.len(),
@@ -254,9 +340,12 @@ fn stage_three(
         predicates: derived.predicates.len(),
         behaviors: derived.behaviors.len(),
         moves: derived.moves.len(),
-    };
-    anchors.extend(derived.anchors);
-    let files = [
+    }
+}
+
+/// The text of each of [`STAGE_THREE`] for `derived`.
+fn stage_three_files(derived: &Mechanical) -> [String; 8] {
+    [
         jsonl::write(&derived.entities),
         jsonl::write(&derived.stores),
         jsonl::write(&derived.ports),
@@ -265,8 +354,7 @@ fn stage_three(
         jsonl::write(&derived.predicates),
         jsonl::write(&derived.behaviors),
         jsonl::write(&derived.moves),
-    ];
-    (files, totals, predicted)
+    ]
 }
 
 #[cfg(test)]

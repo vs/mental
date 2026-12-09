@@ -1,32 +1,29 @@
 //! Compiles a repository's working tree into a model of the system: the
 //! build model of the project in one directory and, when it has no gap, its
 //! reference sites with their outcomes, the pack of each package the sites
-//! reach, found in a store or generated from its declaration, and the facts
-//! of its code, written to `.mental/`.
+//! reach, found in a store or generated from its declaration, the facts of
+//! its code, the records derived from them and what an LLM writes into
+//! those, written to `.mental/`.
 #![deny(clippy::wildcard_enum_match_arm)]
 
+pub mod backend;
 mod build;
-/// The answer cache, here only for its tests until the build asks the LLM.
-#[cfg(test)]
-mod cache;
+pub mod cache;
 mod cli;
-/// The call ledger, here only for its tests until the build asks the LLM.
-#[cfg(test)]
-mod ledger;
+pub mod ledger;
 mod packs;
 mod repo;
+pub mod rounds;
 /// Compiled into the build script, which hashes the source with it; here
 /// only for its tests.
 #[cfg(test)]
 mod source;
-/// Stage 4's tasks and checks, here only for their tests until the build
-/// asks the LLM.
-#[cfg(test)]
-mod stage4;
+pub mod stage4;
 mod store;
 
+use std::ffi::OsString;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use mental_extract::{
@@ -35,7 +32,12 @@ use mental_extract::{
 };
 use mental_model::{BuildUnit, Diagnostic, PackUse};
 
-use crate::build::StageTwo;
+use crate::backend::Llm;
+use crate::build::{StageThree, StageTwo};
+use crate::cache::Cache;
+use crate::ledger::Ledger;
+use crate::rounds::Ran;
+use crate::stage4::Stage4;
 use crate::store::{Found, Stores};
 
 pub use cli::{Cli, Command};
@@ -59,37 +61,57 @@ impl Status {
     }
 }
 
-/// Runs `cli` on the project in `dir` and prints to `out`. `home` is the
-/// user's Mental folder, which holds the user store of packs. A closed
-/// `out`, as when a pipe's reader quits, is not an error.
+/// What `mentalc` reads from its environment.
+pub struct Env {
+    /// The user's Mental folder, which holds the user store of packs.
+    pub home: PathBuf,
+    /// `PATH`, where the `agent-cli` backend finds the agent's CLI.
+    pub path: Option<OsString>,
+    /// `ANTHROPIC_API_KEY`, which the `api` backend calls with.
+    pub api_key: Option<String>,
+}
+
+/// Runs `cli` on the project in `dir`, with `env`, and prints to `out`. A
+/// closed `out`, as when a pipe's reader quits, is not an error.
 ///
 /// # Errors
 ///
 /// When the tool itself fails: a file it cannot read or write, a pack it
 /// cannot store, a name that is not UTF-8 or a symbolic link to source it
-/// does not follow, a project directory whose path is not UTF-8, or a type
-/// checker that cannot open the project or its environment.
+/// does not follow, a project directory whose path is not UTF-8, a type
+/// checker that cannot open the project or its environment, or stage 4's
+/// cache, call ledger or backend, or a task `--offline` finds no answer to
+/// in the cache. No model file is then written.
 ///
 /// # Panics
 ///
 /// When a declaration compiled into `mentalc` does not read, which its
 /// tests rule out.
-pub fn run(cli: &Cli, dir: &Path, home: &Path, out: &mut dyn Write) -> anyhow::Result<Status> {
-    let Command::Build { json } = cli.command;
+pub fn run(cli: &Cli, dir: &Path, env: &Env, out: &mut dyn Write) -> anyhow::Result<Status> {
+    let Command::Build { json, llm, offline } = &cli.command;
     let tree = repo::read(dir)?;
     let members = tree.members();
     let (model, diagnostics) = build_model(&tree.files(&members));
     let stage_two = if build::ready(&diagnostics) {
-        Some(stage_two(dir, home, &tree.path, &model)?)
+        Some(stage_two(dir, &env.home, &tree.path, &model)?)
     } else {
         None
     };
-    let built = build::build(model, diagnostics, stage_two);
+    let mut built = build::build(model, diagnostics, stage_two);
+    let asked = match &built.stage_three {
+        Some(stage_three) => {
+            let readme = tree.readme.as_deref();
+            let Ran { outcome, asked } = stage_four(dir, env, llm, *offline, stage_three, readme)?;
+            built.finish(outcome);
+            Some(asked)
+        }
+        None => None,
+    };
     repo::write(dir, &built.files)?;
-    let printed = if json {
+    let printed = if *json {
         cli::print_json(out, &built.diagnostics)
     } else {
-        cli::print_text(out, &built)
+        cli::print_text(out, &built, asked.as_ref())
     };
     match printed {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
@@ -97,6 +119,30 @@ pub fn run(cli: &Cli, dir: &Path, home: &Path, out: &mut dyn Write) -> anyhow::R
         }
         Ok(()) | Err(_) => Ok(built.status()),
     }
+}
+
+/// Stage 4 of `three`, the project in `dir` with `readme`: its answers from
+/// the cache in `.mental/`, else from the backend `llm` picks, which
+/// `offline` forbids.
+fn stage_four(
+    dir: &Path,
+    env: &Env,
+    llm: &Llm,
+    offline: bool,
+    three: &StageThree,
+    readme: Option<&str>,
+) -> anyhow::Result<Ran> {
+    let stage = Stage4::new(&three.system, &three.derived, &three.files, readme);
+    let mental = dir.join(".mental");
+    let mut ledger = Ledger::open(&mental)?;
+    let mut backend = backend::open(llm, dir, env)?;
+    rounds::run(
+        stage,
+        &mut *backend,
+        &Cache::open(&mental),
+        &mut ledger,
+        offline,
+    )
 }
 
 /// Stage 2 of every build unit of `model`, in the project in `dir`, whose

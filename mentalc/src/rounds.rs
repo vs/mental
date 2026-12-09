@@ -1,0 +1,175 @@
+//! The round driver (specification 9.3): asks stage 4's tasks round by
+//! round, from the cache first and the backend for the rest, logs each call
+//! in the ledger and keeps each accepted item in the cache.
+
+use std::collections::BTreeSet;
+
+use anyhow::bail;
+use mental_model::Diagnostic;
+
+use crate::backend::{Attempt, Backend, Outcome};
+use crate::cache::{Cache, canonical};
+use crate::ledger::{Item, KnownBy, Ledger, Line, Verdict};
+use crate::stage4::{Accepted, Finished, Role, Stage4, Task, template};
+
+/// What running stage 4 gave.
+#[derive(Debug)]
+pub struct Ran {
+    /// Every name, summary and term, or a diagnostic per unit that no
+    /// answer passed.
+    pub outcome: Result<Finished, Vec<Diagnostic>>,
+    pub asked: Asked,
+}
+
+/// How stage 4 got its answers.
+#[derive(Debug, Default, PartialEq)]
+pub struct Asked {
+    /// The tasks asked, a repair not counted.
+    pub tasks: usize,
+    /// The tasks a cached answer settled.
+    pub cached: usize,
+    /// The calls to the backend, repairs included.
+    pub calls: usize,
+    pub repairs: usize,
+    pub tokens: u64,
+    pub cost_usd: f64,
+    /// Why each cached answer that failed its checks was asked again.
+    pub misses: Vec<String>,
+}
+
+/// Runs `stage` to its end: each round's tasks from `cache`, a cached
+/// answer checked again, and the rest from `backend`. Each call gets a
+/// line in `ledger`, after its answer is kept and before its accepted
+/// items are, so a record's `call` always names a line. With `offline`,
+/// a task the cache cannot settle is an error.
+///
+/// # Errors
+///
+/// When the cache, the ledger or the backend fails, or `offline` and a
+/// task's cached answer is missing or fails its checks.
+///
+/// # Panics
+///
+/// When `backend` does not give one attempt per task of its round, in its
+/// order.
+pub fn run(
+    mut stage: Stage4,
+    backend: &mut dyn Backend,
+    cache: &Cache,
+    ledger: &mut Ledger,
+    offline: bool,
+) -> anyhow::Result<Ran> {
+    let mut asked = Asked::default();
+    let mut looked_up = BTreeSet::new();
+    loop {
+        let round = stage.ready_tasks();
+        if round.is_empty() {
+            break;
+        }
+        let first_asked = (round.iter()).filter(|task| task.role != Role::Repair);
+        for task in first_asked.filter(|task| looked_up.insert(task.key.clone())) {
+            asked.tasks += 1;
+            let Some(answer) = cache.get(&task.key)? else {
+                if offline {
+                    bail!(
+                        "`--offline` forbids every LLM call, and the cache has no answer to {}; \
+                         build without `--offline` to ask it",
+                        task.about()
+                    );
+                }
+                continue;
+            };
+            let failures = stage.recheck(task, &answer);
+            if failures.is_empty() {
+                asked.cached += 1;
+                continue;
+            }
+            let failed: Vec<&str> = failures.iter().map(|failure| &*failure.message).collect();
+            let miss = format!(
+                "the cached answer to {} fails its checks now: {}",
+                task.about(),
+                failed.join("; ")
+            );
+            if offline {
+                bail!("{miss}; build without `--offline` to ask it again");
+            }
+            asked.misses.push(format!("{miss}; asked again"));
+        }
+        let open: Vec<Task> = (stage.ready_tasks().into_iter())
+            .filter(|task| round.iter().any(|asked| asked.key == task.key))
+            .collect();
+        if open.is_empty() {
+            continue;
+        }
+        let attempts = backend.answer(&open)?;
+        assert_eq!(
+            attempts.len(),
+            open.len(),
+            "a backend gives one attempt per task of its round"
+        );
+        for (task, attempt) in open.iter().zip(attempts) {
+            assert_eq!(
+                attempt.task, task.key,
+                "a backend answers its round in order"
+            );
+            asked.calls += 1;
+            asked.repairs += usize::from(task.role == Role::Repair);
+            let tokens = attempt.tokens;
+            asked.tokens += tokens.input + tokens.cached + tokens.output;
+            asked.cost_usd += attempt.cost_usd;
+            let (answer, accepted) = match &attempt.outcome {
+                Outcome::Answered(answer) => {
+                    (Some(cache.keep(answer)?), stage.accept(task, answer))
+                }
+                Outcome::Failed(reason) => {
+                    stage.fail(task, reason);
+                    (None, Accepted::default())
+                }
+            };
+            ledger.append(&line(task, &attempt, backend.name(), answer, &accepted))?;
+            for (key, own) in &accepted.items {
+                cache.put(key, own)?;
+            }
+        }
+    }
+    Ok(Ran {
+        outcome: stage.finish(),
+        asked,
+    })
+}
+
+/// The ledger line of `attempt`, `backend`'s call to `task`, whose answer
+/// is kept under the hash `answer`, when it gave one, and gave `accepted`.
+fn line(
+    task: &Task,
+    attempt: &Attempt,
+    backend: &str,
+    answer: Option<String>,
+    accepted: &Accepted,
+) -> Line {
+    let items = accepted.items.iter().map(|(key, own)| Item {
+        key: key.clone(),
+        answer: canonical(own).1,
+    });
+    let checks = accepted.failures.iter().map(|failure| Verdict {
+        check: failure.check,
+        failure: failure.message.clone(),
+    });
+    Line {
+        role: task.role,
+        backend: backend.to_owned(),
+        model: (attempt.model.clone()).unwrap_or_else(|| task.model.to_owned()),
+        model_known_by: match attempt.model {
+            Some(_) => KnownBy::Reported,
+            None => KnownBy::Requested,
+        },
+        template: template(task.role),
+        units: vec![task.key.clone()],
+        answer,
+        items: items.collect(),
+        records: task.subject.clone(),
+        checks: checks.collect(),
+        tokens: attempt.tokens,
+        cost_usd: attempt.cost_usd,
+    }
+}

@@ -22,7 +22,7 @@
 mentalc/
   src/
     main.rs           thin: parse args, find the Mental folder, call run, report    [edge: stdio, env, exit]
-    lib.rs            pub fn run(cli: &Cli, dir: &Path, home: &Path, out: &mut dyn Write) -> anyhow::Result<Status>
+    lib.rs            pub fn run(cli: &Cli, dir: &Path, env: &Env, out: &mut dyn Write) -> anyhow::Result<Status>
     cli.rs            clap derive; human and JSON rendering                         [edge: stdout]
     config.rs         mentalc.toml -> Config (role -> backend and LLM, repair cap)
     repo.rs           RepoSnapshot: reads files, writes `.mental/`                  [edge: fs]
@@ -41,15 +41,16 @@ mentalc/
                       snapshots/: the rendered tasks of report-jobs (C25)
     cache.rs          canonical answers by hash, and an entry per accepted item     [edge: fs]
     ledger.rs         calls.jsonl, a line per call                                  [edge: fs]
-    backend.rs        trait Backend
+    rounds.rs         the round driver: each task from the cache, the rest from the backend
+    backend.rs        trait Backend, Attempt, and Llm, the backend `--llm` picks
     backend/agent_cli.rs  the agent-cli backend: Claude Code headless, a process per call [edge: process]
     backend/api.rs    the api backend: a Message Batch per round over HTTP          [edge: network]
-    backend/replay.rs answers only from stored answers, read through cache.rs
+    backend/replay.rs the replay backend: a file's answers, by role and subject     [edge: fs]
     mcp.rs            serve(reader: impl BufRead, writer: impl Write)
   build.rs            the build script: hashes the source into a pack's generator     [edge: fs]
   prompts/            <name>.md templates (system, vocabulary, name, summarize, repair), embedded with include_str!
   prompts.lock        template -> (version, blake3 hash)
-  tests/              cli.rs  mcp.rs  report_jobs.rs  fixtures/<repo>/answers/
+  tests/              cli.rs  mcp.rs  report_jobs.rs  run.rs  stage4.rs
 ```
 
 The static checks (structural, anchor, atomicity, composition and machine) come from `extract::checks` ([M12](model.md#m12-checking-is-one-pure-pass-that-never-stops-early)); phase 2 is `extract::extract`. `build.rs` returns the model files as bytes and writes nothing; `repo.rs` writes them to `.mental/model/`.
@@ -93,7 +94,7 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C5. The backend is synchronous
 
-- **Rule:** `trait Backend { fn caps(&self) -> Caps; fn complete(&self, round: &[RenderedTask]) -> Vec<Result<RawAnswer, BackendError>>; }`, one result per task in the round's order, implemented by the push backends of version one, `agent-cli`, `api` and `replay`. The `agent` backend implements nothing: it is the CLI and MCP surface over `ready_tasks` and `accept`. `agent-cli` runs its calls one after another, each a `claude` process started with the flags of spec 9.3 in a fresh empty temporary directory, with a time limit of 10 min per process: on the limit the process is killed and the task gets a `BackendError` that says which limit was hit. A missing `claude` binary, a failed sign-in, a non-zero exit or output that is not the expected JSON is a `BackendError` that names the fix (install Claude Code, run `claude` once to sign in, or rerun to reuse every answer already cached).
+- **Rule:** `trait Backend { fn name(&self) -> &'static str; fn answer(&mut self, round: &[Task]) -> Result<Vec<Attempt>, BackendError>; }`, one attempt per task in the round's order, each an answer or the reason the call gave none, with its tokens and cost; a `BackendError` is a backend that cannot answer at all. It is implemented by the push backends of version one, `agent-cli`, `api` and `replay`. The `agent` backend implements nothing: it is the CLI and MCP surface over `ready_tasks` and `accept`. `agent-cli` runs its calls one after another, each a `claude` process started with the flags of spec 9.3 in a fresh empty temporary directory, with a time limit of 10 min per process: on the limit the process is killed and the task gets a `BackendError` that says which limit was hit. A missing `claude` binary, a failed sign-in, a non-zero exit or output that is not the expected JSON is a `BackendError` that names the fix (install Claude Code, run `claude` once to sign in, or rerun to reuse every answer already cached).
 - **Why:** 15 calls per build need no concurrency, and an async runtime would add dozens of crates. A round, not a task, is the unit so that `api` can send it as one batch and `agent-cli` can pack small tasks. Accepted and written into spec 9.3.
 - **Source:** [rmcp `Cargo.toml`, tokio mandatory][rmcp-cargo]; spec 9.1 cost estimate (F-S10).
 - **Enforced by:** tidy tests `banned_crates` and `no_async`; `agent-cli` tests that put a stub `claude` on `PATH` which answers, exits non-zero, prints malformed JSON or never exits (with the limit passed in short), and a test with no `claude` on `PATH`.
@@ -169,10 +170,10 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C15. The ledger is append-only and crash-safe
 
-- **Rule:** every call, failed and repair calls included, appends exactly one complete JSON line to `calls.jsonl` (one `write_all`, then `sync_data`) after its answer is kept and before its items are cached; answers are stored by their canonical hash in `.mental/answers/`, never inline; a line that does not read, as a torn last line, is a `LedgerError` naming the ledger and the line when the ledger is opened, which exits 2. A line names each accepted item's cache key and answer hash, so every record's `call` names a hash the ledger holds. A line names the key of each unit it asked for, and a unit's repair count is `Ledger::attempts`: the lines that asked for it without passing it since it last passed.
+- **Rule:** every call, failed and repair calls included, appends exactly one complete JSON line to `calls.jsonl` (one `write_all`, then `sync_data`) after its answer is kept and before its items are cached; answers are stored by their canonical hash in `.mental/answers/`, never inline; a line that does not read, as a torn last line, is a `LedgerError` naming the ledger and the line when the ledger is opened, which exits 2. A line names each accepted item's cache key and answer hash, so every record's `call` names a hash the ledger holds. A line names the key of the unit it asked for, and its checks list only the failures. The ledger is never read back to count a unit's tries: `Stage4` counts them per build.
 - **Why:** audit and LLM comparison (spec 9.4), and crash safety for the pull backend.
 - **Source:** [Codex rollout recorder][codex-rollout]; Aider `--llm-history-file`.
-- **Enforced by:** ledger unit tests (one whole line per append; a torn last line, a line that does not read and a failed append or sync each name the ledger; attempts count a unit's failed lines, a packed call's for the units it failed only); the property test that any ledger text opens or names the ledger; property test with crash and reopen ([C23](#c23-the-pull-protocol-is-tested-at-three-layers)); test that the ledger line count equals the number of backend calls; each ledger line deserializes into a `deny_unknown_fields` struct.
+- **Enforced by:** ledger unit tests (one whole line per append; a torn last line, a line that does not read and a failed append or sync each name the ledger); the property test that any ledger text opens or names the ledger; property test with crash and reopen ([C23](#c23-the-pull-protocol-is-tested-at-three-layers)); `tests/stage4.rs`'s test that the ledger line count equals the number of backend calls and that every record's `call` names an item of a line; each ledger line deserializes into a `deny_unknown_fields` struct.
 
 ### MCP and CLI
 
@@ -208,7 +209,7 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C20. Tests never call a live model
 
-- **Rule:** tests use the `replay` backend (answers looked up by cache key in `tests/fixtures/<repo>/answers/`, an error on any miss) or a scripted backend with hand-written answers, including invalid answers for every check kind (bad anchor, missing obligation, overlapping guards, unknown field, invented ID). Recording is an explicit step that needs an LLM key and fails without one.
+- **Rule:** tests use the `replay` backend (`--llm replay=<file>`: answers looked up by role and subject in a file of `{"role","subject","answer"}` lines, such as `examples/report-jobs/answers.jsonl`, an error on any miss) or a scripted backend with hand-written answers, including invalid answers for every check kind (bad anchor, missing obligation, overlapping guards, unknown field, invented ID). Recording is an explicit step that needs an LLM key and fails without one.
 - **Why:** sampling parameters are rejected, so recorded answers are the only source of determinism; every repair path must be covered without a model.
 - **Source:** [Specula deterministic fixture adapter][specula-adapter]; [SysMoBench `ExistSpecAdapter`][smb-exist]; [Codex snapshot normalization][codex-normalize].
 - **Enforced by:** CI has no API key and no network; 100% diff coverage on `check/`, `repair.rs`, `cache.rs`, `ledger.rs`.
@@ -236,7 +237,7 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C24. The golden report-jobs build
 
-- **Rule:** `mentalc build --offline` on `examples/report-jobs` with the committed answers succeeds; the produced model matches the hand-written reference at `examples/report-jobs/model/`, for every kind written so far ([T6](testing.md#t6-the-golden-is-never-a-snapshot)), under a written comparison rule; the four findings of spec 8.2 are asserted by `Code` and anchor; a second test applies the one-line fix and asserts that exactly the expected units recompile. The test also runs on a release build.
+- **Rule:** `mentalc build --llm replay=answers.jsonl` on `examples/report-jobs` with the committed answers succeeds, and a second build with `--offline` writes the same model; the produced model matches the hand-written reference at `examples/report-jobs/model/`, for every kind written so far ([T6](testing.md#t6-the-golden-is-never-a-snapshot)), under a written comparison rule; the four findings of spec 8.2 are asserted by `Code` and anchor; a second test applies the one-line fix and asserts that exactly the expected units recompile. The test also runs on a release build.
 - **Why:** the findings of spec 8.2 and the incremental rebuild of spec 9.4 become regression tests; the reference is a specification, so tooling never rewrites it ([T6](testing.md#t6-the-golden-is-never-a-snapshot)).
 - **Source:** spec 8.2, 9.4, 14.2 and F-S10; [SQLite as-delivered testing][sqlite-testing].
 - **Enforced by:** `tests/report_jobs.rs`, in debug and release CI jobs.

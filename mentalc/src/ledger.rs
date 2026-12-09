@@ -35,6 +35,8 @@ pub struct Line {
     /// What the task asks about: the system, the records it names, or the
     /// behavior it summarizes.
     pub records: Vec<Id>,
+    /// Each check the answer failed: none when every item passed, or the
+    /// call gave no answer.
     pub checks: Vec<Verdict>,
     pub tokens: Tokens,
     pub cost_usd: f64,
@@ -70,11 +72,10 @@ pub struct Item {
 #[serde(deny_unknown_fields)]
 pub struct Verdict {
     pub check: Check,
-    pub passed: bool,
-    pub failure: Option<String>,
+    pub failure: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tokens {
     pub input: u64,
@@ -85,7 +86,6 @@ pub struct Tokens {
 #[derive(Debug)]
 pub struct Ledger {
     path: PathBuf,
-    lines: Vec<Line>,
 }
 
 #[derive(Debug)]
@@ -139,8 +139,8 @@ impl fmt::Display for LedgerError {
 impl std::error::Error for LedgerError {}
 
 impl Ledger {
-    /// The ledger in `mental`, the project's `.mental/` folder, with every
-    /// line it holds; empty when it is not there yet.
+    /// The ledger in `mental`, the project's `.mental/` folder, once every
+    /// line it holds reads; empty when it is not there yet.
     ///
     /// # Errors
     ///
@@ -153,27 +153,23 @@ impl Ledger {
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(LedgerError::Unreadable { path, error }),
         };
-        let mut lines = Vec::new();
         for (index, line) in text.split_inclusive('\n').enumerate() {
             let read = match line.strip_suffix('\n') {
-                Some(line) => {
-                    serde_json::from_str(line).map_err(|error| format!("does not read ({error})"))
-                }
+                Some(line) => serde_json::from_str::<Line>(line)
+                    .map(drop)
+                    .map_err(|error| format!("does not read ({error})")),
                 None => Err("does not end its line".to_owned()),
             };
-            match read {
-                Ok(line) => lines.push(line),
-                Err(reason) => {
-                    let number = index + 1;
-                    return Err(LedgerError::Torn {
-                        path,
-                        number,
-                        reason,
-                    });
-                }
+            if let Err(reason) = read {
+                let number = index + 1;
+                return Err(LedgerError::Torn {
+                    path,
+                    number,
+                    reason,
+                });
             }
         }
-        Ok(Ledger { path, lines })
+        Ok(Ledger { path })
     }
 
     /// Appends `line` with one write, so a crash leaves it whole or torn,
@@ -182,7 +178,8 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// When the ledger cannot be written; the line is then not counted.
+    /// When the ledger cannot be written; the build then stops before it
+    /// writes the cache entries of the line's items.
     ///
     /// # Panics
     ///
@@ -206,22 +203,7 @@ impl Ledger {
             .map_err(|error| LedgerError::Unwritable {
                 path: self.path.clone(),
                 error,
-            })?;
-        self.lines.push(line.clone());
-        Ok(())
-    }
-
-    /// The calls that asked for the unit keyed `unit_key` and did not pass
-    /// it, since it last passed: the attempts a repair counts against its
-    /// unit's cap.
-    pub fn attempts(&self, unit_key: &str) -> usize {
-        let accepted = |line: &Line| line.items.iter().any(|item| item.key == unit_key);
-        (self.lines.iter())
-            .filter(|line| line.units.iter().any(|unit| unit == unit_key))
-            .fold(
-                0,
-                |failed, line| if accepted(line) { 0 } else { failed + 1 },
-            )
+            })
     }
 }
 

@@ -34,11 +34,14 @@ fn line(unit: &str, passed: bool) -> Line {
             Vec::new()
         },
         records: vec![Id::parse("reports/api/beh:get-report").unwrap()],
-        checks: vec![Verdict {
-            check: Check::Agreement,
-            passed,
-            failure: (!passed).then(|| "agreement: list `send-report`".to_owned()),
-        }],
+        checks: if passed {
+            Vec::new()
+        } else {
+            vec![Verdict {
+                check: Check::Agreement,
+                failure: "agreement: list `send-report`".to_owned(),
+            }]
+        },
         tokens: Tokens {
             input: 1200,
             cached: 1000,
@@ -93,7 +96,8 @@ fn append_writes_one_whole_line() {
         written[0]
     );
     assert!(written[1].contains("\"answer\":null"), "{}", written[1]);
-    assert_eq!(Ledger::open(&mental).unwrap().lines, [first, second]);
+    assert_eq!(serde_json::from_str::<Line>(written[1]).unwrap(), second);
+    Ledger::open(&mental).unwrap();
 }
 
 #[test]
@@ -107,8 +111,7 @@ fn a_role_is_written_as_its_word() {
 #[test]
 fn a_ledger_not_yet_written_is_empty() {
     let (mental, _dir) = mental();
-    let ledger = Ledger::open(&mental).unwrap();
-    assert_eq!(ledger.lines, Vec::<Line>::new());
+    Ledger::open(&mental).unwrap();
     assert!(!mental.exists());
 }
 
@@ -161,7 +164,7 @@ fn an_unreadable_ledger_is_an_error_naming_it() {
 }
 
 #[test]
-fn a_failed_append_is_an_error_naming_the_ledger_and_keeps_no_line() {
+fn a_failed_append_is_an_error_naming_the_ledger() {
     let (mental, dir) = mental();
     let path = mental.join("calls.jsonl");
     let mut ledger = Ledger::open(&mental).unwrap();
@@ -171,7 +174,6 @@ fn a_failed_append_is_an_error_naming_the_ledger_and_keeps_no_line() {
         message.starts_with("cannot append to the call ledger"),
         "{message}"
     );
-    assert_eq!(ledger.attempts("a"), 0);
 
     let mental = dir.path().join("file");
     let mut ledger = Ledger::open(&mental).unwrap();
@@ -194,44 +196,9 @@ fn a_cost_that_is_not_a_number_is_a_bug() {
     let _ = ledger.append(&line);
 }
 
-#[test]
-fn attempts_counts_the_failed_lines_of_a_unit() {
-    let (mental, _dir) = mental();
-    let mut ledger = Ledger::open(&mental).unwrap();
-    for line in [
-        line("a", false),
-        no_answer("a"),
-        line("b", false),
-        line("c", false),
-        line("c", true),
-        line("c", false),
-    ] {
-        ledger.append(&line).unwrap();
-    }
-    assert_eq!(ledger.attempts("a"), 2);
-    assert_eq!(ledger.attempts("b"), 1);
-    assert_eq!(ledger.attempts("c"), 1, "a pass starts the count again");
-    assert_eq!(ledger.attempts("d"), 0);
-    assert_eq!(Ledger::open(&mental).unwrap().attempts("a"), 2);
-}
-
-#[test]
-fn a_packed_call_counts_a_failure_only_for_the_units_it_failed() {
-    let (mental, _dir) = mental();
-    let mut ledger = Ledger::open(&mental).unwrap();
-    let packed = Line {
-        units: vec!["a".to_owned(), "b".to_owned()],
-        ..line("a", true)
-    };
-    ledger.append(&line("a", false)).unwrap();
-    ledger.append(&packed).unwrap();
-    assert_eq!(ledger.attempts("a"), 0);
-    assert_eq!(ledger.attempts("b"), 1);
-}
-
 #[cfg(unix)]
 #[test]
-fn a_failed_sync_is_an_error_naming_the_ledger_and_keeps_no_line() {
+fn a_failed_sync_is_an_error_naming_the_ledger() {
     let (mental, _dir) = mental();
     let path = mental.join("calls.jsonl");
     fs::create_dir_all(&mental).unwrap();
@@ -242,7 +209,6 @@ fn a_failed_sync_is_an_error_naming_the_ledger_and_keeps_no_line() {
         message.starts_with("cannot append to the call ledger"),
         "{message}"
     );
-    assert_eq!(ledger.attempts("a"), 0);
 }
 
 proptest! {
@@ -253,7 +219,7 @@ proptest! {
         let path = mental.join("calls.jsonl");
         fs::write(&path, &text).unwrap();
         match Ledger::open(&mental) {
-            Ok(ledger) => prop_assert!(ledger.lines.is_empty() && text.is_empty()),
+            Ok(_) => prop_assert!(text.is_empty()),
             Err(error) => {
                 naming(&error, &path);
             }

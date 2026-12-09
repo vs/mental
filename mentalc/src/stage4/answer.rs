@@ -26,14 +26,14 @@ pub(crate) struct CaseAnswer {
 }
 
 /// The project's vocabulary: the words its people use for what it does.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct VocabularyAnswer {
     pub terms: Vec<TermAnswer>,
 }
 
 /// One term of the vocabulary, with whole lines of code that use it.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TermAnswer {
     /// The word or short phrase, as the project writes it.
