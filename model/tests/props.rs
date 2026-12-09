@@ -718,6 +718,8 @@ fn predicate() -> impl Strategy<Value = Predicate> {
     let from = prop_oneof![
         id().prop_map(PredicateFrom::Obligation),
         (id(), text()).prop_map(|(effect, text)| PredicateFrom::Filter { effect, text }),
+        (id(), external()).prop_map(|(node, exception)| PredicateFrom::Raises { node, exception }),
+        id().prop_map(PredicateFrom::Turns),
     ];
     (id(), from).prop_map(|(id, from)| Predicate { id, from })
 }

@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use mental_model::{Edge, EdgeWhen, Evidence, Id, IsolationFrom, IsolationLevel, Move, Verdict};
+use mental_model::{
+    Edge, EdgeWhen, Evidence, Id, IsolationFrom, IsolationLevel, Move, Predicate, PredicateFrom,
+    Verdict,
+};
 
 use super::super::Mechanical;
 use crate::mechanical::machines::tests::{
@@ -542,6 +545,27 @@ fn a_closing_node_raises_what_its_evidence_raises_to_the_handler_that_takes_it()
             to: Some(node("handler-error")),
             when: Some(EdgeWhen::Raises(frame_error())),
         }]
+    );
+    let commit = mechanical.behaviors[0]
+        .nodes
+        .iter()
+        .find(|found| found.id == node("callee-s-commit"))
+        .expect("the commit is a node");
+    let predicate =
+        Id::parse("app/worker/pred:app-jobs-build-callee-s-commit-raises-error").unwrap();
+    assert_eq!(commit.decides, BTreeSet::from([predicate.clone()]));
+    assert_eq!(
+        mechanical
+            .predicates
+            .iter()
+            .find(|found| found.id == predicate),
+        Some(&Predicate {
+            id: predicate,
+            from: PredicateFrom::Raises {
+                node: node("callee-s-commit"),
+                exception: frame_error(),
+            },
+        })
     );
 }
 

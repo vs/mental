@@ -951,7 +951,7 @@ fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
                 generate_report.edges.len(),
                 decided.len()
             ),
-            (25, 36, 7)
+            (25, 36, 11)
         );
         let on_a_node: BTreeSet<&Id> = derived
             .behaviors

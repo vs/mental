@@ -310,13 +310,13 @@ fn an_effect_is_one_node() {
     assert_eq!(
         nodes(behavior),
         [
-            "callee-send-0 Send",
+            "callee-send-0 Send callee-send-0-raises-lost callee-send-0-raises-timeout",
             "handler-oserror Handler",
             "handler-timeout Handler",
-            "callee-send-1 Send",
+            "callee-send-1 Send callee-send-1-raises-lost callee-send-1-raises-timeout",
             "callee-close Flush",
             "handler-exception Handler",
-            "callee-send-2 Send",
+            "callee-send-2 Send callee-send-2-raises-lost callee-send-2-raises-timeout",
             "handler Handler",
         ]
     );
@@ -340,6 +340,206 @@ fn an_effect_is_one_node() {
             "handler-timeout -> callee-send-1",
         ]
     );
+}
+
+/// The predicates derived, one canonical line each.
+fn predicates(mechanical: &Mechanical) -> String {
+    jsonl::write(&mechanical.predicates)
+}
+
+/// The quote of the anchor of each predicate, in the order of their IDs.
+fn predicate_anchors(mechanical: &Mechanical) -> Vec<&str> {
+    let mut anchored: Vec<(&Id, &str)> = mechanical
+        .anchors
+        .iter()
+        .filter(|anchor| anchor.id.as_str().contains("/pred:"))
+        .map(|anchor| (&anchor.id, anchor.quote.as_str()))
+        .collect();
+    anchored.sort_unstable();
+    anchored.into_iter().map(|(_, quote)| quote).collect()
+}
+
+#[test]
+fn an_exception_edge_out_of_an_effect_gets_a_raises_predicate_its_node_decides() {
+    let mechanical = derived(
+        &[
+            TASK_BUILD.to_owned(),
+            effect("callee-send", "send", &format!(r#","raises":[{TIMEOUT}]"#)),
+            effect("callee-put", "write", &format!(r#","raises":[{LOST}]"#)),
+            ob("handler-timeout", "handler"),
+            handler_type(
+                "handler-type-timeout",
+                &format!(r#"{{"external":{TIMEOUT}}}"#),
+            ),
+            flow(
+                "build",
+                r#"[
+            {"try":{"body":[{"effect":"effect:callee-send"}],"handlers":[
+                {"ob":"ob:handler-timeout","types":["site:handler-type-timeout"]}
+            ]}},
+            {"effect":"effect:callee-put"}
+        ]"#,
+            ),
+        ]
+        .join("\n"),
+    );
+    let behavior = behavior(&mechanical);
+    assert_eq!(
+        nodes(behavior),
+        [
+            "callee-send Send callee-send-raises-timeout",
+            "handler-timeout Handler",
+            "callee-put Write callee-put-raises-lost",
+        ]
+    );
+    assert_eq!(
+        edges(behavior),
+        [
+            "- -> callee-send",
+            "callee-put -> -",
+            "callee-put -> - raises Lost",
+            "callee-send -> callee-put",
+            "callee-send -> handler-timeout raises Timeout",
+            "handler-timeout -> callee-put",
+        ]
+    );
+    assert_eq!(
+        predicates(&mechanical),
+        format!(
+            r#"{{"id":"app/worker/pred:app-jobs-build-callee-put-raises-lost","from":{{"raises":{{"node":"app/worker/beh:build/n:callee-put","exception":{LOST}}}}}}}
+{{"id":"app/worker/pred:app-jobs-build-callee-send-raises-timeout","from":{{"raises":{{"node":"app/worker/beh:build/n:callee-send","exception":{TIMEOUT}}}}}}}
+"#
+        )
+    );
+    assert_eq!(
+        predicate_anchors(&mechanical),
+        [
+            "app/unit:app/effect:app-jobs-build-callee-put",
+            "app/unit:app/effect:app-jobs-build-callee-send",
+        ]
+    );
+}
+
+#[test]
+fn two_exceptions_out_of_one_effect_get_two_predicates() {
+    let mechanical = derived(
+        &[
+            TASK_BUILD.to_owned(),
+            effect(
+                "callee-send",
+                "send",
+                &format!(r#","raises":[{LOST},{TIMEOUT}]"#),
+            ),
+            flow("build", r#"[{"effect":"effect:callee-send"}]"#),
+        ]
+        .join("\n"),
+    );
+    assert_eq!(
+        nodes(behavior(&mechanical)),
+        ["callee-send Send callee-send-raises-lost callee-send-raises-timeout"]
+    );
+    assert_eq!(mechanical.predicates.len(), 2);
+}
+
+/// Two exceptions of one name from two modules, each its own fork, get two
+/// predicates: one ID would hold only the last.
+#[test]
+fn two_exceptions_of_one_name_out_of_one_effect_are_counted() {
+    let other =
+        r#"{"package":{"pin":"app/unit:app/pin:frame"},"module":"frame.other","name":"Lost"}"#;
+    let mechanical = derived(
+        &[
+            TASK_BUILD.to_owned(),
+            effect(
+                "callee-send",
+                "send",
+                &format!(r#","raises":[{LOST},{other}]"#),
+            ),
+            flow("build", r#"[{"effect":"effect:callee-send"}]"#),
+        ]
+        .join("\n"),
+    );
+    assert_eq!(
+        predicates(&mechanical),
+        format!(
+            r#"{{"id":"app/worker/pred:app-jobs-build-callee-send-raises-lost-0","from":{{"raises":{{"node":"app/worker/beh:build/n:callee-send","exception":{LOST}}}}}}}
+{{"id":"app/worker/pred:app-jobs-build-callee-send-raises-lost-1","from":{{"raises":{{"node":"app/worker/beh:build/n:callee-send","exception":{other}}}}}}}
+"#
+        )
+    );
+}
+
+#[test]
+fn a_loop_gets_a_turns_predicate_its_node_decides() {
+    let mechanical = derived(
+        &[
+            TASK_BUILD.to_owned(),
+            ob("loop-while-more", "loop"),
+            ob("loop-for-item-in-items", "loop"),
+            effect("callee-put", "write", ""),
+            flow(
+                "build",
+                r#"[
+            {"loop":{"ob":"ob:loop-while-more","body":[
+                {"loop":{"ob":"ob:loop-for-item-in-items","body":[{"effect":"effect:callee-put"}]}}
+            ]}}
+        ]"#,
+            ),
+        ]
+        .join("\n"),
+    );
+    assert_eq!(
+        nodes(behavior(&mechanical)),
+        [
+            "loop-while-more Loop loop-while-more-turns",
+            "loop-for-item-in-items Loop loop-for-item-in-items-turns",
+            "callee-put Write",
+        ]
+    );
+    assert_eq!(
+        predicates(&mechanical),
+        r#"{"id":"app/worker/pred:app-jobs-build-loop-for-item-in-items-turns","from":{"turns":"app/worker/beh:build/n:loop-for-item-in-items"}}
+{"id":"app/worker/pred:app-jobs-build-loop-while-more-turns","from":{"turns":"app/worker/beh:build/n:loop-while-more"}}
+"#
+    );
+    assert_eq!(
+        predicate_anchors(&mechanical),
+        [
+            "app/unit:app/ob:app-jobs-build-loop-for-item-in-items",
+            "app/unit:app/ob:app-jobs-build-loop-while-more",
+        ]
+    );
+}
+
+/// A `raise` is an exit: where it goes is not decided at it.
+#[test]
+fn a_raise_statement_is_no_raises_predicate() {
+    let mechanical = derived(
+        &[
+            TASK_BUILD.to_owned(),
+            ob("exit-raise", "exit"),
+            ob("handler", "handler"),
+            flow(
+                "build",
+                r#"[
+            {"try":{"body":[{"raise":"ob:exit-raise"}],"handlers":[{"ob":"ob:handler"}]}}
+        ]"#,
+            ),
+        ]
+        .join("\n"),
+    );
+    let behavior = behavior(&mechanical);
+    assert_eq!(nodes(behavior), ["exit-raise Exit", "handler Handler"]);
+    assert_eq!(
+        edges(behavior),
+        [
+            "- -> exit-raise",
+            "exit-raise -> - Raise",
+            "exit-raise -> handler Raise",
+            "handler -> -",
+        ]
+    );
+    assert_eq!(mechanical.predicates, []);
 }
 
 /// A call of a function with no steps, which has no flow, is no node, and
@@ -476,16 +676,8 @@ fn a_predicate_slug_comes_from_its_symbols() {
             "app/worker/pred:app-jobs-build-condition-item-count-1",
         ]
     );
-    let mut anchored: Vec<(&Id, &str)> = mechanical
-        .anchors
-        .iter()
-        .filter(|anchor| anchor.id.as_str().contains("/pred:"))
-        .map(|anchor| (&anchor.id, anchor.quote.as_str()))
-        .collect();
-    anchored.sort_unstable();
-    let anchored: Vec<&str> = anchored.into_iter().map(|(_, quote)| quote).collect();
     assert_eq!(
-        anchored,
+        predicate_anchors(&mechanical),
         [
             "app/unit:app/effect:app-jobs-build-callee-query-filter-all",
             "app/unit:app/ob:app-jobs-build-condition-item-count-1",

@@ -1,6 +1,6 @@
 use mental_model::{
-    Edge, Evidence, Id, IsolationFrom, IsolationLevel, Port, PortKind, PortOn, Predicate,
-    PredicateFrom, StandsFor, Transition, TransitionFrom, Verdict,
+    Edge, Evidence, External, Id, IsolationFrom, IsolationLevel, Package, Port, PortKind, PortOn,
+    Predicate, PredicateFrom, StandsFor, Transition, TransitionFrom, Verdict,
 };
 
 use crate::checks::tests::{Built, Fixture, MACHINE, fact, id};
@@ -117,7 +117,7 @@ const MOVE: &str = "s/worker/beh:work/move:commit";
 const GONE_NODE: &str = "s/worker/beh:work/n:gone";
 const GONE_VAR: &str = "s/db/store:job/var:gone";
 
-const ROWS: [Row; 25] = [
+const ROWS: [Row; 27] = [
     (
         "s/db/store:job",
         "stored class",
@@ -189,6 +189,25 @@ const ROWS: [Row; 25] = [
                 effect: fact("effect", "gone"),
                 text: "x".to_owned(),
             },
+        });
+    }),
+    ("s/worker/pred:p", "node", GONE_NODE, |b| {
+        b.mechanical.predicates.push(Predicate {
+            id: id("s/worker/pred:p"),
+            from: PredicateFrom::Raises {
+                node: id(GONE_NODE),
+                exception: External {
+                    package: Package::Stdlib,
+                    module: "builtins".to_owned(),
+                    name: "OSError".to_owned(),
+                },
+            },
+        });
+    }),
+    ("s/worker/pred:p", "node", "s/worker/beh:gone/n:loop", |b| {
+        b.mechanical.predicates.push(Predicate {
+            id: id("s/worker/pred:p"),
+            from: PredicateFrom::Turns(id("s/worker/beh:gone/n:loop")),
         });
     }),
     (BEHAVIOR, "port", "s/worker/port:gone", |b| {

@@ -143,8 +143,9 @@ pub enum TransitionFrom {
     Value(Written),
 }
 
-/// A test in a handler's flow: one line of `predicate.jsonl`. The variable
-/// it compares is found from its fact's comparison.
+/// A test in a handler's flow, or a fork at an effect's exception or a
+/// loop's turn: one line of `predicate.jsonl`. The variable a test compares
+/// is found from its fact's comparison.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Predicate {
@@ -160,6 +161,11 @@ pub enum PredicateFrom {
     /// A comparison of a query's filters: the `effect` ID of the read or
     /// conditional update, and the comparison's text as written.
     Filter { effect: Id, text: String },
+    /// Whether an effect's node raises `exception`: the node ID, and the
+    /// exception, by where the checker finds it.
+    Raises { node: Id, exception: External },
+    /// Whether a loop takes another turn. Holds the loop's node ID.
+    Turns(Id),
 }
 
 /// What a provided port does, at full detail: one line of `behavior.jsonl`.

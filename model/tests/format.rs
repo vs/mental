@@ -437,6 +437,34 @@ fn predicates_of_a_condition_and_a_filter() {
     "#);
 }
 
+#[test]
+fn predicates_of_an_exception_and_a_loop_turn() {
+    let behavior = "reports/worker/beh:generate-report";
+    let records = [
+        Predicate {
+            id: id(
+                "reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror",
+            ),
+            from: PredicateFrom::Raises {
+                node: id(&format!("{behavior}/n:callee-s3-put-object")),
+                exception: External {
+                    package: Package::Pin(fact("pin:botocore")),
+                    module: "botocore.exceptions".to_owned(),
+                    name: "ClientError".to_owned(),
+                },
+            },
+        },
+        Predicate {
+            id: id("reports/worker/pred:app-tasks-generate-report-loop-while-true-turns"),
+            from: PredicateFrom::Turns(id(&format!("{behavior}/n:loop-while-true"))),
+        },
+    ];
+    insta::assert_snapshot!(written(&records), @r#"
+    {"id":"reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror","from":{"raises":{"node":"reports/worker/beh:generate-report/n:callee-s3-put-object","exception":{"package":{"pin":"reports/unit:reports/pin:botocore"},"module":"botocore.exceptions","name":"ClientError"}}}}
+    {"id":"reports/worker/pred:app-tasks-generate-report-loop-while-true-turns","from":{"turns":"reports/worker/beh:generate-report/n:loop-while-true"}}
+    "#);
+}
+
 fn node(behavior: &str, slug: &str, kind: NodeKind, stands_for: StandsFor) -> Node {
     Node {
         id: id(&format!("{behavior}/n:{slug}")),

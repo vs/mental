@@ -44,6 +44,7 @@ pub fn mechanical(facts: &Facts, sites: &[Site]) -> Mechanical {
     let around = behaviors::derive(facts, sites, &mut mechanical);
     machines::derive(facts, sites, &mut mechanical);
     moves::derive(facts, sites, &around, &mut mechanical);
+    behaviors::exception_predicates(facts, sites, &mut mechanical);
     mechanical
 }
 

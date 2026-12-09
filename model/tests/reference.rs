@@ -296,10 +296,16 @@ impl Facts {
             named.extend(machine.transitions.iter().map(|transition| &transition.by));
         }
         for predicate in &self.predicates {
-            named.push(match &predicate.from {
-                PredicateFrom::Obligation(id) => id,
-                PredicateFrom::Filter { effect, .. } => effect,
-            });
+            match &predicate.from {
+                PredicateFrom::Obligation(id) | PredicateFrom::Turns(id) => named.push(id),
+                PredicateFrom::Filter { effect, .. } => named.push(effect),
+                PredicateFrom::Raises { node, exception } => {
+                    named.push(node);
+                    if let Package::Pin(pin) = &exception.package {
+                        named.push(pin);
+                    }
+                }
+            }
         }
         for behavior in &self.behaviors {
             named.push(&behavior.port);

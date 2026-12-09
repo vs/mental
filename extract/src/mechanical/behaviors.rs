@@ -1,5 +1,6 @@
 //! Predicates and behaviors (spec 8.3): a behavior per provided port, made
-//! from its handler's own flow, and a predicate per test in it.
+//! from its handler's own flow, and a predicate per test, per exception
+//! edge out of an effect and per loop in it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -108,6 +109,52 @@ pub(super) fn derive<'f>(
         mechanical.anchors.push(anchor);
     }
     around
+}
+
+/// Gives each exception edge out of an effect's node, from the effect's own
+/// `raises` or its move's evidence, a predicate the node decides: whether
+/// the edge is taken. Each is named by the effect's slug and the
+/// exception's name, counted where two give one slug, and anchored at the
+/// effect.
+pub(super) fn exception_predicates(facts: &Facts, sites: &[Site], mechanical: &mut Mechanical) {
+    let index = Index::new(facts, sites);
+    for behavior in &mut mechanical.behaviors {
+        let service = behavior
+            .id
+            .parent()
+            .expect("a behavior lies under its service");
+        let mut raised: BTreeMap<&Id, BTreeSet<&External>> = BTreeMap::new();
+        for edge in &behavior.edges {
+            if let (Some(from), Some(EdgeWhen::Raises(exception))) = (&edge.from, &edge.when) {
+                raised.entry(from).or_default().insert(exception);
+            }
+        }
+        for node in &mut behavior.nodes {
+            let StandsFor::Effect(effect) = &node.stands_for else {
+                continue;
+            };
+            let exceptions = raised.remove(&node.id).unwrap_or_default();
+            let slugs: Vec<Slug> = exceptions
+                .iter()
+                .map(|exception| {
+                    let named = format!("{} raises {}", slug_of(effect).as_str(), exception.name);
+                    slugify(&named).expect("an effect's slug and more gives a slug")
+                })
+                .collect();
+            for (exception, slug) in exceptions.into_iter().zip(counted(slugs.iter())) {
+                let id = service.child(Kind::Predicate, &slug);
+                mechanical.anchors.push(index.anchor(&id, effect));
+                mechanical.predicates.push(Predicate {
+                    id: id.clone(),
+                    from: PredicateFrom::Raises {
+                        node: node.id.clone(),
+                        exception: exception.clone(),
+                    },
+                });
+                node.decides.insert(id);
+            }
+        }
+    }
 }
 
 /// Where `raised` goes from a node with the handlers `around` it: to the
@@ -377,7 +424,7 @@ impl<'f> Build<'_, 'f> {
                     body,
                     otherwise,
                 } => {
-                    self.obligation(ob, NodeKind::Loop);
+                    self.turns(ob);
                     self.list(head);
                     self.list(body);
                     self.list(otherwise);
@@ -467,6 +514,17 @@ impl<'f> Build<'_, 'f> {
             decides.insert(predicate);
         }
         decides
+    }
+
+    /// A loop's node, which decides whether it takes another turn.
+    fn turns(&mut self, ob: &Id) {
+        let slug = slugify(&format!("{} turns", slug_of(ob).as_str()))
+            .expect("an obligation's slug and more gives a slug");
+        let predicate = self.service.child(Kind::Predicate, &slug);
+        let from = PredicateFrom::Turns(self.node(ob));
+        self.predicate(&predicate, from, ob);
+        let fact = StandsFor::Obligation(ob.clone());
+        self.push(ob, NodeKind::Loop, fact, BTreeSet::from([predicate]));
     }
 
     fn predicate(&mut self, id: &Id, from: PredicateFrom, fact: &Id) {
