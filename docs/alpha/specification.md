@@ -19,7 +19,7 @@ Software developers first: people who change concurrent or distributed systems a
 | R6 | mentalvm runs the model and searches all orderings within stated bounds. | Given the report-jobs model, when search runs, then it confirms the duplicate claim with a replayable witness; and given the claim fixed in the code, then a rebuild and a fresh search within the same bounds report no violation. |
 | R7 | A run can be read at several levels. | Given the duplicate-claim witness, when levels are built, then the race shows at the goal level as delivered twice and its cause at the move level, and the pair check passes. |
 | R8 | A person and an agent debug one run together. | Given the witness, when a person steps it in the terminal debugger and an agent through the MCP tools, then both see the same step at each point. |
-| R9 | Everything runs locally with the user's own coding agent as the LLM, and output is deterministic. | Given report-jobs, when mentalc build runs twice with the agent backend and no API key, then both runs succeed and write byte-identical model files; and given the api backend with no key, then it fails with an error naming the variable. |
+| R9 | Everything runs locally with the user's own coding agent as the LLM, and output is deterministic. | Given report-jobs, when mentalc build runs twice with the agent-cli backend and no API key, then both runs succeed and write byte-identical model files; given agent-cli with claude not on the PATH, then it fails with an error naming the fix; and given the api backend with no key, then it fails with an error naming the variable. |
 
 ## Not settled yet
 
