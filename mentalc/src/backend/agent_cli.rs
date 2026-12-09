@@ -229,7 +229,8 @@ impl Reply {
         if self.is_error && self.result.contains("/login") {
             return Err(BackendError(format!(
                 "`claude` is not signed in, so it cannot answer {about}; run `claude` and \
-                 `/login`, or pass `--llm api`"
+                 `/login`, or pass `--llm api` ({})",
+                self.result
             )));
         }
         if self.is_error {

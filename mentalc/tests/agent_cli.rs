@@ -210,14 +210,13 @@ fn no_credential_is_a_backend_error_naming_login() {
         "modelUsage": {}
     });
     let (_dir, path) = replying(&reply, 1);
-    let message = error(&path);
-    assert!(
-        message.starts_with("`claude` is not signed in, so it cannot answer the name task"),
-        "{message}"
-    );
-    assert!(
-        message.ends_with("run `claude` and `/login`, or pass `--llm api`"),
-        "{message}"
+    assert_eq!(
+        error(&path),
+        format!(
+            "`claude` is not signed in, so it cannot answer {}; run `claude` and `/login`, or \
+             pass `--llm api` (Not logged in · Please run /login)",
+            task().about()
+        )
     );
 }
 

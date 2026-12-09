@@ -687,7 +687,9 @@ fn a_claude_not_signed_in_exits_2_naming_login() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(
-        stderr.contains("run `claude` and `/login`, or pass `--llm api`"),
+        stderr.contains(
+            "run `claude` and `/login`, or pass `--llm api` (Not logged in · Please run /login)"
+        ),
         "{stderr}"
     );
     assert!(
