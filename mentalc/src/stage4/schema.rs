@@ -48,13 +48,16 @@ fn restrict(schema: &mut Schema) {
             .find(|keyword| object.contains_key(**keyword));
         assert!(rejected.is_none(), "an answer schema holds {rejected:?}");
         let types = object.get("type");
-        let integer = Value::from("integer");
-        let typed_integer = types == Some(&integer)
-            || types
-                .and_then(Value::as_array)
-                .is_some_and(|all| all.contains(&integer));
-        assert!(!typed_integer, "an answer schema holds an integer type");
-        let typed_object = types == Some(&Value::from("object"));
+        let has_type = |name: &str| match types {
+            Some(Value::String(single)) => single == name,
+            Some(Value::Array(all)) => all.iter().any(|one| one == name),
+            _ => false,
+        };
+        assert!(
+            !has_type("integer"),
+            "an answer schema holds an integer type"
+        );
+        let typed_object = has_type("object");
         if let Some(one_of) = object.remove("oneOf") {
             object.insert("anyOf".to_owned(), one_of);
         }

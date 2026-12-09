@@ -189,6 +189,12 @@ struct Counts {
 
 #[derive(JsonSchema)]
 #[expect(dead_code, reason = "only its schema is read")]
+struct MaybeCounts {
+    by_word: Option<BTreeMap<String, String>>,
+}
+
+#[derive(JsonSchema)]
+#[expect(dead_code, reason = "only its schema is read")]
 enum Shape {
     Circle { radius: String },
     Square { side: String },
@@ -216,6 +222,12 @@ fn a_recursive_type_is_refused() {
 #[should_panic(expected = "an answer schema holds an object without properties")]
 fn a_map_is_refused() {
     schema::<Counts>();
+}
+
+#[test]
+#[should_panic(expected = "an answer schema holds an object without properties")]
+fn an_optional_map_is_refused() {
+    schema::<MaybeCounts>();
 }
 
 #[test]
