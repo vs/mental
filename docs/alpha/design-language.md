@@ -35,6 +35,7 @@ Warm, quiet and precise, taken from the logo: a green ball of yarn beside the wo
 | dark-line | `#383835` | hairline borders, dividers and arrows in the dark theme |
 | dark-accent-fill | `#0c3a20` | the fill behind an accented or selected element in the dark theme; the gaps between threads in the logo |
 | dark-accent-text | `#5ccb87` | accented text and links in the dark theme |
+| dark-success | `#5ccb87` | success in the dark theme |
 | dark-warning | `#e0b341` | warning in the dark theme |
 | dark-danger | `#e8796b` | danger in the dark theme |
 | dark-info | `#6fa8e8` | info in the dark theme |
@@ -55,4 +56,4 @@ Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bol
 
 ## Diagrams and charts
 
-SVG source committed in docs/images/, light theme: groups are surface panels, components are raised boxes with a line-colored hairline, flows are muted arrows, the subject has an accent-fill fill and an accent-text outline; status colors only for findings (danger a violation, warning a preemption or assumption, success fixed); titles in Archivo, labels in Cascadia Mono; every image has alt text
+SVG source committed in docs/images/, light theme: groups are surface panels, components are raised boxes with a line-colored hairline, flows are muted arrows, the subject has an accent-fill fill and an accent-text outline; status colors only for findings (danger a violation, warning a preemption or assumption, success fixed); a fixed component keeps its hairline and carries a success disc with a check on its top right corner, never a green outline, which belongs to the subject; titles in Archivo, labels in Cascadia Mono; every image has alt text
