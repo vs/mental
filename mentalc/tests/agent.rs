@@ -191,12 +191,8 @@ fn ledger(dir: &TempDir) -> Vec<Value> {
 fn edit_ledger(dir: &TempDir, edit: impl FnOnce(&mut Vec<Value>)) {
     let mut lines = ledger(dir);
     edit(&mut lines);
-    let text: Vec<String> = lines.iter().map(Value::to_string).collect();
-    fs::write(
-        dir.path().join(".mental/calls.jsonl"),
-        text.join("\n") + "\n",
-    )
-    .expect("the ledger is writable");
+    let text: String = lines.iter().map(|line| line.to_string() + "\n").collect();
+    fs::write(dir.path().join(".mental/calls.jsonl"), text).expect("the ledger is writable");
 }
 
 /// Submits [`WRONG_TERMS`] `times` times, each to the task open then, and
@@ -397,10 +393,31 @@ fn tries_are_counted_across_processes() {
         .unwrap();
     let stdout = String::from_utf8(built.stdout).unwrap();
     assert_eq!(built.status.code(), Some(1), "{stdout}");
+    let key = ledger(&dir)[0]["units"][0].as_str().unwrap().to_owned();
+    let unchecked = stdout.lines().next().unwrap();
     assert!(
-        stdout.starts_with("error[term-unchecked] reports: the LLM gave no answer that passes its checks in 4 tries"),
+        unchecked.starts_with("error[term-unchecked] reports: the LLM gave no answer that passes its checks in 4 tries"),
         "{stdout}"
     );
+    let ways_out = format!(
+        "; to ask it anew, remove the lines of `.mental/calls.jsonl` whose `units` hold `{key}`, \
+         or build with another `--llm`, such as `agent-cli`; a change to its code asks it anew too"
+    );
+    assert!(unchecked.ends_with(&ways_out), "{stdout}");
+}
+
+/// A unit out of tries is asked anew once its lines leave the ledger, as
+/// its diagnostic says.
+#[test]
+fn removing_a_units_lines_asks_it_anew() {
+    let dir = importing_os();
+    let first = handed(&next(&dir));
+    assert_eq!(fail(&dir, 4).stdout, NONE_OPEN.as_bytes());
+    let key = ledger(&dir)[0]["units"][0].clone();
+    edit_ledger(&dir, |lines| {
+        lines.retain(|line| !line["units"].as_array().unwrap().contains(&key));
+    });
+    assert_eq!(handed(&next(&dir)).task, first.task);
 }
 
 /// Each try is its own task, even when the same wrong answer makes its

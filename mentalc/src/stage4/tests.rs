@@ -19,7 +19,7 @@ use super::schema::schema;
 use super::task::{
     LOCK, Role, Task, key, render_names, render_repair, render_summary, render_vocabulary, template,
 };
-use super::{Finished, Stage4};
+use super::{Asker, Finished, Stage4};
 use crate::backend::Line;
 use crate::cache::canonical;
 
@@ -595,7 +595,7 @@ fn finish_rightly(mut stage: Stage4) -> Result<Finished, Vec<Diagnostic>> {
     loop {
         let round = stage.ready_tasks();
         if round.is_empty() {
-            return stage.finish();
+            return stage.finish(Asker::Build);
         }
         for task in &round {
             let accepted = stage.accept(task, &right(task));
@@ -999,7 +999,7 @@ fn a_vocabulary_failing_its_last_repair_gives_term_unchecked_and_asks_nothing_mo
     }
     assert_eq!(stage.ready_tasks(), []);
     assert_eq!(
-        stage.finish().unwrap_err(),
+        stage.finish(Asker::Build).unwrap_err(),
         [unchecked("reports", Code::TermUnchecked, &last.join("; "))]
     );
 }
@@ -1007,7 +1007,7 @@ fn a_vocabulary_failing_its_last_repair_gives_term_unchecked_and_asks_nothing_mo
 #[test]
 #[should_panic(expected = "finish follows the last round, when no task is ready")]
 fn finishing_before_the_last_round_is_a_bug() {
-    let _ = stage().finish();
+    let _ = stage().finish(Asker::Build);
 }
 
 #[test]
@@ -1114,7 +1114,7 @@ fn a_stage_with_nothing_to_name_or_summarize_asks_nothing() {
     derived.behaviors.clear();
     let stage = Stage4::new(&id("reports"), &derived, &files(), None);
     assert_eq!(stage.ready_tasks(), []);
-    let finished = stage.finish().unwrap();
+    let finished = stage.finish(Asker::Build).unwrap();
     assert!(finished.names.is_empty() && finished.summaries.is_empty());
     assert_eq!(finished.terms, []);
 }

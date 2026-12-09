@@ -12,7 +12,7 @@ use mental_model::Diagnostic;
 use crate::backend::{AGENT, Attempt, Backend, BackendError, Outcome};
 use crate::cache::{Cache, canonical};
 use crate::ledger::{Item, KnownBy, Ledger, Line, Verdict};
-use crate::stage4::{Accepted, Finished, Role, Stage4, Task, template};
+use crate::stage4::{Accepted, Asker, Finished, Role, Stage4, Task, template};
 
 /// What running stage 4 gave.
 #[derive(Debug)]
@@ -112,7 +112,7 @@ pub fn run<'b, B: DerefMut<Target = dyn Backend + 'b>>(
         stopped?;
     }
     Ok(Ran {
-        outcome: stage.finish(),
+        outcome: stage.finish(Asker::Build),
         asked,
     })
 }

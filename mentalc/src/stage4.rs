@@ -92,6 +92,17 @@ pub struct Accepted {
     pub failures: Vec<Failure>,
 }
 
+/// Who asks stage 4's tasks, which tells how a unit out of tries is asked
+/// anew.
+#[derive(Clone, Copy)]
+pub enum Asker {
+    /// A backend the build drives, which counts a unit's tries per build.
+    Build,
+    /// The coding agent of `--llm agent`, whose tries the call ledger
+    /// keeps.
+    Agent,
+}
+
 /// Stage 4's records once every unit is accepted, each map in ID order and
 /// the terms in ID order too, with its warnings.
 #[derive(Debug)]
@@ -267,17 +278,18 @@ impl Stage4 {
         accepted
     }
 
-    /// Stage 4's records.
+    /// Stage 4's records, its tasks asked by `asker`.
     ///
     /// # Errors
     ///
     /// One `term-unchecked`, `summary-unchecked` or `name-unchecked` per
-    /// unit that failed its last repair, with the warnings.
+    /// unit that failed its last repair, naming how `asker` asks it anew,
+    /// with the warnings.
     ///
     /// # Panics
     ///
     /// When a task is still ready.
-    pub fn finish(self) -> Result<Finished, Vec<Diagnostic>> {
+    pub fn finish(self, asker: Asker) -> Result<Finished, Vec<Diagnostic>> {
         let mut finished = Finished {
             names: BTreeMap::new(),
             summaries: BTreeMap::new(),
@@ -285,7 +297,7 @@ impl Stage4 {
             warnings: self.warnings,
         };
         let mut unchecked = Vec::new();
-        for (id, Unit { state, .. }) in self.units {
+        for (id, Unit { task, state, .. }) in self.units {
             let code = match id.kind() {
                 None => Code::TermUnchecked,
                 Some(Kind::Behavior) => Code::SummaryUnchecked,
@@ -299,16 +311,27 @@ impl Stage4 {
                 State::Accepted(Item::Name(name)) => {
                     finished.names.insert(id, name);
                 }
-                State::Unchecked(last) => unchecked.push(Diagnostic {
-                    id: Some(id),
-                    code,
-                    at: None,
-                    message: format!(
-                        "the LLM gave no answer that passes its checks in {} tries, the last \
-                         failing with: {last}; build again to ask anew",
-                        REPAIRS + 1
-                    ),
-                }),
+                State::Unchecked(last) => {
+                    let anew = match asker {
+                        Asker::Build => "build again to ask anew".to_owned(),
+                        Asker::Agent => format!(
+                            "to ask it anew, remove the lines of `.mental/calls.jsonl` whose \
+                             `units` hold `{}`, or build with another `--llm`, such as \
+                             `agent-cli`; a change to its code asks it anew too",
+                            task.key
+                        ),
+                    };
+                    unchecked.push(Diagnostic {
+                        id: Some(id),
+                        code,
+                        at: None,
+                        message: format!(
+                            "the LLM gave no answer that passes its checks in {} tries, the last \
+                             failing with: {last}; {anew}",
+                            REPAIRS + 1
+                        ),
+                    });
+                }
                 State::Asking(_) => panic!("finish follows the last round, when no task is ready"),
             }
         }

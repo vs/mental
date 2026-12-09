@@ -38,7 +38,7 @@ use crate::build::{Built, StageThree, StageTwo};
 use crate::cache::Cache;
 use crate::ledger::{Ledger, Tokens};
 use crate::rounds::{Ran, Settled};
-use crate::stage4::Stage4;
+use crate::stage4::{Asker, Stage4};
 use crate::store::{Found, Stores};
 
 pub use cli::{Cli, Command, TaskAction};
@@ -266,7 +266,7 @@ fn stage_four(
             let Settled { stage, open, asked } = rounds::settle(stage, &cache, ledger.lines())?;
             let open = match open.len() {
                 0 => {
-                    let outcome = stage.finish();
+                    let outcome = stage.finish(Asker::Agent);
                     return Ok(Ran { outcome, asked });
                 }
                 1 => "1 task of stage 4 is open".to_owned(),
