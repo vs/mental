@@ -283,6 +283,9 @@ fn a_wrong_answer_returns_its_repair() {
     );
 }
 
+/// The reference answers submitted one task at a time give the `.mental/`
+/// a replay build writes, the model, the cache and the kept answers alike;
+/// only the ledger, which names the backend, differs.
 #[test]
 fn submitting_the_reference_answers_one_by_one_then_building_matches_replay() {
     let dir = importing_os();
@@ -315,13 +318,12 @@ fn submitting_the_reference_answers_one_by_one_then_building_matches_replay() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let model = |dir: &TempDir| {
+    let but_the_ledger = |dir: &TempDir| {
         let mut files = written(dir);
-        files.retain(|path, _| !path.starts_with("cache/") && !path.starts_with("answers/"));
         files.remove("calls.jsonl");
         files
     };
-    assert_eq!(model(&dir), model(&replayed));
+    assert_eq!(but_the_ledger(&dir), but_the_ledger(&replayed));
     let backends: Vec<Value> = ledger(&dir)
         .iter()
         .map(|line| line["backend"].clone())
