@@ -134,10 +134,11 @@ pub struct Settled {
 /// tries are counted from its failed lines (specification 9.4): those since
 /// its last acceptance, each to the task the unit was asked then. A line
 /// to a task the unit is no longer asked, as before its code changed,
-/// counts none, so a fix asks a unit out of tries anew. An answer the
-/// checks pass settles its unit here alone, uncached, as when the checks
-/// changed since the agent's answer failed them. A line that keeps no
-/// answer, as a hand may leave one, is a call that gave none.
+/// counts none, so a fix asks a unit out of tries anew. A line whose
+/// answer the checks pass now, as when they changed since it failed them,
+/// is stale: it counts no try and settles nothing, so its unit stays open
+/// until the agent answers it again. A line that keeps no answer, as a hand
+/// may leave one, is a call that gave none.
 ///
 /// # Errors
 ///
@@ -157,18 +158,23 @@ pub fn settle(mut stage: Stage4, cache: &Cache, lines: &[Line]) -> anyhow::Resul
                 lines.iter().rposition(accepted).map_or(0, |at| at + 1)
             });
             let hash = task.hash();
-            let Some(at) = (*since..lines.len()).find(|&at| {
-                let line = &lines[at];
-                line.backend == AGENT && line.units == units && line.task == hash
-            }) else {
-                continue;
-            };
-            *since = at + 1;
-            match lines[at].answer.as_deref() {
-                Some(answer) => stage.accept(task, &cache.answer(answer)?),
-                None => stage.fail(task, "the `agent` line of this task keeps no answer"),
-            };
-            answered = true;
+            let to_task =
+                |line: &Line| line.backend == AGENT && line.units == units && line.task == hash;
+            while let Some(at) = (*since..lines.len()).find(|&at| to_task(&lines[at])) {
+                *since = at + 1;
+                let Some(answer) = lines[at].answer.as_deref() else {
+                    stage.fail(task, "the `agent` line of this task keeps no answer");
+                    answered = true;
+                    break;
+                };
+                let mut judged = stage.clone();
+                let passes_now = (judged.accept(task, &cache.answer(answer)?).failures).is_empty();
+                if !passes_now {
+                    stage = judged;
+                    answered = true;
+                    break;
+                }
+            }
         }
         if !answered {
             return Ok(Settled { stage, open, asked });

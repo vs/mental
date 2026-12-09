@@ -134,6 +134,7 @@ fn anchor(
 /// The phrases a name may say only of a record whose footprint holds them:
 /// those of `terms` and of the code names of the stores, fields and ports
 /// of `derived` that some record's footprint holds.
+#[derive(Clone)]
 pub(crate) struct Phrases(BTreeSet<String>);
 
 impl Phrases {

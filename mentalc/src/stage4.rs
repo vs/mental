@@ -37,6 +37,7 @@ const OPEN: &str = "accept and fail take a task of ready_tasks, while its unit i
 /// asks each round's tasks, hands each answer to [`Stage4::accept`] and
 /// keeps the items it returns, and hands each cached answer to
 /// [`Stage4::recheck`].
+#[derive(Clone)]
 pub struct Stage4 {
     system: Id,
     derived: Mechanical,

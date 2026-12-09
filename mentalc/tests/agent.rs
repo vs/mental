@@ -445,6 +445,42 @@ fn a_line_with_no_answer_counts_a_try() {
     assert_eq!(fail(&dir, 3).stdout, NONE_OPEN.as_bytes(), "4 tries");
 }
 
+/// A line that failed its checks when it was written, but whose answer
+/// passes them now, as when the checks changed since, is stale: it counts
+/// no try and settles nothing, and the unit is asked its task again. A
+/// read writes nothing, and `--offline`, under which `agent` reads alike,
+/// changes nothing.
+#[test]
+fn a_failed_line_that_passes_now_is_asked_again() {
+    let dir = importing_os();
+    let first = handed(&next(&dir));
+    handed(&submit(
+        &dir,
+        &first.task,
+        reference_answer(&first).as_bytes(),
+    ));
+    let mut key = String::new();
+    edit_ledger(&dir, |lines| {
+        key = lines[0]["items"][0]["key"].as_str().unwrap().to_owned();
+        lines[0]["items"] = json!([]);
+        lines[0]["checks"] = json!([{"check": "vocabulary", "failure": "under older checks"}]);
+    });
+    fs::remove_file(dir.path().join(format!(".mental/cache/{key}.json"))).unwrap();
+    let before = written(&dir);
+    assert_eq!(handed(&next(&dir)).task, first.task);
+    for build in [
+        &["build", "--llm", "agent"][..],
+        &["build", "--llm", "agent", "--offline"],
+    ] {
+        assert_exit_2(
+            &mentalc(&dir, build).output().unwrap(),
+            &["1 task of stage 4 is open"],
+        );
+    }
+    assert_eq!(written(&dir), before);
+    assert_eq!(handed(&fail(&dir, 3)).role, "repair", "3 tries, not 4");
+}
+
 /// Two submits of one task at once both find it open, and both are
 /// logged: the second line, to a try already counted, counts none.
 #[test]
