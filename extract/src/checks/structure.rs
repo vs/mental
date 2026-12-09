@@ -146,11 +146,15 @@ fn between_records(mechanical: &Mechanical, known: &Known) -> Vec<Diagnostic> {
             );
         }
     }
+    let nodes: BTreeSet<&Id> = known.nodes.values().flatten().copied().collect();
     for predicate in &mechanical.predicates {
         let id = &predicate.id;
         match &predicate.from {
             PredicateFrom::Obligation(ob) => need(id, "obligation", ob, &known.obligations),
             PredicateFrom::Filter { effect, .. } => need(id, "effect", effect, &known.effects),
+            PredicateFrom::Raises { node, .. } | PredicateFrom::Turns(node) => {
+                need(id, "node", node, &nodes);
+            }
         }
     }
     found

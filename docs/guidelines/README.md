@@ -188,10 +188,10 @@ Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixt
 
 #### G16. Banned weight
 
-- **Rule:** no `async fn` and none of: `tokio` or any async runtime, `salsa`, `comemo`, `rmcp`, `tree-sitter*`, `ruff_python_semantic`, `jsonschema`, `reqwest`, `mockall`, `expect-test`, `serde_yaml`, `rand`, `ahash`. **One exception:** what the pinned commit of ruff's and ty's crates pulls into `extract` ([X1](extract.md#x1-ruffs-parser-and-tys-crates-pinned-to-one-commit)) is accepted there, salsa, rayon and rand included (242 crates in all at ty 0.0.105). The list holds for every other dependency path, and what `model` and `mentalvm` ship stays free of those crates. The one other exception is `rand`, which proptest pulls in: proptest is a dev-dependency that [T8](testing.md#t8-property-tests-are-reproducible) requires, and nothing that ships uses it.
+- **Rule:** no `async fn` and none of: `tokio` or any async runtime, `salsa`, `comemo`, `rmcp`, `tree-sitter*`, `ruff_python_semantic`, `jsonschema`, `reqwest`, `mockall`, `expect-test`, `serde_yaml`, `rand`, `ahash`. **One exception:** what the pinned commit of ruff's and ty's crates pulls into `extract` ([X1](extract.md#x1-ruffs-parser-and-tys-crates-pinned-to-one-commit)) is accepted there, salsa, rayon and rand included (242 crates in all at ty 0.0.105). The list holds for every other dependency path, and what `model` and `mentalvm` ship stays free of those crates. Two other exceptions are `rand`, which proptest pulls in: proptest is a dev-dependency that [T8](testing.md#t8-property-tests-are-reproducible) requires, and nothing that ships uses it; and `rand` 0.8, which `biodivine-lib-bdd` pulls into `mentalc` for its random BDD generators: `mentalc` never calls them, and the crate has no feature that leaves `rand` out (chosen in milestone 4, 2026-12-09, with the BDD crate the approved milestone 4 specification names).
 - **Why:** each listed crate solves a problem Mental doesn't have at a cost it can't afford (rmcp: 61 crates and mandatory tokio for 3 tools; Salsa: 27.7k lines; jsonschema: 64 crates). ty's tree is the price of resolving references with a real type checker instead of rules of our own (spec 6.2), and it is paid in one crate.
 - **Source:** [rmcp `Cargo.toml`][rmcp-cargo]; [Salsa `Cargo.toml`][salsa-cargo]; [rust-analyzer dependency policy][ra-style-deps]; owner decision of 2026-11-18.
-- **Enforced by:** tidy tests `banned_crates` (packages in `Cargo.lock` reachable only through ruff's and ty's crates, or only through proptest as a dev-dependency, are skipped; the normal dependency trees of `model` and `mentalvm` must hold none of the list) and `no_async`.
+- **Enforced by:** tidy tests `banned_crates` (packages in `Cargo.lock` reachable only through ruff's and ty's crates, only through proptest as a dev-dependency, or only through `biodivine-lib-bdd`, are skipped; the normal dependency trees of `model` and `mentalvm` must hold none of the list) and `no_async`.
 
 #### G17. Size limits
 
@@ -294,7 +294,7 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | Principle id | Title | Carries |
 |---|---|---|
 | `fixed-crate-graph` | Four crates, one direction | G1, G2 |
-| `pure-core` (alpha) | Logic in the middle, side effects at the edges | G4, G5, C2, C3, X5, V1, V16 |
+| `pure-core` (alpha) | Logic in the middle, side effects at the edges | G4, G5, C2, C4, X5, V1, V16 |
 | `deterministic-output` | Same inputs, same bytes | G6, G7, G8, M7, X16, V6, T18 |
 | `fail-rather-than-degrade` | A partial result is an error | G11, M9, M10, C11, C13 |
 | `no-bloat` | Every line and crate earns its place | G3, G15, G16, G17, M20, X17, V18 |
@@ -367,7 +367,7 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | M15 Only full IDs are stored | reviewer | guard-parser test; spec change 4 |
 | M16 Parse errors carry input, span, reason | reviewer | `bad()` tables |
 | M17 A tiny guard grammar | reviewer | tables; round-trip property |
-| M18 Partition by enumeration with a cap | reviewer | witness tests; oracle |
+| M18 Reach conditions as BDDs | reviewer | witness tests; oracle |
 | M19 One evaluator for two and three values | reviewer | property test |
 | M20 Small public surface | principle:no-bloat | tidy:dependencies_justified |
 | M21 Parser tables through serde | reviewer | ci:diff-coverage |
@@ -399,7 +399,6 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | X22 report-jobs acceptance | reviewer | acceptance test |
 | C1 One pipeline function | reviewer | phase-order test |
 | C2 Pure phases | clippy:disallowed-methods | principle:pure-core |
-| C3 Plan and apply | principle:pure-core | reviewer |
 | C4 One judge for every backend | principle:one-judge-for-every-backend | protocol property test |
 | C5 Synchronous backend | tidy:banned_crates, no_async | spec change 1 |
 | C6 Small blocking API client | reviewer | request snapshot; parsing and retry tests |

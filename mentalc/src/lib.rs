@@ -1,34 +1,47 @@
 //! Compiles a repository's working tree into a model of the system: the
 //! build model of the project in one directory and, when it has no gap, its
 //! reference sites with their outcomes, the pack of each package the sites
-//! reach, found in a store or generated from its declaration, and the facts
-//! of its code, written to `.mental/`.
+//! reach, found in a store or generated from its declaration, the facts of
+//! its code, the records derived from them and what an LLM writes into
+//! those, written to `.mental/`.
 #![deny(clippy::wildcard_enum_match_arm)]
 
+pub mod backend;
 mod build;
+pub mod cache;
 mod cli;
+pub mod ledger;
 mod packs;
 mod repo;
+pub mod rounds;
 /// Compiled into the build script, which hashes the source with it; here
 /// only for its tests.
 #[cfg(test)]
 mod source;
+pub mod stage4;
 mod store;
 
-use std::io::{self, Write};
-use std::path::Path;
+use std::ffi::OsString;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use mental_extract::{
     Analysis, BuildModel, Declaration, DistRecord, Environment, Facts, Generated, PythonFile,
     Reached, Sites, UsedPack, analyse, build_model, reached_packs,
 };
 use mental_model::{BuildUnit, Diagnostic, PackUse};
+use serde_json::Value;
 
-use crate::build::StageTwo;
+use crate::backend::{AGENT, Attempt, Llm, Outcome};
+use crate::build::{Built, StageThree, StageTwo};
+use crate::cache::Cache;
+use crate::ledger::{Ledger, Tokens};
+use crate::rounds::{Ran, Settled};
+use crate::stage4::{Asker, Stage4};
 use crate::store::{Found, Stores};
 
-pub use cli::{Cli, Command};
+pub use cli::{Cli, Command, TaskAction};
 
 /// How a command that ran ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,44 +62,228 @@ impl Status {
     }
 }
 
-/// Runs `cli` on the project in `dir` and prints to `out`. `home` is the
-/// user's Mental folder, which holds the user store of packs. A closed
-/// `out`, as when a pipe's reader quits, is not an error.
+/// What `mentalc` reads from its environment.
+pub struct Env {
+    /// The user's Mental folder, which holds the user store of packs.
+    pub home: PathBuf,
+    /// `PATH`, where the `agent-cli` backend finds the agent's CLI.
+    pub path: Option<OsString>,
+    /// `ANTHROPIC_API_KEY`, which the `api` backend calls with.
+    pub api_key: Option<String>,
+}
+
+/// Runs `cli` on the project in `dir`, with `env`, reads a submitted answer
+/// from `input`, and prints to `out`. A closed `out`, as when a pipe's
+/// reader quits, is not an error.
 ///
 /// # Errors
 ///
 /// When the tool itself fails: a file it cannot read or write, a pack it
 /// cannot store, a name that is not UTF-8 or a symbolic link to source it
-/// does not follow, a project directory whose path is not UTF-8, or a type
-/// checker that cannot open the project or its environment.
+/// does not follow, a project directory whose path is not UTF-8, a type
+/// checker that cannot open the project or its environment, or stage 4's
+/// cache, call ledger or backend, or a task `--offline` finds no answer to
+/// in the cache. No model file is then written. Under `--llm agent`, also a
+/// build with a task still open, a task command on a build that stops
+/// before stage 4, an answer on `input` that is not JSON, and a submit for
+/// a task that is not open; such a submit writes nothing.
 ///
 /// # Panics
 ///
 /// When a declaration compiled into `mentalc` does not read, which its
 /// tests rule out.
-pub fn run(cli: &Cli, dir: &Path, home: &Path, out: &mut dyn Write) -> anyhow::Result<Status> {
-    let Command::Build { json } = cli.command;
-    let tree = repo::read(dir)?;
-    let members = tree.members();
-    let (model, diagnostics) = build_model(&tree.files(&members));
-    let stage_two = if build::ready(&diagnostics) {
-        Some(stage_two(dir, home, &tree.path, &model)?)
-    } else {
-        None
+pub fn run(
+    cli: &Cli,
+    dir: &Path,
+    env: &Env,
+    input: &mut dyn Read,
+    out: &mut dyn Write,
+) -> anyhow::Result<Status> {
+    match &cli.command {
+        Command::Build { json, llm, offline } => build(dir, env, llm, *offline, *json, out),
+        Command::Task {
+            action: TaskAction::Next { json },
+        } => task(dir, env, None, *json, out),
+        Command::Task {
+            action: TaskAction::Submit { task: hash, json },
+        } => {
+            let mut text = String::new();
+            input.read_to_string(&mut text).context(
+                "cannot read the answer from stdin; pipe the answer, as UTF-8 JSON, into \
+                 `mentalc task submit <task>`",
+            )?;
+            let answer = serde_json::from_str(&text).context(
+                "the answer on stdin is not JSON; pipe the answer, as JSON that matches the \
+                 task's schema, into `mentalc task submit <task>`",
+            )?;
+            task(dir, env, Some((hash, answer)), *json, out)
+        }
+    }
+}
+
+/// `mentalc build`: the model of the project in `dir`, written to
+/// `.mental/`, with stage 4's answers from `llm`, which `offline` keeps to
+/// the cache, and its diagnostics printed as `json` or text.
+fn build(
+    dir: &Path,
+    env: &Env,
+    llm: &Llm,
+    offline: bool,
+    json: bool,
+    out: &mut dyn Write,
+) -> anyhow::Result<Status> {
+    let mut built = stages(dir, env)?;
+    let asked = match &built.stage_three {
+        Some(stage_three) => {
+            let Ran { outcome, asked } = stage_four(dir, env, llm, offline, stage_three)?;
+            built.finish(outcome);
+            Some(asked)
+        }
+        None => None,
     };
-    let built = build::build(model, diagnostics, stage_two);
     repo::write(dir, &built.files)?;
     let printed = if json {
         cli::print_json(out, &built.diagnostics)
     } else {
-        cli::print_text(out, &built)
+        cli::print_text(out, &built, asked.as_ref())
     };
+    ended(printed, built.status())
+}
+
+/// `mentalc task next`, or with `submitted`, a task's hash and its answer,
+/// `mentalc task submit`: the answer checked, kept and logged, and its
+/// items cached, as the round driver records a call; then the task open
+/// next printed, the submitted unit's repair first, as one JSON line when
+/// `json` is set.
+fn task(
+    dir: &Path,
+    env: &Env,
+    submitted: Option<(&String, Value)>,
+    json: bool,
+    out: &mut dyn Write,
+) -> anyhow::Result<Status> {
+    let built = stages(dir, env)?;
+    let Some(three) = &built.stage_three else {
+        bail!(
+            "the build stops before stage 4, so there is no task to hand out; run `mentalc build` \
+             to see why"
+        );
+    };
+    let readme = repo::readme(dir)?;
+    let stage = || {
+        Stage4::new(
+            &three.system,
+            &three.derived,
+            &three.files,
+            readme.as_deref(),
+        )
+    };
+    let mental = dir.join(".mental");
+    let cache = Cache::open(&mental);
+    let mut ledger = Ledger::open(&mental)?;
+    let Settled {
+        stage: mut settled,
+        open,
+        ..
+    } = rounds::settle(stage(), &cache, ledger.lines())?;
+    let next = match submitted {
+        None => open.into_iter().next(),
+        Some((hash, answer)) => {
+            let asked =
+                (open.into_iter().find(|task| task.hash() == *hash)).with_context(|| {
+                    format!(
+                        "`{hash}` is no open task: it is answered, already tried, out of tries, or \
+                     asked anew since its code changed; run `mentalc task next` for the task open \
+                     now"
+                    )
+                })?;
+            let attempt = Attempt {
+                task: asked.key.clone(),
+                outcome: Outcome::Answered(answer),
+                tokens: Tokens::default(),
+                cost_usd: 0.0,
+                model: None,
+            };
+            rounds::record(&mut settled, &asked, &attempt, AGENT, &cache, &mut ledger)?;
+            let Settled { open, .. } = rounds::settle(stage(), &cache, ledger.lines())?;
+            let repair = open.iter().position(|task| task.key == asked.key);
+            open.into_iter().nth(repair.unwrap_or(0))
+        }
+    };
+    ended(cli::print_task(out, next.as_ref(), json), Status::Success)
+}
+
+/// Stages 1 to 3 of the project in `dir`: its build model and, when it has
+/// no gap, its sites, packs, facts and mechanical model.
+fn stages(dir: &Path, env: &Env) -> anyhow::Result<Built> {
+    let tree = repo::read(dir)?;
+    let members = tree.members();
+    let (model, diagnostics) = build_model(&tree.files(&members));
+    let stage_two = if build::ready(&diagnostics) {
+        Some(stage_two(dir, &env.home, &tree.path, &model)?)
+    } else {
+        None
+    };
+    Ok(build::build(model, diagnostics, stage_two))
+}
+
+/// `status`, once `printed` is out; a closed output, as when a pipe's
+/// reader quits, is not an error.
+fn ended(printed: io::Result<()>, status: Status) -> anyhow::Result<Status> {
     match printed {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
             Err(error).context("cannot write the output")
         }
-        Ok(()) | Err(_) => Ok(built.status()),
+        Ok(()) | Err(_) => Ok(status),
     }
+}
+
+/// Where the `api` backend calls the Anthropic API.
+const API: &str = "https://api.anthropic.com";
+
+/// Stage 4 of `three`, the project in `dir`: its answers from the cache in
+/// `.mental/`, else from the backend `llm` picks. A backend `build` drives
+/// is opened at the first task the cache cannot settle, which `offline`
+/// forbids, so a build that calls nothing needs no `claude` and no key.
+/// Under `agent`, the agent's answers are read back from the cache and the
+/// call ledger, and a task they leave open is an error.
+fn stage_four(
+    dir: &Path,
+    env: &Env,
+    llm: &Llm,
+    offline: bool,
+    three: &StageThree,
+) -> anyhow::Result<Ran> {
+    let readme = repo::readme(dir)?;
+    let stage = Stage4::new(
+        &three.system,
+        &three.derived,
+        &three.files,
+        readme.as_deref(),
+    );
+    let mental = dir.join(".mental");
+    let cache = Cache::open(&mental);
+    let mut ledger = Ledger::open(&mental)?;
+    let driven = match llm {
+        Llm::Driven(driven) => driven,
+        Llm::Agent => {
+            let Settled { stage, open, asked } = rounds::settle(stage, &cache, ledger.lines())?;
+            let open = match open.len() {
+                0 => {
+                    let outcome = stage.finish(Asker::Agent);
+                    return Ok(Ran { outcome, asked });
+                }
+                1 => "1 task of stage 4 is open".to_owned(),
+                many => format!("{many} tasks of stage 4 are open"),
+            };
+            bail!(
+                "{open}, and `--llm agent` asks none itself; run `mentalc task next` and answer \
+                 each task it gives with `mentalc task submit`, then build again"
+            );
+        }
+    };
+    let open = (!offline).then_some(|| backend::open(driven, dir, env, API));
+    rounds::run(stage, open, &cache, &mut ledger)
 }
 
 /// Stage 2 of every build unit of `model`, in the project in `dir`, whose

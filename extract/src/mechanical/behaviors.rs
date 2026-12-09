@@ -1,5 +1,6 @@
 //! Predicates and behaviors (spec 8.3): a behavior per provided port, made
-//! from its handler's own flow, and a predicate per test in it.
+//! from its handler's own flow, and a predicate per test, per exception
+//! edge out of an effect and per loop in it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,7 +37,7 @@ pub(super) fn derive<'f>(
         .iter()
         .map(|entry| (&entry.id, entry))
         .collect();
-    let mut predicates: BTreeMap<Id, (Predicate, Anchor)> = BTreeMap::new();
+    let mut predicates = Predicates::new();
     for port in &mechanical.ports {
         let PortKind::Provided { entry } = &port.kind else {
             continue;
@@ -68,6 +69,7 @@ pub(super) fn derive<'f>(
                         when: None,
                     })
                     .collect(),
+                summary: None,
             });
             mechanical.anchors.push(index.anchor(&behavior, &entry.id));
             continue;
@@ -100,14 +102,86 @@ pub(super) fn derive<'f>(
             port: port.id.clone(),
             nodes,
             edges,
+            summary: None,
         });
         mechanical.anchors.push(index.anchor(&behavior, &flow.id));
     }
-    for (predicate, anchor) in predicates.into_values() {
+    add(mechanical, predicates);
+    around
+}
+
+/// Each predicate by its ID: the behavior whose node it names, the record
+/// and its anchor.
+type Predicates = BTreeMap<Id, (Id, Predicate, Anchor)>;
+
+/// Keeps one record per predicate ID. A handler behind two entry points
+/// gives each of its behaviors the same predicates; the record kept names
+/// the node of the behavior with the lowest ID.
+fn keep(predicates: &mut Predicates, behavior: &Id, predicate: Predicate, anchor: Anchor) {
+    if predicates
+        .get(&predicate.id)
+        .is_none_or(|(kept, ..)| behavior < kept)
+    {
+        predicates.insert(predicate.id.clone(), (behavior.clone(), predicate, anchor));
+    }
+}
+
+/// Adds to `mechanical` the predicates kept, each with its anchor.
+fn add(mechanical: &mut Mechanical, predicates: Predicates) {
+    for (_, predicate, anchor) in predicates.into_values() {
         mechanical.predicates.push(predicate);
         mechanical.anchors.push(anchor);
     }
-    around
+}
+
+/// Gives each exception edge out of an effect's node, from the effect's own
+/// `raises` or its move's evidence, a predicate the node decides: whether
+/// the edge is taken. Each is named by the effect's slug and the
+/// exception's name, counted where two give one slug, and anchored at the
+/// effect.
+pub(super) fn exception_predicates(facts: &Facts, sites: &[Site], mechanical: &mut Mechanical) {
+    let index = Index::new(facts, sites);
+    let mut predicates = Predicates::new();
+    for behavior in &mut mechanical.behaviors {
+        let service = behavior
+            .id
+            .parent()
+            .expect("a behavior lies under its service");
+        let mut raised: BTreeMap<&Id, BTreeSet<&External>> = BTreeMap::new();
+        for edge in &behavior.edges {
+            if let (Some(from), Some(EdgeWhen::Raises(exception))) = (&edge.from, &edge.when) {
+                raised.entry(from).or_default().insert(exception);
+            }
+        }
+        for node in &mut behavior.nodes {
+            let StandsFor::Effect(effect) = &node.stands_for else {
+                continue;
+            };
+            let exceptions = raised.remove(&node.id).unwrap_or_default();
+            let slugs: Vec<Slug> = exceptions
+                .iter()
+                .map(|exception| {
+                    let named = format!("{} raises {}", slug_of(effect).as_str(), exception.name);
+                    slugify(&named).expect("an effect's slug and more gives a slug")
+                })
+                .collect();
+            for (exception, slug) in exceptions.into_iter().zip(counted(slugs.iter())) {
+                let id = service.child(Kind::Predicate, &slug);
+                let predicate = Predicate {
+                    id: id.clone(),
+                    from: PredicateFrom::Raises {
+                        node: node.id.clone(),
+                        exception: exception.clone(),
+                    },
+                    name: None,
+                };
+                let anchor = index.anchor(&id, effect);
+                keep(&mut predicates, &behavior.id, predicate, anchor);
+                node.decides.insert(id);
+            }
+        }
+    }
+    add(mechanical, predicates);
 }
 
 /// Where `raised` goes from a node with the handlers `around` it: to the
@@ -309,7 +383,7 @@ struct Build<'b, 'f> {
     /// The handlers of each `try` whose body holds the step.
     tries: Vec<&'f [Handler]>,
     around: &'b mut Around<'f>,
-    predicates: &'b mut BTreeMap<Id, (Predicate, Anchor)>,
+    predicates: &'b mut Predicates,
 }
 
 impl<'f> Build<'_, 'f> {
@@ -377,7 +451,7 @@ impl<'f> Build<'_, 'f> {
                     body,
                     otherwise,
                 } => {
-                    self.obligation(ob, NodeKind::Loop);
+                    self.turns(ob);
                     self.list(head);
                     self.list(body);
                     self.list(otherwise);
@@ -469,13 +543,25 @@ impl<'f> Build<'_, 'f> {
         decides
     }
 
+    /// A loop's node, which decides whether it takes another turn.
+    fn turns(&mut self, ob: &Id) {
+        let slug = slugify(&format!("{} turns", slug_of(ob).as_str()))
+            .expect("an obligation's slug and more gives a slug");
+        let predicate = self.service.child(Kind::Predicate, &slug);
+        let from = PredicateFrom::Turns(self.node(ob));
+        self.predicate(&predicate, from, ob);
+        let fact = StandsFor::Obligation(ob.clone());
+        self.push(ob, NodeKind::Loop, fact, BTreeSet::from([predicate]));
+    }
+
     fn predicate(&mut self, id: &Id, from: PredicateFrom, fact: &Id) {
         let anchor = self.index.anchor(id, fact);
         let predicate = Predicate {
             id: id.clone(),
             from,
+            name: None,
         };
-        self.predicates.insert(id.clone(), (predicate, anchor));
+        keep(self.predicates, self.behavior, predicate, anchor);
     }
 
     /// Adds the edges of `steps`, which go on to `next`, and gives where

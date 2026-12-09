@@ -1,14 +1,15 @@
 //! Stage 3: the mechanical model, derived from facts and packs alone. A
 //! stage 3 record stores no `source`: the facts it is derived from carry
-//! theirs.
+//! theirs. Stage 4 adds the names and summaries an LLM wrote, each
+//! pointing to its answer by `call`, and changes nothing else.
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::Id;
 use crate::record::fact::Written;
 use crate::record::site::External;
+use crate::{Guard, Id};
 
 /// Reads a set or list that always has a member, as spec 8.3 gives it: an
 /// empty one is rejected, never read as nothing.
@@ -28,6 +29,15 @@ where
     Ok(items)
 }
 
+/// The display name stage 4 gives a record, which never changes its ID.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Name {
+    pub text: String,
+    /// The hash of the accepted answer, which the call ledger names.
+    pub call: String,
+}
+
 /// A service the code runs as, or an outside system that holds stores: one
 /// line of `entity.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -35,6 +45,8 @@ where
 pub struct Entity {
     pub id: Id,
     pub kind: EntityKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<Name>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -62,6 +74,8 @@ pub struct Store {
 pub struct Port {
     pub id: Id,
     pub kind: PortKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<Name>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -102,6 +116,8 @@ pub struct StateVar {
     /// The values its writes, inserts and comparisons name.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub domain: BTreeSet<Written>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<Name>,
 }
 
 /// The lifecycle of a state variable: one line of `machine.jsonl`.
@@ -143,13 +159,16 @@ pub enum TransitionFrom {
     Value(Written),
 }
 
-/// A test in a handler's flow: one line of `predicate.jsonl`. The variable
-/// it compares is found from its fact's comparison.
+/// A test in a handler's flow, or a fork at an effect's exception or a
+/// loop's turn: one line of `predicate.jsonl`. The variable a test compares
+/// is found from its fact's comparison.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Predicate {
     pub id: Id,
     pub from: PredicateFrom,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<Name>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -160,6 +179,11 @@ pub enum PredicateFrom {
     /// A comparison of a query's filters: the `effect` ID of the read or
     /// conditional update, and the comparison's text as written.
     Filter { effect: Id, text: String },
+    /// Whether an effect's node raises `exception`: the node ID, and the
+    /// exception, by where the checker finds it.
+    Raises { node: Id, exception: External },
+    /// Whether a loop takes another turn. Holds the loop's node ID.
+    Turns(Id),
 }
 
 /// What a provided port does, at full detail: one line of `behavior.jsonl`.
@@ -175,6 +199,35 @@ pub struct Behavior {
     /// The edge that enters the behavior among them.
     #[serde(deserialize_with = "non_empty")]
     pub edges: BTreeSet<Edge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<Summary>,
+}
+
+/// What a behavior does as a few named cases, which stage 4 writes.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Summary {
+    /// The hash of the accepted answer, which the call ledger names.
+    pub call: String,
+    /// In the order of the answer.
+    #[serde(deserialize_with = "non_empty")]
+    pub cases: Vec<SummaryCase>,
+}
+
+/// One case of a summary: the paths through the behavior its guard allows.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummaryCase {
+    /// A case ID, under its behavior, its slug made from `name`.
+    pub id: Id,
+    pub name: String,
+    /// Left out on the otherwise case, which stands for every path no
+    /// other case's guard allows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<Guard>,
+    /// The node IDs its paths reach, as the glossary's *reaches* says.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub reaches: BTreeSet<Id>,
 }
 
 /// One action of a behavior, standing for one fact.
@@ -396,6 +449,8 @@ pub struct Move {
     /// Its isolation among them.
     #[serde(deserialize_with = "non_empty")]
     pub evidence: BTreeSet<Evidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<Name>,
 }
 
 /// What can come between a move's reads and its write: a closed list.

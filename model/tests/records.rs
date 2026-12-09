@@ -354,7 +354,7 @@ fn a_behavior_names_no_flow() {
         check::<Behavior>(
             r#"{"id":"shop/worker/beh:run","port":"shop/worker/port:run","flow":"shop/unit:shop/flow:shop-run","nodes":[],"edges":[]}"#
         ),
-        "line 1, column 64: unknown field `flow`, expected one of `id`, `port`, `nodes`, `edges`"
+        "line 1, column 64: unknown field `flow`, expected one of `id`, `port`, `nodes`, `edges`, `summary`"
     );
 }
 
@@ -374,7 +374,7 @@ fn a_predicate_names_no_variable() {
         check::<Predicate>(
             r#"{"id":"shop/worker/pred:shop-run-condition-x","from":{"obligation":"shop/unit:shop/ob:shop-run-condition-x"},"var":"shop/db/store:order/var:status"}"#
         ),
-        "line 1, column 114: unknown field `var`, expected `id` or `from`"
+        "line 1, column 114: unknown field `var`, expected one of `id`, `from`, `name`"
     );
 }
 

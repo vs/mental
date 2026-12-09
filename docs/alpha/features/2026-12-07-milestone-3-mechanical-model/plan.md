@@ -1,6 +1,6 @@
 # Milestone 3, the mechanical model: plan
 
-Status: converted from docs/plans/milestone-3-mechanical-model.md by autopilot on 2026-12-07, in a worktree; built by autopilot, 2026-12-08, with each task's text brought in line with what was built
+Status: converted from docs/plans/milestone-3-mechanical-model.md by autopilot on 2026-12-07, in a worktree; built by autopilot, 2026-12-08, with each task's text brought in line with what was built; closed 2026-12-09: the step 1 fields (task 6) were decided on 2026-12-08, and step 0f (task 5) was closed as not filed (owner choice, 2026-12-09), its draft kept as a record in ty-issue.md
 Spec: source.md (copied from docs/plans/milestone-3-mechanical-model.md)
 
 From the facts of milestone 2 alone, `mentalc build` writes stage 3 of the model (entities, stores, ports, state variables, machines, predicates, full behaviors and moves with verdicts) and the four static checks predict report-jobs' four findings with no LLM and no interpreter. First the build fixes the decisions of 2026-12-07 ask for (D7, D10 to D12), then the record fields go into the specification from a hand-written sample, then the reference is written by hand, and each derivation is built against it.

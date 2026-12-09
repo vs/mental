@@ -1,11 +1,11 @@
-//! `mentalc build` as a user runs it: the real binary on a copy of a
+//! `mentalc build` and `mentalc task` as a user runs them: the real binary on a copy of a
 //! project, with its exit code, its output and the files it writes.
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use insta_cmd::assert_cmd_snapshot;
+use insta_cmd::{SpawnExt, assert_cmd_snapshot};
 use mental_model::{Anchor, BuildUnit, Id, PackUse, jsonl};
 use tempfile::TempDir;
 
@@ -50,7 +50,7 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
 }
 
 /// Every file a build with every stage writes.
-const FILES: [&str; 25] = [
+const FILES: [&str; 26] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
@@ -73,6 +73,7 @@ const FILES: [&str; 25] = [
     "model/predicate.jsonl",
     "model/behavior.jsonl",
     "model/move.jsonl",
+    "model/term.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
     "resolution.json",
@@ -127,7 +128,7 @@ fn build_without_an_environment() {
         })
         .collect();
     assert_eq!(written(&dir, "anchors.jsonl"), jsonl::write(&build_anchors));
-    assert_eq!(written(&dir, "model/format.json"), "{\"version\":3}\n");
+    assert_eq!(written(&dir, "model/format.json"), "{\"version\":4}\n");
     assert_eq!(
         written(&dir, "diagnostics.jsonl"),
         "{\"id\":\"reports/unit:reports\",\"code\":\"environment-missing\",\"message\":\"the project has no environment (`.venv/pyvenv.cfg`); run `uv sync` to make it\"}\n"
@@ -148,7 +149,7 @@ fn build_json_prints_the_diagnostics_lines() {
 }
 
 /// After `uv sync`, with no Python file: every stage runs, stage 2 finds no
-/// site and stage 3 derives no record.
+/// site, stage 3 derives no record and stage 4 has nothing to ask.
 #[test]
 fn build_with_an_environment_runs_every_stage() {
     let dir = report_jobs();
@@ -158,6 +159,7 @@ fn build_with_an_environment_runs_every_stage() {
     exit_code: 0
     ----- stdout -----
     wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0)
+    stage 4: tasks 0, from the cache 0, calls 0, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
     ");
@@ -166,6 +168,7 @@ fn build_with_an_environment_runs_every_stage() {
         reference("build_unit.jsonl")
     );
     assert_eq!(written(&dir, "model/site.jsonl"), "");
+    assert_eq!(written(&dir, "model/term.jsonl"), "");
     assert_eq!(written(&dir, "diagnostics.jsonl"), "");
     assert_eq!(
         written(&dir, "resolution.json"),
@@ -182,7 +185,7 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let left: Vec<&str> = FILES[3..22]
+    let left: Vec<&str> = FILES[3..23]
         .iter()
         .copied()
         .chain(["resolution.json"])
@@ -254,6 +257,38 @@ fn a_file_that_cannot_be_read_fails_the_tool() {
     ----- stderr -----
     error: cannot read `uv.lock`; make it a readable UTF-8 file, or remove it: Is a directory (os error 21)
     ");
+}
+
+/// Only the vocabulary task reads `README.md`, so a build that stops
+/// before stage 4 gives its own diagnostics whatever the README holds.
+#[test]
+fn a_readme_that_is_not_utf8_leaves_stage_1_its_diagnostics() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("README.md"), b"# Reports\xff\n").unwrap();
+    assert_cmd_snapshot!(mentalc(&dir, &["build"]), @r"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    error[project-missing]: there is no `pyproject.toml` here, so there is no project to build; run mentalc in a project's directory, or make one with `uv init`
+    wrote nothing: there is no build unit
+
+    ----- stderr -----
+    ");
+}
+
+#[test]
+fn a_readme_that_is_not_utf8_fails_the_tool_at_stage_4() {
+    let dir = importing_os();
+    fs::write(dir.path().join("README.md"), b"# Reports\xff\n").unwrap();
+    assert_cmd_snapshot!(mentalc(&dir, &REPLAY), @r"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: cannot read `README.md`; make it a readable UTF-8 file, or remove it: stream did not contain valid UTF-8
+    ");
+    assert!(!dir.path().join(".mental/model").exists());
 }
 
 #[test]
@@ -343,9 +378,22 @@ fn install_click(dir: &TempDir) {
     );
 }
 
+/// `mentalc build` with its stage 4 answered from the project's
+/// `answers.jsonl`.
+const REPLAY: [&str; 3] = ["build", "--llm", "replay=answers.jsonl"];
+
+/// Writes `answers`, each a replay line, to the copy's `answers.jsonl`.
+fn answers(dir: &TempDir, answers: &[&str]) {
+    fs::write(dir.path().join("answers.jsonl"), answers.join("\n") + "\n")
+        .expect("the copy is writable");
+}
+
+/// An empty vocabulary, which passes its checks: no term is required.
+const NO_TERMS: &str = r#"{"role":"vocabulary","subject":["reports"],"answer":{"terms":[]}}"#;
+
 /// A copy of report-jobs with an environment and one file, which imports
 /// from the standard library and registers a command, so the unit has an
-/// entry point.
+/// entry point, and the answers that name its service and entry point.
 fn importing_os() -> TempDir {
     let dir = report_jobs();
     sync(&dir);
@@ -355,7 +403,290 @@ fn importing_os() -> TempDir {
         "import os\nfrom click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run():\n    pass\n",
     )
     .expect("`src/` is writable");
+    answers(
+        &dir,
+        &[
+            NO_TERMS,
+            r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
+            r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
+        ],
+    );
     dir
+}
+
+/// `mentalc task next` prints the open task, the project's vocabulary, as
+/// text for a person, and with `--json` as one line for an agent.
+#[test]
+fn task_next_prints_the_open_task() {
+    let dir = importing_os();
+    assert_cmd_snapshot!(mentalc(&dir, &["task", "next"]), @r#"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    task 4739ac1a372b03d9fcb3585c3b61405abe2034dba479632480c11575fa42c02a
+    role: vocabulary
+    subject: reports
+    answer: pipe JSON that matches the answer schema into `mentalc task submit 4739ac1a372b03d9fcb3585c3b61405abe2034dba479632480c11575fa42c02a`
+
+    # Your part in building a model
+
+    You help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.
+
+    - Answer only from what the task gives you. You cannot open files or run anything.
+    - Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.
+    - Answer with JSON that matches the answer schema, and nothing else.
+    - Write short, plain English, in the project's own words where the glossary gives them.
+
+    # Task: the project's vocabulary
+
+    Find the words the project's people use for what it does: the things it stores, the states they pass through, the jobs it runs and the requests it serves. The task gives you the README when there is one; the entry points, and the stores with their state variables, each a record on a JSON line; the anchors of those records, the lines of code each stands at; and the files they stand in, whole.
+
+    Give each word as a term:
+
+    - `term`: the word or short phrase, as the project writes it in prose, such as `report` or `idempotency key`. It must hold an ASCII letter, and no two terms may give the same slug, the lowercase words joined by `-`.
+    - `sense`: one sentence saying what the word means in this project.
+    - `path`: the path of a file the task gives, exactly as given, that uses the word.
+    - `quote`: one or more whole lines copied exactly from that file, indentation included, that use the word. Never cut a line, and leave off the trailing newline (one is tolerated).
+
+    When the task gives kept terms, they are already part of the vocabulary: give only terms to add to them, none with the slug of a kept term.
+
+    Prefer the words a reader of the code meets often, and skip those every program shares, such as `function` or `error`.
+
+    <answer-schema>
+    {
+      "additionalProperties": false,
+      "description": "The project's vocabulary: the words its people use for what it does.",
+      "properties": {
+        "terms": {
+          "items": {
+            "additionalProperties": false,
+            "description": "One term of the vocabulary, with whole lines of code that use it.",
+            "properties": {
+              "path": {
+                "description": "The path of a given file that uses the word, exactly as given.",
+                "type": "string"
+              },
+              "quote": {
+                "description": "Whole lines copied exactly from that file that use the word.",
+                "type": "string"
+              },
+              "sense": {
+                "description": "What the word means in the project, in one sentence.",
+                "type": "string"
+              },
+              "term": {
+                "description": "The word or short phrase, as the project writes it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "quote",
+              "sense",
+              "term"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "terms"
+      ],
+      "type": "object"
+    }
+    </answer-schema>
+
+    <entry-points>
+    {"id":"reports/command/port:run","kind":{"provided":{"entry":"reports/unit:reports/entry:command-main-run"}}}
+    </entry-points>
+
+    <stores>
+
+    </stores>
+
+    <anchors>
+    {"id":"reports/command/port:run","path":"src/main.py","quote":"@grp.command()"}
+    </anchors>
+
+    <file path="src/main.py">
+    import os
+    from click.core import Group
+
+    grp = Group()
+
+
+    @grp.command()
+    def run():
+        pass
+    </file>
+
+
+    ----- stderr -----
+    "#);
+    assert_cmd_snapshot!(mentalc(&dir, &["task", "next", "--json"]), @r##"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    {"task":"4739ac1a372b03d9fcb3585c3b61405abe2034dba479632480c11575fa42c02a","role":"vocabulary","subject":["reports"],"prompt":"# Your part in building a model\n\nYou help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.\n\n- Answer only from what the task gives you. You cannot open files or run anything.\n- Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.\n- Answer with JSON that matches the answer schema, and nothing else.\n- Write short, plain English, in the project's own words where the glossary gives them.\n\n# Task: the project's vocabulary\n\nFind the words the project's people use for what it does: the things it stores, the states they pass through, the jobs it runs and the requests it serves. The task gives you the README when there is one; the entry points, and the stores with their state variables, each a record on a JSON line; the anchors of those records, the lines of code each stands at; and the files they stand in, whole.\n\nGive each word as a term:\n\n- `term`: the word or short phrase, as the project writes it in prose, such as `report` or `idempotency key`. It must hold an ASCII letter, and no two terms may give the same slug, the lowercase words joined by `-`.\n- `sense`: one sentence saying what the word means in this project.\n- `path`: the path of a file the task gives, exactly as given, that uses the word.\n- `quote`: one or more whole lines copied exactly from that file, indentation included, that use the word. Never cut a line, and leave off the trailing newline (one is tolerated).\n\nWhen the task gives kept terms, they are already part of the vocabulary: give only terms to add to them, none with the slug of a kept term.\n\nPrefer the words a reader of the code meets often, and skip those every program shares, such as `function` or `error`.\n\n<answer-schema>\n{\n  \"additionalProperties\": false,\n  \"description\": \"The project's vocabulary: the words its people use for what it does.\",\n  \"properties\": {\n    \"terms\": {\n      \"items\": {\n        \"additionalProperties\": false,\n        \"description\": \"One term of the vocabulary, with whole lines of code that use it.\",\n        \"properties\": {\n          \"path\": {\n            \"description\": \"The path of a given file that uses the word, exactly as given.\",\n            \"type\": \"string\"\n          },\n          \"quote\": {\n            \"description\": \"Whole lines copied exactly from that file that use the word.\",\n            \"type\": \"string\"\n          },\n          \"sense\": {\n            \"description\": \"What the word means in the project, in one sentence.\",\n            \"type\": \"string\"\n          },\n          \"term\": {\n            \"description\": \"The word or short phrase, as the project writes it.\",\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"path\",\n          \"quote\",\n          \"sense\",\n          \"term\"\n        ],\n        \"type\": \"object\"\n      },\n      \"type\": \"array\"\n    }\n  },\n  \"required\": [\n    \"terms\"\n  ],\n  \"type\": \"object\"\n}\n</answer-schema>\n\n<entry-points>\n{\"id\":\"reports/command/port:run\",\"kind\":{\"provided\":{\"entry\":\"reports/unit:reports/entry:command-main-run\"}}}\n</entry-points>\n\n<stores>\n\n</stores>\n\n<anchors>\n{\"id\":\"reports/command/port:run\",\"path\":\"src/main.py\",\"quote\":\"@grp.command()\"}\n</anchors>\n\n<file path=\"src/main.py\">\nimport os\nfrom click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run():\n    pass\n</file>\n\n","schema":{"additionalProperties":false,"description":"The project's vocabulary: the words its people use for what it does.","properties":{"terms":{"items":{"additionalProperties":false,"description":"One term of the vocabulary, with whole lines of code that use it.","properties":{"path":{"description":"The path of a given file that uses the word, exactly as given.","type":"string"},"quote":{"description":"Whole lines copied exactly from that file that use the word.","type":"string"},"sense":{"description":"What the word means in the project, in one sentence.","type":"string"},"term":{"description":"The word or short phrase, as the project writes it.","type":"string"}},"required":["path","quote","sense","term"],"type":"object"},"type":"array"}},"required":["terms"],"type":"object"}}
+
+    ----- stderr -----
+    "##);
+}
+
+/// The hash of the task open in `dir`.
+fn open_task(dir: &TempDir) -> String {
+    let output = (mentalc(dir, &["task", "next", "--json"]).output()).expect("mentalc runs");
+    let handed: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("`task next --json` prints JSON");
+    (handed["task"].as_str())
+        .expect("a task is open")
+        .to_owned()
+}
+
+/// `mentalc task submit` takes the vocabulary and prints the task open
+/// next, a name, in both forms.
+#[test]
+fn task_submit_prints_the_next_task() {
+    for json in [false, true] {
+        let dir = importing_os();
+        let task = open_task(&dir);
+        let mut args = vec!["task", "submit", &task];
+        args.extend(json.then_some("--json"));
+        let mut submit = mentalc(&dir, &args);
+        let mut output = submit.pass_stdin(r#"{"terms":[]}"#);
+        if json {
+            assert_cmd_snapshot!(output, @r##"
+            success: true
+            exit_code: 0
+            ----- stdout -----
+            {"task":"ce356625c3df1e37a4b704b1ca4463b789623d10045f506fe528b0b1a237e0c6","role":"name","subject":["reports/command"],"prompt":"# Your part in building a model\n\nYou help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.\n\n- Answer only from what the task gives you. You cannot open files or run anything.\n- Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.\n- Answer with JSON that matches the answer schema, and nothing else.\n- Write short, plain English, in the project's own words where the glossary gives them.\n\n# Task: display names\n\nGive each record the task lists a display name: a few words that tell a reader what the record is or does. Each record is a JSON line, and the anchors give the line of code it stands at when it has one.\n\n- `id`: the record's ID, exactly as listed. Name every listed record once, and no other.\n- `text`: the name. It must hold an ASCII letter. Name only what the record reads, writes or reaches: a name that mentions a store, a field, a port or a glossary term the record does not touch is turned down.\n\nWhat each kind of record is:\n\n- an entity, such as `reports/api`: a service the project runs, or a system it uses;\n- a port, `…/port:…`: a way into a service (provided), or a way out of it to a store, a queue, a setting or another service (required);\n- a state variable, `…/var:…`: a stored field whose value the project's logic reads or writes;\n- a predicate, `…/pred:…`: a condition the code decides, such as a branch, a filter, an exception raised, or a loop taking another turn;\n- a move, `…/move:…`: steps that make one change to shared state.\n\nName a predicate by what holds when it is true, such as `Report not found`, and a move by the change it makes, such as `Mark the report done`.\n\n<glossary>\n\n</glossary>\n\n<answer-schema>\n{\n  \"additionalProperties\": false,\n  \"description\": \"The display names of the records a task lists.\",\n  \"properties\": {\n    \"names\": {\n      \"items\": {\n        \"additionalProperties\": false,\n        \"description\": \"One record's display name.\",\n        \"properties\": {\n          \"id\": {\n            \"description\": \"The record's ID, exactly as listed.\",\n            \"type\": \"string\"\n          },\n          \"text\": {\n            \"description\": \"The name, in a few words.\",\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"id\",\n          \"text\"\n        ],\n        \"type\": \"object\"\n      },\n      \"type\": \"array\"\n    }\n  },\n  \"required\": [\n    \"names\"\n  ],\n  \"type\": \"object\"\n}\n</answer-schema>\n\n<records>\n{\"id\":\"reports/command\",\"kind\":{\"service\":{\"unit\":\"reports/unit:reports\"}}}\n</records>\n\n<anchors>\n\n</anchors>\n\n","schema":{"additionalProperties":false,"description":"The display names of the records a task lists.","properties":{"names":{"items":{"additionalProperties":false,"description":"One record's display name.","properties":{"id":{"description":"The record's ID, exactly as listed.","type":"string"},"text":{"description":"The name, in a few words.","type":"string"}},"required":["id","text"],"type":"object"},"type":"array"}},"required":["names"],"type":"object"}}
+
+            ----- stderr -----
+            "##);
+        } else {
+            assert_cmd_snapshot!(output, @r#"
+            success: true
+            exit_code: 0
+            ----- stdout -----
+            task ce356625c3df1e37a4b704b1ca4463b789623d10045f506fe528b0b1a237e0c6
+            role: name
+            subject: reports/command
+            answer: pipe JSON that matches the answer schema into `mentalc task submit ce356625c3df1e37a4b704b1ca4463b789623d10045f506fe528b0b1a237e0c6`
+
+            # Your part in building a model
+
+            You help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.
+
+            - Answer only from what the task gives you. You cannot open files or run anything.
+            - Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.
+            - Answer with JSON that matches the answer schema, and nothing else.
+            - Write short, plain English, in the project's own words where the glossary gives them.
+
+            # Task: display names
+
+            Give each record the task lists a display name: a few words that tell a reader what the record is or does. Each record is a JSON line, and the anchors give the line of code it stands at when it has one.
+
+            - `id`: the record's ID, exactly as listed. Name every listed record once, and no other.
+            - `text`: the name. It must hold an ASCII letter. Name only what the record reads, writes or reaches: a name that mentions a store, a field, a port or a glossary term the record does not touch is turned down.
+
+            What each kind of record is:
+
+            - an entity, such as `reports/api`: a service the project runs, or a system it uses;
+            - a port, `…/port:…`: a way into a service (provided), or a way out of it to a store, a queue, a setting or another service (required);
+            - a state variable, `…/var:…`: a stored field whose value the project's logic reads or writes;
+            - a predicate, `…/pred:…`: a condition the code decides, such as a branch, a filter, an exception raised, or a loop taking another turn;
+            - a move, `…/move:…`: steps that make one change to shared state.
+
+            Name a predicate by what holds when it is true, such as `Report not found`, and a move by the change it makes, such as `Mark the report done`.
+
+            <glossary>
+
+            </glossary>
+
+            <answer-schema>
+            {
+              "additionalProperties": false,
+              "description": "The display names of the records a task lists.",
+              "properties": {
+                "names": {
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "One record's display name.",
+                    "properties": {
+                      "id": {
+                        "description": "The record's ID, exactly as listed.",
+                        "type": "string"
+                      },
+                      "text": {
+                        "description": "The name, in a few words.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "text"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "names"
+              ],
+              "type": "object"
+            }
+            </answer-schema>
+
+            <records>
+            {"id":"reports/command","kind":{"service":{"unit":"reports/unit:reports"}}}
+            </records>
+
+            <anchors>
+
+            </anchors>
+
+
+            ----- stderr -----
+            "#);
+        }
+    }
+}
+
+/// A cached answer that fails its checks on the changed code is asked
+/// again, and the build says why.
+#[test]
+fn a_cached_answer_failing_on_changed_code_is_noted_and_asked_again() {
+    let dir = importing_os();
+    let mut lines = fs::read_to_string(dir.path().join("answers.jsonl")).unwrap();
+    lines = lines.replace(
+        r#""terms":[]"#,
+        r#""terms":[{"term":"group","sense":"The command group.","path":"src/main.py","quote":"grp = Group()"}]"#,
+    );
+    fs::write(dir.path().join("answers.jsonl"), &lines).unwrap();
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
+    let main = fs::read_to_string(dir.path().join("src/main.py")).unwrap();
+    fs::write(dir.path().join("src/main.py"), main.replace("grp", "cli")).unwrap();
+    answers(&dir, &[NO_TERMS]);
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let note = stdout.lines().next().unwrap();
+    assert!(
+        note.starts_with(
+            "note: the cached answer to the vocabulary task about `reports` fails its checks \
+             now: "
+        ) && note.ends_with("; asked again"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 3, from the cache 2, calls 1, repairs 0, tokens 0, cost $0.00\n"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(written(&dir, "model/term.jsonl"), "");
 }
 
 /// The standard library's pack in the store at `store`, as a path from
@@ -383,18 +714,19 @@ fn stdlib_pack(dir: &TempDir, store: &str) -> String {
 #[test]
 fn a_gap_in_the_facts_stops_before_stage_three() {
     let dir = importing_os();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
     assert_eq!(
         written(&dir, "model/port.jsonl"),
         "{\"id\":\"reports/command/port:run\",\"kind\":{\"provided\":{\"entry\":\
-         \"reports/unit:reports/entry:command-main-run\"}}}\n"
+         \"reports/unit:reports/entry:command-main-run\"}},\"name\":{\"text\":\"Run\",\
+         \"call\":\"8eb3e132fa005368207577a0ae8dabeab5a70f1ebf703cf33b7a4b58ab4ed0f3\"}}\n"
     );
     fs::write(
         dir.path().join("src/main.py"),
         "from click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run(x):\n    x.go()\n",
     )
     .expect("`src/` is writable");
-    assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
+    assert_eq!(mentalc(&dir, &REPLAY).status().unwrap().code(), Some(1));
     let left: Vec<&str> = FILES
         .iter()
         .copied()
@@ -402,7 +734,7 @@ fn a_gap_in_the_facts_stops_before_stage_three() {
         .collect();
     assert_eq!(
         left,
-        [&FILES[..14], &FILES[22..]].concat(),
+        [&FILES[..14], &FILES[23..]].concat(),
         "stage 2's files stay"
     );
 }
@@ -413,11 +745,12 @@ fn model(dir: &TempDir) -> Vec<String> {
 }
 
 /// Goal 5 of milestone 2: a pack generated once is read from a store from
-/// then on, and the model is the same bytes whichever store it came from.
+/// then on, and the model is the same bytes whichever store it came from;
+/// stage 4's answers come from the cache, so `--offline` asks nothing.
 #[test]
 fn a_second_build_reads_each_pack_from_a_store() {
     let dir = importing_os();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
     let first = model(&dir);
     let used = &first[4];
     let stdlib = used
@@ -427,7 +760,7 @@ fn a_second_build_reads_each_pack_from_a_store() {
     assert!(
         stdlib.starts_with(
             "{\"id\":\"reports/unit:reports/pack:stdlib\",\"ecosystem\":\"python\",\
-             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":3,\"generator\":\""
+             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":4,\"generator\":\""
         ) && stdlib.ends_with("\"class\":\"modelled\",\"closed\":true,\"source\":\"extractor\"}"),
         "{stdlib}"
     );
@@ -443,17 +776,27 @@ fn a_second_build_reads_each_pack_from_a_store() {
     assert_eq!(origin(&in_home), "{\"from\":\"generated\"}\n");
 
     fs::remove_dir_all(dir.path().join(".mental/packs")).unwrap();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(
+        mentalc(&dir, &["build", "--offline"])
+            .status()
+            .unwrap()
+            .success()
+    );
     assert_eq!(model(&dir), first);
     assert_eq!(origin(&in_project), "{\"from\":\"user\"}\n");
 
     fs::remove_dir_all(dir.path().join(".home")).unwrap();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(
+        mentalc(&dir, &["build", "--offline"])
+            .status()
+            .unwrap()
+            .success()
+    );
     assert_eq!(model(&dir), first, "the project store alone is enough");
     assert!(!dir.path().join(".home").exists());
 
     fs::write(dir.path().join(&in_project).join("rule.jsonl"), "").unwrap();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
     assert_ne!(
         written(&dir, "model/pack.jsonl"),
         *used,
@@ -461,13 +804,202 @@ fn a_second_build_reads_each_pack_from_a_store() {
     );
 }
 
+/// `--offline` asks no backend, so it opens none: a cached build needs no
+/// key for `api`, nor `claude` for the default `agent-cli`.
+#[test]
+fn an_offline_build_opens_no_backend() {
+    let dir = importing_os();
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
+    let first = model(&dir);
+    for llm in ["api", "agent-cli"] {
+        let output = mentalc(&dir, &["build", "--offline", "--llm", llm])
+            .env_remove("ANTHROPIC_API_KEY")
+            .env("PATH", "")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "--llm {llm}: {stderr}");
+        assert_eq!(model(&dir), first, "--llm {llm}");
+    }
+}
+
+/// A build the cache answers whole makes no call, so the default backend
+/// is never opened and needs no `claude`.
+#[test]
+fn a_cached_build_needs_no_claude() {
+    let dir = importing_os();
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
+    let first = model(&dir);
+    let output = mentalc(&dir, &["build"]).env("PATH", "").output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 3, from the cache 3, calls 0, repairs 0, tokens 0, cost $0.00\n"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(model(&dir), first);
+}
+
+/// A project with nothing to name or summarize asks stage 4 nothing, so it
+/// builds with the default backend and no `claude`.
+#[test]
+fn a_build_with_nothing_to_ask_needs_no_claude() {
+    let dir = report_jobs();
+    sync(&dir);
+    let output = mentalc(&dir, &["build"]).env("PATH", "").output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 0, from the cache 0, calls 0, repairs 0, tokens 0, cost $0.00\n"
+        ),
+        "{stdout}"
+    );
+}
+
+/// `mentalc build` with `args` on a copy whose answers a fake `claude`
+/// running `script` gives, found on a `PATH` of its own besides the
+/// system's tools.
+#[cfg(unix)]
+fn with_fake_claude(dir: &TempDir, script: &str, args: &[&str]) -> std::process::Output {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.path().join(".bin");
+    fs::create_dir(&bin).expect("the copy has no `.bin/` yet");
+    fs::write(bin.join("claude"), format!("#!/bin/sh\n{script}\n")).expect("`.bin/` is writable");
+    let executable = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(bin.join("claude"), executable).expect("the fake is ours to change");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    mentalc(dir, args)
+        .env("PATH", path)
+        .output()
+        .expect("`mentalc` runs")
+}
+
+/// The result a real `claude -p --output-format json` prints when it
+/// answers `answer`.
+#[cfg(unix)]
+fn claude_result(answer: &str) -> String {
+    format!(
+        r#"{{"type":"result","subtype":"success","is_error":false,"result":"","stop_reason":"end_turn","total_cost_usd":0.5,"usage":{{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}},"modelUsage":{{"claude-haiku-5-5":{{}}}},"structured_output":{answer}}}"#
+    )
+}
+
+/// The default backend answers through `claude`, by the schema each call
+/// is held to: the vocabulary in one call, the unit's two names packed
+/// into another.
+#[cfg(unix)]
+#[test]
+fn a_build_answers_through_claude_packing_the_names() {
+    let dir = importing_os();
+    let names = r#"{"names":[{"id":"reports/command","text":"Command"},{"id":"reports/command/port:run","text":"Run"}]}"#;
+    let script = format!(
+        "cat >/dev/null\ncase \"$*\" in\n*'\"names\"'*) printf '%s' '{}' ;;\n*) printf '%s' '{}' ;;\nesac",
+        claude_result(names),
+        claude_result(r#"{"terms":[]}"#)
+    );
+    let output = with_fake_claude(&dir, &script, &["build"]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 3, from the cache 0, calls 2, repairs 0, tokens 30, cost $1.00\n"
+        ),
+        "{stdout}"
+    );
+    assert!(written(&dir, "model/entity.jsonl").contains(r#""name":{"text":"Command""#));
+    assert!(written(&dir, "model/port.jsonl").contains(r#""name":{"text":"Run""#));
+}
+
+/// A `claude` that is not signed in stops the build with exit 2 and the
+/// way to sign in, writing nothing.
+#[cfg(unix)]
+#[test]
+fn a_claude_not_signed_in_exits_2_naming_login() {
+    let dir = importing_os();
+    let reply = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","stop_reason":null,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{}}"#;
+    let script = format!("cat >/dev/null\nprintf '%s' '{reply}'\nexit 1");
+    let output = with_fake_claude(&dir, &script, &["build"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains(
+            "run `claude` and `/login`, or pass `--llm api` (Not logged in · Please run /login)"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        !dir.path().join(".mental/model").exists(),
+        "nothing is written"
+    );
+}
+
+/// With no `claude` on `PATH`, the default backend exits 2 naming how to
+/// install it, or what to use instead.
+#[test]
+fn r9_no_claude_on_the_path_exits_2_naming_the_install() {
+    let dir = importing_os();
+    let empty = TempDir::new().unwrap();
+    let output = mentalc(&dir, &["build"])
+        .env("PATH", empty.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("install Claude Code, or pass `--llm api` with `ANTHROPIC_API_KEY`"),
+        "{stderr}"
+    );
+}
+
+/// `--llm api` without `ANTHROPIC_API_KEY` exits 2 naming the variable.
+#[test]
+fn r9_api_without_a_key_exits_2_naming_anthropic_api_key() {
+    let dir = importing_os();
+    let output = mentalc(&dir, &["build", "--llm", "api"])
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("the `api` backend needs ANTHROPIC_API_KEY"),
+        "{stderr}"
+    );
+}
+
+/// An `ANTHROPIC_API_KEY` that is not UTF-8 exits 2 naming the variable,
+/// before anything is built.
+#[cfg(unix)]
+#[test]
+fn an_api_key_that_is_not_utf8_exits_2_naming_it() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = report_jobs();
+    let output = mentalc(&dir, &["build"])
+        .env("ANTHROPIC_API_KEY", OsStr::from_bytes(b"sk-\xff"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: ANTHROPIC_API_KEY is not UTF-8; set it to the key as Anthropic gave it\n"
+    );
+    assert!(!dir.path().join(".mental").exists());
+}
+
 #[test]
 fn a_stored_pack_that_does_not_read_fails_the_build() {
     let dir = importing_os();
-    assert!(mentalc(&dir, &["build"]).status().unwrap().success());
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
     let pack = stdlib_pack(&dir, ".mental/packs");
     fs::write(dir.path().join(&pack).join("pack.jsonl"), "{}\n").unwrap();
-    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -488,7 +1020,7 @@ fn a_stored_pack_that_does_not_read_fails_the_build() {
 fn the_user_store_is_in_home_unless_mental_home_is_set() {
     let dir = importing_os();
     for mental_home in [None, Some("")] {
-        let mut command = mentalc(&dir, &["build"]);
+        let mut command = mentalc(&dir, &REPLAY);
         command.env("HOME", dir.path().join(".user"));
         match mental_home {
             None => command.env_remove("MENTAL_HOME"),
@@ -505,7 +1037,7 @@ fn the_user_store_is_in_home_unless_mental_home_is_set() {
 #[test]
 fn with_no_home_there_is_no_user_store() {
     let dir = importing_os();
-    let mut command = mentalc(&dir, &["build"]);
+    let mut command = mentalc(&dir, &REPLAY);
     command.env_remove("MENTAL_HOME").env_remove("HOME");
     assert_cmd_snapshot!(command, @r"
     success: false
@@ -565,7 +1097,7 @@ fn a_counting_gap_fails_the_build() {
 fn a_missing_module_in_a_script_warns_and_builds() {
     let dir = importing_os();
     fs::write(dir.path().join("src/seed.py"), "import faker\n").expect("`src/` is writable");
-    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert_eq!(
@@ -631,10 +1163,23 @@ fn install_sqlalchemy(dir: &TempDir) {
     );
 }
 
-/// A unit with a stored class uses the database's pack, and its moves take
-/// the level of the database's rule when the code sets none.
-#[test]
-fn a_stored_class_takes_the_databases_default_level() {
+/// The names of [`storing_job`]'s records.
+const STORING_JOB_NAMES: [&str; 6] = [
+    r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
+    r#"{"role":"name","subject":["reports/command/beh:run/move:callee-s-commit"],"answer":{"names":[{"id":"reports/command/beh:run/move:callee-s-commit","text":"Commit the job"}]}}"#,
+    r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
+    r#"{"role":"name","subject":["reports/command/port:store-job"],"answer":{"names":[{"id":"reports/command/port:store-job","text":"Job store"}]}}"#,
+    r#"{"role":"name","subject":["reports/command/pred:main-run-condition-job-is-not-none"],"answer":{"names":[{"id":"reports/command/pred:main-run-condition-job-is-not-none","text":"Job found"}]}}"#,
+    r#"{"role":"name","subject":["reports/db"],"answer":{"names":[{"id":"reports/db","text":"Database"}]}}"#,
+];
+
+/// The summary of [`storing_job`]'s command, a case for a job found and
+/// one for none.
+const STORING_JOB_SUMMARY: &str = r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[{"name":"job found","guard":"reports/command/pred:main-run-condition-job-is-not-none","reaches":["reports/command/beh:run/n:callee-s-get","reports/command/beh:run/n:condition-job-is-not-none","reports/command/beh:run/n:write-receiver-job-status","reports/command/beh:run/n:callee-s-commit"]},{"name":"no job","guard":"","reaches":["reports/command/beh:run/n:callee-s-get","reports/command/beh:run/n:condition-job-is-not-none","reports/command/beh:run/n:callee-s-commit"]}]}}"#;
+
+/// A copy of report-jobs whose command stores a job's status through
+/// `sqlalchemy`, with the answers that name and summarize its records.
+fn storing_job() -> TempDir {
     let dir = report_jobs();
     sync(&dir);
     install_click(&dir);
@@ -653,7 +1198,17 @@ fn a_stored_class_takes_the_databases_default_level() {
          if job is not None:\n        job.status = \"done\"\n    s.commit()\n",
     )
     .expect("`src/` is writable");
-    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let lines = [NO_TERMS, STORING_JOB_SUMMARY];
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES[..]].concat());
+    dir
+}
+
+/// A unit with a stored class uses the database's pack, and its moves take
+/// the level of the database's rule when the code sets none.
+#[test]
+fn a_stored_class_takes_the_databases_default_level() {
+    let dir = storing_job();
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     let packs: Vec<(String, Option<Id>, Option<String>)> =
@@ -685,6 +1240,49 @@ fn a_stored_class_takes_the_databases_default_level() {
          \"reports/command/beh:run/n:condition-job-is-not-none\",\
          \"reports/command/beh:run/n:write-receiver-job-status\"],\
          \"verdict\":\"non-atomic\",\"evidence\":[{\"isolation\":{\"level\":\"read-committed\",\
-         \"from\":{\"default\":\"postgres/rule:setting-isolation-level\"}}}]}\n"
+         \"from\":{\"default\":\"postgres/rule:setting-isolation-level\"}}}],\
+         \"name\":{\"text\":\"Commit the job\",\
+         \"call\":\"5302bdfb020473693fdb479f340e0200ac9ba15d3dc69e30813e158030f91d49\"}}\n"
     );
+}
+
+/// A summary that fails its checks four times fails the build: the stage
+/// 3 files are written bare, without the names the other answers gave, and
+/// an earlier build's terms go.
+#[test]
+fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
+    let dir = storing_job();
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
+    assert!(written(&dir, "model/entity.jsonl").contains("\"name\""));
+    fs::remove_dir_all(dir.path().join(".mental/cache")).unwrap();
+    let wrong =
+        r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[]}}"#;
+    let lines = [NO_TERMS, wrong];
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES[..]].concat());
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.starts_with("error[summary-unchecked] reports/command/beh:run: "),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 8, from the cache 0, calls 11, repairs 3, tokens 0, cost $0.00\n"
+        ),
+        "{stdout}"
+    );
+    let diagnostics = written(&dir, "diagnostics.jsonl");
+    let codes: Vec<&str> = (diagnostics.lines())
+        .map(|line| line.split('"').nth(7).unwrap())
+        .collect();
+    assert_eq!(codes, ["summary-unchecked"]);
+    for path in &FILES[14..22] {
+        let text = written(&dir, path);
+        assert!(
+            !text.contains("\"name\"") && !text.contains("\"summary\""),
+            "{path}: {text}"
+        );
+    }
+    assert!(!dir.path().join(".mental/model/term.jsonl").exists());
 }

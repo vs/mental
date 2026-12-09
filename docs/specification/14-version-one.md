@@ -22,11 +22,11 @@
 |---|---|---|---|
 | 1 | **Resolve a simple project.** The workspace, IDs, diagnostics, canonical JSONL, the stage 1 readers; parse, list sites, resolve with ty, the resolution report | `mentalc build` on report-jobs writes one build unit with a pin for each package in `uv.lock` other than the project itself and, with no environment, reports that gap with its fix; with the environment, every site has the outcome the reference gives it and its write receivers resolve to `Report`; a missing module fails the build and names the fix ([plan](../plans/milestone-1-build-model.md)). Done, 2026-11-23 | no |
 | 2 | **Facts.** Packs for the first stack; obligations, effects, state variables, entry points; the gate | 6 entry points (2 routes, 2 tasks, 1 schedule, 1 command), 2 state variables, every branch listed, `WEBHOOK_URL` reported as an optional configuration read; the same facts written by hand for report-jobs-java ([plan](../plans/milestone-2-facts.md)). Done, 2026-12-04 | no |
-| 3 | **Mechanical model.** Stage 3 records, moves with verdicts, the static checks | the four findings of report-jobs are predicted, with no LLM and no interpreter ([plan](../plans/milestone-3-mechanical-model.md)) | no |
-| 4 | **LLM.** The task protocol, `agent-cli`, `agent`, `api` and `replay` backends, ledger, cache, the four tasks and their checks | every port has a named summary that passes coverage, guard algebra and summary agreement | yes |
-| 5 | **Run.** Link, load, close; `mentalvm` with concrete runs, search, replay, the minimizer | search confirms the duplicate claim with a witness; after the fix a fresh search is clean | no |
-| 6 | **Levels.** Step classes, the step map, names, charters, the pair check | the race is shown at the goal level as "delivered twice" and its cause at the move level | names |
-| 7 | **Debugger.** Sessions, the terminal debugger, MCP tools | a person and an agent step the witness together | no |
+| 3 | **Mechanical model.** Stage 3 records, moves with verdicts, the static checks | the four findings of report-jobs are predicted, with no LLM and no interpreter ([plan](../plans/milestone-3-mechanical-model.md)). Done, 2026-12-08 | no |
+| 4 | **LLM.** The task protocol, `agent-cli`, `agent`, `api` and `replay` backends, ledger, cache, the three tasks (vocabulary, name, summarize) and their checks | every port has a named summary that passes coverage, guard algebra and summary agreement | yes |
+| 5 | **Run.** Link, load, close; characteristics, the input classes of each port; `mentalvm` with concrete runs, search, replay, the minimizer | search confirms the duplicate claim with a witness; after the fix a fresh search is clean | no |
+| 6 | **Levels.** Step classes, the step map, names, charters, the group task and its component names, the pair check | the race is shown at the goal level as "delivered twice" and its cause at the move level | names, group |
+| 7 | **Debugger.** Sessions, the terminal debugger, MCP tools, `task next` and `task submit` among them | a person and an agent step the witness together | no |
 
 The viewer follows milestone 7 ([13](13-mentaldbg.md#13-mentaldbg-and-the-viewer)).
 

@@ -4,6 +4,7 @@
 {"id":"reports/api/port:createreport","path":"src/main/java/app/ReportController.java","lines":[36,36],"quote":"    @PostMapping(\"/reports\")"}
 {"id":"reports/api/port:getreport","path":"src/main/java/app/ReportController.java","lines":[58,58],"quote":"    @GetMapping(\"/reports/{reportId}\")"}
 {"id":"reports/api/pred:app-reportcontroller-createreport-callee-reports-findbyidempotencykey-idempotencykey","path":"src/main/java/app/ReportController.java","lines":[43,43],"quote":"        var existing = reports.findByIdempotencyKey(idempotencyKey).orElse(null);"}
+{"id":"reports/api/pred:app-reportcontroller-createreport-callee-reports-save-raises-dataintegrityviolationexception","path":"src/main/java/app/ReportController.java","lines":[49,49],"quote":"        reports.save(report);"}
 {"id":"reports/api/pred:app-reportcontroller-createreport-condition-chronounit-days-between-req-start-req-end-366","path":"src/main/java/app/ReportController.java","lines":[40,40],"quote":"        if (ChronoUnit.DAYS.between(req.start(), req.end()) > 366) {"}
 {"id":"reports/api/pred:app-reportcontroller-createreport-condition-existing-null","path":"src/main/java/app/ReportController.java","lines":[44,44],"quote":"        if (existing != null) {"}
 {"id":"reports/api/pred:app-reportcontroller-getreport-condition-report-null","path":"src/main/java/app/ReportController.java","lines":[61,61],"quote":"        if (report == null) {"}
@@ -21,6 +22,8 @@
 {"id":"reports/scheduler/port:requeuestuck","path":"src/main/java/app/ReportBeat.java","lines":[21,21],"quote":"    @Scheduled(fixedRate = 300_000)"}
 {"id":"reports/scheduler/pred:app-reportbeat-requeuestuck-callee-reports-findbystatusandupdatedatbefore-cutoff","path":"src/main/java/app/ReportBeat.java","lines":[24,24],"quote":"        var stuck = reports.findByStatusAndUpdatedAtBefore(ReportStatus.RUNNING, cutoff);"}
 {"id":"reports/scheduler/pred:app-reportbeat-requeuestuck-callee-reports-findbystatusandupdatedatbefore-reportstatus-running","path":"src/main/java/app/ReportBeat.java","lines":[24,24],"quote":"        var stuck = reports.findByStatusAndUpdatedAtBefore(ReportStatus.RUNNING, cutoff);"}
+{"id":"reports/scheduler/pred:app-reportbeat-requeuestuck-loop-for-var-report-stuck-0-turns","path":"src/main/java/app/ReportBeat.java","lines":[25,25],"quote":"        for (var report : stuck) {"}
+{"id":"reports/scheduler/pred:app-reportbeat-requeuestuck-loop-for-var-report-stuck-1-turns","path":"src/main/java/app/ReportBeat.java","lines":[29,29],"quote":"        for (var report : stuck) {"}
 {"id":"reports/unit:reports","path":"pom.xml","lines":[15,15],"quote":"  <artifactId>reports</artifactId>"}
 {"id":"reports/unit:reports/call:app-reportbeat-requeuestuck-to-app-report-getid","path":"src/main/java/app/ReportBeat.java","lines":[30,30],"quote":"            queue.delay(report.getId());"}
 {"id":"reports/unit:reports/call:app-reportbeat-requeuestuck-to-app-report-setstatus","path":"src/main/java/app/ReportBeat.java","lines":[26,26],"quote":"            report.setStatus(ReportStatus.PENDING);"}
@@ -501,9 +504,12 @@
 {"id":"reports/worker/beh:generatereport/move:callee-reports-save-2","path":"src/main/java/app/ReportTasks.java","lines":[83,83],"quote":"        reports.save(report);"}
 {"id":"reports/worker/port:generatereport","path":"src/main/java/app/ReportTasks.java","lines":[46,46],"quote":"    @RabbitListener(queues = ReportQueue.NAME)"}
 {"id":"reports/worker/pred:app-reporttasks-generatereport-callee-orders-findbycreatedbetweenorderbyid-report-getstart-report-getend","path":"src/main/java/app/ReportTasks.java","lines":[57,58],"quote":"            var batch = orders.findByCreatedBetweenOrderById(report.getStart(), report.getEnd(),\n                                                             PageRequest.of(page, 1000));"}
+{"id":"reports/worker/pred:app-reporttasks-generatereport-callee-s3-putobject-raises-s3exception","path":"src/main/java/app/ReportTasks.java","lines":[70,71],"quote":"            s3.putObject(PutObjectRequest.builder().bucket(bucket).key(key).build(),\n                         RequestBody.fromString(csv.toString()));"}
 {"id":"reports/worker/pred:app-reporttasks-generatereport-condition-batch-isempty","path":"src/main/java/app/ReportTasks.java","lines":[59,59],"quote":"            if (batch.isEmpty()) {"}
 {"id":"reports/worker/pred:app-reporttasks-generatereport-condition-report-getstatus-reportstatus-pending-0","path":"src/main/java/app/ReportTasks.java","lines":[49,49],"quote":"        if (report == null || report.getStatus() != ReportStatus.PENDING) {"}
 {"id":"reports/worker/pred:app-reporttasks-generatereport-condition-report-getstatus-reportstatus-pending-1","path":"src/main/java/app/ReportTasks.java","lines":[75,75],"quote":"            if (report.getStatus() == ReportStatus.PENDING) {"}
 {"id":"reports/worker/pred:app-reporttasks-generatereport-condition-report-null","path":"src/main/java/app/ReportTasks.java","lines":[49,49],"quote":"        if (report == null || report.getStatus() != ReportStatus.PENDING) {"}
 {"id":"reports/worker/pred:app-reporttasks-generatereport-condition-retries-max-retries","path":"src/main/java/app/ReportTasks.java","lines":[73,73],"quote":"            report.setStatus(retries >= MAX_RETRIES ? ReportStatus.FAILED : ReportStatus.PENDING);"}
 {"id":"reports/worker/pred:app-reporttasks-generatereport-condition-webhookurl-isempty","path":"src/main/java/app/ReportTasks.java","lines":[85,85],"quote":"        if (!webhookUrl.isEmpty()) {"}
+{"id":"reports/worker/pred:app-reporttasks-generatereport-loop-for-int-page-0-page-turns","path":"src/main/java/app/ReportTasks.java","lines":[56,56],"quote":"        for (int page = 0; ; page++) {"}
+{"id":"reports/worker/pred:app-reporttasks-generatereport-loop-for-var-order-batch-turns","path":"src/main/java/app/ReportTasks.java","lines":[62,62],"quote":"            for (var order : batch) {"}

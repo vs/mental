@@ -45,6 +45,7 @@ Error {"code":"module-missing","message":"m"}
 Warning {"code":"module-missing-unreached","message":"m"}
 Warning {"code":"module-optional","message":"m"}
 Warning {"code":"move-race","message":"m"}
+Error {"code":"name-unchecked","message":"m"}
 Warning {"code":"outcome-unhandled","message":"m"}
 Error {"code":"pack-invalid","message":"m"}
 Error {"code":"pack-missing","message":"m"}
@@ -54,7 +55,10 @@ Error {"code":"python-version-unknown","message":"m"}
 Error {"code":"reference-missing","message":"m"}
 Error {"code":"site-unresolved","message":"m"}
 Warning {"code":"state-stranded","message":"m"}
-Warning {"code":"syntax-error","message":"m"}"#
+Error {"code":"summary-unchecked","message":"m"}
+Warning {"code":"syntax-error","message":"m"}
+Warning {"code":"term-addition-unchecked","message":"m"}
+Error {"code":"term-unchecked","message":"m"}"#
     );
 }
 

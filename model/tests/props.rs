@@ -5,18 +5,18 @@ use std::collections::BTreeSet;
 use mental_model::{
     Access, Anchor, Behavior, Call, Case, Code, Comparison, Config, Definition, Diagnostic, Edge,
     EdgeWhen, Effect, EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field,
-    Filter, Flow, Given, Handler, Id, Insert, IsolationFrom, IsolationLevel, Lines, Location,
-    Machine, Means, Measure, Move, Node, NodeKind, Obligation, ObligationKind, Operator, Pack,
-    PackClass, PackUse, Package, Port, PortKind, PortOn, Predicate, PredicateFrom, RouterSelector,
-    Rows, Rule, RuleKind, Runs, Selector, Setting, SettingValue, Slot, Source, StandsFor, StateVar,
-    Step, Store, Stored, StoredField, Symbol, Test, Touched, Transition, TransitionFrom, Unit,
-    Verdict, VersionBy, When, Written, jsonl,
+    Filter, Flow, Given, Guard, Handler, Id, Insert, IsolationFrom, IsolationLevel, Lines,
+    Location, Machine, Means, Measure, Move, Name, Node, NodeKind, Obligation, ObligationKind,
+    Operator, Pack, PackClass, PackUse, Package, Port, PortKind, PortOn, Predicate, PredicateFrom,
+    RouterSelector, Rows, Rule, RuleKind, Runs, Selector, Setting, SettingValue, Slot, Source,
+    StandsFor, StateVar, Step, Store, Stored, StoredField, Summary, SummaryCase, Symbol, Term,
+    Test, Touched, Transition, TransitionFrom, Unit, Verdict, VersionBy, When, Written, jsonl,
 };
 use proptest::prelude::*;
 
 /// An ID: a system, maybe an entity, then up to two kinded segments.
 fn id() -> impl Strategy<Value = Id> {
-    "[a-z]{1,3}(/[a-z]{1,3})?(/(unit|pin|site|entry|effect|field|ob|call|config|setting|stored|pack|rule|store|port|var|machine|pred|beh|n|move):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
+    "[a-z]{1,3}(/[a-z]{1,3})?(/(unit|pin|site|entry|effect|field|ob|call|config|setting|stored|pack|rule|store|port|var|machine|pred|beh|n|move|case|term):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
         .prop_map(|text| Id::parse(&text).expect("the pattern makes only IDs"))
 }
 
@@ -671,12 +671,50 @@ fn pack() -> impl Strategy<Value = Pack> {
         )
 }
 
+/// A stage 4 name, or none, as a record of stage 3 has.
+fn name() -> impl Strategy<Value = Option<Name>> {
+    prop::option::of((text(), text()).prop_map(|(text, call)| Name { text, call }))
+}
+
+/// A guard in a shape the parser builds: another shape is printed and read
+/// back as the guard it stands for, and dropped if it has none.
+fn guard() -> impl Strategy<Value = Guard> {
+    id().prop_map(Guard::Pred)
+        .prop_recursive(3, 12, 3, |inner| {
+            prop_oneof![
+                inner.clone().prop_map(|guard| Guard::Not(Box::new(guard))),
+                prop::collection::vec(inner.clone(), 2..4).prop_map(Guard::And),
+                prop::collection::vec(inner, 2..4).prop_map(Guard::Or),
+            ]
+        })
+        .prop_filter_map("the text does not read back as a guard", |guard| {
+            guard.to_string().parse().ok()
+        })
+}
+
+fn summary() -> impl Strategy<Value = Summary> {
+    let case =
+        (id(), text(), prop::option::of(guard()), ids()).prop_map(|(id, name, guard, reaches)| {
+            SummaryCase {
+                id,
+                name,
+                guard,
+                reaches,
+            }
+        });
+    (text(), prop::collection::vec(case, 1..3)).prop_map(|(call, cases)| Summary { call, cases })
+}
+
+fn term() -> impl Strategy<Value = Term> {
+    (id(), text(), text()).prop_map(|(id, sense, call)| Term { id, sense, call })
+}
+
 fn entity() -> impl Strategy<Value = Entity> {
     let kind = prop_oneof![
         id().prop_map(|unit| EntityKind::Service { unit }),
         Just(EntityKind::System),
     ];
-    (id(), kind).prop_map(|(id, kind)| Entity { id, kind })
+    (id(), kind, name()).prop_map(|(id, kind, name)| Entity { id, kind, name })
 }
 
 fn store() -> impl Strategy<Value = Store> {
@@ -694,12 +732,22 @@ fn port() -> impl Strategy<Value = Port> {
         id().prop_map(|entry| PortKind::Provided { entry }),
         (on, some_ids()).prop_map(|(on, effects)| PortKind::Required { on, effects }),
     ];
-    (id(), kind).prop_map(|(id, kind)| Port { id, kind })
+    (id(), kind, name()).prop_map(|(id, kind, name)| Port { id, kind, name })
 }
 
 fn state_var() -> impl Strategy<Value = StateVar> {
-    (id(), id(), prop::collection::btree_set(written(), 0..3))
-        .prop_map(|(id, field, domain)| StateVar { id, field, domain })
+    (
+        id(),
+        id(),
+        prop::collection::btree_set(written(), 0..3),
+        name(),
+    )
+        .prop_map(|(id, field, domain, name)| StateVar {
+            id,
+            field,
+            domain,
+            name,
+        })
 }
 
 fn machine() -> impl Strategy<Value = Machine> {
@@ -718,8 +766,10 @@ fn predicate() -> impl Strategy<Value = Predicate> {
     let from = prop_oneof![
         id().prop_map(PredicateFrom::Obligation),
         (id(), text()).prop_map(|(effect, text)| PredicateFrom::Filter { effect, text }),
+        (id(), external()).prop_map(|(node, exception)| PredicateFrom::Raises { node, exception }),
+        id().prop_map(PredicateFrom::Turns),
     ];
-    (id(), from).prop_map(|(id, from)| Predicate { id, from })
+    (id(), from, name()).prop_map(|(id, from, name)| Predicate { id, from, name })
 }
 
 /// A node whose kind fits the fact it stands for.
@@ -776,12 +826,14 @@ fn behavior() -> impl Strategy<Value = Behavior> {
         id(),
         prop::collection::vec(node(), 1..4),
         prop::collection::btree_set(edge(), 1..4),
+        prop::option::of(summary()),
     )
-        .prop_map(|(id, port, nodes, edges)| Behavior {
+        .prop_map(|(id, port, nodes, edges, summary)| Behavior {
             id,
             port,
             nodes,
             edges,
+            summary,
         })
 }
 
@@ -812,15 +864,19 @@ fn moved() -> impl Strategy<Value = Move> {
         (id(), id(), some_ids(), ids()),
         verdict,
         prop::collection::btree_set(evidence(), 1..3),
+        name(),
     )
-        .prop_map(|((id, closes, nodes, writes), verdict, evidence)| Move {
-            id,
-            closes,
-            nodes,
-            writes,
-            verdict,
-            evidence,
-        })
+        .prop_map(
+            |((id, closes, nodes, writes), verdict, evidence, name)| Move {
+                id,
+                closes,
+                nodes,
+                writes,
+                verdict,
+                evidence,
+                name,
+            },
+        )
 }
 
 proptest! {
@@ -864,6 +920,7 @@ reads_back_sorted! {
     predicates_read_back_sorted: predicate => Predicate;
     behaviors_read_back_sorted: behavior => Behavior;
     moves_read_back_sorted: moved => Move;
+    terms_read_back_sorted: term => Term;
     entries_read_back_sorted: entry => Entry;
     effects_read_back_sorted: effect => Effect;
     stored_read_back_sorted: stored => Stored;
@@ -909,6 +966,7 @@ writes_back_its_bytes! {
     an_accepted_predicate_file_writes_back_to_its_bytes: predicate => Predicate;
     an_accepted_behavior_file_writes_back_to_its_bytes: behavior => Behavior;
     an_accepted_move_file_writes_back_to_its_bytes: moved => Move;
+    an_accepted_term_file_writes_back_to_its_bytes: term => Term;
 }
 
 fn lines() -> impl Strategy<Value = Lines> {

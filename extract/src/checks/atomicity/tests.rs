@@ -83,6 +83,7 @@ fn a_race_names_each_rival_value_of_only_the_variables_the_move_writes() {
         id: id("s/db/store:job/var:kind"),
         field,
         domain: BTreeSet::new(),
+        name: None,
     });
     built.mechanical.machines.push(Machine {
         id: id("s/db/store:job/var:kind/machine:kind"),

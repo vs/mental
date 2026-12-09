@@ -1,14 +1,16 @@
 //! `mentalc`: parses the arguments, runs the command in the current
 //! directory with the user's Mental folder (`$MENTAL_HOME`, else
-//! `~/.mental`), and reports a failure of the tool itself with exit code 2.
+//! `~/.mental`), `PATH` and `ANTHROPIC_API_KEY`, and reports a failure of
+//! the tool itself with exit code 2.
 
+use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::Parser;
-use mentalc::{Cli, Status};
+use mentalc::{Cli, Env, Status};
 
 fn main() -> ExitCode {
     match run(&Cli::parse()) {
@@ -30,5 +32,21 @@ fn run(cli: &Cli) -> anyhow::Result<Status> {
             "neither MENTAL_HOME nor HOME is set, so there is no user store of packs; set \
              MENTAL_HOME to a folder mentalc may write to",
         )?;
-    mentalc::run(cli, &dir, &home, &mut io::stdout().lock())
+    let api_key = set("ANTHROPIC_API_KEY")
+        .map(OsString::into_string)
+        .transpose()
+        .ok()
+        .context("ANTHROPIC_API_KEY is not UTF-8; set it to the key as Anthropic gave it")?;
+    let env = Env {
+        home,
+        path: std::env::var_os("PATH"),
+        api_key,
+    };
+    mentalc::run(
+        cli,
+        &dir,
+        &env,
+        &mut io::stdin().lock(),
+        &mut io::stdout().lock(),
+    )
 }

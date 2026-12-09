@@ -9,7 +9,7 @@
 - the record types, one struct per kind (spec 7.4);
 - semantic IDs (`Id`, `Kind`, the slug alphabet);
 - anchors;
-- guard expressions, their evaluator and the partition check;
+- guard expressions and their evaluator (the summary checks that compare guards with a behavior's paths live in `mentalc`, [M18](#m18-reach-conditions-as-bdds));
 - reading and writing canonical sorted JSONL;
 - the `Diagnostic` record that every tool reports with, and its codes.
 
@@ -25,9 +25,9 @@ model/
     lib.rs          the public surface and FORMAT_VERSION
     id.rs           Id, Kind, the slug alphabet, slugify        (+ id/tests.rs)
     record.rs       the Record trait (fn id(&self) -> &Id) and the Model struct
-    record/         build.rs  site.rs  fact.rs  pack.rs  mechanical.rs (stage 3)  above.rs (term, level, ...)
+    record/         build.rs  site.rs  fact.rs  pack.rs  mechanical.rs (stage 3)  llm.rs (term)  above.rs (level, ...)
     anchor.rs
-    guard.rs        Expr, parse, Display, the Logic trait, eval, the partition check
+    guard.rs        Guard, parse, Display, the Logic trait, eval
     jsonl.rs        read(&str) and write(&[T]) -> String
     diagnostic.rs   Diagnostic, Code, Severity
     testkit.rs      behind the `testkit` feature: the fixture DSL and the invariant check
@@ -160,7 +160,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M16. Parse errors carry input, span and reason
 
-- **Rule:** parse errors for IDs and guards hold the original input, a byte span and a reason enum; tests compare whole messages.
+- **Rule:** parse errors for IDs hold the original input, a byte span and a reason enum, and those for guards a byte position and what was expected there ([M17](#m17-a-tiny-guard-grammar)); tests compare whole messages.
 - **Why:** short inputs need no source map to give a precise message.
 - **Source:** [cfg-expr `error.rs` and `tests/parser.rs`][ce-error]; [cargo-platform `bad()`][cg-test-cfg].
 - **Enforced by:** `bad(s, msg)` tables ([M21](#m21-parser-tables-run-through-serde-too)).
@@ -169,21 +169,21 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M17. A tiny guard grammar
 
-- **Rule:** guards use `!`, `&`, `|`, parentheses and full predicate IDs, parsed into `enum Expr { Pred(Id), Not(Box<Expr>), And(Vec<Expr>), Or(Vec<Expr>) }` with a canonical `Display` (single spaces around `&` and `|`, minimal parentheses). A predicate that does not exist is a diagnostic, never `false`.
+- **Rule:** guards use `!`, `&`, `|`, parentheses and full predicate IDs, parsed by `FromStr` into `enum Guard { Pred(Id), Not(Box<Guard>), And(Vec<Guard>), Or(Vec<Guard>) }`, whose `Display` is the one canonical text: `&` binds tighter than `|`; `And` and `Or` hold two or more operands, flattened, in the order written; one space on each side of `&` and `|`, none after `!`; parentheses only where precedence needs them (`a | b & c`, `(a | b) & c`, `!!a`, `!(a & b)`); no leading or trailing space. Any other text fails: `GuardError::NotCanonical` names the canonical text, `Syntax` the byte position and what was expected there, `Id` the position of an operand that is not an ID. Nesting stops at 64 levels of `!` and `(`, so no text overflows the stack. The empty string is not a guard: the otherwise case has none. A predicate that does not exist is a diagnostic, never `false`.
 - **Why:** the spec's guards need nothing more; boolean_expression's `unwrap_or(false)` turns a typo into a silently dead case.
 - **Source:** [cargo-platform `CfgExpr`][cg-cfg-expr]; [boolean_expression `expr.rs` L129-L137][be-expr].
-- **Enforced by:** `good`/`bad` tables; round-trip property test; fixture `unknown-predicate`.
+- **Enforced by:** unit tests per error; property tests that random guards round-trip and random strings never panic; fixture `unknown-predicate`.
 
-#### M18. Partition by enumeration with a cap
+#### M18. Reach conditions as BDDs
 
-- **Rule:** the partition check enumerates every assignment of the n dimensions a behavior's guards mention (a plain predicate is one yes-or-no dimension; a state variable tested by predicates with `equals` is one dimension over its domain values, so impossible combinations are never enumerated), reports the lowest gap or overlap as a witness assignment, and above n = 16 emits `guard-check-too-large` instead of skipping. No BDD or SAT. This is the guard-algebra check of spec 9.1.
-- **Why:** about 15 lines, deterministic, with concrete messages; the BDD crates are 2,400 to 10,600 lines with forbidden dependencies.
+- **Rule:** the summary checks of spec 9.2 (guard algebra, witness, agreement, coverage) compare each guard with the condition under which each node of the behavior is reached, built once per behavior as a reduced ordered BDD with `biodivine-lib-bdd`, one variable per predicate in ID order. They live in `mentalc`'s stage 4 (`mentalc/src/stage4/checks/reach.rs`), not here. Every failure names a concrete assignment of every variable, the BDD's first satisfying one, so its messages are deterministic. Replaces enumeration with a cap (milestone 4 specification, approved by the owner on 2026-12-09): agreement and coverage need each node's reach condition, which enumeration over 2^n assignments would recompute for every node, and a real behavior's predicates run past the old cap of 16.
+- **Why:** one walk gives every reach condition; the BDD answers gap, overlap, emptiness and implication without enumerating, and its first valuation is a witness.
 - **Source:** truth-table oracles in [boolean_expression `bdd.rs` L755-L800][be-bdd] and [biodivine fuzz tests][bd-fuzz].
-- **Enforced by:** unit tests with known witnesses; insta snapshot of the messages; oracle test ([M23](#m23-the-guard-checker-has-a-brute-force-oracle)).
+- **Enforced by:** unit tests whose witnesses are checked against the guards; the property test of [M23](#m23-the-guard-checker-has-a-brute-force-oracle).
 
 #### M19. One evaluator for two and three values
 
-- **Rule:** `Expr::eval` is generic over a `Logic` trait implemented for `bool` and for `Option<bool>` (Kleene logic), so `mentalvm`'s "not decided yet" uses the same code.
+- **Rule:** `Guard::eval` is generic over a `Logic` trait implemented for `bool` and for `Option<bool>` (Kleene logic), so `mentalvm`'s "not decided yet" uses the same code.
 - **Why:** during a run a predicate has no value until the run decides it (φ, the predicate values assumed so far, in spec 12.1), so the interpreter evaluates guards in three values; one evaluator serves the checker and the interpreter.
 - **Source:** [cfg-expr `Logic` trait][ce-expr].
 - **Enforced by:** property test: with every predicate `Some(_)`, `Option<bool>` evaluation equals `bool` evaluation.
@@ -192,7 +192,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M20. A small public surface without IDE machinery
 
-- **Rule:** the public surface is `Id`, `Kind`, `Slug`, one struct per record kind, `Model` (one `Vec<T>` per kind, sorted by ID, looked up by binary search), `read`/`write`, `check`, `Expr`, `Diagnostic`. No arenas, interners, `SmallVec`, `smol_str` or index maps in version one.
+- **Rule:** the public surface is `Id`, `Kind`, `Slug`, one struct per record kind, `Model` (one `Vec<T>` per kind, sorted by ID, looked up by binary search), `read`/`write`, `check`, `Guard`, `Diagnostic`. No arenas, interners, `SmallVec`, `smol_str` or index maps in version one.
 - **Why:** a few thousand records need none of it, and each would add a dependency; a 30-line typed index in la-arena's style is the upgrade path if profiling ever asks.
 - **Source:** [la-arena][ra-arena] and `PathInterner` (rejected); [SCIP sorted list and binary search][scip-sort].
 - **Enforced by:** dependency allowlist (tidy test `dependencies_justified`); reviewer.
@@ -201,7 +201,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M21. Parser tables run through serde too
 
-- **Rule:** every parser (`Id`, `Slug`, `Expr`) has a table of `good(s)`, `bad(s, exact_message)` and, only if some normalization is ever accepted, `good_canon(s, canon)`; each case also runs through `serde_json`.
+- **Rule:** every parser (`Id`, `Slug`, `Guard`) has a table of `good(s)`, `bad(s, exact_message)` and, only if some normalization is ever accepted, `good_canon(s, canon)`; each case also runs through `serde_json`.
 - **Why:** proves text parsing and deserialization accept the same language with the same messages.
 - **Source:** [cargo-platform `test_cfg.rs` L49-L96][cg-test-cfg].
 - **Enforced by:** reviewer; diff branch coverage shows missing error branches.
@@ -215,7 +215,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M23. The guard checker has a brute-force oracle
 
-- **Rule:** a test-only evaluator over all 2^n assignments is the specification: every guard set over at most 3 predicates is checked exhaustively, larger sets (n ≤ 10) by proptest, and every reported witness must really be a gap (no guard true) or an overlap (two or more true).
+- **Rule:** a test-only walk of a behavior under each of its 2^n assignments is the specification: a property test over random behaviors of up to six steps (conditions, loops, and effects that raise up to two exceptions) checks that the BDD's `feasible`, every node's reach condition and every way of leaving agree with the walk on every assignment, and that a summary made from the walk's partition of paths, by the nodes each visits and the way it leaves, passes every check; every reported witness must really be a gap (no guard true) or an overlap (two or more true).
 - **Why:** clever code needs an independent oracle, and witnesses must be checked, not just verdicts.
 - **Source:** [boolean_expression `bdd.rs` L755-L800][be-bdd]; [biodivine fixed-seed fuzzing][bd-fuzz].
 - **Enforced by:** property test; mutation testing.
@@ -239,8 +239,8 @@ Fuzz targets for the JSONL reader and the guard parser follow [T11](testing.md#t
 ## Open questions for the owner
 
 - **Where the format version lives.** Either a tiny `.mental/model/format.json` or a header line in each JSONL file. The first keeps every JSONL file pure records, as M7 requires; it is the recommendation.
-- **Dependent predicates.** Predicates over one enum variable (`status-is-pending`, `status-is-done`) can't both be true, so plain enumeration reports spurious overlaps and gaps. The check needs a rule, such as declaring such predicates an "exactly one" group and skipping infeasible assignments. No studied source settles it.
-- **Thresholds.** n ≤ 16 and "a few thousand records" are estimates; check them against the first real build of report-jobs.
+- **Dependent predicates.** Predicates over one enum variable (`status-is-pending`, `status-is-done`) can't both be true, but the BDD of [M18](#m18-reach-conditions-as-bdds) treats them as independent variables, so the checks can report spurious overlaps and gaps. They need a rule, such as declaring such predicates an "exactly one" group and conjoining that constraint into `feasible`. No studied source settles it.
+- **Thresholds.** "A few thousand records" is an estimate; check it against the first real build of report-jobs.
 
 [ts-serde]: https://github.com/rust-lang/rust-analyzer/blob/114dcb8d6f50aca1ef14d67b831a7560362f8f69/lib/text-size/src/serde_impls.rs
 [cg-cfg]: https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/crates/cargo-platform/src/cfg.rs#L178-L230

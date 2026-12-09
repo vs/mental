@@ -69,7 +69,11 @@ pub(super) fn derive(facts: &Facts, sites: &[Site]) -> Mechanical {
     Mechanical {
         entities: entities
             .into_iter()
-            .map(|(id, kind)| Entity { id, kind })
+            .map(|(id, kind)| Entity {
+                id,
+                kind,
+                name: None,
+            })
             .collect(),
         stores: stores
             .into_values()
@@ -259,6 +263,7 @@ fn ports(facts: &Facts, services: &BTreeMap<&Id, (Id, Id)>, stores: &Stores<'_>)
             settle(ports).into_iter().map(|(slug, kind)| Port {
                 id: service.child(Kind::Port, &slug),
                 kind,
+                name: None,
             })
         })
         .collect()
@@ -330,6 +335,7 @@ fn state_vars(facts: &Facts, sites: &[Site], stores: &Stores<'_>) -> Vec<StateVa
             id: store.clone(),
             field: field.id.clone(),
             domain,
+            name: None,
         };
         let names = vec![slugify(&field.name), Some(slug_of(&field.id))];
         vars_of.entry(store).or_default().push((names, state_var));

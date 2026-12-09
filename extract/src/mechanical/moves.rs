@@ -172,6 +172,7 @@ impl<'f> Lookup<'f> {
             nodes,
             verdict,
             evidence,
+            name: None,
         }
     }
 

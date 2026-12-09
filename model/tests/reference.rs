@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 
 use mental_model::{
     Anchor, Behavior, BuildUnit, Call, Config, EdgeWhen, Effect, Entity, EntityKind, Entry,
-    EntryKind, Evidence, External, Field, Flow, Id, IsolationFrom, IsolationLevel, Machine, Move,
-    Obligation, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Runs, Setting,
-    Site, StandsFor, StateVar, Step, Store, Stored, Test, Touched, TransitionFrom, Verdict,
-    Written, jsonl,
+    EntryKind, Evidence, External, Field, Flow, Guard, Id, IsolationFrom, IsolationLevel, Machine,
+    Move, Obligation, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Runs,
+    Setting, Site, StandsFor, StateVar, Step, Store, Stored, Term, Test, Touched, TransitionFrom,
+    Verdict, Written, jsonl,
 };
 
 /// One example: its reference records and every file its anchors quote.
@@ -34,6 +34,7 @@ struct Reference {
     predicates: &'static str,
     behaviors: &'static str,
     moves: &'static str,
+    terms: &'static str,
     anchors: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
@@ -79,21 +80,26 @@ macro_rules! reference {
             )),
             behaviors: include_str!(concat!("../../examples/", $example, "/model/behavior.jsonl")),
             moves: include_str!(concat!("../../examples/", $example, "/model/move.jsonl")),
+            terms: "",
             anchors: include_str!(concat!("../../examples/", $example, "/model/anchors.jsonl")),
             files: example_files!($example: $($path),+),
         }
     };
 }
 
-const REPORT_JOBS: Reference = reference!("report-jobs":
-    "pyproject.toml",
-    "uv.lock",
-    "src/app/api.py",
-    "src/app/cli.py",
-    "src/app/db.py",
-    "src/app/models.py",
-    "src/app/tasks.py",
-);
+/// The one reference stage 4 is written for by hand.
+const REPORT_JOBS: Reference = Reference {
+    terms: include_str!("../../examples/report-jobs/model/term.jsonl"),
+    ..reference!("report-jobs":
+        "pyproject.toml",
+        "uv.lock",
+        "src/app/api.py",
+        "src/app/cli.py",
+        "src/app/db.py",
+        "src/app/models.py",
+        "src/app/tasks.py",
+    )
+};
 
 const REPORT_JOBS_JAVA: Reference = reference!("report-jobs-java":
     "pom.xml",
@@ -113,7 +119,7 @@ const REPORT_JOBS_JAVA: Reference = reference!("report-jobs-java":
 const REFERENCES: [Reference; 2] = [REPORT_JOBS, REPORT_JOBS_JAVA];
 
 /// The records of one reference past stage 1, read strictly: the facts of
-/// stage 2 and the records of stage 3.
+/// stage 2 and the records of stages 3 and 4.
 struct Facts {
     entries: Vec<Entry>,
     effects: Vec<Effect>,
@@ -132,6 +138,7 @@ struct Facts {
     predicates: Vec<Predicate>,
     behaviors: Vec<Behavior>,
     moves: Vec<Move>,
+    terms: Vec<Term>,
 }
 
 impl Facts {
@@ -165,6 +172,7 @@ impl Facts {
             behaviors: jsonl::read(reference.behaviors)
                 .expect("the reference\'s behaviors are canonical"),
             moves: jsonl::read(reference.moves).expect("the reference\'s moves are canonical"),
+            terms: jsonl::read(reference.terms).expect("the reference\'s terms are canonical"),
         }
     }
 
@@ -186,6 +194,7 @@ impl Facts {
         let predicates = self.predicates.iter().map(|record| &record.id);
         let behaviors = self.behaviors.iter().map(|record| &record.id);
         let moves = self.moves.iter().map(|record| &record.id);
+        let terms = self.terms.iter().map(|record| &record.id);
         entries
             .chain(effects)
             .chain(fields)
@@ -203,6 +212,7 @@ impl Facts {
             .chain(predicates)
             .chain(behaviors)
             .chain(moves)
+            .chain(terms)
             .cloned()
             .collect()
     }
@@ -296,10 +306,16 @@ impl Facts {
             named.extend(machine.transitions.iter().map(|transition| &transition.by));
         }
         for predicate in &self.predicates {
-            named.push(match &predicate.from {
-                PredicateFrom::Obligation(id) => id,
-                PredicateFrom::Filter { effect, .. } => effect,
-            });
+            match &predicate.from {
+                PredicateFrom::Obligation(id) | PredicateFrom::Turns(id) => named.push(id),
+                PredicateFrom::Filter { effect, .. } => named.push(effect),
+                PredicateFrom::Raises { node, exception } => {
+                    named.push(node);
+                    if let Package::Pin(pin) = &exception.package {
+                        named.push(pin);
+                    }
+                }
+            }
         }
         for behavior in &self.behaviors {
             named.push(&behavior.port);
@@ -487,6 +503,49 @@ fn a_behavior_names_only_its_own_nodes() {
             assert!(record.nodes.contains(&record.closes), "{}", record.id);
             for node in &record.nodes {
                 assert_eq!(node.parent(), behavior, "{node} in {}", record.id);
+            }
+        }
+    }
+}
+
+/// Every predicate ID `guard` holds.
+fn guard_predicates<'a>(guard: &'a Guard, named: &mut Vec<&'a Id>) {
+    match guard {
+        Guard::Pred(id) => named.push(id),
+        Guard::Not(inner) => guard_predicates(inner, named),
+        Guard::And(guards) | Guard::Or(guards) => {
+            for guard in guards {
+                guard_predicates(guard, named);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_summary_names_only_its_behaviors_nodes_and_predicates() {
+    let facts = Facts::read(&REPORT_JOBS);
+    for behavior in &facts.behaviors {
+        let summary = behavior
+            .summary
+            .as_ref()
+            .unwrap_or_else(|| panic!("{} has a summary", behavior.id));
+        let nodes: BTreeSet<&Id> = behavior.nodes.iter().map(|node| &node.id).collect();
+        let decided: BTreeSet<&Id> = behavior
+            .nodes
+            .iter()
+            .flat_map(|node| &node.decides)
+            .collect();
+        for case in &summary.cases {
+            assert_eq!(case.id.parent().as_ref(), Some(&behavior.id), "{}", case.id);
+            for node in &case.reaches {
+                assert!(nodes.contains(node), "{node} in {}", case.id);
+            }
+            let mut guarded = Vec::new();
+            if let Some(guard) = &case.guard {
+                guard_predicates(guard, &mut guarded);
+            }
+            for predicate in guarded {
+                assert!(decided.contains(predicate), "{predicate} in {}", case.id);
             }
         }
     }

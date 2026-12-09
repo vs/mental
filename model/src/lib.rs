@@ -5,6 +5,7 @@
 
 mod anchor;
 mod diagnostic;
+mod guard;
 mod id;
 pub mod jsonl;
 mod record;
@@ -12,16 +13,17 @@ mod report;
 
 pub use anchor::{Anchor, AnchorStatus, Lines};
 pub use diagnostic::{Code, Diagnostic, Location, Severity};
+pub use guard::{Guard, GuardError};
 pub use id::{Id, IdError, IdReason, Kind, Slug, slugify};
 pub use record::{
     Access, Behavior, BuildUnit, Call, Case, Checker, Comparison, Config, Definition, Edge,
     EdgeWhen, Effect, EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field,
     Filter, Flow, Given, Handler, Insert, IsolationFrom, IsolationLevel, Lock, Machine, Means,
-    Measure, Move, Node, NodeKind, Obligation, ObligationKind, Operator, Origin, Outcome, Pack,
-    PackClass, PackUse, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Python,
-    PythonFrom, Reason, RouterSelector, Rows, Rule, RuleKind, Runs, Selector, SelectorError,
-    Setting, SettingValue, Site, SiteKind, Slot, Source, StandsFor, StateVar, Step, Store, Stored,
-    StoredField, Symbol, Test, Touched, Transition, TransitionFrom, Unit, Verdict, VersionBy, When,
-    Written,
+    Measure, Move, Name, Node, NodeKind, Obligation, ObligationKind, Operator, Origin, Outcome,
+    Pack, PackClass, PackUse, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom,
+    Python, PythonFrom, Reason, RouterSelector, Rows, Rule, RuleKind, Runs, Selector,
+    SelectorError, Setting, SettingValue, Site, SiteKind, Slot, Source, StandsFor, StateVar, Step,
+    Store, Stored, StoredField, Summary, SummaryCase, Symbol, Term, Test, Touched, Transition,
+    TransitionFrom, Unit, Verdict, VersionBy, When, Written,
 };
 pub use report::{Resolution, Tally};

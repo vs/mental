@@ -111,6 +111,12 @@ pub(crate) fn read(dir: &Path) -> anyhow::Result<Tree> {
     })
 }
 
+/// The `README.md` of `dir`, the build directory, which the vocabulary task
+/// shows.
+pub(crate) fn readme(dir: &Path) -> anyhow::Result<Option<String>> {
+    optional(&dir.join("README.md"), "README.md")
+}
+
 /// The name of `dir`, a folder on the build directory's path, which `read`
 /// checked is UTF-8; the root of the file system has none.
 fn dir_name(dir: &Path) -> String {

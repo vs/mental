@@ -59,6 +59,9 @@ pub enum Code {
     /// Prediction: another activation can change what a non-atomic move
     /// read between its read and its write.
     MoveRace,
+    /// The LLM gave no name of a record that passes its check, after the
+    /// last repair.
+    NameUnchecked,
     /// Prediction: an outcome the store gives a move from its state, such
     /// as a unique conflict, leaves the behavior.
     OutcomeUnhandled,
@@ -82,8 +85,17 @@ pub enum Code {
     /// Prediction: a state has an exit that is not sure to come after some
     /// way in, so a row can stay in it.
     StateStranded,
+    /// The LLM gave no summary of a behavior that passes its checks, after
+    /// the last repair.
+    SummaryUnchecked,
     /// A file does not parse; the recovered tree is used.
     SyntaxError,
+    /// The LLM gave no terms to add to a vocabulary's kept terms that pass
+    /// their checks, after the last repair; the kept terms stand.
+    TermAdditionUnchecked,
+    /// The LLM gave no vocabulary that passes its checks, after the last
+    /// repair.
+    TermUnchecked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +106,7 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 27] = [
+    pub const ALL: [Code; 31] = [
         Code::AnchorBroken,
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
@@ -112,6 +124,7 @@ impl Code {
         Code::ModuleMissingUnreached,
         Code::ModuleOptional,
         Code::MoveRace,
+        Code::NameUnchecked,
         Code::OutcomeUnhandled,
         Code::PackInvalid,
         Code::PackMissing,
@@ -121,7 +134,10 @@ impl Code {
         Code::ReferenceMissing,
         Code::SiteUnresolved,
         Code::StateStranded,
+        Code::SummaryUnchecked,
         Code::SyntaxError,
+        Code::TermAdditionUnchecked,
+        Code::TermUnchecked,
     ];
 
     #[must_use]
@@ -138,13 +154,16 @@ impl Code {
             | Code::LockMissing
             | Code::LockVersionUnknown
             | Code::ModuleMissing
+            | Code::NameUnchecked
             | Code::PackInvalid
             | Code::PackMissing
             | Code::ProjectInvalid
             | Code::ProjectMissing
             | Code::PythonVersionUnknown
             | Code::ReferenceMissing
-            | Code::SiteUnresolved => Severity::Error,
+            | Code::SiteUnresolved
+            | Code::SummaryUnchecked
+            | Code::TermUnchecked => Severity::Error,
             Code::ConfigOptional
             | Code::IsolationRepeated
             | Code::IsolationUnknownUnreached
@@ -153,7 +172,8 @@ impl Code {
             | Code::MoveRace
             | Code::OutcomeUnhandled
             | Code::StateStranded
-            | Code::SyntaxError => Severity::Warning,
+            | Code::SyntaxError
+            | Code::TermAdditionUnchecked => Severity::Warning,
         }
     }
 }
