@@ -6,7 +6,8 @@
 //! real `mentalc` on a copy of the project whose `.venv` links to
 //! report-jobs' own. `uv sync` makes that environment; these tests run when
 //! `RUN_SLOW_TESTS` is set. CI cannot make it yet (CONTRIBUTING.md,
-//! Exceptions).
+//! Exceptions). r9's builds by the user's `claude` spend tokens, so it
+//! also needs `RUN_LLM_TESTS`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,6 +15,7 @@ use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Instant;
 
 use insta_cmd::assert_cmd_snapshot;
 use mental_model::{
@@ -634,4 +636,43 @@ fn f11_report_jobs_answers_submitted_one_by_one_build_as_replay() {
         "{stdout}"
     );
     assert_eq!(all_but_the_ledger(&dir), all_but_the_ledger(&replayed));
+}
+
+/// R9: two builds of report-jobs with the default backend, the user's
+/// signed-in `claude` and no API key, write the same `.mental/`, the
+/// second from the cache alone. With `--nocapture` it prints the first
+/// build's stage 4 line and wall time, the measured build of
+/// docs/findings.md.
+#[test]
+fn r9_agent_cli_builds_are_deterministic() {
+    if std::env::var_os("RUN_LLM_TESTS").is_none() {
+        return;
+    }
+    let Some(venv) = environment() else {
+        return;
+    };
+    let dir = report_jobs(|link| symlink(&venv, link).unwrap());
+    let build = || {
+        let output = (mentalc_in(&dir).arg("build"))
+            .env_remove("ANTHROPIC_API_KEY")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stage_four = (stdout.lines())
+            .find(|line| line.starts_with("stage 4: "))
+            .unwrap_or_else(|| panic!("{stdout}{}", String::from_utf8_lossy(&output.stderr)))
+            .to_owned();
+        (output.status.code(), stage_four)
+    };
+    let started = Instant::now();
+    let (first, first_stage_four) = build();
+    println!("{first_stage_four}; wall time {:.1?}", started.elapsed());
+    let files = all_but_the_ledger(&dir);
+    let (second, second_stage_four) = build();
+    assert_eq!(second, first);
+    assert!(
+        second_stage_four.contains(", calls 0,"),
+        "{second_stage_four}"
+    );
+    assert_eq!(all_but_the_ledger(&dir), files);
 }
