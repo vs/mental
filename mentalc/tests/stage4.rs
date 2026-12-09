@@ -109,13 +109,17 @@ fn reference_answers() -> BTreeMap<(Role, Vec<Id>), Value> {
 }
 
 /// A backend that answers each task from `answers.jsonl`, but gives
-/// `wrong` the first `times` it is asked about `failing`, and keeps the
-/// role and subject of each task it is asked. It says which LLM answered.
+/// `wrong` the first `times` it is asked about `failing`, asks `pack`
+/// names a call and changes the first names answer by `first`, and keeps
+/// the role and subject of each task it is asked. It says which LLM
+/// answered.
 struct Scripted {
     answers: BTreeMap<(Role, Vec<Id>), Value>,
     failing: Vec<Id>,
     wrong: Outcome,
     times: usize,
+    pack: usize,
+    first: Option<fn(&mut Vec<Value>)>,
     asked: Vec<(Role, Vec<Id>)>,
 }
 
@@ -130,7 +134,19 @@ impl Scripted {
             failing: subject.iter().map(|s| id(s)).collect(),
             wrong,
             times,
+            pack: 1,
+            first: None,
             asked: Vec::new(),
+        }
+    }
+
+    /// Asks 25 names a call, as `agent-cli` does, the first packed answer
+    /// the right one changed by `first`.
+    fn packing(first: fn(&mut Vec<Value>)) -> Scripted {
+        Scripted {
+            pack: 25,
+            first: Some(first),
+            ..Scripted::right()
         }
     }
 }
@@ -138,6 +154,10 @@ impl Scripted {
 impl Backend for Scripted {
     fn name(&self) -> &'static str {
         "scripted"
+    }
+
+    fn pack(&self) -> usize {
+        self.pack
     }
 
     fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>) {
@@ -149,6 +169,17 @@ impl Backend for Scripted {
                     Outcome::Answered(answer) => Outcome::Answered(answer.clone()),
                     Outcome::Failed(reason) => Outcome::Failed(reason.clone()),
                 }
+            } else if task.role == Role::Name {
+                let mut names: Vec<Value> = (task.subject.iter())
+                    .flat_map(|record| {
+                        let line = &self.answers[&(Role::Name, vec![record.clone()])];
+                        line["names"].as_array().expect("a names line").clone()
+                    })
+                    .collect();
+                if let Some(change) = self.first.take() {
+                    change(&mut names);
+                }
+                Outcome::Answered(json!({"names": names}))
             } else {
                 let unit = (task.unit_role(), task.subject.clone());
                 Outcome::Answered(self.answers[&unit].clone())
@@ -700,63 +731,6 @@ fn r5_every_failed_call_is_repaired_or_reported() {
     }
 }
 
-/// A backend that asks 25 names a call, as `agent-cli` does, answering
-/// from `answers.jsonl`: the first packed answer is the right one changed
-/// by `first`, and each task it is asked is kept.
-struct Packing {
-    answers: BTreeMap<(Role, Vec<Id>), Value>,
-    first: Option<fn(&mut Vec<Value>)>,
-    asked: Vec<(Role, Vec<Id>)>,
-}
-
-impl Packing {
-    fn new(first: fn(&mut Vec<Value>)) -> Packing {
-        Packing {
-            answers: reference_answers(),
-            first: Some(first),
-            asked: Vec::new(),
-        }
-    }
-}
-
-impl Backend for Packing {
-    fn name(&self) -> &'static str {
-        "packing"
-    }
-
-    fn pack(&self) -> usize {
-        25
-    }
-
-    fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>) {
-        let attempts = round.iter().map(|task| {
-            self.asked.push((task.role, task.subject.clone()));
-            let answer = if task.role == Role::Name {
-                let mut names: Vec<Value> = (task.subject.iter())
-                    .flat_map(|record| {
-                        let line = &self.answers[&(Role::Name, vec![record.clone()])];
-                        line["names"].as_array().expect("a names line").clone()
-                    })
-                    .collect();
-                if let Some(change) = self.first.take() {
-                    change(&mut names);
-                }
-                json!({"names": names})
-            } else {
-                self.answers[&(task.unit_role(), task.subject.clone())].clone()
-            };
-            Attempt {
-                task: task.key.clone(),
-                outcome: Outcome::Answered(answer),
-                tokens: Tokens::default(),
-                cost_usd: 0.0,
-                model: None,
-            }
-        });
-        (attempts.collect(), Ok(()))
-    }
-}
-
 /// The calls of a build of report-jobs that packs its 53 names 25 to a
 /// call: the vocabulary, three packs and the 6 summaries.
 const PACKED_CALLS: usize = 1 + 3 + 6;
@@ -767,7 +741,7 @@ const PACKED_CALLS: usize = 1 + 3 + 6;
 #[test]
 fn a_packed_call_missing_a_name_repairs_only_that_name() {
     let mental = TempDir::new().unwrap();
-    let mut backend = Packing::new(|names| {
+    let mut backend = Scripted::packing(|names| {
         names.remove(1);
     });
     let ran = build(mental.path(), &derived(), Some(&mut backend)).unwrap();
@@ -803,7 +777,7 @@ fn a_packed_call_missing_a_name_repairs_only_that_name() {
 #[test]
 fn an_extra_id_in_a_packed_call_fails_visibly_and_repairs_nothing() {
     let mental = TempDir::new().unwrap();
-    let mut backend = Packing::new(|names| {
+    let mut backend = Scripted::packing(|names| {
         names.push(json!({"id": "reports/nowhere", "text": "Nowhere"}));
     });
     let ran = build(mental.path(), &derived(), Some(&mut backend)).unwrap();
