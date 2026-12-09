@@ -2,21 +2,24 @@
 //! (goals 2 to 4), goal 5 of milestone 2, packs read back from a store, the
 //! records of stage 3 that milestone 3 derives and the findings its checks
 //! predict, and the names, summaries and terms stage 4 gives them from
-//! report-jobs' `answers.jsonl`: the real `mentalc` on a copy of the
-//! project whose `.venv` links to report-jobs' own. `uv sync` makes that environment; these tests
-//! run when `RUN_SLOW_TESTS` is set. CI cannot make it yet (CONTRIBUTING.md,
+//! report-jobs' `answers.jsonl`, submitted through `mentalc task` too: the
+//! real `mentalc` on a copy of the project whose `.venv` links to
+//! report-jobs' own. `uv sync` makes that environment; these tests run when
+//! `RUN_SLOW_TESTS` is set. CI cannot make it yet (CONTRIBUTING.md,
 //! Exceptions).
 
+use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use insta_cmd::assert_cmd_snapshot;
 use mental_model::{
     Code, Definition, Diagnostic, Move, Outcome, PackUse, Site, SiteKind, Verdict, jsonl,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const SITE_PACKAGES: &str = "lib/python3.12/site-packages";
@@ -73,15 +76,67 @@ fn report_jobs(venv: impl FnOnce(&Path)) -> TempDir {
     dir
 }
 
-/// `mentalc build` in `dir`, whose `.home` is the Mental folder, with
-/// stage 4 answered from the copy's `answers.jsonl`.
-fn mentalc(dir: &TempDir) -> Command {
+/// `mentalc` in `dir`, whose `.home` is the Mental folder.
+fn mentalc_in(dir: &TempDir) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mentalc"));
     command
-        .args(["build", "--llm", "replay=answers.jsonl"])
         .current_dir(dir.path())
         .env("MENTAL_HOME", dir.path().join(".home"));
     command
+}
+
+/// `mentalc build` in `dir`, with stage 4 answered from the copy's
+/// `answers.jsonl`.
+fn mentalc(dir: &TempDir) -> Command {
+    let mut command = mentalc_in(dir);
+    command.args(["build", "--llm", "replay=answers.jsonl"]);
+    command
+}
+
+/// `mentalc task <args> --json` in `dir`, with `answer` on its stdin: the
+/// JSON line it prints.
+fn task(dir: &TempDir, args: &[&str], answer: &[u8]) -> Value {
+    let mut child = mentalc_in(dir)
+        .arg("task")
+        .args(args)
+        .arg("--json")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("mentalc runs");
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    stdin.write_all(answer).expect("mentalc reads its stdin");
+    drop(stdin);
+    let output = child.wait_with_output().expect("mentalc runs");
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("`--json` prints one JSON line")
+}
+
+/// Each file under `.mental/` by its path, the call ledger aside.
+fn all_but_the_ledger(dir: &TempDir) -> BTreeMap<PathBuf, String> {
+    fn walk(root: &Path, folder: &Path, files: &mut BTreeMap<PathBuf, String>) {
+        for entry in fs::read_dir(folder).expect("`.mental/` reads") {
+            let path = entry.expect("`.mental/` reads").path();
+            if path.is_dir() {
+                walk(root, &path, files);
+            } else {
+                let name = path.strip_prefix(root).expect("a path under `.mental/`");
+                files.insert(
+                    name.to_owned(),
+                    fs::read_to_string(&path).expect("`.mental/` reads"),
+                );
+            }
+        }
+    }
+    let root = dir.path().join(".mental");
+    let mut files = BTreeMap::new();
+    walk(&root, &root, &mut files);
+    assert!(
+        files.remove(Path::new("calls.jsonl")).is_some(),
+        "the build logs its calls"
+    );
+    files
 }
 
 fn written(dir: &TempDir, path: &str) -> String {
@@ -527,4 +582,56 @@ fn r5_report_jobs_summaries_pass_their_checks() {
         );
     }
     assert_eq!(written(&dir, "anchors.jsonl"), reference("anchors.jsonl"));
+}
+
+/// F11 on report-jobs: its answers submitted one task at a time through
+/// `task next` and `task submit`, each passing its checks, then
+/// `build --llm agent`, write the `.mental/` a replay build writes; only
+/// the call ledger, which names the backend, differs.
+#[test]
+fn f11_report_jobs_answers_submitted_one_by_one_build_as_replay() {
+    let Some(venv) = environment() else {
+        return;
+    };
+    let replayed = report_jobs(|link| symlink(&venv, link).unwrap());
+    assert!(mentalc(&replayed).status().unwrap().success());
+    let dir = report_jobs(|link| symlink(&venv, link).unwrap());
+    let answers: Vec<Value> = fs::read_to_string(example().join("answers.jsonl"))
+        .expect("report-jobs has its answers")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("each answer is JSON"))
+        .collect();
+    let mut handed = task(&dir, &["next"], b"");
+    let mut submitted = 0;
+    while !handed["task"].is_null() {
+        assert_ne!(handed["role"], "repair", "{handed}");
+        let answer = (answers.iter())
+            .find(|line| line["role"] == handed["role"] && line["subject"] == handed["subject"])
+            .unwrap_or_else(|| panic!("no answer to {handed}"));
+        let hash = handed["task"]
+            .as_str()
+            .expect("a task is named by its hash");
+        handed = task(
+            &dir,
+            &["submit", hash],
+            answer["answer"].to_string().as_bytes(),
+        );
+        submitted += 1;
+        assert!(submitted <= answers.len(), "{handed}");
+    }
+    assert_eq!(submitted, answers.len());
+
+    let built = mentalc_in(&dir)
+        .args(["build", "--llm", "agent"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(built.stdout).unwrap();
+    assert_eq!(built.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.ends_with(
+            "stage 4: tasks 60, from the cache 60, calls 0, repairs 0, tokens 0, cost $0.00\n"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(all_but_the_ledger(&dir), all_but_the_ledger(&replayed));
 }
