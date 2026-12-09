@@ -31,9 +31,10 @@ const RETRIES: u32 = 2;
 /// doubled for each one after.
 const BACKOFF: Duration = Duration::from_secs(1);
 const POLL: Duration = Duration::from_mins(1);
-/// The polls before a batch is given up on: a day at one a minute, past
-/// the batch's own expiry, which ends it.
-const POLLS: u32 = 24 * 60;
+/// The polls before a batch is given up on: 25 hours at one a minute, an
+/// hour past the 24 h at which the batch expires, so the expired batch's
+/// results are still read once it has ended.
+const POLLS: u32 = 25 * 60;
 
 const CREATING: &str = "creating the round's batch";
 
@@ -377,7 +378,7 @@ impl Api {
     }
 
     /// The backend polling a batch `every` so long, in place of 1 min, at
-    /// most `at_most` times, in place of a day's worth; no retry waits
+    /// most `at_most` times, in place of 25 hours' worth; no retry waits
     /// longer than `every` either.
     #[must_use]
     pub fn with_polls(self, every: Duration, at_most: u32) -> Api {
