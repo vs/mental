@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use mental_model::Id;
@@ -243,7 +244,10 @@ fn another_error_result_is_a_backend_error_quoting_it() {
 
 #[test]
 fn a_run_past_the_limit_is_killed_and_names_the_task() {
-    let (_dir, path) = fake("exec sleep 30");
+    let (dir, path) = fake("");
+    let pid = dir.path().join("pid");
+    let script = format!("#!/bin/sh\necho $$ >'{}'\nexec sleep 30\n", pid.display());
+    fs::write(dir.path().join("claude"), script).unwrap();
     let limit = Duration::from_millis(300);
     let mut backend = AgentCli::new(Some(&path)).unwrap().with_limit(limit);
     let started = Instant::now();
@@ -262,6 +266,12 @@ fn a_run_past_the_limit_is_killed_and_names_the_task() {
             task().about()
         )
     );
+    let pid = fs::read_to_string(pid).unwrap();
+    let alive = Command::new("kill")
+        .args(["-0", pid.trim()])
+        .status()
+        .unwrap();
+    assert!(!alive.success(), "`claude` {} is gone", pid.trim());
 }
 
 #[test]
