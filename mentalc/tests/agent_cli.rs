@@ -242,15 +242,17 @@ fn another_error_result_is_a_backend_error_quoting_it() {
     );
 }
 
-/// The fake runs as `/bin/sh <dir>/claude`, then as `<dir>/nap 30`, so
+/// The fake runs as `/bin/sh <dir>/claude`, then as `<dir>/sleep 30`, so
 /// its folder is in its arguments from its start, however early the kill
-/// comes, and no other process has it.
+/// comes, and no other process has it. The link keeps the name `sleep`
+/// because a multicall coreutils, such as uutils on Ubuntu, picks the
+/// utility by the name it runs under.
 #[test]
 fn a_run_past_the_limit_is_killed_and_names_the_task() {
     let (dir, path) = fake("");
-    let nap = dir.path().join("nap");
-    std::os::unix::fs::symlink("/bin/sleep", &nap).unwrap();
-    let script = format!("#!/bin/sh\nexec '{}' 30\n", nap.display());
+    let sleep = dir.path().join("sleep");
+    std::os::unix::fs::symlink("/bin/sleep", &sleep).unwrap();
+    let script = format!("#!/bin/sh\nexec '{}' 30\n", sleep.display());
     fs::write(dir.path().join("claude"), script).unwrap();
     let limit = Duration::from_millis(300);
     let mut backend = AgentCli::new(Some(&path)).unwrap().with_limit(limit);
