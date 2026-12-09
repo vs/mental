@@ -80,22 +80,29 @@ impl fmt::Display for Assignment {
 
 impl Reach {
     /// Walks `behavior` once; `predicates` are the ones its nodes decide.
+    /// A node no path from the entry reaches is reached under no condition,
+    /// so the walk leaves out the edges out of it.
     ///
     /// # Panics
     ///
     /// When `behavior` breaks what stage 3 guarantees: a condition or loop
     /// that decides no predicate of its kind, a loop with no `done` edge, a
-    /// cycle that does not run through a loop node, or no path to an exit.
+    /// cycle on a path from the entry that does not run through a loop
+    /// node, or no path to an exit.
     pub(crate) fn new(behavior: &Behavior, predicates: &[&Predicate]) -> Reach {
         let walk = Walk::new(behavior, predicates);
-        let back = walk.back_edges();
+        let (reached, back) = walk.search();
         let mut redirected = Vec::new();
         for edge in &behavior.edges {
             if edge.from.is_none() {
                 redirected.push((None, edge, walk.variables.mk_true()));
             }
         }
-        for node in &behavior.nodes {
+        for node in behavior
+            .nodes
+            .iter()
+            .filter(|node| reached.contains(&node.id))
+        {
             let outgoing = walk.outgoing(&node.id);
             for (edge, condition) in outgoing.iter().zip(walk.conditions(node, outgoing)) {
                 redirected.push((Some(&node.id), walk.target(edge, &back), condition));
@@ -300,48 +307,47 @@ impl<'b> Walk<'b> {
             .collect()
     }
 
-    /// The edges that go back into a node on the way to them, found by a
-    /// depth-first search from the entry, then from each loop, then from
-    /// each other node, so that a loop body no path reaches is still
-    /// entered through its loop. Each goes into a loop.
-    fn back_edges(&self) -> BTreeSet<&'b Edge> {
-        let behavior = self.behavior;
-        let entries = behavior.edges.iter().filter(|edge| edge.from.is_none());
-        let roots = entries.filter_map(|edge| edge.to.as_ref());
-        let mut starts: Vec<&Node> = behavior.nodes.iter().collect();
-        starts.sort_by_key(|node| node.kind != NodeKind::Loop);
-        let mut on_path: BTreeMap<&Id, bool> = BTreeMap::new();
+    /// The nodes a path from the entry reaches, and the edges among them
+    /// that go back into a node on the way to them, found by a depth-first
+    /// search from the node the behavior's one entering edge goes to.
+    /// Stage 3 builds its graphs from structured code, so they are
+    /// reducible and every such search finds the same edges back, whatever
+    /// the order of nodes and edges: those into a node every path to them
+    /// passes. Each goes into a loop.
+    fn search(&self) -> (BTreeSet<&'b Id>, BTreeSet<&'b Edge>) {
+        let entered = self
+            .behavior
+            .edges
+            .iter()
+            .find(|edge| edge.from.is_none())
+            .and_then(|edge| edge.to.as_ref());
+        let mut on_path: BTreeMap<&Id, bool> =
+            entered.map(|root| (root, true)).into_iter().collect();
+        let mut stack: Vec<(&Id, usize)> = entered.map(|root| (root, 0)).into_iter().collect();
         let mut back = BTreeSet::new();
-        for root in roots.chain(starts.into_iter().map(|node| &node.id)) {
-            if on_path.contains_key(root) {
+        while let Some((node, next)) = stack.pop() {
+            let Some(&edge) = self.outgoing(node).get(next) else {
+                on_path.insert(node, false);
                 continue;
-            }
-            on_path.insert(root, true);
-            let mut stack = vec![(root, 0)];
-            while let Some((node, next)) = stack.pop() {
-                let Some(&edge) = self.outgoing(node).get(next) else {
-                    on_path.insert(node, false);
-                    continue;
-                };
-                stack.push((node, next + 1));
-                let Some(to) = &edge.to else { continue };
-                match on_path.get(to) {
-                    Some(true) => {
-                        assert!(
-                            self.nodes[to].kind == NodeKind::Loop,
-                            "stage 3's only cycles run through a loop node"
-                        );
-                        back.insert(edge);
-                    }
-                    Some(false) => {}
-                    None => {
-                        on_path.insert(to, true);
-                        stack.push((to, 0));
-                    }
+            };
+            stack.push((node, next + 1));
+            let Some(to) = &edge.to else { continue };
+            match on_path.get(to) {
+                Some(true) => {
+                    assert!(
+                        self.nodes[to].kind == NodeKind::Loop,
+                        "stage 3's only cycles run through a loop node"
+                    );
+                    back.insert(edge);
+                }
+                Some(false) => {}
+                None => {
+                    on_path.insert(to, true);
+                    stack.push((to, 0));
                 }
             }
         }
-        back
+        (on_path.into_keys().collect(), back)
     }
 
     /// The edge whose end the walk takes `edge` to: itself, or, for an

@@ -923,6 +923,39 @@ fn a_behavior_with_no_predicates_has_one_path_its_messages_name_as_such() {
     }
 }
 
+#[test]
+fn nested_loops_no_path_reaches_are_unreached_in_any_node_order() {
+    let behavior = jsonl::read::<Behavior>(concat!(
+        r#"{"id":"t/beh:b","port":"t/port:p","nodes":["#,
+        r#"{"id":"t/beh:b/n:write","kind":"write","effect":"t/effect:w"},"#,
+        r#"{"id":"t/beh:b/n:inner","kind":"loop","obligation":"t/ob:i","decides":["t/pred:inner"]},"#,
+        r#"{"id":"t/beh:b/n:outer","kind":"loop","obligation":"t/ob:o","decides":["t/pred:outer"]},"#,
+        r#"{"id":"t/beh:b/n:body","kind":"write","effect":"t/effect:b"}],"#,
+        r#""edges":[{"to":"t/beh:b/n:write"},"#,
+        r#"{"from":"t/beh:b/n:body","to":"t/beh:b/n:inner"},"#,
+        r#"{"from":"t/beh:b/n:inner","to":"t/beh:b/n:body","when":"iterate"},"#,
+        r#"{"from":"t/beh:b/n:inner","to":"t/beh:b/n:outer","when":"done"},"#,
+        r#"{"from":"t/beh:b/n:outer","when":"done"},"#,
+        r#"{"from":"t/beh:b/n:outer","to":"t/beh:b/n:inner","when":"iterate"},"#,
+        r#"{"from":"t/beh:b/n:write"}]}"#,
+        "\n"
+    ))
+    .unwrap()
+    .remove(0);
+    let turns = |name: &str| Predicate {
+        id: id(&format!("t/pred:{name}")),
+        from: PredicateFrom::Turns(id(&format!("t/beh:b/n:{name}"))),
+        name: None,
+    };
+    let (inner, outer) = (turns("inner"), turns("outer"));
+    let reach = Reach::new(&behavior, &[&inner, &outer]);
+    assert!(reach.feasible().is_true());
+    assert!(reach.reach(&id("t/beh:b/n:write")).is_true());
+    for node in ["inner", "outer", "body"] {
+        assert!(reach.reach(&id(&format!("t/beh:b/n:{node}"))).is_false());
+    }
+}
+
 /// What a step of a random behavior does. A target is a later step, or
 /// out of the behavior when it is the count of steps.
 enum Step {
