@@ -149,7 +149,7 @@ On exit 2 no model file is written. Accepted answers are in the cache, so a reru
 | How sign-in failure is seen | an error result whose text asks for `/login`, quoted in the exit 2 | mine; waits for the owner's yes | Claude Code emits no `no_credential`; a changed message still exits 2, as an error result naming the task |
 | When the backend opens | at the first task the cache cannot settle | mine; waits for the owner's yes | a cached, offline or empty stage 4 needs no `claude` and no key |
 | `api` retries and give-up | a batch create retried only on 429 and 529, never after a timeout or dropped connection; polls and reads on 408, 409, 429, 5xx, 529 and transport errors; at most 25 h of polls | mine; waits for the owner's yes | a dropped create may already have made a paid batch; 25 h is an hour past the API's 24 h expiry |
-| F14's live build | the test is written and skips without `RUN_LLM_TESTS`; not run, so `docs/findings.md` has no measured build yet | waits for the owner's yes to run it | it spends subscription tokens |
+| F14's live build | run once, 2026-12-09: passed; 19 calls, 9 repairs, 128,358 tokens, $0.33, 197.6 s, and the second build from the cache alone with the same files ([findings, section M](../../../findings.md#m-stage-4-by-agent-cli-on-report-jobs)) | the owner's yes, once | it spends subscription tokens |
 | `api` and the network | no proxy, no redirect, results only from the API's host | mine; waits for the owner's yes | environment variables are read only in `main.rs`, and the key must go nowhere else. Users behind a proxy cannot use `api` |
 | ty comment (milestone 3, step 0f) | not posted | owner, 2026-12-09 | — |
 

@@ -640,8 +640,8 @@ fn f11_report_jobs_answers_submitted_one_by_one_build_as_replay() {
 
 /// R9: two builds of report-jobs with the default backend, the user's
 /// signed-in `claude` and no API key, write the same `.mental/`, the
-/// second from the cache alone. With `--nocapture` it prints the first
-/// build's stage 4 line and wall time, the measured build of
+/// second from the cache alone. With `--nocapture` it prints what each
+/// build printed, its exit code and its wall time: the measured build of
 /// docs/findings.md.
 #[test]
 fn r9_agent_cli_builds_are_deterministic() {
@@ -653,20 +653,25 @@ fn r9_agent_cli_builds_are_deterministic() {
     };
     let dir = report_jobs(|link| symlink(&venv, link).unwrap());
     let build = || {
+        let started = Instant::now();
         let output = (mentalc_in(&dir).arg("build"))
             .env_remove("ANTHROPIC_API_KEY")
             .output()
             .unwrap();
         let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        println!(
+            "{stdout}{stderr}exit {:?}; wall time {:.1?}",
+            output.status.code(),
+            started.elapsed()
+        );
         let stage_four = (stdout.lines())
             .find(|line| line.starts_with("stage 4: "))
-            .unwrap_or_else(|| panic!("{stdout}{}", String::from_utf8_lossy(&output.stderr)))
+            .expect("each build prints a stage 4 line")
             .to_owned();
         (output.status.code(), stage_four)
     };
-    let started = Instant::now();
-    let (first, first_stage_four) = build();
-    println!("{first_stage_four}; wall time {:.1?}", started.elapsed());
+    let (first, _) = build();
     let files = all_but_the_ledger(&dir);
     let (second, second_stage_four) = build();
     assert_eq!(second, first);
