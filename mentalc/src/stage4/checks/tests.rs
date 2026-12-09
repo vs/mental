@@ -1095,7 +1095,7 @@ fn check_vocabulary_answer(
         .iter()
         .map(|&(path, text)| (path.to_owned(), text.to_owned()))
         .collect();
-    check_terms(answer, &id("reports"), "call", &files).map_err(|failures| {
+    check_terms(answer, 0, &id("reports"), "call", &files).map_err(|failures| {
         failures
             .into_iter()
             .map(|failure| {

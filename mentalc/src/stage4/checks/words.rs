@@ -13,19 +13,21 @@ use mental_model::{
 use super::{Check, Failure, failure};
 use crate::stage4::answer::{TermAnswer, VocabularyAnswer};
 
-/// Checks `answer`, the vocabulary of `system`, whose hash is `call`,
-/// against `files`, each a path and its text: each term with its anchor at
-/// its quote's first match once every term passes, else every failure.
+/// Checks `answer`, the vocabulary of `system`, whose hash is `call` and
+/// whose first `kept` terms are kept ones, against `files`, each a path and
+/// its text: each term with its anchor at its quote's first match once
+/// every term passes, else every failure.
 pub(crate) fn check_terms(
     answer: &VocabularyAnswer,
+    kept: usize,
     system: &Id,
     call: &str,
     files: &[(String, String)],
 ) -> Result<Vec<(Term, Anchor)>, Vec<Failure>> {
-    let mut first_by_id: BTreeMap<Id, &str> = BTreeMap::new();
+    let mut first_by_id: BTreeMap<Id, (&str, bool)> = BTreeMap::new();
     let mut accepted = Vec::new();
     let mut failures = Vec::new();
-    for written in &answer.terms {
+    for (index, written) in answer.terms.iter().enumerate() {
         let anchor = match anchor(written, system, files) {
             Ok(anchor) => anchor,
             Err(failed) => {
@@ -33,15 +35,27 @@ pub(crate) fn check_terms(
                 continue;
             }
         };
-        if let Some(first) = first_by_id.get(&anchor.id) {
-            let message = format_args!(
-                "the term `{}` has the ID `{}`, as the term `{first}` does; keep one of them",
-                written.term, anchor.id
-            );
-            failures.push(failure(Check::Vocabulary, None, message));
-            continue;
+        let (term, id) = (&written.term, &anchor.id);
+        match first_by_id.get(id) {
+            Some((first, true)) => {
+                let message = format_args!(
+                    "the term `{term}` has the ID `{id}` of the kept term `{first}`, which stands \
+                     as it is; leave it out of the answer, or add a term with another ID"
+                );
+                failures.push(failure(Check::Vocabulary, None, message));
+                continue;
+            }
+            Some((first, false)) => {
+                let message = format_args!(
+                    "the term `{term}` has the ID `{id}`, as the term `{first}` does; keep one of \
+                     them"
+                );
+                failures.push(failure(Check::Vocabulary, None, message));
+                continue;
+            }
+            None => {}
         }
-        first_by_id.insert(anchor.id.clone(), &written.term);
+        first_by_id.insert(anchor.id.clone(), (term, index < kept));
         let term = Term {
             id: anchor.id.clone(),
             sense: written.sense.clone(),

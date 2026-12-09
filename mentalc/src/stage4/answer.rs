@@ -33,7 +33,7 @@ pub(crate) struct VocabularyAnswer {
 }
 
 /// One term of the vocabulary, with whole lines of code that use it.
-#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TermAnswer {
     /// The word or short phrase, as the project writes it.

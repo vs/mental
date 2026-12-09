@@ -280,16 +280,19 @@ impl Stage4 {
         assert!(task.subject.iter().all(open), "{OPEN}");
     }
 
-    /// Checks `answer` with the kept terms before its own: the unit's own
-    /// answer is the whole vocabulary.
+    /// Checks `answer` with the kept terms before its own, a term it repeats
+    /// word for word being the kept one: the unit's own answer is the whole
+    /// vocabulary.
     fn accept_vocabulary(&mut self, answer: &Value) -> Accepted {
         let (own, checked) = match read::<VocabularyAnswer>(answer) {
             Ok(fresh) => {
-                let terms = self.kept.iter().cloned().chain(fresh.terms).collect();
+                let added = (fresh.terms.into_iter()).filter(|term| !self.kept.contains(term));
+                let terms = self.kept.iter().cloned().chain(added).collect();
                 let whole = VocabularyAnswer { terms };
                 let own = serde_json::to_value(&whole).expect("a vocabulary is strings");
                 let call = canonical(&own).1;
-                let checked = check_terms(&whole, &self.system, &call, &self.files);
+                let kept = self.kept.len();
+                let checked = check_terms(&whole, kept, &self.system, &call, &self.files);
                 (own, checked)
             }
             Err(failed) => (answer.clone(), Err(failed)),
@@ -321,7 +324,7 @@ impl Stage4 {
         };
         let own = serde_json::to_value(&kept).expect("a vocabulary is strings");
         let call = canonical(&own).1;
-        let terms = check_terms(&kept, &self.system, &call, &self.files)
+        let terms = check_terms(&kept, kept.terms.len(), &self.system, &call, &self.files)
             .expect("kept terms are those whose anchors hold, each ID once");
         let key = &unit.task.key;
         self.warnings.push(Diagnostic {

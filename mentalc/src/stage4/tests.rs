@@ -1155,3 +1155,56 @@ fn a_refused_last_try_settles_the_vocabulary_on_its_kept_terms() {
         )]
     );
 }
+
+/// A replayed answer is the whole vocabulary, so it repeats the kept terms:
+/// each repeated verbatim is the kept term, not a second one.
+#[test]
+fn a_whole_vocabulary_that_fixes_a_kept_vocabulary_is_accepted_whole() {
+    let (mut stage, task, kept) = kept_stage();
+    let terms = vocabulary_terms();
+    let whole = serde_json::to_value(VocabularyAnswer {
+        terms: terms.clone(),
+    })
+    .unwrap();
+    let accepted = stage.accept(&task, &whole);
+    assert_eq!(messages(&accepted.failures), Vec::<String>::new());
+    let own = kept_answer(
+        &kept
+            .into_iter()
+            .chain([terms[0].clone()])
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(accepted.items, [(task.key, own)]);
+    let finished = finish_rightly(stage).unwrap();
+    assert_eq!(finished.terms.len(), terms.len());
+    assert_eq!(finished.warnings, []);
+}
+
+/// A kept term stands as it is, so an answer can't give its ID another
+/// sense, path or quote.
+#[test]
+fn a_term_with_a_kept_terms_id_and_other_words_fails_the_vocabulary_check() {
+    let (mut stage, task, kept) = kept_stage();
+    let changed = TermAnswer {
+        sense: "Another sense.".to_owned(),
+        ..kept[0].clone()
+    };
+    let answer = serde_json::to_value(VocabularyAnswer {
+        terms: vec![changed],
+    })
+    .unwrap();
+    let accepted = stage.accept(&task, &answer);
+    assert_eq!(accepted.items, []);
+    let id = format!(
+        "reports/term:{}",
+        mental_model::slugify(&kept[0].term).unwrap().as_str()
+    );
+    assert_eq!(
+        messages(&accepted.failures),
+        [format!(
+            "vocabulary: the term `{term}` has the ID `{id}` of the kept term `{term}`, which \
+             stands as it is; leave it out of the answer, or add a term with another ID",
+            term = kept[0].term
+        )]
+    );
+}
