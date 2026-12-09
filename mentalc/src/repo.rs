@@ -26,8 +26,6 @@ pub(crate) struct Tree {
     /// For a workspace root: each member's folder, `pyproject.toml` and
     /// whether it has `src/`.
     members: Vec<(String, Option<String>, bool)>,
-    /// The build directory's `README.md`, which the vocabulary task shows.
-    pub(crate) readme: Option<String>,
 }
 
 impl Tree {
@@ -110,8 +108,13 @@ pub(crate) fn read(dir: &Path) -> anyhow::Result<Tree> {
         pyproject,
         root,
         members,
-        readme: optional(&dir.join("README.md"), "README.md")?,
     })
+}
+
+/// The `README.md` of `dir`, the build directory, which the vocabulary task
+/// shows.
+pub(crate) fn readme(dir: &Path) -> anyhow::Result<Option<String>> {
+    optional(&dir.join("README.md"), "README.md")
 }
 
 /// The name of `dir`, a folder on the build directory's path, which `read`

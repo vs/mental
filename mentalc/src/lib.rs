@@ -100,8 +100,7 @@ pub fn run(cli: &Cli, dir: &Path, env: &Env, out: &mut dyn Write) -> anyhow::Res
     let mut built = build::build(model, diagnostics, stage_two);
     let asked = match &built.stage_three {
         Some(stage_three) => {
-            let readme = tree.readme.as_deref();
-            let Ran { outcome, asked } = stage_four(dir, env, llm, *offline, stage_three, readme)?;
+            let Ran { outcome, asked } = stage_four(dir, env, llm, *offline, stage_three)?;
             built.finish(outcome);
             Some(asked)
         }
@@ -121,18 +120,22 @@ pub fn run(cli: &Cli, dir: &Path, env: &Env, out: &mut dyn Write) -> anyhow::Res
     }
 }
 
-/// Stage 4 of `three`, the project in `dir` with `readme`: its answers from
-/// the cache in `.mental/`, else from the backend `llm` picks, which
-/// `offline` forbids.
+/// Stage 4 of `three`, the project in `dir`: its answers from the cache in
+/// `.mental/`, else from the backend `llm` picks, which `offline` forbids.
 fn stage_four(
     dir: &Path,
     env: &Env,
     llm: &Llm,
     offline: bool,
     three: &StageThree,
-    readme: Option<&str>,
 ) -> anyhow::Result<Ran> {
-    let stage = Stage4::new(&three.system, &three.derived, &three.files, readme);
+    let readme = repo::readme(dir)?;
+    let stage = Stage4::new(
+        &three.system,
+        &three.derived,
+        &three.files,
+        readme.as_deref(),
+    );
     let mental = dir.join(".mental");
     let mut ledger = Ledger::open(&mental)?;
     let mut backend = backend::open(llm, dir, env)?;

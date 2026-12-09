@@ -259,6 +259,38 @@ fn a_file_that_cannot_be_read_fails_the_tool() {
     ");
 }
 
+/// Only the vocabulary task reads `README.md`, so a build that stops
+/// before stage 4 gives its own diagnostics whatever the README holds.
+#[test]
+fn a_readme_that_is_not_utf8_leaves_stage_1_its_diagnostics() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("README.md"), b"# Reports\xff\n").unwrap();
+    assert_cmd_snapshot!(mentalc(&dir, &["build"]), @r"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    error[project-missing]: there is no `pyproject.toml` here, so there is no project to build; run mentalc in a project's directory, or make one with `uv init`
+    wrote nothing: there is no build unit
+
+    ----- stderr -----
+    ");
+}
+
+#[test]
+fn a_readme_that_is_not_utf8_fails_the_tool_at_stage_4() {
+    let dir = importing_os();
+    fs::write(dir.path().join("README.md"), b"# Reports\xff\n").unwrap();
+    assert_cmd_snapshot!(mentalc(&dir, &REPLAY), @r"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: cannot read `README.md`; make it a readable UTF-8 file, or remove it: stream did not contain valid UTF-8
+    ");
+    assert!(!dir.path().join(".mental/model").exists());
+}
+
 #[test]
 fn an_unknown_command_is_bad_usage() {
     let dir = TempDir::new().unwrap();
