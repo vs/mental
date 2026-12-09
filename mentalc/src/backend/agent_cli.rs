@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::{Attempt, Backend, BackendError, Outcome};
+use super::{Attempt, Backend, BackendError, Outcome, RERUN};
 use crate::ledger::Tokens;
 use crate::stage4::Task;
 
@@ -26,8 +26,6 @@ const PACK: usize = 25;
 const LIMIT: Duration = Duration::from_mins(10);
 /// How often a running `claude` is checked on.
 const POLL: Duration = Duration::from_millis(20);
-
-const RERUN: &str = "build again to reuse every answer already cached";
 
 /// The user's Claude Code, found on `PATH`, run once per call.
 // shortcut: calls run one after another; run a round's calls in parallel

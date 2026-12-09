@@ -48,7 +48,7 @@ pub struct Asked {
 /// and such a task is an error. Each call gets one line in `ledger`, after
 /// its answer is kept and before its accepted items are, so a record's
 /// `call` always names a line. When the backend stops partway through a
-/// round, the calls before are logged and kept first.
+/// round, the calls it gave are logged and kept first.
 ///
 /// # Errors
 ///
@@ -59,7 +59,7 @@ pub struct Asked {
 /// # Panics
 ///
 /// When the backend does not give one attempt per task of its round, in
-/// its order, or fewer with its error.
+/// its order, or fewer, still in its order, with its error.
 pub fn run<'b, B: DerefMut<Target = dyn Backend + 'b>>(
     mut stage: Stage4,
     mut open_backend: Option<impl FnOnce() -> Result<B, BackendError>>,
@@ -127,11 +127,11 @@ pub fn run<'b, B: DerefMut<Target = dyn Backend + 'b>>(
             given,
             "a backend gives one attempt per task of its round, or fewer and its error"
         );
-        for (task, attempt) in open.iter().zip(attempts) {
-            assert_eq!(
-                attempt.task, task.key,
-                "a backend answers its round in order"
-            );
+        let mut rest = open.iter();
+        for attempt in attempts {
+            let task = (rest.by_ref())
+                .find(|task| task.key == attempt.task)
+                .expect("a backend answers its round in order");
             asked.calls += 1;
             let units = stage.units(task);
             let mut again = false;

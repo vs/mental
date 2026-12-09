@@ -3,6 +3,7 @@
 //! way.
 
 mod agent_cli;
+mod api;
 mod replay;
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,7 @@ use crate::ledger::Tokens;
 use crate::stage4::Task;
 
 pub use agent_cli::AgentCli;
+pub use api::Api;
 #[cfg(test)]
 pub(crate) use replay::Line;
 pub use replay::Replay;
@@ -35,11 +37,11 @@ pub trait Backend {
         1
     }
 
-    /// One attempt at each task of `round`, in its order, until the backend
-    /// cannot answer at all: then the attempts before, with the error, whose
-    /// message says how to make it answer, so the driver keeps what the
-    /// round already paid for. A task it was asked but did not answer is a
-    /// failed attempt instead.
+    /// One attempt at each task of `round`, in its order, unless the backend
+    /// cannot answer at all: then the attempts it has, still in the round's
+    /// order, with the error, whose message says how to make it answer, so
+    /// the driver keeps what the round already paid for. A task it was
+    /// asked but did not answer is a failed attempt instead.
     fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>);
 }
 
@@ -74,6 +76,9 @@ impl fmt::Display for BackendError {
 
 impl std::error::Error for BackendError {}
 
+/// What a backend's error tells the user to do once its cause is fixed.
+const RERUN: &str = "build again to reuse every answer already cached";
+
 /// The backend `--llm` picks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Llm {
@@ -107,34 +112,32 @@ impl FromStr for Llm {
 }
 
 /// The backend `llm` picks, for the project in `dir`, from which a relative
-/// replay file is read.
+/// replay file is read; `api` calls the Anthropic API at `base`.
 ///
 /// # Errors
 ///
 /// When `llm` is `agent-cli` and `claude` is not on `PATH`, `api` and
-/// `ANTHROPIC_API_KEY` is not set, or its replay file does not read.
-pub(crate) fn open(llm: &Llm, dir: &Path, env: &Env) -> Result<Box<dyn Backend>, BackendError> {
+/// `ANTHROPIC_API_KEY` is not set or cannot be sent, or its replay file does
+/// not read.
+pub(crate) fn open(
+    llm: &Llm,
+    dir: &Path,
+    env: &Env,
+    base: &str,
+) -> Result<Box<dyn Backend>, BackendError> {
     match llm {
         Llm::AgentCli => Ok(Box::new(AgentCli::new(env.path.as_deref())?)),
         Llm::Agent => Ok(Box::new(Unbuilt {
             name: "agent",
             task: 15,
         })),
-        Llm::Api if env.api_key.is_none() => Err(BackendError(
-            "the `api` backend needs ANTHROPIC_API_KEY, which is not set; set it to an Anthropic \
-             API key, or pass another `--llm`"
-                .to_owned(),
-        )),
-        Llm::Api => Ok(Box::new(Unbuilt {
-            name: "api",
-            task: 14,
-        })),
+        Llm::Api => Ok(Box::new(Api::new(env.api_key.as_deref(), base)?)),
         Llm::Replay(path) => Ok(Box::new(Replay::open(&dir.join(path))?)),
     }
 }
 
-// shortcut: the agent and api backends answer nothing until milestone 4's
-// tasks 14 and 15 build them; this goes when the last does.
+// shortcut: the agent backend answers nothing until milestone 4's task 15
+// builds it; this goes then.
 struct Unbuilt {
     name: &'static str,
     task: u8,

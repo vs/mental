@@ -21,6 +21,9 @@ fn task(role: Role, subject: &str, key: &str) -> Task {
     }
 }
 
+/// A base no test calls: nothing listens on the discard port.
+const BASE: &str = "http://127.0.0.1:9";
+
 fn env(api_key: Option<&str>) -> Env {
     Env {
         home: PathBuf::from(".home"),
@@ -64,24 +67,31 @@ fn llm_reads_each_backend_and_names_them_all_for_anything_else() {
 }
 
 #[test]
-fn an_unbuilt_backend_opens_and_fails_its_first_round_naming_its_task() {
-    let dir = Path::new(".");
+fn the_unbuilt_agent_backend_opens_and_fails_its_first_round_naming_its_task() {
     let summary = task(Role::Summarize, "reports/api/beh:get-report", "k");
-    for (llm, name, number) in [(Llm::Agent, "agent", 15), (Llm::Api, "api", 14)] {
-        let mut backend = open(&llm, dir, &env(Some("key"))).unwrap();
-        assert_eq!(backend.name(), name);
-        let (attempts, stopped) = backend.answer(std::slice::from_ref(&summary));
-        assert!(attempts.is_empty());
-        let message = error(stopped);
-        assert!(
-            message.starts_with(&format!(
-                "the `{name}` backend is not built yet (milestone 4, task {number})"
-            )),
-            "{message}"
-        );
-        assert!(message.contains(&summary.about()), "{message}");
-        assert!(message.contains("`--llm replay=<file>`"), "{message}");
-    }
+    let mut backend = open(&Llm::Agent, Path::new("."), &env(None), BASE).unwrap();
+    assert_eq!(backend.name(), "agent");
+    let (attempts, stopped) = backend.answer(std::slice::from_ref(&summary));
+    assert!(attempts.is_empty());
+    let message = error(stopped);
+    assert!(
+        message.starts_with("the `agent` backend is not built yet (milestone 4, task 15)"),
+        "{message}"
+    );
+    assert!(message.contains(&summary.about()), "{message}");
+    assert!(message.contains("`--llm replay=<file>`"), "{message}");
+}
+
+/// `api` opens with the key, and the key is the first thing it checks.
+#[test]
+fn api_opens_only_with_its_key() {
+    let backend = open(&Llm::Api, Path::new("."), &env(Some("sk-ant-key")), BASE).unwrap();
+    assert_eq!(backend.name(), "api");
+    let message = error(open(&Llm::Api, Path::new("."), &env(None), BASE));
+    assert!(
+        message.starts_with("the `api` backend needs ANTHROPIC_API_KEY, which is not set"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -90,7 +100,7 @@ fn replay_answers_a_task_and_its_repair_from_its_units_line() {
         json!({"role": "summarize", "subject": ["reports/api/beh:get-report"], "answer": {"a": 1}});
     let (dir, _) = replay(&format!("{line}\n"));
     let llm = Llm::Replay(PathBuf::from("answers.jsonl"));
-    let mut backend = open(&llm, dir.path(), &env(None)).unwrap();
+    let mut backend = open(&llm, dir.path(), &env(None), BASE).unwrap();
     assert_eq!(backend.name(), "replay");
     let round = [
         task(Role::Summarize, "reports/api/beh:get-report", "first"),

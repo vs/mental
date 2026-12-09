@@ -48,6 +48,11 @@ biodivine-lib-bdd = "0.6.3"
 # Derives the JSON Schema of stage 4's answer types, the shape each LLM
 # answer is constrained to (mentalc).
 schemars = "1.2.3"
+# Blocking HTTP with timeouts, for the `api` backend's calls to the
+# Anthropic API; only `rustls`, TLS in Rust with ring and the webpki roots,
+# so no async runtime, no native TLS, and no gzip or JSON support, since
+# serde_json reads the bodies (mentalc).
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 
 # ruff's parser and syntax tree, which list a Python file's reference
 # sites, from the ruff commit ty 0.0.105 is built from; every ruff and ty

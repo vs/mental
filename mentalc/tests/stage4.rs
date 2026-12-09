@@ -609,6 +609,9 @@ enum Failing {
     Attempt,
     /// The backend cannot answer at all, so it stops at the call.
     Backend,
+    /// The backend loses the call but answers the rest of its round, as
+    /// a batch with one errored request does, and stops after it.
+    Lost,
 }
 
 /// A backend that answers rightly but for call `k` of the build, counting
@@ -647,6 +650,10 @@ impl Backend for Countdown {
         let stopped = match failed {
             Some(at) if self.failing == Failing::Backend => {
                 attempts.truncate(at);
+                Err(BackendError(self.failure()))
+            }
+            Some(at) if self.failing == Failing::Lost => {
+                attempts.remove(at);
                 Err(BackendError(self.failure()))
             }
             Some(at) => {
@@ -688,12 +695,14 @@ fn assert_every_entry_logged(mental: &Path) {
     }
 }
 
-/// Each call of a build fails in turn, both ways. A call that gives no
+/// Each call of a build fails in turn, each way. A call that gives no
 /// answer is asked again and the build ends as a clean one does. A backend
 /// that cannot answer stops the build with its error, which `mentalc
 /// build` exits 2 with before it writes a model file; the cache and the
 /// ledger keep every call before it, its own round's included, and a
-/// rerun asks only from the failed call on.
+/// rerun asks only from the failed call on. A backend that loses the call
+/// but answers the rest of its round stops the build the same way, and
+/// the cache and the ledger keep the rest of the round too.
 #[test]
 fn r5_every_failed_call_is_repaired_or_reported() {
     let derived = get_report_alone();
@@ -728,6 +737,22 @@ fn r5_every_failed_call_is_repaired_or_reported() {
         assert_finished(&rerun, expected);
         assert_eq!(rest.asked, clean_backend.asked[k - 1..], "call {k} broken");
         assert_eq!(rerun.asked.cached, k - 1, "call {k} broken");
+
+        let mental = TempDir::new().unwrap();
+        let mut lost = Countdown::new(k, Failing::Lost);
+        let error = build(mental.path(), &derived, Some(&mut lost)).unwrap_err();
+        assert_eq!(error.to_string(), lost.failure());
+        let logged = ledger(mental.path()).len();
+        assert_eq!(logged, lost.answered, "call {k} lost");
+        assert!(logged >= k - 1, "call {k} lost");
+        assert_every_entry_logged(mental.path());
+        let mut rest = Scripted::right();
+        let rerun = build(mental.path(), &derived, Some(&mut rest)).unwrap();
+        assert_finished(&rerun, expected);
+        let mut again = vec![clean_backend.asked[k - 1].clone()];
+        again.extend_from_slice(&clean_backend.asked[logged + 1..]);
+        assert_eq!(rest.asked, again, "call {k} lost");
+        assert_eq!(rerun.asked.cached, logged, "call {k} lost");
     }
 }
 

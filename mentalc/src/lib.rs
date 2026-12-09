@@ -120,6 +120,9 @@ pub fn run(cli: &Cli, dir: &Path, env: &Env, out: &mut dyn Write) -> anyhow::Res
     }
 }
 
+/// Where the `api` backend calls the Anthropic API.
+const API: &str = "https://api.anthropic.com";
+
 /// Stage 4 of `three`, the project in `dir`: its answers from the cache in
 /// `.mental/`, else from the backend `llm` picks, opened at the first task
 /// the cache cannot settle, which `offline` forbids: a build that calls
@@ -140,7 +143,7 @@ fn stage_four(
     );
     let mental = dir.join(".mental");
     let mut ledger = Ledger::open(&mental)?;
-    let open = (!offline).then_some(|| backend::open(llm, dir, env));
+    let open = (!offline).then_some(|| backend::open(llm, dir, env, API));
     rounds::run(stage, open, &Cache::open(&mental), &mut ledger)
 }
 
