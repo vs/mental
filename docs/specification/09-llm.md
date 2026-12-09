@@ -1,6 +1,6 @@
 # 9. Stage 4: what the LLM adds
 
-**Status: Decided** for the task protocol, the backends, ledger and cache; **Proposed** for the narrowed list of tasks.
+**Status: Decided** for the task protocol, the backends, ledger and cache, and for the three tasks of milestone 4 (owner choice, 2026-12-09).
 
 ## 9.1 Tasks
 
@@ -8,8 +8,9 @@
 |---|---|---|---|
 | **vocabulary** | docs, identifiers, the schema, routes | **terms** with a sense, each anchored to code | the anchored symbol exists |
 | **name** | a predicate, a state, an entity or a move, with its code and the glossary slice | a display name | the glossary term is used; the name's nouns match what the thing reads, writes or decides (**name truth**, F-L4) |
-| **summarize** | one provided port: its full behavior, its obligations, pack summaries of what it calls | **input classes** and **summary cases**, each case a guarded path over existing predicates and nodes | coverage (every obligation appears), guard algebra (cases cover everything and do not overlap), **summary agreement** with the full graph |
-| **group** | packages and call-graph clusters | names for components | every function stays in exactly one box |
+| **summarize** | one provided port: its full behavior, its obligations, pack summaries of what it calls | **summary cases**, each case a guarded path over existing predicates and nodes | coverage (every obligation appears), guard algebra (cases cover everything and do not overlap), **summary agreement** with the full graph |
+
+The **group** task, which names components from packages and call-graph clusters and is checked by every function staying in exactly one box, comes with levels in milestone 6: nothing reads component boxes before then. **Input classes** (characteristics) come with milestone 5's drivers, their one consumer: no record says yet which predicates a port's input decides.
 
 What the LLM may not do: drop an obligation, declare a branch impossible, invent an ID or a predicate, write a lifecycle. A name is generated once and stored with its record, never regenerated on rebuild (F-L3).
 

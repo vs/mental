@@ -979,7 +979,7 @@ enum Step {
     Loop { predicate: usize, done: usize },
 }
 
-fn id(text: &str) -> Id {
+pub(crate) fn id(text: &str) -> Id {
     Id::parse(text).unwrap()
 }
 
@@ -1256,7 +1256,7 @@ const MACHINES: &str = include_str!("../../../../examples/report-jobs/model/mach
 const MOVES: &str = include_str!("../../../../examples/report-jobs/model/move.jsonl");
 
 /// report-jobs' sources the reference vocabulary quotes, by path.
-const SOURCES: [(&str, &str); 4] = [
+pub(crate) const SOURCES: [(&str, &str); 4] = [
     (
         "src/app/api.py",
         include_str!("../../../../examples/report-jobs/src/app/api.py"),
@@ -1563,7 +1563,7 @@ const REFERENCE_NAMES: [(&str, &str); 53] = [
 ];
 
 /// report-jobs' stage 3 records, without their anchors.
-fn derived() -> Mechanical {
+pub(crate) fn derived() -> Mechanical {
     Mechanical {
         entities: jsonl::read(ENTITIES).unwrap(),
         stores: jsonl::read(STORES).unwrap(),
@@ -1609,7 +1609,7 @@ fn check_vocabulary(
     })
 }
 
-fn reference_terms() -> Vec<Term> {
+pub(crate) fn reference_terms() -> Vec<Term> {
     let terms = check_vocabulary(&REFERENCE_VOCABULARY, &SOURCES).unwrap();
     terms.into_iter().map(|(term, _)| term).collect()
 }

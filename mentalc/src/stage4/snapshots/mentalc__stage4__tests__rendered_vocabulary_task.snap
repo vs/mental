@@ -1,0 +1,321 @@
+---
+source: mentalc/src/stage4/tests.rs
+expression: rendered(&task)
+---
+role: vocabulary
+subject: reports
+key: 2569e525eb988ec72011f91abc7b9eb0755258040b2b78d3141c2487b2fe0203
+model: claude-haiku-5-5
+effort: low
+
+=== prefix ===
+# Your part in building a model
+
+You help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.
+
+- Answer only from what the task gives you. You cannot open files or run anything.
+- Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.
+- Answer with JSON that matches the answer schema, and nothing else.
+- Write short, plain English, in the project's own words where the glossary gives them.
+
+# Task: the project's vocabulary
+
+Find the words the project's people use for what it does: the things it stores, the states they pass through, the jobs it runs and the requests it serves. The task gives you the README when there is one; the entry points, and the stores with their state variables, each a record on a JSON line; the anchors of those records, the lines of code each stands at; and the files they stand in, whole.
+
+Give each word as a term:
+
+- `term`: the word or short phrase, as the project writes it in prose, such as `report` or `idempotency key`. It must hold an ASCII letter, and no two terms may give the same slug, the lowercase words joined by `-`.
+- `sense`: one sentence saying what the word means in this project.
+- `path`: the path of a file the task gives, exactly as given, that uses the word.
+- `quote`: one or more whole lines copied exactly from that file, indentation included, that use the word. Never cut a line, and leave off the trailing newline (one is tolerated).
+
+Prefer the words a reader of the code meets often, and skip those every program shares, such as `function` or `error`.
+
+<answer-schema>
+{
+  "additionalProperties": false,
+  "description": "The project's vocabulary: the words its people use for what it does.",
+  "properties": {
+    "terms": {
+      "items": {
+        "additionalProperties": false,
+        "description": "One term of the vocabulary, with whole lines of code that use it.",
+        "properties": {
+          "path": {
+            "description": "The path of a given file that uses the word, exactly as given.",
+            "type": "string"
+          },
+          "quote": {
+            "description": "Whole lines copied exactly from that file that use the word.",
+            "type": "string"
+          },
+          "sense": {
+            "description": "What the word means in the project, in one sentence.",
+            "type": "string"
+          },
+          "term": {
+            "description": "The word or short phrase, as the project writes it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "quote",
+          "sense",
+          "term"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "terms"
+  ],
+  "type": "object"
+}
+</answer-schema>
+
+=== slice ===
+<readme>
+# report-jobs
+
+A small sample system and the first target for `mentalc`. It is about 150 lines of Python and contains four real bugs, listed in the [findings](../../docs/findings.md#s-the-hand-compiled-model-of-report-jobs).
+
+| Part | File | What it does |
+|---|---|---|
+| Project | [`pyproject.toml`](pyproject.toml), [`uv.lock`](uv.lock), [`.python-version`](.python-version) | A standard uv project named `reports`: 11 dependencies, 41 locked packages, Python 3.12. |
+| API | [`src/app/api.py`](src/app/api.py) | `POST /reports` checks the date range, stores a `PENDING` row and queues a Celery task. `GET /reports/{id}` returns the status. |
+| Workers (two replicas) | [`src/app/tasks.py`](src/app/tasks.py) | `generate_report` claims the row, builds a CSV from `orders`, uploads it to S3 and marks the row `DONE`, with up to three retries. `requeue_stuck` runs every five minutes and re-queues rows stuck in `RUNNING`. |
+| Operator tool | [`src/app/cli.py`](src/app/cli.py) | `reportctl retry` re-queues a `FAILED` report. |
+| Data | [`src/app/models.py`](src/app/models.py) | Tables `reports` (with the `status` column) and `orders`. |
+| Deployment | [`src/docker-compose.yml`](src/docker-compose.yml) | `api`, `worker` ×2, `beat`, Redis and Postgres. |
+| Reference model | [`model/`](model/) | The hand-written records a build is compared against: the build unit, its 40 pins and 140 sites, the facts of milestone 2 (6 entry points, 27 effects, 28 obligations, 2 tracked fields, 4 configuration reads, 2 settings, no call between its own functions) and their anchors, as after `uv sync`. Tests only read it. |
+
+`uv sync` creates the environment in `.venv`.
+
+Nothing here is compiled yet. The [specification](../../docs/specification.md) uses this system for its examples and its acceptance tests.
+</readme>
+
+<entry-points>
+{"id":"reports/api/port:create-report","kind":{"provided":{"entry":"reports/unit:reports/entry:route-app-api-create-report"}}}
+{"id":"reports/api/port:get-report","kind":{"provided":{"entry":"reports/unit:reports/entry:route-app-api-get-report"}}}
+{"id":"reports/command/port:retry","kind":{"provided":{"entry":"reports/unit:reports/entry:command-app-cli-retry"}}}
+{"id":"reports/scheduler/port:requeue-stuck","kind":{"provided":{"entry":"reports/unit:reports/entry:schedule-requeue-stuck"}}}
+{"id":"reports/worker/port:generate-report","kind":{"provided":{"entry":"reports/unit:reports/entry:task-app-tasks-generate-report"}}}
+{"id":"reports/worker/port:requeue-stuck","kind":{"provided":{"entry":"reports/unit:reports/entry:task-app-tasks-requeue-stuck"}}}
+</entry-points>
+
+<stores>
+{"id":"reports/db/store:order","stored":"reports/unit:reports/stored:app-models-order"}
+{"id":"reports/db/store:report","stored":"reports/unit:reports/stored:app-models-report"}
+{"id":"reports/db/store:report/var:status","field":"reports/unit:reports/field:app-models-report-status","domain":[{"member":{"module":"app.models","name":"ReportStatus.DONE"}},{"member":{"module":"app.models","name":"ReportStatus.FAILED"}},{"member":{"module":"app.models","name":"ReportStatus.PENDING"}},{"member":{"module":"app.models","name":"ReportStatus.RUNNING"}}]}
+{"id":"reports/db/store:report/var:updated-at","field":"reports/unit:reports/field:app-models-report-updated-at"}
+</stores>
+
+<anchors>
+{"id":"reports/api/port:create-report","path":"src/app/api.py","lines":[20,20],"quote":"@app.post(\"/reports\", status_code=202)"}
+{"id":"reports/api/port:get-report","path":"src/app/api.py","lines":[39,39],"quote":"@app.get(\"/reports/{report_id}\")"}
+{"id":"reports/command/port:retry","path":"src/app/cli.py","lines":[13,13],"quote":"@reportctl.command()"}
+{"id":"reports/db/store:order","path":"src/app/models.py","lines":[28,28],"quote":"class Order(Base):"}
+{"id":"reports/db/store:report","path":"src/app/models.py","lines":[16,16],"quote":"class Report(Base):"}
+{"id":"reports/db/store:report/var:status","path":"src/app/models.py","lines":[23,23],"quote":"    status = Column(Enum(ReportStatus), nullable=False, default=ReportStatus.PENDING)"}
+{"id":"reports/db/store:report/var:updated-at","path":"src/app/models.py","lines":[25,25],"quote":"    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())"}
+{"id":"reports/scheduler/port:requeue-stuck","path":"src/app/tasks.py","lines":[16,16],"quote":"celery.conf.beat_schedule = {"}
+{"id":"reports/worker/port:generate-report","path":"src/app/tasks.py","lines":[25,25],"quote":"@celery.task(bind=True, max_retries=3, default_retry_delay=30)"}
+{"id":"reports/worker/port:requeue-stuck","path":"src/app/tasks.py","lines":[65,65],"quote":"@celery.task"}
+</anchors>
+
+<file path="src/app/api.py">
+import uuid
+from datetime import date
+
+from fastapi import FastAPI, Header, HTTPException
+from kombu.exceptions import OperationalError
+from pydantic import BaseModel
+
+from app.db import Session
+from app.models import Report, ReportStatus
+from app.tasks import generate_report
+
+app = FastAPI()
+
+
+class ReportRequest(BaseModel):
+    start: date
+    end: date
+
+
+@app.post("/reports", status_code=202)
+def create_report(req: ReportRequest, idempotency_key: str = Header(...)):
+    if (req.end - req.start).days > 366:
+        raise HTTPException(400, "date range longer than 366 days")
+    with Session() as s:
+        existing = s.query(Report).filter_by(idempotency_key=idempotency_key).one_or_none()
+        if existing:
+            return {"id": existing.id, "status": existing.status.value}
+        report = Report(id=str(uuid.uuid4()), idempotency_key=idempotency_key,
+                        start=req.start, end=req.end, status=ReportStatus.PENDING)
+        s.add(report)
+        s.commit()
+    try:
+        generate_report.delay(report.id)
+    except OperationalError:
+        raise HTTPException(503, "queue unavailable")
+    return {"id": report.id, "status": "PENDING"}
+
+
+@app.get("/reports/{report_id}")
+def get_report(report_id: str):
+    with Session() as s:
+        report = s.get(Report, report_id)
+        if report is None:
+            raise HTTPException(404, "not found")
+        return {"id": report.id, "status": report.status.value, "url": report.url}
+</file>
+
+<file path="src/app/cli.py">
+import click
+
+from app.db import Session
+from app.models import Report, ReportStatus
+from app.tasks import generate_report
+
+
+@click.group()
+def reportctl():
+    pass
+
+
+@reportctl.command()
+@click.argument("report_id")
+def retry(report_id):
+    with Session() as s:
+        report = s.get(Report, report_id)
+        if report is None:
+            raise click.ClickException("no such report")
+        if report.status != ReportStatus.FAILED:
+            raise click.ClickException(f"report is {report.status.value}, not FAILED")
+        report.status = ReportStatus.PENDING
+        s.commit()
+    generate_report.delay(report_id)
+    click.echo("requeued")
+
+
+if __name__ == "__main__":
+    reportctl()
+</file>
+
+<file path="src/app/models.py">
+import enum
+
+from sqlalchemy import Column, Date, DateTime, Enum, Integer, String, func
+from sqlalchemy.orm import declarative_base
+
+Base = declarative_base()
+
+
+class ReportStatus(enum.Enum):
+    PENDING = "PENDING"
+    RUNNING = "RUNNING"
+    DONE = "DONE"
+    FAILED = "FAILED"
+
+
+class Report(Base):
+    __tablename__ = "reports"
+
+    id = Column(String, primary_key=True)
+    idempotency_key = Column(String, unique=True, nullable=False)
+    start = Column(Date, nullable=False)
+    end = Column(Date, nullable=False)
+    status = Column(Enum(ReportStatus), nullable=False, default=ReportStatus.PENDING)
+    url = Column(String)
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class Order(Base):
+    __tablename__ = "orders"
+
+    id = Column(Integer, primary_key=True)
+    created = Column(Date, nullable=False)
+    total_cents = Column(Integer, nullable=False)
+</file>
+
+<file path="src/app/tasks.py">
+import csv
+import io
+import os
+from datetime import datetime, timedelta
+
+import boto3
+import requests
+from botocore.exceptions import ClientError
+from celery import Celery
+
+from app.db import Session
+from app.models import Order, Report, ReportStatus
+
+celery = Celery("reports", broker=os.environ["CELERY_BROKER_URL"])
+celery.conf.task_acks_late = True
+celery.conf.beat_schedule = {
+    "requeue-stuck": {"task": "app.tasks.requeue_stuck", "schedule": 300.0},
+}
+
+s3 = boto3.client("s3")
+BUCKET = os.environ["REPORTS_BUCKET"]
+WEBHOOK_URL = os.environ.get("WEBHOOK_URL")
+
+
+@celery.task(bind=True, max_retries=3, default_retry_delay=30)
+def generate_report(self, report_id: str):
+    with Session() as s:
+        report = s.get(Report, report_id)
+        if report is None or report.status != ReportStatus.PENDING:
+            return
+        report.status = ReportStatus.RUNNING
+        s.commit()
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        page = 0
+        while True:
+            orders = (s.query(Order)
+                      .filter(Order.created.between(report.start, report.end))
+                      .order_by(Order.id).offset(page * 1000).limit(1000).all())
+            if not orders:
+                break
+            writer.writerows((o.id, o.created, o.total_cents) for o in orders)
+            page += 1
+
+        key = f"reports/{report.id}.csv"
+        try:
+            s3.put_object(Bucket=BUCKET, Key=key, Body=buf.getvalue())
+        except ClientError as exc:
+            report.status = (ReportStatus.FAILED if self.request.retries >= self.max_retries
+                             else ReportStatus.PENDING)
+            s.commit()
+            if report.status == ReportStatus.PENDING:
+                raise self.retry(exc=exc)
+            return
+
+        report.status = ReportStatus.DONE
+        report.url = f"s3://{BUCKET}/{key}"
+        s.commit()
+
+    if WEBHOOK_URL:
+        requests.post(WEBHOOK_URL, json={"id": report_id, "status": "DONE"}, timeout=10)
+
+
+@celery.task
+def requeue_stuck():
+    cutoff = datetime.utcnow() - timedelta(minutes=15)
+    with Session() as s:
+        stuck = s.query(Report).filter(Report.status == ReportStatus.RUNNING,
+                                       Report.updated_at < cutoff).all()
+        for report in stuck:
+            report.status = ReportStatus.PENDING
+        s.commit()
+    for report in stuck:
+        generate_report.delay(report.id)
+</file>

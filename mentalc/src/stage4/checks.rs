@@ -5,7 +5,7 @@
 
 mod reach;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +16,7 @@ use mental_model::{Behavior, Guard, Id, Kind, NodeKind, Predicate, SummaryCase, 
 
 use crate::stage4::answer::{CaseAnswer, SummaryAnswer};
 use reach::Reach;
-pub(crate) use words::{check_name, check_terms};
+pub(crate) use words::{check_name, check_terms, own_slug};
 
 /// What an answer is checked for; a summary's checks in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

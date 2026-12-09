@@ -1,0 +1,108 @@
+---
+source: mentalc/src/stage4/tests.rs
+expression: rendered(&task)
+---
+role: name
+subject: reports/db, reports/api/port:create-report, reports/db/store:report/var:status, reports/api/pred:app-api-create-report-condition-existing, reports/api/beh:create-report/move:callee-s-commit
+key: b80dbd85e8a33bff80aa5bfd321cce2cc6fd097a59a90ef6cbd5fc59575bae0b
+model: claude-haiku-5-5
+effort: low
+
+=== prefix ===
+# Your part in building a model
+
+You help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.
+
+- Answer only from what the task gives you. You cannot open files or run anything.
+- Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.
+- Answer with JSON that matches the answer schema, and nothing else.
+- Write short, plain English, in the project's own words where the glossary gives them.
+
+# Task: display names
+
+Give each record the task lists a display name: a few words that tell a reader what the record is or does. Each record is a JSON line, and the anchors give the line of code it stands at when it has one.
+
+- `id`: the record's ID, exactly as listed. Name every listed record once, and no other.
+- `text`: the name. It must hold an ASCII letter. Name only what the record reads, writes or reaches: a name that mentions a store, a field, a port or a glossary term the record does not touch is turned down.
+
+What each kind of record is:
+
+- an entity, such as `reports/api`: a service the project runs, or a system it uses;
+- a port, `…/port:…`: a way into a service (provided), or a way out of it to a store, a queue, a setting or another service (required);
+- a state variable, `…/var:…`: a stored field whose value the project's logic reads or writes;
+- a predicate, `…/pred:…`: a condition the code decides, such as a branch, a filter, an exception raised, or a loop taking another turn;
+- a move, `…/move:…`: steps that make one change to shared state.
+
+Name a predicate by what holds when it is true, such as `Report not found`, and a move by the change it makes, such as `Mark the report done`.
+
+<glossary>
+- report: A request for a CSV of the orders between two dates, and the file built for it.
+- order: A sale, with the date it was created and its total, that reports list.
+- report status: Where a report is in its life: pending, running, done or failed.
+- pending: Waiting for a worker to build it.
+- running: Claimed by a worker that is building it.
+- done: Built and uploaded, with the URL of its file.
+- failed: Given up on after the upload failed on every retry.
+- idempotency key: The key a client sends so that asking twice creates one report.
+- date range: The start and end dates a report covers, at most 366 days apart.
+- queue: Where report tasks wait for a worker.
+- retry: Another try at building a report, by the worker or by an operator.
+- stuck: Running for more than 15 minutes since its last update.
+- requeue: To queue a report's task again.
+- bucket: The S3 bucket report files are uploaded to.
+- webhook: An address told when a report is done, if one is set.
+- s3: The object store report files are uploaded to.
+- csv: The format of a report's file: one row per order.
+- cutoff: The time before which a running report's last update makes it stuck.
+</glossary>
+
+<answer-schema>
+{
+  "additionalProperties": false,
+  "description": "The display names of the records a task lists.",
+  "properties": {
+    "names": {
+      "items": {
+        "additionalProperties": false,
+        "description": "One record's display name.",
+        "properties": {
+          "id": {
+            "description": "The record's ID, exactly as listed.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The name, in a few words.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "names"
+  ],
+  "type": "object"
+}
+</answer-schema>
+
+=== slice ===
+<records>
+{"id":"reports/db","kind":"system"}
+{"id":"reports/api/port:create-report","kind":{"provided":{"entry":"reports/unit:reports/entry:route-app-api-create-report"}}}
+{"id":"reports/db/store:report/var:status","field":"reports/unit:reports/field:app-models-report-status","domain":[{"member":{"module":"app.models","name":"ReportStatus.DONE"}},{"member":{"module":"app.models","name":"ReportStatus.FAILED"}},{"member":{"module":"app.models","name":"ReportStatus.PENDING"}},{"member":{"module":"app.models","name":"ReportStatus.RUNNING"}}]}
+{"id":"reports/api/pred:app-api-create-report-condition-existing","from":{"obligation":"reports/unit:reports/ob:app-api-create-report-condition-existing"}}
+{"id":"reports/api/beh:create-report/move:callee-s-commit","closes":"reports/api/beh:create-report/n:callee-s-commit","nodes":["reports/api/beh:create-report/n:callee-s-add","reports/api/beh:create-report/n:callee-s-commit","reports/api/beh:create-report/n:callee-s-query-filter-by-one-or-none","reports/api/beh:create-report/n:callee-uuid-uuid4","reports/api/beh:create-report/n:condition-existing","reports/api/beh:create-report/n:condition-req-end-req-start-days-366"],"writes":["reports/db/store:report/var:status"],"verdict":"guarded","evidence":[{"isolation":{"level":"read-committed","from":{"default":"postgres/rule:setting-isolation-level"}}},{"unique":{"fields":["idempotency_key"],"raises":{"package":{"pin":"reports/unit:reports/pin:sqlalchemy"},"module":"sqlalchemy.exc","name":"IntegrityError"}}}]}
+</records>
+
+<anchors>
+{"id":"reports/api/beh:create-report/move:callee-s-commit","path":"src/app/api.py","lines":[31,31],"quote":"        s.commit()"}
+{"id":"reports/api/port:create-report","path":"src/app/api.py","lines":[20,20],"quote":"@app.post(\"/reports\", status_code=202)"}
+{"id":"reports/api/pred:app-api-create-report-condition-existing","path":"src/app/api.py","lines":[26,26],"quote":"        if existing:"}
+{"id":"reports/db/store:report/var:status","path":"src/app/models.py","lines":[23,23],"quote":"    status = Column(Enum(ReportStatus), nullable=False, default=ReportStatus.PENDING)"}
+</anchors>

@@ -13,7 +13,8 @@ mod repo;
 /// only for its tests.
 #[cfg(test)]
 mod source;
-/// Stage 4's checks, here only for their tests until the build asks the LLM.
+/// Stage 4's tasks and checks, here only for their tests until the build
+/// asks the LLM.
 #[cfg(test)]
 mod stage4;
 mod store;

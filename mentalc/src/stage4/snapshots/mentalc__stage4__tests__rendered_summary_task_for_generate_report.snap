@@ -1,0 +1,215 @@
+---
+source: mentalc/src/stage4/tests.rs
+expression: rendered(&task)
+---
+role: summarize
+subject: reports/worker/beh:generate-report
+key: 3a1c74e7801381395343939f033e14049d51ea1613c52ffafc41a24f673d040f
+model: claude-sonnet-5-5
+effort: medium
+
+=== prefix ===
+# Your part in building a model
+
+You help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.
+
+- Answer only from what the task gives you. You cannot open files or run anything.
+- Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.
+- Answer with JSON that matches the answer schema, and nothing else.
+- Write short, plain English, in the project's own words where the glossary gives them.
+
+# Task: summarize a behavior
+
+The task gives you one behavior, what a provided port does, as a graph of nodes and edges, with the predicates its nodes decide and the anchors of the behavior and its predicates, the lines of code each stands at. Summarize it as a few named cases. A case is a set of paths through the graph, from the entry to a way of leaving it, that its guard picks out.
+
+How to read the graph:
+
+- A node's `kind` is an effect (`read`, `write`, `flush`, `send`, `request`, `clock` or `random`), a `call`, or a point of control (`condition`, `loop`, `handler` or `exit`). Its `decides` lists the predicates it decides.
+- An edge with no `from` enters the behavior, and an edge with no `to` leaves it. An edge with no `when` is always taken.
+- Out of a condition, `true` is taken when its predicate holds and `false` when it does not. Out of a loop, `iterate` is taken when its `turns` predicate holds and `done` when it does not; a loop counts as zero or one turn. A `raises` edge is taken when its exception is raised, which the node's `raises` predicate for that exception stands for when it has one.
+- The ways of leaving are distinct: returning, raising an exception no fact names (a `raise` edge out), and raising each named exception.
+
+Write each case as:
+
+- `name`: a few words saying what happens on its paths, such as `Span too long` or `Queue a new report`. It must hold an ASCII letter, and no two names may give the same slug, the lowercase words joined by `-`.
+- `guard`: the condition that picks out its paths, over the full IDs of the behavior's predicates, in canonical form (below). One case at most, the otherwise case, has the empty string as its guard: it stands for every path no other case takes.
+- `reaches`: the IDs of the nodes its paths reach.
+
+The cases must hold together:
+
+- Every path that leaves the behavior falls in exactly one case: the guards cover every path, and no two overlap.
+- Each case holds on some path.
+- A case's paths all leave the behavior the same way: paths that leave differently go in different cases.
+- A case's `reaches` lists each effect, call and exit node all its paths reach, and none that only some of them reach: split the case where some of its paths reach such a node and others do not.
+- Every node a path reaches is in some case's `reaches`. A condition, loop or handler node is listed only by a case some of whose paths reach it.
+
+The guard grammar, with `a`, `b` and `c` standing for predicate IDs:
+
+- An operand is a predicate's full ID; `!` is not, `&` is and, `|` is or, and parentheses group. `!` binds tightest, then `&`, then `|`.
+- Write one space on each side of `&` and `|`, none after `!`, and parentheses only where binding needs them: `a | b & c`, `(a | b) & c`, `!(a & b)` and `!a & b`, never `(a & b) | c` or `a & (b & c)`.
+- A guard not in this form is turned down, with its canonical text.
+
+<glossary>
+- report: A request for a CSV of the orders between two dates, and the file built for it.
+- order: A sale, with the date it was created and its total, that reports list.
+- report status: Where a report is in its life: pending, running, done or failed.
+- pending: Waiting for a worker to build it.
+- running: Claimed by a worker that is building it.
+- done: Built and uploaded, with the URL of its file.
+- failed: Given up on after the upload failed on every retry.
+- idempotency key: The key a client sends so that asking twice creates one report.
+- date range: The start and end dates a report covers, at most 366 days apart.
+- queue: Where report tasks wait for a worker.
+- retry: Another try at building a report, by the worker or by an operator.
+- stuck: Running for more than 15 minutes since its last update.
+- requeue: To queue a report's task again.
+- bucket: The S3 bucket report files are uploaded to.
+- webhook: An address told when a report is done, if one is set.
+- s3: The object store report files are uploaded to.
+- csv: The format of a report's file: one row per order.
+- cutoff: The time before which a running report's last update makes it stuck.
+</glossary>
+
+<answer-schema>
+{
+  "additionalProperties": false,
+  "description": "A behavior's summary: a few named cases that split its paths.",
+  "properties": {
+    "cases": {
+      "items": {
+        "additionalProperties": false,
+        "description": "One case of a summary: the paths its guard picks out.",
+        "properties": {
+          "guard": {
+            "description": "The guard over predicate IDs, in canonical form; empty on the otherwise case.",
+            "type": "string"
+          },
+          "name": {
+            "description": "What happens on the case's paths, in a few words.",
+            "type": "string"
+          },
+          "reaches": {
+            "description": "The IDs of the nodes the case's paths reach.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "guard",
+          "name",
+          "reaches"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "cases"
+  ],
+  "type": "object"
+}
+</answer-schema>
+
+=== slice ===
+<behavior id="reports/worker/beh:generate-report" port="reports/worker/port:generate-report">
+
+<nodes>
+{"id":"reports/worker/beh:generate-report/n:callee-s-get","kind":"read","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-get"}
+{"id":"reports/worker/beh:generate-report/n:condition-report-is-none","kind":"condition","obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-is-none","decides":["reports/worker/pred:app-tasks-generate-report-condition-report-is-none"]}
+{"id":"reports/worker/beh:generate-report/n:condition-report-status-reportstatus-pending-0","kind":"condition","obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-0","decides":["reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0"]}
+{"id":"reports/worker/beh:generate-report/n:exit-return-0","kind":"exit","obligation":"reports/unit:reports/ob:app-tasks-generate-report-exit-return-0"}
+{"id":"reports/worker/beh:generate-report/n:write-receiver-report-status-0","kind":"write","effect":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-0"}
+{"id":"reports/worker/beh:generate-report/n:callee-s-commit-0","kind":"flush","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-commit-0"}
+{"id":"reports/worker/beh:generate-report/n:loop-while-true","kind":"loop","obligation":"reports/unit:reports/ob:app-tasks-generate-report-loop-while-true","decides":["reports/worker/pred:app-tasks-generate-report-loop-while-true-turns"]}
+{"id":"reports/worker/beh:generate-report/n:callee-s-query-filter-order-by-offset-limit-all","kind":"read","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all","decides":["reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end"]}
+{"id":"reports/worker/beh:generate-report/n:condition-not-orders","kind":"condition","obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-not-orders","decides":["reports/worker/pred:app-tasks-generate-report-condition-not-orders"]}
+{"id":"reports/worker/beh:generate-report/n:exit-break","kind":"exit","obligation":"reports/unit:reports/ob:app-tasks-generate-report-exit-break"}
+{"id":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","kind":"loop","obligation":"reports/unit:reports/ob:app-tasks-generate-report-loop-for-o-in-orders","decides":["reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns"]}
+{"id":"reports/worker/beh:generate-report/n:callee-s3-put-object","kind":"write","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s3-put-object","decides":["reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror"]}
+{"id":"reports/worker/beh:generate-report/n:handler-clienterror","kind":"handler","obligation":"reports/unit:reports/ob:app-tasks-generate-report-handler-clienterror"}
+{"id":"reports/worker/beh:generate-report/n:condition-self-request-retries-self-max-retries","kind":"condition","obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-self-request-retries-self-max-retries","decides":["reports/worker/pred:app-tasks-generate-report-condition-self-request-retries-self-max-retries"]}
+{"id":"reports/worker/beh:generate-report/n:write-receiver-report-status-1","kind":"write","effect":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-1"}
+{"id":"reports/worker/beh:generate-report/n:callee-s-commit-1","kind":"flush","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-commit-1"}
+{"id":"reports/worker/beh:generate-report/n:condition-report-status-reportstatus-pending-1","kind":"condition","obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-1","decides":["reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-1"]}
+{"id":"reports/worker/beh:generate-report/n:callee-self-retry","kind":"send","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-self-retry","decides":["reports/worker/pred:app-tasks-generate-report-callee-self-retry-raises-retry"]}
+{"id":"reports/worker/beh:generate-report/n:exit-raise","kind":"exit","obligation":"reports/unit:reports/ob:app-tasks-generate-report-exit-raise"}
+{"id":"reports/worker/beh:generate-report/n:exit-return-1","kind":"exit","obligation":"reports/unit:reports/ob:app-tasks-generate-report-exit-return-1"}
+{"id":"reports/worker/beh:generate-report/n:write-receiver-report-status-2","kind":"write","effect":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-2"}
+{"id":"reports/worker/beh:generate-report/n:write-receiver-report-url","kind":"write","effect":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-url"}
+{"id":"reports/worker/beh:generate-report/n:callee-s-commit-2","kind":"flush","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-commit-2"}
+{"id":"reports/worker/beh:generate-report/n:condition-webhook-url","kind":"condition","obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-webhook-url","decides":["reports/worker/pred:app-tasks-generate-report-condition-webhook-url"]}
+{"id":"reports/worker/beh:generate-report/n:callee-requests-post","kind":"request","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-requests-post"}
+</nodes>
+
+<edges>
+{"to":"reports/worker/beh:generate-report/n:callee-s-get"}
+{"from":"reports/worker/beh:generate-report/n:callee-requests-post"}
+{"from":"reports/worker/beh:generate-report/n:callee-s-commit-0","to":"reports/worker/beh:generate-report/n:loop-while-true"}
+{"from":"reports/worker/beh:generate-report/n:callee-s-commit-1","to":"reports/worker/beh:generate-report/n:condition-report-status-reportstatus-pending-1"}
+{"from":"reports/worker/beh:generate-report/n:callee-s-commit-2","to":"reports/worker/beh:generate-report/n:condition-webhook-url"}
+{"from":"reports/worker/beh:generate-report/n:callee-s-get","to":"reports/worker/beh:generate-report/n:condition-report-is-none"}
+{"from":"reports/worker/beh:generate-report/n:callee-s-query-filter-order-by-offset-limit-all","to":"reports/worker/beh:generate-report/n:condition-not-orders"}
+{"from":"reports/worker/beh:generate-report/n:callee-s3-put-object","to":"reports/worker/beh:generate-report/n:handler-clienterror","when":{"raises":{"package":{"pin":"reports/unit:reports/pin:botocore"},"module":"botocore.exceptions","name":"ClientError"}}}
+{"from":"reports/worker/beh:generate-report/n:callee-s3-put-object","to":"reports/worker/beh:generate-report/n:write-receiver-report-status-2"}
+{"from":"reports/worker/beh:generate-report/n:callee-self-retry","when":{"raises":{"package":{"pin":"reports/unit:reports/pin:celery"},"module":"celery.exceptions","name":"Retry"}}}
+{"from":"reports/worker/beh:generate-report/n:callee-self-retry","to":"reports/worker/beh:generate-report/n:exit-raise"}
+{"from":"reports/worker/beh:generate-report/n:condition-not-orders","to":"reports/worker/beh:generate-report/n:exit-break","when":"true"}
+{"from":"reports/worker/beh:generate-report/n:condition-not-orders","to":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","when":"false"}
+{"from":"reports/worker/beh:generate-report/n:condition-report-is-none","to":"reports/worker/beh:generate-report/n:condition-report-status-reportstatus-pending-0","when":"false"}
+{"from":"reports/worker/beh:generate-report/n:condition-report-is-none","to":"reports/worker/beh:generate-report/n:exit-return-0","when":"true"}
+{"from":"reports/worker/beh:generate-report/n:condition-report-status-reportstatus-pending-0","to":"reports/worker/beh:generate-report/n:exit-return-0","when":"true"}
+{"from":"reports/worker/beh:generate-report/n:condition-report-status-reportstatus-pending-0","to":"reports/worker/beh:generate-report/n:write-receiver-report-status-0","when":"false"}
+{"from":"reports/worker/beh:generate-report/n:condition-report-status-reportstatus-pending-1","to":"reports/worker/beh:generate-report/n:callee-self-retry","when":"true"}
+{"from":"reports/worker/beh:generate-report/n:condition-report-status-reportstatus-pending-1","to":"reports/worker/beh:generate-report/n:exit-return-1","when":"false"}
+{"from":"reports/worker/beh:generate-report/n:condition-self-request-retries-self-max-retries","to":"reports/worker/beh:generate-report/n:write-receiver-report-status-1","when":"true"}
+{"from":"reports/worker/beh:generate-report/n:condition-self-request-retries-self-max-retries","to":"reports/worker/beh:generate-report/n:write-receiver-report-status-1","when":"false"}
+{"from":"reports/worker/beh:generate-report/n:condition-webhook-url","when":"false"}
+{"from":"reports/worker/beh:generate-report/n:condition-webhook-url","to":"reports/worker/beh:generate-report/n:callee-requests-post","when":"true"}
+{"from":"reports/worker/beh:generate-report/n:exit-break","to":"reports/worker/beh:generate-report/n:callee-s3-put-object"}
+{"from":"reports/worker/beh:generate-report/n:exit-raise","when":"raise"}
+{"from":"reports/worker/beh:generate-report/n:exit-return-0"}
+{"from":"reports/worker/beh:generate-report/n:exit-return-1"}
+{"from":"reports/worker/beh:generate-report/n:handler-clienterror","to":"reports/worker/beh:generate-report/n:condition-self-request-retries-self-max-retries"}
+{"from":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","to":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","when":"iterate"}
+{"from":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","to":"reports/worker/beh:generate-report/n:loop-while-true","when":"done"}
+{"from":"reports/worker/beh:generate-report/n:loop-while-true","to":"reports/worker/beh:generate-report/n:callee-s-query-filter-order-by-offset-limit-all","when":"iterate"}
+{"from":"reports/worker/beh:generate-report/n:loop-while-true","to":"reports/worker/beh:generate-report/n:callee-s3-put-object","when":"done"}
+{"from":"reports/worker/beh:generate-report/n:write-receiver-report-status-0","to":"reports/worker/beh:generate-report/n:callee-s-commit-0"}
+{"from":"reports/worker/beh:generate-report/n:write-receiver-report-status-1","to":"reports/worker/beh:generate-report/n:callee-s-commit-1"}
+{"from":"reports/worker/beh:generate-report/n:write-receiver-report-status-2","to":"reports/worker/beh:generate-report/n:write-receiver-report-url"}
+{"from":"reports/worker/beh:generate-report/n:write-receiver-report-url","to":"reports/worker/beh:generate-report/n:callee-s-commit-2"}
+</edges>
+
+<predicates>
+{"id":"reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end","from":{"filter":{"effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all","text":"Order.created.between(report.start, report.end)"}}}
+{"id":"reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror","from":{"raises":{"node":"reports/worker/beh:generate-report/n:callee-s3-put-object","exception":{"package":{"pin":"reports/unit:reports/pin:botocore"},"module":"botocore.exceptions","name":"ClientError"}}}}
+{"id":"reports/worker/pred:app-tasks-generate-report-callee-self-retry-raises-retry","from":{"raises":{"node":"reports/worker/beh:generate-report/n:callee-self-retry","exception":{"package":{"pin":"reports/unit:reports/pin:celery"},"module":"celery.exceptions","name":"Retry"}}}}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-not-orders","from":{"obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-not-orders"}}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-is-none","from":{"obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-is-none"}}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0","from":{"obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-0"}}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-1","from":{"obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-1"}}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-self-request-retries-self-max-retries","from":{"obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-self-request-retries-self-max-retries"}}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-webhook-url","from":{"obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-webhook-url"}}
+{"id":"reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns","from":{"turns":"reports/worker/beh:generate-report/n:loop-for-o-in-orders"}}
+{"id":"reports/worker/pred:app-tasks-generate-report-loop-while-true-turns","from":{"turns":"reports/worker/beh:generate-report/n:loop-while-true"}}
+</predicates>
+
+<anchors>
+{"id":"reports/worker/beh:generate-report","path":"src/app/tasks.py","lines":[26,26],"quote":"def generate_report(self, report_id: str):"}
+{"id":"reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end","path":"src/app/tasks.py","lines":[38,40],"quote":"            orders = (s.query(Order)\n                      .filter(Order.created.between(report.start, report.end))\n                      .order_by(Order.id).offset(page * 1000).limit(1000).all())"}
+{"id":"reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror","path":"src/app/tasks.py","lines":[48,48],"quote":"            s3.put_object(Bucket=BUCKET, Key=key, Body=buf.getvalue())"}
+{"id":"reports/worker/pred:app-tasks-generate-report-callee-self-retry-raises-retry","path":"src/app/tasks.py","lines":[54,54],"quote":"                raise self.retry(exc=exc)"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-not-orders","path":"src/app/tasks.py","lines":[41,41],"quote":"            if not orders:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-is-none","path":"src/app/tasks.py","lines":[29,29],"quote":"        if report is None or report.status != ReportStatus.PENDING:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0","path":"src/app/tasks.py","lines":[29,29],"quote":"        if report is None or report.status != ReportStatus.PENDING:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-1","path":"src/app/tasks.py","lines":[53,53],"quote":"            if report.status == ReportStatus.PENDING:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-self-request-retries-self-max-retries","path":"src/app/tasks.py","lines":[50,50],"quote":"            report.status = (ReportStatus.FAILED if self.request.retries >= self.max_retries"}
+{"id":"reports/worker/pred:app-tasks-generate-report-condition-webhook-url","path":"src/app/tasks.py","lines":[61,61],"quote":"    if WEBHOOK_URL:"}
+{"id":"reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns","path":"src/app/tasks.py","lines":[43,43],"quote":"            writer.writerows((o.id, o.created, o.total_cents) for o in orders)"}
+{"id":"reports/worker/pred:app-tasks-generate-report-loop-while-true-turns","path":"src/app/tasks.py","lines":[37,37],"quote":"        while True:"}
+</anchors>
+
+</behavior>

@@ -309,7 +309,7 @@ fn words(id: &Id) -> impl Iterator<Item = String> + '_ {
 }
 
 /// The slug of `id`'s last segment: the part after its last `/` and prefix.
-fn own_slug(id: &Id) -> &str {
+pub(crate) fn own_slug(id: &Id) -> &str {
     id.as_str()
         .rsplit(['/', ':'])
         .next()

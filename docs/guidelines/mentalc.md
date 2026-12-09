@@ -30,14 +30,15 @@ mentalc/
     packs.rs          the declarations compiled in; a pack's place, files and digest
     source.rs         the hash of the Rust source, compiled into build.rs           [edge: fs]
     build.rs          the pipeline: one function, phases in spec order
-    stage/            gate.rs mechanical.rs vocabulary.rs name.rs summarize.rs group.rs
+    stage/            gate.rs mechanical.rs group.rs
                       link.rs load.rs close.rs levels.rs  (each a pure function; LLM stages have plan and apply)
                       (stages 1 and 2 are extract::build_model and extract::extract; levels.rs is the closing-rules strategy)
-    task.rs           Task, RenderedTask, ready_tasks and accept (the build state machine)
-    answer.rs         answer types (deny_unknown_fields) and schema derivation
-    prompt.rs         embedded templates, rendering, prompts.lock check
-    check/            coverage.rs guard.rs agreement.rs  (the checks of the LLM stages)
-    repair.rs         failure list -> repair task
+    stage4.rs         stage 4: ready_tasks and accept (its build state machine)
+    stage4/           task.rs: Task and Role, each role's task and its repair rendered from the embedded templates
+                      answer.rs: answer types (deny_unknown_fields), the source of their schemas
+                      schema.rs: an answer type's schema, derived with schemars and restricted to structured outputs
+                      checks.rs, checks/reach.rs, checks/words.rs: the checks of spec 9.2
+                      snapshots/: the rendered tasks of report-jobs (C25)
     cache.rs          content-addressed answer store                                [edge: fs]
     ledger.rs         calls.jsonl and raw answers by hash                           [edge: fs]
     backend.rs        trait Backend
@@ -46,7 +47,7 @@ mentalc/
     backend/replay.rs answers only from stored answers, read through cache.rs
     mcp.rs            serve(reader: impl BufRead, writer: impl Write)
   build.rs            the build script: hashes the source into a pack's generator     [edge: fs]
-  prompts/            <role>/<name>.md templates, embedded with include_str!
+  prompts/            <name>.md templates (system, vocabulary, name, summarize, repair), embedded with include_str!
   prompts.lock        template -> (version, blake3 hash)
   tests/              cli.rs  mcp.rs  report_jobs.rs  fixtures/<repo>/answers/
 ```
@@ -115,17 +116,17 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C7. Answer types are the schema and the validator
 
-- **Rule:** answer types are Rust structs with `#[serde(deny_unknown_fields)]`, and deserialization is the structural validator. The JSON Schema sent to the LLM is derived from the same types with schemars, then passed through one `Transform` that rejects recursion, numeric and length keywords and objects without `additionalProperties: false`, and rewrites `oneOf` to `anyOf`. Constraints a schema can't express are checks. No JSON Schema validator crate.
+- **Rule:** answer types are Rust structs with `#[serde(deny_unknown_fields)]`, and deserialization is the structural validator. The JSON Schema sent to the LLM is derived from the same types with schemars (draft 07, subschemas inlined, doc comments as descriptions, no `$schema` or title), then passed through one transform that rejects `$ref` (so recursion), numeric and length keywords and integer types, marks every property required, sets `additionalProperties: false` on every object, and rewrites `oneOf` to `anyOf`. Constraints a schema can't express are checks. No JSON Schema validator crate.
 - **Why:** one source of truth for shape; the Anthropic structured-output subset rejects recursion and constraint keywords; a validator crate costs 64 crates for what serde already does.
 - **Source:** [schemars `schema_exprs.rs`][schemars-exprs]; Anthropic claude-api reference, structured outputs.
-- **Enforced by:** test over every role's schema (the subset check passes, an insta snapshot exists); property test that random JSON never panics the deserializer and an unknown field is always rejected.
+- **Enforced by:** test over every role's schema (the subset check passes, and each schema is in its role's task snapshot); a test per rejected keyword kind; property test that random JSON never panics the deserializer and an unknown field is always rejected.
 
 #### C8. Prompts are versioned data
 
-- **Rule:** templates live in `prompts/<role>/<name>.md`, are embedded with `include_str!` and declare a version; `prompts.lock` pins `(version, blake3)` per template.
+- **Rule:** templates live in `prompts/<name>.md`, the system prompt and one per role, and are embedded with `include_str!`; `prompts.lock` pins `(version, blake3)` per template, one line each, and is the only place a version is written.
 - **Why:** prompts are reviewable data, and the version in the ledger must mean something.
 - **Source:** [Codex `prompts/src/compact.rs`][codex-prompts]; spec 9.4.
-- **Enforced by:** unit test that fails when a template's hash changes without a version bump or when the lock is stale; insta snapshot of each template rendered on a fixture.
+- **Enforced by:** unit test that fails when a template's hash differs from its lock line, with a message that says to raise the version and write the new hash; insta snapshot of each role's task rendered on report-jobs.
 
 ### Checks and repair
 
@@ -249,7 +250,7 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C25. Golden tasks show every key change
 
-- **Rule:** the rendered tasks for report-jobs (prompt text, input anchors and hashes, answer schema) are insta snapshots with volatile values normalized.
+- **Rule:** the rendered tasks for report-jobs (prompt text, input anchors, cache key, answer schema) are insta snapshots in `mentalc/src/stage4/snapshots/`; a task holds no volatile value, so nothing is normalized.
 - **Why:** a diff in a golden task is exactly the signal that cache keys changed.
 - **Source:** [Codex context snapshots with normalization][codex-normalize].
 - **Enforced by:** insta in CI.
@@ -257,7 +258,7 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 ## Open questions for the owner
 
 - **Comparison rule for C24.** The reference model is hand-written; LLM-written prose (display names, case summaries) will differ. The comparison needs a written rule, for example "same records, IDs, references, obligations and findings; prose fields excluded".
-- **Optional properties in answer schemas.** It is unverified whether Anthropic strict structured outputs accept properties missing from `required`, which decides whether answer structs may use `Option<T>`.
+- **Optional properties in answer schemas.** It is unverified whether Anthropic strict structured outputs accept properties missing from `required`, which decides whether answer structs may use `Option<T>`. Until then every property is required and no answer struct has an `Option<T>`: the otherwise case's guard is the empty string.
 - **Recording answers.** Re-recording after a prompt change needs a real build with an LLM; decide who runs it and how the new answers are reviewed.
 
 [ra-arch-ground]: https://github.com/rust-lang/rust-analyzer/blob/114dcb8d6f50aca1ef14d67b831a7560362f8f69/docs/book/src/contributing/architecture.md#L25

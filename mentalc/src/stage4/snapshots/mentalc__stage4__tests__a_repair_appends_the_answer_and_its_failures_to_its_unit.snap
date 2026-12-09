@@ -1,0 +1,22 @@
+---
+source: mentalc/src/stage4/tests.rs
+expression: repair.slice.strip_prefix(&unit.slice).unwrap()
+---
+
+# Your answer failed its checks
+
+Your answer to the task above follows, then each check it failed. A failure names the check and, when one is to blame, the case or record; a summary's failure gives an assignment of the predicates on which it fails. Answer the whole task again, in full, fixing every failure and keeping what passed.
+
+<answer>
+{"cases":[{"guard":"","name":"Found","reaches":[]}]}
+</answer>
+
+<failures>
+- agreement: case `Found` leaves by returning under `reports/api/pred:app-api-get-report-condition-report-is-none=false` but not under `reports/api/pred:app-api-get-report-condition-report-is-none=true`; split it into a case that leaves that way and one that does not
+- agreement: case `Found` leaves by raising an exception no fact names under `reports/api/pred:app-api-get-report-condition-report-is-none=true` but not under `reports/api/pred:app-api-get-report-condition-report-is-none=false`; split it into a case that leaves that way and one that does not
+- agreement: case `Found` leaves out `reports/api/beh:get-report/n:callee-s-get`, which all its paths reach, as under `reports/api/pred:app-api-get-report-condition-report-is-none=false`; add it to the case's reaches
+- agreement: case `Found` reaches `reports/api/beh:get-report/n:exit-raise` under `reports/api/pred:app-api-get-report-condition-report-is-none=true` but not under `reports/api/pred:app-api-get-report-condition-report-is-none=false`; split it into a case that reaches it and one that does not
+- coverage: no case lists `reports/api/beh:get-report/n:callee-s-get`, which is reached under `reports/api/pred:app-api-get-report-condition-report-is-none=false`; add it to the reaches of the cases whose paths reach it
+- coverage: no case lists `reports/api/beh:get-report/n:condition-report-is-none`, which is reached under `reports/api/pred:app-api-get-report-condition-report-is-none=false`; add it to the reaches of the cases whose paths reach it
+- coverage: no case lists `reports/api/beh:get-report/n:exit-raise`, which is reached under `reports/api/pred:app-api-get-report-condition-report-is-none=true`; add it to the reaches of the cases whose paths reach it
+</failures>
