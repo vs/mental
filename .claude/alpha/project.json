@@ -383,7 +383,7 @@
       "path": "mentalc",
       "kind": "cli",
       "stack": "rust",
-      "run": "cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc -- build",
+      "run": "cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc -- build --llm replay=answers.jsonl",
       "traits": {
         "has_ui": false,
         "deployed": false,

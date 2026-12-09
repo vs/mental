@@ -50,7 +50,7 @@ cargo test
 cd mentalc
 cargo fetch
 cargo test
-cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc -- build
+cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc -- build --llm replay=answers.jsonl
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.
