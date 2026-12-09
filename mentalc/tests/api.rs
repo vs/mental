@@ -36,6 +36,9 @@ enum Reply {
     Silence,
     /// None: the connection is closed at once.
     HangUp,
+    /// A 200 whose `content-length` promises more than the body before the
+    /// connection is closed.
+    Cut,
 }
 
 /// The stand-in, at `base`.
@@ -77,6 +80,11 @@ impl Server {
                     }
                     Reply::Silence => held.push(stream),
                     Reply::HangUp => drop(stream),
+                    Reply::Cut => {
+                        let cut = "HTTP/1.1 200 Scripted\r\ncontent-length: 100\r\n\
+                                   connection: close\r\n\r\n{\"id\":";
+                        (stream.write_all(cut.as_bytes())).expect("the backend waits");
+                    }
                 }
             }
         });
@@ -593,6 +601,24 @@ fn a_dropped_create_is_not_sent_again() {
     let server = Server::start(|_| vec![Reply::HangUp]);
     let (_, stopped) = server.api(Duration::ZERO, 3).answer(&[name()]);
     let message = error(stopped);
+    assert!(message.contains("it is not sent again"), "{message}");
+    assert_eq!(server.lines(), [CREATE]);
+}
+
+/// A response cut off before its body ends is a transport error too: not
+/// sent again while creating a batch.
+#[test]
+fn a_body_cut_short_is_a_transport_error() {
+    let server = Server::start(|_| vec![Reply::Cut]);
+    let (attempts, stopped) = server.api(Duration::ZERO, 3).answer(&[name()]);
+    assert!(attempts.is_empty());
+    let message = error(stopped);
+    let reach = format!(
+        "cannot reach the Anthropic API at {}/v1/messages/batches while creating the round's \
+         batch (",
+        server.base
+    );
+    assert!(message.starts_with(&reach), "{message}");
     assert!(message.contains("it is not sent again"), "{message}");
     assert_eq!(server.lines(), [CREATE]);
 }

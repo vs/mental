@@ -732,6 +732,27 @@ fn r9_api_without_a_key_exits_2_naming_anthropic_api_key() {
     );
 }
 
+/// An `ANTHROPIC_API_KEY` that is not UTF-8 exits 2 naming the variable,
+/// before anything is built.
+#[cfg(unix)]
+#[test]
+fn an_api_key_that_is_not_utf8_exits_2_naming_it() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = report_jobs();
+    let output = mentalc(&dir, &["build"])
+        .env("ANTHROPIC_API_KEY", OsStr::from_bytes(b"sk-\xff"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: ANTHROPIC_API_KEY is not UTF-8; set it to the key as Anthropic gave it\n"
+    );
+    assert!(!dir.path().join(".mental").exists());
+}
+
 #[test]
 fn a_stored_pack_that_does_not_read_fails_the_build() {
     let dir = importing_os();
