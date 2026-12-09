@@ -7,7 +7,7 @@ use std::fmt::Write;
 
 use mental_extract::Mechanical;
 use mental_model::{Behavior, Id, PortKind, Term};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::stage4::answer::{NamesAnswer, SummaryAnswer, VocabularyAnswer};
@@ -26,7 +26,8 @@ const SMALL: (&str, &str) = ("claude-haiku-5-5", "low");
 const STRONG: (&str, &str) = ("claude-sonnet-5-5", "medium");
 
 /// What a task asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Role {
     Vocabulary,
     Name,

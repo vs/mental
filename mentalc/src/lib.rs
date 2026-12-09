@@ -6,7 +6,13 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod build;
+/// The answer cache, here only for its tests until the build asks the LLM.
+#[cfg(test)]
+mod cache;
 mod cli;
+/// The call ledger, here only for its tests until the build asks the LLM.
+#[cfg(test)]
+mod ledger;
 mod packs;
 mod repo;
 /// Compiled into the build script, which hashes the source with it; here

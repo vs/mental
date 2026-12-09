@@ -73,8 +73,8 @@ The fields of each kind are fixed in the implementation plan of the milestone th
   diagnostics.jsonl            gaps, findings, assumptions, failed checks
   resolution.json              the resolution report: outcomes per site kind, root causes
   calls.jsonl                  the LLM call ledger
-  answers/                     every raw LLM answer, by content hash
-  cache/                       accepted answers, keyed by task content
+  answers/                     every raw LLM answer, by the hash of its canonical form
+  cache/                       an entry per accepted item, naming its answer's hash (9.4)
   runs/                        saved runs
 ```
 

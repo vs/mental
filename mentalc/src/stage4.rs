@@ -17,8 +17,12 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use answer::{NameAnswer, NamesAnswer, SummaryAnswer, VocabularyAnswer};
-use checks::{Check, Failure, Phrases, check_name, check_summary, check_terms, failure};
+pub(crate) use checks::Check;
+use checks::{Failure, Phrases, check_name, check_summary, check_terms, failure};
+pub(crate) use task::Role;
 use task::{Task, render_names, render_repair, render_summary, render_vocabulary};
+
+use crate::cache::canonical;
 
 /// The repairs a unit is asked after its first answer fails (specification
 /// 9.2), so a unit gets 4 answers at most.
@@ -203,7 +207,7 @@ impl Stage4 {
     }
 
     fn accept_vocabulary(&mut self, answer: &Value) -> Accepted {
-        let call = call(answer);
+        let call = canonical(answer).1;
         let checked = read::<VocabularyAnswer>(answer)
             .and_then(|vocabulary| check_terms(&vocabulary, &self.system, &call, &self.files));
         if let Ok(terms) = &checked {
@@ -249,7 +253,7 @@ impl Stage4 {
         let checked = read::<SummaryAnswer>(answer)
             .and_then(|summary| check_summary(behavior, &predicates, &summary))
             .map(|cases| {
-                let call = call(answer);
+                let call = canonical(answer).1;
                 Item::Summary(Summary { call, cases })
             });
         let mut accepted = Accepted::default();
@@ -292,7 +296,7 @@ impl Stage4 {
             let checked = match given[..] {
                 [one] => check_name(record, &one.text, phrases, &self.derived)
                     .map(|()| {
-                        let (text, call) = (one.text.clone(), call(&own));
+                        let (text, call) = (one.text.clone(), canonical(&own).1);
                         Item::Name(Name { text, call })
                     })
                     .map_err(|failed| vec![failed]),
@@ -373,13 +377,4 @@ fn read<T: DeserializeOwned>(answer: &Value) -> Result<T, Vec<Failure>> {
         let message = format_args!("{error}; answer with JSON that matches the answer schema");
         vec![failure(Check::Schema, None, message)]
     })
-}
-
-/// The hash of `answer` that its record keeps and the call ledger names:
-/// the hex blake3 of its JSON with keys sorted and no whitespace, as
-/// `serde_json` writes a value without its `preserve_order` feature.
-fn call(answer: &Value) -> String {
-    blake3::hash(answer.to_string().as_bytes())
-        .to_hex()
-        .to_string()
 }

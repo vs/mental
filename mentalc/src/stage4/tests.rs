@@ -18,7 +18,8 @@ use super::schema::schema;
 use super::task::{
     Role, Task, key, render_names, render_repair, render_summary, render_vocabulary,
 };
-use super::{Finished, Stage4, call};
+use super::{Finished, Stage4};
+use crate::cache::canonical;
 
 const ANCHORS: &str = include_str!("../../../examples/report-jobs/model/anchors.jsonl");
 const README: &str = include_str!("../../../examples/report-jobs/README.md");
@@ -690,7 +691,7 @@ fn the_reference_answers_give_every_name_summary_and_term() {
     assert_eq!(finished.terms.len(), REFERENCE_VOCABULARY.len());
     let ids: Vec<&Id> = finished.terms.iter().map(|(term, _)| &term.id).collect();
     assert!(ids.is_sorted(), "{ids:?}");
-    let vocabulary_call = call(&vocabulary());
+    let vocabulary_call = canonical(&vocabulary()).1;
     assert!(
         (finished.terms.iter())
             .all(|(term, anchor)| term.call == vocabulary_call && anchor.id == term.id)
@@ -700,12 +701,12 @@ fn the_reference_answers_give_every_name_summary_and_term() {
     let text = reference_name(&status);
     let expected = Name {
         text: text.to_owned(),
-        call: call(&names(&[(STATUS, text)])),
+        call: canonical(&names(&[(STATUS, text)])).1,
     };
     assert_eq!(finished.names[&status], expected);
     assert_eq!(finished.summaries.len(), 6);
     let get = &finished.summaries[&id(GET_REPORT)];
-    assert_eq!(get.call, call(&right(&[id(GET_REPORT)])));
+    assert_eq!(get.call, canonical(&right(&[id(GET_REPORT)])).1);
     assert_eq!(
         get.cases[0].id,
         id("reports/api/beh:get-report/case:report-found")
@@ -752,7 +753,10 @@ fn three_failures_then_a_right_answer_succeeds() {
     let accepted = stage.accept(&ready(&stage, GET_REPORT), &right);
     assert_eq!(messages(&accepted.failures), Vec::<String>::new());
     let finished = finish_rightly(stage).unwrap();
-    assert_eq!(finished.summaries[&id(GET_REPORT)].call, call(&right));
+    assert_eq!(
+        finished.summaries[&id(GET_REPORT)].call,
+        canonical(&right).1
+    );
 }
 
 #[test]
@@ -832,7 +836,7 @@ fn a_packed_answer_missing_a_name_repairs_only_that_name() {
     let repair = render_repair(&packed(&[STATUS]), &names(&[]), &accepted.failures);
     assert_eq!(ready(&stage, STATUS), repair);
     let finished = finish_rightly(stage).unwrap();
-    let call_of_its_own = call(&names(&[(DATABASE, database)]));
+    let call_of_its_own = canonical(&names(&[(DATABASE, database)])).1;
     assert_eq!(finished.names[&id(DATABASE)].call, call_of_its_own);
 }
 

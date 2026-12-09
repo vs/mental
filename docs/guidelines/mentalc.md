@@ -39,8 +39,8 @@ mentalc/
                       schema.rs: an answer type's schema, derived with schemars and restricted to structured outputs
                       checks.rs, checks/reach.rs, checks/words.rs: the checks of spec 9.2
                       snapshots/: the rendered tasks of report-jobs (C25)
-    cache.rs          content-addressed answer store                                [edge: fs]
-    ledger.rs         calls.jsonl and raw answers by hash                           [edge: fs]
+    cache.rs          canonical answers by hash, and an entry per accepted item     [edge: fs]
+    ledger.rs         calls.jsonl, a line per call                                  [edge: fs]
     backend.rs        trait Backend
     backend/agent_cli.rs  the agent-cli backend: Claude Code headless, a process per call [edge: process]
     backend/api.rs    the api backend: a Message Batch per round over HTTP          [edge: network]
@@ -148,17 +148,17 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C12. The cache key is content, never the LLM
 
-- **Rule:** `key = blake3(canonical_json({cache_format, role, template name, template hash, answer-schema hash, sorted input-slice hashes}))`. Code enters by the hash of the exact slice placed in the prompt, callee summaries by their own content hash; the LLM identity never enters.
-- **Why:** unrelated edits and model changes invalidate nothing (spec 9.4), a forgotten version bump can't serve stale answers, and an unchanged callee summary stops recompilation above it (early cutoff, as Salsa's backdating and ninja's `restat` do, without revision counters).
+- **Rule:** the key is spec 9.4's. A summary's is the blake3 of its role, its task's prefix (the system prompt, the template, the glossary and the answer schema) and its slice, each part with its length before it: the exact bytes of the request, without the model and effort. A name's is the blake3 of `name` and its record's ID, and the vocabulary's of `vocabulary` and the system's ID. Code enters a summary's key by the exact slice placed in the prompt, anchors without their line numbers; the LLM identity never enters any key. An answer is hashed in canonical form, keys sorted and no whitespace, never as the bytes a backend sent.
+- **Why:** unrelated edits and model changes invalidate nothing (spec 9.4), a forgotten version bump can't serve stale answers, and a name stays while its record does (spec 9.1). Once a summary's slice holds its callees' summaries, an unchanged callee summary stops recompilation above it (early cutoff, as Salsa's backdating and ninja's `restat` do, without revision counters).
 - **Source:** [ruff `cache_key.rs`, `Hash` is not portable][ruff-cachekey]; [Salsa `backdate.rs`][salsa-backdate]; [ninja `graph.cc` L225-L262][ninja-graph].
-- **Enforced by:** property tests (key independent of map order; a byte change outside every slice leaves the key unchanged, inside a slice changes it); a golden key for a fixed input as an inline snapshot.
+- **Enforced by:** stage 4's tests that a summary's key ignores the model, the effort and its anchors' line numbers and changes with one byte of its slice, and that a name's key depends only on its record's ID; the cache's test and property test that answers differing only in whitespace and key order hash the same.
 
 #### C13. The cache keeps paid answers safe
 
-- **Rule:** the cache is a hand-written store of one JSON file per accepted answer at `.mental/cache/<k[0..2]>/<k>.json`, written by temp file and rename. A corrupt entry is reported and treated as a miss; nothing is evicted by age; in `check` mode and with `--offline`, a miss exits 2.
+- **Rule:** the cache is a hand-written store. An answer is kept once, in canonical form, at `.mental/answers/<hash>.json`; an accepted item's entry, `.mental/cache/<key>.json`, holds `{"answer":"<hash>"}`. Each file is written by temp file and rename. An entry that does not read, or names an answer that is missing, unreadable or no longer hashing to its name, is a `CacheError` naming the entry and the fix (delete it and build again), which exits 2; it is never treated as a miss. Nothing is evicted by age; in `check` mode and with `--offline`, a miss exits 2.
 - **Why:** an entry is a paid, non-deterministic judgment that defines the model; Salsa is 27.7k lines with persistence still a prototype and solves an in-memory problem.
 - **Source:** [ruff atomic write, `cache.rs` L157-L199][ruff-cache-write]; [Salsa `Cargo.toml` and CHANGELOG][salsa-cargo]; ruff's silent reset and 30-day eviction ([`cache.rs` L100-L133][ruff-cache-evict]) are deliberately not copied.
-- **Enforced by:** cache unit tests (round trip, corrupt file is a reported miss, a failure between write and rename leaves no partial file); CLI test that an offline miss exits 2.
+- **Enforced by:** cache unit tests (round trip; a corrupt entry, a missing answer, an answer that no longer hashes to its name and an unreadable file are each an error naming the entry; a failed write or rename leaves no entry); the property test that any entry text is an error naming it; CLI test that an offline miss exits 2.
 
 #### C14. Every recompile is explained
 
@@ -169,10 +169,10 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C15. The ledger is append-only and crash-safe
 
-- **Rule:** every call, failed and repair calls included, appends exactly one complete JSON line to `calls.jsonl` (one `write_all`) before its records are used; raw answers are stored by content hash, not inline; a torn last line is detected when the ledger is opened. Repair counts are derived from the ledger (`repair_of`), not kept elsewhere.
+- **Rule:** every call, failed and repair calls included, appends exactly one complete JSON line to `calls.jsonl` (one `write_all`) before its items are cached; answers are stored by their canonical hash in `.mental/answers/`, never inline; a line that does not read, as a torn last line, is a `LedgerError` naming the ledger and the line when the ledger is opened, which exits 2. A line names each accepted item's cache key and answer hash, so every record's `call` names a hash the ledger holds. A unit's repair count is `Ledger::attempts`: its failed lines since its answer was last accepted.
 - **Why:** audit and LLM comparison (spec 9.4), and crash safety for the pull backend.
 - **Source:** [Codex rollout recorder][codex-rollout]; Aider `--llm-history-file`.
-- **Enforced by:** property test with crash and reopen ([C23](#c23-the-pull-protocol-is-tested-at-three-layers)); test that the ledger line count equals the number of backend calls; each ledger line deserializes into a `deny_unknown_fields` struct.
+- **Enforced by:** ledger unit tests (one whole line per append; a torn last line, a line that does not read and a failed append each name the ledger; attempts count a unit's failed lines); the property test that any ledger text opens or names the ledger; property test with crash and reopen ([C23](#c23-the-pull-protocol-is-tested-at-three-layers)); test that the ledger line count equals the number of backend calls; each ledger line deserializes into a `deny_unknown_fields` struct.
 
 ### MCP and CLI
 

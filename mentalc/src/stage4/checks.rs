@@ -13,13 +13,15 @@ use std::fmt;
 
 use biodivine_lib_bdd::Bdd;
 use mental_model::{Behavior, Guard, Id, Kind, NodeKind, Predicate, SummaryCase, slugify};
+use serde::{Deserialize, Serialize};
 
 use crate::stage4::answer::{CaseAnswer, SummaryAnswer};
 use reach::Reach;
 pub(crate) use words::{Phrases, check_name, check_terms, own_slug};
 
 /// What an answer is checked for; a summary's checks in the order they run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Check {
     /// The guards split the paths that reach an exit, each path into one case.
     GuardAlgebra,

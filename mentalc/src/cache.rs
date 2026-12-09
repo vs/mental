@@ -1,0 +1,175 @@
+//! The answer cache (specification 9.4), the file-system edge of stage 4's
+//! answers. An answer is kept once, in canonical form, at
+//! `.mental/answers/<hash>.json`; an accepted item's entry,
+//! `.mental/cache/<key>.json`, holds `{"answer":"<hash>"}`. Each file is
+//! written beside its place and renamed in, so a reader never sees half of
+//! one.
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// `answer` as it is hashed and stored, with keys sorted and no whitespace,
+/// as `serde_json` writes a value without its `preserve_order` feature, and
+/// the hex blake3 hash of that text, which an LLM-written record keeps as
+/// its `call`.
+pub fn canonical(answer: &Value) -> (String, String) {
+    let text = answer.to_string();
+    let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+    (text, hash)
+}
+
+pub struct Cache {
+    answers: PathBuf,
+    entries: PathBuf,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    answer: String,
+}
+
+#[derive(Debug)]
+pub enum CacheError {
+    /// An entry that does not read, or names an answer that is missing,
+    /// cannot be read or does not hash to its name; never taken for a miss
+    /// (specification 9.4).
+    Unusable {
+        entry: PathBuf,
+        reason: String,
+    },
+    Unwritable {
+        path: PathBuf,
+        error: io::Error,
+    },
+}
+
+impl fmt::Display for CacheError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CacheError::Unusable { entry, reason } => write!(
+                f,
+                "the cache entry `{}` {reason}; delete it and build again",
+                entry.display()
+            ),
+            CacheError::Unwritable { path, error } => write!(
+                f,
+                "cannot write `{}` ({error}); free some space, or check that `{}` is a folder \
+                 mentalc may write to",
+                path.display(),
+                path.parent().unwrap_or(path).display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CacheError {}
+
+impl Cache {
+    /// The cache in `mental`, the project's `.mental/` folder, which a put
+    /// makes when it is not there.
+    pub fn open(mental: &Path) -> Cache {
+        Cache {
+            answers: mental.join("answers"),
+            entries: mental.join("cache"),
+        }
+    }
+
+    /// The answer cached under `key`, or `None` when there is no entry.
+    ///
+    /// # Errors
+    ///
+    /// When the entry is there but cannot be used.
+    pub fn get(&self, key: &str) -> Result<Option<Value>, CacheError> {
+        let entry = self.entries.join(format!("{key}.json"));
+        let unusable = |reason: String| CacheError::Unusable {
+            entry: entry.clone(),
+            reason,
+        };
+        let text = match fs::read_to_string(&entry) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(unusable(format!("cannot be read ({error})"))),
+        };
+        let Entry { answer: hash } = serde_json::from_str(&text)
+            .map_err(|error| unusable(format!("does not read ({error})")))?;
+        let path = self.answers.join(format!("{hash}.json"));
+        let text = fs::read_to_string(&path).map_err(|error| {
+            let reason = if error.kind() == io::ErrorKind::NotFound {
+                "is missing".to_owned()
+            } else {
+                format!("cannot be read ({error})")
+            };
+            unusable(format!(
+                "names the answer `{}`, which {reason}",
+                path.display()
+            ))
+        })?;
+        serde_json::from_str(&text)
+            .ok()
+            .filter(|answer| canonical(answer).1 == hash)
+            .map(Some)
+            .ok_or_else(|| {
+                unusable(format!(
+                    "names the answer `{}`, which does not hash to its name",
+                    path.display()
+                ))
+            })
+    }
+
+    /// Keeps `answer` under `key`, and returns its hash.
+    ///
+    /// # Errors
+    ///
+    /// When the answer or the entry cannot be written; the entry is then
+    /// as it was.
+    pub fn put(&self, key: &str, answer: &Value) -> Result<String, CacheError> {
+        let hash = self.keep(answer)?;
+        let entry = Entry {
+            answer: hash.clone(),
+        };
+        let text = serde_json::to_string(&entry).expect("an entry is one string field");
+        write(&self.entries.join(format!("{key}.json")), &text)?;
+        Ok(hash)
+    }
+
+    /// Keeps `answer` by its hash, with no entry, as a failed answer is
+    /// kept for the call ledger to name; returns the hash.
+    ///
+    /// # Errors
+    ///
+    /// When the answer cannot be written.
+    pub fn keep(&self, answer: &Value) -> Result<String, CacheError> {
+        let (text, hash) = canonical(answer);
+        write(&self.answers.join(format!("{hash}.json")), &text)?;
+        Ok(hash)
+    }
+}
+
+/// Writes `text` to `path` whole: to a file beside it, then renamed in.
+fn write(path: &Path, text: &str) -> Result<(), CacheError> {
+    let unwritable = |error| CacheError::Unwritable {
+        path: path.to_owned(),
+        error,
+    };
+    let (folder, name) = (path.parent(), path.file_name());
+    let (folder, name) = folder
+        .zip(name)
+        .expect("a cache file is a named file in a folder");
+    let partial = folder.join(format!(
+        ".{}.{}.partial",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    fs::create_dir_all(folder).map_err(unwritable)?;
+    fs::write(&partial, text).map_err(unwritable)?;
+    fs::rename(&partial, path).map_err(unwritable)
+}
+
+#[cfg(test)]
+mod tests;
