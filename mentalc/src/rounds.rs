@@ -136,15 +136,12 @@ pub struct Settled {
 /// to a task the unit is no longer asked, as before its code changed,
 /// counts none, so a fix asks a unit out of tries anew. An answer the
 /// checks pass settles its unit here alone, uncached, as when the checks
-/// changed since the agent's answer failed them.
+/// changed since the agent's answer failed them. A line that keeps no
+/// answer, as a hand may leave one, is a call that gave none.
 ///
 /// # Errors
 ///
 /// When the cache fails, or an answer a line names is no longer kept.
-///
-/// # Panics
-///
-/// When an `agent` line keeps no answer, which `task submit` never writes.
 pub fn settle(mut stage: Stage4, cache: &Cache, lines: &[Line]) -> anyhow::Result<Settled> {
     let mut asked = Asked::default();
     let mut looked_up = BTreeSet::new();
@@ -167,9 +164,10 @@ pub fn settle(mut stage: Stage4, cache: &Cache, lines: &[Line]) -> anyhow::Resul
                 continue;
             };
             *since = at + 1;
-            let answer = (lines[at].answer.as_deref())
-                .expect("an `agent` line keeps its answer, as `task submit` takes only JSON");
-            stage.accept(task, &cache.answer(answer)?);
+            match lines[at].answer.as_deref() {
+                Some(answer) => stage.accept(task, &cache.answer(answer)?),
+                None => stage.fail(task, "the `agent` line of this task keeps no answer"),
+            };
             answered = true;
         }
         if !answered {

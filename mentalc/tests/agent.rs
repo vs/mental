@@ -187,6 +187,18 @@ fn ledger(dir: &TempDir) -> Vec<Value> {
         .collect()
 }
 
+/// Rewrites the ledger's lines as `edit` changes them, as a hand would.
+fn edit_ledger(dir: &TempDir, edit: impl FnOnce(&mut Vec<Value>)) {
+    let mut lines = ledger(dir);
+    edit(&mut lines);
+    let text: Vec<String> = lines.iter().map(Value::to_string).collect();
+    fs::write(
+        dir.path().join(".mental/calls.jsonl"),
+        text.join("\n") + "\n",
+    )
+    .expect("the ledger is writable");
+}
+
 /// Submits [`WRONG_TERMS`] `times` times, each to the task open then, and
 /// returns what the last submit printed.
 fn fail(dir: &TempDir, times: usize) -> Output {
@@ -412,6 +424,25 @@ fn an_answer_sent_again_to_an_answered_repair_counts_nothing() {
     }
     assert_eq!(written(&dir), before);
     assert_eq!(handed(&next(&dir)).task, second.task);
+}
+
+/// An `agent` line with no answer, as a hand may leave it, is a call that
+/// gave none: it counts a try, and the unit is asked its task again.
+#[test]
+fn a_line_with_no_answer_counts_a_try() {
+    let dir = importing_os();
+    let first = handed(&next(&dir));
+    let repair = handed(&submit(&dir, &first.task, WRONG_TERMS));
+    edit_ledger(&dir, |lines| {
+        lines[0]["answer"] = Value::Null;
+        lines[0]["checks"] = json!([]);
+    });
+    let again = handed(&next(&dir));
+    assert_eq!(again.role, "vocabulary");
+    assert_eq!(again.prompt, first.prompt);
+    assert_ne!(again.task, first.task);
+    assert_ne!(again.task, repair.task);
+    assert_eq!(fail(&dir, 3).stdout, NONE_OPEN.as_bytes(), "4 tries");
 }
 
 /// Two submits of one task at once both find it open, and both are
