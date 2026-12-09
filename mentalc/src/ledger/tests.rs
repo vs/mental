@@ -6,8 +6,8 @@ use tempfile::TempDir;
 use super::*;
 use crate::stage4::{Check, Role};
 
-/// The line of a call to the unit keyed `task`; it passed when `passed`.
-fn line(task: &str, passed: bool) -> Line {
+/// The line of a call to the unit keyed `unit`; it passed when `passed`.
+fn line(unit: &str, passed: bool) -> Line {
     let answer = "f00d".to_owned();
     Line {
         role: if passed {
@@ -23,11 +23,11 @@ fn line(task: &str, passed: bool) -> Line {
             version: 2,
             hash: "c20f".to_owned(),
         },
-        task: task.to_owned(),
+        units: vec![unit.to_owned()],
         answer: Some(answer.clone()),
         items: if passed {
             vec![Item {
-                key: task.to_owned(),
+                key: unit.to_owned(),
                 answer,
             }]
         } else {
@@ -49,11 +49,11 @@ fn line(task: &str, passed: bool) -> Line {
 }
 
 /// The line of a call that gave no answer, such as a refusal.
-fn no_answer(task: &str) -> Line {
+fn no_answer(unit: &str) -> Line {
     Line {
         answer: None,
         checks: Vec::new(),
-        ..line(task, false)
+        ..line(unit, false)
     }
 }
 
@@ -213,6 +213,36 @@ fn attempts_counts_the_failed_lines_of_a_unit() {
     assert_eq!(ledger.attempts("c"), 1, "a pass starts the count again");
     assert_eq!(ledger.attempts("d"), 0);
     assert_eq!(Ledger::open(&mental).unwrap().attempts("a"), 2);
+}
+
+#[test]
+fn a_packed_call_counts_a_failure_only_for_the_units_it_failed() {
+    let (mental, _dir) = mental();
+    let mut ledger = Ledger::open(&mental).unwrap();
+    let packed = Line {
+        units: vec!["a".to_owned(), "b".to_owned()],
+        ..line("a", true)
+    };
+    ledger.append(&line("a", false)).unwrap();
+    ledger.append(&packed).unwrap();
+    assert_eq!(ledger.attempts("a"), 0);
+    assert_eq!(ledger.attempts("b"), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_sync_is_an_error_naming_the_ledger_and_keeps_no_line() {
+    let (mental, _dir) = mental();
+    let path = mental.join("calls.jsonl");
+    fs::create_dir_all(&mental).unwrap();
+    std::os::unix::fs::symlink("/dev/null", &path).unwrap();
+    let mut ledger = Ledger::open(&mental).unwrap();
+    let message = naming(&ledger.append(&line("a", false)).unwrap_err(), &path);
+    assert!(
+        message.starts_with("cannot append to the call ledger"),
+        "{message}"
+    );
+    assert_eq!(ledger.attempts("a"), 0);
 }
 
 proptest! {

@@ -23,8 +23,9 @@ pub struct Line {
     pub model: String,
     pub model_known_by: KnownBy,
     pub template: Template,
-    /// The key of the task's unit, which a repair shares with its unit.
-    pub task: String,
+    /// The key of each unit the call asked for: one, or a unit per record
+    /// of a packed names call. A repair shares its unit's key.
+    pub units: Vec<String>,
     /// The hash of the answer as a whole; `None` for a call that gave no
     /// answer.
     pub answer: Option<String>,
@@ -176,7 +177,8 @@ impl Ledger {
     }
 
     /// Appends `line` with one write, so a crash leaves it whole or torn,
-    /// and a torn line is found when the ledger is opened.
+    /// and a torn line is found when the ledger is opened; it is on the disk
+    /// when this returns, so no cache entry written after it outlives it.
     ///
     /// # Errors
     ///
@@ -197,7 +199,10 @@ impl Ledger {
                     .append(true)
                     .open(&self.path)
             })
-            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .and_then(|mut file| {
+                file.write_all(text.as_bytes())?;
+                file.sync_data()
+            })
             .map_err(|error| LedgerError::Unwritable {
                 path: self.path.clone(),
                 error,
@@ -206,12 +211,13 @@ impl Ledger {
         Ok(())
     }
 
-    /// The failed calls of the unit keyed `unit_key` since its answer was
-    /// last accepted: the attempts a repair counts against its unit's cap.
+    /// The calls that asked for the unit keyed `unit_key` and did not pass
+    /// it, since it last passed: the attempts a repair counts against its
+    /// unit's cap.
     pub fn attempts(&self, unit_key: &str) -> usize {
         let accepted = |line: &Line| line.items.iter().any(|item| item.key == unit_key);
         (self.lines.iter())
-            .filter(|line| line.task == unit_key)
+            .filter(|line| line.units.iter().any(|unit| unit == unit_key))
             .fold(
                 0,
                 |failed, line| if accepted(line) { 0 } else { failed + 1 },

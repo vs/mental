@@ -155,10 +155,10 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C13. The cache keeps paid answers safe
 
-- **Rule:** the cache is a hand-written store. An answer is kept once, in canonical form, at `.mental/answers/<hash>.json`; an accepted item's entry, `.mental/cache/<key>.json`, holds `{"answer":"<hash>"}`. Each file is written by temp file and rename. An entry that does not read, or names an answer that is missing, unreadable or no longer hashing to its name, is a `CacheError` naming the entry and the fix (delete it and build again), which exits 2; it is never treated as a miss. Nothing is evicted by age; in `check` mode and with `--offline`, a miss exits 2.
+- **Rule:** the cache is a hand-written store. An answer is kept once, in canonical form, at `.mental/answers/<hash>.json`; an accepted item's entry, `.mental/cache/<key>.json`, holds `{"answer":"<hash>"}`. Each file is written by temp file, synced, and rename; a failed write or rename removes the temp file. An entry that does not read, or names an answer that is missing, unreadable or no longer hashing to its name, is a `CacheError` naming the entry and the fix (delete it and build again), which exits 2; it is never treated as a miss. Nothing is evicted by age; in `check` mode and with `--offline`, a miss exits 2.
 - **Why:** an entry is a paid, non-deterministic judgment that defines the model; Salsa is 27.7k lines with persistence still a prototype and solves an in-memory problem.
 - **Source:** [ruff atomic write, `cache.rs` L157-L199][ruff-cache-write]; [Salsa `Cargo.toml` and CHANGELOG][salsa-cargo]; ruff's silent reset and 30-day eviction ([`cache.rs` L100-L133][ruff-cache-evict]) are deliberately not copied.
-- **Enforced by:** cache unit tests (round trip; a corrupt entry, a missing answer, an answer that no longer hashes to its name and an unreadable file are each an error naming the entry; a failed write or rename leaves no entry); the property test that any entry text is an error naming it; CLI test that an offline miss exits 2.
+- **Enforced by:** cache unit tests (round trip; a corrupt entry, a missing answer, an answer that no longer hashes to its name and an unreadable file are each an error naming the entry; a failed write, sync or rename leaves no entry and no partial file); the property test that any entry text is an error naming it; CLI test that an offline miss exits 2.
 
 #### C14. Every recompile is explained
 
@@ -169,10 +169,10 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C15. The ledger is append-only and crash-safe
 
-- **Rule:** every call, failed and repair calls included, appends exactly one complete JSON line to `calls.jsonl` (one `write_all`) before its items are cached; answers are stored by their canonical hash in `.mental/answers/`, never inline; a line that does not read, as a torn last line, is a `LedgerError` naming the ledger and the line when the ledger is opened, which exits 2. A line names each accepted item's cache key and answer hash, so every record's `call` names a hash the ledger holds. A unit's repair count is `Ledger::attempts`: its failed lines since its answer was last accepted.
+- **Rule:** every call, failed and repair calls included, appends exactly one complete JSON line to `calls.jsonl` (one `write_all`, then `sync_data`) after its answer is kept and before its items are cached; answers are stored by their canonical hash in `.mental/answers/`, never inline; a line that does not read, as a torn last line, is a `LedgerError` naming the ledger and the line when the ledger is opened, which exits 2. A line names each accepted item's cache key and answer hash, so every record's `call` names a hash the ledger holds. A line names the key of each unit it asked for, and a unit's repair count is `Ledger::attempts`: the lines that asked for it without passing it since it last passed.
 - **Why:** audit and LLM comparison (spec 9.4), and crash safety for the pull backend.
 - **Source:** [Codex rollout recorder][codex-rollout]; Aider `--llm-history-file`.
-- **Enforced by:** ledger unit tests (one whole line per append; a torn last line, a line that does not read and a failed append each name the ledger; attempts count a unit's failed lines); the property test that any ledger text opens or names the ledger; property test with crash and reopen ([C23](#c23-the-pull-protocol-is-tested-at-three-layers)); test that the ledger line count equals the number of backend calls; each ledger line deserializes into a `deny_unknown_fields` struct.
+- **Enforced by:** ledger unit tests (one whole line per append; a torn last line, a line that does not read and a failed append or sync each name the ledger; attempts count a unit's failed lines, a packed call's for the units it failed only); the property test that any ledger text opens or names the ledger; property test with crash and reopen ([C23](#c23-the-pull-protocol-is-tested-at-three-layers)); test that the ledger line count equals the number of backend calls; each ledger line deserializes into a `deny_unknown_fields` struct.
 
 ### MCP and CLI
 

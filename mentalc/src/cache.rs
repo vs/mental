@@ -6,8 +6,8 @@
 //! one.
 
 use std::fmt;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -151,7 +151,9 @@ impl Cache {
     }
 }
 
-/// Writes `text` to `path` whole: to a file beside it, then renamed in.
+/// Writes `text` to `path` whole: to a file beside it, on the disk before
+/// it is renamed in, so a name never stands for a part of its text. A file
+/// left beside it by a failure is removed.
 fn write(path: &Path, text: &str) -> Result<(), CacheError> {
     let unwritable = |error| CacheError::Unwritable {
         path: path.to_owned(),
@@ -167,8 +169,16 @@ fn write(path: &Path, text: &str) -> Result<(), CacheError> {
         std::process::id()
     ));
     fs::create_dir_all(folder).map_err(unwritable)?;
-    fs::write(&partial, text).map_err(unwritable)?;
-    fs::rename(&partial, path).map_err(unwritable)
+    File::create(&partial)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_data()
+        })
+        .and_then(|()| fs::rename(&partial, path))
+        .map_err(|error| {
+            let _ = fs::remove_file(&partial);
+            unwritable(error)
+        })
 }
 
 #[cfg(test)]

@@ -201,15 +201,18 @@ fn an_unreadable_answer_file_is_an_error_naming_its_path() {
     naming(&error, &entry(&dir, KEY));
 }
 
+#[cfg(unix)]
 #[test]
-fn a_failed_write_leaves_no_entry() {
+fn a_failed_write_leaves_no_entry_and_no_partial() {
     let (text, hash) = canonical(&answer());
 
     let (cache, dir) = cache();
     let entry = entry(&dir, KEY);
-    fs::create_dir_all(partial(&entry)).unwrap();
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("/dev/null", partial(&entry)).unwrap();
     naming(&cache.put(KEY, &answer()).unwrap_err(), &entry);
     assert!(!entry.exists());
+    assert!(fs::symlink_metadata(partial(&entry)).is_err());
     assert_eq!(cache.get(KEY).unwrap(), None);
     assert_eq!(
         fs::read_to_string(answer_file(&dir, &hash)).unwrap(),
@@ -235,6 +238,7 @@ fn a_failed_rename_leaves_the_place_as_it_was() {
     fs::create_dir_all(entry.join("held")).unwrap();
     naming(&cache.put(KEY, &answer()).unwrap_err(), &entry);
     assert!(entry.join("held").is_dir());
+    assert!(!partial(&entry).exists());
 }
 
 #[test]
