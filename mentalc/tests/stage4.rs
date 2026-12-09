@@ -290,6 +290,7 @@ fn r5_the_reference_answers_build_the_reference_stage_4() {
     assert_eq!((ran.asked.tasks, ran.asked.calls), (TASKS, TASKS));
     assert_eq!((ran.asked.cached, ran.asked.repairs), (0, 0));
     let lines = ledger(mental.path());
+    assert_eq!(lines.len(), TASKS);
     assert!((lines.iter()).all(|line| line.model_known_by == KnownBy::Requested));
 }
 
@@ -629,7 +630,7 @@ impl Backend for Countdown {
 }
 
 /// Asserts that each cache entry in `mental` is whole and names the answer
-/// of an item of a ledger line, as the line is written before its entries.
+/// of an item of a ledger line.
 #[track_caller]
 fn assert_every_entry_logged(mental: &Path) {
     let logged: BTreeSet<(String, String)> = (ledger(mental).into_iter())
@@ -675,12 +676,18 @@ fn r5_every_failed_call_is_repaired_or_reported() {
         assert_finished(&ran, expected);
         let calls = (ran.asked.calls, ran.asked.repairs);
         assert_eq!(calls, (clean.asked.calls + 1, 1), "call {k} refused");
+        assert_eq!(
+            ledger(mental.path()).len(),
+            ran.asked.calls,
+            "call {k} refused"
+        );
         assert_every_entry_logged(mental.path());
 
         let mental = TempDir::new().unwrap();
         let mut broken = Countdown::new(k, Failing::Backend);
         let error = build(mental.path(), &derived, &mut broken, false).unwrap_err();
         assert_eq!(error.to_string(), broken.failure());
+        assert_eq!(broken.answered, usize::from(k > 1), "call {k}");
         assert_eq!(ledger(mental.path()).len(), broken.answered, "call {k}");
         assert_every_entry_logged(mental.path());
         let rerun = build(mental.path(), &derived, &mut Scripted::right(), false).unwrap();
