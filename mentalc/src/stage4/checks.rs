@@ -16,11 +16,11 @@ use mental_model::{Behavior, Guard, Id, Kind, NodeKind, Predicate, SummaryCase, 
 
 use crate::stage4::answer::{CaseAnswer, SummaryAnswer};
 use reach::Reach;
-pub(crate) use words::{check_name, check_terms, own_slug};
+pub(crate) use words::{Phrases, check_name, check_terms, own_slug};
 
 /// What an answer is checked for; a summary's checks in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Check {
+pub enum Check {
     /// The guards split the paths that reach an exit, each path into one case.
     GuardAlgebra,
     /// Each case holds on some path.
@@ -32,13 +32,16 @@ pub(crate) enum Check {
     /// condition, loop or handler only where its paths reach it.
     Coverage,
     /// Names, guards and reaches are well formed and name the behavior's
-    /// own predicates and nodes.
+    /// own predicates and nodes; a names answer names each record its task
+    /// lists once, and no other.
     Ids,
     /// A term has an ID, and its quote stands in its file as whole lines.
     Vocabulary,
     /// A name's words that are terms or code names belong to what its
     /// record touches.
     Names,
+    /// The answer reads as its task's answer schema.
+    Schema,
 }
 
 impl fmt::Display for Check {
@@ -51,6 +54,7 @@ impl fmt::Display for Check {
             Check::Ids => "IDs",
             Check::Vocabulary => "vocabulary",
             Check::Names => "names",
+            Check::Schema => "schema",
         })
     }
 }
@@ -58,13 +62,13 @@ impl fmt::Display for Check {
 /// Why an answer is turned down: the check, the case when one is to blame,
 /// and a message that says how to fix it; a summary's names an assignment.
 #[derive(Debug)]
-pub(crate) struct Failure {
+pub struct Failure {
     pub check: Check,
     pub case: Option<Id>,
     pub message: String,
 }
 
-fn failure(check: Check, case: Option<&Id>, message: fmt::Arguments) -> Failure {
+pub(crate) fn failure(check: Check, case: Option<&Id>, message: fmt::Arguments) -> Failure {
     Failure {
         check,
         case: case.cloned(),

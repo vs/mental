@@ -4,7 +4,7 @@
 //! descriptions.
 
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// A behavior's summary: a few named cases that split its paths.
 #[derive(Deserialize, JsonSchema)]
@@ -33,7 +33,7 @@ pub(crate) struct VocabularyAnswer {
 }
 
 /// One term of the vocabulary, with whole lines of code that use it.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TermAnswer {
     /// The word or short phrase, as the project writes it.
@@ -54,7 +54,7 @@ pub(crate) struct NamesAnswer {
 }
 
 /// One record's display name.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NameAnswer {
     /// The record's ID, exactly as listed.

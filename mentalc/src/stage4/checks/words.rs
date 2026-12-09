@@ -103,14 +103,36 @@ fn anchor(
     Ok(anchor)
 }
 
-/// Checks `text`, the name of `record`: each phrase of one of `terms` or of
-/// a code name of a store, field or port in `derived` that the name says,
-/// its words in a row, must be held by the record's footprint when some
-/// record's footprint holds it.
+/// The phrases a name may say only of a record whose footprint holds them:
+/// those of `terms` and of the code names of the stores, fields and ports
+/// of `derived` that some record's footprint holds.
+pub(crate) struct Phrases(BTreeSet<String>);
+
+impl Phrases {
+    pub(crate) fn new(terms: &[Term], derived: &Mechanical) -> Phrases {
+        let port_names = (derived.ports.iter()).flat_map(|port| code_names(port, derived));
+        let own = |id: &Id| own_slug(id).to_owned();
+        let phrases = (derived.stores.iter().map(|store| own(&store.id)))
+            .chain(derived.state_vars.iter().map(|var| own(&var.id)))
+            .chain(port_names)
+            .chain(terms.iter().map(|term| own(&term.id)));
+        let records = (derived.entities.iter().map(|entity| &entity.id))
+            .chain(derived.ports.iter().map(|port| &port.id))
+            .chain(derived.state_vars.iter().map(|var| &var.id))
+            .chain(derived.predicates.iter().map(|predicate| &predicate.id))
+            .chain(derived.moves.iter().map(|made| &made.id));
+        let footprints: Vec<BTreeSet<String>> = records.map(|id| footprint(id, derived)).collect();
+        let held = phrases.filter(|phrase| footprints.iter().any(|touched| holds(touched, phrase)));
+        Phrases(held.collect())
+    }
+}
+
+/// Checks `text`, the name of `record` in `derived`: each of `phrases` the
+/// name says, its words in a row, must be held by the record's footprint.
 pub(crate) fn check_name(
     record: &Id,
     text: &str,
-    terms: &[Term],
+    phrases: &Phrases,
     derived: &Mechanical,
 ) -> Result<(), Failure> {
     let Some(slug) = slugify(text) else {
@@ -120,30 +142,12 @@ pub(crate) fn check_name(
         return Err(failure(Check::Names, None, message));
     };
     let said = format!("-{}-", slug.as_str());
-    let port_names: Vec<String> = derived
-        .ports
-        .iter()
-        .flat_map(|port| code_names(port, derived))
-        .collect();
-    let phrases: BTreeSet<&str> = (derived.stores.iter().map(|store| own_slug(&store.id)))
-        .chain(derived.state_vars.iter().map(|var| own_slug(&var.id)))
-        .chain(port_names.iter().map(String::as_str))
-        .chain(terms.iter().map(|term| own_slug(&term.id)))
-        .collect();
-    let records = (derived.entities.iter().map(|entity| &entity.id))
-        .chain(derived.ports.iter().map(|port| &port.id))
-        .chain(derived.state_vars.iter().map(|var| &var.id))
-        .chain(derived.predicates.iter().map(|predicate| &predicate.id))
-        .chain(derived.moves.iter().map(|made| &made.id));
-    let footprints: Vec<BTreeSet<String>> = records.map(|id| footprint(id, derived)).collect();
     let footprint = footprint(record, derived);
     // shortcut: phrases match by whole words, so a plural is not its singular
     // ("orders" is not "order"); add stemming when a measured build flags a
     // right name for it.
-    let stray: Vec<String> = phrases
-        .into_iter()
+    let stray: Vec<String> = (phrases.0.iter())
         .filter(|phrase| said.contains(&format!("-{phrase}-")))
-        .filter(|phrase| footprints.iter().any(|touched| holds(touched, phrase)))
         .filter(|phrase| !holds(&footprint, phrase))
         .map(|phrase| format!("`{}`", phrase.replace('-', " ")))
         .collect();

@@ -33,7 +33,7 @@ mentalc/
     stage/            gate.rs mechanical.rs group.rs
                       link.rs load.rs close.rs levels.rs  (each a pure function; LLM stages have plan and apply)
                       (stages 1 and 2 are extract::build_model and extract::extract; levels.rs is the closing-rules strategy)
-    stage4.rs         stage 4: ready_tasks and accept (its build state machine)
+    stage4.rs         stage 4: Stage4, its build state machine (ready_tasks, accept, fail, finish)
     stage4/           task.rs: Task and Role, each role's task and its repair rendered from the embedded templates
                       answer.rs: answer types (deny_unknown_fields), the source of their schemas
                       schema.rs: an answer type's schema, derived with schemars and restricted to structured outputs
@@ -91,7 +91,7 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C4. One judge for every backend
 
-- **Rule:** the LLM core is a state machine with two operations, `ready_tasks() -> Vec<Task>` and `accept(task_id, raw: &str) -> Verdict` (`Accepted | Repair(Task) | Failed(Error)`). `ready_tasks` returns one round (spec 9.3): every task whose inputs are ready, and the repairs of the round before; it is empty when the build is done. All checking, repair, caching and ledger writes happen inside `accept`; backends never call them. Commands are stateless: `task next` returns one task of the current round, and `task next` and `task submit` rerun the pipeline from the repository plus `.mental/` until the first cache miss, so no session file exists.
+- **Rule:** the LLM core is `Stage4`, a state machine with four operations (spec 9.3): `ready_tasks() -> Vec<Task>`, `accept(&Task, &Value) -> Accepted`, `fail(&Task, reason)` and `finish() -> Result<Finished, Vec<Diagnostic>>`. `ready_tasks` returns one round: every task whose inputs are ready, and the repairs of the round before; it is empty when the build is done. All checking and repair happen inside `accept`, which does no I/O: it returns each accepted item under its cache key with its own answer, and every failure, and the driver writes the cache and the ledger from that. Backends never call checks. Commands are stateless: `task next` returns one task of the current round, and `task next` and `task submit` rerun the pipeline from the repository plus `.mental/` until the first cache miss, so no session file exists.
 - **Why:** the pull backend inverts control, every backend must be judged identically (spec 9.3), and nothing can drift between calls.
 - **Source:** [rust-analyzer "stateless a-la HTTP", architecture.md L241-L245][ra-arch-stateless]; [SysMoBench in-memory attempt counter][smb-server] (counterexample).
 - **Enforced by:** a test that every backend goes through `accept`; the pull-protocol property test ([C23](#c23-the-pull-protocol-is-tested-at-three-layers)).
@@ -146,10 +146,10 @@ Explicitly not: `tokio` or any async runtime, `rmcp`, `reqwest`, `jsonschema`, `
 
 #### C11. Repairs are capped and the build fails closed
 
-- **Rule:** repairs per task are capped in config (default 3); on exhaustion the build fails with every failure attached. There is no fail-open path and no "model with gaps".
+- **Rule:** repairs are capped at 3 per unit (the vocabulary, one record's name, one behavior's summary), a constant in code, not config; a call that gives no answer counts as a failed one. On exhaustion the build fails with one `term-unchecked`, `name-unchecked` or `summary-unchecked` per unit, quoting its last failure. There is no fail-open path and no "model with gaps".
 - **Why:** fail rather than degrade (spec 9.3); Specula's stop gate fails open and is the counterexample.
 - **Source:** [Aider `max_reflections = 3`][aider-loop]; [SysMoBench correction loop][smb-method]; [Specula `stop_gate.py`][specula-gate].
-- **Enforced by:** limit tests at 2, 3 and 4 failed repairs ([T13](testing.md#t13-test-every-limit-at-its-edges)); a mutant that skips the cap must be caught.
+- **Enforced by:** limit tests at 2, 3 and 4 failed answers of one unit ([T13](testing.md#t13-test-every-limit-at-its-edges)); a mutant that skips the cap must be caught.
 
 ### Cache and ledger
 

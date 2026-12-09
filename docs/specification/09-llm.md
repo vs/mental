@@ -49,11 +49,27 @@ A word is a `-`-separated part of a slug, and a phrase is the slug of a term or 
 
 A node reaches what it stands for, the predicates it decides, the ports it goes through or starts (their code names and state variables, as for a port), and the state variables its transitions write, with the values they write. A failure names the term or the record and the phrases at fault, and says how to fix the answer.
 
-A failed check produces a **repair** task naming exactly what failed. After a fixed number of failed repairs the build fails. It never writes a model with the LLM parts missing.
+Every answer is also checked as a whole:
+
+| Check | Rule |
+|---|---|
+| Schema | the answer reads as its task's answer schema |
+| IDs | a names answer names each record its task lists once, and no record it doesn't list |
+| Vocabulary | a repair of the vocabulary gives again every term that passed in an earlier answer of the build |
+
+A failed check produces a **repair** task naming exactly what failed. A call that gives no answer (a refusal, an answer cut off at `max_tokens`, a schema the backend gave up on) counts as a failed answer, and its task is asked again. A unit gets 3 repairs, a number fixed in the code: once its fourth answer fails too, it is **unchecked**, and the build fails (exit 1) with one diagnostic per unchecked unit that quotes its last failure:
+
+| Code | On |
+|---|---|
+| `term-unchecked` | the system, for the vocabulary; no name or summary is asked |
+| `name-unchecked` | the record |
+| `summary-unchecked` | the behavior |
+
+A stage 4 is written whole or not at all: the build never writes a model with the LLM parts missing. Nothing is lost, since accepted answers stay in the cache.
 
 ## 9.3 LLM backends
 
-Every LLM step is a **task** that `mentalc` writes and a backend answers. Prompts, answer shapes, checks, repairs and the cache stay in `mentalc`, so an answer is judged the same way whichever backend gave it. The build is a state machine with two operations: `ready_tasks()` returns every task whose inputs are ready, which is one **round**, and `accept(task, answer)` takes one answer back. A round holds every unit whose callees are all summarized, and the repairs of the round before; backends are synchronous and answer a whole round before the next one is asked for.
+Every LLM step is a **task** that `mentalc` writes and a backend answers. Prompts, answer shapes, checks, repairs and the cache stay in `mentalc`, so an answer is judged the same way whichever backend gave it. The build is a state machine with four operations. `ready_tasks()` returns every task whose inputs are ready, which is one **round**, and none once every unit is accepted or unchecked. `accept(task, answer)` checks one answer and returns each item that passed, under its cache key with its own part of the answer, and every failure; each unit that failed is asked its repair in the next round. `fail(task, reason)` counts a call that gave no answer against each unit of its task. `finish()`, after the last round, returns the names, summaries and terms, or the unchecked units' diagnostics. `accept` does no I/O: the driver writes the cache and the ledger from what it returns. A unit is the vocabulary, one record's name or one behavior's summary. A names answer packed for several records is split per record before it is checked, so each name passes or fails alone and only a failed one is repaired. A round holds every unit whose callees are all summarized, and the repairs of the round before; backends are synchronous and answer a whole round before the next one is asked for.
 
 A task carries only its input slice: the LLM needs no access to the repository, so tasks need no agent loop and no tools. Under `agent-cli` and `api` each call starts from a fresh context and puts what is stable first (the system prompt, the template, the glossary slice and the answer schema) and the unit last, so that prompt caching serves the shared prefix. A repair repeats its unit's call with the failed answer and what failed appended, so the cached prefix serves it too.
 

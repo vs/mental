@@ -3,18 +3,22 @@ use std::collections::BTreeSet;
 use mental_extract::Mechanical;
 use std::collections::BTreeMap;
 
-use mental_model::{Anchor, Behavior, Id, Lines, Predicate, jsonl};
+use mental_model::{Anchor, Behavior, Code, Diagnostic, Id, Lines, Name, Predicate, jsonl};
 use proptest::prelude::*;
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
 use super::answer::{NamesAnswer, SummaryAnswer, VocabularyAnswer};
-use super::checks::check_summary;
-use super::checks::tests::{SOURCES, derived, id, reference_terms};
+use super::checks::tests::{
+    REFERENCE_NAMES, REFERENCE_VOCABULARY, SOURCES, derived, id, reference_summaries,
+    reference_terms,
+};
+use super::checks::{Check, Failure, check_summary};
 use super::schema::schema;
 use super::task::{
     Role, Task, key, render_names, render_repair, render_summary, render_vocabulary,
 };
+use super::{Finished, Stage4, call};
 
 const ANCHORS: &str = include_str!("../../../examples/report-jobs/model/anchors.jsonl");
 const README: &str = include_str!("../../../examples/report-jobs/README.md");
@@ -519,4 +523,473 @@ proptest! {
         object.unwrap().as_object_mut().unwrap().insert(field, json!("x"));
         prop_assert!(!reads(kind, answer));
     }
+}
+
+/// Stage 4 of report-jobs before any answer.
+fn stage() -> Stage4 {
+    Stage4::new(&id("reports"), &anchored(), &files(), Some(README))
+}
+
+/// report-jobs' vocabulary as a right answer gives it, without the terms
+/// at `left_out`.
+fn vocabulary_without(left_out: &[usize]) -> Value {
+    let terms: Vec<Value> = (REFERENCE_VOCABULARY.iter().enumerate())
+        .filter(|(at, _)| !left_out.contains(at))
+        .map(|(_, &(term, sense, path, quote))| {
+            json!({"term": term, "sense": sense, "path": path, "quote": quote})
+        })
+        .collect();
+    json!({"terms": terms})
+}
+
+fn vocabulary() -> Value {
+    vocabulary_without(&[])
+}
+
+fn summary(answer: &SummaryAnswer) -> Value {
+    let cases: Vec<Value> = (answer.cases.iter())
+        .map(|case| json!({"name": case.name, "guard": case.guard, "reaches": case.reaches}))
+        .collect();
+    json!({"cases": cases})
+}
+
+/// The names answer giving each of `named`, a record and its name.
+fn names(named: &[(&str, &str)]) -> Value {
+    let given: Vec<Value> = (named.iter())
+        .map(|(record, text)| json!({"id": record, "text": text}))
+        .collect();
+    json!({"names": given})
+}
+
+fn reference_name(record: &Id) -> &'static str {
+    let found = REFERENCE_NAMES
+        .iter()
+        .find(|(named, _)| *named == record.as_str());
+    found.unwrap().1
+}
+
+/// The right answer to a task about `subject`: the vocabulary of the
+/// system, a behavior's summary, or the names of records.
+fn right(subject: &[Id]) -> Value {
+    if subject == [id("reports")] {
+        return vocabulary();
+    }
+    let summaries = reference_summaries();
+    if let Some((_, answer)) = summaries
+        .iter()
+        .find(|(behavior, _)| subject == std::slice::from_ref(behavior))
+    {
+        return summary(answer);
+    }
+    let named: Vec<(&str, &str)> = (subject.iter())
+        .map(|record| (record.as_str(), reference_name(record)))
+        .collect();
+    names(&named)
+}
+
+/// Stage 4 of report-jobs once its vocabulary is accepted.
+fn named_stage() -> Stage4 {
+    let mut stage = stage();
+    let accepted = stage.accept(&stage.ready_tasks()[0], &vocabulary());
+    assert_eq!(messages(&accepted.failures), Vec::<String>::new());
+    stage
+}
+
+/// The ready task about `subject` alone.
+fn ready(stage: &Stage4, subject: &str) -> Task {
+    let found = (stage.ready_tasks().into_iter()).find(|task| task.subject == [id(subject)]);
+    found.unwrap_or_else(|| panic!("no task about {subject} is ready"))
+}
+
+/// Answers every round rightly, then finishes.
+fn finish_rightly(mut stage: Stage4) -> Result<Finished, Vec<Diagnostic>> {
+    loop {
+        let round = stage.ready_tasks();
+        if round.is_empty() {
+            return stage.finish();
+        }
+        for task in &round {
+            let accepted = stage.accept(task, &right(&task.subject));
+            assert_eq!(messages(&accepted.failures), Vec::<String>::new());
+        }
+    }
+}
+
+fn messages(failures: &[Failure]) -> Vec<String> {
+    failures
+        .iter()
+        .map(|failure| failure.message.clone())
+        .collect()
+}
+
+const GET_REPORT: &str = "reports/api/beh:get-report";
+
+/// A summary of `GET /reports/{id}` that leaves out the missing report, so
+/// its guards leave a gap.
+fn gap() -> Value {
+    json!({"cases": [{
+        "name": "report found",
+        "guard": "!reports/api/pred:app-api-get-report-condition-report-is-none",
+        "reaches": [
+            "reports/api/beh:get-report/n:callee-s-get",
+            "reports/api/beh:get-report/n:condition-report-is-none"
+        ]
+    }]})
+}
+
+/// Answers the summary of `GET /reports/{id}` with [`gap`] `times`; the
+/// failures of the last answer.
+fn fail_get_report(stage: &mut Stage4, times: usize) -> Vec<Failure> {
+    let mut failures = Vec::new();
+    for _ in 0..times {
+        let accepted = stage.accept(&ready(stage, GET_REPORT), &gap());
+        assert_eq!(accepted.items, []);
+        failures = accepted.failures;
+    }
+    failures
+}
+
+/// The diagnostic of a unit about `subject` that failed its last repair,
+/// the last time with `last`.
+fn unchecked(subject: &str, code: Code, last: &str) -> Diagnostic {
+    Diagnostic {
+        id: Some(id(subject)),
+        code,
+        at: None,
+        message: format!(
+            "the LLM gave no answer that passes its checks in 4 tries, the last failing with: \
+             {last}; build again to ask anew"
+        ),
+    }
+}
+
+#[test]
+fn the_first_round_is_the_vocabulary_alone() {
+    let vocabulary = render_vocabulary(&id("reports"), &anchored(), &files(), Some(README));
+    assert_eq!(stage().ready_tasks(), [vocabulary]);
+}
+
+#[test]
+fn the_second_round_holds_every_name_and_every_summary() {
+    let mut stage = stage();
+    let task = stage.ready_tasks().remove(0);
+    let accepted = stage.accept(&task, &vocabulary());
+    assert_eq!(accepted.items, [(task.key, vocabulary())]);
+    let (derived, terms) = (anchored(), reference_terms());
+    let records = (derived.entities.iter().map(|r| &r.id))
+        .chain(derived.ports.iter().map(|r| &r.id))
+        .chain(derived.state_vars.iter().map(|r| &r.id))
+        .chain(derived.predicates.iter().map(|r| &r.id))
+        .chain(derived.moves.iter().map(|r| &r.id));
+    let named = records.map(|record| render_names(std::slice::from_ref(record), &derived, &terms));
+    let summarized = (derived.behaviors.iter())
+        .map(|behavior: &Behavior| render_summary(behavior, &derived, &terms));
+    let mut expected: Vec<Task> = named.chain(summarized).collect();
+    expected.sort_by(|a, b| a.subject.cmp(&b.subject));
+    assert_eq!(expected.len(), 53 + 6);
+    assert_eq!(stage.ready_tasks(), expected);
+}
+
+#[test]
+fn the_reference_answers_give_every_name_summary_and_term() {
+    let finished = finish_rightly(stage()).unwrap();
+    assert_eq!(finished.terms.len(), REFERENCE_VOCABULARY.len());
+    let ids: Vec<&Id> = finished.terms.iter().map(|(term, _)| &term.id).collect();
+    assert!(ids.is_sorted(), "{ids:?}");
+    let vocabulary_call = call(&vocabulary());
+    assert!(
+        (finished.terms.iter())
+            .all(|(term, anchor)| term.call == vocabulary_call && anchor.id == term.id)
+    );
+    assert_eq!(finished.names.len(), REFERENCE_NAMES.len());
+    let status = id(STATUS);
+    let text = reference_name(&status);
+    let expected = Name {
+        text: text.to_owned(),
+        call: call(&names(&[(STATUS, text)])),
+    };
+    assert_eq!(finished.names[&status], expected);
+    assert_eq!(finished.summaries.len(), 6);
+    let get = &finished.summaries[&id(GET_REPORT)];
+    assert_eq!(get.call, call(&right(&[id(GET_REPORT)])));
+    assert_eq!(
+        get.cases[0].id,
+        id("reports/api/beh:get-report/case:report-found")
+    );
+}
+
+#[test]
+fn a_failed_answer_becomes_a_repair_naming_the_check_and_assignment() {
+    let mut stage = named_stage();
+    let task = ready(&stage, GET_REPORT);
+    let accepted = stage.accept(&task, &gap());
+    assert_eq!(accepted.items, []);
+    let checks: Vec<Check> = accepted.failures.iter().map(|f| f.check).collect();
+    assert_eq!(checks, [Check::GuardAlgebra, Check::Coverage]);
+    let assignment = "reports/api/pred:app-api-get-report-condition-report-is-none=true";
+    let gap_failure = &accepted.failures[0].message;
+    assert!(gap_failure.contains(assignment), "{gap_failure}");
+    let repair = ready(&stage, GET_REPORT);
+    assert_eq!(repair, render_repair(&task, &gap(), &accepted.failures));
+    assert!(repair.slice.contains(&gap().to_string()));
+    for failure in &accepted.failures {
+        assert!(repair.slice.contains(&failure.message));
+    }
+    assert_eq!(stage.ready_tasks().len(), 53 + 6);
+}
+
+#[test]
+fn two_failures_then_a_right_answer_succeeds() {
+    let mut stage = named_stage();
+    fail_get_report(&mut stage, 2);
+    let right = right(&[id(GET_REPORT)]);
+    let task = ready(&stage, GET_REPORT);
+    assert_eq!(task.role, Role::Repair);
+    let accepted = stage.accept(&task, &right);
+    assert_eq!(accepted.items, [(task.key, right)]);
+    assert!(finish_rightly(stage).is_ok());
+}
+
+#[test]
+fn three_failures_then_a_right_answer_succeeds() {
+    let mut stage = named_stage();
+    fail_get_report(&mut stage, 3);
+    let right = right(&[id(GET_REPORT)]);
+    let accepted = stage.accept(&ready(&stage, GET_REPORT), &right);
+    assert_eq!(messages(&accepted.failures), Vec::<String>::new());
+    let finished = finish_rightly(stage).unwrap();
+    assert_eq!(finished.summaries[&id(GET_REPORT)].call, call(&right));
+}
+
+#[test]
+fn four_failures_give_summary_unchecked() {
+    let mut stage = named_stage();
+    let last = fail_get_report(&mut stage, 4);
+    let asked = stage.ready_tasks();
+    assert!(!asked.iter().any(|task| task.subject == [id(GET_REPORT)]));
+    assert_eq!(asked.len(), 53 + 5);
+    let last = messages(&last).join("; ");
+    assert_eq!(
+        finish_rightly(stage).unwrap_err(),
+        [unchecked(GET_REPORT, Code::SummaryUnchecked, &last)]
+    );
+}
+
+#[test]
+fn a_refusal_counts_against_the_cap() {
+    let mut stage = named_stage();
+    let task = ready(&stage, GET_REPORT);
+    stage.fail(&task, "the LLM refused");
+    assert_eq!(ready(&stage, GET_REPORT), task);
+    fail_get_report(&mut stage, 2);
+    let repair = ready(&stage, GET_REPORT);
+    stage.fail(&repair, "the answer hit max_tokens");
+    assert_eq!(
+        finish_rightly(stage).unwrap_err(),
+        [unchecked(
+            GET_REPORT,
+            Code::SummaryUnchecked,
+            "the answer hit max_tokens"
+        )]
+    );
+}
+
+const STATUS: &str = "reports/db/store:report/var:status";
+const UPDATED_AT: &str = "reports/db/store:report/var:updated-at";
+const DATABASE: &str = "reports/db";
+
+/// The task naming `records` together.
+fn packed(records: &[&str]) -> Task {
+    let records: Vec<Id> = records.iter().map(|record| id(record)).collect();
+    render_names(&records, &anchored(), &reference_terms())
+}
+
+fn name_key(record: &str) -> String {
+    key(&["name", record])
+}
+
+#[test]
+fn a_packed_answer_missing_a_name_repairs_only_that_name() {
+    let mut stage = named_stage();
+    let database = reference_name(&id(DATABASE));
+    let updated_at = reference_name(&id(UPDATED_AT));
+    let answer = names(&[(DATABASE, database), (UPDATED_AT, updated_at)]);
+    let accepted = stage.accept(&packed(&[DATABASE, STATUS, UPDATED_AT]), &answer);
+    assert_eq!(
+        accepted.items,
+        [
+            (name_key(DATABASE), names(&[(DATABASE, database)])),
+            (name_key(UPDATED_AT), names(&[(UPDATED_AT, updated_at)])),
+        ]
+    );
+    assert_eq!(
+        messages(&accepted.failures),
+        [format!(
+            "IDs: the answer has no name for `{STATUS}`; name every record the task lists"
+        )]
+    );
+    let asked = stage.ready_tasks();
+    assert!(!asked.iter().any(|task| [id(DATABASE)] == task.subject[..]));
+    assert!(
+        !asked
+            .iter()
+            .any(|task| [id(UPDATED_AT)] == task.subject[..])
+    );
+    let repair = render_repair(&packed(&[STATUS]), &names(&[]), &accepted.failures);
+    assert_eq!(ready(&stage, STATUS), repair);
+    let finished = finish_rightly(stage).unwrap();
+    let call_of_its_own = call(&names(&[(DATABASE, database)]));
+    assert_eq!(finished.names[&id(DATABASE)].call, call_of_its_own);
+}
+
+#[test]
+fn an_extra_id_in_a_packed_answer_fails_the_ids_check() {
+    let mut stage = named_stage();
+    let database = reference_name(&id(DATABASE));
+    let status = reference_name(&id(STATUS));
+    let extra = "reports/db/store:report";
+    let answer = names(&[(DATABASE, database), (STATUS, status), (extra, "Reports")]);
+    let accepted = stage.accept(&packed(&[DATABASE, STATUS]), &answer);
+    let keys: Vec<&str> = accepted.items.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(keys, [name_key(DATABASE), name_key(STATUS)]);
+    let [failure] = &accepted.failures[..] else {
+        panic!("one failure: {:?}", accepted.failures);
+    };
+    assert_eq!((failure.check, &failure.case), (Check::Ids, &None));
+    assert_eq!(
+        failure.message,
+        format!(
+            "IDs: the answer names `{extra}`, which the task does not list; name only the \
+             records it lists"
+        )
+    );
+    let asked = stage.ready_tasks();
+    let about = |record: &str| asked.iter().any(|task| [id(record)] == task.subject[..]);
+    assert!(!about(DATABASE) && !about(STATUS));
+}
+
+#[test]
+fn a_record_named_twice_fails_the_ids_check() {
+    let mut stage = named_stage();
+    let twice = names(&[(DATABASE, "Database"), (DATABASE, "Store")]);
+    let accepted = stage.accept(&packed(&[DATABASE]), &twice);
+    assert_eq!(accepted.items, []);
+    assert_eq!(
+        messages(&accepted.failures),
+        [format!(
+            "IDs: the answer names `{DATABASE}` 2 times; name each record once"
+        )]
+    );
+    assert_eq!(ready(&stage, DATABASE).role, Role::Repair);
+}
+
+#[test]
+fn a_wrong_name_is_repaired_and_after_its_last_repair_gives_name_unchecked() {
+    let mut stage = named_stage();
+    let port = "reports/api/port:get-report";
+    let wrong = names(&[(port, "Fetch a report and its order from S3")]);
+    let mut last = Vec::new();
+    for _ in 0..4 {
+        let accepted = stage.accept(&ready(&stage, port), &wrong);
+        assert_eq!(accepted.failures[0].check, Check::Names);
+        last = messages(&accepted.failures);
+    }
+    assert_eq!(
+        finish_rightly(stage).unwrap_err(),
+        [unchecked(port, Code::NameUnchecked, &last.join("; "))]
+    );
+}
+
+#[test]
+fn an_answer_off_its_schema_fails_the_schema_check_and_is_repaired() {
+    let mut stage = stage();
+    let vocabulary = stage.ready_tasks().remove(0);
+    let accepted = stage.accept(&vocabulary, &json!({"words": []}));
+    assert_eq!(
+        messages(&accepted.failures),
+        [
+            "schema: unknown field `words`, expected `terms`; answer with JSON that matches the \
+             answer schema"
+        ]
+    );
+    assert_eq!(accepted.failures[0].check, Check::Schema);
+    assert_eq!(stage.ready_tasks()[0].role, Role::Repair);
+    let mut stage = named_stage();
+    let accepted = stage.accept(&ready(&stage, GET_REPORT), &json!({"cases": "none"}));
+    let [failure] = &accepted.failures[..] else {
+        panic!("one failure: {:?}", accepted.failures);
+    };
+    assert_eq!(failure.check, Check::Schema);
+    assert_eq!(ready(&stage, GET_REPORT).role, Role::Repair);
+    let unnamed = json!({"names": [{"id": DATABASE}]});
+    let accepted = stage.accept(&packed(&[DATABASE, STATUS]), &unnamed);
+    assert_eq!(
+        messages(&accepted.failures),
+        ["schema: missing field `text`; answer with JSON that matches the answer schema"]
+    );
+    for record in [DATABASE, STATUS] {
+        let repair = render_repair(&packed(&[record]), &unnamed, &accepted.failures);
+        assert_eq!(ready(&stage, record), repair);
+    }
+}
+
+#[test]
+fn a_repaired_vocabulary_keeps_every_term_that_passed() {
+    let mut stage = stage();
+    let cutoff = REFERENCE_VOCABULARY.len() - 1;
+    let mut broken = vocabulary();
+    broken["terms"][cutoff]["quote"] = json!("    cutoff = None");
+    let task = stage.ready_tasks().remove(0);
+    let accepted = stage.accept(&task, &broken);
+    assert_eq!(accepted.failures.len(), 1);
+    let dropped = vocabulary_without(&[1, cutoff]);
+    let accepted = stage.accept(&stage.ready_tasks()[0], &dropped);
+    assert_eq!(
+        messages(&accepted.failures),
+        [
+            "vocabulary: the term `order` passed in an earlier answer and is missing; give every \
+             term that passed again, and fix only those that failed"
+        ]
+    );
+    let kept = vocabulary_without(&[cutoff]);
+    let accepted = stage.accept(&stage.ready_tasks()[0], &kept);
+    assert_eq!(accepted.items, [(task.key, kept)]);
+    assert_eq!(finish_rightly(stage).unwrap().terms.len(), cutoff);
+}
+
+#[test]
+fn a_vocabulary_failing_its_last_repair_gives_term_unchecked_and_asks_nothing_more() {
+    let mut stage = stage();
+    let mut broken = vocabulary();
+    broken["terms"][0]["path"] = json!("src/app/nowhere.py");
+    let mut last = Vec::new();
+    for _ in 0..4 {
+        last = messages(&stage.accept(&stage.ready_tasks()[0], &broken).failures);
+    }
+    assert_eq!(stage.ready_tasks(), []);
+    assert_eq!(
+        stage.finish().unwrap_err(),
+        [unchecked("reports", Code::TermUnchecked, &last.join("; "))]
+    );
+}
+
+#[test]
+#[should_panic(expected = "finish follows the last round, when no task is ready")]
+fn finishing_before_the_last_round_is_a_bug() {
+    let _ = stage().finish();
+}
+
+#[test]
+#[should_panic(expected = "accept and fail take a task of ready_tasks, while its unit is open")]
+fn an_answer_to_a_unit_already_accepted_is_a_bug() {
+    let mut stage = stage();
+    let task = stage.ready_tasks().remove(0);
+    stage.accept(&task, &vocabulary());
+    stage.accept(&task, &vocabulary());
+}
+
+#[test]
+#[should_panic(expected = "accept and fail take a task of ready_tasks, while its unit is open")]
+fn a_name_task_before_the_vocabulary_is_a_bug() {
+    stage().accept(&packed(&[DATABASE]), &names(&[(DATABASE, "Database")]));
 }

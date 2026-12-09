@@ -8,3 +8,423 @@ mod schema;
 mod task;
 #[cfg(test)]
 mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use mental_extract::Mechanical;
+use mental_model::{Anchor, Code, Diagnostic, Id, Kind, Name, Predicate, Summary, Term, slugify};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use answer::{NameAnswer, NamesAnswer, SummaryAnswer, VocabularyAnswer};
+use checks::{Check, Failure, Phrases, check_name, check_summary, check_terms, failure, own_slug};
+use task::{Role, Task, render_names, render_repair, render_summary, render_vocabulary};
+
+/// The repairs a unit is asked after its first answer fails (specification
+/// 9.2), so a unit gets 4 answers at most.
+const REPAIRS: usize = 3;
+
+const OPEN: &str = "accept and fail take a task of ready_tasks, while its unit is open";
+
+/// Stage 4 of one system as rounds of tasks (specification 9.3): the
+/// vocabulary alone, then every name and summary, each failed answer asked
+/// again as its unit's repair in the next round. It calls nothing: a driver
+/// asks each round's tasks, hands each answer to [`Stage4::accept`] and
+/// keeps the items it returns.
+pub struct Stage4 {
+    system: Id,
+    derived: Mechanical,
+    files: Vec<(String, String)>,
+    /// Each unit under the ID it is about: the system for the vocabulary, a
+    /// behavior for its summary, and a record for its name.
+    units: BTreeMap<Id, Unit>,
+    /// The terms that passed in a turned-down vocabulary, which each of its
+    /// repairs must give again.
+    kept: BTreeSet<Id>,
+    /// Set with the names' units, once the vocabulary is accepted.
+    phrases: Option<Phrases>,
+}
+
+/// What one unit is asked, the answers it turned down, and where it stands.
+struct Unit {
+    /// The unit's first task, which each repair is rendered from.
+    task: Task,
+    failures: usize,
+    state: State,
+}
+
+enum State {
+    /// Waiting for an answer to this task: the first, or a repair.
+    Asking(Task),
+    Accepted(Item),
+    /// Turned down its last repair, the last time with this.
+    Unchecked(String),
+}
+
+enum Item {
+    Terms(Vec<(Term, Anchor)>),
+    Summary(Summary),
+    Name(Name),
+}
+
+/// What [`Stage4::accept`] took from an answer: each item that passed,
+/// under its cache key with its own part of the answer, and every failure.
+/// A packed names answer can do both.
+#[derive(Default)]
+pub struct Accepted {
+    pub items: Vec<(String, Value)>,
+    pub failures: Vec<Failure>,
+}
+
+/// Stage 4's records once every unit is accepted, each map in ID order and
+/// the terms in ID order too.
+#[derive(Debug)]
+pub struct Finished {
+    pub names: BTreeMap<Id, Name>,
+    pub summaries: BTreeMap<Id, Summary>,
+    pub terms: Vec<(Term, Anchor)>,
+}
+
+impl Stage4 {
+    /// Stage 4 of `system`, whose stage 3 is `derived`, with `files`, each
+    /// a path and its text, and its README.
+    pub fn new(
+        system: &Id,
+        derived: &Mechanical,
+        files: &[(String, String)],
+        readme: Option<&str>,
+    ) -> Stage4 {
+        let vocabulary = render_vocabulary(system, derived, files, readme);
+        Stage4 {
+            system: system.clone(),
+            derived: derived.clone(),
+            files: files.to_vec(),
+            units: BTreeMap::from([(system.clone(), Unit::new(vocabulary))]),
+            kept: BTreeSet::new(),
+            phrases: None,
+        }
+    }
+
+    /// The next round: the vocabulary alone, then each open unit's task,
+    /// a repair where its last answer failed; none once every unit is
+    /// settled.
+    // shortcut: summaries are asked in one round, not bottom-up along calls,
+    // since a summary task does not yet show its callees' summaries; order
+    // them when it does (specification 9.1).
+    pub fn ready_tasks(&self) -> Vec<Task> {
+        (self.units.values())
+            .filter_map(Unit::asking)
+            .cloned()
+            .collect()
+    }
+
+    /// Checks `answer`, the answer to `task`, and settles each unit it is
+    /// about: one that passes is accepted, and one that fails is asked its
+    /// repair, or is unchecked after its last. A names answer is split per
+    /// record first, so each name passes or fails alone.
+    ///
+    /// # Panics
+    ///
+    /// When `task` is no task of [`Stage4::ready_tasks`], or one of its
+    /// units is already settled.
+    pub fn accept(&mut self, task: &Task, answer: &Value) -> Accepted {
+        self.assert_open(task);
+        let subject = &task.subject[0];
+        match self.units[subject].task.role {
+            Role::Vocabulary => self.accept_vocabulary(answer),
+            Role::Summarize => self.accept_summary(subject, answer),
+            Role::Name | Role::Repair => self.accept_names(task, answer),
+        }
+    }
+
+    /// Counts a call to `task` that gave no answer, for `reason`, against
+    /// each of its units: each is asked the same task again, or is
+    /// unchecked after its last repair.
+    ///
+    /// # Panics
+    ///
+    /// As [`Stage4::accept`] does.
+    pub fn fail(&mut self, task: &Task, reason: &str) {
+        self.assert_open(task);
+        for subject in &task.subject {
+            let unit = self.units.get_mut(subject).expect(OPEN);
+            let again = unit.asking().cloned().expect(OPEN);
+            unit.count(again, reason.to_owned());
+        }
+    }
+
+    /// Stage 4's records, or one `term-unchecked`, `summary-unchecked` or
+    /// `name-unchecked` per unit that failed its last repair.
+    ///
+    /// # Panics
+    ///
+    /// When a task is still ready.
+    pub fn finish(self) -> Result<Finished, Vec<Diagnostic>> {
+        let mut finished = Finished {
+            names: BTreeMap::new(),
+            summaries: BTreeMap::new(),
+            terms: Vec::new(),
+        };
+        let mut unchecked = Vec::new();
+        for (id, Unit { task, state, .. }) in self.units {
+            match state {
+                State::Accepted(Item::Terms(terms)) => finished.terms = terms,
+                State::Accepted(Item::Summary(summary)) => {
+                    finished.summaries.insert(id, summary);
+                }
+                State::Accepted(Item::Name(name)) => {
+                    finished.names.insert(id, name);
+                }
+                State::Unchecked(last) => unchecked.push(Diagnostic {
+                    id: Some(id),
+                    code: match task.role {
+                        Role::Vocabulary => Code::TermUnchecked,
+                        Role::Summarize => Code::SummaryUnchecked,
+                        Role::Name | Role::Repair => Code::NameUnchecked,
+                    },
+                    at: None,
+                    message: format!(
+                        "the LLM gave no answer that passes its checks in {} tries, the last \
+                         failing with: {last}; build again to ask anew",
+                        REPAIRS + 1
+                    ),
+                }),
+                State::Asking(_) => panic!("finish follows the last round, when no task is ready"),
+            }
+        }
+        finished.terms.sort_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+        if unchecked.is_empty() {
+            Ok(finished)
+        } else {
+            Err(unchecked)
+        }
+    }
+
+    fn assert_open(&self, task: &Task) {
+        let open = |subject: &Id| self.units.get(subject).and_then(Unit::asking).is_some();
+        assert!(task.subject.iter().all(open), "{OPEN}");
+    }
+
+    fn accept_vocabulary(&mut self, answer: &Value) -> Accepted {
+        let checked = read::<VocabularyAnswer>(answer)
+            .and_then(|vocabulary| self.check_vocabulary(&vocabulary, answer));
+        if let Ok(terms) = &checked {
+            self.open_named(terms);
+        }
+        let mut accepted = Accepted::default();
+        let unit = self.units.get_mut(&self.system).expect(OPEN);
+        unit.settle(answer.clone(), checked.map(Item::Terms), &mut accepted);
+        accepted
+    }
+
+    /// The terms of `vocabulary`, whose answer is `answer`, once each passes
+    /// and it gives every term that passed in a turned-down answer; else
+    /// every failure, and the terms that passed alone are kept for the
+    /// repair to give.
+    fn check_vocabulary(
+        &mut self,
+        vocabulary: &VocabularyAnswer,
+        answer: &Value,
+    ) -> Result<Vec<(Term, Anchor)>, Vec<Failure>> {
+        let (system, call) = (&self.system, call(answer));
+        let check =
+            |vocabulary: &VocabularyAnswer| check_terms(vocabulary, system, &call, &self.files);
+        let given: BTreeSet<Id> = (vocabulary.terms.iter())
+            .filter_map(|written| slugify(&written.term))
+            .map(|slug| system.child(Kind::Term, &slug))
+            .collect();
+        let missing = self.kept.iter().filter(|id| !given.contains(id)).map(|id| {
+            let message = format_args!(
+                "the term `{}` passed in an earlier answer and is missing; give every term that \
+                 passed again, and fix only those that failed",
+                own_slug(id).replace('-', " ")
+            );
+            failure(Check::Vocabulary, None, message)
+        });
+        let (terms, mut failures) = match check(vocabulary) {
+            Ok(terms) => (terms, Vec::new()),
+            Err(failures) => (Vec::new(), failures),
+        };
+        failures.extend(missing);
+        if failures.is_empty() {
+            return Ok(terms);
+        }
+        let alone = (vocabulary.terms.iter()).map(|written| VocabularyAnswer {
+            terms: vec![written.clone()],
+        });
+        let passed: Vec<Id> = (alone.filter_map(|one| check(&one).ok()))
+            .flatten()
+            .map(|(term, _)| term.id)
+            .collect();
+        self.kept.extend(passed);
+        Err(failures)
+    }
+
+    /// Opens a unit for the name of each entity, port, state variable,
+    /// predicate and move, and for the summary of each behavior, with
+    /// `terms` as their glossary.
+    fn open_named(&mut self, terms: &[(Term, Anchor)]) {
+        let terms: Vec<Term> = terms.iter().map(|(term, _)| term.clone()).collect();
+        let derived = &self.derived;
+        let records = (derived.entities.iter().map(|record| &record.id))
+            .chain(derived.ports.iter().map(|record| &record.id))
+            .chain(derived.state_vars.iter().map(|record| &record.id))
+            .chain(derived.predicates.iter().map(|record| &record.id))
+            .chain(derived.moves.iter().map(|record| &record.id));
+        let names = records.map(|record| {
+            let task = render_names(std::slice::from_ref(record), derived, &terms);
+            (record.clone(), Unit::new(task))
+        });
+        let summaries = (derived.behaviors.iter()).map(|behavior| {
+            let task = render_summary(behavior, derived, &terms);
+            (behavior.id.clone(), Unit::new(task))
+        });
+        self.units.extend(names.chain(summaries));
+        self.phrases = Some(Phrases::new(&terms, derived));
+    }
+
+    fn accept_summary(&mut self, subject: &Id, answer: &Value) -> Accepted {
+        let behavior = (self.derived.behaviors.iter())
+            .find(|behavior| behavior.id == *subject)
+            .expect("a summary's unit is a behavior of the mechanical model");
+        let decided: BTreeSet<&Id> = behavior.nodes.iter().flat_map(|n| &n.decides).collect();
+        let predicates: Vec<&Predicate> = (self.derived.predicates.iter())
+            .filter(|predicate| decided.contains(&predicate.id))
+            .collect();
+        let checked = read::<SummaryAnswer>(answer)
+            .and_then(|summary| check_summary(behavior, &predicates, &summary))
+            .map(|cases| {
+                let call = call(answer);
+                Item::Summary(Summary { call, cases })
+            });
+        let mut accepted = Accepted::default();
+        let unit = self.units.get_mut(subject).expect(OPEN);
+        unit.settle(answer.clone(), checked, &mut accepted);
+        accepted
+    }
+
+    /// Splits `answer`, the names of the records `task` lists, per record:
+    /// each record's own answer holds the names given for it alone.
+    fn accept_names(&mut self, task: &Task, answer: &Value) -> Accepted {
+        let mut accepted = Accepted::default();
+        let names = match read::<NamesAnswer>(answer) {
+            Ok(names) => names,
+            Err(failed) => {
+                for record in &task.subject {
+                    let unit = self.units.get_mut(record).expect(OPEN);
+                    unit.repair(answer, &failed);
+                }
+                accepted.failures = failed;
+                return accepted;
+            }
+        };
+        let listed = |given: &&NameAnswer| task.subject.iter().any(|r| r.as_str() == given.id);
+        let extra = names.names.iter().filter(|given| !listed(given));
+        accepted.failures.extend(extra.map(|given| {
+            let message = format_args!(
+                "the answer names `{}`, which the task does not list; name only the records it \
+                 lists",
+                given.id
+            );
+            failure(Check::Ids, None, message)
+        }));
+        let phrases = (self.phrases.as_ref()).expect("names are asked once the vocabulary is");
+        for record in &task.subject {
+            let given: Vec<&NameAnswer> = (names.names.iter())
+                .filter(|given| given.id == record.as_str())
+                .collect();
+            let own = json!({"names": given});
+            let checked = match given[..] {
+                [one] => check_name(record, &one.text, phrases, &self.derived)
+                    .map(|()| {
+                        let (text, call) = (one.text.clone(), call(&own));
+                        Item::Name(Name { text, call })
+                    })
+                    .map_err(|failed| vec![failed]),
+                [] => {
+                    let message = format_args!(
+                        "the answer has no name for `{record}`; name every record the task lists"
+                    );
+                    Err(vec![failure(Check::Ids, None, message)])
+                }
+                _ => {
+                    let message = format_args!(
+                        "the answer names `{record}` {} times; name each record once",
+                        given.len()
+                    );
+                    Err(vec![failure(Check::Ids, None, message)])
+                }
+            };
+            let unit = self.units.get_mut(record).expect(OPEN);
+            unit.settle(own, checked, &mut accepted);
+        }
+        accepted
+    }
+}
+
+impl Unit {
+    fn new(task: Task) -> Unit {
+        Unit {
+            state: State::Asking(task.clone()),
+            task,
+            failures: 0,
+        }
+    }
+
+    fn asking(&self) -> Option<&Task> {
+        match &self.state {
+            State::Asking(task) => Some(task),
+            State::Accepted(_) | State::Unchecked(_) => None,
+        }
+    }
+
+    /// Accepts the item `checked` holds, and adds it to `accepted` under
+    /// the unit's key with `own`, the unit's own answer; else repairs the
+    /// unit and adds the failures.
+    fn settle(&mut self, own: Value, checked: Result<Item, Vec<Failure>>, accepted: &mut Accepted) {
+        match checked {
+            Ok(item) => {
+                self.state = State::Accepted(item);
+                accepted.items.push((self.task.key.clone(), own));
+            }
+            Err(failures) => {
+                self.repair(&own, &failures);
+                accepted.failures.extend(failures);
+            }
+        }
+    }
+
+    /// Counts `own`, the unit's own answer, as failing `failures`.
+    fn repair(&mut self, own: &Value, failures: &[Failure]) {
+        let last: Vec<&str> = failures.iter().map(|f| f.message.as_str()).collect();
+        self.count(render_repair(&self.task, own, failures), last.join("; "));
+    }
+
+    /// Counts a failed call, whose failure says `last`: the unit asks
+    /// `next` while it has repairs left, else it is unchecked.
+    fn count(&mut self, next: Task, last: String) {
+        self.failures += 1;
+        self.state = if self.failures > REPAIRS {
+            State::Unchecked(last)
+        } else {
+            State::Asking(next)
+        };
+    }
+}
+
+/// `answer` read as `T`, or the schema failure that says why it does not.
+fn read<T: DeserializeOwned>(answer: &Value) -> Result<T, Vec<Failure>> {
+    T::deserialize(answer).map_err(|error| {
+        let message = format_args!("{error}; answer with JSON that matches the answer schema");
+        vec![failure(Check::Schema, None, message)]
+    })
+}
+
+/// The hash of `answer` that its record keeps and the call ledger names:
+/// the hex blake3 of its JSON with keys sorted and no whitespace, as
+/// `serde_json` writes a value without its `preserve_order` feature.
+fn call(answer: &Value) -> String {
+    blake3::hash(answer.to_string().as_bytes())
+        .to_hex()
+        .to_string()
+}

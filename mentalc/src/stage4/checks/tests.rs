@@ -10,7 +10,7 @@ use mental_model::{
 use proptest::prelude::*;
 
 use super::reach::{Leaving, Reach};
-use super::{Check, Failure, check_name, check_summary, check_terms};
+use super::{Check, Failure, Phrases, check_name, check_summary, check_terms};
 use crate::stage4::answer::{CaseAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
 
 const BEHAVIORS: &str = include_str!("../../../../examples/report-jobs/model/behavior.jsonl");
@@ -460,25 +460,32 @@ fn failed(result: Result<Vec<SummaryCase>, Vec<Failure>>) -> Vec<Failure> {
     }
 }
 
-#[test]
-fn the_reference_summaries_pass_every_check() {
+/// report-jobs' six behaviors, each with its summary as a right answer
+/// gives it.
+fn reference_answers() -> [(Subject, SummaryAnswer); 6] {
     let get = get_report();
     let create = create_report();
-    let answers = [
-        (get_report_summary(&get), get),
-        (create_report_summary(&create), create),
-    ];
-    let others = [
+    let (get_answer, create_answer) = (get_report_summary(&get), create_report_summary(&create));
+    [
+        (get, get_answer),
+        (create, create_answer),
         retry_summary(),
         scheduler_summary(),
         generate_report_summary(),
         requeue_summary(),
-    ];
-    for (subject, answer) in others.into_iter().chain(
-        answers
-            .into_iter()
-            .map(|(answer, subject)| (subject, answer)),
-    ) {
+    ]
+}
+
+/// report-jobs' summaries as right answers give them, by behavior.
+pub(crate) fn reference_summaries() -> Vec<(Id, SummaryAnswer)> {
+    (reference_answers().into_iter())
+        .map(|(subject, answer)| (subject.behavior.id, answer))
+        .collect()
+}
+
+#[test]
+fn the_reference_summaries_pass_every_check() {
+    for (subject, answer) in reference_answers() {
         let cases = subject
             .check(&answer)
             .unwrap_or_else(|failures| panic!("{} fails: {failures:#?}", subject.behavior.id));
@@ -1277,10 +1284,10 @@ pub(crate) const SOURCES: [(&str, &str); 4] = [
 
 /// A term as the LLM answers it: the word, its sense, the path it is
 /// anchored in, and the quote.
-type WrittenTerm<'a> = (&'a str, &'a str, &'a str, &'a str);
+pub(crate) type WrittenTerm<'a> = (&'a str, &'a str, &'a str, &'a str);
 
 /// report-jobs' vocabulary, as a right answer gives it.
-const REFERENCE_VOCABULARY: [WrittenTerm; 18] = [
+pub(crate) const REFERENCE_VOCABULARY: [WrittenTerm; 18] = [
     (
         "report",
         "A request for a CSV of the orders between two dates, and the file built for it.",
@@ -1392,7 +1399,7 @@ const REFERENCE_VOCABULARY: [WrittenTerm; 18] = [
 ];
 
 /// A name of each of report-jobs' records, as a right answer gives it.
-const REFERENCE_NAMES: [(&str, &str); 53] = [
+pub(crate) const REFERENCE_NAMES: [(&str, &str); 53] = [
     ("reports/api", "Report API"),
     ("reports/command", "Operator command line"),
     ("reports/db", "Report and order database"),
@@ -1622,7 +1629,7 @@ fn check_name_of(
     terms: &[Term],
     derived: &Mechanical,
 ) -> Result<(), String> {
-    check_name(&id(record), text, terms, derived).map_err(|failure| {
+    check_name(&id(record), text, &Phrases::new(terms, derived), derived).map_err(|failure| {
         assert_eq!((failure.check, failure.case), (Check::Names, None));
         failure.message
     })
