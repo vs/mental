@@ -849,9 +849,10 @@ fn a_redirect_is_never_followed() {
     assert_eq!(elsewhere.lines(), Vec::<String>::new());
 }
 
-/// A results line that does not read, or names a task the batch did not
-/// ask, is named in the error; every line that reads still counts, so a
-/// batch that answered every task still gives every attempt with it.
+/// A results line that does not read, names a task the batch did not ask
+/// or repeats one already answered is named in the error; every other line
+/// still counts, the first for a task included, so a batch that answered
+/// every task still gives every attempt with it.
 #[test]
 fn a_results_line_that_does_not_read_is_named_and_the_others_kept() {
     let lines = [
@@ -859,6 +860,7 @@ fn a_results_line_that_does_not_read_is_named_and_the_others_kept() {
         "not json".to_owned(),
         answered("summary-key", &json!({"summary": "s"})).to_string(),
         answered("stranger", &json!({})).to_string(),
+        answered("name-key", &json!({"names": [{"id": "again"}]})).to_string(),
     ];
     let server = Server::start(|base| {
         let text = lines.join("\n") + "\n";
@@ -866,11 +868,13 @@ fn a_results_line_that_does_not_read_is_named_and_the_others_kept() {
     });
     let (attempts, stopped) = server.api(Duration::ZERO, 3).answer(&[name(), summary()]);
     assert_eq!(keys(&attempts), ["name-key", "summary-key"]);
+    assert_eq!(answer(&attempts[0]), &json!({"names": []}));
     assert_eq!(
         error(stopped),
         format!(
             "batch {BATCH} has a results line 2 that does not read (expected ident at line 1 \
-             column 2); has a results line 4 naming `stranger`, which it did not ask; {RERUN}"
+             column 2); has a results line 4 naming `stranger`, which it did not ask; has a \
+             results line 5 naming `name-key` again; {RERUN}"
         )
     );
 }

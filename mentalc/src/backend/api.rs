@@ -290,7 +290,8 @@ fn attempt(task: &Task, rates: Rates, message: Message) -> Attempt {
 /// The attempts `results`, batch `batch`'s results file, gives at `round`,
 /// priced by `rates`, matched by `custom_id` and in the round's order;
 /// with the error naming each task it gave none, and each line that does
-/// not read.
+/// not read, names no task of the round or repeats one, of which the first
+/// is kept.
 fn settle(
     round: &[Task],
     rates: &[Rates],
@@ -305,6 +306,10 @@ fn settle(
     for (number, text) in (1..).zip(results.lines()) {
         match serde_json::from_str::<Line>(text) {
             Ok(line) => match index.get(line.custom_id.as_str()) {
+                Some(&at) if ended[at].is_some() => unread.push(format!(
+                    "has a results line {number} naming `{}` again",
+                    line.custom_id
+                )),
                 Some(&at) => ended[at] = Some(line.result),
                 None => unread.push(format!(
                     "has a results line {number} naming `{}`, which it did not ask",
