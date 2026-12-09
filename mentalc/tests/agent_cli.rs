@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -272,6 +272,51 @@ fn a_run_past_the_limit_is_killed_and_names_the_task() {
         .status()
         .unwrap();
     assert!(!alive.success(), "`claude` {} is gone", pid.trim());
+}
+
+/// A relative `PATH` entry finds `claude` from where `mentalc` runs, not
+/// from the empty folder each call runs in.
+#[test]
+fn a_claude_found_on_a_relative_path_runs_from_any_folder() {
+    let answer = json!({"names": []});
+    let dir = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let claude = dir.path().join("claude");
+    let reply = result(&answer);
+    fs::write(
+        &claude,
+        format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{reply}'\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    let here = std::env::current_dir().unwrap();
+    let shared = here
+        .components()
+        .zip(dir.path().components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = here.components().skip(shared).map(|_| Component::ParentDir);
+    let relative: PathBuf = up.chain(dir.path().components().skip(shared)).collect();
+    assert!(
+        relative.is_relative() && relative.starts_with(".."),
+        "{}",
+        relative.display()
+    );
+    let mut path = relative.into_os_string();
+    path.push(":/usr/bin:/bin");
+    let attempt = ask(&path).unwrap();
+    assert!(matches!(attempt.outcome, Outcome::Answered(given) if given == answer));
+}
+
+/// Only an error result asks to sign in: an answer that mentions
+/// `/login` is an answer.
+#[test]
+fn an_answer_mentioning_login_is_an_answer() {
+    let answer = json!({"names": [{"id": "reports/db", "text": "Run /login"}]});
+    let mut reply = result(&answer);
+    reply["result"] = json!("Run /login");
+    let (_dir, path) = replying(&reply, 0);
+    let attempt = ask(&path).unwrap();
+    assert!(matches!(attempt.outcome, Outcome::Answered(given) if given == answer));
 }
 
 #[test]
