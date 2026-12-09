@@ -119,7 +119,7 @@ Three properties of this order:
 | `mentalc init` | writes `mentalc.toml` and adds `.mental/` to `.gitignore` |
 | `mentalc build` | runs the stages; stops at the first stage that fails; `--llm` picks stage 4's backend: `agent-cli` (the default), `agent`, `api` or `replay=<file>` ([9.3](specification/09-llm.md#93-llm-backends)) |
 | `mentalc check` | re-runs the static checks on an existing model without calling an LLM |
-| `mentalc task next`, `mentalc task submit` | the task protocol of the `agent` backend ([9.3](specification/09-llm.md#93-llm-backends)); as MCP tools with the debugger (milestone 7) |
+| `mentalc task next`, `mentalc task submit` | the task protocol of the `agent` backend ([9.3](specification/09-llm.md#93-llm-backends)): a task as text, or with `--json` as one JSON line; as MCP tools with the debugger (milestone 7) |
 | `mentalvm run`, `explore`, `replay`, `check` | one run; a bounded search; a stored schedule replayed; the checks that need the interpreter |
 
 Every command has a `--json` form. `--offline` forbids every LLM call, whichever backend `--llm` picks: answers come from the cache only, and a miss, or a cached answer that fails its checks, is an error (exit 2). Human-written input is TOML, tool output is JSON or JSONL.

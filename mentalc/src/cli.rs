@@ -46,17 +46,26 @@ pub enum Command {
 
 #[derive(Clone, Debug, Subcommand)]
 pub enum TaskAction {
-    /// Prints the first open task as JSON: its hash, role, subject, prompt and answer schema.
-    Next,
+    /// Prints the first open task: its hash, role, subject and prompt, which holds the answer
+    /// schema.
+    Next {
+        /// Print the task as one JSON line, with the answer schema apart.
+        #[arg(long)]
+        json: bool,
+    },
     /// Checks the answer on stdin to the open task `<task>` and prints its repair, or the next
     /// task.
     Submit {
         /// The hash of the task, as `mentalc task next` printed it.
         task: String,
+        /// Print the task as one JSON line, with the answer schema apart.
+        #[arg(long)]
+        json: bool,
     },
 }
 
-/// A task as `mentalc task next` and `mentalc task submit` print it.
+/// A task as `mentalc task next --json` and `mentalc task submit --json`
+/// print it.
 #[derive(Serialize)]
 struct Handed<'a> {
     /// The hash of the task as it is asked, which `task submit` names.
@@ -69,20 +78,48 @@ struct Handed<'a> {
     schema: &'a Value,
 }
 
-/// `task` as one JSON line, or with none, that no task is open.
-pub(crate) fn print_task(out: &mut dyn Write, task: Option<&Task>) -> io::Result<()> {
+/// What `mentalc task next --json` and `mentalc task submit --json` print
+/// once no task is open: `task` is null, and `message` says what to run.
+#[derive(Serialize)]
+struct NoneOpen {
+    task: (),
+    message: &'static str,
+}
+
+const NONE_OPEN: &str = "no task is open: every task is answered or out of tries; run \
+                         `mentalc build --llm agent` to write the model";
+
+/// `task`, or with none, that no task is open: as text, or as one JSON
+/// line when `json` is set.
+pub(crate) fn print_task(out: &mut dyn Write, task: Option<&Task>, json: bool) -> io::Result<()> {
     let Some(task) = task else {
-        return writeln!(
-            out,
-            "no task is open: every task is answered or out of tries; run `mentalc build --llm \
-             agent` to write the model"
-        );
+        if json {
+            let none = NoneOpen {
+                task: (),
+                message: NONE_OPEN,
+            };
+            let line = serde_json::to_string(&none).expect("a message is a string");
+            return writeln!(out, "{line}");
+        }
+        return writeln!(out, "{NONE_OPEN}");
     };
+    let hash = task.hash();
+    let prompt = format!("{}{}", task.prefix, task.slice);
+    if !json {
+        let subject: Vec<&str> = task.subject.iter().map(Id::as_str).collect();
+        return write!(
+            out,
+            "task {hash}\nrole: {}\nsubject: {}\nanswer: pipe JSON that matches the answer \
+             schema into `mentalc task submit {hash}`\n\n{prompt}",
+            task.role.word(),
+            subject.join(", ")
+        );
+    }
     let handed = Handed {
-        task: task.hash(),
+        task: hash,
         role: task.role,
         subject: &task.subject,
-        prompt: format!("{}{}", task.prefix, task.slice),
+        prompt,
         schema: &task.schema,
     };
     let line = serde_json::to_string(&handed).expect("a task is strings and JSON");

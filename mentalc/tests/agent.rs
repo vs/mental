@@ -89,7 +89,7 @@ fn mentalc(dir: &TempDir, args: &[&str]) -> Command {
     command
 }
 
-/// A task as `task next` and `task submit` print it.
+/// A task as `task next --json` and `task submit --json` print it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Handed {
@@ -101,8 +101,16 @@ struct Handed {
 }
 
 /// What `task next` and `task submit` print once no task is open.
-const NONE_OPEN: &str = "no task is open: every task is answered or out of tries; run `mentalc \
-                         build --llm agent` to write the model\n";
+const NONE_OPEN_TEXT: &str = "no task is open: every task is answered or out of tries; run \
+                              `mentalc build --llm agent` to write the model";
+
+/// [`NONE_OPEN_TEXT`] as `task next --json` and `task submit --json` print
+/// it.
+const NONE_OPEN: &str = concat!(
+    r#"{"task":null,"message":"no task is open: every task is answered or out of tries; run "#,
+    r#"`mentalc build --llm agent` to write the model"}"#,
+    "\n"
+);
 
 /// The task `output` prints, which must have succeeded.
 #[track_caller]
@@ -118,12 +126,12 @@ fn handed(output: &Output) -> Handed {
 }
 
 fn next(dir: &TempDir) -> Output {
-    (mentalc(dir, &["task", "next"]).output()).expect("mentalc runs")
+    (mentalc(dir, &["task", "next", "--json"]).output()).expect("mentalc runs")
 }
 
 /// `task submit <task>` with `answer` on its stdin.
 fn submit(dir: &TempDir, task: &str, answer: &[u8]) -> Output {
-    let mut child = mentalc(dir, &["task", "submit", task])
+    let mut child = mentalc(dir, &["task", "submit", task, "--json"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -652,6 +660,8 @@ fn a_lost_failed_answer_names_the_fix() {
 fn with_nothing_to_ask_no_task_is_open() {
     let dir = report_jobs();
     assert_eq!(next(&dir).stdout, NONE_OPEN.as_bytes());
+    let text = mentalc(&dir, &["task", "next"]).output().unwrap();
+    assert_eq!(text.stdout, format!("{NONE_OPEN_TEXT}\n").as_bytes());
     let output = mentalc(&dir, &["build", "--llm", "agent"])
         .output()
         .unwrap();

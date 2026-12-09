@@ -102,10 +102,10 @@ pub fn run(
     match &cli.command {
         Command::Build { json, llm, offline } => build(dir, env, llm, *offline, *json, out),
         Command::Task {
-            action: TaskAction::Next,
-        } => task(dir, env, None, out),
+            action: TaskAction::Next { json },
+        } => task(dir, env, None, *json, out),
         Command::Task {
-            action: TaskAction::Submit { task: hash },
+            action: TaskAction::Submit { task: hash, json },
         } => {
             let mut text = String::new();
             input.read_to_string(&mut text).context(
@@ -116,7 +116,7 @@ pub fn run(
                 "the answer on stdin is not JSON; pipe the answer, as JSON that matches the \
                  task's schema, into `mentalc task submit <task>`",
             )?;
-            task(dir, env, Some((hash, answer)), out)
+            task(dir, env, Some((hash, answer)), *json, out)
         }
     }
 }
@@ -153,11 +153,13 @@ fn build(
 /// `mentalc task next`, or with `submitted`, a task's hash and its answer,
 /// `mentalc task submit`: the answer checked, kept and logged, and its
 /// items cached, as the round driver records a call; then the task open
-/// next printed, the submitted unit's repair first.
+/// next printed, the submitted unit's repair first, as one JSON line when
+/// `json` is set.
 fn task(
     dir: &Path,
     env: &Env,
     submitted: Option<(&String, Value)>,
+    json: bool,
     out: &mut dyn Write,
 ) -> anyhow::Result<Status> {
     let built = stages(dir, env)?;
@@ -208,7 +210,7 @@ fn task(
             open.into_iter().nth(repair.unwrap_or(0))
         }
     };
-    ended(cli::print_task(out, next.as_ref()), Status::Success)
+    ended(cli::print_task(out, next.as_ref(), json), Status::Success)
 }
 
 /// Stages 1 to 3 of the project in `dir`: its build model and, when it has

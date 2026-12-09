@@ -1,11 +1,11 @@
-//! `mentalc build` as a user runs it: the real binary on a copy of a
+//! `mentalc build` and `mentalc task` as a user runs them: the real binary on a copy of a
 //! project, with its exit code, its output and the files it writes.
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use insta_cmd::assert_cmd_snapshot;
+use insta_cmd::{SpawnExt, assert_cmd_snapshot};
 use mental_model::{Anchor, BuildUnit, Id, PackUse, jsonl};
 use tempfile::TempDir;
 
@@ -412,6 +412,246 @@ fn importing_os() -> TempDir {
         ],
     );
     dir
+}
+
+/// `mentalc task next` prints the open task, the project's vocabulary, as
+/// text for a person, and with `--json` as one line for an agent.
+#[test]
+fn task_next_prints_the_open_task() {
+    let dir = importing_os();
+    assert_cmd_snapshot!(mentalc(&dir, &["task", "next"]), @r#"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    task 4739ac1a372b03d9fcb3585c3b61405abe2034dba479632480c11575fa42c02a
+    role: vocabulary
+    subject: reports
+    answer: pipe JSON that matches the answer schema into `mentalc task submit 4739ac1a372b03d9fcb3585c3b61405abe2034dba479632480c11575fa42c02a`
+
+    # Your part in building a model
+
+    You help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.
+
+    - Answer only from what the task gives you. You cannot open files or run anything.
+    - Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.
+    - Answer with JSON that matches the answer schema, and nothing else.
+    - Write short, plain English, in the project's own words where the glossary gives them.
+
+    # Task: the project's vocabulary
+
+    Find the words the project's people use for what it does: the things it stores, the states they pass through, the jobs it runs and the requests it serves. The task gives you the README when there is one; the entry points, and the stores with their state variables, each a record on a JSON line; the anchors of those records, the lines of code each stands at; and the files they stand in, whole.
+
+    Give each word as a term:
+
+    - `term`: the word or short phrase, as the project writes it in prose, such as `report` or `idempotency key`. It must hold an ASCII letter, and no two terms may give the same slug, the lowercase words joined by `-`.
+    - `sense`: one sentence saying what the word means in this project.
+    - `path`: the path of a file the task gives, exactly as given, that uses the word.
+    - `quote`: one or more whole lines copied exactly from that file, indentation included, that use the word. Never cut a line, and leave off the trailing newline (one is tolerated).
+
+    When the task gives kept terms, they are already part of the vocabulary: give only terms to add to them, none with the slug of a kept term.
+
+    Prefer the words a reader of the code meets often, and skip those every program shares, such as `function` or `error`.
+
+    <answer-schema>
+    {
+      "additionalProperties": false,
+      "description": "The project's vocabulary: the words its people use for what it does.",
+      "properties": {
+        "terms": {
+          "items": {
+            "additionalProperties": false,
+            "description": "One term of the vocabulary, with whole lines of code that use it.",
+            "properties": {
+              "path": {
+                "description": "The path of a given file that uses the word, exactly as given.",
+                "type": "string"
+              },
+              "quote": {
+                "description": "Whole lines copied exactly from that file that use the word.",
+                "type": "string"
+              },
+              "sense": {
+                "description": "What the word means in the project, in one sentence.",
+                "type": "string"
+              },
+              "term": {
+                "description": "The word or short phrase, as the project writes it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "quote",
+              "sense",
+              "term"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "terms"
+      ],
+      "type": "object"
+    }
+    </answer-schema>
+
+    <entry-points>
+    {"id":"reports/command/port:run","kind":{"provided":{"entry":"reports/unit:reports/entry:command-main-run"}}}
+    </entry-points>
+
+    <stores>
+
+    </stores>
+
+    <anchors>
+    {"id":"reports/command/port:run","path":"src/main.py","quote":"@grp.command()"}
+    </anchors>
+
+    <file path="src/main.py">
+    import os
+    from click.core import Group
+
+    grp = Group()
+
+
+    @grp.command()
+    def run():
+        pass
+    </file>
+
+
+    ----- stderr -----
+    "#);
+    assert_cmd_snapshot!(mentalc(&dir, &["task", "next", "--json"]), @r##"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    {"task":"4739ac1a372b03d9fcb3585c3b61405abe2034dba479632480c11575fa42c02a","role":"vocabulary","subject":["reports"],"prompt":"# Your part in building a model\n\nYou help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.\n\n- Answer only from what the task gives you. You cannot open files or run anything.\n- Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.\n- Answer with JSON that matches the answer schema, and nothing else.\n- Write short, plain English, in the project's own words where the glossary gives them.\n\n# Task: the project's vocabulary\n\nFind the words the project's people use for what it does: the things it stores, the states they pass through, the jobs it runs and the requests it serves. The task gives you the README when there is one; the entry points, and the stores with their state variables, each a record on a JSON line; the anchors of those records, the lines of code each stands at; and the files they stand in, whole.\n\nGive each word as a term:\n\n- `term`: the word or short phrase, as the project writes it in prose, such as `report` or `idempotency key`. It must hold an ASCII letter, and no two terms may give the same slug, the lowercase words joined by `-`.\n- `sense`: one sentence saying what the word means in this project.\n- `path`: the path of a file the task gives, exactly as given, that uses the word.\n- `quote`: one or more whole lines copied exactly from that file, indentation included, that use the word. Never cut a line, and leave off the trailing newline (one is tolerated).\n\nWhen the task gives kept terms, they are already part of the vocabulary: give only terms to add to them, none with the slug of a kept term.\n\nPrefer the words a reader of the code meets often, and skip those every program shares, such as `function` or `error`.\n\n<answer-schema>\n{\n  \"additionalProperties\": false,\n  \"description\": \"The project's vocabulary: the words its people use for what it does.\",\n  \"properties\": {\n    \"terms\": {\n      \"items\": {\n        \"additionalProperties\": false,\n        \"description\": \"One term of the vocabulary, with whole lines of code that use it.\",\n        \"properties\": {\n          \"path\": {\n            \"description\": \"The path of a given file that uses the word, exactly as given.\",\n            \"type\": \"string\"\n          },\n          \"quote\": {\n            \"description\": \"Whole lines copied exactly from that file that use the word.\",\n            \"type\": \"string\"\n          },\n          \"sense\": {\n            \"description\": \"What the word means in the project, in one sentence.\",\n            \"type\": \"string\"\n          },\n          \"term\": {\n            \"description\": \"The word or short phrase, as the project writes it.\",\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"path\",\n          \"quote\",\n          \"sense\",\n          \"term\"\n        ],\n        \"type\": \"object\"\n      },\n      \"type\": \"array\"\n    }\n  },\n  \"required\": [\n    \"terms\"\n  ],\n  \"type\": \"object\"\n}\n</answer-schema>\n\n<entry-points>\n{\"id\":\"reports/command/port:run\",\"kind\":{\"provided\":{\"entry\":\"reports/unit:reports/entry:command-main-run\"}}}\n</entry-points>\n\n<stores>\n\n</stores>\n\n<anchors>\n{\"id\":\"reports/command/port:run\",\"path\":\"src/main.py\",\"quote\":\"@grp.command()\"}\n</anchors>\n\n<file path=\"src/main.py\">\nimport os\nfrom click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run():\n    pass\n</file>\n\n","schema":{"additionalProperties":false,"description":"The project's vocabulary: the words its people use for what it does.","properties":{"terms":{"items":{"additionalProperties":false,"description":"One term of the vocabulary, with whole lines of code that use it.","properties":{"path":{"description":"The path of a given file that uses the word, exactly as given.","type":"string"},"quote":{"description":"Whole lines copied exactly from that file that use the word.","type":"string"},"sense":{"description":"What the word means in the project, in one sentence.","type":"string"},"term":{"description":"The word or short phrase, as the project writes it.","type":"string"}},"required":["path","quote","sense","term"],"type":"object"},"type":"array"}},"required":["terms"],"type":"object"}}
+
+    ----- stderr -----
+    "##);
+}
+
+/// The hash of the task open in `dir`.
+fn open_task(dir: &TempDir) -> String {
+    let output = (mentalc(dir, &["task", "next", "--json"]).output()).expect("mentalc runs");
+    let handed: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("`task next --json` prints JSON");
+    (handed["task"].as_str())
+        .expect("a task is open")
+        .to_owned()
+}
+
+/// `mentalc task submit` takes the vocabulary and prints the task open
+/// next, a name, in both forms.
+#[test]
+fn task_submit_prints_the_next_task() {
+    for json in [false, true] {
+        let dir = importing_os();
+        let task = open_task(&dir);
+        let mut args = vec!["task", "submit", &task];
+        args.extend(json.then_some("--json"));
+        let mut submit = mentalc(&dir, &args);
+        let mut output = submit.pass_stdin(r#"{"terms":[]}"#);
+        if json {
+            assert_cmd_snapshot!(output, @r##"
+            success: true
+            exit_code: 0
+            ----- stdout -----
+            {"task":"ce356625c3df1e37a4b704b1ca4463b789623d10045f506fe528b0b1a237e0c6","role":"name","subject":["reports/command"],"prompt":"# Your part in building a model\n\nYou help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.\n\n- Answer only from what the task gives you. You cannot open files or run anything.\n- Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.\n- Answer with JSON that matches the answer schema, and nothing else.\n- Write short, plain English, in the project's own words where the glossary gives them.\n\n# Task: display names\n\nGive each record the task lists a display name: a few words that tell a reader what the record is or does. Each record is a JSON line, and the anchors give the line of code it stands at when it has one.\n\n- `id`: the record's ID, exactly as listed. Name every listed record once, and no other.\n- `text`: the name. It must hold an ASCII letter. Name only what the record reads, writes or reaches: a name that mentions a store, a field, a port or a glossary term the record does not touch is turned down.\n\nWhat each kind of record is:\n\n- an entity, such as `reports/api`: a service the project runs, or a system it uses;\n- a port, `…/port:…`: a way into a service (provided), or a way out of it to a store, a queue, a setting or another service (required);\n- a state variable, `…/var:…`: a stored field whose value the project's logic reads or writes;\n- a predicate, `…/pred:…`: a condition the code decides, such as a branch, a filter, an exception raised, or a loop taking another turn;\n- a move, `…/move:…`: steps that make one change to shared state.\n\nName a predicate by what holds when it is true, such as `Report not found`, and a move by the change it makes, such as `Mark the report done`.\n\n<glossary>\n\n</glossary>\n\n<answer-schema>\n{\n  \"additionalProperties\": false,\n  \"description\": \"The display names of the records a task lists.\",\n  \"properties\": {\n    \"names\": {\n      \"items\": {\n        \"additionalProperties\": false,\n        \"description\": \"One record's display name.\",\n        \"properties\": {\n          \"id\": {\n            \"description\": \"The record's ID, exactly as listed.\",\n            \"type\": \"string\"\n          },\n          \"text\": {\n            \"description\": \"The name, in a few words.\",\n            \"type\": \"string\"\n          }\n        },\n        \"required\": [\n          \"id\",\n          \"text\"\n        ],\n        \"type\": \"object\"\n      },\n      \"type\": \"array\"\n    }\n  },\n  \"required\": [\n    \"names\"\n  ],\n  \"type\": \"object\"\n}\n</answer-schema>\n\n<records>\n{\"id\":\"reports/command\",\"kind\":{\"service\":{\"unit\":\"reports/unit:reports\"}}}\n</records>\n\n<anchors>\n\n</anchors>\n\n","schema":{"additionalProperties":false,"description":"The display names of the records a task lists.","properties":{"names":{"items":{"additionalProperties":false,"description":"One record's display name.","properties":{"id":{"description":"The record's ID, exactly as listed.","type":"string"},"text":{"description":"The name, in a few words.","type":"string"}},"required":["id","text"],"type":"object"},"type":"array"}},"required":["names"],"type":"object"}}
+
+            ----- stderr -----
+            "##);
+        } else {
+            assert_cmd_snapshot!(output, @r#"
+            success: true
+            exit_code: 0
+            ----- stdout -----
+            task ce356625c3df1e37a4b704b1ca4463b789623d10045f506fe528b0b1a237e0c6
+            role: name
+            subject: reports/command
+            answer: pipe JSON that matches the answer schema into `mentalc task submit ce356625c3df1e37a4b704b1ca4463b789623d10045f506fe528b0b1a237e0c6`
+
+            # Your part in building a model
+
+            You help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.
+
+            - Answer only from what the task gives you. You cannot open files or run anything.
+            - Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.
+            - Answer with JSON that matches the answer schema, and nothing else.
+            - Write short, plain English, in the project's own words where the glossary gives them.
+
+            # Task: display names
+
+            Give each record the task lists a display name: a few words that tell a reader what the record is or does. Each record is a JSON line, and the anchors give the line of code it stands at when it has one.
+
+            - `id`: the record's ID, exactly as listed. Name every listed record once, and no other.
+            - `text`: the name. It must hold an ASCII letter. Name only what the record reads, writes or reaches: a name that mentions a store, a field, a port or a glossary term the record does not touch is turned down.
+
+            What each kind of record is:
+
+            - an entity, such as `reports/api`: a service the project runs, or a system it uses;
+            - a port, `…/port:…`: a way into a service (provided), or a way out of it to a store, a queue, a setting or another service (required);
+            - a state variable, `…/var:…`: a stored field whose value the project's logic reads or writes;
+            - a predicate, `…/pred:…`: a condition the code decides, such as a branch, a filter, an exception raised, or a loop taking another turn;
+            - a move, `…/move:…`: steps that make one change to shared state.
+
+            Name a predicate by what holds when it is true, such as `Report not found`, and a move by the change it makes, such as `Mark the report done`.
+
+            <glossary>
+
+            </glossary>
+
+            <answer-schema>
+            {
+              "additionalProperties": false,
+              "description": "The display names of the records a task lists.",
+              "properties": {
+                "names": {
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "One record's display name.",
+                    "properties": {
+                      "id": {
+                        "description": "The record's ID, exactly as listed.",
+                        "type": "string"
+                      },
+                      "text": {
+                        "description": "The name, in a few words.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "text"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "names"
+              ],
+              "type": "object"
+            }
+            </answer-schema>
+
+            <records>
+            {"id":"reports/command","kind":{"service":{"unit":"reports/unit:reports"}}}
+            </records>
+
+            <anchors>
+
+            </anchors>
+
+
+            ----- stderr -----
+            "#);
+        }
+    }
 }
 
 /// A cached answer that fails its checks on the changed code is asked
