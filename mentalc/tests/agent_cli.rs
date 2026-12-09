@@ -241,11 +241,15 @@ fn another_error_result_is_a_backend_error_quoting_it() {
     );
 }
 
+/// The fake runs as `/bin/sh <dir>/claude`, then as `<dir>/nap 30`, so
+/// its folder is in its arguments from its start, however early the kill
+/// comes, and no other process has it.
 #[test]
 fn a_run_past_the_limit_is_killed_and_names_the_task() {
     let (dir, path) = fake("");
-    let pid = dir.path().join("pid");
-    let script = format!("#!/bin/sh\necho $$ >'{}'\nexec sleep 30\n", pid.display());
+    let nap = dir.path().join("nap");
+    std::os::unix::fs::symlink("/bin/sleep", &nap).unwrap();
+    let script = format!("#!/bin/sh\nexec '{}' 30\n", nap.display());
     fs::write(dir.path().join("claude"), script).unwrap();
     let limit = Duration::from_millis(300);
     let mut backend = AgentCli::new(Some(&path)).unwrap().with_limit(limit);
@@ -265,12 +269,10 @@ fn a_run_past_the_limit_is_killed_and_names_the_task() {
             task().about()
         )
     );
-    let pid = fs::read_to_string(pid).unwrap();
-    let alive = Command::new("kill")
-        .args(["-0", pid.trim()])
-        .status()
-        .unwrap();
-    assert!(!alive.success(), "`claude` {} is gone", pid.trim());
+    let fake = dir.path().to_str().unwrap();
+    let alive = Command::new("pgrep").args(["-f", fake]).output().unwrap();
+    let pids = String::from_utf8_lossy(&alive.stdout);
+    assert_eq!(alive.status.code(), Some(1), "`claude` is gone: {pids}");
 }
 
 /// A relative `PATH` entry finds `claude` from where `mentalc` runs, not
