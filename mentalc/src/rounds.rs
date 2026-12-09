@@ -59,7 +59,7 @@ pub struct Asked {
 /// # Panics
 ///
 /// When the backend does not give one attempt per task of its round, in
-/// its order, or fewer, still in its order, with its error.
+/// its order, or at most that many, still in its order, with its error.
 pub fn run<'b, B: DerefMut<Target = dyn Backend + 'b>>(
     mut stage: Stage4,
     mut open_backend: Option<impl FnOnce() -> Result<B, BackendError>>,
@@ -121,11 +121,11 @@ pub fn run<'b, B: DerefMut<Target = dyn Backend + 'b>>(
         let (attempts, stopped) = backend.answer(&open);
         let given = match &stopped {
             Ok(()) => attempts.len() == open.len(),
-            Err(_) => attempts.len() < open.len(),
+            Err(_) => attempts.len() <= open.len(),
         };
         assert!(
             given,
-            "a backend gives one attempt per task of its round, or fewer and its error"
+            "a backend gives one attempt per task of its round, or at most that many and its error"
         );
         let mut rest = open.iter();
         for attempt in attempts {

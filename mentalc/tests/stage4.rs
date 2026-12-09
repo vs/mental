@@ -612,6 +612,9 @@ enum Failing {
     /// The backend loses the call but answers the rest of its round, as
     /// a batch with one errored request does, and stops after it.
     Lost,
+    /// The backend answers the call and the rest of its round, but stops
+    /// after it, as a batch whose results hold a line that does not read.
+    Stray,
 }
 
 /// A backend that answers rightly but for call `k` of the build, counting
@@ -656,6 +659,7 @@ impl Backend for Countdown {
                 attempts.remove(at);
                 Err(BackendError(self.failure()))
             }
+            Some(_) if self.failing == Failing::Stray => Err(BackendError(self.failure())),
             Some(at) => {
                 attempts[at].outcome = Outcome::Failed(self.failure());
                 Ok(())
@@ -702,7 +706,8 @@ fn assert_every_entry_logged(mental: &Path) {
 /// ledger keep every call before it, its own round's included, and a
 /// rerun asks only from the failed call on. A backend that loses the call
 /// but answers the rest of its round stops the build the same way, and
-/// the cache and the ledger keep the rest of the round too.
+/// the cache and the ledger keep the rest of the round too; one that
+/// answers its whole round but stops after it keeps the whole round.
 #[test]
 fn r5_every_failed_call_is_repaired_or_reported() {
     let derived = get_report_alone();
@@ -753,6 +758,20 @@ fn r5_every_failed_call_is_repaired_or_reported() {
         again.extend_from_slice(&clean_backend.asked[logged + 1..]);
         assert_eq!(rest.asked, again, "call {k} lost");
         assert_eq!(rerun.asked.cached, logged, "call {k} lost");
+
+        let mental = TempDir::new().unwrap();
+        let mut stray = Countdown::new(k, Failing::Stray);
+        let error = build(mental.path(), &derived, Some(&mut stray)).unwrap_err();
+        assert_eq!(error.to_string(), stray.failure());
+        let logged = ledger(mental.path()).len();
+        assert_eq!(logged, stray.answered, "call {k} stray");
+        assert!(logged >= k, "call {k} stray");
+        assert_every_entry_logged(mental.path());
+        let mut rest = Scripted::right();
+        let rerun = build(mental.path(), &derived, Some(&mut rest)).unwrap();
+        assert_finished(&rerun, expected);
+        assert_eq!(rest.asked, clean_backend.asked[logged..], "call {k} stray");
+        assert_eq!(rerun.asked.cached, logged, "call {k} stray");
     }
 }
 

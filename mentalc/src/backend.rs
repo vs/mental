@@ -40,8 +40,9 @@ pub trait Backend {
     /// One attempt at each task of `round`, in its order, unless the backend
     /// cannot answer at all: then the attempts it has, still in the round's
     /// order, with the error, whose message says how to make it answer, so
-    /// the driver keeps what the round already paid for. A task it was
-    /// asked but did not answer is a failed attempt instead.
+    /// the driver keeps what the round already paid for; they may be every
+    /// task's, when what failed came after them. A task it was asked but
+    /// did not answer is a failed attempt instead.
     fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>);
 }
 

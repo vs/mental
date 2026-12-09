@@ -821,32 +821,27 @@ fn results_elsewhere_are_never_fetched() {
 }
 
 /// A results line that does not read, or names a task the batch did not
-/// ask, is named in the error; every line that reads still counts.
+/// ask, is named in the error; every line that reads still counts, so a
+/// batch that answered every task still gives every attempt with it.
 #[test]
 fn a_results_line_that_does_not_read_is_named_and_the_others_kept() {
-    let stranger = answered("stranger", &json!({}));
+    let lines = [
+        answered("name-key", &json!({"names": []})).to_string(),
+        "not json".to_owned(),
+        answered("summary-key", &json!({"summary": "s"})).to_string(),
+        answered("stranger", &json!({})).to_string(),
+    ];
     let server = Server::start(|base| {
-        vec![
-            batch("ended", base),
-            Reply::Status(
-                200,
-                Vec::new(),
-                format!(
-                    "not json\n{}\n{stranger}\n",
-                    answered("summary-key", &json!({"summary": "s"}))
-                ),
-            ),
-        ]
+        let text = lines.join("\n") + "\n";
+        vec![batch("ended", base), Reply::Status(200, Vec::new(), text)]
     });
     let (attempts, stopped) = server.api(Duration::ZERO, 3).answer(&[name(), summary()]);
-    assert_eq!(keys(&attempts), ["summary-key"]);
+    assert_eq!(keys(&attempts), ["name-key", "summary-key"]);
     assert_eq!(
         error(stopped),
         format!(
-            "batch {BATCH} gave no answer to the name task about `reports/db`, \
-             `reports/db/store:report` (no result); line 1 of its results does not read \
-             (expected ident at line 1 column 2); line 3 of its results names `stranger`, \
-             which it did not ask; {RERUN}"
+            "batch {BATCH} has a results line 2 that does not read (expected ident at line 1 \
+             column 2); has a results line 4 naming `stranger`, which it did not ask; {RERUN}"
         )
     );
 }

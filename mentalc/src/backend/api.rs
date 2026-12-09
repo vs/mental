@@ -300,12 +300,12 @@ fn settle(
             Ok(line) => match index.get(line.custom_id.as_str()) {
                 Some(&at) => ended[at] = Some(line.result),
                 None => unread.push(format!(
-                    "line {number} of its results names `{}`, which it did not ask",
+                    "has a results line {number} naming `{}`, which it did not ask",
                     line.custom_id
                 )),
             },
             Err(error) => unread.push(format!(
-                "line {number} of its results does not read ({error})"
+                "has a results line {number} that does not read ({error})"
             )),
         }
     }
