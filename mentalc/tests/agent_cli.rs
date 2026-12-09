@@ -334,11 +334,31 @@ fn malformed_output_is_a_backend_error() {
     );
 }
 
+/// As in a shell, a `claude` that is not executable, or not a file, is
+/// passed over for the next one on `PATH`.
+#[test]
+fn a_claude_that_is_not_executable_is_skipped() {
+    let (unrunnable, _) = fake("exit 1");
+    let claude = unrunnable.path().join("claude");
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o644)).unwrap();
+    let folder = TempDir::new().unwrap();
+    fs::create_dir(folder.path().join("claude")).unwrap();
+    let answer = json!({"names": []});
+    let (_runnable, good) = replying(&result(&answer), 0);
+    let mut path = unrunnable.path().as_os_str().to_owned();
+    for entry in [folder.path().as_os_str(), &good] {
+        path.push(":");
+        path.push(entry);
+    }
+    let attempt = ask(&path).unwrap();
+    assert!(matches!(attempt.outcome, Outcome::Answered(given) if given == answer));
+}
+
 #[test]
 fn a_claude_that_cannot_be_run_is_a_backend_error_naming_it() {
     let (dir, path) = fake("");
     let claude = dir.path().join("claude");
-    fs::set_permissions(&claude, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(&claude, "#!/no/such/interpreter\n").unwrap();
     let message = error(&path);
     let expected = format!("cannot run `{}` for the name task", claude.display());
     assert!(message.starts_with(&expected), "{message}");
@@ -347,14 +367,19 @@ fn a_claude_that_cannot_be_run_is_a_backend_error_naming_it() {
 #[test]
 fn no_claude_on_the_path_is_a_backend_error_naming_the_install() {
     let empty = TempDir::new().unwrap();
-    for path in [None, Some(empty.path().as_os_str())] {
+    let (unrunnable, _) = fake("exit 1");
+    let claude = unrunnable.path().join("claude");
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o644)).unwrap();
+    let paths = [empty.path(), unrunnable.path()].map(|dir| Some(dir.as_os_str()));
+    for path in [None].into_iter().chain(paths) {
         let message = match AgentCli::new(path) {
             Ok(_) => panic!("no `claude` is found"),
             Err(error) => error.to_string(),
         };
-        assert!(
-            message.ends_with("install Claude Code, or pass `--llm api` with `ANTHROPIC_API_KEY`"),
-            "{message}"
+        assert_eq!(
+            message,
+            "the `agent-cli` backend runs `claude`, and no executable `claude` is on PATH; \
+             install Claude Code, or pass `--llm api` with `ANTHROPIC_API_KEY`"
         );
     }
 }

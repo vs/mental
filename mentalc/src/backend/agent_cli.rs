@@ -7,7 +7,7 @@ use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
-use std::path::{self, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -73,23 +73,24 @@ struct Usage {
 }
 
 impl AgentCli {
-    /// The backend running the `claude` it finds on `path`, made absolute
-    /// so the call's own folder does not change which one runs.
+    /// The backend running the first executable `claude` on `path`, as a
+    /// shell finds it, made absolute so the call's own folder does not
+    /// change which one runs.
     ///
     /// # Errors
     ///
-    /// When `path` holds no `claude`.
+    /// When `path` holds no executable `claude`.
     pub fn new(path: Option<&OsStr>) -> Result<AgentCli, BackendError> {
         let found = path.and_then(|path| {
             let mut candidates =
                 env::split_paths(path).filter_map(|dir| path::absolute(dir.join("claude")).ok());
-            let claude = candidates.find(|candidate| candidate.is_file())?;
+            let claude = candidates.find(|candidate| executable(candidate))?;
             Some((claude, path.to_owned()))
         });
         let (claude, path) = found.ok_or_else(|| {
             BackendError(
-                "the `agent-cli` backend runs `claude`, which is not on PATH; install Claude \
-                 Code, or pass `--llm api` with `ANTHROPIC_API_KEY`"
+                "the `agent-cli` backend runs `claude`, and no executable `claude` is on PATH; \
+                 install Claude Code, or pass `--llm api` with `ANTHROPIC_API_KEY`"
                     .to_owned(),
             )
         })?;
@@ -196,6 +197,20 @@ impl AgentCli {
             stderr: read(&mut stderr)?,
         }))
     }
+}
+
+/// Whether `file` is a file a shell would run: one with an execute bit.
+#[cfg(unix)]
+fn executable(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    file.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+/// Whether `file` is a file, where no execute bit marks what runs.
+#[cfg(not(unix))]
+fn executable(file: &Path) -> bool {
+    file.is_file()
 }
 
 impl Reply {
