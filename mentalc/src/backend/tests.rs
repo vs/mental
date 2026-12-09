@@ -18,6 +18,7 @@ fn task(role: Role, subject: &str, key: &str) -> Task {
         key: key.to_owned(),
         model: "claude-haiku-5-5",
         effort: "low",
+        tries: 0,
     }
 }
 

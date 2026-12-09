@@ -71,6 +71,9 @@ pub struct Task {
     pub key: String,
     pub model: &'static str,
     pub effort: &'static str,
+    /// The failed tries of its unit before it: 0 for a first task, and n
+    /// for the repair after the n-th failed try.
+    pub tries: usize,
 }
 
 impl Task {
@@ -96,11 +99,13 @@ impl Task {
     }
 
     /// The hash of the task as it is asked, which tells apart what its key
-    /// does not: a unit's first task from its repairs, and a task from the
-    /// one the unit is asked once its code changes.
+    /// does not: a unit's first task from its repairs, each repair from the
+    /// next even when they read alike, and a task from the one the unit is
+    /// asked once its code changes.
     #[must_use]
     pub fn hash(&self) -> String {
-        key(&[self.role.word(), &self.prefix, &self.slice])
+        let tries = self.tries.to_string();
+        key(&[self.role.word(), &self.prefix, &self.slice, &tries])
     }
 }
 
@@ -157,6 +162,7 @@ pub(crate) fn render_vocabulary(
         key: key(&["vocabulary", system.as_str()]),
         model: SMALL.0,
         effort: SMALL.1,
+        tries: 0,
     }
 }
 
@@ -190,6 +196,7 @@ pub(crate) fn render_names(records: &[Id], derived: &Mechanical, terms: &[Term])
         key: key(&std::iter::once("name").chain(ids).collect::<Vec<_>>()),
         model: SMALL.0,
         effort: SMALL.1,
+        tries: 0,
     }
 }
 
@@ -221,6 +228,7 @@ pub(crate) fn render_summary(behavior: &Behavior, derived: &Mechanical, terms: &
         schema,
         model: STRONG.0,
         effort: STRONG.1,
+        tries: 0,
     }
 }
 

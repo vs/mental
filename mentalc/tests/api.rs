@@ -218,6 +218,7 @@ fn name() -> Task {
         key: "name-key".into(),
         model: "claude-haiku-5-5",
         effort: "low",
+        tries: 0,
     }
 }
 
@@ -232,6 +233,7 @@ fn summary() -> Task {
         key: "summary-key".into(),
         model: "claude-sonnet-5-5",
         effort: "medium",
+        tries: 0,
     }
 }
 

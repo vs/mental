@@ -732,7 +732,14 @@ fn a_failed_answer_becomes_a_repair_naming_the_check_and_assignment() {
     let gap_failure = &accepted.failures[0].message;
     assert!(gap_failure.contains(assignment), "{gap_failure}");
     let repair = ready(&stage, GET_REPORT);
-    assert_eq!(repair, render_repair(&task, &gap(), &accepted.failures));
+    let rendered = render_repair(&task, &gap(), &accepted.failures);
+    assert_eq!(
+        repair,
+        Task {
+            tries: 1,
+            ..rendered
+        }
+    );
     assert!(repair.slice.contains(&gap().to_string()));
     for failure in &accepted.failures {
         assert!(repair.slice.contains(&failure.message));
@@ -786,7 +793,15 @@ fn a_refusal_counts_against_the_cap() {
     let mut stage = named_stage();
     let task = ready(&stage, GET_REPORT);
     stage.fail(&task, "the LLM refused");
-    assert_eq!(ready(&stage, GET_REPORT), task);
+    let again = ready(&stage, GET_REPORT);
+    assert_eq!(
+        again,
+        Task {
+            tries: 1,
+            ..task.clone()
+        }
+    );
+    assert_ne!(again.hash(), task.hash(), "the next try is its own task");
     fail_get_report(&mut stage, 2);
     let repair = ready(&stage, GET_REPORT);
     stage.fail(&repair, "the answer hit max_tokens");
@@ -842,7 +857,7 @@ fn a_packed_answer_missing_a_name_repairs_only_that_name() {
             .any(|task| [id(UPDATED_AT)] == task.subject[..])
     );
     let repair = render_repair(&packed(&[STATUS]), &names(&[]), &accepted.failures);
-    assert_eq!(ready(&stage, STATUS), repair);
+    assert_eq!(ready(&stage, STATUS), Task { tries: 1, ..repair });
     let finished = finish_rightly(stage).unwrap();
     let call_of_its_own = canonical(&names(&[(DATABASE, &database)])).1;
     assert_eq!(finished.names[&id(DATABASE)].call, call_of_its_own);
@@ -969,7 +984,7 @@ fn an_answer_off_its_schema_fails_the_schema_check_and_is_repaired() {
     );
     for record in [DATABASE, STATUS] {
         let repair = render_repair(&packed(&[record]), &unnamed, &accepted.failures);
-        assert_eq!(ready(&stage, record), repair);
+        assert_eq!(ready(&stage, record), Task { tries: 1, ..repair });
     }
 }
 

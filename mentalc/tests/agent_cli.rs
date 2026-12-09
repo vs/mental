@@ -31,6 +31,7 @@ fn task() -> Task {
         key: "the-key".into(),
         model: "claude-haiku-5-5",
         effort: "low",
+        tries: 0,
     }
 }
 

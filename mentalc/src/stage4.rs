@@ -526,13 +526,17 @@ impl Unit {
     }
 
     /// Counts a failed call, whose failure says `last`: the unit asks
-    /// `next` while it has repairs left, else it is unchecked.
+    /// `next`, as its next try, while it has repairs left, else it is
+    /// unchecked.
     fn count(&mut self, next: Task, last: String) {
         self.failures += 1;
         self.state = if self.failures > REPAIRS {
             State::Unchecked(last)
         } else {
-            State::Asking(next)
+            State::Asking(Task {
+                tries: self.failures,
+                ..next
+            })
         };
     }
 }

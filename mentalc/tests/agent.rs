@@ -391,6 +391,44 @@ fn tries_are_counted_across_processes() {
     );
 }
 
+/// Each try is its own task, even when the same wrong answer makes its
+/// repair read alike: an answer sent again to a repair already answered,
+/// as after a lost reply, is no open task and counts nothing.
+#[test]
+fn an_answer_sent_again_to_an_answered_repair_counts_nothing() {
+    let dir = importing_os();
+    let first = handed(&next(&dir));
+    let repair = handed(&submit(&dir, &first.task, WRONG_TERMS));
+    let second = handed(&submit(&dir, &repair.task, WRONG_TERMS));
+    assert_eq!(second.role, "repair");
+    assert_eq!(second.prompt, repair.prompt, "the same failure reads alike");
+    assert_ne!(second.task, repair.task, "but is the next try");
+    let before = written(&dir);
+    for answered in [&repair.task, &first.task] {
+        assert_exit_2(
+            &submit(&dir, answered, WRONG_TERMS),
+            &["is no open task", "run `mentalc task next`"],
+        );
+    }
+    assert_eq!(written(&dir), before);
+    assert_eq!(handed(&next(&dir)).task, second.task);
+}
+
+/// Two submits of one task at once both find it open, and both are
+/// logged: the second line, to a try already counted, counts none.
+#[test]
+fn a_task_answered_twice_at_once_counts_one_try() {
+    let dir = importing_os();
+    let second = handed(&fail(&dir, 2));
+    let calls = dir.path().join(".mental/calls.jsonl");
+    let lines = fs::read_to_string(&calls).unwrap();
+    let last = lines.lines().last().unwrap().to_owned() + "\n";
+    fs::write(&calls, lines + &last).unwrap();
+    assert_eq!(handed(&next(&dir)).task, second.task, "2 tries, not 3");
+    assert_eq!(handed(&fail(&dir, 1)).role, "repair", "3 tries, not 4");
+    assert_eq!(fail(&dir, 1).stdout, NONE_OPEN.as_bytes());
+}
+
 /// Tries are counted against the task as asked now: once the code it
 /// shows changes, the failed answers to the old one count none, so a unit
 /// out of tries is asked anew after a fix.
