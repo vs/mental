@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use mental_extract::Mechanical;
@@ -248,9 +249,13 @@ fn assert_finished(ran: &Ran, expected: &Finished) {
     assert_eq!(finished.warnings, expected.warnings);
 }
 
-/// Each line of the ledger in `mental`.
+/// Each line of the ledger in `mental`: none before the first call.
 fn ledger(mental: &Path) -> Vec<Line> {
-    let text = fs::read_to_string(mental.join("calls.jsonl")).expect("the ledger is written");
+    let text = match fs::read_to_string(mental.join("calls.jsonl")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => panic!("the ledger does not read: {error}"),
+    };
     (text.lines())
         .map(|line| serde_json::from_str(line).expect("each ledger line reads"))
         .collect()
@@ -554,4 +559,134 @@ fn a_failed_cache_write_exits_2_and_a_rerun_asks_once_more() {
     assert_eq!(ran.asked.calls, TASKS);
     assert_eq!(ledger(mental.path()).len(), 1 + TASKS);
     assert_finished(&ran, &reference_finished());
+}
+
+/// report-jobs' stage 3 cut down to the behavior of `GET /reports/{id}`
+/// and the one predicate it decides, so its stage 4 is three calls in two
+/// rounds: the vocabulary, then the predicate's name and the summary.
+fn get_report_alone() -> Mechanical {
+    let mut derived = derived();
+    derived.entities.clear();
+    derived.ports.clear();
+    derived.state_vars.clear();
+    let predicate = id("reports/api/pred:app-api-get-report-condition-report-is-none");
+    derived.predicates.retain(|r| r.id == predicate);
+    derived.behaviors.retain(|r| r.id == id(GET_REPORT));
+    derived.moves.clear();
+    derived
+}
+
+/// How [`Countdown`] fails its call.
+#[derive(Clone, Copy, PartialEq)]
+enum Failing {
+    /// The call gives no answer, as a refusal or a timeout does.
+    Attempt,
+    /// The backend cannot answer at all, so the call's round fails.
+    Backend,
+}
+
+/// A backend that answers rightly but for call `k` of the build, counting
+/// from 1, which fails as `failing` says, and counts the calls it answered.
+struct Countdown {
+    inner: Scripted,
+    k: usize,
+    failing: Failing,
+    answered: usize,
+}
+
+impl Countdown {
+    fn new(k: usize, failing: Failing) -> Countdown {
+        Countdown {
+            inner: Scripted::right(),
+            k,
+            failing,
+            answered: 0,
+        }
+    }
+
+    fn failure(&self) -> String {
+        format!("call {} fails", self.k)
+    }
+}
+
+impl Backend for Countdown {
+    fn name(&self) -> &'static str {
+        self.inner.name()
+    }
+
+    fn answer(&mut self, round: &[Task]) -> Result<Vec<Attempt>, BackendError> {
+        let failed = (self.k.checked_sub(self.answered + 1)).filter(|at| *at < round.len());
+        if failed.is_some() && self.failing == Failing::Backend {
+            return Err(BackendError(self.failure()));
+        }
+        let mut attempts = self.inner.answer(round)?;
+        if let Some(at) = failed {
+            attempts[at].outcome = Outcome::Failed(self.failure());
+        }
+        self.answered += round.len();
+        Ok(attempts)
+    }
+}
+
+/// Asserts that each cache entry in `mental` is whole and names the answer
+/// of an item of a ledger line, as the line is written before its entries.
+#[track_caller]
+fn assert_every_entry_logged(mental: &Path) {
+    let logged: BTreeSet<(String, String)> = (ledger(mental).into_iter())
+        .flat_map(|line| line.items)
+        .map(|item| (item.key, item.answer))
+        .collect();
+    let cache = mental.join("cache");
+    let entries = if cache.is_dir() {
+        tree(&cache)
+    } else {
+        BTreeMap::new()
+    };
+    for (path, bytes) in entries {
+        let name = path.file_name().and_then(|name| name.to_str());
+        let key = (name.and_then(|name| name.strip_suffix(".json")))
+            .unwrap_or_else(|| panic!("`{}` is no `<key>.json` entry", path.display()));
+        let entry: Value = serde_json::from_slice(&bytes).expect("an entry is whole");
+        let answer = entry["answer"].as_str().expect("an entry names its answer");
+        assert!(
+            logged.contains(&(key.to_owned(), answer.to_owned())),
+            "no ledger line gave the entry `{}`",
+            path.display()
+        );
+    }
+}
+
+/// Each call of a build fails in turn, both ways. A call that gives no
+/// answer is asked again and the build ends as a clean one does. A backend
+/// that cannot answer stops the build with its error, which `mentalc
+/// build` exits 2 with before it writes a model file; the cache and the
+/// ledger keep the rounds before it, and a rerun asks only the rest.
+#[test]
+fn r5_every_failed_call_is_repaired_or_reported() {
+    let derived = get_report_alone();
+    let clean_dir = TempDir::new().unwrap();
+    let clean = build(clean_dir.path(), &derived, &mut Scripted::right(), false).unwrap();
+    let expected = clean.outcome.as_ref().expect("every answer passes");
+    assert_eq!((clean.asked.calls, clean.asked.repairs), (3, 0));
+    for k in 1..=clean.asked.calls {
+        let mental = TempDir::new().unwrap();
+        let mut refused = Countdown::new(k, Failing::Attempt);
+        let ran = build(mental.path(), &derived, &mut refused, false).unwrap();
+        assert_finished(&ran, expected);
+        let calls = (ran.asked.calls, ran.asked.repairs);
+        assert_eq!(calls, (clean.asked.calls + 1, 1), "call {k} refused");
+        assert_every_entry_logged(mental.path());
+
+        let mental = TempDir::new().unwrap();
+        let mut broken = Countdown::new(k, Failing::Backend);
+        let error = build(mental.path(), &derived, &mut broken, false).unwrap_err();
+        assert_eq!(error.to_string(), broken.failure());
+        assert_eq!(ledger(mental.path()).len(), broken.answered, "call {k}");
+        assert_every_entry_logged(mental.path());
+        let rerun = build(mental.path(), &derived, &mut Scripted::right(), false).unwrap();
+        assert_finished(&rerun, expected);
+        let asked = (rerun.asked.cached, rerun.asked.calls);
+        let rest = clean.asked.calls - broken.answered;
+        assert_eq!(asked, (broken.answered, rest), "call {k} broken");
+    }
 }
