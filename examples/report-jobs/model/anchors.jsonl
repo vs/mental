@@ -21,6 +21,24 @@
 {"id":"reports/db/store:report/var:updated-at","path":"src/app/models.py","lines":[25,25],"quote":"    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())"}
 {"id":"reports/scheduler/beh:requeue-stuck","path":"src/app/tasks.py","lines":[16,16],"quote":"celery.conf.beat_schedule = {"}
 {"id":"reports/scheduler/port:requeue-stuck","path":"src/app/tasks.py","lines":[16,16],"quote":"celery.conf.beat_schedule = {"}
+{"id":"reports/term:bucket","path":"src/app/tasks.py","lines":[21,21],"quote":"BUCKET = os.environ[\"REPORTS_BUCKET\"]"}
+{"id":"reports/term:csv","path":"src/app/tasks.py","lines":[46,46],"quote":"        key = f\"reports/{report.id}.csv\""}
+{"id":"reports/term:cutoff","path":"src/app/tasks.py","lines":[67,67],"quote":"    cutoff = datetime.utcnow() - timedelta(minutes=15)"}
+{"id":"reports/term:date-range","path":"src/app/api.py","lines":[23,23],"quote":"        raise HTTPException(400, \"date range longer than 366 days\")"}
+{"id":"reports/term:done","path":"src/app/models.py","lines":[12,12],"quote":"    DONE = \"DONE\""}
+{"id":"reports/term:failed","path":"src/app/models.py","lines":[13,13],"quote":"    FAILED = \"FAILED\""}
+{"id":"reports/term:idempotency-key","path":"src/app/models.py","lines":[20,20],"quote":"    idempotency_key = Column(String, unique=True, nullable=False)"}
+{"id":"reports/term:order","path":"src/app/models.py","lines":[28,28],"quote":"class Order(Base):"}
+{"id":"reports/term:pending","path":"src/app/models.py","lines":[10,10],"quote":"    PENDING = \"PENDING\""}
+{"id":"reports/term:queue","path":"src/app/api.py","lines":[35,35],"quote":"        raise HTTPException(503, \"queue unavailable\")"}
+{"id":"reports/term:report","path":"src/app/models.py","lines":[16,16],"quote":"class Report(Base):"}
+{"id":"reports/term:report-status","path":"src/app/models.py","lines":[9,9],"quote":"class ReportStatus(enum.Enum):"}
+{"id":"reports/term:requeue","path":"src/app/tasks.py","lines":[66,66],"quote":"def requeue_stuck():"}
+{"id":"reports/term:retry","path":"src/app/cli.py","lines":[15,15],"quote":"def retry(report_id):"}
+{"id":"reports/term:running","path":"src/app/models.py","lines":[11,11],"quote":"    RUNNING = \"RUNNING\""}
+{"id":"reports/term:s3","path":"src/app/tasks.py","lines":[20,20],"quote":"s3 = boto3.client(\"s3\")"}
+{"id":"reports/term:stuck","path":"src/app/tasks.py","lines":[69,70],"quote":"        stuck = s.query(Report).filter(Report.status == ReportStatus.RUNNING,\n                                       Report.updated_at < cutoff).all()"}
+{"id":"reports/term:webhook","path":"src/app/tasks.py","lines":[22,22],"quote":"WEBHOOK_URL = os.environ.get(\"WEBHOOK_URL\")"}
 {"id":"reports/unit:reports","path":"pyproject.toml","lines":[2,2],"quote":"name = \"reports\""}
 {"id":"reports/unit:reports/config:celery-broker-url","path":"src/app/tasks.py","lines":[14,14],"quote":"celery = Celery(\"reports\", broker=os.environ[\"CELERY_BROKER_URL\"])"}
 {"id":"reports/unit:reports/config:database-url","path":"src/app/db.py","lines":[6,6],"quote":"engine = create_engine(os.environ[\"DATABASE_URL\"])"}

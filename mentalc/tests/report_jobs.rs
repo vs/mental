@@ -13,8 +13,11 @@ use std::process::Command;
 
 use insta_cmd::assert_cmd_snapshot;
 use mental_model::{
-    Code, Definition, Diagnostic, Move, Outcome, PackUse, Site, SiteKind, Verdict, jsonl,
+    Anchor, Behavior, Code, Definition, Diagnostic, Entity, Kind, Move, Outcome, PackUse, Port,
+    Predicate, Site, SiteKind, StateVar, Verdict, jsonl,
 };
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tempfile::TempDir;
 
 const SITE_PACKAGES: &str = "lib/python3.12/site-packages";
@@ -106,6 +109,39 @@ fn verdicts(dir: &TempDir) -> Vec<(Verdict, String)> {
         .collect()
 }
 
+// shortcut: `mentalc build` runs no stage 4 until Task 11 of the
+// milestone 4 plan (docs/alpha/features/2026-12-09-milestone-4-llm/plan.md),
+// so its files are compared without what stage 4 gives; Task 11 removes
+// this and compares them whole.
+/// The reference's file `name`, without the names, summaries and terms'
+/// anchors stage 4 gives.
+fn reference(name: &str) -> String {
+    fn cleared<T: DeserializeOwned + Serialize + Ord>(text: &str, clear: fn(&mut T)) -> String {
+        let mut records: Vec<T> = jsonl::read(text).expect("the reference is canonical");
+        records.iter_mut().for_each(clear);
+        jsonl::write(&records)
+    }
+    let text = &fs::read_to_string(example().join("model").join(name))
+        .expect("the example holds every file of its reference");
+    match name {
+        "entity.jsonl" => cleared(text, |r: &mut Entity| r.name = None),
+        "port.jsonl" => cleared(text, |r: &mut Port| r.name = None),
+        "state_var.jsonl" => cleared(text, |r: &mut StateVar| r.name = None),
+        "predicate.jsonl" => cleared(text, |r: &mut Predicate| r.name = None),
+        "move.jsonl" => cleared(text, |r: &mut Move| r.name = None),
+        "behavior.jsonl" => cleared(text, |r: &mut Behavior| r.summary = None),
+        "anchors.jsonl" => {
+            let anchors: Vec<Anchor> = jsonl::read::<Anchor>(text)
+                .expect("the reference is canonical")
+                .into_iter()
+                .filter(|anchor| anchor.id.kind() != Some(Kind::Term))
+                .collect();
+            jsonl::write(&anchors)
+        }
+        _ => text.to_owned(),
+    }
+}
+
 fn listed<const N: usize, T>(items: [(T, &str); N]) -> Vec<(T, String)> {
     items
         .into_iter()
@@ -158,7 +194,6 @@ fn r1_report_jobs_builds_to_its_reference() {
 
     ----- stderr -----
     ");
-    let reference = |name: &str| fs::read_to_string(example().join("model").join(name)).unwrap();
     for name in [
         "build_unit.jsonl",
         "pin.jsonl",

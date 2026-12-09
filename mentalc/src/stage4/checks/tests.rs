@@ -8,13 +8,71 @@ use mental_model::{
     TransitionFrom, jsonl,
 };
 use proptest::prelude::*;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use super::reach::{Leaving, Reach};
 use super::{Check, Failure, Phrases, check_name, check_summary, check_terms};
-use crate::stage4::answer::{CaseAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
+use crate::stage4::answer::{CaseAnswer, NamesAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
+use crate::stage4::task::Role;
 
 const BEHAVIORS: &str = include_str!("../../../../examples/report-jobs/model/behavior.jsonl");
 const PREDICATES: &str = include_str!("../../../../examples/report-jobs/model/predicate.jsonl");
+const ANSWERS: &str = include_str!("../../../../examples/report-jobs/answers.jsonl");
+
+/// One line of report-jobs' `answers.jsonl`: the right answer to the task
+/// of `role` about `subject`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AnswerLine {
+    pub(crate) role: Role,
+    pub(crate) subject: Vec<Id>,
+    pub(crate) answer: Value,
+}
+
+/// report-jobs' reference answers, a line of `answers.jsonl` each.
+pub(crate) fn reference_answers() -> Vec<AnswerLine> {
+    (ANSWERS.lines())
+        .map(|line| serde_json::from_str(line).expect("each line of answers.jsonl reads"))
+        .collect()
+}
+
+/// The reference answers to the tasks of `role`, each with its subject.
+fn answers_of<T: DeserializeOwned>(role: Role) -> Vec<(Vec<Id>, T)> {
+    (reference_answers().into_iter())
+        .filter(|line| line.role == role)
+        .map(|line| {
+            let answer = serde_json::from_value(line.answer).expect("each answer has its schema");
+            (line.subject, answer)
+        })
+        .collect()
+}
+
+/// report-jobs' summaries as right answers give them, by behavior.
+pub(crate) fn reference_summaries() -> Vec<(Id, SummaryAnswer)> {
+    (answers_of(Role::Summarize).into_iter())
+        .map(|(subject, answer)| {
+            let [behavior] = <[Id; 1]>::try_from(subject).expect("a summary is of one behavior");
+            (behavior, answer)
+        })
+        .collect()
+}
+
+/// report-jobs' vocabulary as a right answer gives it.
+fn reference_vocabulary() -> VocabularyAnswer {
+    let [(_, vocabulary)] = <[_; 1]>::try_from(answers_of(Role::Vocabulary))
+        .unwrap_or_else(|_| panic!("answers.jsonl has one vocabulary"));
+    vocabulary
+}
+
+/// The names of report-jobs' records, as right answers give them.
+fn reference_names() -> Vec<(Id, String)> {
+    (answers_of::<NamesAnswer>(Role::Name).into_iter())
+        .flat_map(|(_, answer)| answer.names)
+        .map(|name| (id(&name.id), name.text))
+        .collect()
+}
 
 /// A reference behavior with the predicates its nodes decide. The cases
 /// below leave out what every ID of it shares: `$` in a guard stands for
@@ -103,86 +161,7 @@ const MISSING: Written = (
     &["callee-s-get", "condition-report-is-none", "exit-raise"],
 );
 
-/// `GET /reports/{id}`: the report is there, or it raises 404.
-fn get_report_summary(get: &Subject) -> SummaryAnswer {
-    get.answer(&[FOUND, MISSING])
-}
-
-const RANGE: &str = "$condition-req-end-req-start-days-366";
 const EXISTING: &str = "$condition-existing";
-const INTEGRITY: &str = "$callee-s-commit-raises-integrityerror";
-const QUEUE: &str = "$callee-generate-report-delay-raises-operationalerror";
-
-/// `POST /reports`: one case for each way out, from the range check that
-/// raises 400 to the report created and queued.
-fn create_report_summary(create: &Subject) -> SummaryAnswer {
-    let checked = [
-        "condition-req-end-req-start-days-366",
-        "callee-s-query-filter-by-one-or-none",
-        "condition-existing",
-    ];
-    let inserted = [
-        checked.as_slice(),
-        &["callee-uuid-uuid4", "callee-s-add", "callee-s-commit"],
-    ]
-    .concat();
-    let queued = [inserted.as_slice(), &["callee-generate-report-delay"]].concat();
-    let queue_fails = [
-        queued.as_slice(),
-        &["handler-operationalerror", "exit-raise-1"],
-    ]
-    .concat();
-    let key_seen = [checked.as_slice(), &["exit-return"]].concat();
-    SummaryAnswer {
-        cases: vec![
-            create.case(
-                "range too large",
-                RANGE,
-                &["condition-req-end-req-start-days-366", "exit-raise-0"],
-            ),
-            create.case("key seen", &format!("!{RANGE} & {EXISTING}"), &key_seen),
-            create.case(
-                "duplicate insert",
-                &format!("!{RANGE} & !{EXISTING} & {INTEGRITY}"),
-                &inserted,
-            ),
-            create.case(
-                "queueing fails",
-                &format!("!{RANGE} & !{EXISTING} & !{INTEGRITY} & {QUEUE}"),
-                &queue_fails,
-            ),
-            create.case(
-                "created",
-                &format!("!{RANGE} & !{EXISTING} & !{INTEGRITY} & !{QUEUE}"),
-                &queued,
-            ),
-        ],
-    }
-}
-
-/// `retry <id>`: a missing report or one not `FAILED` raises; else it is
-/// set back to `PENDING` and queued, which may fail.
-fn retry_summary() -> (Subject, SummaryAnswer) {
-    let retry = retry();
-    let [missing, not_failed] = RETRY_REFUSED;
-    let answer = retry.answer(&[
-        missing,
-        not_failed,
-        (
-            "queueing fails",
-            "!$condition-report-is-none & !$condition-report-status-reportstatus-failed \
-             & $callee-generate-report-delay-raises-operationalerror",
-            REQUEUED,
-        ),
-        (
-            "requeued",
-            "!$condition-report-is-none & !$condition-report-status-reportstatus-failed \
-             & !$callee-generate-report-delay-raises-operationalerror",
-            REQUEUED,
-        ),
-    ]);
-    (retry, answer)
-}
 
 fn retry() -> Subject {
     subject(
@@ -217,213 +196,6 @@ const REQUEUED: &[&str] = &[
     "callee-s-commit",
     "callee-generate-report-delay",
 ];
-
-/// The scheduler's `requeue-stuck`: one send, so one case, which has to be
-/// the otherwise case, as no predicate is there to write a guard with.
-fn scheduler_summary() -> (Subject, SummaryAnswer) {
-    let scheduler = subject("reports/scheduler/beh:requeue-stuck", "");
-    let answer = scheduler.answer(&[(
-        "requeue stuck reports",
-        "",
-        &["task-app-tasks-requeue-stuck"],
-    )]);
-    (scheduler, answer)
-}
-
-/// Each way the worker's `generate_report` goes through its `while` loop,
-/// as zero or one turn: the read in it is an effect, so whether the page
-/// was empty splits the turn.
-const LOOP_TURNS: [Written; 3] = [
-    ("loop skipped", "!$loop-while-true-turns", &[]),
-    (
-        "no orders",
-        "$loop-while-true-turns & $condition-not-orders",
-        &[
-            "callee-s-query-filter-order-by-offset-limit-all",
-            "condition-not-orders",
-            "exit-break",
-        ],
-    ),
-    (
-        "orders",
-        "$loop-while-true-turns & !$condition-not-orders",
-        &[
-            "callee-s-query-filter-order-by-offset-limit-all",
-            "condition-not-orders",
-            "loop-for-o-in-orders",
-        ],
-    ),
-];
-
-/// Each way the worker's `generate_report` ends after its upload.
-const UPLOAD_OUTCOMES: [Written; 5] = [
-    (
-        "uploaded with webhook",
-        "!$callee-s3-put-object-raises-clienterror & $condition-webhook-url",
-        &[
-            "write-receiver-report-status-2",
-            "write-receiver-report-url",
-            "callee-s-commit-2",
-            "condition-webhook-url",
-            "callee-requests-post",
-        ],
-    ),
-    (
-        "uploaded",
-        "!$callee-s3-put-object-raises-clienterror & !$condition-webhook-url",
-        &[
-            "write-receiver-report-status-2",
-            "write-receiver-report-url",
-            "callee-s-commit-2",
-            "condition-webhook-url",
-        ],
-    ),
-    (
-        "upload retried",
-        "$callee-s3-put-object-raises-clienterror \
-         & $condition-report-status-reportstatus-pending-1 \
-         & $callee-self-retry-raises-retry",
-        &[
-            "handler-clienterror",
-            "condition-self-request-retries-self-max-retries",
-            "write-receiver-report-status-1",
-            "callee-s-commit-1",
-            "condition-report-status-reportstatus-pending-1",
-            "callee-self-retry",
-        ],
-    ),
-    (
-        "retry returned",
-        "$callee-s3-put-object-raises-clienterror \
-         & $condition-report-status-reportstatus-pending-1 \
-         & !$callee-self-retry-raises-retry",
-        &[
-            "handler-clienterror",
-            "condition-self-request-retries-self-max-retries",
-            "write-receiver-report-status-1",
-            "callee-s-commit-1",
-            "condition-report-status-reportstatus-pending-1",
-            "callee-self-retry",
-            "exit-raise",
-        ],
-    ),
-    (
-        "upload failed",
-        "$callee-s3-put-object-raises-clienterror \
-         & !$condition-report-status-reportstatus-pending-1",
-        &[
-            "handler-clienterror",
-            "condition-self-request-retries-self-max-retries",
-            "write-receiver-report-status-1",
-            "callee-s-commit-1",
-            "condition-report-status-reportstatus-pending-1",
-            "exit-return-1",
-        ],
-    ),
-];
-
-/// The worker's `generate_report`: two early returns, then each way the
-/// upload ends after each way the loop goes.
-fn generate_report_summary() -> (Subject, SummaryAnswer) {
-    let worker = subject(
-        "reports/worker/beh:generate-report",
-        "reports/worker/pred:app-tasks-generate-report-",
-    );
-    let started = "!$condition-report-is-none & !$condition-report-status-reportstatus-pending-0";
-    let before_loop = [
-        "callee-s-get",
-        "condition-report-is-none",
-        "condition-report-status-reportstatus-pending-0",
-        "write-receiver-report-status-0",
-        "callee-s-commit-0",
-        "loop-while-true",
-        "callee-s3-put-object",
-    ];
-    let mut cases = vec![
-        worker.case(
-            "report missing",
-            "$condition-report-is-none",
-            &["callee-s-get", "condition-report-is-none", "exit-return-0"],
-        ),
-        worker.case(
-            "not pending",
-            "!$condition-report-is-none & $condition-report-status-reportstatus-pending-0",
-            &[
-                "callee-s-get",
-                "condition-report-is-none",
-                "condition-report-status-reportstatus-pending-0",
-                "exit-return-0",
-            ],
-        ),
-    ];
-    for (turn, turn_guard, turn_nodes) in LOOP_TURNS {
-        for (outcome, outcome_guard, outcome_nodes) in UPLOAD_OUTCOMES {
-            let reaches = [before_loop.as_slice(), turn_nodes, outcome_nodes].concat();
-            cases.push(worker.case(
-                &format!("{outcome}, {turn}"),
-                &format!("{started} & {turn_guard} & {outcome_guard}"),
-                &reaches,
-            ));
-        }
-    }
-    (worker, SummaryAnswer { cases })
-}
-
-/// The worker's `requeue_stuck`: the two loops over the stuck reports, each
-/// as zero or one turn, and the send in the second, which may fail.
-fn requeue_summary() -> (Subject, SummaryAnswer) {
-    let worker = subject(
-        "reports/worker/beh:requeue-stuck",
-        "reports/worker/pred:app-tasks-requeue-stuck-",
-    );
-    let found = [
-        "callee-datetime-utcnow",
-        "callee-s-query-filter-all",
-        "loop-for-report-in-stuck-0",
-        "callee-s-commit",
-        "loop-for-report-in-stuck-1",
-    ];
-    let reset = [found.as_slice(), &["write-receiver-report-status"]].concat();
-    let sent = [found.as_slice(), &["callee-generate-report-delay"]].concat();
-    let reset_and_sent = [reset.as_slice(), &["callee-generate-report-delay"]].concat();
-    let answer = worker.answer(&[
-        (
-            "nothing stuck",
-            "!$loop-for-report-in-stuck-0-turns & !$loop-for-report-in-stuck-1-turns",
-            &found,
-        ),
-        (
-            "reset only",
-            "$loop-for-report-in-stuck-0-turns & !$loop-for-report-in-stuck-1-turns",
-            &reset,
-        ),
-        (
-            "requeued",
-            "$loop-for-report-in-stuck-0-turns & $loop-for-report-in-stuck-1-turns \
-             & !$callee-generate-report-delay-raises-operationalerror",
-            &reset_and_sent,
-        ),
-        (
-            "queueing fails",
-            "$loop-for-report-in-stuck-0-turns & $loop-for-report-in-stuck-1-turns \
-             & $callee-generate-report-delay-raises-operationalerror",
-            &reset_and_sent,
-        ),
-        (
-            "requeued without reset",
-            "!$loop-for-report-in-stuck-0-turns & $loop-for-report-in-stuck-1-turns \
-             & !$callee-generate-report-delay-raises-operationalerror",
-            &sent,
-        ),
-        (
-            "queueing fails without reset",
-            "!$loop-for-report-in-stuck-0-turns & $loop-for-report-in-stuck-1-turns \
-             & $callee-generate-report-delay-raises-operationalerror",
-            &sent,
-        ),
-    ]);
-    (worker, answer)
-}
 
 /// The assignments a failure's message names, each written under `…`.
 fn assignments(message: &str) -> Vec<BTreeMap<String, bool>> {
@@ -460,39 +232,25 @@ fn failed(result: Result<Vec<SummaryCase>, Vec<Failure>>) -> Vec<Failure> {
     }
 }
 
-/// report-jobs' six behaviors, each with its summary as a right answer
-/// gives it.
-fn reference_answers() -> [(Subject, SummaryAnswer); 6] {
-    let get = get_report();
-    let create = create_report();
-    let (get_answer, create_answer) = (get_report_summary(&get), create_report_summary(&create));
-    [
-        (get, get_answer),
-        (create, create_answer),
-        retry_summary(),
-        scheduler_summary(),
-        generate_report_summary(),
-        requeue_summary(),
-    ]
-}
-
-/// report-jobs' summaries as right answers give them, by behavior.
-pub(crate) fn reference_summaries() -> Vec<(Id, SummaryAnswer)> {
-    (reference_answers().into_iter())
-        .map(|(subject, answer)| (subject.behavior.id, answer))
-        .collect()
+/// The reference summary of `subject`'s behavior.
+fn reference_summary(subject: &Subject) -> SummaryAnswer {
+    let found = (reference_summaries().into_iter())
+        .find(|(behavior, _)| *behavior == subject.behavior.id)
+        .map(|(_, answer)| answer);
+    found.expect("answers.jsonl summarizes every behavior")
 }
 
 #[test]
 fn the_reference_summaries_pass_every_check() {
-    for (subject, answer) in reference_answers() {
+    for (behavior, answer) in reference_summaries() {
+        let subject = subject(behavior.as_str(), "");
         let cases = subject
             .check(&answer)
-            .unwrap_or_else(|failures| panic!("{} fails: {failures:#?}", subject.behavior.id));
+            .unwrap_or_else(|failures| panic!("{behavior} fails: {failures:#?}"));
         assert_eq!(cases.len(), answer.cases.len());
         for (case, written) in cases.iter().zip(&answer.cases) {
             assert_eq!(case.name, written.name);
-            assert_eq!(case.id.parent().as_ref(), Some(&subject.behavior.id));
+            assert_eq!(case.id.parent().as_ref(), Some(&behavior));
             assert_eq!(
                 case.guard.as_ref().map(ToString::to_string),
                 Some(written.guard.clone()).filter(|guard| !guard.is_empty()),
@@ -506,7 +264,7 @@ fn the_reference_summaries_pass_every_check() {
 #[test]
 fn a_summary_case_is_named_by_its_slug_under_its_behavior() {
     let get = get_report();
-    let cases = get.check(&get_report_summary(&get)).unwrap();
+    let cases = get.check(&get.answer(&[FOUND, MISSING])).unwrap();
     assert_eq!(
         cases[0].id.as_str(),
         "reports/api/beh:get-report/case:report-found"
@@ -810,7 +568,7 @@ fn a_non_canonical_guard_fails_naming_its_canonical_text() {
 #[test]
 fn a_gap_names_an_assignment_no_guard_allows_and_an_overlap_one_both_allow() {
     let create = create_report();
-    let mut gap = create_report_summary(&create);
+    let mut gap = reference_summary(&create);
     gap.cases.pop();
     let failures = failed(create.check(&gap));
     let failure = failures
@@ -825,7 +583,7 @@ fn a_gap_names_an_assignment_no_guard_allows_and_an_overlap_one_both_allow() {
         );
     }
 
-    let mut overlap = create_report_summary(&create);
+    let mut overlap = reference_summary(&create);
     overlap.cases[1].guard = EXISTING.replace('$', create.prefix);
     let failures = failed(create.check(&overlap));
     let failure = failures
@@ -844,7 +602,7 @@ fn a_gap_names_an_assignment_no_guard_allows_and_an_overlap_one_both_allow() {
 #[test]
 fn a_condition_node_in_reaches_where_it_cannot_be_reached_fails_coverage() {
     let create = create_report();
-    let mut answer = create_report_summary(&create);
+    let mut answer = reference_summary(&create);
     answer.cases[0]
         .reaches
         .push(format!("{}/n:condition-existing", create.behavior.id));
@@ -920,7 +678,7 @@ fn a_raises_edge_with_no_predicate_is_a_variable_no_guard_can_name() {
 
 #[test]
 fn a_behavior_with_no_predicates_has_one_path_its_messages_name_as_such() {
-    let (scheduler, _) = scheduler_summary();
+    let scheduler = subject("reports/scheduler/beh:requeue-stuck", "");
     let failures = failed(scheduler.check(&scheduler.answer(&[("requeue", "", &[])])));
     let checks: Vec<Check> = failures.iter().map(|failure| failure.check).collect();
     assert_eq!(checks, [Check::Agreement, Check::Coverage]);
@@ -1262,8 +1020,8 @@ const STATE_VARS: &str = include_str!("../../../../examples/report-jobs/model/st
 const MACHINES: &str = include_str!("../../../../examples/report-jobs/model/machine.jsonl");
 const MOVES: &str = include_str!("../../../../examples/report-jobs/model/move.jsonl");
 
-/// report-jobs' sources the reference vocabulary quotes, by path.
-pub(crate) const SOURCES: [(&str, &str); 4] = [
+/// report-jobs' sources, by path.
+pub(crate) const SOURCES: [(&str, &str); 5] = [
     (
         "src/app/api.py",
         include_str!("../../../../examples/report-jobs/src/app/api.py"),
@@ -1271,6 +1029,10 @@ pub(crate) const SOURCES: [(&str, &str); 4] = [
     (
         "src/app/cli.py",
         include_str!("../../../../examples/report-jobs/src/app/cli.py"),
+    ),
+    (
+        "src/app/db.py",
+        include_str!("../../../../examples/report-jobs/src/app/db.py"),
     ),
     (
         "src/app/models.py",
@@ -1284,293 +1046,11 @@ pub(crate) const SOURCES: [(&str, &str); 4] = [
 
 /// A term as the LLM answers it: the word, its sense, the path it is
 /// anchored in, and the quote.
-pub(crate) type WrittenTerm<'a> = (&'a str, &'a str, &'a str, &'a str);
+type WrittenTerm<'a> = (&'a str, &'a str, &'a str, &'a str);
 
-/// report-jobs' vocabulary, as a right answer gives it.
-pub(crate) const REFERENCE_VOCABULARY: [WrittenTerm; 18] = [
-    (
-        "report",
-        "A request for a CSV of the orders between two dates, and the file built for it.",
-        "src/app/models.py",
-        "class Report(Base):",
-    ),
-    (
-        "order",
-        "A sale, with the date it was created and its total, that reports list.",
-        "src/app/models.py",
-        "class Order(Base):",
-    ),
-    (
-        "report status",
-        "Where a report is in its life: pending, running, done or failed.",
-        "src/app/models.py",
-        "class ReportStatus(enum.Enum):",
-    ),
-    (
-        "pending",
-        "Waiting for a worker to build it.",
-        "src/app/models.py",
-        "    PENDING = \"PENDING\"",
-    ),
-    (
-        "running",
-        "Claimed by a worker that is building it.",
-        "src/app/models.py",
-        "    RUNNING = \"RUNNING\"",
-    ),
-    (
-        "done",
-        "Built and uploaded, with the URL of its file.",
-        "src/app/models.py",
-        "    DONE = \"DONE\"",
-    ),
-    (
-        "failed",
-        "Given up on after the upload failed on every retry.",
-        "src/app/models.py",
-        "    FAILED = \"FAILED\"",
-    ),
-    (
-        "idempotency key",
-        "The key a client sends so that asking twice creates one report.",
-        "src/app/models.py",
-        "    idempotency_key = Column(String, unique=True, nullable=False)",
-    ),
-    (
-        "date range",
-        "The start and end dates a report covers, at most 366 days apart.",
-        "src/app/api.py",
-        "        raise HTTPException(400, \"date range longer than 366 days\")",
-    ),
-    (
-        "queue",
-        "Where report tasks wait for a worker.",
-        "src/app/api.py",
-        "        raise HTTPException(503, \"queue unavailable\")",
-    ),
-    (
-        "retry",
-        "Another try at building a report, by the worker or by an operator.",
-        "src/app/cli.py",
-        "def retry(report_id):",
-    ),
-    (
-        "stuck",
-        "Running for more than 15 minutes since its last update.",
-        "src/app/tasks.py",
-        "        stuck = s.query(Report).filter(Report.status == ReportStatus.RUNNING,\n                                       Report.updated_at < cutoff).all()",
-    ),
-    (
-        "requeue",
-        "To queue a report's task again.",
-        "src/app/tasks.py",
-        "def requeue_stuck():",
-    ),
-    (
-        "bucket",
-        "The S3 bucket report files are uploaded to.",
-        "src/app/tasks.py",
-        "BUCKET = os.environ[\"REPORTS_BUCKET\"]",
-    ),
-    (
-        "webhook",
-        "An address told when a report is done, if one is set.",
-        "src/app/tasks.py",
-        "WEBHOOK_URL = os.environ.get(\"WEBHOOK_URL\")",
-    ),
-    (
-        "S3",
-        "The object store report files are uploaded to.",
-        "src/app/tasks.py",
-        "s3 = boto3.client(\"s3\")",
-    ),
-    (
-        "CSV",
-        "The format of a report's file: one row per order.",
-        "src/app/tasks.py",
-        "        key = f\"reports/{report.id}.csv\"",
-    ),
-    (
-        "cutoff",
-        "The time before which a running report's last update makes it stuck.",
-        "src/app/tasks.py",
-        "    cutoff = datetime.utcnow() - timedelta(minutes=15)",
-    ),
-];
-
-/// A name of each of report-jobs' records, as a right answer gives it.
-pub(crate) const REFERENCE_NAMES: [(&str, &str); 53] = [
-    ("reports/api", "Report API"),
-    ("reports/command", "Operator command line"),
-    ("reports/db", "Report and order database"),
-    ("reports/scheduler", "Requeue schedule"),
-    ("reports/worker", "Report worker"),
-    ("reports/api/port:create-report", "Create a report"),
-    (
-        "reports/api/port:entry-task-app-tasks-generate-report",
-        "Report generation task",
-    ),
-    ("reports/api/port:get-report", "Get a report"),
-    ("reports/api/port:store-report", "Report table"),
-    (
-        "reports/command/port:entry-task-app-tasks-generate-report",
-        "Report generation task",
-    ),
-    ("reports/command/port:retry", "Retry a failed report"),
-    ("reports/command/port:store-report", "Report table"),
-    ("reports/scheduler/port:requeue-stuck", "Requeue stuck jobs"),
-    (
-        "reports/worker/port:config-reports-bucket",
-        "Reports bucket setting",
-    ),
-    (
-        "reports/worker/port:config-webhook-url",
-        "Webhook URL setting",
-    ),
-    (
-        "reports/worker/port:entry-task-app-tasks-generate-report",
-        "Report generation task",
-    ),
-    (
-        "reports/worker/port:generate-report",
-        "Generate a report and upload it to S3",
-    ),
-    ("reports/worker/port:requeue-stuck", "Requeue stuck jobs"),
-    ("reports/worker/port:store-order", "Order table"),
-    ("reports/worker/port:store-report", "Report table"),
-    ("reports/db/store:report/var:status", "Report status"),
-    (
-        "reports/db/store:report/var:updated-at",
-        "Last update of a report",
-    ),
-    (
-        "reports/api/pred:app-api-create-report-callee-generate-report-delay-raises-operationalerror",
-        "Task broker is down",
-    ),
-    (
-        "reports/api/pred:app-api-create-report-callee-s-commit-raises-integrityerror",
-        "Commit breaks a unique constraint",
-    ),
-    (
-        "reports/api/pred:app-api-create-report-callee-s-query-filter-by-one-or-none-idempotency-key-idempotency-key",
-        "Report with the same idempotency key",
-    ),
-    (
-        "reports/api/pred:app-api-create-report-condition-existing",
-        "An earlier report exists",
-    ),
-    (
-        "reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366",
-        "Span longer than 366 days",
-    ),
-    (
-        "reports/api/pred:app-api-get-report-condition-report-is-none",
-        "Report not found",
-    ),
-    (
-        "reports/command/pred:app-cli-retry-callee-generate-report-delay-raises-operationalerror",
-        "Task broker is down",
-    ),
-    (
-        "reports/command/pred:app-cli-retry-condition-report-is-none",
-        "No such report",
-    ),
-    (
-        "reports/command/pred:app-cli-retry-condition-report-status-reportstatus-failed",
-        "Report has failed",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end",
-        "Order created in the report's dates",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror",
-        "S3 upload fails",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-callee-self-retry-raises-retry",
-        "Retry is raised",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-condition-not-orders",
-        "No orders on this page",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-condition-report-is-none",
-        "Report not found",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-0",
-        "Report status is not pending",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-condition-report-status-reportstatus-pending-1",
-        "Report is pending again",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-condition-self-request-retries-self-max-retries",
-        "Retries are used up",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-condition-webhook-url",
-        "Webhook URL is set",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns",
-        "More orders to write",
-    ),
-    (
-        "reports/worker/pred:app-tasks-generate-report-loop-while-true-turns",
-        "Another page to read",
-    ),
-    (
-        "reports/worker/pred:app-tasks-requeue-stuck-callee-generate-report-delay-raises-operationalerror",
-        "Task broker is down",
-    ),
-    (
-        "reports/worker/pred:app-tasks-requeue-stuck-callee-s-query-filter-all-report-status-reportstatus-running",
-        "Report is running",
-    ),
-    (
-        "reports/worker/pred:app-tasks-requeue-stuck-callee-s-query-filter-all-report-updated-at-cutoff",
-        "Updated before the cutoff",
-    ),
-    (
-        "reports/worker/pred:app-tasks-requeue-stuck-loop-for-report-in-stuck-0-turns",
-        "Another stuck report",
-    ),
-    (
-        "reports/worker/pred:app-tasks-requeue-stuck-loop-for-report-in-stuck-1-turns",
-        "Another stuck report to restart",
-    ),
-    (
-        "reports/api/beh:create-report/move:callee-s-commit",
-        "Store a new pending report",
-    ),
-    (
-        "reports/command/beh:retry/move:callee-s-commit",
-        "Reset a failed report to pending",
-    ),
-    (
-        "reports/worker/beh:generate-report/move:callee-s-commit-0",
-        "Claim a pending report as running",
-    ),
-    (
-        "reports/worker/beh:generate-report/move:callee-s-commit-1",
-        "Mark the report failed or pending",
-    ),
-    (
-        "reports/worker/beh:generate-report/move:callee-s-commit-2",
-        "Mark the report done",
-    ),
-    (
-        "reports/worker/beh:requeue-stuck/move:callee-s-commit",
-        "Reset each stuck report to pending",
-    ),
-];
-
-/// report-jobs' stage 3 records, without their anchors.
-pub(crate) fn derived() -> Mechanical {
+/// report-jobs' records as the reference holds them, stage 4's names and
+/// summaries included, without their anchors.
+pub(crate) fn reference_records() -> Mechanical {
     Mechanical {
         entities: jsonl::read(ENTITIES).unwrap(),
         stores: jsonl::read(STORES).unwrap(),
@@ -1582,6 +1062,19 @@ pub(crate) fn derived() -> Mechanical {
         moves: jsonl::read(MOVES).unwrap(),
         anchors: Vec::new(),
     }
+}
+
+/// report-jobs' stage 3 records, without their anchors: the reference's,
+/// without the names and summaries stage 4 gives them.
+pub(crate) fn derived() -> Mechanical {
+    let mut derived = reference_records();
+    derived.entities.iter_mut().for_each(|r| r.name = None);
+    derived.ports.iter_mut().for_each(|r| r.name = None);
+    derived.state_vars.iter_mut().for_each(|r| r.name = None);
+    derived.predicates.iter_mut().for_each(|r| r.name = None);
+    derived.moves.iter_mut().for_each(|r| r.name = None);
+    derived.behaviors.iter_mut().for_each(|r| r.summary = None);
+    derived
 }
 
 /// Checks `terms` as the vocabulary of the system `reports` against
@@ -1601,11 +1094,20 @@ fn check_vocabulary(
             })
             .collect(),
     };
+    check_vocabulary_answer(&answer, files)
+}
+
+/// Checks `answer` as the vocabulary of the system `reports` against
+/// `files`, each a path and its text; the failure messages on failure.
+fn check_vocabulary_answer(
+    answer: &VocabularyAnswer,
+    files: &[(&str, &str)],
+) -> Result<Vec<(Term, Anchor)>, Vec<String>> {
     let files: Vec<(String, String)> = files
         .iter()
         .map(|&(path, text)| (path.to_owned(), text.to_owned()))
         .collect();
-    check_terms(&answer, &id("reports"), "call", &files).map_err(|failures| {
+    check_terms(answer, &id("reports"), "call", &files).map_err(|failures| {
         failures
             .into_iter()
             .map(|failure| {
@@ -1617,7 +1119,7 @@ fn check_vocabulary(
 }
 
 pub(crate) fn reference_terms() -> Vec<Term> {
-    let terms = check_vocabulary(&REFERENCE_VOCABULARY, &SOURCES).unwrap();
+    let terms = check_vocabulary_answer(&reference_vocabulary(), &SOURCES).unwrap();
     terms.into_iter().map(|(term, _)| term).collect()
 }
 
@@ -1652,28 +1154,32 @@ fn anchor(term: &str, path: &str, (first, last): (u32, u32), quote: &str) -> Anc
 
 #[test]
 fn the_reference_names_and_terms_pass() {
-    let terms = check_vocabulary(&REFERENCE_VOCABULARY, &SOURCES).unwrap();
-    let (term, sense, path, quote) = REFERENCE_VOCABULARY[11];
+    let vocabulary = reference_vocabulary();
+    let terms = check_vocabulary_answer(&vocabulary, &SOURCES).unwrap();
+    let written = &vocabulary.terms[11];
     let stuck = Term {
         id: id("reports/term:stuck"),
-        sense: sense.to_owned(),
+        sense: written.sense.clone(),
         call: "call".to_owned(),
     };
-    assert_eq!(terms[11], (stuck, anchor(term, path, (69, 70), quote)));
+    let quote = &written.quote;
+    assert_eq!(
+        terms[11],
+        (stuck, anchor("stuck", &written.path, (69, 70), quote))
+    );
     let terms: Vec<Term> = terms.into_iter().map(|(term, _)| term).collect();
     let derived = derived();
-    let named: BTreeSet<&str> = REFERENCE_NAMES.iter().map(|(record, _)| *record).collect();
-    let records: BTreeSet<&str> = (derived.entities.iter().map(|e| &e.id))
+    let names = reference_names();
+    let subjects: BTreeSet<&Id> = names.iter().map(|(record, _)| record).collect();
+    let records: BTreeSet<&Id> = (derived.entities.iter().map(|e| &e.id))
         .chain(derived.ports.iter().map(|p| &p.id))
         .chain(derived.state_vars.iter().map(|v| &v.id))
         .chain(derived.predicates.iter().map(|p| &p.id))
         .chain(derived.moves.iter().map(|m| &m.id))
-        .map(Id::as_str)
         .collect();
-    assert_eq!(named, records);
-    let failed: Vec<String> = REFERENCE_NAMES
-        .iter()
-        .filter_map(|(record, text)| check_name_of(record, text, &terms, &derived).err())
+    assert_eq!(subjects, records);
+    let failed: Vec<String> = (names.iter())
+        .filter_map(|(record, text)| check_name_of(record.as_str(), text, &terms, &derived).err())
         .collect();
     assert_eq!(failed, Vec::<String>::new());
 }

@@ -108,20 +108,31 @@ fn a_levels_word_is_the_one_it_is_written_as() {
     assert_eq!(written.len(), 5);
 }
 
-/// Reads a stage 3 file of the report-jobs reference, checks that no record
-/// in it is named or summarized, and returns what it writes back.
-fn rewritten<T: serde::de::DeserializeOwned + Serialize + Ord>(
+/// Reads a file of the report-jobs reference whose every record holds
+/// `field`, which `take` takes out of a record, saying whether it held it;
+/// returns what the records write back without it, beside the file's text
+/// with `field` cut from the end of each line.
+fn without<T: serde::de::DeserializeOwned + Serialize + Ord>(
     text: &str,
-    named: impl Fn(&T) -> bool,
-) -> String {
-    let records = jsonl::read::<T>(text).unwrap();
+    field: &str,
+    take: fn(&mut T) -> bool,
+) -> (String, String) {
+    let mut records = jsonl::read::<T>(text).unwrap();
     assert!(!records.is_empty());
-    assert!(!records.iter().any(named));
-    jsonl::write(&records)
+    assert!(records.iter_mut().all(take));
+    let cut = text
+        .lines()
+        .map(|line| {
+            let at = line.rfind(&format!(",\"{field}\":")).unwrap();
+            [&line[..at], "}\n"].concat()
+        })
+        .collect();
+    (jsonl::write(&records), cut)
 }
 
-/// Stage 3 writes no name and no summary, so its files keep their bytes:
-/// only `format.json` tells format 4 from format 3.
+/// A record without a name or a summary writes no such field, so stage 3
+/// writes its files as before stage 4's fields: only `format.json` tells
+/// format 4 from format 3.
 #[test]
 fn a_record_without_a_name_writes_no_name_field() {
     macro_rules! reference {
@@ -129,40 +140,31 @@ fn a_record_without_a_name_writes_no_name_field() {
             include_str!(concat!("../../../../examples/report-jobs/model/", $file))
         };
     }
-    let files = [
-        (
-            reference!("entity.jsonl"),
-            rewritten(reference!("entity.jsonl"), |r: &Entity| r.name.is_some()),
-        ),
-        (
-            reference!("port.jsonl"),
-            rewritten(reference!("port.jsonl"), |r: &Port| r.name.is_some()),
-        ),
-        (
-            reference!("state_var.jsonl"),
-            rewritten(reference!("state_var.jsonl"), |r: &StateVar| {
-                r.name.is_some()
-            }),
-        ),
-        (
+    for (written, cut) in [
+        without(reference!("entity.jsonl"), "name", |r: &mut Entity| {
+            r.name.take().is_some()
+        }),
+        without(reference!("port.jsonl"), "name", |r: &mut Port| {
+            r.name.take().is_some()
+        }),
+        without(reference!("state_var.jsonl"), "name", |r: &mut StateVar| {
+            r.name.take().is_some()
+        }),
+        without(
             reference!("predicate.jsonl"),
-            rewritten(reference!("predicate.jsonl"), |r: &Predicate| {
-                r.name.is_some()
-            }),
+            "name",
+            |r: &mut Predicate| r.name.take().is_some(),
         ),
-        (
-            reference!("move.jsonl"),
-            rewritten(reference!("move.jsonl"), |r: &Move| r.name.is_some()),
-        ),
-        (
+        without(reference!("move.jsonl"), "name", |r: &mut Move| {
+            r.name.take().is_some()
+        }),
+        without(
             reference!("behavior.jsonl"),
-            rewritten(reference!("behavior.jsonl"), |r: &Behavior| {
-                r.summary.is_some()
-            }),
+            "summary",
+            |r: &mut Behavior| r.summary.take().is_some(),
         ),
-    ];
-    for (text, written) in files {
-        assert_eq!(written, text);
+    ] {
+        assert_eq!(written, cut);
     }
 }
 

@@ -4,7 +4,8 @@
 //! its hand-written reference; with report-jobs' own environment, every
 //! declaration of `packs/` checked into its pack, and the facts those packs
 //! give, and stage 3's records derived from them, machines and moves
-//! included, equal to the reference.
+//! included, equal to the reference without the names and summaries stage
+//! 4 gives them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -25,9 +26,24 @@ use mental_model::{
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{Decorator, ExceptHandler, Expr, PySourceType, Stmt};
 use ruff_python_parser::parse_unchecked_source;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 const MARK: &str = "# $ ";
 const SITE_PACKAGES: &str = "lib/python3.12/site-packages";
+
+/// Asserts that `derived` are the records of `reference`, a stage 3 file of
+/// a reference, each with what stage 4 gives it cleared by `unnamed`.
+#[track_caller]
+fn assert_stage_3<T: DeserializeOwned + Serialize + Ord>(
+    derived: &[T],
+    reference: &str,
+    unnamed: fn(&mut T),
+) {
+    let mut records: Vec<T> = jsonl::read(reference).expect("the reference is canonical");
+    records.iter_mut().for_each(unnamed);
+    assert_eq!(jsonl::write(derived), jsonl::write(&records));
+}
 
 /// A project on disk, read the way `mentalc` reads it.
 #[derive(Clone)]
@@ -900,22 +916,21 @@ fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
         let reference = |name: &str| {
             fs::read_to_string(project.dir.join("model").join(name)).expect("the reference has it")
         };
-        assert_eq!(jsonl::write(&derived.entities), reference("entity.jsonl"));
+        assert_stage_3(&derived.entities, &reference("entity.jsonl"), |r| {
+            r.name = None;
+        });
         assert_eq!(jsonl::write(&derived.stores), reference("store.jsonl"));
-        assert_eq!(jsonl::write(&derived.ports), reference("port.jsonl"));
-        assert_eq!(
-            jsonl::write(&derived.state_vars),
-            reference("state_var.jsonl")
-        );
-        assert_eq!(
-            jsonl::write(&derived.predicates),
-            reference("predicate.jsonl")
-        );
-        assert_eq!(
-            jsonl::write(&derived.behaviors),
-            reference("behavior.jsonl")
-        );
-        assert_eq!(jsonl::write(&derived.moves), reference("move.jsonl"));
+        assert_stage_3(&derived.ports, &reference("port.jsonl"), |r| r.name = None);
+        assert_stage_3(&derived.state_vars, &reference("state_var.jsonl"), |r| {
+            r.name = None;
+        });
+        assert_stage_3(&derived.predicates, &reference("predicate.jsonl"), |r| {
+            r.name = None;
+        });
+        assert_stage_3(&derived.behaviors, &reference("behavior.jsonl"), |r| {
+            r.summary = None;
+        });
+        assert_stage_3(&derived.moves, &reference("move.jsonl"), |r| r.name = None);
         let anchors: Vec<Anchor> = jsonl::read::<Anchor>(&reference("anchors.jsonl"))
             .expect("the reference's anchors are canonical")
             .into_iter()
@@ -1099,7 +1114,7 @@ fn r4_the_claim_and_requeue_stuck_are_non_atomic_moves() {
         assert_eq!(unique, [&BTreeSet::from(["idempotency_key".to_owned()])]);
         let reference = fs::read_to_string(project.dir.join("model/move.jsonl"))
             .expect("the reference has its moves");
-        assert_eq!(jsonl::write(&derived.moves), reference);
+        assert_stage_3(&derived.moves, &reference, |r| r.name = None);
     });
 }
 

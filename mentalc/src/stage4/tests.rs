@@ -3,15 +3,16 @@ use std::collections::BTreeSet;
 use mental_extract::Mechanical;
 use std::collections::BTreeMap;
 
-use mental_model::{Anchor, Behavior, Code, Diagnostic, Id, Lines, Name, Predicate, jsonl};
+use mental_model::{
+    Anchor, Behavior, Code, Diagnostic, Id, Lines, Name, Predicate, Summary, Term, jsonl,
+};
 use proptest::prelude::*;
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
 use super::answer::{NamesAnswer, SummaryAnswer, VocabularyAnswer};
 use super::checks::tests::{
-    REFERENCE_NAMES, REFERENCE_VOCABULARY, SOURCES, derived, id, reference_summaries,
-    reference_terms,
+    AnswerLine, SOURCES, derived, id, reference_answers, reference_records, reference_terms,
 };
 use super::checks::{Check, Failure, check_summary};
 use super::schema::schema;
@@ -22,12 +23,8 @@ use super::{Finished, Stage4};
 use crate::cache::canonical;
 
 const ANCHORS: &str = include_str!("../../../examples/report-jobs/model/anchors.jsonl");
+const TERMS: &str = include_str!("../../../examples/report-jobs/model/term.jsonl");
 const README: &str = include_str!("../../../examples/report-jobs/README.md");
-/// A report-jobs source no entry point or store stands in.
-const DB: (&str, &str) = (
-    "src/app/db.py",
-    include_str!("../../../examples/report-jobs/src/app/db.py"),
-);
 const LOCK: &str = include_str!("../../prompts.lock");
 const TEMPLATES: [(&str, &str); 5] = [
     ("system.md", include_str!("../../prompts/system.md")),
@@ -59,7 +56,8 @@ fn anchored() -> Mechanical {
 
 /// report-jobs' sources, by path.
 fn files() -> Vec<(String, String)> {
-    (SOURCES.iter().chain([&DB]))
+    SOURCES
+        .iter()
         .map(|&(path, text)| (path.to_owned(), text.to_owned()))
         .collect()
 }
@@ -531,21 +529,25 @@ fn stage() -> Stage4 {
     Stage4::new(&id("reports"), &anchored(), &files(), Some(README))
 }
 
-/// report-jobs' vocabulary as a right answer gives it.
-fn vocabulary() -> Value {
-    let terms: Vec<Value> = (REFERENCE_VOCABULARY.iter())
-        .map(|&(term, sense, path, quote)| {
-            json!({"term": term, "sense": sense, "path": path, "quote": quote})
-        })
-        .collect();
-    json!({"terms": terms})
+/// The line of `answers.jsonl` about `subject`.
+fn line(subject: &[Id]) -> AnswerLine {
+    let found = reference_answers()
+        .into_iter()
+        .find(|line| line.subject == subject);
+    found.expect("answers.jsonl has a line about the subject of every task")
 }
 
-fn summary(answer: &SummaryAnswer) -> Value {
-    let cases: Vec<Value> = (answer.cases.iter())
-        .map(|case| json!({"name": case.name, "guard": case.guard, "reaches": case.reaches}))
-        .collect();
-    json!({"cases": cases})
+/// The right answer to `task`: its line of `answers.jsonl`, of its role,
+/// or its unit's line for a repair.
+fn right(task: &Task) -> Value {
+    let line = line(&task.subject);
+    assert!(task.role == Role::Repair || line.role == task.role);
+    line.answer
+}
+
+/// report-jobs' vocabulary as a right answer gives it.
+fn vocabulary() -> Value {
+    line(&[id("reports")]).answer
 }
 
 /// The names answer giving each of `named`, a record and its name.
@@ -556,30 +558,11 @@ fn names(named: &[(&str, &str)]) -> Value {
     json!({"names": given})
 }
 
-fn reference_name(record: &Id) -> &'static str {
-    let found = REFERENCE_NAMES
-        .iter()
-        .find(|(named, _)| *named == record.as_str());
-    found.unwrap().1
-}
-
-/// The right answer to a task about `subject`: the vocabulary of the
-/// system, a behavior's summary, or the names of records.
-fn right(subject: &[Id]) -> Value {
-    if subject == [id("reports")] {
-        return vocabulary();
-    }
-    let summaries = reference_summaries();
-    if let Some((_, answer)) = summaries
-        .iter()
-        .find(|(behavior, _)| subject == std::slice::from_ref(behavior))
-    {
-        return summary(answer);
-    }
-    let named: Vec<(&str, &str)> = (subject.iter())
-        .map(|record| (record.as_str(), reference_name(record)))
-        .collect();
-    names(&named)
+/// The name `answers.jsonl` gives `record`.
+fn reference_name(record: &str) -> String {
+    let mut answer: NamesAnswer = serde_json::from_value(line(&[id(record)]).answer).unwrap();
+    assert_eq!(answer.names.len(), 1, "a names line holds one name");
+    answer.names.remove(0).text
 }
 
 /// Stage 4 of report-jobs once its vocabulary is accepted.
@@ -604,7 +587,7 @@ fn finish_rightly(mut stage: Stage4) -> Result<Finished, Vec<Diagnostic>> {
             return stage.finish();
         }
         for task in &round {
-            let accepted = stage.accept(task, &right(&task.subject));
+            let accepted = stage.accept(task, &right(task));
             assert_eq!(messages(&accepted.failures), Vec::<String>::new());
         }
     }
@@ -685,32 +668,45 @@ fn the_second_round_holds_every_name_and_every_summary() {
     assert_eq!(stage.ready_tasks(), expected);
 }
 
+/// Every round answered from `answers.jsonl` passes its checks the first
+/// time, and stage 4 gives the names, summaries and terms the reference
+/// holds, each term with its anchor.
 #[test]
-fn the_reference_answers_give_every_name_summary_and_term() {
+fn r5_the_reference_answers_pass_and_give_the_reference_records() {
     let finished = finish_rightly(stage()).unwrap();
-    assert_eq!(finished.terms.len(), REFERENCE_VOCABULARY.len());
-    let ids: Vec<&Id> = finished.terms.iter().map(|(term, _)| &term.id).collect();
-    assert!(ids.is_sorted(), "{ids:?}");
-    let vocabulary_call = canonical(&vocabulary()).1;
-    assert!(
-        (finished.terms.iter())
-            .all(|(term, anchor)| term.call == vocabulary_call && anchor.id == term.id)
-    );
-    assert_eq!(finished.names.len(), REFERENCE_NAMES.len());
-    let status = id(STATUS);
-    let text = reference_name(&status);
-    let expected = Name {
-        text: text.to_owned(),
-        call: canonical(&names(&[(STATUS, text)])).1,
+    let reference = reference_records();
+    let name_of = |id: &Id, name: &Option<Name>| {
+        let name = name
+            .clone()
+            .expect("the reference names every record stage 4 names");
+        (id.clone(), name)
     };
-    assert_eq!(finished.names[&status], expected);
-    assert_eq!(finished.summaries.len(), 6);
-    let get = &finished.summaries[&id(GET_REPORT)];
-    assert_eq!(get.call, canonical(&right(&[id(GET_REPORT)])).1);
-    assert_eq!(
-        get.cases[0].id,
-        id("reports/api/beh:get-report/case:report-found")
-    );
+    let names: BTreeMap<Id, Name> = (reference.entities.iter().map(|r| name_of(&r.id, &r.name)))
+        .chain(reference.ports.iter().map(|r| name_of(&r.id, &r.name)))
+        .chain(reference.state_vars.iter().map(|r| name_of(&r.id, &r.name)))
+        .chain(reference.predicates.iter().map(|r| name_of(&r.id, &r.name)))
+        .chain(reference.moves.iter().map(|r| name_of(&r.id, &r.name)))
+        .collect();
+    assert_eq!(finished.names, names);
+    let summaries: BTreeMap<Id, Summary> = (reference.behaviors.into_iter())
+        .map(|b| {
+            (
+                b.id,
+                b.summary.expect("the reference summarizes every behavior"),
+            )
+        })
+        .collect();
+    assert_eq!(finished.summaries, summaries);
+    let anchors: BTreeMap<Id, Anchor> = (jsonl::read::<Anchor>(ANCHORS).unwrap().into_iter())
+        .map(|anchor| (anchor.id.clone(), anchor))
+        .collect();
+    let terms: Vec<(Term, Anchor)> = (jsonl::read::<Term>(TERMS).unwrap().into_iter())
+        .map(|term| {
+            let anchor = anchors[&term.id].clone();
+            (term, anchor)
+        })
+        .collect();
+    assert_eq!(finished.terms, terms);
 }
 
 #[test]
@@ -737,8 +733,8 @@ fn a_failed_answer_becomes_a_repair_naming_the_check_and_assignment() {
 fn two_failures_then_a_right_answer_succeeds() {
     let mut stage = named_stage();
     fail_get_report(&mut stage, 2);
-    let right = right(&[id(GET_REPORT)]);
     let task = ready(&stage, GET_REPORT);
+    let right = right(&task);
     assert_eq!(task.role, Role::Repair);
     let accepted = stage.accept(&task, &right);
     assert_eq!(accepted.items, [(task.key, right)]);
@@ -749,8 +745,9 @@ fn two_failures_then_a_right_answer_succeeds() {
 fn three_failures_then_a_right_answer_succeeds() {
     let mut stage = named_stage();
     fail_get_report(&mut stage, 3);
-    let right = right(&[id(GET_REPORT)]);
-    let accepted = stage.accept(&ready(&stage, GET_REPORT), &right);
+    let task = ready(&stage, GET_REPORT);
+    let right = right(&task);
+    let accepted = stage.accept(&task, &right);
     assert_eq!(messages(&accepted.failures), Vec::<String>::new());
     let finished = finish_rightly(stage).unwrap();
     assert_eq!(
@@ -809,15 +806,15 @@ fn name_key(record: &str) -> String {
 #[test]
 fn a_packed_answer_missing_a_name_repairs_only_that_name() {
     let mut stage = named_stage();
-    let database = reference_name(&id(DATABASE));
-    let updated_at = reference_name(&id(UPDATED_AT));
-    let answer = names(&[(DATABASE, database), (UPDATED_AT, updated_at)]);
+    let database = reference_name(DATABASE);
+    let updated_at = reference_name(UPDATED_AT);
+    let answer = names(&[(DATABASE, &database), (UPDATED_AT, &updated_at)]);
     let accepted = stage.accept(&packed(&[DATABASE, STATUS, UPDATED_AT]), &answer);
     assert_eq!(
         accepted.items,
         [
-            (name_key(DATABASE), names(&[(DATABASE, database)])),
-            (name_key(UPDATED_AT), names(&[(UPDATED_AT, updated_at)])),
+            (name_key(DATABASE), names(&[(DATABASE, &database)])),
+            (name_key(UPDATED_AT), names(&[(UPDATED_AT, &updated_at)])),
         ]
     );
     assert_eq!(
@@ -836,17 +833,17 @@ fn a_packed_answer_missing_a_name_repairs_only_that_name() {
     let repair = render_repair(&packed(&[STATUS]), &names(&[]), &accepted.failures);
     assert_eq!(ready(&stage, STATUS), repair);
     let finished = finish_rightly(stage).unwrap();
-    let call_of_its_own = canonical(&names(&[(DATABASE, database)])).1;
+    let call_of_its_own = canonical(&names(&[(DATABASE, &database)])).1;
     assert_eq!(finished.names[&id(DATABASE)].call, call_of_its_own);
 }
 
 #[test]
 fn an_extra_id_in_a_packed_answer_fails_the_ids_check() {
     let mut stage = named_stage();
-    let database = reference_name(&id(DATABASE));
-    let status = reference_name(&id(STATUS));
+    let database = reference_name(DATABASE);
+    let status = reference_name(STATUS);
     let extra = "reports/db/store:report";
-    let answer = names(&[(DATABASE, database), (STATUS, status), (extra, "Reports")]);
+    let answer = names(&[(DATABASE, &database), (STATUS, &status), (extra, "Reports")]);
     let accepted = stage.accept(&packed(&[DATABASE, STATUS]), &answer);
     let keys: Vec<&str> = accepted.items.iter().map(|(key, _)| key.as_str()).collect();
     assert_eq!(keys, [name_key(DATABASE), name_key(STATUS)]);

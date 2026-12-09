@@ -1,0 +1,18 @@
+{"id":"reports/term:bucket","sense":"The S3 bucket report files are uploaded to.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:csv","sense":"The format of a report's file: one row per order.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:cutoff","sense":"The time before which a running report's last update makes it stuck.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:date-range","sense":"The start and end dates a report covers, at most 366 days apart.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:done","sense":"Built and uploaded, with the URL of its file.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:failed","sense":"Given up on after the upload failed on every retry.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:idempotency-key","sense":"The key a client sends so that asking twice creates one report.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:order","sense":"A sale, with the date it was created and its total, that reports list.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:pending","sense":"Waiting for a worker to build it.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:queue","sense":"Where report tasks wait for a worker.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:report","sense":"A request for a CSV of the orders between two dates, and the file built for it.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:report-status","sense":"Where a report is in its life: pending, running, done or failed.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:requeue","sense":"To queue a report's task again.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:retry","sense":"Another try at building a report, by the worker or by an operator.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:running","sense":"Claimed by a worker that is building it.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:s3","sense":"The object store report files are uploaded to.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:stuck","sense":"Running for more than 15 minutes since its last update.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}
+{"id":"reports/term:webhook","sense":"An address told when a report is done, if one is set.","call":"fda41a8ce7954687d4bc37ba88942724fc38e4ac93048f977bbf999405d7c57f"}

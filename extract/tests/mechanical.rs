@@ -1,13 +1,17 @@
 //! Stage 3 through the public API, on the facts of each hand-written
 //! reference: what it derives equals the stage 3 records written beside
-//! them, byte for byte. Java's facts feed the same code as Python's.
+//! them, without the names and summaries stage 4 gives them, byte for
+//! byte. Java's facts feed the same code as Python's.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use mental_extract::{Facts, Guards, mechanical};
-use mental_model::{Anchor, External, Id, IsolationLevel, Kind, Package, Stored, jsonl};
+use mental_model::{
+    Anchor, Behavior, Entity, External, Id, IsolationLevel, Kind, Move, Package, Port, Predicate,
+    StateVar, Stored, jsonl,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -24,6 +28,18 @@ fn text(dir: &Path, name: &str) -> String {
 
 fn records<T: DeserializeOwned + Serialize + Ord>(dir: &Path, name: &str) -> Vec<T> {
     jsonl::read(&text(dir, name)).unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
+/// The file `name` in `dir` as stage 3 writes it: each record with what
+/// stage 4 gives it cleared by `unnamed`.
+fn without_stage_4<T: DeserializeOwned + Serialize + Ord>(
+    dir: &Path,
+    name: &str,
+    unnamed: fn(&mut T),
+) -> String {
+    let mut records: Vec<T> = records(dir, name);
+    records.iter_mut().for_each(unnamed);
+    jsonl::write(&records)
 }
 
 /// Derives stage 3 from the facts of `example`'s reference and compares
@@ -66,23 +82,32 @@ fn check_stage_3_of(example: &str, (pin, module, name): (&str, &str, &str)) {
         ..Facts::default()
     };
     let derived = mechanical(&facts, &records(&dir, "site.jsonl"));
-    assert_eq!(jsonl::write(&derived.entities), text(&dir, "entity.jsonl"));
+    assert_eq!(
+        jsonl::write(&derived.entities),
+        without_stage_4(&dir, "entity.jsonl", |r: &mut Entity| r.name = None)
+    );
     assert_eq!(jsonl::write(&derived.stores), text(&dir, "store.jsonl"));
-    assert_eq!(jsonl::write(&derived.ports), text(&dir, "port.jsonl"));
+    assert_eq!(
+        jsonl::write(&derived.ports),
+        without_stage_4(&dir, "port.jsonl", |r: &mut Port| r.name = None)
+    );
     assert_eq!(
         jsonl::write(&derived.state_vars),
-        text(&dir, "state_var.jsonl")
+        without_stage_4(&dir, "state_var.jsonl", |r: &mut StateVar| r.name = None)
     );
     assert_eq!(jsonl::write(&derived.machines), text(&dir, "machine.jsonl"));
     assert_eq!(
         jsonl::write(&derived.predicates),
-        text(&dir, "predicate.jsonl")
+        without_stage_4(&dir, "predicate.jsonl", |r: &mut Predicate| r.name = None)
     );
     assert_eq!(
         jsonl::write(&derived.behaviors),
-        text(&dir, "behavior.jsonl")
+        without_stage_4(&dir, "behavior.jsonl", |r: &mut Behavior| r.summary = None)
     );
-    assert_eq!(jsonl::write(&derived.moves), text(&dir, "move.jsonl"));
+    assert_eq!(
+        jsonl::write(&derived.moves),
+        without_stage_4(&dir, "move.jsonl", |r: &mut Move| r.name = None)
+    );
     let stage_3: Vec<Anchor> = anchors
         .into_iter()
         .filter(|anchor| {
