@@ -1,6 +1,7 @@
 """alpha's principles review, kept in git notes on the trees it reviewed.
 
-The review runs once, before work reaches main (alpha's spec, R9 and R10).
+The review runs before work reaches main, and at the checkpoints a
+full-track plan marks (alpha's spec, R8.9, R9 and R10).
 Reviewing a tree adds a note to that tree object under refs/notes/alpha-review.
 The last review is HEAD's tree's, else the newer of the first noted tree
 in the branch's history since main and the newest note recorded for the
@@ -226,6 +227,10 @@ def _names(root: Path, old: str, new: str) -> list[str]:
 
 
 ANSWERS = ".claude/alpha/project.json"
+# execute copies a build's ledger lines into it word for word, after the review.
+BUILD_LOG = re.compile(
+    r"docs/alpha/(features|bug-fixes|refactorings|perf)/[^/]+/build-log\.md"
+)
 STEP_RECORDS = ("status", "branch")  # what alpha adopt start and done write
 
 
@@ -276,11 +281,11 @@ def _only_alphas_records(root: Path, old: str, new: str) -> bool:
 
 def files_to_review(root: Path, last_tree: str | None) -> list[str]:
     """What the branch changed since main, and since the last review if any,
-    leaving out each file whose content is alpha's render, and the answers
-    when only alpha's own records in them changed."""
+    leaving out each file whose content is alpha's render, each build log,
+    and the answers when only alpha's own records in them changed."""
     head = tree_of(root, "HEAD")
     base = tree_of(root, main_base(root))
-    files = _names(root, base, head)
+    files = [f for f in _names(root, base, head) if not BUILD_LOG.fullmatch(f)]
     if last_tree is not None:
         since = set(_names(root, last_tree, head))
         files = [f for f in files if f in since]
