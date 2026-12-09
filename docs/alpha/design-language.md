@@ -52,7 +52,7 @@ Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regu
 
 ## Icons and imagery
 
-Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M; the icon is the M alone over the ball. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. A video embedded in a page sits in a 16 px frame with a hairline border, and nothing is laid over it but a play button in accent.
+Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M: [logo.svg](../images/logo.svg) on light backgrounds and [logo-dark.svg](../images/logo-dark.svg) on dark ones, both without a ground of their own. The icon is the M alone over the ball on a dark-background tile, [icon.svg](../images/icon.svg), for a favicon or an app icon. The logo files are used as they are: not redrawn, recolored or set in another font. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. A video embedded in a page sits in a 16 px frame with a hairline border, and nothing is laid over it but a play button in accent.
 
 ## Diagrams and charts
 
