@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 use mental_model::{
     Anchor, Behavior, BuildUnit, Checker, Definition, Edge, EdgeWhen, Entity, EntityKind, Evidence,
-    External, Id, IsolationFrom, IsolationLevel, Lines, Lock, Machine, Move, Node, NodeKind,
-    Origin, Outcome, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Python,
-    PythonFrom, Reason, Site, SiteKind, Source, StandsFor, StateVar, Store, Transition,
-    TransitionFrom, Verdict, Written, jsonl,
+    External, Guard, Id, IsolationFrom, IsolationLevel, Lines, Lock, Machine, Move, Name, Node,
+    NodeKind, Origin, Outcome, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom,
+    Python, PythonFrom, Reason, Site, SiteKind, Source, StandsFor, StateVar, Store, Summary,
+    SummaryCase, Term, Transition, TransitionFrom, Verdict, Written, jsonl,
 };
 
 fn id(text: &str) -> Id {
@@ -774,4 +774,99 @@ fn evidence_of_every_kind() {
         name: None,
     }];
     insta::assert_snapshot!(written(&records), @r#"{"id":"reports/worker/beh:generate-report/move:callee-s-commit-0","closes":"reports/worker/beh:generate-report/n:callee-s-commit-0","nodes":["reports/worker/beh:generate-report/n:callee-s-commit-0"],"verdict":"guarded","evidence":[{"isolation":{"level":"serializable","from":{"setting":"reports/unit:reports/setting:sqlalchemy-isolation-level"},"raises":{"package":{"pin":"reports/unit:reports/pin:sqlalchemy"},"module":"sqlalchemy.exc","name":"OperationalError"}}},{"lock":{"node":"reports/worker/beh:generate-report/n:callee-s-get"}},{"conditional":{"node":"reports/worker/beh:generate-report/n:callee-s-query-update"}},{"version":{"field":"version","raises":{"package":{"pin":"reports/unit:reports/pin:sqlalchemy"},"module":"sqlalchemy.orm.exc","name":"StaleDataError"}}}]}"#);
+}
+
+/// The hash stage 4 records as the `call` of an accepted answer.
+const CALL: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+fn name(text: &str) -> Name {
+    Name {
+        text: text.to_owned(),
+        call: CALL.to_owned(),
+    }
+}
+
+/// Stage 4's names: the field comes last, after the record's own.
+#[test]
+fn names_on_an_entity_and_a_predicate() {
+    let entities = [Entity {
+        id: id("reports/worker"),
+        kind: EntityKind::Service {
+            unit: id("reports/unit:reports"),
+        },
+        name: Some(name("Report worker")),
+    }];
+    insta::assert_snapshot!(written(&entities), @r#"{"id":"reports/worker","kind":{"service":{"unit":"reports/unit:reports"}},"name":{"text":"Report worker","call":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}}"#);
+    let predicates = [Predicate {
+        id: id("reports/worker/pred:app-tasks-generate-report-condition-report-is-none"),
+        from: PredicateFrom::Obligation(fact(
+            "ob:app-tasks-generate-report-condition-report-is-none",
+        )),
+        name: Some(name("report-missing")),
+    }];
+    insta::assert_snapshot!(written(&predicates), @r#"{"id":"reports/worker/pred:app-tasks-generate-report-condition-report-is-none","from":{"obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-is-none"},"name":{"text":"report-missing","call":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}}"#);
+}
+
+/// A summary with a guarded case and the otherwise case, which has no guard.
+#[test]
+fn a_behavior_with_a_summary() {
+    let worker = "reports/worker/beh:generate-report";
+    let pred = |slug: &str| Guard::Pred(id(&format!("reports/worker/pred:{slug}")));
+    let reaches = |slugs: &[&str]| -> BTreeSet<Id> {
+        slugs
+            .iter()
+            .map(|slug| id(&format!("{worker}/n:{slug}")))
+            .collect()
+    };
+    let records = [Behavior {
+        id: id(worker),
+        port: id("reports/worker/port:generate-report"),
+        nodes: vec![node(
+            worker,
+            "callee-s-get",
+            NodeKind::Read,
+            StandsFor::Effect(fact("effect:app-tasks-generate-report-callee-s-get")),
+        )],
+        edges: [edge(worker, None, Some("callee-s-get"), None)].into(),
+        summary: Some(Summary {
+            call: CALL.to_owned(),
+            cases: vec![
+                SummaryCase {
+                    id: id(&format!("{worker}/case:upload-fails")),
+                    name: "upload fails".to_owned(),
+                    guard: Some(Guard::And(vec![
+                        Guard::Not(Box::new(pred(
+                            "app-tasks-generate-report-condition-report-is-none",
+                        ))),
+                        pred("app-tasks-generate-report-callee-s3-put-object-raises-clienterror"),
+                    ])),
+                    reaches: reaches(&["callee-s-get", "callee-s3-put-object"]),
+                },
+                SummaryCase {
+                    id: id(&format!("{worker}/case:otherwise")),
+                    name: "otherwise".to_owned(),
+                    guard: None,
+                    reaches: reaches(&["callee-s-get"]),
+                },
+            ],
+        }),
+    }];
+    insta::assert_snapshot!(written(&records), @r#"{"id":"reports/worker/beh:generate-report","port":"reports/worker/port:generate-report","nodes":[{"id":"reports/worker/beh:generate-report/n:callee-s-get","kind":"read","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-get"}],"edges":[{"to":"reports/worker/beh:generate-report/n:callee-s-get"}],"summary":{"call":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","cases":[{"id":"reports/worker/beh:generate-report/case:upload-fails","name":"upload fails","guard":"!reports/worker/pred:app-tasks-generate-report-condition-report-is-none & reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror","reaches":["reports/worker/beh:generate-report/n:callee-s-get","reports/worker/beh:generate-report/n:callee-s3-put-object"]},{"id":"reports/worker/beh:generate-report/case:otherwise","name":"otherwise","reaches":["reports/worker/beh:generate-report/n:callee-s-get"]}]}}"#);
+}
+
+#[test]
+fn terms() {
+    let term = |slug: &str, sense: &str| Term {
+        id: id(&format!("reports/term:{slug}")),
+        sense: sense.to_owned(),
+        call: CALL.to_owned(),
+    };
+    let records = [
+        term("stuck", "a report left running past its deadline"),
+        term("report", "a CSV of orders for a date range"),
+    ];
+    insta::assert_snapshot!(written(&records), @r#"
+    {"id":"reports/term:report","sense":"a CSV of orders for a date range","call":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}
+    {"id":"reports/term:stuck","sense":"a report left running past its deadline","call":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}
+    "#);
 }

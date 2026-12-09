@@ -425,7 +425,7 @@ fn parent_and_kind_of_every_stage_3_id() {
 /// Stage 4's kinds: a case lies under its behavior, a term under the
 /// system.
 #[test]
-fn f4_case_and_term_ids_parse_and_name_their_parent() {
+fn case_and_term_ids_parse_and_name_their_parent() {
     let cases = [
         (
             "reports/worker/beh:generate-report/case:upload-fails",

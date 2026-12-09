@@ -123,7 +123,7 @@ fn rewritten<T: serde::de::DeserializeOwned + Serialize + Ord>(
 /// Stage 3 writes no name and no summary, so its files keep their bytes:
 /// only `format.json` tells format 4 from format 3.
 #[test]
-fn f4_a_record_without_a_name_writes_no_name_field() {
+fn a_record_without_a_name_writes_no_name_field() {
     macro_rules! reference {
         ($file:literal) => {
             include_str!(concat!("../../../../examples/report-jobs/model/", $file))
@@ -194,7 +194,7 @@ fn read_behavior(text: &str) -> String {
 }
 
 #[test]
-fn f4_a_summary_case_round_trips_with_and_without_a_guard() {
+fn a_summary_case_round_trips_with_and_without_a_guard() {
     let text = summarized(&format!(
         "{{\"call\":\"c0ffee\",\"cases\":[\
          {{\"id\":\"{BEHAVIOR}/case:upload-fails\",\"name\":\"upload fails\",\
@@ -234,7 +234,7 @@ fn f4_a_summary_case_round_trips_with_and_without_a_guard() {
 /// A guard is read through its parser, so a guard the parser would not
 /// accept fails with the parser's own message and is never normalized.
 #[test]
-fn f4_a_summary_case_guard_reads_only_its_canonical_text() {
+fn a_summary_case_guard_reads_only_its_canonical_text() {
     let case = |guard: &str| {
         summarized(&format!(
             "{{\"call\":\"c0ffee\",\"cases\":[{{\"id\":\"{BEHAVIOR}/case:skip\",\
@@ -256,7 +256,7 @@ fn f4_a_summary_case_guard_reads_only_its_canonical_text() {
 }
 
 #[test]
-fn f4_an_unknown_field_in_a_summary_fails_to_read() {
+fn an_unknown_field_in_a_summary_fails_to_read() {
     let case = format!(
         "{{\"id\":\"{BEHAVIOR}/case:skip\",\"name\":\"skip\",\"reaches\":[\"{BEHAVIOR}/n:exit\"]"
     );
