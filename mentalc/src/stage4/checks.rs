@@ -23,7 +23,7 @@ pub(crate) enum Check {
     /// Each case holds on some path.
     Witness,
     /// A case lists each effect, call and exit all its paths reach, and no
-    /// other.
+    /// other, and all its paths leave the behavior the same ways.
     Agreement,
     /// Every node some path reaches is listed by a case, and a case lists a
     /// condition, loop or handler only where its paths reach it.
@@ -316,11 +316,26 @@ fn must_agree(kind: NodeKind) -> bool {
 }
 
 /// A case that lists an effect, call or exit some of its paths miss, or
-/// leaves out one all of them reach.
+/// leaves out one all of them reach, and one whose paths leave the
+/// behavior in different ways.
 fn agreement(behavior: &Behavior, reach: &Reach, cases: &[Checked]) -> Vec<Failure> {
     let mut failures = Vec::new();
     let possible = cases.iter().filter(|checked| !checked.condition.is_false());
     for Checked { case, condition } in possible {
+        for (leaving, exit) in reach.exits() {
+            let hit = condition.and(exit);
+            let miss = condition.and_not(exit);
+            if !hit.is_false() && !miss.is_false() {
+                let message = format_args!(
+                    "case `{}` leaves by {leaving} under `{}` but not under `{}`; split it into a \
+                     case that leaves that way and one that does not",
+                    case.name,
+                    reach.witness(&hit),
+                    reach.witness(&miss)
+                );
+                failures.push(failure(Check::Agreement, Some(&case.id), message));
+            }
+        }
         for node in behavior.nodes.iter().filter(|node| must_agree(node.kind)) {
             let (id, name) = (&node.id, &case.name);
             let hit = condition.and(reach.reach(id));

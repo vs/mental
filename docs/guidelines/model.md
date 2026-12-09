@@ -215,7 +215,7 @@ Each module's unit tests sit in a `tests.rs` beside it (`id/tests.rs`, `guard/te
 
 #### M23. The guard checker has a brute-force oracle
 
-- **Rule:** a test-only walk of a behavior under each of its 2^n assignments is the specification: a property test over random behaviors of up to six nodes checks that the BDD's `feasible` and every node's reach condition agree with the walk on every assignment, and that a summary made from the walk's partition of paths passes every check; every reported witness must really be a gap (no guard true) or an overlap (two or more true).
+- **Rule:** a test-only walk of a behavior under each of its 2^n assignments is the specification: a property test over random behaviors of up to six steps (conditions, loops, and effects that raise up to two exceptions) checks that the BDD's `feasible`, every node's reach condition and every way of leaving agree with the walk on every assignment, and that a summary made from the walk's partition of paths, by the nodes each visits and the way it leaves, passes every check; every reported witness must really be a gap (no guard true) or an overlap (two or more true).
 - **Why:** clever code needs an independent oracle, and witnesses must be checked, not just verdicts.
 - **Source:** [boolean_expression `bdd.rs` L755-L800][be-bdd]; [biodivine fixed-seed fuzzing][bd-fuzz].
 - **Enforced by:** property test; mutation testing.

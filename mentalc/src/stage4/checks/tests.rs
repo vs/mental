@@ -7,7 +7,7 @@ use mental_model::{
 };
 use proptest::prelude::*;
 
-use super::reach::Reach;
+use super::reach::{Leaving, Reach};
 use super::{Check, Failure, check_summary};
 use crate::stage4::answer::{CaseAnswer, SummaryAnswer};
 
@@ -161,49 +161,60 @@ fn create_report_summary(create: &Subject) -> SummaryAnswer {
 /// `retry <id>`: a missing report or one not `FAILED` raises; else it is
 /// set back to `PENDING` and queued, which may fail.
 fn retry_summary() -> (Subject, SummaryAnswer) {
-    let retry = subject(
-        "reports/command/beh:retry",
-        "reports/command/pred:app-cli-retry-",
-    );
-    let requeued = [
-        "callee-s-get",
-        "condition-report-is-none",
-        "condition-report-status-reportstatus-failed",
-        "write-receiver-report-status",
-        "callee-s-commit",
-        "callee-generate-report-delay",
-    ];
+    let retry = retry();
+    let [missing, not_failed] = RETRY_REFUSED;
     let answer = retry.answer(&[
-        (
-            "report missing",
-            "$condition-report-is-none",
-            &["callee-s-get", "condition-report-is-none", "exit-raise-0"],
-        ),
-        (
-            "not failed",
-            "!$condition-report-is-none & $condition-report-status-reportstatus-failed",
-            &[
-                "callee-s-get",
-                "condition-report-is-none",
-                "condition-report-status-reportstatus-failed",
-                "exit-raise-1",
-            ],
-        ),
+        missing,
+        not_failed,
         (
             "queueing fails",
             "!$condition-report-is-none & !$condition-report-status-reportstatus-failed \
              & $callee-generate-report-delay-raises-operationalerror",
-            &requeued,
+            REQUEUED,
         ),
         (
             "requeued",
             "!$condition-report-is-none & !$condition-report-status-reportstatus-failed \
              & !$callee-generate-report-delay-raises-operationalerror",
-            &requeued,
+            REQUEUED,
         ),
     ]);
     (retry, answer)
 }
+
+fn retry() -> Subject {
+    subject(
+        "reports/command/beh:retry",
+        "reports/command/pred:app-cli-retry-",
+    )
+}
+
+const RETRY_REFUSED: [Written; 2] = [
+    (
+        "report missing",
+        "$condition-report-is-none",
+        &["callee-s-get", "condition-report-is-none", "exit-raise-0"],
+    ),
+    (
+        "not failed",
+        "!$condition-report-is-none & $condition-report-status-reportstatus-failed",
+        &[
+            "callee-s-get",
+            "condition-report-is-none",
+            "condition-report-status-reportstatus-failed",
+            "exit-raise-1",
+        ],
+    ),
+];
+
+const REQUEUED: &[&str] = &[
+    "callee-s-get",
+    "condition-report-is-none",
+    "condition-report-status-reportstatus-failed",
+    "write-receiver-report-status",
+    "callee-s-commit",
+    "callee-generate-report-delay",
+];
 
 /// The scheduler's `requeue-stuck`: one send, so one case, which has to be
 /// the otherwise case, as no predicate is there to write a guard with.
@@ -547,6 +558,20 @@ const WRONG_SUMMARIES: &[Wrong] = &[
         Check::Agreement,
     ),
     (
+        "a case merging paths that leave by an exception and by returning",
+        retry,
+        &[
+            RETRY_REFUSED[0],
+            RETRY_REFUSED[1],
+            (
+                "requeued or not",
+                "!$condition-report-is-none & !$condition-report-status-reportstatus-failed",
+                REQUEUED,
+            ),
+        ],
+        Check::Agreement,
+    ),
+    (
         "a case leaving out an exit all its paths reach",
         get_report,
         &[FOUND, ("report missing", MISSING.1, FOUND.2)],
@@ -666,11 +691,87 @@ fn each_wrong_summary_fails_its_check_with_an_assignment() {
             );
             let named = assignments(&failure.message);
             assert!(!named.is_empty(), "{label}: no assignment in {failure:?}");
-            for assignment in named {
-                let keys: BTreeSet<String> = assignment.into_keys().collect();
-                assert_eq!(keys, subject.predicate_ids(), "{label}: {failure:?}");
+            for assignment in &named {
+                let keys: BTreeSet<&String> = assignment.keys().collect();
+                let ids = subject.predicate_ids();
+                assert_eq!(keys, ids.iter().collect(), "{label}: {failure:?}");
             }
+            verify_claims(&subject, &subject.answer(cases), failure, &named);
         }
+    }
+}
+
+/// What a failure of agreement or coverage says of the assignments it
+/// names, in order: the text of the node or way of leaving it names, and
+/// whether each assignment reaches it.
+fn claim(failure: &Failure) -> Option<(&str, &'static [bool])> {
+    let message = failure.message.as_str();
+    let quoted = |after: &str| message.split_once(after)?.1.split('`').next();
+    let between = |after: &str| message.split_once(after)?.1.split_once(" under `");
+    if !matches!(failure.check, Check::Agreement | Check::Coverage) {
+        None
+    } else if let Some((leaving, _)) = between(" leaves by ") {
+        Some((leaving, &[true, false]))
+    } else if let Some(node) = quoted(" reaches `") {
+        Some((node, &[true, false]))
+    } else if let Some(node) = quoted(" leaves out `") {
+        Some((node, &[true]))
+    } else if message.starts_with("coverage: no case lists `") {
+        Some((quoted(" lists `")?, &[true]))
+    } else {
+        Some((quoted(" lists `")?, &[false]))
+    }
+}
+
+/// Checks that each assignment `failure` names falls among the paths of
+/// the case it names, or of the whole behavior when it names none, and
+/// reaches the node or takes the way of leaving its message names as the
+/// message says.
+fn verify_claims(
+    subject: &Subject,
+    answer: &SummaryAnswer,
+    failure: &Failure,
+    named: &[BTreeMap<String, bool>],
+) {
+    let Some((target, reaches)) = claim(failure) else {
+        return;
+    };
+    let predicates: Vec<&Predicate> = subject.predicates.iter().collect();
+    let reach = Reach::new(&subject.behavior, &predicates);
+    let bdd = match reach
+        .exits()
+        .iter()
+        .find(|(way, _)| way.to_string() == target)
+    {
+        Some((_, exit)) => exit,
+        None => reach.reach(&id(target)),
+    };
+    let guards: Vec<(&str, Option<Guard>)> = answer
+        .cases
+        .iter()
+        .map(|case| (case.name.as_str(), case.guard.parse().ok()))
+        .collect();
+    let blamed = failure
+        .message
+        .split_once("case `")
+        .and_then(|(before, rest)| {
+            let name = rest.split('`').next()?;
+            (!before.ends_with("no ")).then_some(name)
+        });
+    let mut ids: Vec<&Id> = subject.predicates.iter().map(|p| &p.id).collect();
+    ids.sort();
+    assert_eq!(named.len(), reaches.len(), "{failure:?}");
+    for (assignment, &reached) in named.iter().zip(reaches) {
+        let valuation = BddValuation::new(ids.iter().map(|id| assignment[id.as_str()]).collect());
+        let holds_for = |name: &str| match guards.iter().find(|(case, _)| *case == name) {
+            Some((_, Some(guard))) => holds(guard, assignment),
+            _ => !guards
+                .iter()
+                .any(|(_, guard)| guard.as_ref().is_some_and(|g| holds(g, assignment))),
+        };
+        assert!(reach.feasible().eval_in(&valuation), "{failure:?}");
+        assert!(blamed.is_none_or(holds_for), "{failure:?}");
+        assert_eq!(bdd.eval_in(&valuation), reached, "{failure:?}");
     }
 }
 
@@ -792,16 +893,20 @@ fn a_raises_edge_with_no_predicate_is_a_variable_no_guard_can_name() {
         ],
     };
     let failures = failed(check_summary(&behavior, &[&timeout], &answer));
-    let [failure] = failures.as_slice() else {
-        panic!("not one failure: {failures:#?}")
-    };
-    assert_eq!(failure.check, Check::Agreement);
-    assert!(
-        failure.message.contains(
-            "under `t/beh:b/n:call raises amqp.AmqpException=true, t/pred:timeout=false`"
+    let raised = "t/beh:b/n:call raises amqp.AmqpException=true, t/pred:timeout=false";
+    let not_raised = "t/beh:b/n:call raises amqp.AmqpException=false, t/pred:timeout=false";
+    let splits = [
+        format!("leaves by returning under `{not_raised}` but not under `{raised}`"),
+        format!(
+            "leaves by raising `amqp.AmqpException` under `{raised}` but not under `{not_raised}`"
         ),
-        "{failure:?}"
-    );
+        format!("reaches `t/beh:b/n:write` under `{not_raised}` but not under `{raised}`"),
+    ];
+    assert_eq!(failures.len(), splits.len(), "{failures:#?}");
+    for (failure, split) in failures.iter().zip(&splits) {
+        assert_eq!(failure.check, Check::Agreement);
+        assert!(failure.message.contains(split.as_str()), "{failure:?}");
+    }
 }
 
 #[test]
@@ -818,38 +923,65 @@ fn a_behavior_with_no_predicates_has_one_path_its_messages_name_as_such() {
     }
 }
 
-/// What a node of a random behavior does. A target is a later node, or
-/// out of the behavior when it is the count of nodes; a condition's `yes`
-/// is `None` when its true edge is missing, a dead end no exit is reached
-/// from.
+/// What a step of a random behavior does. A target is a later step, or
+/// out of the behavior when it is the count of steps.
 enum Step {
+    /// A condition on `predicate`; `yes` is `None` when its true edge is
+    /// missing, a dead end no exit is reached from.
     Condition {
         predicate: usize,
         yes: Option<usize>,
         no: usize,
     },
+    /// An effect, and for each exception it raises, in predicate order, the
+    /// predicate it is raised under and its target.
     Effect {
         next: usize,
-        raises: Option<(usize, usize)>,
+        raises: Vec<(usize, usize)>,
     },
+    /// A loop that turns under `predicate` into its body, one effect whose
+    /// edge goes back to the loop, and whose `done` edge goes to `done`.
+    Loop { predicate: usize, done: usize },
 }
 
 fn id(text: &str) -> Id {
     Id::parse(text).unwrap()
 }
 
+/// Predicate k's ID, padded so that ID order is the order of k.
 fn predicate_id(index: usize) -> Id {
-    id(&format!("t/pred:p{index}"))
+    id(&format!("t/pred:p{index:02}"))
 }
 
+/// The node of step k, or of a loop's body at its [`body_index`].
 fn node_id(index: usize) -> Id {
     id(&format!("t/beh:b/n:n{index}"))
 }
 
-/// The steps of a random behavior from `specs`: for each node, its kind (0
-/// a condition, 1 an effect, 2 an effect that may raise), where its two
-/// edges go, as offsets past it, and whether its true edge is missing.
-fn random_steps(specs: &[(u8, u8, u8, bool)]) -> Vec<Step> {
+/// The index of loop step `at`'s body: past the steps and out, so that it
+/// names no other node.
+fn body_index(count: usize, at: usize) -> usize {
+    count + 1 + at
+}
+
+fn node_index(node: &Id) -> usize {
+    node.as_str().rsplit_once(":n").unwrap().1.parse().unwrap()
+}
+
+/// The exception raised under predicate k.
+fn exception(predicate: usize) -> External {
+    External {
+        package: Package::Stdlib,
+        module: "m".to_owned(),
+        name: format!("E{predicate}"),
+    }
+}
+
+/// The steps of a random behavior from `specs`: for each step, its kind (0
+/// a condition, 1 an effect, 2 and 3 an effect that may raise one or two
+/// exceptions, 4 a loop), where its edges go, as offsets past it, and
+/// whether a condition's true edge is missing.
+fn random_steps(specs: &[(u8, u8, u8, u8, bool)]) -> Vec<Step> {
     let count = specs.len();
     let target = |at: usize, offset: u8| at + 1 + usize::from(offset) % (count - at);
     let mut predicates = 0;
@@ -860,7 +992,7 @@ fn random_steps(specs: &[(u8, u8, u8, bool)]) -> Vec<Step> {
     specs
         .iter()
         .enumerate()
-        .map(|(at, &(kind, first, second, dead))| match kind {
+        .map(|(at, &(kind, first, second, third, dead))| match kind {
             0 => Step::Condition {
                 predicate: fresh(),
                 yes: (!dead).then(|| target(at, first)),
@@ -868,17 +1000,26 @@ fn random_steps(specs: &[(u8, u8, u8, bool)]) -> Vec<Step> {
             },
             1 => Step::Effect {
                 next: target(at, first),
-                raises: None,
+                raises: Vec::new(),
             },
-            _ => Step::Effect {
+            2 => Step::Effect {
                 next: target(at, first),
-                raises: Some((fresh(), target(at, second))),
+                raises: vec![(fresh(), target(at, second))],
+            },
+            3 => Step::Effect {
+                next: target(at, first),
+                raises: vec![(fresh(), target(at, second)), (fresh(), target(at, third))],
+            },
+            _ => Step::Loop {
+                predicate: fresh(),
+                done: target(at, first),
             },
         })
         .collect()
 }
 
 fn random_behavior(steps: &[Step]) -> (Behavior, Vec<Predicate>) {
+    let count = steps.len();
     let mut nodes = Vec::new();
     let mut predicates = Vec::new();
     let mut edges = BTreeSet::from([Edge {
@@ -889,12 +1030,14 @@ fn random_behavior(steps: &[Step]) -> (Behavior, Vec<Predicate>) {
     let mut edge = |from: usize, to: usize, when: Option<EdgeWhen>| {
         edges.insert(Edge {
             from: Some(node_id(from)),
-            to: (to < steps.len()).then(|| node_id(to)),
+            to: (to != count).then(|| node_id(to)),
             when,
         });
     };
+    let effect = |at: usize| StandsFor::Effect(id(&format!("t/effect:e{at}")));
     for (at, step) in steps.iter().enumerate() {
-        let (kind, stands_for, decides) = match step {
+        let mut decides = BTreeSet::new();
+        let (kind, stands_for) = match step {
             Step::Condition { predicate, yes, no } => {
                 let obligation = id(&format!("t/ob:o{at}"));
                 predicates.push(Predicate {
@@ -906,35 +1049,44 @@ fn random_behavior(steps: &[Step]) -> (Behavior, Vec<Predicate>) {
                     edge(at, *yes, Some(EdgeWhen::True));
                 }
                 edge(at, *no, Some(EdgeWhen::False));
-                let decides = BTreeSet::from([predicate_id(*predicate)]);
-                (
-                    NodeKind::Condition,
-                    StandsFor::Obligation(obligation),
-                    decides,
-                )
+                decides.insert(predicate_id(*predicate));
+                (NodeKind::Condition, StandsFor::Obligation(obligation))
             }
             Step::Effect { next, raises } => {
                 edge(at, *next, None);
-                let mut decides = BTreeSet::new();
-                if let Some((predicate, to)) = raises {
-                    let exception = External {
-                        package: Package::Stdlib,
-                        module: "m".to_owned(),
-                        name: format!("E{predicate}"),
-                    };
+                for &(predicate, to) in raises {
                     predicates.push(Predicate {
-                        id: predicate_id(*predicate),
+                        id: predicate_id(predicate),
                         from: PredicateFrom::Raises {
                             node: node_id(at),
-                            exception: exception.clone(),
+                            exception: exception(predicate),
                         },
                         name: None,
                     });
-                    edge(at, *to, Some(EdgeWhen::Raises(exception)));
-                    decides.insert(predicate_id(*predicate));
+                    edge(at, to, Some(EdgeWhen::Raises(exception(predicate))));
+                    decides.insert(predicate_id(predicate));
                 }
-                let effect = StandsFor::Effect(id(&format!("t/effect:e{at}")));
-                (NodeKind::Write, effect, decides)
+                (NodeKind::Write, effect(at))
+            }
+            Step::Loop { predicate, done } => {
+                let body = body_index(count, at);
+                predicates.push(Predicate {
+                    id: predicate_id(*predicate),
+                    from: PredicateFrom::Turns(node_id(at)),
+                    name: None,
+                });
+                edge(at, body, Some(EdgeWhen::Iterate));
+                edge(at, *done, Some(EdgeWhen::Done));
+                edge(body, at, None);
+                decides.insert(predicate_id(*predicate));
+                nodes.push(Node {
+                    id: node_id(body),
+                    kind: NodeKind::Write,
+                    stands_for: effect(body),
+                    decides: BTreeSet::new(),
+                });
+                let obligation = id(&format!("t/ob:o{at}"));
+                (NodeKind::Loop, StandsFor::Obligation(obligation))
             }
         };
         nodes.push(Node {
@@ -954,28 +1106,38 @@ fn random_behavior(steps: &[Step]) -> (Behavior, Vec<Predicate>) {
     (behavior, predicates)
 }
 
-/// The oracle (M23): the nodes the walk under `bits`, bit k the value of
-/// predicate k, visits, and whether it leaves the behavior.
-fn walk(steps: &[Step], bits: u32) -> (BTreeSet<usize>, bool) {
-    let holds = |predicate: &usize| bits >> predicate & 1 == 1;
+/// The oracle (M23): under `bits`, bit k the value of predicate k, the
+/// nodes the walk visits and how it leaves the behavior, `None` at a dead
+/// end. A loop turns at most once: its body's edge back goes where `done`
+/// goes.
+fn walk(steps: &[Step], bits: u32) -> (BTreeSet<usize>, Option<Leaving>) {
+    let holds = |predicate: usize| bits >> predicate & 1 == 1;
     let mut visited = BTreeSet::new();
     let mut at = 0;
     while at < steps.len() {
         visited.insert(at);
         at = match &steps[at] {
-            Step::Condition { predicate, yes, no } if holds(predicate) => match yes {
+            Step::Condition { predicate, yes, no } if holds(*predicate) => match yes {
                 Some(to) => *to,
-                None => return (visited, false),
+                None => return (visited, None),
             },
             Step::Condition { no, .. } => *no,
-            Step::Effect {
-                raises: Some((predicate, to)),
-                ..
-            } if holds(predicate) => *to,
-            Step::Effect { next, .. } => *next,
+            Step::Effect { next, raises } => match raises.iter().find(|(p, _)| holds(*p)) {
+                Some(&(predicate, to)) if to == steps.len() => {
+                    return (visited, Some(Leaving::Raises(exception(predicate))));
+                }
+                Some(&(_, to)) => to,
+                None => *next,
+            },
+            Step::Loop { predicate, done } => {
+                if holds(*predicate) {
+                    visited.insert(body_index(steps.len(), at));
+                }
+                *done
+            }
         };
     }
-    (visited, true)
+    (visited, Some(Leaving::Return))
 }
 
 fn one_or(mut operands: Vec<Guard>, join: fn(Vec<Guard>) -> Guard) -> Guard {
@@ -1004,7 +1166,10 @@ fn minterm(bits: u32, count: usize) -> Guard {
 proptest! {
     #[test]
     fn a_summary_from_the_full_partition_of_paths_always_passes(
-        specs in prop::collection::vec((0u8..3, any::<u8>(), any::<u8>(), any::<bool>()), 1..=6),
+        specs in prop::collection::vec(
+            (0u8..5, any::<u8>(), any::<u8>(), any::<u8>(), any::<bool>()),
+            1..=6,
+        ),
         otherwise in any::<bool>(),
     ) {
         let steps = random_steps(&specs);
@@ -1012,23 +1177,27 @@ proptest! {
         let count = predicates.len();
         let predicates: Vec<&Predicate> = predicates.iter().collect();
         let reach = Reach::new(&behavior, &predicates);
-        let mut paths: BTreeMap<BTreeSet<usize>, Vec<u32>> = BTreeMap::new();
+        let mut paths: BTreeMap<(BTreeSet<usize>, Leaving), Vec<u32>> = BTreeMap::new();
         for bits in 0..1u32 << count {
-            let (visited, ends) = walk(&steps, bits);
+            let (visited, leaving) = walk(&steps, bits);
             let valuation = BddValuation::new((0..count).map(|p| bits >> p & 1 == 1).collect());
-            prop_assert_eq!(reach.feasible().eval_in(&valuation), ends);
-            for (at, node) in behavior.nodes.iter().enumerate() {
-                prop_assert_eq!(reach.reach(&node.id).eval_in(&valuation), visited.contains(&at));
+            prop_assert_eq!(reach.feasible().eval_in(&valuation), leaving.is_some());
+            for node in &behavior.nodes {
+                let visits = visited.contains(&node_index(&node.id));
+                prop_assert_eq!(reach.reach(&node.id).eval_in(&valuation), visits);
             }
-            if ends {
-                paths.entry(visited).or_default().push(bits);
+            for (way, exit) in reach.exits() {
+                prop_assert_eq!(exit.eval_in(&valuation), leaving.as_ref() == Some(way));
+            }
+            if let Some(leaving) = leaving {
+                paths.entry((visited, leaving)).or_default().push(bits);
             }
         }
         let last = paths.len() - 1;
         let cases = paths
             .iter()
             .enumerate()
-            .map(|(k, (visited, minterms))| CaseAnswer {
+            .map(|(k, ((visited, _), minterms))| CaseAnswer {
                 name: format!("path {k}"),
                 guard: if (otherwise || count == 0) && k == last {
                     String::new()

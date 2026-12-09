@@ -1,13 +1,15 @@
-//! The condition under which each node of a behavior is reached, over its
-//! predicates, as a reduced ordered BDD (specification 9.2). The walk counts
-//! a loop as zero or one turn: an edge back into a loop goes where the
-//! loop's `done` edge goes.
+//! The condition under which each node of a behavior is reached, and each
+//! way of leaving it taken, over its predicates, as a reduced ordered BDD
+//! (specification 9.2). The walk counts a loop as zero or one turn: an edge
+//! back into a loop goes where the loop's `done` edge goes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use biodivine_lib_bdd::{Bdd, BddVariable, BddVariableSet};
-use mental_model::{Behavior, Edge, EdgeWhen, Guard, Id, Node, NodeKind, Predicate, PredicateFrom};
+use mental_model::{
+    Behavior, Edge, EdgeWhen, External, Guard, Id, Node, NodeKind, Predicate, PredicateFrom,
+};
 
 /// A behavior's reach conditions. Its variables are its predicates, in ID
 /// order, then one for each `raises` edge whose node decides no predicate
@@ -19,7 +21,42 @@ pub(crate) struct Reach {
     names: Vec<String>,
     predicates: BTreeMap<Id, BddVariable>,
     nodes: BTreeMap<Id, Bdd>,
+    exits: BTreeMap<Leaving, Bdd>,
     feasible: Bdd,
+}
+
+/// A way of leaving a behavior, each a distinct exit: the edge that leaves
+/// carries no exception, the exception of a `raise` no fact names, or its
+/// own exception.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Leaving {
+    Return,
+    Raise,
+    Raises(External),
+}
+
+impl Leaving {
+    fn of(edge: &Edge) -> Leaving {
+        match &edge.when {
+            Some(EdgeWhen::Raises(exception)) => Leaving::Raises(exception.clone()),
+            Some(EdgeWhen::Raise) => Leaving::Raise,
+            None | Some(EdgeWhen::True | EdgeWhen::False | EdgeWhen::Iterate | EdgeWhen::Done) => {
+                Leaving::Return
+            }
+        }
+    }
+}
+
+impl fmt::Display for Leaving {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Leaving::Return => f.write_str("returning"),
+            Leaving::Raise => f.write_str("raising an exception no fact names"),
+            Leaving::Raises(exception) => {
+                write!(f, "raising `{}.{}`", exception.module, exception.name)
+            }
+        }
+    }
 }
 
 /// A value for each variable of a behavior, by name.
@@ -55,7 +92,7 @@ impl Reach {
         let mut redirected = Vec::new();
         for edge in &behavior.edges {
             if edge.from.is_none() {
-                redirected.push((None, edge.to.as_ref(), walk.variables.mk_true()));
+                redirected.push((None, edge, walk.variables.mk_true()));
             }
         }
         for node in &behavior.nodes {
@@ -64,7 +101,10 @@ impl Reach {
                 redirected.push((Some(&node.id), walk.target(edge, &back), condition));
             }
         }
-        let (nodes, feasible) = walk.propagate(&redirected);
+        let (nodes, exits) = walk.propagate(&redirected);
+        let feasible = exits
+            .values()
+            .fold(walk.variables.mk_false(), |any, exit| any.or(exit));
         assert!(
             !feasible.is_false(),
             "stage 3 gives every behavior a path to an exit"
@@ -78,8 +118,14 @@ impl Reach {
                 .map(|(id, (_, variable))| (id.clone(), variable))
                 .collect(),
             nodes,
+            exits,
             feasible,
         }
+    }
+
+    /// The condition under which the behavior is left each way it can be.
+    pub(crate) fn exits(&self) -> &BTreeMap<Leaving, Bdd> {
+        &self.exits
     }
 
     /// The condition under which `node`, a node of the behavior, is reached.
@@ -117,8 +163,9 @@ impl Reach {
         }
     }
 
-    /// One assignment under which `condition` holds: the first in the BDD's
-    /// order, so as few variables true as the condition allows.
+    /// One assignment under which `condition` holds: the BDD's
+    /// lexicographically first, false before true in variable order, which
+    /// need not set the fewest variables true.
     pub(crate) fn witness(&self, condition: &Bdd) -> Assignment {
         let valuation = condition
             .first_valuation()
@@ -133,10 +180,11 @@ impl Reach {
     }
 }
 
-/// An edge as the walk takes it: from a node, or into the behavior; to a
-/// node, or out of it, once an edge back into a loop goes where the loop's
-/// `done` edge goes; and the condition it is taken under from its node.
-type Redirected<'b> = (Option<&'b Id>, Option<&'b Id>, Bdd);
+/// An edge as the walk takes it: from a node, or into the behavior; the
+/// edge whose end it goes to, itself or, for an edge back into a loop, the
+/// edge the loop's `done` edge leads on to; and the condition it is taken
+/// under from its node.
+type Redirected<'b> = (Option<&'b Id>, &'b Edge, Bdd);
 
 /// The behavior as the walk reads it: its nodes and their outgoing edges
 /// by ID, and the variable each fork is taken under.
@@ -253,14 +301,18 @@ impl<'b> Walk<'b> {
     }
 
     /// The edges that go back into a node on the way to them, found by a
-    /// depth-first search from the entry. Each goes into a loop.
+    /// depth-first search from the entry, then from each loop, then from
+    /// each other node, so that a loop body no path reaches is still
+    /// entered through its loop. Each goes into a loop.
     fn back_edges(&self) -> BTreeSet<&'b Edge> {
         let behavior = self.behavior;
         let entries = behavior.edges.iter().filter(|edge| edge.from.is_none());
         let roots = entries.filter_map(|edge| edge.to.as_ref());
+        let mut starts: Vec<&Node> = behavior.nodes.iter().collect();
+        starts.sort_by_key(|node| node.kind != NodeKind::Loop);
         let mut on_path: BTreeMap<&Id, bool> = BTreeMap::new();
         let mut back = BTreeSet::new();
-        for root in roots.chain(behavior.nodes.iter().map(|node| &node.id)) {
+        for root in roots.chain(starts.into_iter().map(|node| &node.id)) {
             if on_path.contains_key(root) {
                 continue;
             }
@@ -292,11 +344,11 @@ impl<'b> Walk<'b> {
         back
     }
 
-    /// Where the walk takes `edge`: where it goes, or, for an edge back
-    /// into a loop, where that loop's `done` edge is taken.
-    fn target(&self, edge: &'b Edge, back: &BTreeSet<&'b Edge>) -> Option<&'b Id> {
+    /// The edge whose end the walk takes `edge` to: itself, or, for an
+    /// edge back into a loop, the one that loop's `done` edge leads on to.
+    fn target(&self, edge: &'b Edge, back: &BTreeSet<&'b Edge>) -> &'b Edge {
         if !back.contains(edge) {
-            return edge.to.as_ref();
+            return edge;
         }
         let looped = edge.to.as_ref().expect("an edge back goes to a node");
         let done = self
@@ -307,25 +359,28 @@ impl<'b> Walk<'b> {
         self.target(done, back)
     }
 
-    /// Each node's reach condition and `feasible`, from `redirected`, the
-    /// edges as the walk takes them, which hold no cycle: a node is passed
-    /// on once every edge into it has been.
-    fn propagate(&self, redirected: &[Redirected<'b>]) -> (BTreeMap<Id, Bdd>, Bdd) {
+    /// Each node's reach condition and each way of leaving's, from
+    /// `redirected`, the edges as the walk takes them, which hold no cycle:
+    /// a node is passed on once every edge into it has been.
+    fn propagate(
+        &self,
+        redirected: &[Redirected<'b>],
+    ) -> (BTreeMap<Id, Bdd>, BTreeMap<Leaving, Bdd>) {
         let mut reach: BTreeMap<&Id, Bdd> = self
             .nodes
             .keys()
             .map(|id| (*id, self.variables.mk_false()))
             .collect();
         let mut waiting: BTreeMap<&Id, usize> = BTreeMap::new();
-        for (_, to, _) in redirected {
-            if let Some(to) = to {
+        for (_, edge, _) in redirected {
+            if let Some(to) = &edge.to {
                 *waiting.entry(to).or_default() += 1;
             }
         }
         let unentered = self.nodes.keys().filter(|id| !waiting.contains_key(*id));
         let mut ready: Vec<Option<&Id>> = vec![None];
         ready.extend(unentered.map(|id| Some(*id)));
-        let mut feasible = self.variables.mk_false();
+        let mut exits: BTreeMap<Leaving, Bdd> = BTreeMap::new();
         let mut passed = 0;
         while let Some(from) = ready.pop() {
             let here = match from {
@@ -335,10 +390,13 @@ impl<'b> Walk<'b> {
                 }
                 None => self.variables.mk_true(),
             };
-            for (_, to, condition) in redirected.iter().filter(|(source, ..)| *source == from) {
+            for (_, edge, condition) in redirected.iter().filter(|(source, ..)| *source == from) {
                 let taken = here.and(condition);
-                let Some(to) = to else {
-                    feasible = feasible.or(&taken);
+                let Some(to) = &edge.to else {
+                    let exit = exits
+                        .entry(Leaving::of(edge))
+                        .or_insert_with(|| self.variables.mk_false());
+                    *exit = exit.or(&taken);
                     continue;
                 };
                 let into = reach
@@ -350,7 +408,7 @@ impl<'b> Walk<'b> {
                     .expect("every edge into a node is counted");
                 *left -= 1;
                 if *left == 0 {
-                    ready.push(Some(*to));
+                    ready.push(Some(to));
                 }
             }
         }
@@ -363,6 +421,6 @@ impl<'b> Walk<'b> {
             .into_iter()
             .map(|(id, bdd)| (id.clone(), bdd))
             .collect();
-        (reach, feasible)
+        (reach, exits)
     }
 }
