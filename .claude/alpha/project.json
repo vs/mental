@@ -729,71 +729,71 @@
   },
   "design_language": {
     "defined": true,
-    "character": "Warm, quiet and precise: warm paper-white neutrals, one copper accent, hairline borders, depth only for floating panels; dense, tool-like layouts with monospace for anything the machine produced (IDs, values, traces).",
+    "character": "Warm, quiet and precise, taken from the logo: a green ball of yarn beside the word Mental. Two themes of one temperature: warm paper for light, warm graphite for dark (a wet stone, with panels as the places where it has dried). One green accent, hairline borders, depth only for floating panels; dense, tool-like layouts with monospace for anything the machine produced (IDs, values, traces).",
     "colors": [
       {
         "name": "background",
-        "value": "#fdfcfa",
-        "use": "page and diagram background"
+        "value": "#f5f2ea",
+        "use": "page and diagram background in the light theme: warm paper"
       },
       {
         "name": "surface",
-        "value": "#f3f2f0",
+        "value": "#ece8dd",
         "use": "panels and groups, such as a system boundary in a diagram"
       },
       {
         "name": "raised",
-        "value": "#ffffff",
+        "value": "#fffdf8",
         "use": "boxes and cards: components, records, steps"
       },
       {
         "name": "inset",
-        "value": "#f7f6f4",
+        "value": "#f0ece2",
         "use": "code blocks and terminal output"
       },
       {
         "name": "text",
-        "value": "#262521",
-        "use": "titles and body text"
+        "value": "#121211",
+        "use": "titles and body text; the page background of the dark theme"
       },
       {
         "name": "muted-text",
-        "value": "#696960",
+        "value": "#625f55",
         "use": "secondary labels, captions, annotations"
       },
       {
         "name": "line",
-        "value": "#d8d5d0",
+        "value": "#d9d4c6",
         "use": "hairline borders, dividers and arrows"
       },
       {
         "name": "accent",
-        "value": "#b35017",
-        "use": "the subject of a diagram, the path being explained, primary actions"
+        "value": "#3daf6a",
+        "use": "the green of the logo's yarn: fills of primary actions and of the subject, in both themes, with `text` on top"
       },
       {
         "name": "accent-fill",
-        "value": "#f6ebe3",
-        "use": "the fill behind an accented element"
+        "value": "#ddf2e5",
+        "use": "the fill behind an accented or selected element"
       },
       {
         "name": "accent-text",
-        "value": "#9a4310",
-        "use": "accented text and links"
+        "value": "#1c7a44",
+        "use": "accented text, links, and the outline of the subject of a diagram"
       },
       {
         "name": "success",
-        "value": "#517734",
+        "value": "#1c7a44",
         "use": "fixed, passed, matched"
       },
       {
         "name": "warning",
-        "value": "#886914",
+        "value": "#8a6a10",
         "use": "a preemption, an assumption, a heuristic match"
       },
       {
         "name": "danger",
-        "value": "#b7493f",
+        "value": "#c2493d",
         "use": "a violation, an illegal write, a failed check"
       },
       {
@@ -802,15 +802,80 @@
         "use": "neutral highlights and notes"
       },
       {
+        "name": "dark-background",
+        "value": "#121211",
+        "use": "page background in the dark theme: warm graphite, a wet stone"
+      },
+      {
+        "name": "dark-surface",
+        "value": "#1d1d1b",
+        "use": "panels and groups in the dark theme: the stone where it has dried"
+      },
+      {
+        "name": "dark-raised",
+        "value": "#282826",
+        "use": "boxes and cards in the dark theme"
+      },
+      {
+        "name": "dark-inset",
+        "value": "#0c0c0b",
+        "use": "code blocks and terminal output in the dark theme"
+      },
+      {
+        "name": "dark-text",
+        "value": "#f4f3ef",
+        "use": "titles and body text in the dark theme; the word in the logo on dark"
+      },
+      {
+        "name": "dark-muted-text",
+        "value": "#a19f98",
+        "use": "secondary labels, captions, annotations in the dark theme"
+      },
+      {
+        "name": "dark-line",
+        "value": "#383835",
+        "use": "hairline borders, dividers and arrows in the dark theme"
+      },
+      {
+        "name": "dark-accent-fill",
+        "value": "#0c3a20",
+        "use": "the fill behind an accented or selected element in the dark theme; the gaps between threads in the logo"
+      },
+      {
+        "name": "dark-accent-text",
+        "value": "#5ccb87",
+        "use": "accented text and links in the dark theme"
+      },
+      {
+        "name": "dark-warning",
+        "value": "#e0b341",
+        "use": "warning in the dark theme"
+      },
+      {
+        "name": "dark-danger",
+        "value": "#e8796b",
+        "use": "danger in the dark theme"
+      },
+      {
+        "name": "dark-info",
+        "value": "#6fa8e8",
+        "use": "info in the dark theme"
+      },
+      {
+        "name": "logo-thread",
+        "value": "#46b773",
+        "use": "the threads that form the M in the logo's yarn ball; nowhere else"
+      },
+      {
         "name": "chart-series",
         "value": "oklch(68% .12 230), oklch(68% .12 145), oklch(70% .13 95), oklch(65% .14 45)",
         "use": "chart series 1 to 4, in that order"
       }
     ],
-    "typography": "Fixel Display SemiBold for headings, letter-spacing -0.025em; Fixel Text Regular for prose; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono",
+    "typography": "Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regular for prose and interface text; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono",
     "shape": "6 px corners on small elements, 9 px on controls, 12 px on cards and panels, 16 px on large frames; hairline low-contrast borders; flat by default, soft layered shadows only on floating panels and popovers; small uppercase labels used sparingly; 150 ms transitions",
-    "imagery": "Remix Icon line icons at 12 to 24 px",
-    "diagrams": "SVG source committed in docs/images/, light theme: groups are surface panels, components are raised boxes with a line-colored hairline, flows are muted arrows, the subject is in the accent; status colors only for findings (danger a violation, warning a preemption or assumption, success fixed); titles in Fixel, labels in Cascadia Mono; every image has alt text",
+    "imagery": "Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M; the icon is the M alone over the ball. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. Frames of the film sit in a 16 px frame with a hairline border, and nothing is laid over them but the accent play control.",
+    "diagrams": "SVG source committed in docs/images/, light theme: groups are surface panels, components are raised boxes with a line-colored hairline, flows are muted arrows, the subject has an accent-fill fill and an accent-text outline; status colors only for findings (danger a violation, warning a preemption or assumption, success fixed); titles in Archivo, labels in Cascadia Mono; every image has alt text",
     "source": "",
     "palette_check": "advise",
     "third_party": []

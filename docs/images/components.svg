@@ -2,18 +2,18 @@
   <title id="t">Three tools and what connects them</title>
   <desc id="d">mentalc compiles a repository and packs into a model, asking an LLM backend for judgment. mentalvm runs the model and produces traces and findings. mentaldbg holds the debug session and serves the viewer, the coding agent and the terminal. Products named Mental wrap all three tools and the viewer.</desc>
   <style>
-    .h { font-family: 'Fixel Display', system-ui, sans-serif; font-weight: 600; font-size: 15px; letter-spacing: -0.025em; fill: #262521; }
-    .m { font-family: 'Cascadia Mono', 'SF Mono', ui-monospace, monospace; font-weight: 500; font-size: 12px; fill: #696960; }
-    .box { fill: #ffffff; stroke: #d8d5d0; stroke-width: 1; }
-    .subject { fill: #f6ebe3; stroke: #b35017; stroke-width: 1.5; }
-    .flow { fill: none; stroke: #696960; stroke-width: 1.25; }
+    .h { font-family: 'Archivo', system-ui, sans-serif; font-weight: 700; font-size: 15px; letter-spacing: -0.02em; fill: #121211; }
+    .m { font-family: 'Cascadia Mono', 'SF Mono', ui-monospace, monospace; font-weight: 500; font-size: 12px; fill: #625f55; }
+    .box { fill: #fffdf8; stroke: #d9d4c6; stroke-width: 1; }
+    .subject { fill: #ddf2e5; stroke: #1c7a44; stroke-width: 1.5; }
+    .flow { fill: none; stroke: #625f55; stroke-width: 1.25; }
   </style>
   <defs>
     <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-      <path d="M0,0 L8,4 L0,8 z" fill="#696960"/>
+      <path d="M0,0 L8,4 L0,8 z" fill="#625f55"/>
     </marker>
   </defs>
-  <rect width="1000" height="430" fill="#fdfcfa"/>
+  <rect width="1000" height="430" fill="#f5f2ea"/>
 
   <text class="m" x="20" y="118">inputs</text>
   <rect class="box" x="20" y="128" width="170" height="74" rx="12"/>
@@ -24,7 +24,7 @@
   <text class="h" x="34" y="246">Packs</text>
   <text class="m" x="34" y="266">models of libraries</text>
 
-  <rect x="210" y="40" width="770" height="370" rx="16" fill="#f3f2f0" stroke="#d8d5d0"/>
+  <rect x="210" y="40" width="770" height="370" rx="16" fill="#ece8dd" stroke="#d9d4c6"/>
   <text class="h" x="230" y="68">Mental products</text>
   <text class="m" x="230" y="88">Mental for Claude Code · Mental for Codex · Mental Desktop: thin shells over the tools</text>
 
