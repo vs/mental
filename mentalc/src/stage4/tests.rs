@@ -875,6 +875,40 @@ fn an_extra_id_in_a_packed_answer_fails_the_ids_check() {
 }
 
 #[test]
+fn names_are_packed_size_to_a_task_where_the_first_of_each_was() {
+    let mut stage = named_stage();
+    let summary = ready(&stage, GET_REPORT);
+    let (database, status) = (ready(&stage, DATABASE), ready(&stage, STATUS));
+    let round = [
+        database.clone(),
+        summary.clone(),
+        status.clone(),
+        ready(&stage, UPDATED_AT),
+    ];
+    assert_eq!(stage.pack(round.to_vec(), 1), round);
+    assert_eq!(
+        stage.pack(round.to_vec(), 2),
+        [packed(&[DATABASE, STATUS]), summary, packed(&[UPDATED_AT])]
+    );
+    stage.accept(&database, &names(&[]));
+    let repair = ready(&stage, DATABASE);
+    assert_eq!(
+        stage.pack(vec![repair.clone(), status], 2),
+        [repair, packed(&[STATUS])],
+        "a repair is asked alone"
+    );
+}
+
+#[test]
+fn a_packed_task_is_about_each_of_its_names_units() {
+    let stage = named_stage();
+    let keys = stage.units(&packed(&[DATABASE, STATUS]));
+    assert_eq!(keys, [name_key(DATABASE), name_key(STATUS)]);
+    let summary = ready(&stage, GET_REPORT);
+    assert_eq!(stage.units(&summary), [summary.key]);
+}
+
+#[test]
 fn a_record_named_twice_fails_the_ids_check() {
     let mut stage = named_stage();
     let twice = names(&[(DATABASE, "Database"), (DATABASE, "Store")]);

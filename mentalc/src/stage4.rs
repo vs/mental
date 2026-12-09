@@ -51,6 +51,8 @@ pub struct Stage4 {
     units: BTreeMap<Id, Unit>,
     /// Set with the names' units, once the vocabulary is accepted.
     phrases: Option<Phrases>,
+    /// The accepted vocabulary's terms, which a packed names task shows.
+    glossary: Vec<Term>,
     /// Set when the vocabulary stands on its kept terms alone.
     warnings: Vec<Diagnostic>,
 }
@@ -123,6 +125,7 @@ impl Stage4 {
             kept: Vec::new(),
             units,
             phrases: None,
+            glossary: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -137,6 +140,48 @@ impl Stage4 {
         (self.units.values())
             .filter_map(Unit::asking)
             .cloned()
+            .collect()
+    }
+
+    /// `open`, tasks of [`Stage4::ready_tasks`], with the names first asked
+    /// packed `size` to a task, each pack where its first name was, so a
+    /// backend can ask them in one call. A repair stays alone, rendered
+    /// from its own unit.
+    ///
+    /// # Panics
+    ///
+    /// When `size` is 0.
+    #[must_use]
+    pub fn pack(&self, open: Vec<Task>, size: usize) -> Vec<Task> {
+        let names: Vec<Id> = (open.iter())
+            .filter(|task| task.role == Role::Name)
+            .flat_map(|task| task.subject.clone())
+            .collect();
+        let mut packs = (names.chunks(size))
+            .map(|records| render_names(records, &self.derived, &self.glossary));
+        let mut placed = 0;
+        (open.into_iter())
+            .filter_map(|task| {
+                if task.role != Role::Name {
+                    return Some(task);
+                }
+                let starts_a_pack = placed % size == 0;
+                placed += 1;
+                if starts_a_pack { packs.next() } else { None }
+            })
+            .collect()
+    }
+
+    /// The key of each unit `task` asks about: its own, or one per name of
+    /// a packed names task.
+    ///
+    /// # Panics
+    ///
+    /// When a subject of `task` has no unit.
+    #[must_use]
+    pub fn units(&self, task: &Task) -> Vec<String> {
+        (task.subject.iter())
+            .map(|subject| self.units.get(subject).expect(OPEN).task.key.clone())
             .collect()
     }
 
@@ -360,6 +405,7 @@ impl Stage4 {
         });
         self.units.extend(names.chain(summaries));
         self.phrases = Some(Phrases::new(&terms, derived));
+        self.glossary = terms;
     }
 
     fn accept_summary(&mut self, subject: &Id, answer: &Value) -> Accepted {

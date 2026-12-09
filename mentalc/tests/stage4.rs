@@ -698,3 +698,126 @@ fn r5_every_failed_call_is_repaired_or_reported() {
         assert_eq!(rerun.asked.cached, k - 1, "call {k} broken");
     }
 }
+
+/// A backend that asks 25 names a call, as `agent-cli` does, answering
+/// from `answers.jsonl`: the first packed answer is the right one changed
+/// by `first`, and each task it is asked is kept.
+struct Packing {
+    answers: BTreeMap<(Role, Vec<Id>), Value>,
+    first: Option<fn(&mut Vec<Value>)>,
+    asked: Vec<(Role, Vec<Id>)>,
+}
+
+impl Packing {
+    fn new(first: fn(&mut Vec<Value>)) -> Packing {
+        Packing {
+            answers: reference_answers(),
+            first: Some(first),
+            asked: Vec::new(),
+        }
+    }
+}
+
+impl Backend for Packing {
+    fn name(&self) -> &'static str {
+        "packing"
+    }
+
+    fn pack(&self) -> usize {
+        25
+    }
+
+    fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>) {
+        let attempts = round.iter().map(|task| {
+            self.asked.push((task.role, task.subject.clone()));
+            let answer = if task.role == Role::Name {
+                let mut names: Vec<Value> = (task.subject.iter())
+                    .flat_map(|record| {
+                        let line = &self.answers[&(Role::Name, vec![record.clone()])];
+                        line["names"].as_array().expect("a names line").clone()
+                    })
+                    .collect();
+                if let Some(change) = self.first.take() {
+                    change(&mut names);
+                }
+                json!({"names": names})
+            } else {
+                self.answers[&(task.unit_role(), task.subject.clone())].clone()
+            };
+            Attempt {
+                task: task.key.clone(),
+                outcome: Outcome::Answered(answer),
+                tokens: Tokens::default(),
+                cost_usd: 0.0,
+                model: None,
+            }
+        });
+        (attempts.collect(), Ok(()))
+    }
+}
+
+/// The calls of a build of report-jobs that packs its 53 names 25 to a
+/// call: the vocabulary, three packs and the 6 summaries.
+const PACKED_CALLS: usize = 1 + 3 + 6;
+
+/// Review Focus 3, end to end: a packed answer missing one name has only
+/// that name repaired; its neighbors are accepted, and cached, by the
+/// packed call, whose one ledger line lists every unit it asked.
+#[test]
+fn a_packed_call_missing_a_name_repairs_only_that_name() {
+    let mental = TempDir::new().unwrap();
+    let mut backend = Packing::new(|names| {
+        names.remove(1);
+    });
+    let ran = build(mental.path(), &derived(), Some(&mut backend)).unwrap();
+    assert_finished(&ran, &reference_finished());
+    assert_eq!(ran.asked.tasks, TASKS);
+    assert_eq!((ran.asked.calls, ran.asked.repairs), (PACKED_CALLS + 1, 1));
+    let lines = ledger(mental.path());
+    assert_eq!(lines.len(), ran.asked.calls);
+    let pack = &backend.asked[1].1;
+    let missing = pack[1].clone();
+    assert_eq!(pack.len(), 25);
+    let first = &lines[1];
+    assert_eq!((first.role, &first.records), (Role::Name, pack));
+    assert_eq!(first.units.len(), 25);
+    assert_eq!(first.items.len(), 24);
+    let failures: Vec<&str> = first.checks.iter().map(|c| c.failure.as_str()).collect();
+    assert_eq!(
+        failures,
+        [format!(
+            "IDs: the answer has no name for `{missing}`; name every record the task lists"
+        )]
+    );
+    let repairs: Vec<&(Role, Vec<Id>)> = (backend.asked.iter())
+        .filter(|(role, _)| *role == Role::Repair)
+        .collect();
+    assert_eq!(repairs, [&(Role::Repair, vec![missing])]);
+    let repair = lines.last().expect("the repair is the last call");
+    assert_eq!(repair.units, [first.units[1].clone()]);
+}
+
+/// Review Focus 3, end to end: an ID a packed answer was not asked fails
+/// the IDs check, visibly in the ledger, and costs no name a repair.
+#[test]
+fn an_extra_id_in_a_packed_call_fails_visibly_and_repairs_nothing() {
+    let mental = TempDir::new().unwrap();
+    let mut backend = Packing::new(|names| {
+        names.push(json!({"id": "reports/nowhere", "text": "Nowhere"}));
+    });
+    let ran = build(mental.path(), &derived(), Some(&mut backend)).unwrap();
+    assert_finished(&ran, &reference_finished());
+    assert_eq!((ran.asked.calls, ran.asked.repairs), (PACKED_CALLS, 0));
+    let lines = ledger(mental.path());
+    assert_eq!(lines.len(), PACKED_CALLS);
+    let first = &lines[1];
+    assert_eq!((first.units.len(), first.items.len()), (25, 25));
+    let failures: Vec<&str> = first.checks.iter().map(|c| c.failure.as_str()).collect();
+    assert_eq!(
+        failures,
+        [
+            "IDs: the answer names `reports/nowhere`, which the task does not list; name only \
+             the records it lists"
+        ]
+    );
+}

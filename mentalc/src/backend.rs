@@ -27,6 +27,12 @@ pub trait Backend {
     /// The backend's name, as the call ledger keeps it.
     fn name(&self) -> &'static str;
 
+    /// How many names it asks in one call, at least 1: the driver packs a
+    /// round's names into tasks of that many.
+    fn pack(&self) -> usize {
+        1
+    }
+
     /// One attempt at each task of `round`, in its order, until the backend
     /// cannot answer at all: then the attempts before, with the error, whose
     /// message says how to make it answer, so the driver keeps what the

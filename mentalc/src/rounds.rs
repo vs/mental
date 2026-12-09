@@ -30,7 +30,8 @@ pub struct Asked {
     pub cached: usize,
     /// The calls to the backend, repairs included.
     pub calls: usize,
-    /// The calls after a unit's first, a refused call's retry included.
+    /// The calls that ask a unit asked before, a refused call's retry
+    /// included.
     pub repairs: usize,
     pub tokens: u64,
     pub cost_usd: f64,
@@ -39,12 +40,12 @@ pub struct Asked {
 }
 
 /// Runs `stage` to its end: each round's tasks from `cache`, a cached
-/// answer checked again, and the rest from `backend`; with none, the build
-/// is offline, and a task the cache cannot settle is an error. Each call
-/// gets a line in `ledger`, after its answer is kept and before its
-/// accepted items are, so a record's `call` always names a line. When the
-/// backend stops partway through a round, the calls before are logged and
-/// kept first.
+/// answer checked again, and the rest from `backend`, its names packed as
+/// many to a call as it asks; with none, the build is offline, and a task
+/// the cache cannot settle is an error. Each call gets one line in
+/// `ledger`, after its answer is kept and before its accepted items are,
+/// so a record's `call` always names a line. When the backend stops
+/// partway through a round, the calls before are logged and kept first.
 ///
 /// # Errors
 ///
@@ -107,6 +108,7 @@ pub fn run(
         let backend = backend
             .as_deref_mut()
             .expect("an offline build stops at the first task the cache cannot settle");
+        let open = stage.pack(open, backend.pack());
         let (attempts, stopped) = backend.answer(&open);
         let given = match &stopped {
             Ok(()) => attempts.len() == open.len(),
@@ -122,7 +124,12 @@ pub fn run(
                 "a backend answers its round in order"
             );
             asked.calls += 1;
-            asked.repairs += usize::from(!called.insert(task.key.clone()));
+            let units = stage.units(task);
+            let mut again = false;
+            for unit in &units {
+                again |= !called.insert(unit.clone());
+            }
+            asked.repairs += usize::from(again);
             let tokens = attempt.tokens;
             asked.tokens += tokens.input + tokens.cached + tokens.output;
             asked.cost_usd += attempt.cost_usd;
@@ -132,7 +139,14 @@ pub fn run(
                 }
                 Outcome::Failed(reason) => (None, stage.fail(task, reason)),
             };
-            ledger.append(&line(task, &attempt, backend.name(), answer, &accepted))?;
+            ledger.append(&line(
+                task,
+                units,
+                &attempt,
+                backend.name(),
+                answer,
+                &accepted,
+            ))?;
             for (key, own) in &accepted.items {
                 cache.put(key, own)?;
             }
@@ -145,10 +159,12 @@ pub fn run(
     })
 }
 
-/// The ledger line of `attempt`, `backend`'s call to `task`, whose answer
-/// is kept under the hash `answer`, when it gave one, and gave `accepted`.
+/// The ledger line of `attempt`, `backend`'s call to `task` about `units`,
+/// whose answer is kept under the hash `answer`, when it gave one, and gave
+/// `accepted`.
 fn line(
     task: &Task,
+    units: Vec<String>,
     attempt: &Attempt,
     backend: &str,
     answer: Option<String>,
@@ -171,7 +187,7 @@ fn line(
             None => KnownBy::Requested,
         },
         template: template(task.role),
-        units: vec![task.key.clone()],
+        units,
         answer,
         items: items.collect(),
         records: task.subject.clone(),
