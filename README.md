@@ -1,5 +1,8 @@
 # Mental
 
+![Mental](docs/images/logo.svg#gh-light-mode-only)
+![Mental](docs/images/logo-dark.svg#gh-dark-mode-only)
+
 Mental compiles a repository into a **model of the system that you can run**. You play a scenario and get a trace of what happens, zoom into any step or out to the level above, search for races, and change something (add a load balancer, flip an assumption) to see what changes. A coding agent shares the same view.
 
 **Status:** design only; nothing is built yet. **Current focus:** building the model from one repository.
