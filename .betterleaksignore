@@ -20,3 +20,9 @@ examples/report-jobs-java/src/docker-compose.yml:generic-password:8
 examples/report-jobs-java/src/docker-compose.yml:generic-credential-uri:9
 # report-jobs-java sample system's local dev Postgres password, fixture data, not a real secret (review 2027-05-27)
 examples/report-jobs-java/src/docker-compose.yml:generic-password:41
+# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-09)
+mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_name_task.snap:generic-api-key:7
+# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-09)
+mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_summary_task_for_generate_report.snap:generic-api-key:7
+# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-09)
+mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_vocabulary_task.snap:generic-api-key:7
