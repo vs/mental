@@ -229,6 +229,7 @@ fn delivery_of_a_task_entry() {
             pack: &other,
         },
     ];
+    let kinds = rule_kinds(&packs);
     let work = Id::parse("app/unit:app/entry:task-app-work").unwrap();
     let ship = Id::parse("app/unit:app/entry:task-app-ship").unwrap();
     let route = Id::parse("app/unit:app/entry:route-app-get").unwrap();
@@ -238,12 +239,12 @@ fn delivery_of_a_task_entry() {
         (route, Id::parse("lib/rule:slot-route").unwrap()),
     ]);
     let of = |settings: &[Setting]| {
-        let found = deliveries(&packs, &slots, settings);
+        let found = deliveries(&kinds, &slots, settings);
         (found.get(&work).cloned(), found.len())
     };
     let other_ship = (ship.clone(), (Delivery::AtLeastOnce, None));
     assert_eq!(
-        deliveries(&packs, &slots, &[]),
+        deliveries(&kinds, &slots, &[]),
         BTreeMap::from([(work.clone(), (Delivery::AtMostOnce, None)), other_ship])
     );
     let set = acks("lib", "True");
@@ -258,7 +259,7 @@ fn delivery_of_a_task_entry() {
     );
     let elsewhere = acks("other", "True");
     assert_eq!(
-        deliveries(&packs, &slots, std::slice::from_ref(&elsewhere)),
+        deliveries(&kinds, &slots, std::slice::from_ref(&elsewhere)),
         BTreeMap::from([
             (work.clone(), (Delivery::AtMostOnce, None)),
             (ship, (Delivery::AtLeastOnce, Some(elsewhere.id.clone()))),

@@ -629,25 +629,15 @@ fn an_option_set_twice_gives_no_setting() {
 }
 
 /// Each task entry takes its slot's delivery, which a late-ack setting of
-/// the slot's pack decides for every task of that pack; written twice, it
-/// decides nothing, and no task has a delivery. A route has none.
+/// the slot's pack decides for every task of that pack. A route has none,
+/// and neither has a task defined twice, which is no entry.
 #[test]
 fn a_task_entry_takes_its_delivery_from_its_pack() {
-    let late_ack = FRAME.replace(
-        "member = \"acks\"\nvalue = \"assigned\"\n",
-        "member = \"acks\"\nvalue = \"assigned\"\nmeans = \"late-ack\"\n",
-    );
-    assert_ne!(late_ack, FRAME, "the declaration of `frame` sets `acks`");
-    let app = "from frame import App\n\napp = App()\n\n\n@app.task\ndef work():\n    pass\n\n\n@app.job\ndef queued():\n    pass\n\n\n@app.route(\"/x\")\ndef page():\n    pass\n";
-    let deliveries = |text: &str| {
-        analysed_with(&[("app.py", text)], &late_ack, true, false)
-            .0
-            .deliveries
-    };
     let work = Id::parse("fx/unit:fx/entry:task-app-work").unwrap();
     let queued = Id::parse("fx/unit:fx/entry:task-app-queued").unwrap();
+    let built = |text: &str| late_acked(text).0.deliveries;
     assert_eq!(
-        deliveries(app),
+        built(TASKS),
         BTreeMap::from([
             (work.clone(), (Delivery::AtMostOnce, None)),
             (queued.clone(), (Delivery::AtLeastOnce, None)),
@@ -655,18 +645,83 @@ fn a_task_entry_takes_its_delivery_from_its_pack() {
     );
     let acks = Some(Id::parse("fx/unit:fx/setting:frame-acks").unwrap());
     assert_eq!(
-        deliveries(&format!("{app}app.conf.acks = True\n")),
+        built(&format!("{TASKS}app.conf.acks = True\n")),
         BTreeMap::from([
             (work, (Delivery::AtLeastOnce, acks.clone())),
-            (queued, (Delivery::AtLeastOnce, acks)),
+            (queued.clone(), (Delivery::AtLeastOnce, acks)),
         ])
     );
     assert_eq!(
-        deliveries(&format!(
-            "{app}app.conf.acks = True\napp.conf.acks = False\n"
-        )),
-        BTreeMap::new()
+        built(&format!("{TASKS}\n\n@app.task\ndef work():\n    pass\n")),
+        BTreeMap::from([(queued, (Delivery::AtLeastOnce, None))])
     );
+}
+
+/// A late-ack setting set in more than one place, or to anything but a
+/// literal `True` or `False`, gives no task of its pack a delivery, as
+/// none is guessed, and fails the build with an error that names where it
+/// is set and asks for one literal.
+#[test]
+fn an_unclear_late_ack_is_an_error_and_gives_no_delivery() {
+    assert_eq!(
+        late_acked(&format!("{TASKS}app.conf.acks = True\n")).1,
+        Vec::<String>::new()
+    );
+    let (facts, repeated) = late_acked(&format!(
+        "{TASKS}app.conf.acks = True\napp.conf.acks = False\n"
+    ));
+    assert_eq!(facts.deliveries, BTreeMap::new());
+    assert_eq!(
+        repeated,
+        [
+            "None Some(\"app.py:19\") Error LateAckRepeated `acks` is set in more than one place, \
+             at `app.py:19` and `app.py:20`, so the model keeps none of them and no task of its \
+             library has a delivery; set `acks` once, to `True` or `False`"
+        ]
+    );
+    let (facts, unknown) = late_acked(&format!("{TASKS}ACKS = True\napp.conf.acks = ACKS\n"));
+    assert_eq!(facts.deliveries, BTreeMap::new());
+    assert_eq!(
+        unknown,
+        [
+            "Some(\"fx/unit:fx/setting:frame-acks\") None Error LateAckUnknown `acks` is set to \
+             `ACKS`, which is no literal `True` or `False`, so no task of its library has a \
+             delivery; set `acks` once, to `True` or `False`"
+        ]
+    );
+}
+
+/// An app with two tasks, by `@app.task` and `@app.job`, and a route.
+const TASKS: &str = "from frame import App\n\napp = App()\n\n\n@app.task\ndef work():\n    pass\n\n\n@app.job\ndef queued():\n    pass\n\n\n@app.route(\"/x\")\ndef page():\n    pass\n";
+
+/// The facts of `app.py`, with [`FRAME`]'s pack whose `acks` is the
+/// late-ack setting, and its problems, one per line: the record, the
+/// place, the severity, the code and the message.
+fn late_acked(app: &str) -> (Facts, Vec<String>) {
+    let late_ack = FRAME.replace(
+        "member = \"acks\"\nvalue = \"assigned\"\n",
+        "member = \"acks\"\nvalue = \"assigned\"\nmeans = \"late-ack\"\n",
+    );
+    assert_ne!(late_ack, FRAME, "the declaration of `frame` sets `acks`");
+    let (facts, gated) = analysed_with(&[("app.py", app)], &late_ack, true, false);
+    let problems = gated
+        .problems
+        .iter()
+        .map(|problem| {
+            let at = problem
+                .at
+                .as_ref()
+                .map(|at| format!("{}:{}", at.path, <[u32; 2]>::from(at.lines)[0]));
+            format!(
+                "{:?} {at:?} {:?} {:?} {}",
+                problem.id.as_ref().map(ToString::to_string),
+                problem.code.severity(),
+                problem.code,
+                problem.message
+            )
+        })
+        .collect();
+    (facts, problems)
 }
 
 /// No entry point reaches the reads, so `URL`, read with a default, is a

@@ -144,6 +144,7 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
             source: Source::Extractor,
         });
     }
+    one_late_ack(&rules).map_err(fail)?;
     rules.sort();
     Ok(Declared {
         package: name.clone(),
@@ -152,6 +153,35 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
         inert: toml.inert,
         rules,
     })
+}
+
+/// Fails when the late-ack settings of `rules` name more than one option:
+/// one option says when a package acknowledges a task's message.
+fn one_late_ack(rules: &[Rule]) -> Result<(), String> {
+    let late_acks: BTreeSet<&str> = rules
+        .iter()
+        .filter_map(|rule| {
+            if let RuleKind::Setting {
+                name,
+                means: Some(Means::LateAck),
+                ..
+            } = &rule.kind
+            {
+                Some(name.as_str())
+            } else {
+                None
+            }
+        })
+        .collect();
+    let late_acks: Vec<String> = late_acks.iter().map(|name| format!("`{name}`")).collect();
+    match late_acks.as_slice() {
+        [rest @ .., last] if !rest.is_empty() => Err(format!(
+            "the `late-ack` settings name more than one option, {} and {last}; give them one \
+             `name`, as one option says when the package acknowledges a task's message",
+            rest.join(", ")
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn symbol_words(symbol: Option<&Symbol>) -> String {

@@ -11,13 +11,16 @@
 //! read. A unit with sites and no entry point reaches nothing, which is an
 //! error of its own. Beside the gaps, a setting of the isolation level
 //! that names no level is an error where an entry point reaches it and a
-//! warning elsewhere, and one set in more than one place is a warning.
+//! warning elsewhere, and one set in more than one place is a warning; a
+//! late-ack setting set in more than one place, or to anything but `True`
+//! or `False`, is an error wherever it is, as no task of its library then
+//! has a delivery.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{
     Anchor, Code, Config, Definition, Diagnostic, Entry, EntryKind, Id, IsolationLevel, Location,
-    Outcome, Package, Reason, Runs, Setting, Site, SiteKind, slugify,
+    Means, Outcome, Package, Reason, Runs, Setting, Site, SiteKind, slugify,
 };
 
 use super::Facts;
@@ -53,8 +56,8 @@ pub(super) struct Known<'a> {
     pub(super) packages: &'a BTreeMap<Package, (String, bool)>,
     /// The packages the unit reaches whose declaration has a slot.
     pub(super) slotted: &'a BTreeSet<&'a str>,
-    /// The setting rules whose option is the isolation level.
-    pub(super) isolation: &'a BTreeSet<&'a Id>,
+    /// The `means` of each setting rule that has one, by the rule's ID.
+    pub(super) means: &'a BTreeMap<&'a Id, Means>,
     /// What the binding a site goes through is defined as, written as
     /// `module:name`: the root cause of an unresolved site.
     pub(super) binding: &'a dyn Fn(&Seen) -> Option<String>,
@@ -100,8 +103,11 @@ pub struct Gated {
     /// everywhere, where an entry point reaches a read; and for each setting
     /// of the isolation level whose value names no level, an
     /// `isolation-unknown` where an entry point reaches it and an
-    /// `isolation-unknown-unreached` elsewhere; and an `isolation-repeated`
-    /// for each isolation level set in more than one place.
+    /// `isolation-unknown-unreached` elsewhere; an `isolation-repeated`
+    /// for each isolation level set in more than one place; and a
+    /// `late-ack-unknown` for each late-ack setting whose value is no
+    /// `True` or `False`, and a `late-ack-repeated` for each set in more
+    /// than one place.
     pub problems: Vec<Diagnostic>,
 }
 
@@ -123,15 +129,9 @@ pub(super) fn gate<'a>(seen: &'a [Seen<'a>], known: &Known<'a>) -> Gated {
         .iter()
         .filter_map(|one| missing_module(one, reached.contains(&one.site.id), known.left_out))
         .chain(optional_configs(&known.facts.configs, &reached))
-        .chain(unknown_levels(
-            &known.facts.settings,
-            known.isolation,
-            &reached,
-        ))
-        .chain(repeated_levels(
-            &known.facts.repeated_settings,
-            known.isolation,
-        ))
+        .chain(unknown_levels(&known.facts.settings, known.means, &reached))
+        .chain(unknown_late_acks(&known.facts.settings, known.means))
+        .chain(repeated(&known.facts.repeated_settings, known.means))
         .collect();
     let causes = if known.facts.entries.is_empty() {
         entry_missing(seen.len(), known).into_iter().collect()
@@ -261,18 +261,18 @@ fn optional_configs<'a>(
         })
 }
 
-/// For each of `settings` whose rule is one of `isolation` and whose value
-/// names no level, its `isolation-unknown` when its site is `reached`, else
-/// its `isolation-unknown-unreached`.
+/// For each of `settings` whose rule `means` the isolation level and whose
+/// value names no level, its `isolation-unknown` when its site is
+/// `reached`, else its `isolation-unknown-unreached`.
 fn unknown_levels<'a>(
     settings: &'a [Setting],
-    isolation: &'a BTreeSet<&Id>,
+    means: &'a BTreeMap<&Id, Means>,
     reached: &'a BTreeSet<&Id>,
 ) -> impl Iterator<Item = Diagnostic> + 'a {
     settings
         .iter()
         .filter(|setting| {
-            isolation.contains(&setting.rule)
+            means.get(&setting.rule) == Some(&Means::Isolation)
                 && IsolationLevel::of_setting(&setting.value).is_none()
         })
         .map(|setting| {
@@ -298,18 +298,42 @@ fn unknown_levels<'a>(
         })
 }
 
-/// The `isolation-repeated` of each setting among `repeated`, whose places
-/// are next to each other, that a rule of `isolation` makes in one of its
-/// places, at the first.
-fn repeated_levels(repeated: &[(Setting, Anchor)], isolation: &BTreeSet<&Id>) -> Vec<Diagnostic> {
+/// The `late-ack-unknown` of each of `settings` whose rule `means` late
+/// acknowledgement and whose value is no literal `True` or `False`.
+fn unknown_late_acks<'a>(
+    settings: &'a [Setting],
+    means: &'a BTreeMap<&Id, Means>,
+) -> impl Iterator<Item = Diagnostic> + 'a {
+    settings
+        .iter()
+        .filter(|setting| {
+            means.get(&setting.rule) == Some(&Means::LateAck)
+                && !["True", "False"].contains(&setting.value.as_str())
+        })
+        .map(|setting| Diagnostic {
+            id: Some(setting.id.clone()),
+            code: Code::LateAckUnknown,
+            at: None,
+            message: format!(
+                "`{name}` is set to `{}`, which is no literal `True` or `False`, so no task of \
+                 its library has a delivery; set `{name}` once, to `True` or `False`",
+                setting.value,
+                name = setting.name
+            ),
+        })
+}
+
+/// For each setting among `repeated`, whose places are next to each other,
+/// that a rule which `means` the isolation level or late acknowledgement
+/// makes in one of its places, its `isolation-repeated` or
+/// `late-ack-repeated`, at the first.
+fn repeated(repeated: &[(Setting, Anchor)], means: &BTreeMap<&Id, Means>) -> Vec<Diagnostic> {
     repeated
         .chunk_by(|one, other| one.0.id == other.0.id)
-        .filter(|found| {
-            found
+        .filter_map(|found| {
+            let option = found
                 .iter()
-                .any(|(setting, _)| isolation.contains(&setting.rule))
-        })
-        .map(|found| {
+                .find_map(|(setting, _)| means.get(&setting.rule))?;
             let (setting, first) = &found[0];
             let at: Vec<String> = found
                 .iter()
@@ -320,21 +344,35 @@ fn repeated_levels(repeated: &[(Setting, Anchor)], isolation: &BTreeSet<&Id>) ->
             let (last, rest) = at
                 .split_last()
                 .expect("a setting is repeated in two places or more");
-            Diagnostic {
+            let places = format!("{} and {last}", rest.join(", "));
+            let name = &setting.name;
+            let (code, message) = match option {
+                Means::Isolation => (
+                    Code::IsolationRepeated,
+                    format!(
+                        "the isolation level is set in more than one place, at {places}, so the \
+                         model keeps none of them and stage 3 takes the database's default \
+                         level; set `{name}` in one place"
+                    ),
+                ),
+                Means::LateAck => (
+                    Code::LateAckRepeated,
+                    format!(
+                        "`{name}` is set in more than one place, at {places}, so the model keeps \
+                         none of them and no task of its library has a delivery; set `{name}` \
+                         once, to `True` or `False`"
+                    ),
+                ),
+            };
+            Some(Diagnostic {
                 id: None,
-                code: Code::IsolationRepeated,
+                code,
                 at: Some(Location {
                     path: first.path.clone(),
                     lines: first.lines,
                 }),
-                message: format!(
-                    "the isolation level is set in more than one place, at {} and {last}, so the \
-                     model keeps none of them and stage 3 takes the database's default level; set \
-                     `{}` in one place",
-                    rest.join(", "),
-                    setting.name
-                ),
-            }
+                message,
+            })
         })
         .collect()
 }

@@ -258,6 +258,33 @@ fn late_ack_means_is_read() {
     );
 }
 
+/// One option says when a package acknowledges a task's message, so the
+/// late-ack settings of a declaration share one name: two would leave the
+/// tasks' delivery to whichever the code writes, and none is guessed.
+#[test]
+fn late_ack_settings_share_one_name() {
+    let setting = |member: &str| {
+        format!(
+            "[[setting]]\nsymbol = \"lib.app:App.conf\"\nmember = \"{member}\"\nvalue = \"assigned\"\nmeans = \"late-ack\"\n"
+        )
+    };
+    let update = "[[setting]]\nsymbol = \"lib.app:App.update\"\nname = \"acks_late\"\nvalue = \"kw:acks_late\"\nmeans = \"late-ack\"\n";
+    let one_name = format!("{HEAD}{}{update}", setting("acks_late"));
+    assert_eq!(
+        read_declaration("lib.toml", &one_name).unwrap().rules.len(),
+        2
+    );
+    assert_eq!(
+        check(&format!(
+            "{HEAD}{}{}",
+            setting("acks_late"),
+            setting("acks")
+        )),
+        "the `late-ack` settings name more than one option, `acks` and `acks_late`; give them one \
+         `name`, as one option says when the package acknowledges a task's message"
+    );
+}
+
 #[test]
 fn a_setting_needs_a_name_or_a_member() {
     assert_eq!(

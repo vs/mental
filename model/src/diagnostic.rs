@@ -35,6 +35,13 @@ pub enum Code {
     /// A setting no entry point reaches, as in a development script, gives
     /// the isolation level a value that names no level.
     IsolationUnknownUnreached,
+    /// The option that says whether a task's message is acknowledged once
+    /// its handler ends is set in more than one place, so no setting holds
+    /// it and no task of its library has a delivery.
+    LateAckRepeated,
+    /// That option is set to anything but a literal `True` or `False`, so
+    /// no task of its library has a delivery.
+    LateAckUnknown,
     /// The `uv.lock` locks one package more than once, such as at one
     /// version per platform; a pin has one version.
     LockAmbiguous,
@@ -106,7 +113,7 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 31] = [
+    pub const ALL: [Code; 33] = [
         Code::AnchorBroken,
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
@@ -116,6 +123,8 @@ impl Code {
         Code::IsolationRepeated,
         Code::IsolationUnknown,
         Code::IsolationUnknownUnreached,
+        Code::LateAckRepeated,
+        Code::LateAckUnknown,
         Code::LockAmbiguous,
         Code::LockInvalid,
         Code::LockMissing,
@@ -149,6 +158,8 @@ impl Code {
             | Code::EntryMissing
             | Code::EnvironmentMissing
             | Code::IsolationUnknown
+            | Code::LateAckRepeated
+            | Code::LateAckUnknown
             | Code::LockAmbiguous
             | Code::LockInvalid
             | Code::LockMissing
