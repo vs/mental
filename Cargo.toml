@@ -14,20 +14,22 @@ publish = false
 [workspace.dependencies]
 # The model's records and diagnostics derive their JSON form (model); the
 # build readers derive how `pyproject.toml` and `uv.lock` read (extract);
-# stage 4's answers derive how an LLM answer reads (mentalc).
+# stage 4's answers derive how an LLM answer reads (mentalc); bounds the
+# JSONL reader the model loads with (mentalvm).
 serde = { version = "1.0.229", features = ["derive"] }
 # Reads and writes the model's JSONL files (model); names a diagnostic's code
-# in the text `mentalc` prints and holds stage 4's answer schemas (mentalc).
+# in the text `mentalc` prints and holds stage 4's answer schemas (mentalc);
+# names a build error's code when the model is refused (mentalvm).
 serde_json = "1.0.157"
 # Property tests of the parsers, the build readers and the JSONL round trip;
 # without its default features, which fork a process per case (model and
-# extract, dev).
+# extract, dev); random model files give a refusal (mentalvm, dev).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # Snapshots of written output, such as the frozen JSONL format and stage 4's
 # rendered tasks; without its default terminal colors (model and mentalc, dev).
 insta = { version = "1.49.0", default-features = false }
 # The command line, derived from typed structs; without its default terminal
-# colors (mentalc).
+# colors (mentalc, mentalvm).
 clap = { version = "4.6.8", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 # Adds what failed and how to fix it to each error the binary reports (mentalc).
 anyhow = "1.0.104"

@@ -1,0 +1,558 @@
+use std::collections::BTreeMap;
+
+use mental_model::{Code, Diagnostic, Id, jsonl};
+use proptest::prelude::*;
+
+use super::*;
+
+/// report-jobs' hand-written reference, as `mentalc build` writes it under
+/// `.mental/model/`.
+const REPORT_JOBS: &[(&str, &str)] = &[
+    (
+        BEHAVIOR,
+        include_str!("../../../examples/report-jobs/model/behavior.jsonl"),
+    ),
+    (
+        EFFECT,
+        include_str!("../../../examples/report-jobs/model/effect.jsonl"),
+    ),
+    (
+        ENTITY,
+        include_str!("../../../examples/report-jobs/model/entity.jsonl"),
+    ),
+    (
+        FIELD,
+        include_str!("../../../examples/report-jobs/model/field.jsonl"),
+    ),
+    (
+        MACHINE,
+        include_str!("../../../examples/report-jobs/model/machine.jsonl"),
+    ),
+    (
+        MOVE,
+        include_str!("../../../examples/report-jobs/model/move.jsonl"),
+    ),
+    (
+        OBLIGATION,
+        include_str!("../../../examples/report-jobs/model/obligation.jsonl"),
+    ),
+    (
+        PORT,
+        include_str!("../../../examples/report-jobs/model/port.jsonl"),
+    ),
+    (
+        PREDICATE,
+        include_str!("../../../examples/report-jobs/model/predicate.jsonl"),
+    ),
+    (
+        SETTING,
+        include_str!("../../../examples/report-jobs/model/setting.jsonl"),
+    ),
+    (
+        STATE_VAR,
+        include_str!("../../../examples/report-jobs/model/state_var.jsonl"),
+    ),
+    (
+        STORE,
+        include_str!("../../../examples/report-jobs/model/store.jsonl"),
+    ),
+    (
+        STORED,
+        include_str!("../../../examples/report-jobs/model/stored.jsonl"),
+    ),
+    (
+        WIRE,
+        include_str!("../../../examples/report-jobs/model/wire.jsonl"),
+    ),
+];
+
+fn diagnostic(id: &str, code: Code, message: &str) -> Diagnostic {
+    Diagnostic {
+        id: Some(Id::parse(id).unwrap()),
+        code,
+        at: None,
+        message: message.to_owned(),
+    }
+}
+
+/// The warnings a build of report-jobs reports: its predictions.
+fn warnings() -> Vec<Diagnostic> {
+    vec![
+        diagnostic(
+            "reports/db/store:report/var:status/machine:status",
+            Code::StateStranded,
+            "prediction: Report.status can stay PENDING for good",
+        ),
+        diagnostic(
+            "reports/worker/beh:generate-report/move:callee-s-commit-0",
+            Code::MoveRace,
+            "prediction: two runs of generate_report can both read PENDING",
+        ),
+    ]
+}
+
+/// report-jobs as a build writes it: the model, its format and the build's
+/// warnings.
+fn report_jobs() -> ModelFiles {
+    let mut files: BTreeMap<String, String> = REPORT_JOBS
+        .iter()
+        .map(|&(file, text)| (file.to_owned(), text.to_owned()))
+        .collect();
+    files.insert(FORMAT.to_owned(), jsonl::format_json());
+    files.insert(DIAGNOSTICS.to_owned(), jsonl::write(&warnings()));
+    ModelFiles(files)
+}
+
+/// Replaces the one occurrence of `from` in `file` with `to`, and gives the
+/// line it is on.
+#[track_caller]
+fn replace(files: &mut ModelFiles, file: &str, from: &str, to: &str) -> usize {
+    let text = files.0.get_mut(file).unwrap();
+    assert_eq!(text.matches(from).count(), 1, "`{from}` once in {file}");
+    let line = text.lines().position(|line| line.contains(from)).unwrap() + 1;
+    *text = text.replacen(from, to, 1);
+    line
+}
+
+#[track_caller]
+fn refusal(files: &ModelFiles) -> LoadError {
+    load(files).unwrap_err()
+}
+
+/// Checks that `error` names `file`, `line` and `field`, and says to rebuild.
+#[track_caller]
+fn assert_rebuild(error: &LoadError, file: &str, line: Option<usize>, field: Option<&str>) {
+    assert_eq!(
+        (error.file.as_str(), error.line, error.field.as_deref()),
+        (file, line, field),
+        "{error}"
+    );
+    assert!(error.fix.contains("run `mentalc build`"), "{error}");
+}
+
+#[test]
+fn load_accepts_a_model_whose_diagnostics_are_warnings() {
+    let files = report_jobs();
+    assert!(files.0[DIAGNOSTICS].contains("\"code\""));
+
+    load(&files).unwrap();
+}
+
+#[test]
+fn load_accepts_a_build_with_no_diagnostics() {
+    let mut files = report_jobs();
+    files.0.insert(DIAGNOSTICS.to_owned(), String::new());
+
+    load(&files).unwrap();
+}
+
+#[test]
+fn load_refuses_each_missing_file() {
+    for &file in FILES {
+        let mut files = report_jobs();
+        files.0.remove(file);
+
+        let error = refusal(&files);
+
+        assert_rebuild(&error, file, None, None);
+        assert!(error.problem.contains("missing"), "{error}");
+    }
+}
+
+#[test]
+fn load_refuses_a_truncated_line_naming_it() {
+    let mut files = report_jobs();
+    let wires = &files.0[WIRE];
+    let second = wires.find('\n').unwrap() + 1;
+    let cut = wires[..second + 40].to_owned();
+    files.0.insert(WIRE.to_owned(), cut);
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, WIRE, Some(2), None);
+    assert!(error.problem.contains("cut off"), "{error}");
+}
+
+#[test]
+fn load_refuses_a_line_that_does_not_read_as_its_record() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        WIRE,
+        "\"to\":\"reports/worker/port:requeue-stuck\",\"match\":\"exact\",",
+        "\"to\":\"reports/worker/port:requeue-stuck\",",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, WIRE, Some(line), None);
+    assert!(error.problem.contains("missing field `match`"), "{error}");
+}
+
+#[test]
+fn load_refuses_a_line_not_written_as_mentalc_writes_it() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        STORE,
+        "{\"id\":\"reports/db/store:order\"",
+        "{ \"id\":\"reports/db/store:order\"",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, STORE, Some(line), None);
+    assert!(error.problem.contains("column 2"), "{error}");
+}
+
+#[test]
+fn load_refuses_lines_out_of_order() {
+    let mut files = report_jobs();
+    let stores = &files.0[STORE];
+    let (first, second) = stores.trim_end().split_once('\n').unwrap();
+    let swapped = format!("{second}\n{first}\n");
+    files.0.insert(STORE.to_owned(), swapped);
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, STORE, Some(2), None);
+    assert!(error.problem.contains("sorts before"), "{error}");
+}
+
+#[test]
+fn load_refuses_format_5() {
+    let mut files = report_jobs();
+    files
+        .0
+        .insert(FORMAT.to_owned(), "{\"version\":5}\n".to_owned());
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, FORMAT, Some(1), Some("version"));
+    assert!(error.problem.contains("format version 5"), "{error}");
+}
+
+#[test]
+fn load_refuses_a_format_file_with_no_version() {
+    let mut files = report_jobs();
+    files.0.insert(FORMAT.to_owned(), "{}\n".to_owned());
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, FORMAT, None, None);
+}
+
+#[test]
+fn load_refuses_a_wire_to_a_missing_port() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        WIRE,
+        "\"to\":\"reports/worker/port:requeue-stuck\"",
+        "\"to\":\"reports/worker/port:gone\"",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, WIRE, Some(line), Some("to"));
+    assert!(
+        error.problem.contains("`reports/worker/port:gone`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn load_leaves_a_call_node_s_site_to_its_readers() {
+    let mut files = report_jobs();
+    replace(
+        &mut files,
+        BEHAVIOR,
+        "\"kind\":\"read\",\"effect\":\"reports/unit:reports/effect:app-api-get-report-callee-s-get\"",
+        "\"kind\":\"call\",\"site\":\"reports/unit:reports/site:gone\"",
+    );
+
+    load(&files).unwrap();
+}
+
+#[test]
+fn load_refuses_a_node_whose_effect_is_missing() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        BEHAVIOR,
+        "\"effect\":\"reports/unit:reports/effect:app-api-get-report-callee-s-get\"",
+        "\"effect\":\"reports/unit:reports/effect:gone\"",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, BEHAVIOR, Some(line), Some("nodes[0].effect"));
+    assert!(
+        error.problem.contains("`reports/unit:reports/effect:gone`"),
+        "{error}"
+    );
+}
+
+/// Each reference `load` follows, broken in turn: the file, the text and
+/// its replacement, and the field the refusal names.
+const DANGLING: &[(&str, &str, &str, &str)] = &[
+    (
+        ENTITY,
+        "\"drives\":[\"reports/api/port:create-report\"",
+        "\"drives\":[\"reports/api/port:create-report-gone\"",
+        "kind.actor.drives",
+    ),
+    (
+        PORT,
+        "[\"reports/unit:reports/effect:app-api-create-report-callee-generate-report-delay\"]",
+        "[\"reports/unit:reports/effect:gone\"]",
+        "kind.required.effects",
+    ),
+    (
+        PORT,
+        "{\"store\":\"reports/db/store:order\"}",
+        "{\"store\":\"reports/db/store:gone\"}",
+        "kind.required.on.store",
+    ),
+    (
+        WIRE,
+        "\"from\":\"reports/api/port:entry-task-app-tasks-generate-report\"",
+        "\"from\":\"reports/worker/port:generate-report\"",
+        "from",
+    ),
+    (
+        BEHAVIOR,
+        "\"port\":\"reports/api/port:get-report\"",
+        "\"port\":\"reports/api/port:store-report\"",
+        "port",
+    ),
+    (
+        BEHAVIOR,
+        "\"obligation\":\"reports/unit:reports/ob:app-api-get-report-condition-report-is-none\"",
+        "\"obligation\":\"reports/unit:reports/ob:gone\"",
+        "nodes[1].obligation",
+    ),
+    (
+        BEHAVIOR,
+        "\"decides\":[\"reports/api/pred:app-api-get-report-condition-report-is-none\"]",
+        "\"decides\":[\"reports/api/pred:gone\"]",
+        "nodes[1].decides",
+    ),
+    (
+        BEHAVIOR,
+        "\"starts\":\"reports/unit:reports/entry:task-app-tasks-requeue-stuck\"",
+        "\"starts\":\"reports/unit:reports/entry:task-app-tasks-generate-report\"",
+        "nodes[0].starts",
+    ),
+    (
+        BEHAVIOR,
+        "{\"from\":\"reports/api/beh:get-report/n:callee-s-get\",",
+        "{\"from\":\"reports/api/beh:get-report/n:callee-s-gone\",",
+        "edges[1].from",
+    ),
+    (
+        BEHAVIOR,
+        "{\"to\":\"reports/api/beh:get-report/n:callee-s-get\"}",
+        "{\"to\":\"reports/api/beh:get-report/n:callee-s-gone\"}",
+        "edges[0].to",
+    ),
+    (
+        PREDICATE,
+        "{\"obligation\":\"reports/unit:reports/ob:app-api-get-report-condition-report-is-none\"}",
+        "{\"obligation\":\"reports/unit:reports/ob:gone\"}",
+        "from.obligation",
+    ),
+    (
+        PREDICATE,
+        "\"effect\":\"reports/unit:reports/effect:app-tasks-requeue-stuck-callee-s-query-filter-all\",\"text\":\"Report.updated_at < cutoff\"",
+        "\"effect\":\"reports/unit:reports/effect:gone\",\"text\":\"Report.updated_at < cutoff\"",
+        "from.filter.effect",
+    ),
+    (
+        PREDICATE,
+        "{\"node\":\"reports/worker/beh:generate-report/n:callee-s3-put-object\"",
+        "{\"node\":\"reports/worker/beh:generate-report/n:gone\"",
+        "from.raises.node",
+    ),
+    (
+        PREDICATE,
+        "{\"turns\":\"reports/worker/beh:generate-report/n:loop-for-o-in-orders\"}",
+        "{\"turns\":\"reports/worker/beh:generate-report/n:gone\"}",
+        "from.turns",
+    ),
+    (
+        STORE,
+        "\"stored\":\"reports/unit:reports/stored:app-models-order\"",
+        "\"stored\":\"reports/unit:reports/stored:gone\"",
+        "stored",
+    ),
+    (
+        STATE_VAR,
+        "\"field\":\"reports/unit:reports/field:app-models-report-updated-at\"",
+        "\"field\":\"reports/unit:reports/field:gone\"",
+        "field",
+    ),
+    (
+        STATE_VAR,
+        "{\"id\":\"reports/db/store:report/var:status\"",
+        "{\"id\":\"reports/db/store:gone/var:status\"",
+        "id",
+    ),
+    (
+        MACHINE,
+        "{\"id\":\"reports/db/store:report/var:status/machine:status\"",
+        "{\"id\":\"reports/db/store:report/var:gone/machine:status\"",
+        "id",
+    ),
+];
+
+#[test]
+fn load_refuses_each_dangling_reference() {
+    for &(file, from, to, field) in DANGLING {
+        let mut files = report_jobs();
+        let line = replace(&mut files, file, from, to);
+
+        let error = refusal(&files);
+
+        assert_rebuild(&error, file, Some(line), Some(field));
+        assert!(error.problem.contains("is not"), "{error}");
+    }
+}
+
+const READ_COMMITTED_BY_DEFAULT: &str = "{\"isolation\":{\"level\":\"read-committed\",\"from\":{\"default\":\"postgres/rule:setting-isolation-level\"}}}";
+
+/// Gives the first move of `generate_report` the isolation `evidence`, and
+/// the line it is on.
+fn isolation(files: &mut ModelFiles, evidence: &str) -> usize {
+    let text = files.0.get_mut(MOVE).unwrap();
+    let line = text
+        .lines()
+        .position(|line| line.starts_with("{\"id\":\"reports/worker/beh:generate-report/move:"))
+        .unwrap();
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    lines[line] = lines[line].replacen(READ_COMMITTED_BY_DEFAULT, evidence, 1);
+    *text = lines.join("\n") + "\n";
+    line + 1
+}
+
+#[test]
+fn load_refuses_an_isolation_setting_of_serializable() {
+    let mut files = report_jobs();
+    let line = isolation(
+        &mut files,
+        "{\"isolation\":{\"level\":\"serializable\",\"from\":{\"setting\":\"reports/unit:reports/setting:sqlalchemy-expire-on-commit\"}}}",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, MOVE, Some(line), Some("evidence"));
+    assert!(error.problem.contains("serializable"), "{error}");
+    assert!(
+        error.problem.contains("`expire_on_commit = False`"),
+        "{error}"
+    );
+    assert!(error.fix.contains("READ COMMITTED"), "{error}");
+}
+
+#[test]
+fn load_refuses_a_default_isolation_other_than_read_committed() {
+    let mut files = report_jobs();
+    let line = isolation(
+        &mut files,
+        "{\"isolation\":{\"level\":\"repeatable-read\",\"from\":{\"default\":\"postgres/rule:setting-isolation-level\"}}}",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, MOVE, Some(line), Some("evidence"));
+    assert!(error.problem.contains("repeatable-read"), "{error}");
+    assert!(
+        error
+            .problem
+            .contains("`postgres/rule:setting-isolation-level`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn load_refuses_an_isolation_setting_that_is_missing() {
+    let mut files = report_jobs();
+    let line = isolation(
+        &mut files,
+        "{\"isolation\":{\"level\":\"serializable\",\"from\":{\"setting\":\"reports/unit:reports/setting:gone\"}}}",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, MOVE, Some(line), Some("evidence"));
+    assert!(error.problem.contains("is not"), "{error}");
+}
+
+#[test]
+fn load_refuses_a_build_that_reported_an_error() {
+    let mut files = report_jobs();
+    let mut diagnostics = warnings();
+    diagnostics.push(diagnostic(
+        "reports/worker/beh:generate-report",
+        Code::ReferenceMissing,
+        "the behavior names a node it does not have",
+    ));
+    let text = jsonl::write(&diagnostics);
+    let line = text
+        .lines()
+        .position(|line| line.contains("reference-missing"))
+        .unwrap()
+        + 1;
+    files.0.insert(DIAGNOSTICS.to_owned(), text);
+    files.0.remove(WIRE);
+
+    let error = refusal(&files);
+
+    assert_eq!(
+        (error.file.as_str(), error.line, error.field.as_deref()),
+        (DIAGNOSTICS, Some(line), Some("code")),
+        "{error}"
+    );
+    assert!(error.problem.contains("reference-missing"), "{error}");
+    assert!(error.fix.contains("first"), "{error}");
+}
+
+#[test]
+fn a_refusal_reads_as_one_line_naming_where_and_what_to_do() {
+    let error = LoadError {
+        file: WIRE.to_owned(),
+        line: Some(3),
+        field: Some("to".to_owned()),
+        problem: "`x` is not a provided port".to_owned(),
+        fix: REBUILD.to_owned(),
+    };
+    let missing = LoadError {
+        line: None,
+        field: None,
+        ..error.clone()
+    };
+
+    assert_eq!(
+        error.to_string(),
+        "model/wire.jsonl, line 3, field `to`: `x` is not a provided port; run `mentalc build` to write the model again"
+    );
+    assert_eq!(
+        missing.to_string(),
+        "model/wire.jsonl: `x` is not a provided port; run `mentalc build` to write the model again"
+    );
+}
+
+proptest! {
+    #[test]
+    fn random_bytes_in_any_file_give_an_error(
+        file in proptest::sample::select(FILES),
+        bytes in proptest::collection::vec(any::<u8>(), 1..200),
+    ) {
+        let mut files = report_jobs();
+        files.0.insert(file.to_owned(), String::from_utf8_lossy(&bytes).into_owned());
+
+        let error = load(&files).unwrap_err();
+
+        prop_assert_eq!(error.file, file);
+    }
+}

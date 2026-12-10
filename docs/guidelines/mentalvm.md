@@ -16,19 +16,20 @@ The core is a library that compiles to `wasm32-unknown-unknown` for the viewer. 
 mentalvm/
   src/
     lib.rs          the public API below
-    config.rs       Config: instances, state, locks, channels, activations, timers, path condition, now
-    choice.rs       Choice, Schedule
-    step.rs         initial, enabled, fire
+    load.rs         the boundary: reads `.mental/model/` into a typed program, refusing what it cannot run
+    step.rs         initial, enabled, fire: pure, nothing pruned
     step/           one file per step-kind group (deliver.rs, write.rs, lock.rs, ...) as size requires
-    outcome.rs      Outcome, Step
-    run.rs          the run loop and the Chooser trait
-    explore.rs      bounded DFS, visited set, preemption counting
+    search.rs       explore: bounded DFS, the visited set, the budgets, the hard caps
     replay.rs       replay with per-choice verdicts
     minimize.rs     the witness minimizer
-    runfile.rs      run files (JSON): binding, bounds, schedule, result
-    main.rs         thin CLI: reads files, picks and prints a seed           [edge: fs, stdio, clock, entropy]
-  tests/            corpus/{bug,correct}/<name>/, determinism.rs, replay.rs, report_jobs.rs
+    run.rs          run files (JSON), written to a temporary file and renamed
+    trace.rs        one step per line with typed causes
+    cli.rs          arguments and stdout                                     [edge: fs, stdio]
+    main.rs         thin CLI: reads files, sets the exit code                [edge: fs, stdio, clock, entropy]
+  tests/            corpus/{bug,correct}/<name>/, cli.rs, determinism.rs, replay.rs, report_jobs.rs
 ```
+
+The layout follows milestone 5's design ([specification](../alpha/features/2026-12-10-milestone-5-run/specification.md#mentalvm)). `load.rs` is the one boundary that turns the files into typed data, so the step trusts what it reads. `search.rs` is named for the job `mentalvm search` does. The configuration, choices and outcomes live beside the step that makes them until their size asks for their own files. `trace.rs` keeps the trace's rendering apart from the run files.
 
 Proposed public API (all pure):
 
@@ -49,11 +50,11 @@ pub fn minimize(m: &Model, b: &Binding, witness: &Run) -> Run;
 | Kind | Crates |
 |---|---|
 | workspace | `model` |
-| normal | `serde`, `serde_json` (run files, reports) |
-| optional, feature `cli` (on by default) | `clap` (derive), `anyhow` |
+| normal | `serde`, `serde_json` (the model's records, a diagnostic's code, run files, reports) |
+| normal, used by the binary | `clap` (derive), `anyhow` |
 | dev | `insta`, `proptest`; `model` with the `testkit` feature |
 
-The binary declares `required-features = ["cli"]`, and the WebAssembly build uses `--no-default-features`, so the core never compiles the CLI's dependencies. No `rand`, no hashing crate, no persistent-collection crate (`im`, `rpds`).
+There is no `cli` feature yet. The WebAssembly build waits for a viewer (the viewer was deleted, spec 13, Later), so nothing builds the core without the CLI. The library keeps no file, clock, thread or environment access outside `cli.rs` and `main.rs`, which the reviewer checks; the feature comes back with the WebAssembly job (V16). No `rand`, no hashing crate, no persistent-collection crate (`im`, `rpds`).
 
 ## Rules
 
