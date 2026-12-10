@@ -1,0 +1,221 @@
+# Milestone 5: running the model
+
+Date: 2026-12-10
+Status: approved by the user on 2026-12-10
+Serves: R6 in docs/alpha/specification.md, with its acceptance check changed as F13 says (owner's call, 2026-12-10); keeps R1, R3 to R5 and R9
+Research: research.md · Plan: plan.md
+
+## Why
+
+After milestone 4, `mentalc build` says what report-jobs is and predicts two races, but a prediction is only a static guess: nothing shows the run that makes it happen. Milestone 5 makes the model runnable. Stage 5 links the services' ports and closes the model with actors. A new tool, `mentalvm`, runs it: one concrete run, a search of every ordering within stated bounds, a replay of a stored run on a changed model, and a minimizer that cuts a witness down to the choices it needs. On report-jobs, search must find both races without being told where to look, and must come back clean once the code fixes both.
+
+## Requirements
+
+Stage 5 and the model format:
+
+| ID | Requirement | Acceptance check | Test |
+|---|---|---|---|
+| F1 | Stage 5 writes one wire per required port on an entry, joined to the provided port of that entry, with its delivery | Given report-jobs, when `mentalc build` runs, then `wire.jsonl` holds 4 wires: `reports/api`'s, `reports/command`'s and `reports/worker`'s entry port to `reports/worker/port:generate-report`, and `reports/scheduler`'s entry port to `reports/worker/port:requeue-stuck`; each is `exact` and `at-least-once`, naming `reports/unit:reports/setting:celery-task-acks-late` | `mentalc/tests/report_jobs.rs::r6_report_jobs_links_and_closes` (acceptance, slow); `mentalc/src/stage5/tests.rs` (unit) |
+| F2 | A schedule's send leaves through a required port, like every other send | Given report-jobs, then `reports/scheduler` has the required port `reports/scheduler/port:entry-task-app-tasks-requeue-stuck` on the entry its send node starts, with no effects | `mentalc/tests/report_jobs.rs::r1_report_jobs_builds_to_its_reference` (updated reference); `extract/src/mechanical/tests.rs` (unit) |
+| F3 | Delivery comes from the packs, never a guess | Given a pack whose task or schedule slot states no `delivery`, then reading the pack fails naming its path and the key; given Celery's slot (`at-most-once`) and `task_acks_late = True` with `means = "late-ack"`, then the wire is `at-least-once`; given `task_acks_late = False` or no setting, then `at-most-once`; a route's wire, when one exists, is `at-most-once` | `extract/src/pack/tests.rs`, `mentalc/src/stage5/tests.rs` (unit, each branch) |
+| F4 | Close writes the actors and the ports each drives | Given report-jobs, then `entity.jsonl` holds `reports/actor:client` driving the two routes, `reports/actor:operator` driving `retry`, and `reports/actor:clock` driving `reports/scheduler/port:requeue-stuck`; a provided port reached by a wire has no actor | `mentalc/tests/report_jobs.rs::r6_report_jobs_links_and_closes` (acceptance, slow); `mentalc/src/stage5/tests.rs` (unit) |
+| F5 | The model format is version 6; the build summary counts wires and actors | Given a build, then `model/format.json` says 6 and the summary line adds wires and actors; given every record kind, then it round-trips through JSONL | `model/tests/records.rs` (property-based round trip); `mentalc/tests/cli.rs` (integration snapshot) |
+
+`mentalvm`:
+
+| ID | Requirement | Acceptance check | Test |
+|---|---|---|---|
+| F6 | `mentalvm` loads `.mental/model/` once, at the boundary, and refuses what it cannot run | Given a missing file, a truncated JSONL line, format 5, a dangling reference, a node kind it cannot run, an isolation level other than READ COMMITTED, or a `diagnostics.jsonl` with an error, then exit 2 naming the file, line and field and saying `run mentalc build` (or, for build errors, to fix them first) | `mentalvm/tests/cli.rs` (integration, one case each); `mentalvm/src/load/tests.rs` (property-based: random bytes never panic) |
+| F7 | The step function runs the full behaviors by the rules in Design, one scenario per rule | Given a tiny fixture model per rule (a read, a write, a flush that checks against the machine and commits, a rollback on an exception, a locked read waiting, a lock re-check on grant, a flushed write waiting for a lock, an acknowledgement at the end, a redelivery, a send through a wire, a message no case handles, a lock cycle, a zero-time cycle), then its trace, one step per line, matches its inline snapshot | `mentalvm/src/step/tests.rs` (unit, V19); property-based: `fire` never panics and every enabled choice fires (V3, V24) |
+| F8 | Search is a DFS within stated bounds with an exact visited set, and finds every violation | Given each corpus model, then search reports its outcome, its minimized witness and its counts (configurations, transitions, maximum depth) as snapshotted; every outcome kind has a bug model, and every correct model reports "none within these bounds" with its bounds; given a model where pruning without budgets in the key would miss a violation, then search finds it; given tiny generated models, then a naive enumerator over `enabled` and `fire` reaches the same set of violations | `mentalvm/tests/corpus.rs` (V20, V24); `mentalvm/src/search/tests.rs` (property-based differential, V23) |
+| F9 | A hard cap is never reported as clean | Given the depth cap and the configuration cap, each at, just below and just above its value, then at or below the search finishes, and above it exits 1 with `bound exceeded`, the cap, and the flag that raises it | `mentalvm/src/search/tests.rs` (unit, limits) |
+| F10 | A witness is minimized, and checked by replay before it is written | Given any violation, then the minimized schedule still ends in the same violation (its whole identity), is no longer than the input, and is a fixpoint; a minimized schedule that does not reproduce is an internal error, never written | `mentalvm/src/minimize/tests.rs` (property-based, V14, V21) |
+| F11 | Replay gives each choice a verdict | Given a stored run on its own model, then every choice is `matched`; given a model where a stored choice is no longer enabled, then `infeasible` at that choice; given one where the run's kind or position no longer lines up, then `diverged`; a changed model hash is reported | `mentalvm/src/replay/tests.rs` (unit, one per verdict); `mentalvm/tests/corpus.rs` (every corpus witness round-trips through its run file to all `matched`, V22) |
+| F12 | Run files are JSON, written whole or not at all, and runs are deterministic | Given a run file, then it round-trips byte for byte; given random bytes, then the reader fails cleanly; given a failed write or a crash between the write and the rename, then no run file is left half-written; given the same model and bounds twice, then the witnesses are byte-identical | `mentalvm/src/run/tests.rs` (property-based round trip; injected write failure); `mentalvm/tests/determinism.rs` (V23); a cargo-fuzz target for the run-file reader (V17) |
+
+Acceptance and docs:
+
+| ID | Requirement | Acceptance check | Test |
+|---|---|---|---|
+| F13 | On report-jobs, search finds both races; after fixing the claim only the lost update remains; after fixing both it is clean | Given report-jobs built with `--llm replay=…` and the acceptance bounds, when `mentalvm search` runs, then it reports the claim race (illegal writes of `reports/db/store:report/var:status` by the claim's effect `…/effect:app-tasks-generate-report-write-receiver-report-status-0`, among them RUNNING→RUNNING, whose witness shows exactly one preemption) and the lost update (illegal writes by the final effects `…-status-1` or `…-status-2` from PENDING), each violation with a minimized witness; given the claim fix, then every claim-race witness replays to `infeasible` at the second activation's read, and a fresh search reports only lost-update violations; the test pins each run's exact violation set in a snapshot; given both fixes, then a fresh search reports "none within these bounds" with the bounds | `mentalvm/tests/report_jobs.rs` (acceptance, slow, R6) |
+| F14 | The claim race runs in CI without report-jobs' environment | Given a hand-written corpus model cut from report-jobs' claim and its fixed twin, then search finds the race in the first and nothing in the second | `mentalvm/tests/corpus.rs` (corpus `bug/claim` and `correct/claim-locked`) |
+| F15 | `mentalvm` is a component with its own commands, and the docs move with it | Given the repository, then CLAUDE.md, `mise.toml` and CI list `mentalvm`'s setup, test, lint, format, typecheck, structure and run commands; `fixed-crate-graph` names `mentalvm`; `semantics-stay-in-the-step` is active; specs 7, 10, 12 and 14, R6, guidelines V9, V10, V16, V22 and V25, the glossary, the README and the changelog say what Design and Decisions say | `/alpha:update` checks; `mise run check` (links, spelling, Markdown); reason recorded with `untested.py --docs` for the prose |
+
+## Design
+
+### Stage 5 in `mentalc`
+
+`mentalc/src/stage5.rs` runs after stage 4 and before the files are written, pure like `build::build`. It reads stage 3's records and the packs' meanings and returns records and diagnostics.
+
+- **Link.** Each required port whose `on` is an `entry` is joined to the provided port of the same entry. The wire is `<required port>/wire:<entity>-<provided port slug>` (for example `reports/api/port:entry-task-app-tasks-generate-report/wire:worker-generate-report`; spec 7's example is updated), with `from`, `to`, `match: exact` and `delivery`, plus the `setting` that decided it when one did. A missing provided port is an internal error (see Failure paths). A `heuristic` match has no producer yet and is not built.
+- **Delivery.** A pack's task and schedule slots must state `delivery`; Celery's is `at-most-once`, since a message is acknowledged on receipt by default. A new `Means::LateAck` on `task_acks_late` makes a wire from that library `at-least-once` when the value is `True`. Routes are `at-most-once`; a client's retry is its own new request.
+- **Stage 3 change.** A schedule's send node gives its service a required port on the entry it starts, with no effects, so every wire runs from a required port (F2).
+- **Close.** One actor per kind of outside starter: `client` drives each route's provided port, `operator` each command's, `clock` each schedule's. An actor is an `Entity` with `kind: {"actor": {"drives": [<port>…]}}`. Load writes nothing (spec 10.2).
+- **Format 6:** `Kind::Wire`, the actor kind, the `wire.jsonl` file, the new pack field and meaning.
+
+### `mentalvm`
+
+A new crate and binary, `mentalvm/`, depending on `model` only.
+
+| Module | Job |
+|---|---|
+| `load.rs` | The boundary: reads `.mental/model/` into a typed program and fails on anything it cannot run (F6) |
+| `step.rs` | `enabled(C)` and `fire(C, choice)`: pure, nothing pruned (V3) |
+| `search.rs` | `explore`: DFS, the visited set, the budgets, the hard caps |
+| `replay.rs` | the verdict per choice |
+| `minimize.rs` | V14's one-deletion loop |
+| `run.rs` | run files: JSON, written to a temporary file and renamed |
+| `trace.rs` | one step per line with typed causes |
+| `cli.rs`, `main.rs` | the edge: arguments, stdout, the exit code |
+
+**Configuration** (spec 12.1):
+
+- **Stores** hold rows, each with its state variables' committed values. An insert makes a row, named by its creating step. A message carries the row its sender last touched; a read by key takes the message's row; a read with filters holds the rows whose state-variable filters match.
+- **Activations:** the port, the current node, the rows held, the view of each (what was read plus its own pending writes), the pending writes, the locks held, the predicates decided, and the step that caused it. An activation is named causally: (port, the message that started it).
+- **Locks:** row → the activation holding it. A read with `lock` takes the row's lock; an activation whose locked read or flush touches a row another activation has locked waits. A flush and the activation's end release every lock it holds. When a locked query gets its lock, it re-checks its filter on the committed row, as Postgres READ COMMITTED does. When a lock is released and several activations wait for it, a `pick` choice says which gets it.
+- **Transactions:** a `flush` node is one step that writes the activation's pending writes, checks each against its machine (from the row's committed value, to the written one), commits them and releases its locks. The SQLAlchemy pack maps both `Session.commit` and `Session.flush` to this one effect (`packs/python/sqlalchemy.toml:77-82`), and spec 6 says a flush ends the transaction. An exception that ends the activation drops its pending writes and releases its locks.
+- **Isolation:** the step models READ COMMITTED only. Load refuses a model whose isolation setting says another level (F6).
+- **Outside calls:** a `request` node, and any effect on a `named` target, sends to the outside and waits. The answer is an `env` choice: a return, or one of the call's `raises`. A send to a `named` target leaves the model and expects no answer. Because an activation waiting on an answer cannot step, a switch away from it is free.
+- **Machine checks:** a write is legal when its machine has the transition (from, to). The transition's `by` records who makes the change, for readers; it is not part of the check. A write that can store several values (`FAILED if … else PENDING`) chooses one as a `data` choice.
+- **Channels:** one per wire. A message is queued, then held by the activation it started, then acknowledged when that activation ends. A message is named causally: (sending activation, send node, occurrence).
+
+**Predicates** are decided in one of three ways:
+
+1. A predicate that compares a state variable (an obligation's or a filter's `compares` on a tracked field) is evaluated on the activation's view of its row, never chosen.
+2. A `raises` predicate is an `env` choice: what an outside system or the database answers.
+3. Every other predicate is a `data` choice, decided the first time a node reads it, and kept for the activation (and for the turn, inside a loop).
+
+A loop whose body writes or sends turns once per row the activation holds, and a message sent in a turn carries that turn's row; any other loop's turns are `data` choices.
+
+**Choices** (V5):
+
+| Choice | Decides |
+|---|---|
+| `sched` | which activation moves, or which queued message is delivered |
+| `env` | a redelivery while a message is held on an at-least-once wire, an outside call's answer, an actor's send to a port it drives |
+| `data` | every other undecided predicate, and the value of a write that can store several |
+| `pick` | which waiting activation gets a released lock |
+
+**Schedule points** sit at every store read, write and flush, every send and outside call, and every lock request.
+
+**Preemption** (V10, made precise): a `sched` or `pick` choice that moves another activation, or delivers a queued message, while the current activation can still step. A switch at a wait (an outside call, a lock) or at an end is free. The first choice tried is always the non-preempting one.
+
+Worked through on the claim (my trace, not yet search output):
+
+1. a1 reads PENDING.
+2. Delivering the duplicate starts a2 while a1 can still step. That is the one preemption.
+3. a2 reads PENDING, commits RUNNING, then waits on the S3 call.
+4. a1 resumes for free and commits RUNNING over RUNNING.
+
+The lost update needs no preemption:
+
+1. a1 claims and waits on S3.
+2. The clock fires, and `requeue_stuck` commits PENDING.
+3. S3 answers, and a1 commits DONE over PENDING.
+
+**Bounds**, each stated in every result:
+
+- requests (route sends), commands and schedule firings, per actor;
+- activations of one port at once;
+- duplicate deliveries;
+- preemptions;
+- turns per loop;
+- retries per message.
+
+A search bound removes the choices that would exceed it: at the turn bound, only a loop's way out is offered. That is not a violation. The hard caps, depth and configurations, end the search with `bound exceeded`. The acceptance bounds are 1 request, 1 schedule firing, 0 commands, 2 activations of a port at once, 1 duplicate, 1 preemption, 1 turn and 1 retry. These are spec 12.3's bounds plus the schedule firing that the lost update needs.
+
+**The visited set** (V9) keys on the whole configuration, the budgets used, and the activation that ran last.
+
+**Outcomes** (spec 12.4, V4):
+
+| Outcome | When |
+|---|---|
+| model gap | a message that no case handles |
+| deadlock | activations waiting on each other's locks, with nothing else enabled |
+| illegal write | a write whose transition its machine does not have |
+| zero-time cycle | a configuration revisited on the current path (V11) |
+| bound exceeded | a hard cap hit |
+
+A violation is identified by (outcome, state variable, from, to, the writing effect). Search writes one minimized witness per violation under `.mental/runs/`. The minimizer keeps a deletion only while the run still ends in the same violation, the whole identity and not only the outcome kind and node; V14 is updated to say so.
+
+**Commands** (exit codes as `mentalc`'s, G12):
+
+- `mentalvm run [<run.json>]` follows a stored schedule, or else the first enabled choice each time.
+- `mentalvm search [bound flags]` runs with the acceptance bounds by default.
+  - Exit 0 when nothing is found within the bounds.
+  - Exit 1 with one witness per violation, or on `bound exceeded`.
+- `mentalvm replay <run.json>` exits 0 when every choice is `matched`, 1 otherwise.
+- Any input or usage error exits 2.
+
+A run file holds the model's hash, the bounds, the schedule and the result, all by full ID (spec 12.6). The binding stays empty until some fact ties a condition to its configuration read.
+
+**The trace** has one step per line: its kind, activation, entity, node, the state it reads and writes, and its causes. The causes are typed: program order, send→receive, write→read, write→write, and read→overwriting write.
+
+### The fixed copies of report-jobs
+
+`mentalvm/tests/report_jobs.rs` copies report-jobs, applies the fixes with `change(...)`, builds each copy with the `mentalc` binary and runs `mentalvm search`. It runs under `RUN_SLOW_TESTS`, like the existing heavy tests.
+
+| Fix | The code after it |
+|---|---|
+| Claim | `report = s.get(Report, report_id, with_for_update=True)` |
+| Requeue | `.with_for_update()` on `requeue_stuck`'s query |
+| Worker | After the page loop, `report = s.get(Report, report_id, with_for_update=True, populate_existing=True)`, then `if report.status != ReportStatus.RUNNING: return` |
+
+The worker's re-check holds the lock through the upload and the final commit, so `requeue_stuck` waits for it. Once the lock is granted, `requeue_stuck`'s filter no longer matches a DONE row.
+
+If the worker's new test changes a stage 4 task, the copy gets its own recorded answers file beside `answers.jsonl`. The plan's first task finds out whether it does.
+
+### Failure paths
+
+- **Stage 5:** F3's pack error, and link's invariant below.
+- **`mentalvm`:**
+  - **Load:** F6.
+  - **Hard caps:** F9.
+  - **The minimizer** never writes a witness it has not replayed (F10).
+  - **Writes** never leave a half-written run file (F12).
+  - **Step invariants** are asserted: a lock is released only by its holder, a message is acknowledged once, every flushed write is checked against its machine.
+- **Link's invariant:** stage 3 gives every entry a provided port (`extract/src/mechanical/entities.rs:191-226`), and a required port on an entry exists only for a send that resolved to an extracted entry. So link never misses, and stage 5 asserts that with an `expect` naming the invariant, not a diagnostic that no input could reach.
+
+## Decisions
+
+| Decision | Reason | Whose call |
+|---|---|---|
+| What "clean" means: search reports every violation, finds both races before any fix, only the lost update after the claim fix, nothing after both | Search should find what is there, not one named race; both races are real | owner, 2026-12-10 |
+| Characteristics and input classes are deferred to the milestone whose views first show them; drivers send one message per port and lazy `data` choices cover every input class | Naming classes needs a stage 2 fact nothing records; nothing in milestone 5 reads the names | owner, 2026-12-10 |
+| The fixes use row locks, not conditional updates | No stage 2 or 3 change, milestone 3 already tests the claim lock, and the interpreter needs locks anyway (`L` in spec 12.1) | owner, 2026-12-10 |
+| Stage 5 goes in `mentalc`, `mentalvm` reads files only | Link needs the packs; `fixed-crate-graph` forbids `mentalvm` reading them | mine: the only way the crate graph allows |
+| One spec for the whole milestone, with plan checkpoints | Stage 5 and `mentalvm` meet only at the acceptance test; splitting them would leave stage 5 with no consumer | mine |
+| A flush is one step that writes, commits and releases, and waits for a row another activation has locked | The pack maps `commit` and `flush` to one effect and spec 6 says it ends the transaction; waiting is what an `UPDATE` does in Postgres, and without it the requeue lock would not stop the worker's write | mine, after the builder check |
+| An outside call waits for its answer, an `env` choice | P's rule that an activation runs until it must wait; it makes the claim race need one preemption, as spec 12.3's bounds say | mine, after the builder check |
+| A write is checked against its machine by (from, to) only; `by` is for readers | The machine is the variable's lifecycle; who made a change does not make it legal or illegal | mine, after the builder check |
+| A violation is (outcome, state variable, from, to, writing effect), and the minimizer keeps that whole identity | So one race's several violations stay apart and a witness cannot shrink into another violation's | mine, after the builder check |
+| A missing provided port in link is an `expect`, not a diagnostic | No input can reach it (Failure paths); `exhaustive-testing` turns an unreachable branch into an assertion | mine, after the builder check |
+| Load refuses an isolation level other than READ COMMITTED | The step models only that level; running another as READ COMMITTED would give wrong outcomes silently | mine, after the builder check |
+| An effect on a `named` target is an outside call; a send to one leaves the model | Report-jobs has none; this keeps one rule for every outside call | mine, after the builder check |
+| No stub entities | Report-jobs has no required port that leads outside: an outside call sits on its config port, and its outcomes are already `raises` predicates, decided as `env` choices | mine, from the built model (research §3) |
+| No `assumption` records | Nothing produces one yet; the kind arrives with its first producer | mine |
+| A schedule's send gets a required port in stage 3 | So every wire runs from a required port, as spec 7's wire ID expects | mine |
+| `acks_late` means at-least-once whatever the broker | No Redis pack exists, and an unacknowledged message is redelivered on Redis after the visibility timeout and on RabbitMQ when the worker's connection drops | mine |
+| Store-decided exceptions (`IntegrityError`) are free `env` choices | An over-approximation that only adds runs that roll back; checked by the exact violation set of F13 | mine |
+| Configuration conditions are `data` choices per activation; the run's binding stays empty | No fact ties `if WEBHOOK_URL:` to its configuration read; spec 10.2 is updated to say so | mine |
+| Retries stay a `data` choice | Binding `max_retries` to "retries exhausted" needs a stage 2 fact nothing records | mine |
+| Turns and retries are bounds, not free data | Free choices would repeat a configuration on the search path and read as a zero-time cycle | mine |
+| A filter on an untracked field (`updated_at < cutoff`) is a `data` choice per row | Nothing marks it as time; F-S5's "time conditions are env choices" becomes this in spec 12.2 | mine |
+| The visited key adds the last-run activation to V9's budgets | Whether the next switch is a preemption depends on it (research §4) | mine |
+| No identity map: a re-read returns the committed value | The smallest sufficient model; the real fix uses `populate_existing=True` to match | mine |
+| The WebAssembly job and tests (V16, V25) wait for a viewer; the library keeps no file, clock, thread or environment access outside `cli.rs` and `main.rs`, enforced by clippy's `disallowed-methods` | The viewer was deleted (spec 13, Later); the tests would have no consumer | mine |
+| `mentalvm` keeps its results in `.mental/runs/` and never writes `diagnostics.jsonl` | Each tool writes only its own files | mine |
+| The fixes are not checked against a real Postgres | That needs a database service; milestone 1 ruled that out (research §5) | mine |
+
+## Out of scope
+
+- Characteristic and input-class records; stub entities; `assumption` records; heuristic links.
+- The conditional-update fix and a rows-affected fact.
+- A worker crash followed by a redelivery: the original activation always keeps running.
+- Binding `max_retries`, configuration reads, and store-decided exceptions to the facts that decide them.
+- Linking a witness to the static prediction it confirms. The static checks keep saying "prediction:".
+- Levels on a trace (milestone 6), the debugger, MCP tools.
+- Partial-order reduction, symmetry reduction, sampling, fingerprints (V15, V18).
+- The WebAssembly CI job and tests (V16, V25).
+- A real-database check of the fixes.
+- Index::escaping's walk of an endless loop's dead else branch, and machines.rs's Cover, both left from milestone 4.
