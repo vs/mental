@@ -83,7 +83,7 @@ A new crate and binary, `mentalvm/`, depending on `model` only.
 
 1. A predicate that compares a state variable (an obligation's or a filter's `compares` on a tracked field) is evaluated on the activation's view of its row, never chosen.
 2. A `raises` predicate is an `env` choice: what an outside system or the database answers.
-3. Every other predicate is a `data` choice, decided the first time a node reads it, and kept for the activation (and for the turn, inside a loop).
+3. Every other predicate is a `data` choice, decided the first time a node reads it (a read's filter once for each committed row it could hold), and kept for the activation (and for the turn, inside a loop).
 
 A loop whose body writes or sends turns once per row the activation holds, and a message sent in a turn carries that turn's row; any other loop's turns are `data` choices.
 

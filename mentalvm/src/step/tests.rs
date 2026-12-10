@@ -1165,27 +1165,44 @@ fn loop_that_writes_turns_once_per_held_row() {
 }
 
 #[test]
-fn scan_holds_no_row_while_its_data_filter_does_not_hold() {
+fn scan_decides_its_data_filter_once_per_row() {
     let program = sweep(&[
         ("t/worker/pred:old", Decision::Choose),
         ("t/worker/pred:running", is(&["RUNNING"])),
     ]);
     let mut run = Run::new(&program);
+    let deciding = [
+        "data false",
+        "data true",
+        "send port:create",
+        "send port:sweep",
+    ];
     run.choose_all(TWO_JOBS);
 
-    assert_eq!(
-        run.labels(),
-        [
-            "data false",
-            "data true",
-            "send port:create",
-            "send port:sweep"
-        ]
-    );
-    run.choose_all(&["data false", "move port:sweep", "move port:sweep"]);
+    assert_eq!(run.labels(), deciding, "r1's filter");
+    run.choose("data true");
+    assert_eq!(run.labels(), deciding, "r2's filter");
+    run.choose("data false");
+    while run.labels().contains(&"move port:sweep".to_owned()) {
+        run.choose("move port:sweep");
+    }
 
-    assert_eq!(run.statuses(), ["RUNNING", "RUNNING"]);
-    assert_eq!(run.labels(), ["send port:create", "send port:sweep"]);
+    assert_eq!(run.statuses(), ["PENDING", "RUNNING"]);
+    insta::assert_snapshot!(run.trace(), @"
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=RUNNING <- order 1
+     3 move a1 api create commit: commit r1 status none->RUNNING; end <- order 2
+     4 send a2 api create: start m2 no row
+     5 move a2 api create add: insert r2 status=RUNNING <- order 4
+     6 move a2 api create commit: commit r2 status none->RUNNING; end <- order 5
+     7 send a3 worker sweep: start m3 no row
+     8 data true a3 worker sweep stuck:  <- order 7
+     9 data false a3 worker sweep stuck:  <- order 8
+    10 move a3 worker sweep stuck: read job r1 status=RUNNING; turn r1 <- order 9, write->read 3
+    11 move a3 worker sweep set: write r1 status=PENDING <- order 10
+    12 move a3 worker sweep send: send m4 to jobs r1 <- order 11
+    13 move a3 worker sweep commit: commit r1 status RUNNING->PENDING; end <- order 12, write->write 3
+    ");
 }
 
 #[test]
@@ -1240,7 +1257,6 @@ fn report_jobs_creates_a_report_and_the_worker_claims_it() {
     run.choose_all(&[
         "send port:create-report",
         "data false",
-        "data false",
         "move port:create-report",
         "data false",
         "move port:create-report",
@@ -1259,19 +1275,18 @@ fn report_jobs_creates_a_report_and_the_worker_claims_it() {
     insta::assert_snapshot!(run.trace(), @"
      1 send a1 api create-report: start m1 no row
      2 data false a1 api create-report condition-req-end-req-start-days-366: app-api-create-report-condition-req-end-req-start-days-366 false <- order 1
-     3 data false a1 api create-report callee-s-query-filter-by-one-or-none:  <- order 2
-     4 move a1 api create-report callee-s-query-filter-by-one-or-none: read report none <- order 3
-     5 data false a1 api create-report condition-existing: app-api-create-report-condition-existing false <- order 4
-     6 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 5
-     7 return a1 api create-report callee-s-commit:  <- order 6
-     8 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 7
-     9 return a1 api create-report callee-generate-report-delay:  <- order 8
-    10 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 9
-    11 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 10
-    12 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 11, write->read 8
-    13 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 12
-    14 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 13
-    15 move a2 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING; turn r1 <- order 14, write->write 8
+     3 move a1 api create-report callee-s-query-filter-by-one-or-none: read report none <- order 2
+     4 data false a1 api create-report condition-existing: app-api-create-report-condition-existing false <- order 3
+     5 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 4
+     6 return a1 api create-report callee-s-commit:  <- order 5
+     7 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 6
+     8 return a1 api create-report callee-generate-report-delay:  <- order 7
+     9 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 8
+    10 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 9
+    11 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 10, write->read 7
+    12 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 11
+    13 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 12
+    14 move a2 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING; turn r1 <- order 13, write->write 7
     ");
 }
 

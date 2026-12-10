@@ -97,8 +97,10 @@ pub(crate) struct Activation {
     view: BTreeMap<RowId, Row>,
     /// Its writes since its last flush, by row.
     pending: BTreeMap<RowId, Pending>,
-    /// The `data` predicates decided so far.
+    /// The `data` predicates decided so far, but for a read's filters.
     decided: BTreeMap<Id, bool>,
+    /// The `data` filters of a read decided so far, by the row each is for.
+    filtered: BTreeMap<Id, BTreeMap<RowId, bool>>,
     /// The value a `data` choice gave the write it is at.
     chosen: Option<Written>,
     /// The `env` answer for the node it is at, decided before it runs.
@@ -256,7 +258,7 @@ pub fn enabled(program: &Program, config: &Config) -> Vec<Choice> {
                     answer,
                 })
             }));
-        } else if let Some(want) = wanted(act, &node.does) {
+        } else if let Some(want) = wanted(act, &node.does, &config.stores) {
             choices.extend(want.values.into_iter().map(|value| Choice::Data {
                 node: act.node.clone(),
                 activation: id.clone(),
@@ -330,66 +332,94 @@ pub fn is_preemption(config: &Config, choice: &Choice) -> bool {
 }
 
 /// The `data` choice an activation waits for at a node: the predicate it
-/// decides (`None`: a write's value) and the values it can take.
+/// decides (`None`: a write's value), the row a read's filter is decided
+/// for, and the values it can take.
 struct Want<'a> {
     predicate: Option<&'a Id>,
+    row: Option<RowId>,
     values: Vec<Written>,
 }
 
-fn wanted<'a>(act: &Activation, does: &'a Does) -> Option<Want<'a>> {
+fn wanted<'a>(
+    act: &Activation,
+    does: &'a Does,
+    stores: &BTreeMap<Id, BTreeMap<RowId, Row>>,
+) -> Option<Want<'a>> {
     let undecided = |predicate: &&Id| !act.decided.contains_key(*predicate);
-    let truths = |predicate: &'a Id| {
-        Some(Want {
-            predicate: Some(predicate),
-            values: vec![truth(false), truth(true)],
-        })
+    let truths = |predicate: &'a Id, row: Option<RowId>| Want {
+        predicate: Some(predicate),
+        row,
+        values: vec![truth(false), truth(true)],
     };
     match does {
-        Does::Read { filters, .. } => (filters.iter())
-            .filter(|(_, decision)| matches!(decision, Decision::Choose))
-            .map(|(predicate, _)| predicate)
-            .find(undecided)
-            .and_then(truths),
+        Does::Read { store, filters, .. } => {
+            (stores.get(store).into_iter().flatten()).find_map(|(id, row)| {
+                Some(truths(
+                    filter(act, filters, id, row).err()?,
+                    Some(id.clone()),
+                ))
+            })
+        }
         Does::Condition {
             predicate,
             decision: Decision::Choose,
-        } => Some(predicate).filter(undecided).and_then(truths),
+        } => Some(predicate)
+            .filter(undecided)
+            .map(|predicate| truths(predicate, None)),
         Does::Loop {
             per_row: false,
             turns,
             ..
-        } => turns.as_ref().filter(undecided).and_then(truths),
+        } => (turns.as_ref().filter(undecided)).map(|predicate| truths(predicate, None)),
         Does::Write { values, .. } if values.len() > 1 && act.chosen.is_none() => Some(Want {
             predicate: None,
+            row: None,
             values: values.clone(),
         }),
         _ => None,
     }
 }
 
+/// Whether a read's `filters` hold for a committed row, or else the first
+/// `data` filter still to decide for it while none is known not to hold.
+fn filter<'a>(
+    act: &Activation,
+    filters: &'a [(Id, Decision)],
+    id: &RowId,
+    row: &Row,
+) -> Result<bool, &'a Id> {
+    let mut undecided = None;
+    for (predicate, decision) in filters {
+        let decided = || act.filtered.get(predicate)?.get(id).copied();
+        match evaluate(Some(row), decision).or_else(decided) {
+            Some(false) => return Ok(false),
+            Some(true) => {}
+            None => {
+                undecided.get_or_insert(predicate);
+            }
+        }
+    }
+    undecided.map_or(Ok(true), Err)
+}
+
 fn truth(holds: bool) -> Written {
     Written::Literal(holds.to_string())
 }
 
-/// Whether `predicate` holds: by the row's value of its variable, or else
-/// by the `data` choice the activation made; an unread row has no value.
-fn decide(
-    row: Option<&Row>,
-    decided: &BTreeMap<Id, bool>,
-    predicate: &Id,
-    decision: &Decision,
-) -> bool {
+/// Whether a predicate that compares a state variable holds by the row's
+/// value of it, an unread row having none; `None` for a `data` choice.
+fn evaluate(row: Option<&Row>, decision: &Decision) -> Option<bool> {
     match decision {
         Decision::Evaluate {
             var,
             values,
             inside,
-        } => {
+        } => Some(
             row.and_then(|row| row.get(var))
                 .is_some_and(|value| values.contains(value))
-                == *inside
-        }
-        Decision::Choose => decided[predicate],
+                == *inside,
+        ),
+        Decision::Choose => None,
     }
 }
 
@@ -491,10 +521,16 @@ impl Firing<'_> {
             } => {
                 let mut act = self.take(id);
                 let flow = &self.program.flows[&id.port];
-                let want = wanted(&act, &flow.nodes[&act.node].does)
+                let want = wanted(&act, &flow.nodes[&act.node].does, &self.config.stores)
                     .expect("an enabled data choice is one its node wants");
+                let holds = *value == truth(true);
                 if let Some(predicate) = want.predicate {
-                    act.decided.insert(predicate.clone(), *value == truth(true));
+                    if let Some(row) = want.row {
+                        let rows = act.filtered.entry(predicate.clone()).or_default();
+                        rows.insert(row, holds);
+                    } else {
+                        act.decided.insert(predicate.clone(), holds);
+                    }
                 } else {
                     act.chosen = Some(value.clone());
                 }
@@ -574,6 +610,7 @@ impl Firing<'_> {
                     view: BTreeMap::new(),
                     pending: BTreeMap::new(),
                     decided: BTreeMap::new(),
+                    filtered: BTreeMap::new(),
                     chosen: None,
                     answer: None,
                     waiting: false,
@@ -616,7 +653,7 @@ impl Firing<'_> {
             }
             let node = &flow.nodes[&act.node];
             let point = node.does.is_schedule_point();
-            if wanted(&act, &node.does).is_some() || (point && !go) {
+            if wanted(&act, &node.does, &self.config.stores).is_some() || (point && !go) {
                 break;
             }
             if point {
@@ -701,7 +738,7 @@ impl Firing<'_> {
     /// Whether a condition holds for the activation's row as it sees it.
     fn condition(&mut self, act: &Activation, predicate: &Id, decision: &Decision) -> bool {
         let row = act.row.as_ref().and_then(|row| act.view.get(row));
-        let holds = decide(row, &act.decided, predicate, decision);
+        let holds = evaluate(row, decision).unwrap_or_else(|| act.decided[predicate]);
         let predicate = predicate.clone();
         self.events.push(Event::Holds { predicate, holds });
         holds
@@ -734,6 +771,8 @@ impl Firing<'_> {
             act.turns += 1;
             act.decided
                 .retain(|predicate, _| !forget.contains(predicate));
+            act.filtered
+                .retain(|predicate, _| !forget.contains(predicate));
             let row = act.row.clone();
             self.events.push(Event::Turn { row });
         }
@@ -744,9 +783,8 @@ impl Firing<'_> {
     /// filters hold for, and sees each with its own pending writes.
     fn read(&mut self, act: &mut Activation, store: &Id, by_key: bool, filters: &[(Id, Decision)]) {
         let rows = self.config.stores.get(store);
-        let matches = |row: &Row| {
-            (filters.iter())
-                .all(|(predicate, decision)| decide(Some(row), &act.decided, predicate, decision))
+        let matches = |(id, row): &(&RowId, &Row)| {
+            filter(act, filters, id, row).expect("a read runs once it wants no data choice")
         };
         act.held = if by_key {
             (act.row.iter())
@@ -755,7 +793,7 @@ impl Firing<'_> {
                 .collect()
         } else {
             (rows.into_iter().flatten())
-                .filter(|(_, row)| matches(row))
+                .filter(matches)
                 .map(|(id, _)| id.clone())
                 .collect()
         };
