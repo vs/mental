@@ -10,6 +10,8 @@ use mental_model::{
     Delivery, Entity, EntityKind, EntryKind, Id, Kind, Match, PortKind, PortOn, Slug, Wire, slugify,
 };
 
+use crate::stage4::own_slug;
+
 /// What stage 5 adds to stage 3's records, kept apart from those stage 4
 /// names.
 pub(crate) struct Linked {
@@ -109,13 +111,6 @@ fn wire_slug(to: &Id) -> Slug {
     let entity = to.parent().expect("a port lies under its entity");
     let joined = format!("{}-{}", own_slug(&entity), own_slug(to));
     slugify(&joined).expect("two slugs joined by a hyphen are a slug")
-}
-
-/// The slug of the last segment of `id`, which lies under a parent.
-fn own_slug(id: &Id) -> &str {
-    let text = id.as_str();
-    let at = text.rfind(['/', ':']).expect("the ID lies under a parent");
-    &text[at + 1..]
 }
 
 #[cfg(test)]
