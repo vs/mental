@@ -430,3 +430,20 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - the changelog: stage 5, format 6, `mentalvm`.
   5. **Verify:** run `mise run check`. Expected: pass. Then `python3 .claude/alpha/hooks/stop_checks.py tests`. Expected: pass.
   6. **Commit.**
+
+## Rework 1
+
+The owner's answer to Q1 (2026-12-10): install cargo-insta once, pin it in `mise.toml`, record its reason in `docs/alpha/dependencies.md`, and update every snapshot with `cargo insta accept` or `cargo insta test --accept` from here on; an inline snapshot's literal is never edited by hand. It runs before Task 1, which then resumes from its saved work.
+
+## Task R1: pin cargo-insta
+
+`chore: Pin cargo-insta for snapshot reviews`
+
+- **Files:** change `mise.toml`, `docs/alpha/dependencies.md`.
+- **Interfaces:** produces the `cargo insta` command every later task uses to accept snapshots.
+- **Steps:**
+  1. **Install** (done by the orchestrator on 2026-12-10): `cargo install cargo-insta@1.49.0 --locked`, the version of the workspace's `insta` in `Cargo.lock`.
+  2. **Pin** it in `mise.toml`'s `[tools]`, as the other tools are pinned, at `1.49.0`.
+  3. **Log** it in `docs/alpha/dependencies.md`: cargo-insta, for model and mentalc (dev), accepts insta's pending snapshots, inline ones included, after review; the version follows `insta`.
+  4. **Verify:** `cargo insta --version` prints `cargo-insta 1.49.0`; `mise run check:typos`, `mise run check:markdown`. Expected: pass.
+  5. **Commit.**
