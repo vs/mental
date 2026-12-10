@@ -23,7 +23,7 @@ use mental_model::{
     Means, Outcome, Package, Reason, Runs, Setting, Site, SiteKind, slugify,
 };
 
-use super::Facts;
+use super::{Facts, late_ack};
 use crate::LeftOut;
 
 /// A site as the gate sees it.
@@ -307,8 +307,7 @@ fn unknown_late_acks<'a>(
     settings
         .iter()
         .filter(|setting| {
-            means.get(&setting.rule) == Some(&Means::LateAck)
-                && !["True", "False"].contains(&setting.value.as_str())
+            means.get(&setting.rule) == Some(&Means::LateAck) && late_ack(&setting.value).is_none()
         })
         .map(|setting| Diagnostic {
             id: Some(setting.id.clone()),

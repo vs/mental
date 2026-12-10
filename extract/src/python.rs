@@ -920,17 +920,23 @@ fn deliveries<'s>(
             };
             let decided = match late_acks.get(pack).map(Vec::as_slice) {
                 None => (*delivery, None),
-                Some([setting]) if setting.value == "True" => {
-                    (Delivery::AtLeastOnce, Some(setting.id.clone()))
-                }
-                Some([setting]) if setting.value == "False" => {
-                    (Delivery::AtMostOnce, Some(setting.id.clone()))
-                }
+                Some([setting]) => (late_ack(&setting.value)?, Some(setting.id.clone())),
                 Some(_) => return None,
             };
             Some((entry.clone(), decided))
         })
         .collect()
+}
+
+/// The delivery a late-ack setting gives its pack's tasks, by its `value`
+/// as the code writes it: `True` acknowledges a message once its handler
+/// ends, `False` on receipt, and anything else decides nothing.
+fn late_ack(value: &str) -> Option<Delivery> {
+    match value {
+        "True" => Some(Delivery::AtLeastOnce),
+        "False" => Some(Delivery::AtMostOnce),
+        _ => None,
+    }
 }
 
 /// A read of a stored class's records: its file's index, its effect's ID,
