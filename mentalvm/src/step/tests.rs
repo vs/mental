@@ -1183,6 +1183,19 @@ fn scan_decides_its_data_filter_once_per_row() {
     run.choose("data true");
     assert_eq!(run.labels(), deciding, "r2's filter");
     run.choose("data false");
+    let rows: Vec<&RowId> = run.config.stores[&id(STORE)].keys().collect();
+    let filter = |row: &RowId, holds| {
+        vec![Event::Holds {
+            predicate: id("t/worker/pred:old"),
+            row: Some(row.clone()),
+            holds,
+        }]
+    };
+    let decided = (run.steps[7..].iter()).map(|step| step.events.clone());
+    assert!(
+        decided.eq([filter(rows[0], true), filter(rows[1], false)]),
+        "each data step names its filter and row"
+    );
     while run.labels().contains(&"move port:sweep".to_owned()) {
         run.choose("move port:sweep");
     }
@@ -1196,8 +1209,8 @@ fn scan_decides_its_data_filter_once_per_row() {
      5 move a2 api create add: insert r2 status=RUNNING <- order 4
      6 move a2 api create commit: commit r2 status none->RUNNING; end <- order 5
      7 send a3 worker sweep: start m3 no row
-     8 data true a3 worker sweep stuck <- order 7
-     9 data false a3 worker sweep stuck <- order 8
+     8 data true a3 worker sweep stuck: old r1 true <- order 7
+     9 data false a3 worker sweep stuck: old r2 false <- order 8
     10 move a3 worker sweep stuck: read job r1 status=RUNNING; turn r1 <- order 9, write->read 3
     11 move a3 worker sweep set: write r1 status=PENDING <- order 10
     12 move a3 worker sweep send: send m4 to jobs r1 <- order 11

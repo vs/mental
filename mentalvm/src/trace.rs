@@ -55,8 +55,10 @@ pub enum Event {
     Leave,
     /// An outside call, waiting for its answer.
     Call,
+    /// A predicate decided, with the row a read's filter was decided for.
     Holds {
         predicate: Id,
+        row: Option<RowId>,
         holds: bool,
     },
     /// A loop's turn, with the row it holds.
@@ -247,7 +249,16 @@ impl Names {
             ),
             Event::Leave => "send out of the model".to_owned(),
             Event::Call => "call, waits".to_owned(),
-            Event::Holds { predicate, holds } => format!("{} {holds}", slug(predicate)),
+            Event::Holds {
+                predicate,
+                row: None,
+                holds,
+            } => format!("{} {holds}", slug(predicate)),
+            Event::Holds {
+                predicate,
+                row: Some(row),
+                holds,
+            } => format!("{} {} {holds}", slug(predicate), self.rows.name(row)),
             Event::Turn { row } => format!("turn {}", self.row(row.as_ref())),
             Event::Redeliver { message, copy } => {
                 format!(

@@ -533,7 +533,12 @@ impl Firing<'_> {
                 if let Some(predicate) = want.predicate {
                     if let Some(row) = want.row {
                         let rows = act.filtered.entry(predicate.clone()).or_default();
-                        rows.insert(row, holds);
+                        rows.insert(row.clone(), holds);
+                        self.events.push(Event::Holds {
+                            predicate: predicate.clone(),
+                            row: Some(row),
+                            holds,
+                        });
                     } else {
                         act.decided.insert(predicate.clone(), holds);
                     }
@@ -746,7 +751,11 @@ impl Firing<'_> {
         let row = act.row.as_ref().and_then(|row| act.view.get(row));
         let holds = evaluate(row, decision).unwrap_or_else(|| act.decided[predicate]);
         let predicate = predicate.clone();
-        self.events.push(Event::Holds { predicate, holds });
+        self.events.push(Event::Holds {
+            predicate,
+            row: None,
+            holds,
+        });
         holds
     }
 
