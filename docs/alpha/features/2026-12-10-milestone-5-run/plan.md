@@ -151,7 +151,7 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
 - **Steps:**
   1. **Write the unit tests** in `stage5/tests.rs`:
      - `links_each_entry_port_to_its_provided_port`: ID, `from`, `to`, `exact`.
-     - `wire_takes_its_entrys_delivery_and_setting`.
+     - `wire_takes_the_delivery_and_setting_of_its_entry`.
      - `route_wire_is_at_most_once`.
      - `actors_drive_routes_commands_and_schedules`: client → routes, operator → commands, clock → schedules.
      - `port_reached_by_a_wire_has_no_actor`.
