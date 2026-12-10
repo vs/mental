@@ -2,7 +2,7 @@
 
 use mental_model::{
     Behavior, BuildUnit, Call, Effect, Entry, Machine, Move, Obligation, PackUse, Pin, Port,
-    Predicate, Site, jsonl,
+    Predicate, Site, Wire, jsonl,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -476,12 +476,32 @@ fn a_move_has_nodes_and_evidence() {
 }
 
 #[test]
-fn a_required_port_has_effects() {
+fn a_required_port_without_effects_writes_none() {
     assert_eq!(
         check::<Port>(
             r#"{"id":"shop/worker/port:store-order","kind":{"required":{"on":{"store":"shop/db/store:order"},"effects":[]}}}"#
         ),
-        format!("line 1, column 107: {EMPTY}")
+        "line 1, column 94: the line differs here from how the record is written"
+    );
+}
+
+#[test]
+fn a_wire_delivers_at_most_or_at_least_once() {
+    assert_eq!(
+        check::<Wire>(
+            r#"{"id":"shop/api/port:entry-task-shop-ship/wire:worker-ship","from":"shop/api/port:entry-task-shop-ship","to":"shop/worker/port:ship","match":"exact","delivery":"exactly-once"}"#
+        ),
+        "line 1, column 174: unknown variant `exactly-once`, expected `at-most-once` or `at-least-once`"
+    );
+}
+
+#[test]
+fn a_wire_matches_exactly() {
+    assert_eq!(
+        check::<Wire>(
+            r#"{"id":"shop/api/port:entry-task-shop-ship/wire:worker-ship","from":"shop/api/port:entry-task-shop-ship","to":"shop/worker/port:ship","match":"heuristic","delivery":"at-most-once"}"#
+        ),
+        "line 1, column 152: unknown variant `heuristic`, expected `exact`"
     );
 }
 

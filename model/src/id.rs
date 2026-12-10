@@ -44,8 +44,12 @@ pub enum Kind {
     Entity,
     /// A store of an outside system: `reports/db/store:report`.
     Store,
+    /// An actor, under the system: `reports/actor:client`.
+    Actor,
     /// A port of an entity: `reports/api/port:create-report`.
     Port,
+    /// A wire, under its required port: `reports/api/port:entry-task-app-tasks-generate-report/wire:worker-generate-report`.
+    Wire,
     /// A state variable: `reports/db/store:report/var:status`.
     StateVar,
     /// The machine of a state variable: `reports/db/store:report/var:status/machine:status`.
@@ -65,7 +69,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 25] = [
+    const ALL: [Kind; 27] = [
         Kind::Unit,
         Kind::Pin,
         Kind::Site,
@@ -82,7 +86,9 @@ impl Kind {
         Kind::Rule,
         Kind::Entity,
         Kind::Store,
+        Kind::Actor,
         Kind::Port,
+        Kind::Wire,
         Kind::StateVar,
         Kind::Machine,
         Kind::Predicate,
@@ -112,7 +118,9 @@ impl Kind {
             Kind::Rule => "rule",
             Kind::Entity => return None,
             Kind::Store => "store",
+            Kind::Actor => "actor",
             Kind::Port => "port",
+            Kind::Wire => "wire",
             Kind::StateVar => "var",
             Kind::Machine => "machine",
             Kind::Predicate => "pred",

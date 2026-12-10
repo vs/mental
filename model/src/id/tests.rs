@@ -98,7 +98,7 @@ fn a_segment_below_an_entity_needs_a_kind() {
 fn an_unknown_kind_is_rejected_with_the_known_ones() {
     assert_eq!(
         check("reports/table:report"),
-        "invalid ID `reports/table:report` at byte 8: `table` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, stored, flow, pack, rule, store, port, var, machine, pred, beh, n, move, case, term"
+        "invalid ID `reports/table:report` at byte 8: `table` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, stored, flow, pack, rule, store, actor, port, wire, var, machine, pred, beh, n, move, case, term"
     );
 }
 
@@ -220,7 +220,9 @@ fn ids_are_built_from_slugs() {
             "reports/rule:sqlalchemy",
             "reports/sqlalchemy",
             "reports/store:sqlalchemy",
+            "reports/actor:sqlalchemy",
             "reports/port:sqlalchemy",
+            "reports/wire:sqlalchemy",
             "reports/var:sqlalchemy",
             "reports/machine:sqlalchemy",
             "reports/pred:sqlalchemy",
@@ -362,6 +364,16 @@ fn kind_is_the_last_prefix() {
         kind("celery/rule:celery-app-task-task-delay"),
         Some(Kind::Rule)
     );
+}
+
+#[test]
+fn kind_of_wire_and_actor_ids() {
+    let kind = |text: &str| Id::parse(text).unwrap().kind();
+    assert_eq!(
+        kind("reports/api/port:entry-task-app-tasks-generate-report/wire:worker-generate-report"),
+        Some(Kind::Wire)
+    );
+    assert_eq!(kind("reports/actor:client"), Some(Kind::Actor));
 }
 
 #[test]

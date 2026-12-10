@@ -3,20 +3,21 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Access, Anchor, Behavior, Call, Case, Code, Comparison, Config, Definition, Diagnostic, Edge,
-    EdgeWhen, Effect, EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence, External, Field,
-    Filter, Flow, Given, Guard, Handler, Id, Insert, IsolationFrom, IsolationLevel, Lines,
-    Location, Machine, Means, Measure, Move, Name, Node, NodeKind, Obligation, ObligationKind,
-    Operator, Pack, PackClass, PackUse, Package, Port, PortKind, PortOn, Predicate, PredicateFrom,
-    RouterSelector, Rows, Rule, RuleKind, Runs, Selector, Setting, SettingValue, Slot, Source,
-    StandsFor, StateVar, Step, Store, Stored, StoredField, Summary, SummaryCase, Symbol, Term,
-    Test, Touched, Transition, TransitionFrom, Unit, Verdict, VersionBy, When, Written, jsonl,
+    Access, Anchor, Behavior, Call, Case, Code, Comparison, Config, Definition, Delivery,
+    Diagnostic, Edge, EdgeWhen, Effect, EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence,
+    External, Field, Filter, Flow, Given, Guard, Handler, Id, Insert, IsolationFrom,
+    IsolationLevel, Lines, Location, Machine, Match, Means, Measure, Move, Name, Node, NodeKind,
+    Obligation, ObligationKind, Operator, Pack, PackClass, PackUse, Package, Port, PortKind,
+    PortOn, Predicate, PredicateFrom, RouterSelector, Rows, Rule, RuleKind, Runs, Selector,
+    Setting, SettingValue, Slot, Source, StandsFor, StateVar, Step, Store, Stored, StoredField,
+    Summary, SummaryCase, Symbol, Term, Test, Touched, Transition, TransitionFrom, Unit, Verdict,
+    VersionBy, When, Wire, Written, jsonl,
 };
 use proptest::prelude::*;
 
 /// An ID: a system, maybe an entity, then up to two kinded segments.
 fn id() -> impl Strategy<Value = Id> {
-    "[a-z]{1,3}(/[a-z]{1,3})?(/(unit|pin|site|entry|effect|field|ob|call|config|setting|stored|pack|rule|store|port|var|machine|pred|beh|n|move|case|term):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
+    "[a-z]{1,3}(/[a-z]{1,3})?(/(unit|pin|site|entry|effect|field|ob|call|config|setting|stored|pack|rule|store|actor|port|wire|var|machine|pred|beh|n|move|case|term):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
         .prop_map(|text| Id::parse(&text).expect("the pattern makes only IDs"))
 }
 
@@ -719,12 +720,27 @@ fn entity() -> impl Strategy<Value = Entity> {
     let kind = prop_oneof![
         id().prop_map(|unit| EntityKind::Service { unit }),
         Just(EntityKind::System),
+        some_ids().prop_map(|drives| EntityKind::Actor { drives }),
     ];
     (id(), kind, name()).prop_map(|(id, kind, name)| Entity { id, kind, name })
 }
 
 fn store() -> impl Strategy<Value = Store> {
     (id(), id()).prop_map(|(id, stored)| Store { id, stored })
+}
+
+fn wire() -> impl Strategy<Value = Wire> {
+    let delivery = prop::sample::select(vec![Delivery::AtMostOnce, Delivery::AtLeastOnce]);
+    (id(), id(), id(), delivery, prop::option::of(id())).prop_map(
+        |(id, from, to, delivery, setting)| Wire {
+            id,
+            from,
+            to,
+            matching: Match::Exact,
+            delivery,
+            setting,
+        },
+    )
 }
 
 fn port() -> impl Strategy<Value = Port> {
@@ -736,7 +752,7 @@ fn port() -> impl Strategy<Value = Port> {
     ];
     let kind = prop_oneof![
         id().prop_map(|entry| PortKind::Provided { entry }),
-        (on, some_ids()).prop_map(|(on, effects)| PortKind::Required { on, effects }),
+        (on, ids()).prop_map(|(on, effects)| PortKind::Required { on, effects }),
     ];
     (id(), kind, name()).prop_map(|(id, kind, name)| Port { id, kind, name })
 }
@@ -921,6 +937,7 @@ reads_back_sorted! {
     entities_read_back_sorted: entity => Entity;
     stores_read_back_sorted: store => Store;
     ports_read_back_sorted: port => Port;
+    wires_read_back_sorted: wire => Wire;
     state_vars_read_back_sorted: state_var => StateVar;
     machines_read_back_sorted: machine => Machine;
     predicates_read_back_sorted: predicate => Predicate;
@@ -967,6 +984,7 @@ writes_back_its_bytes! {
     an_accepted_entity_file_writes_back_to_its_bytes: entity => Entity;
     an_accepted_store_file_writes_back_to_its_bytes: store => Store;
     an_accepted_port_file_writes_back_to_its_bytes: port => Port;
+    an_accepted_wire_file_writes_back_to_its_bytes: wire => Wire;
     an_accepted_state_var_file_writes_back_to_its_bytes: state_var => StateVar;
     an_accepted_machine_file_writes_back_to_its_bytes: machine => Machine;
     an_accepted_predicate_file_writes_back_to_its_bytes: predicate => Predicate;

@@ -40,6 +40,10 @@ Most examples come from the sample repository in [`examples/report-jobs`](../exa
 
 A wire also carries a **channel**: how messages travel on it. A channel is ordered or unordered, may lose messages, may deliver one twice, and may have a size limit. *Example:* the wire from Redis to the workers is at-least-once (it may deliver a task twice) because the code sets `task_acks_late = True`.
 
+*Decided for milestone 5:* stage 5 writes one assembly wire per required port on an entry point, from that port to the entry point's provided port, as `reports/api/port:entry-task-app-tasks-generate-report/wire:worker-generate-report`. Its match is `exact`, and its channel is its delivery.
+
+**Delivery.** *Decided for milestone 5.* How often a wire hands over each message: **at-most-once** (a message may be lost, never repeated) or **at-least-once** (a message may arrive twice, never lost). It comes from the packs, never a guess. *Example:* a Celery task is at-most-once, since a worker acknowledges it on receipt; `task_acks_late = True` makes it at-least-once. A route is at-most-once: a client's retry is a new request.
+
 **Message.** One unit of interaction passing through a port and along a wire: an HTTP request, a SQL statement, a task, a function call. A message has a schema (its fields) and may be nested in layers (HTTP inside TLS inside TCP).
 
 **Adapter.** A change of a message's form on a wire that keeps no state and maps one message to one message, such as Docker's port mapping. Anything that keeps state, such as TLS termination, is an entity.
@@ -48,7 +52,7 @@ A wire also carries a **channel**: how messages travel on it. A channel is order
 
 **Facet.** One of two containment trees over the same instances. The *logical* facet says what a thing is part of (system → service → component). The *physical* facet says where it runs (host → container → process). **Allocation** links them: "the `api` service runs as the process in container `api`".
 
-**Actor.** An entity outside the code that starts interactions: a user, an operator, a clock. An actor's behavior is not compiled from code; it is a list of what the actor *may* do.
+**Actor.** An entity outside the code that starts interactions: a user, an operator, a clock. An actor's behavior is not compiled from code; it is a list of what the actor *may* do. *Decided for milestone 5:* an actor is an entity under the system that drives at least one provided port: `reports/actor:client` drives the routes, `reports/actor:operator` the commands and `reports/actor:clock` the schedules.
 
 **External.** An entity outside the repository that the code calls: S3, a payment API. It is modeled by a pack when one exists, otherwise by a stub.
 
