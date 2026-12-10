@@ -51,9 +51,9 @@ pub type Row = BTreeMap<Id, Written>;
 
 /// Everything a run has done so far.
 // shortcut: activations are cloned whole on each step, not shared behind
-// `Arc` as V2 says, since `serde` is built without its `rc` feature; move
-// them behind `Arc` when search's clones show in a profile.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+// `Arc` as V2 says; move them behind `Arc` when search's clones show in a
+// profile.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Config {
     /// Each store's committed rows.
     pub(crate) stores: BTreeMap<Id, BTreeMap<RowId, Row>>,
@@ -67,14 +67,14 @@ pub struct Config {
 
 /// A wire's messages, each with the row it carries: queued until delivered,
 /// then held until the activation it started ends.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Channel {
     pub(crate) queued: BTreeMap<MessageId, Option<RowId>>,
     pub(crate) held: BTreeMap<MessageId, Option<RowId>>,
 }
 
 /// What the run has used of what search bounds.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Budgets {
     /// Each actor's sends.
     pub(crate) sends: BTreeMap<Id, u32>,
@@ -83,7 +83,7 @@ pub(crate) struct Budgets {
     pub(crate) preemptions: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Activation {
     /// The required port whose channel holds its message; `None` for an
     /// actor's.
@@ -116,7 +116,7 @@ pub(crate) struct Activation {
     steps: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Pending {
     store: Id,
     /// Each variable's value (`None`: one the model does not know) and the
