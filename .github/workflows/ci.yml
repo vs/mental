@@ -32,7 +32,7 @@ jobs:
         with:
           rust-src-dir: "."
           cache-workspaces: "."
-      - uses: "taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39" # v2.90.3
+      - uses: "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a" # v2.90.12
         with:
           tool: "cargo-llvm-cov@0.9.1,cargo-machete@0.9.2"
       - name: "setup"
@@ -79,7 +79,7 @@ jobs:
         with:
           rust-src-dir: "."
           cache-workspaces: "."
-      - uses: "taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39" # v2.90.3
+      - uses: "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a" # v2.90.12
         with:
           tool: "cargo-llvm-cov@0.9.1,cargo-machete@0.9.2"
       - name: "setup"
@@ -126,7 +126,7 @@ jobs:
         with:
           rust-src-dir: "."
           cache-workspaces: "."
-      - uses: "taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39" # v2.90.3
+      - uses: "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a" # v2.90.12
         with:
           tool: "cargo-llvm-cov@0.9.1,cargo-machete@0.9.2"
       - name: "setup"
@@ -160,7 +160,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: "jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b" # v5.2.7
+      - uses: "jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92" # v5.5.0
         with:
           install: true
           cache: true
