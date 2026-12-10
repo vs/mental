@@ -852,8 +852,43 @@ fn followable(line: usize, behavior: &Behavior, flow: &Flow) -> Result<(), LoadE
                 format!("the node `{id}` leaves by edges the step does not follow: {follows}");
             return Err(at("id", problem));
         }
+        if let Does::Write {
+            store,
+            var: Some(var),
+            insert: None,
+            ..
+        } = &node.does
+            && !binds(flow, id, store)
+        {
+            let problem = format!(
+                "the write `{id}` changes `{var}`, whose machine the step checks on the row \
+                 written, and no read by key and no loop over held rows before it gives that row"
+            );
+            return Err(LoadError {
+                fix: "mentalvm checks a write only on a row read by key or in a loop over a \
+                      query's rows: read the row by key or loop over the rows before writing it, \
+                      or report the pattern as one mentalvm should check"
+                    .to_owned(),
+                ..at("id", problem)
+            });
+        }
     }
     Ok(())
+}
+
+/// Whether the step knows the row `write` writes in `store`: one a read by
+/// key of `store` before it took, or one a loop over held rows around it
+/// turns on.
+fn binds(flow: &Flow, write: &Id, store: &Id) -> bool {
+    flow.nodes.iter().any(|(at, node)| match &node.does {
+        Does::Read {
+            store: read,
+            by_key: true,
+            ..
+        } => read == store && ahead(&flow.edges, at, |_| true).contains(write),
+        Does::Loop { per_row: true, .. } => body(&flow.edges, at).contains(write),
+        _ => false,
+    })
 }
 
 /// Whether `out`, a node's out-edges, are the ones the step leaves it by,
@@ -904,28 +939,37 @@ fn follows(node: &Node, out: &[(Option<EdgeWhen>, Option<Id>)]) -> Result<(), &'
 /// The nodes of a loop's body: those its `iterate` edges lead to that lead
 /// back to it.
 fn body(edges: &Edges, at: &Id) -> BTreeSet<Id> {
-    let next = |from: &Id| {
-        (edges.get(&Some(from.clone())).into_iter().flatten()).filter_map(|(_, to)| to.clone())
-    };
-    let mut ahead = BTreeSet::new();
-    let mut todo: Vec<Id> = (edges.get(&Some(at.clone())).into_iter().flatten())
-        .filter(|(when, _)| *when == Some(EdgeWhen::Iterate))
-        .filter_map(|(_, to)| to.clone())
-        .collect();
-    while let Some(node) = todo.pop() {
-        if node != *at && ahead.insert(node.clone()) {
-            todo.extend(next(&node));
-        }
-    }
+    let ahead = ahead(edges, at, |when| *when == Some(EdgeWhen::Iterate));
     let mut back = BTreeSet::from([at.clone()]);
     while let Some(node) = (ahead.iter())
-        .find(|node| !back.contains(*node) && next(node).any(|to| back.contains(&to)))
+        .find(|node| !back.contains(*node) && next(edges, node).any(|to| back.contains(&to)))
         .cloned()
     {
         back.insert(node);
     }
     back.remove(at);
     back
+}
+
+/// The nodes the edges out of `at` whose `when` passes `take` lead to, on
+/// paths that do not come back through `at`.
+fn ahead(edges: &Edges, at: &Id, take: impl Fn(&Option<EdgeWhen>) -> bool) -> BTreeSet<Id> {
+    let mut ahead = BTreeSet::new();
+    let mut todo: Vec<Id> = (edges.get(&Some(at.clone())).into_iter().flatten())
+        .filter(|(when, _)| take(when))
+        .filter_map(|(_, to)| to.clone())
+        .collect();
+    while let Some(node) = todo.pop() {
+        if node != *at && ahead.insert(node.clone()) {
+            todo.extend(next(edges, &node));
+        }
+    }
+    ahead
+}
+
+/// The nodes the edges out of `from` enter.
+fn next<'a>(edges: &'a Edges, from: &Id) -> impl Iterator<Item = Id> + 'a {
+    (edges.get(&Some(from.clone())).into_iter().flatten()).filter_map(|(_, to)| to.clone())
 }
 
 /// Where a refusal points: the file, the line and the field.

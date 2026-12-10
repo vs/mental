@@ -716,6 +716,48 @@ fn load_refuses_a_loop_that_decides_two_predicates() {
 }
 
 #[test]
+fn load_refuses_a_tracked_write_to_a_row_nothing_binds() {
+    let unbound = [
+        ("\"rows\":\"one\"", "\"rows\":\"many\""),
+        ("\"name\":\"Report\"", "\"name\":\"Order\""),
+    ];
+    for (from, to) in unbound {
+        let mut files = report_jobs();
+        replace_on(
+            &mut files,
+            EFFECT,
+            "\"id\":\"reports/unit:reports/effect:app-cli-retry-callee-s-get\"",
+            from,
+            to,
+        );
+        assert_unbound(&files);
+    }
+}
+
+/// Checks that `files` are refused for retry's write of a status no read
+/// by key gives the row of.
+#[track_caller]
+fn assert_unbound(files: &ModelFiles) {
+    let line = line_of(files, BEHAVIOR, "\"id\":\"reports/command/beh:retry\"");
+
+    let error = refusal(files);
+
+    assert_eq!(
+        (error.file.as_str(), error.line, error.field.as_deref()),
+        (BEHAVIOR, Some(line), Some("nodes[5].id")),
+        "{error}"
+    );
+    assert!(
+        error.problem.contains(
+            "the write `reports/command/beh:retry/n:write-receiver-report-status` changes \
+             `reports/db/store:report/var:status`"
+        ),
+        "{error}"
+    );
+    assert!(error.fix.contains("read the row by key"), "{error}");
+}
+
+#[test]
 fn load_refuses_raises_on_a_node_that_is_not_a_schedule_point() {
     let mut files = report_jobs();
     let line = replace(
