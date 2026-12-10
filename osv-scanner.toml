@@ -1,4 +1,4 @@
 [[IgnoredVulns]]
 id = "RUSTSEC-2025-0057"
 ignoreUntil = 2027-06-09
-reason = "fxhash is unmaintained, with no known flaw and no fixed version; only biodivine-lib-bdd 0.6.3, the latest release, pulls it in for its BDD node table. Revisit with the owner's choice of BDD crate (milestone 4 spec, Decisions) or a biodivine-lib-bdd release without it."
+reason = "fxhash is unmaintained, with no known flaw and no fixed version; only biodivine-lib-bdd 0.6.3, the latest release, pulls it in for its BDD node table. The owner kept biodivine-lib-bdd on 2026-12-10 (milestone 4 spec, Decisions); revisit on a biodivine-lib-bdd release without it."
