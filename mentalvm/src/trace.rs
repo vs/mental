@@ -33,8 +33,8 @@ pub enum Event {
         row: RowId,
         values: Vec<(Id, Written)>,
     },
-    /// A pending write; one of a row or a variable missing is one the model
-    /// does not track.
+    /// A pending write; one with no variable is one the model does not
+    /// track, and the row is missing only then.
     Write {
         row: Option<RowId>,
         var: Option<Id>,
