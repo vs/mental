@@ -397,6 +397,7 @@ fn steps_references<'a>(steps: &'a [Step], named: &mut Vec<&'a Id>) {
                 head,
                 body,
                 otherwise,
+                ..
             } => {
                 named.push(ob);
                 for steps in [head, body, otherwise] {
@@ -718,7 +719,7 @@ fn r4_report_jobs_has_the_records_its_milestone_names() {
         .expect("generate_report has a behavior");
     assert_eq!(
         (generate_report.nodes.len(), generate_report.edges.len()),
-        (25, 36)
+        (25, 35)
     );
 
     assert_eq!(facts.moves.len(), 6);

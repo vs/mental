@@ -22,8 +22,8 @@ use tempfile::TempDir;
 
 const GET_REPORT: &str = "reports/api/beh:get-report";
 /// Every task of report-jobs' stage 4, a repair not counted: the
-/// vocabulary, 53 names and 6 summaries.
-const TASKS: usize = 60;
+/// vocabulary, 52 names and 6 summaries.
+const TASKS: usize = 59;
 
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs")
@@ -775,7 +775,7 @@ fn r5_every_failed_call_is_repaired_or_reported() {
     }
 }
 
-/// The calls of a build of report-jobs that packs its 53 names 25 to a
+/// The calls of a build of report-jobs that packs its 52 names 25 to a
 /// call: the vocabulary, three packs and the 6 summaries.
 const PACKED_CALLS: usize = 1 + 3 + 6;
 

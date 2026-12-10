@@ -421,6 +421,10 @@ pub enum Step {
     },
     Loop {
         ob: Id,
+        /// A `while True:`, which always takes its first turn and leaves
+        /// only by a `break`, a `return` or a raise.
+        #[serde(default, skip_serializing_if = "is_false")]
+        endless: bool,
         /// The steps of a `while` test, run before each turn.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         head: Vec<Step>,

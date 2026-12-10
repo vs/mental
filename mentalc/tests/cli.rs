@@ -128,7 +128,7 @@ fn build_without_an_environment() {
         })
         .collect();
     assert_eq!(written(&dir, "anchors.jsonl"), jsonl::write(&build_anchors));
-    assert_eq!(written(&dir, "model/format.json"), "{\"version\":4}\n");
+    assert_eq!(written(&dir, "model/format.json"), "{\"version\":5}\n");
     assert_eq!(
         written(&dir, "diagnostics.jsonl"),
         "{\"id\":\"reports/unit:reports\",\"code\":\"environment-missing\",\"message\":\"the project has no environment (`.venv/pyvenv.cfg`); run `uv sync` to make it\"}\n"
@@ -760,7 +760,7 @@ fn a_second_build_reads_each_pack_from_a_store() {
     assert!(
         stdlib.starts_with(
             "{\"id\":\"reports/unit:reports/pack:stdlib\",\"ecosystem\":\"python\",\
-             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":4,\"generator\":\""
+             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":5,\"generator\":\""
         ) && stdlib.ends_with("\"class\":\"modelled\",\"closed\":true,\"source\":\"extractor\"}"),
         "{stdlib}"
     );

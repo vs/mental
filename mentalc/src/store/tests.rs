@@ -10,7 +10,7 @@ const DECLARATION: &str = "package = \"lib\"\nversions = \">=1\"\nclosed = true\
      [[config]]\nsymbol = \"lib:getenv\"\naccess = \"call\"\nname = \"arg:0\"\nrequired = false\n";
 
 /// Where the pack of [`DECLARATION`] at 1.0 is kept in a store.
-const PLACE: &str = "python/lib/1.0/4-g";
+const PLACE: &str = "python/lib/1.0/5-g";
 
 fn declared() -> Declared {
     read_declaration("lib.toml", DECLARATION).expect("the test's declaration reads")
@@ -121,7 +121,7 @@ fn a_kept_pack_is_in_both_stores_whole_and_is_found() {
             );
             assert_eq!(
                 names(place.parent().unwrap()),
-                ["4-g"],
+                ["5-g"],
                 "no partial pack is left beside it"
             );
         }
@@ -155,8 +155,8 @@ fn a_pack_that_does_not_read_is_invalid_and_not_looked_for_further() {
         fs::write(project(dir).join("format.json"), "{\"version\":9}\n").unwrap();
         assert_eq!(
             invalid(stores.find(reached).unwrap()),
-            "the stored pack `.mental/packs/python/lib/1.0/4-g` does not read: `format.json` is \
-             `{\"version\":9}`, and this build reads only format 4; delete that folder and build \
+            "the stored pack `.mental/packs/python/lib/1.0/5-g` does not read: `format.json` is \
+             `{\"version\":9}`, and this build reads only format 5; delete that folder and build \
              again"
         );
     });
@@ -192,7 +192,7 @@ fn a_pack_with_a_file_that_cannot_be_read_is_invalid() {
         let message = invalid(stores.find(reached).unwrap());
         assert!(
             message.starts_with(
-                "the stored pack `.mental/packs/python/lib/1.0/4-g` does not read: `pack.jsonl` \
+                "the stored pack `.mental/packs/python/lib/1.0/5-g` does not read: `pack.jsonl` \
                  cannot be read ("
             ),
             "{message}"
@@ -207,21 +207,21 @@ fn a_pack_another_build_moved_in_first_is_left_as_it_is() {
         fs::write(user(dir).join("theirs"), "").unwrap();
         stores.keep(reached, generated).unwrap();
         assert_eq!(names(&user(dir)), ["theirs"]);
-        assert_eq!(names(user(dir).parent().unwrap()), ["4-g"]);
+        assert_eq!(names(user(dir).parent().unwrap()), ["5-g"]);
     });
 }
 
 #[test]
 fn a_partial_pack_that_a_failed_build_left_is_replaced() {
     with_pack(|stores, reached, generated, dir| {
-        let partial = user(dir).with_file_name(format!(".4-g.{}.partial", std::process::id()));
+        let partial = user(dir).with_file_name(format!(".5-g.{}.partial", std::process::id()));
         fs::create_dir_all(&partial).unwrap();
         fs::write(partial.join("format.json"), "half").unwrap();
         stores.keep(reached, generated).unwrap();
         assert_eq!(pack(stores.find(reached).unwrap()), *generated);
         assert_eq!(
             fs::read_to_string(user(dir).join("format.json")).unwrap(),
-            "{\"version\":4}\n"
+            "{\"version\":5}\n"
         );
     });
 }
@@ -229,7 +229,7 @@ fn a_partial_pack_that_a_failed_build_left_is_replaced() {
 #[test]
 fn a_partial_pack_that_cannot_be_removed_fails_the_write() {
     with_pack(|stores, reached, generated, dir| {
-        let partial = user(dir).with_file_name(format!(".4-g.{}.partial", std::process::id()));
+        let partial = user(dir).with_file_name(format!(".5-g.{}.partial", std::process::id()));
         fs::create_dir_all(partial.parent().unwrap()).unwrap();
         fs::write(&partial, "").unwrap();
         let shown = dir.path().join("home/packs").display().to_string();
@@ -250,7 +250,7 @@ fn a_store_that_is_no_folder_fails_the_write() {
         fs::write(dir.path().join("project/.mental/packs"), "").unwrap();
         assert_eq!(
             stores.keep(reached, generated).unwrap_err().to_string(),
-            "cannot write the pack `.mental/packs/python/lib/1.0/4-g`; check that \
+            "cannot write the pack `.mental/packs/python/lib/1.0/5-g`; check that \
              `.mental/packs` is a folder mentalc may write to"
         );
         assert_eq!(

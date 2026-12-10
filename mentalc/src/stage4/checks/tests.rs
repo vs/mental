@@ -711,6 +711,120 @@ fn nested_loops_no_path_reaches_are_unreached_in_any_node_order() {
     }
 }
 
+/// An endless loop whose body returns under `r` and breaks to `after` under
+/// `b`: a turn that does neither goes where the `break` goes, not out with
+/// the `return`, so `after` is reached whenever the body does not return.
+#[test]
+fn a_turn_of_an_endless_loop_goes_on_where_its_break_goes() {
+    let behavior = jsonl::read::<Behavior>(concat!(
+        r#"{"id":"t/beh:b","port":"t/port:p","nodes":["#,
+        r#"{"id":"t/beh:b/n:after","kind":"write","effect":"t/effect:w"},"#,
+        r#"{"id":"t/beh:b/n:break","kind":"exit","obligation":"t/ob:x"},"#,
+        r#"{"id":"t/beh:b/n:loop","kind":"loop","obligation":"t/ob:l"},"#,
+        r#"{"id":"t/beh:b/n:return","kind":"exit","obligation":"t/ob:y"},"#,
+        r#"{"id":"t/beh:b/n:test-b","kind":"condition","obligation":"t/ob:b","decides":["t/pred:b"]},"#,
+        r#"{"id":"t/beh:b/n:test-r","kind":"condition","obligation":"t/ob:r","decides":["t/pred:r"]}],"#,
+        r#""edges":[{"to":"t/beh:b/n:loop"},"#,
+        r#"{"from":"t/beh:b/n:after"},"#,
+        r#"{"from":"t/beh:b/n:break","to":"t/beh:b/n:after"},"#,
+        r#"{"from":"t/beh:b/n:loop","to":"t/beh:b/n:test-r","when":"iterate"},"#,
+        r#"{"from":"t/beh:b/n:return"},"#,
+        r#"{"from":"t/beh:b/n:test-b","to":"t/beh:b/n:break","when":"true"},"#,
+        r#"{"from":"t/beh:b/n:test-b","to":"t/beh:b/n:loop","when":"false"},"#,
+        r#"{"from":"t/beh:b/n:test-r","to":"t/beh:b/n:return","when":"true"},"#,
+        r#"{"from":"t/beh:b/n:test-r","to":"t/beh:b/n:test-b","when":"false"}]}"#,
+        "\n"
+    ))
+    .unwrap()
+    .remove(0);
+    let condition = |name: &str| Predicate {
+        id: id(&format!("t/pred:{name}")),
+        from: PredicateFrom::Obligation(id(&format!("t/ob:{name}"))),
+        name: None,
+    };
+    let (b, r) = (condition("b"), condition("r"));
+    let reach = Reach::new(&behavior, &[&b, &r]);
+    let not_r = Guard::Not(Box::new(Guard::Pred(r.id.clone())));
+    let broken = Guard::And(vec![not_r.clone(), Guard::Pred(b.id.clone())]);
+    assert!(reach.feasible().is_true());
+    assert!(reach.reach(&id("t/beh:b/n:loop")).is_true());
+    assert_eq!(
+        reach.reach(&id("t/beh:b/n:after")),
+        &reach.guard(&not_r).unwrap()
+    );
+    assert_eq!(
+        reach.reach(&id("t/beh:b/n:break")),
+        &reach.guard(&broken).unwrap()
+    );
+}
+
+/// The way out of an endless loop passes over what leaves its body by an
+/// exception: a `raise` exit, whose edges are `raise` edges, the handler
+/// outside the loop it goes to, though a `return` follows that handler, and
+/// an exception edge out of the behavior.
+#[test]
+fn the_way_out_of_an_endless_loop_is_its_break_not_an_exception() {
+    let behavior = jsonl::read::<Behavior>(concat!(
+        r#"{"id":"t/beh:b","port":"t/port:p","nodes":["#,
+        r#"{"id":"t/beh:b/n:a-handler","kind":"handler","obligation":"t/ob:h"},"#,
+        r#"{"id":"t/beh:b/n:after","kind":"write","effect":"t/effect:w"},"#,
+        r#"{"id":"t/beh:b/n:break","kind":"exit","obligation":"t/ob:x"},"#,
+        r#"{"id":"t/beh:b/n:loop","kind":"loop","obligation":"t/ob:l"},"#,
+        r#"{"id":"t/beh:b/n:put","kind":"write","effect":"t/effect:p","decides":["t/pred:e"]},"#,
+        r#"{"id":"t/beh:b/n:raise","kind":"exit","obligation":"t/ob:z"},"#,
+        r#"{"id":"t/beh:b/n:return","kind":"exit","obligation":"t/ob:y"},"#,
+        r#"{"id":"t/beh:b/n:test-b","kind":"condition","obligation":"t/ob:b","decides":["t/pred:b"]},"#,
+        r#"{"id":"t/beh:b/n:test-r","kind":"condition","obligation":"t/ob:r","decides":["t/pred:r"]}],"#,
+        r#""edges":[{"to":"t/beh:b/n:loop"},"#,
+        r#"{"from":"t/beh:b/n:a-handler","to":"t/beh:b/n:return"},"#,
+        r#"{"from":"t/beh:b/n:after"},"#,
+        r#"{"from":"t/beh:b/n:break","to":"t/beh:b/n:after"},"#,
+        r#"{"from":"t/beh:b/n:loop","to":"t/beh:b/n:test-r","when":"iterate"},"#,
+        r#"{"from":"t/beh:b/n:put","when":{"raises":{"package":"stdlib","module":"m","name":"E"}}},"#,
+        r#"{"from":"t/beh:b/n:put","to":"t/beh:b/n:test-b"},"#,
+        r#"{"from":"t/beh:b/n:raise","when":"raise"},"#,
+        r#"{"from":"t/beh:b/n:raise","to":"t/beh:b/n:a-handler","when":"raise"},"#,
+        r#"{"from":"t/beh:b/n:return"},"#,
+        r#"{"from":"t/beh:b/n:test-b","to":"t/beh:b/n:break","when":"true"},"#,
+        r#"{"from":"t/beh:b/n:test-b","to":"t/beh:b/n:loop","when":"false"},"#,
+        r#"{"from":"t/beh:b/n:test-r","to":"t/beh:b/n:put","when":"false"},"#,
+        r#"{"from":"t/beh:b/n:test-r","to":"t/beh:b/n:raise","when":"true"}]}"#,
+        "\n"
+    ))
+    .unwrap()
+    .remove(0);
+    let condition = |name: &str| Predicate {
+        id: id(&format!("t/pred:{name}")),
+        from: PredicateFrom::Obligation(id(&format!("t/ob:{name}"))),
+        name: None,
+    };
+    let raised = Predicate {
+        id: id("t/pred:e"),
+        from: PredicateFrom::Raises {
+            node: id("t/beh:b/n:put"),
+            exception: External {
+                package: Package::Stdlib,
+                module: "m".to_owned(),
+                name: "E".to_owned(),
+            },
+        },
+        name: None,
+    };
+    let (b, r) = (condition("b"), condition("r"));
+    let reach = Reach::new(&behavior, &[&b, &raised, &r]);
+    let not = |predicate: &Predicate| Guard::Not(Box::new(Guard::Pred(predicate.id.clone())));
+    assert_eq!(
+        reach.reach(&id("t/beh:b/n:after")),
+        &reach
+            .guard(&Guard::And(vec![not(&raised), not(&r)]))
+            .unwrap()
+    );
+    assert_eq!(
+        reach.reach(&id("t/beh:b/n:return")),
+        &reach.guard(&Guard::Pred(r.id.clone())).unwrap()
+    );
+}
+
 /// What a step of a random behavior does. A target is a later step, or
 /// out of the behavior when it is the count of steps.
 enum Step {
@@ -730,6 +844,14 @@ enum Step {
     /// A loop that turns under `predicate` into its body, one effect whose
     /// edge goes back to the loop, and whose `done` edge goes to `done`.
     Loop { predicate: usize, done: usize },
+    /// An endless loop, which always turns into its body: a condition on
+    /// `predicate` whose true edge goes to an exit node and whose false edge
+    /// goes back to the loop. The exit node is a `break` to `after`, or,
+    /// when that is `None`, a `return`.
+    Endless {
+        predicate: usize,
+        after: Option<usize>,
+    },
 }
 
 pub(crate) fn id(text: &str) -> Id {
@@ -752,6 +874,20 @@ fn body_index(count: usize, at: usize) -> usize {
     count + 1 + at
 }
 
+/// The index of the `break` of endless loop step `at`: past every body.
+fn break_index(count: usize, at: usize) -> usize {
+    2 * count + 1 + at
+}
+
+fn node(index: usize, kind: NodeKind, stands_for: StandsFor, decides: BTreeSet<Id>) -> Node {
+    Node {
+        id: node_id(index),
+        kind,
+        stands_for,
+        decides,
+    }
+}
+
 fn node_index(node: &Id) -> usize {
     node.as_str().rsplit_once(":n").unwrap().1.parse().unwrap()
 }
@@ -767,8 +903,9 @@ fn exception(predicate: usize) -> External {
 
 /// The steps of a random behavior from `specs`: for each step, its kind (0
 /// a condition, 1 an effect, 2 and 3 an effect that may raise one or two
-/// exceptions, 4 a loop), where its edges go, as offsets past it, and
-/// whether a condition's true edge is missing.
+/// exceptions, 4 a loop, 5 an endless loop), where its edges go, as offsets
+/// past it, and whether a condition's true edge is missing, or an endless
+/// loop returns instead of breaking.
 fn random_steps(specs: &[(u8, u8, u8, u8, bool)]) -> Vec<Step> {
     let count = specs.len();
     let target = |at: usize, offset: u8| at + 1 + usize::from(offset) % (count - at);
@@ -798,9 +935,13 @@ fn random_steps(specs: &[(u8, u8, u8, u8, bool)]) -> Vec<Step> {
                 next: target(at, first),
                 raises: vec![(fresh(), target(at, second)), (fresh(), target(at, third))],
             },
-            _ => Step::Loop {
+            4 => Step::Loop {
                 predicate: fresh(),
                 done: target(at, first),
+            },
+            _ => Step::Endless {
+                predicate: fresh(),
+                after: (!dead).then(|| target(at, first)),
             },
         })
         .collect()
@@ -867,22 +1008,37 @@ fn random_behavior(steps: &[Step]) -> (Behavior, Vec<Predicate>) {
                 edge(at, *done, Some(EdgeWhen::Done));
                 edge(body, at, None);
                 decides.insert(predicate_id(*predicate));
-                nodes.push(Node {
-                    id: node_id(body),
-                    kind: NodeKind::Write,
-                    stands_for: effect(body),
-                    decides: BTreeSet::new(),
+                nodes.push(node(body, NodeKind::Write, effect(body), BTreeSet::new()));
+                let obligation = id(&format!("t/ob:o{at}"));
+                (NodeKind::Loop, StandsFor::Obligation(obligation))
+            }
+            Step::Endless { predicate, after } => {
+                let body = body_index(count, at);
+                let exit = break_index(count, at);
+                let obligation = id(&format!("t/ob:b{at}"));
+                predicates.push(Predicate {
+                    id: predicate_id(*predicate),
+                    from: PredicateFrom::Obligation(obligation.clone()),
+                    name: None,
                 });
+                edge(at, body, Some(EdgeWhen::Iterate));
+                edge(body, exit, Some(EdgeWhen::True));
+                edge(body, at, Some(EdgeWhen::False));
+                edge(exit, after.unwrap_or(count), None);
+                let decides = BTreeSet::from([predicate_id(*predicate)]);
+                nodes.push(node(
+                    body,
+                    NodeKind::Condition,
+                    StandsFor::Obligation(obligation),
+                    decides,
+                ));
+                let exited = StandsFor::Obligation(id(&format!("t/ob:x{at}")));
+                nodes.push(node(exit, NodeKind::Exit, exited, BTreeSet::new()));
                 let obligation = id(&format!("t/ob:o{at}"));
                 (NodeKind::Loop, StandsFor::Obligation(obligation))
             }
         };
-        nodes.push(Node {
-            id: node_id(at),
-            kind,
-            stands_for,
-            decides,
-        });
+        nodes.push(node(at, kind, stands_for, decides));
     }
     let behavior = Behavior {
         id: id("t/beh:b"),
@@ -897,7 +1053,7 @@ fn random_behavior(steps: &[Step]) -> (Behavior, Vec<Predicate>) {
 /// The oracle (M23): under `bits`, bit k the value of predicate k, the
 /// nodes the walk visits and how it leaves the behavior, `None` at a dead
 /// end. A loop turns at most once: its body's edge back goes where `done`
-/// goes.
+/// goes, an endless loop's where its exit node goes.
 fn walk(steps: &[Step], bits: u32) -> (BTreeSet<usize>, Option<Leaving>) {
     let holds = |predicate: usize| bits >> predicate & 1 == 1;
     let mut visited = BTreeSet::new();
@@ -922,6 +1078,13 @@ fn walk(steps: &[Step], bits: u32) -> (BTreeSet<usize>, Option<Leaving>) {
                     visited.insert(body_index(steps.len(), at));
                 }
                 *done
+            }
+            Step::Endless { predicate, after } => {
+                visited.insert(body_index(steps.len(), at));
+                if holds(*predicate) {
+                    visited.insert(break_index(steps.len(), at));
+                }
+                after.unwrap_or(steps.len())
             }
         };
     }
@@ -955,7 +1118,7 @@ proptest! {
     #[test]
     fn a_summary_from_the_full_partition_of_paths_always_passes(
         specs in prop::collection::vec(
-            (0u8..5, any::<u8>(), any::<u8>(), any::<u8>(), any::<bool>()),
+            (0u8..6, any::<u8>(), any::<u8>(), any::<u8>(), any::<bool>()),
             1..=6,
         ),
         otherwise in any::<bool>(),

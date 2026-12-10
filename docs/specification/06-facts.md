@@ -58,7 +58,7 @@ Every fact has a `source`: `extractor`, or `pack` with the `id` of the model's `
 | `return`, `raise`, `break`, `continue` | the exit obligation; Java's `throw` is `raise`. A `return` at the end is no obligation, so no step, though the steps of its value stand |
 | `if` | `test`; `then` and `else`, lists of steps. An `elif` is an `if` in `else`, and a conditional expression is an `if` whose arms hold the effects of its branches |
 | `assert` | `test`; its false outcome raises `AssertionError` |
-| `loop` | `ob`, the loop obligation; `head`, the steps of a `while` test, run before each turn; `body`; `else`. A comprehension's `for` is a loop whose body holds its element and its `if`s |
+| `loop` | `ob`, the loop obligation; `endless`, present and true for a `while True:`, which always takes its first turn; `head`, the steps of a `while` test, run before each turn; `body`; `else`. A comprehension's `for` is a loop whose body holds its element and its `if`s |
 | `try` | `body`; `handlers`, each with `ob`, `types` (its handler-type sites, none for a bare `except:`) and `body`; `else`; `finally` |
 | `match` | `cases`, each with `ob` (the `case` obligation), `guard` and `body`; Java's `switch` is a `match` |
 

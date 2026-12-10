@@ -469,6 +469,7 @@ fn flows_of_every_step() {
             },
             Step::Loop {
                 ob: ob("loop-while-true"),
+                endless: false,
                 head: vec![effect("callee-next")],
                 body: vec![
                     Step::Break(ob("exit-break")),

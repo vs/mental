@@ -327,14 +327,20 @@ fn step() -> impl Strategy<Value = Step> {
                 then,
                 otherwise
             }),
-            (id(), steps.clone(), steps.clone(), steps.clone()).prop_map(
-                |(ob, head, body, otherwise)| Step::Loop {
+            (
+                id(),
+                any::<bool>(),
+                steps.clone(),
+                steps.clone(),
+                steps.clone()
+            )
+                .prop_map(|(ob, endless, head, body, otherwise)| Step::Loop {
                     ob,
+                    endless,
                     head,
                     body,
                     otherwise
-                }
-            ),
+                }),
             (
                 steps.clone(),
                 prop::collection::vec(handler, 0..2),

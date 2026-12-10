@@ -1,7 +1,9 @@
 //! The condition under which each node of a behavior is reached, and each
 //! way of leaving it taken, over its predicates, as a reduced ordered BDD
 //! (specification 9.2). The walk counts a loop as zero or one turn: an edge
-//! back into a loop goes where the loop's `done` edge goes.
+//! back into a loop goes where the loop's `done` edge goes. An endless loop
+//! has no `done` edge and always takes its first turn; an edge back into it
+//! goes where its `break`, or else its `return`, goes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -85,10 +87,10 @@ impl Reach {
     ///
     /// # Panics
     ///
-    /// When `behavior` breaks what stage 3 guarantees: a condition or loop
-    /// that decides no predicate of its kind, a loop with no `done` edge, a
-    /// cycle on a path from the entry that does not run through a loop
-    /// node, or no path to an exit.
+    /// When `behavior` breaks what stage 3 guarantees: a condition, or a
+    /// loop with a `done` edge, that decides no predicate of its kind, an
+    /// endless loop that no exit node leaves, a cycle on a path from the
+    /// entry that does not run through a loop node, or no path to an exit.
     pub(crate) fn new(behavior: &Behavior, predicates: &[&Predicate]) -> Reach {
         let walk = Walk::new(behavior, predicates);
         let (reached, back) = walk.search();
@@ -188,9 +190,8 @@ impl Reach {
 }
 
 /// An edge as the walk takes it: from a node, or into the behavior; the
-/// edge whose end it goes to, itself or, for an edge back into a loop, the
-/// edge the loop's `done` edge leads on to; and the condition it is taken
-/// under from its node.
+/// edge whose end it goes to, as [`Walk::target`] finds it; and the
+/// condition it is taken under from its node.
 type Redirected<'b> = (Option<&'b Id>, &'b Edge, Bdd);
 
 /// The behavior as the walk reads it: its nodes and their outgoing edges
@@ -292,12 +293,16 @@ impl<'b> Walk<'b> {
         let obligation: fn(&PredicateFrom) -> bool =
             |from| matches!(from, PredicateFrom::Obligation(_));
         let turns: fn(&PredicateFrom) -> bool = |from| matches!(from, PredicateFrom::Turns(_));
+        let endless = !outgoing
+            .iter()
+            .any(|edge| edge.when == Some(EdgeWhen::Done));
         outgoing
             .iter()
             .map(|edge| match &edge.when {
                 None | Some(EdgeWhen::Raise) => always.clone(),
                 Some(EdgeWhen::True) => self.decided(node, obligation),
                 Some(EdgeWhen::False) => self.decided(node, obligation).not(),
+                Some(EdgeWhen::Iterate) if endless => always.clone(),
                 Some(EdgeWhen::Iterate) => self.decided(node, turns),
                 Some(EdgeWhen::Done) => self.decided(node, turns).not(),
                 Some(EdgeWhen::Raises(_)) => taken
@@ -350,8 +355,9 @@ impl<'b> Walk<'b> {
         (on_path.into_keys().collect(), back)
     }
 
-    /// The edge whose end the walk takes `edge` to: itself, or, for an
-    /// edge back into a loop, the one that loop's `done` edge leads on to.
+    /// The edge whose end the walk takes `edge` to: itself; for an edge
+    /// back into a loop, the one that loop's `done` edge leads on to; or,
+    /// for one back into an endless loop, the one its way out leads on to.
     fn target(&self, edge: &'b Edge, back: &BTreeSet<&'b Edge>) -> &'b Edge {
         if !back.contains(edge) {
             return edge;
@@ -361,8 +367,49 @@ impl<'b> Walk<'b> {
             .outgoing(looped)
             .iter()
             .find(|out| out.when == Some(EdgeWhen::Done))
-            .expect("stage 3 gives each loop a done edge");
-        self.target(done, back)
+            .copied();
+        self.target(done.unwrap_or_else(|| self.way_out(looped, back)), back)
+    }
+
+    /// The edge a later turn of `looped`, an endless loop, leaves it by: of
+    /// the edges out of an exit node, always taken, that a walk from its
+    /// body meets outside the body (the nodes that reach an edge back into
+    /// it without passing it), one that goes to a node, as a `break`'s
+    /// does, before one out of the behavior, as a `return`'s does, then
+    /// the lowest.
+    fn way_out(&self, looped: &'b Id, back: &BTreeSet<&'b Edge>) -> &'b Edge {
+        let edges = &self.behavior.edges;
+        let mut body = BTreeSet::from([looped]);
+        let mut stack: Vec<&Id> = (back.iter())
+            .filter(|edge| edge.to.as_ref() == Some(looped))
+            .filter_map(|edge| edge.from.as_ref())
+            .collect();
+        while let Some(node) = stack.pop() {
+            if body.insert(node) {
+                let into = edges.iter().filter(|edge| edge.to.as_ref() == Some(node));
+                stack.extend(into.filter_map(|edge| edge.from.as_ref()));
+            }
+        }
+        let mut ways = Vec::new();
+        let mut seen = body.clone();
+        let mut stack: Vec<&Id> = body.iter().copied().collect();
+        while let Some(node) = stack.pop() {
+            for edge in self.outgoing(node) {
+                if !body.contains(node)
+                    && self.nodes[node].kind == NodeKind::Exit
+                    && edge.when.is_none()
+                {
+                    ways.push(*edge);
+                } else if let Some(to) = &edge.to
+                    && seen.insert(to)
+                {
+                    stack.push(to);
+                }
+            }
+        }
+        (ways.into_iter())
+            .min_by_key(|edge| (edge.to.is_none(), *edge))
+            .expect("stage 3 makes a loop endless only when a `break` or `return` leaves it")
     }
 
     /// Each node's reach condition and each way of leaving's, from
