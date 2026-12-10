@@ -18,10 +18,10 @@ use mental_extract::{
     read_declaration,
 };
 use mental_model::{
-    Anchor, BuildUnit, Code, Definition, Diagnostic, EntryKind, Evidence, External, Id,
-    IsolationFrom, IsolationLevel, Kind, Obligation, Origin, Outcome, Package, Pin, Python,
-    PythonFrom, Reason, Runs, Site, SiteKind, Source, StandsFor, TransitionFrom, Verdict, Written,
-    jsonl,
+    Anchor, BuildUnit, Code, Definition, Diagnostic, Entity, EntityKind, EntryKind, Evidence,
+    External, Id, IsolationFrom, IsolationLevel, Kind, Obligation, Origin, Outcome, Package, Pin,
+    Python, PythonFrom, Reason, Runs, Site, SiteKind, Source, StandsFor, TransitionFrom, Verdict,
+    Written, jsonl,
 };
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{Decorator, ExceptHandler, Expr, PySourceType, Stmt};
@@ -916,7 +916,11 @@ fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
         let reference = |name: &str| {
             fs::read_to_string(project.dir.join("model").join(name)).expect("the reference has it")
         };
-        assert_stage_3(&derived.entities, &reference("entity.jsonl"), |r| {
+        let entities: Vec<Entity> = jsonl::read(&reference("entity.jsonl")).unwrap();
+        let stage_3_entities: Vec<Entity> = (entities.into_iter())
+            .filter(|r| !matches!(r.kind, EntityKind::Actor { .. }))
+            .collect();
+        assert_stage_3(&derived.entities, &jsonl::write(&stage_3_entities), |r| {
             r.name = None;
         });
         assert_eq!(jsonl::write(&derived.stores), reference("store.jsonl"));

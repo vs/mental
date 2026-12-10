@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use biodivine_lib_bdd::BddValuation;
 use mental_extract::Mechanical;
 use mental_model::{
-    Anchor, Behavior, Edge, EdgeWhen, External, Guard, Id, Lines, Node, NodeKind, Package, Port,
-    PortKind, PortOn, Predicate, PredicateFrom, StandsFor, SummaryCase, Term, Transition,
-    TransitionFrom, jsonl,
+    Anchor, Behavior, Edge, EdgeWhen, Entity, EntityKind, External, Guard, Id, Lines, Node,
+    NodeKind, Package, Port, PortKind, PortOn, Predicate, PredicateFrom, StandsFor, SummaryCase,
+    Term, Transition, TransitionFrom, jsonl,
 };
 use proptest::prelude::*;
 use serde::de::DeserializeOwned;
@@ -1200,10 +1200,13 @@ pub(crate) const SOURCES: [(&str, &str); 5] = [
 type WrittenTerm<'a> = (&'a str, &'a str, &'a str, &'a str);
 
 /// report-jobs' records as the reference holds them, stage 4's names and
-/// summaries included, without their anchors.
+/// summaries included, without their anchors or stage 5's actors.
 pub(crate) fn reference_records() -> Mechanical {
+    let entities: Vec<Entity> = jsonl::read(ENTITIES).unwrap();
     Mechanical {
-        entities: jsonl::read(ENTITIES).unwrap(),
+        entities: (entities.into_iter())
+            .filter(|r| !matches!(r.kind, EntityKind::Actor { .. }))
+            .collect(),
         stores: jsonl::read(STORES).unwrap(),
         ports: jsonl::read(PORTS).unwrap(),
         state_vars: jsonl::read(STATE_VARS).unwrap(),

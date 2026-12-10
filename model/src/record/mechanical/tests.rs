@@ -132,7 +132,7 @@ fn without<T: serde::de::DeserializeOwned + Serialize + Ord>(
 
 /// A record without a name or a summary writes no such field, so stage 3
 /// writes its files as before stage 4's fields: only `format.json` tells
-/// format 4 from format 3.
+/// format 4 from format 3. Stage 5's actors are never named.
 #[test]
 fn a_record_without_a_name_writes_no_name_field() {
     macro_rules! reference {
@@ -140,8 +140,12 @@ fn a_record_without_a_name_writes_no_name_field() {
             include_str!(concat!("../../../../examples/report-jobs/model/", $file))
         };
     }
+    let entities = jsonl::read::<Entity>(reference!("entity.jsonl")).unwrap();
+    let (actors, named): (Vec<Entity>, Vec<Entity>) =
+        (entities.into_iter()).partition(|r| matches!(r.kind, EntityKind::Actor { .. }));
+    assert!(actors.iter().all(|r| r.name.is_none()));
     for (written, cut) in [
-        without(reference!("entity.jsonl"), "name", |r: &mut Entity| {
+        without(&jsonl::write(&named), "name", |r: &mut Entity| {
             r.name.take().is_some()
         }),
         without(reference!("port.jsonl"), "name", |r: &mut Port| {

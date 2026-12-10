@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use mental_extract::{Facts, Guards, mechanical};
 use mental_model::{
-    Anchor, Behavior, Entity, External, Id, IsolationLevel, Kind, Move, Package, Port, Predicate,
-    StateVar, Stored, jsonl,
+    Anchor, Behavior, Entity, EntityKind, External, Id, IsolationLevel, Kind, Move, Package, Port,
+    Predicate, StateVar, Stored, jsonl,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -82,9 +82,13 @@ fn check_stage_3_of(example: &str, (pin, module, name): (&str, &str, &str)) {
         ..Facts::default()
     };
     let derived = mechanical(&facts, &records(&dir, "site.jsonl"));
+    let stage_3_entities: Vec<Entity> = (records(&dir, "entity.jsonl").into_iter())
+        .filter(|r: &Entity| !matches!(r.kind, EntityKind::Actor { .. }))
+        .map(|r| Entity { name: None, ..r })
+        .collect();
     assert_eq!(
         jsonl::write(&derived.entities),
-        without_stage_4(&dir, "entity.jsonl", |r: &mut Entity| r.name = None)
+        jsonl::write(&stage_3_entities)
     );
     assert_eq!(jsonl::write(&derived.stores), text(&dir, "store.jsonl"));
     assert_eq!(

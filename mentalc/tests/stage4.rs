@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use mental_extract::Mechanical;
-use mental_model::{Anchor, Code, Id, Name, Summary, Term, jsonl};
+use mental_model::{Anchor, Code, Entity, EntityKind, Id, Name, Summary, Term, jsonl};
 use mentalc::backend::{Attempt, Backend, BackendError, Outcome, Replay};
 use mentalc::cache::Cache;
 use mentalc::ledger::{KnownBy, Ledger, Line, Tokens};
@@ -39,11 +39,19 @@ fn reference<T: serde::de::DeserializeOwned + serde::Serialize + Ord>(name: &str
     jsonl::read(&text).expect("the reference is canonical")
 }
 
+/// report-jobs' entities but stage 5's actors.
+fn stage_3_entities() -> Vec<Entity> {
+    let entities: Vec<Entity> = reference("entity.jsonl");
+    (entities.into_iter())
+        .filter(|r| !matches!(r.kind, EntityKind::Actor { .. }))
+        .collect()
+}
+
 /// report-jobs' stage 3 records, as its reference holds them without what
-/// stage 4 gives, with the anchors of those records.
+/// stage 4 gives or stage 5's actors, with the anchors of those records.
 fn derived() -> Mechanical {
     let mut derived = Mechanical {
-        entities: reference("entity.jsonl"),
+        entities: stage_3_entities(),
         stores: reference("store.jsonl"),
         ports: reference("port.jsonl"),
         state_vars: reference("state_var.jsonl"),
@@ -231,7 +239,7 @@ fn reference_finished() -> Finished {
     let mut name = |id: &Id, given: Option<Name>| {
         names.insert(id.clone(), given.expect("the reference names it"));
     };
-    for r in reference::<mental_model::Entity>("entity.jsonl") {
+    for r in stage_3_entities() {
         name(&r.id, r.name);
     }
     for r in reference::<mental_model::Port>("port.jsonl") {
