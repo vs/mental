@@ -14,8 +14,8 @@ publish = false
 [workspace.dependencies]
 # The model's records and diagnostics derive their JSON form (model); the
 # build readers derive how `pyproject.toml` and `uv.lock` read (extract);
-# stage 4's answers derive how an LLM answer reads (mentalc); bounds the
-# JSONL reader the model loads with (mentalvm).
+# stage 4's answers derive how an LLM answer reads (mentalc); the bound of
+# the generic JSONL reader `load` reads each model file with (mentalvm).
 serde = { version = "1.0.229", features = ["derive"] }
 # Reads and writes the model's JSONL files (model); names a diagnostic's code
 # in the text `mentalc` prints and holds stage 4's answer schemas (mentalc);
