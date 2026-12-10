@@ -584,7 +584,7 @@ fn write_of_several_values_is_a_data_choice() {
     4 move a1 api create send: send m2 to jobs r1; end <- order 3
     5 deliver m2 a2 worker run: start m2 r1 <- send->receive 4
     6 move a2 worker run get: read job r1 status=PENDING <- order 5, write->read 3
-    7 data FAILED a2 worker run set:  <- order 6
+    7 data FAILED a2 worker run set <- order 6
     8 move a2 worker run set: write r1 status=FAILED <- order 7
     9 move a2 worker run commit: commit r1 status PENDING->FAILED; end ack <- order 8, write->write 3
     ");
@@ -788,7 +788,7 @@ fn outside_call_waits_for_its_answer() {
      6 move a2 worker run get: read job r1 status=PENDING <- order 5, write->read 3
      7 move a2 worker run set: write r1 status=RUNNING <- order 6
      8 move a2 worker run upload: call, waits <- order 7
-     9 return a2 worker run upload:  <- order 8
+     9 return a2 worker run upload <- order 8
     10 move a2 worker run commit: commit r1 status PENDING->RUNNING; end ack <- order 9, write->write 3
 
     raise ClientError: ["FAILED"]
@@ -800,7 +800,7 @@ fn outside_call_waits_for_its_answer() {
      6 move a2 worker run get: read job r1 status=PENDING <- order 5, write->read 3
      7 move a2 worker run set: write r1 status=RUNNING <- order 6
      8 move a2 worker run upload: call, waits <- order 7
-     9 raise ClientError a2 worker run upload:  <- order 8
+     9 raise ClientError a2 worker run upload <- order 8
     10 move a2 worker run failed: write r1 status=FAILED <- order 9
     11 move a2 worker run commit: commit r1 status PENDING->FAILED; end ack <- order 10, write->write 3
 
@@ -863,7 +863,7 @@ fn raises_of_a_node_inside_the_model_are_answered_before_it_runs() {
     insta::assert_snapshot!(run.trace(), @"
     1 send a1 api create: start m1 no row
     2 move a1 api create add: insert r1 status=PENDING <- order 1
-    3 raise IntegrityError a1 api create commit:  <- order 2
+    3 raise IntegrityError a1 api create commit <- order 2
     4 move a1 api create commit: raise IntegrityError; end raised rollback <- order 3
     ");
 }
@@ -1062,7 +1062,7 @@ fn loop_that_decides_nothing_turns_until_a_choice_stops_it() {
     insta::assert_snapshot!(run.trace(), @"
     1 send a1 api ask: start m1 no row
     2 data true a1 api ask first: p true; p true; turn no row <- order 1
-    3 data true a1 api ask inner: q true; turn no row; ZeroTimeCycle <- order 2
+    3 data true a1 api ask inner: q true; turn no row; zero-time cycle <- order 2
     ");
 }
 
@@ -1196,8 +1196,8 @@ fn scan_decides_its_data_filter_once_per_row() {
      5 move a2 api create add: insert r2 status=RUNNING <- order 4
      6 move a2 api create commit: commit r2 status none->RUNNING; end <- order 5
      7 send a3 worker sweep: start m3 no row
-     8 data true a3 worker sweep stuck:  <- order 7
-     9 data false a3 worker sweep stuck:  <- order 8
+     8 data true a3 worker sweep stuck <- order 7
+     9 data false a3 worker sweep stuck <- order 8
     10 move a3 worker sweep stuck: read job r1 status=RUNNING; turn r1 <- order 9, write->read 3
     11 move a3 worker sweep set: write r1 status=PENDING <- order 10
     12 move a3 worker sweep send: send m4 to jobs r1 <- order 11
@@ -1278,9 +1278,9 @@ fn report_jobs_creates_a_report_and_the_worker_claims_it() {
      3 move a1 api create-report callee-s-query-filter-by-one-or-none: read report none <- order 2
      4 data false a1 api create-report condition-existing: app-api-create-report-condition-existing false <- order 3
      5 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 4
-     6 return a1 api create-report callee-s-commit:  <- order 5
+     6 return a1 api create-report callee-s-commit <- order 5
      7 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 6
-     8 return a1 api create-report callee-generate-report-delay:  <- order 7
+     8 return a1 api create-report callee-generate-report-delay <- order 7
      9 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 8
     10 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 9
     11 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 10, write->read 7

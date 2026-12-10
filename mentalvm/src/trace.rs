@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use mental_model::{External, Id, TransitionFrom, Written};
 
-use crate::step::{ActivationId, Answer, Choice, Env, MessageId, Outcome, RowId, Sched};
+use crate::step::{ActivationId, Answer, Cap, Choice, Env, MessageId, Outcome, RowId, Sched};
 
 /// One fired choice: the activation it stepped, the node that activation
 /// was at (`None` when it started), and what happened.
@@ -97,7 +97,9 @@ pub fn render(steps: &[Step]) -> String {
             let _ = write!(line, " {}", slug(node));
         }
         let did: Vec<String> = step.events.iter().map(|event| names.event(event)).collect();
-        let _ = write!(line, ": {}", did.join("; "));
+        if !did.is_empty() {
+            let _ = write!(line, ": {}", did.join("; "));
+        }
         let because = causes.of(number, step);
         if !because.is_empty() {
             let _ = write!(line, " <- {}", because.join(", "));
@@ -294,7 +296,21 @@ impl Names {
                 self.messages.name(message),
                 slug(port)
             ),
-            other => format!("{other:?}"),
+            Outcome::Deadlock { waiting } => {
+                let waiting: Vec<String> = (waiting.iter())
+                    .map(|activation| self.activations.name(activation))
+                    .collect();
+                format!("deadlock: {} wait", waiting.join(", "))
+            }
+            Outcome::ZeroTimeCycle => "zero-time cycle".to_owned(),
+            Outcome::BoundExceeded { cap } => format!(
+                "bound exceeded: {}",
+                match cap {
+                    Cap::Depth => "depth",
+                    Cap::Configurations => "configurations",
+                }
+            ),
+            Outcome::Normal => "normal".to_owned(),
         }
     }
 }
