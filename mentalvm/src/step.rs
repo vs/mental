@@ -199,8 +199,8 @@ pub enum Outcome {
 pub enum Gap {
     /// A send through a required port no wire leaves.
     Unwired { message: MessageId, port: Id },
-    /// A write to a tracked variable while the activation has no row, so
-    /// its machine has no row to be checked on.
+    /// A write to a tracked variable while the activation holds no row of
+    /// the write's store, so its machine has no row to be checked on.
     Rowless { var: Id, by: Id },
 }
 
@@ -864,7 +864,8 @@ impl Firing<'_> {
     }
 
     /// A pending write of the activation's row; a write to no state variable
-    /// changes nothing the model tracks, and one with no row is a model gap.
+    /// changes nothing the model tracks, and one with no row of its store is
+    /// a model gap.
     fn write(
         &mut self,
         act: &mut Activation,
@@ -874,7 +875,11 @@ impl Firing<'_> {
         effect: &Id,
     ) -> Result<(), Halt> {
         if let Some(var) = var {
-            let Some(row) = &act.row else {
+            let of_store = |row: &RowId| {
+                (self.config.stores.get(store)).is_some_and(|rows| rows.contains_key(row))
+                    || (act.pending.get(row)).is_some_and(|pending| pending.store == *store)
+            };
+            let Some(row) = act.row.clone().filter(of_store) else {
                 let (var, by) = (var.clone(), effect.clone());
                 return Err(Box::new(Outcome::ModelGap(Gap::Rowless { var, by })));
             };
@@ -882,6 +887,10 @@ impl Firing<'_> {
                 store: store.clone(),
                 writes: BTreeMap::new(),
             });
+            assert_eq!(
+                pending.store, *store,
+                "a row ID names one row of one store: the step that inserted it"
+            );
             pending
                 .writes
                 .insert(var.clone(), (to.clone(), effect.clone()));

@@ -424,6 +424,96 @@ fn write_of_a_value_the_model_cannot_name_clears_the_variable() {
 }
 
 #[test]
+fn write_to_a_store_the_message_s_row_is_not_in_is_a_model_gap() {
+    let log = id("t/db/store:log");
+    let get = Does::Read {
+        store: log.clone(),
+        by_key: true,
+        filters: Vec::new(),
+    };
+    let set = Does::Write {
+        store: log,
+        var: Some(id("t/db/store:log/var:status")),
+        values: vec![member("DONE")],
+        insert: None,
+        effect: id("t/unit:t/effect:set-status"),
+    };
+    let program = (pipeline(Delivery::AtMostOnce, &["DONE"]))
+        .flow(
+            RUN,
+            vec![
+                ("get", node(get)),
+                ("set", node(set)),
+                ("commit", node(Does::Flush)),
+            ],
+            &[
+                ("start", "get", None),
+                ("get", "set", None),
+                ("set", "commit", None),
+                ("commit", "end", None),
+            ],
+        )
+        .0;
+    let mut run = Run::new(&program);
+
+    run.choose_all(DELIVERED)
+        .choose_all(&["move port:run", "move port:run"]);
+
+    assert_eq!(
+        run.outcome,
+        Some(Outcome::ModelGap(Gap::Rowless {
+            var: id("t/db/store:log/var:status"),
+            by: id("t/unit:t/effect:set-status"),
+        }))
+    );
+    insta::assert_snapshot!(run.trace(), @"
+    1 send a1 api create: start m1 no row
+    2 move a1 api create add: insert r1 status=PENDING <- order 1
+    3 move a1 api create commit: commit r1 status none->PENDING <- order 2
+    4 move a1 api create send: send m2 to jobs r1; end <- order 3
+    5 deliver m2 a2 worker run: start m2 r1 <- send->receive 4
+    6 move a2 worker run get: read log none <- order 5
+    7 move a2 worker run set: model gap: set-status writes status on no row <- order 6
+    ");
+}
+
+#[test]
+fn write_after_an_insert_lands_on_the_inserted_row() {
+    let program = (pipeline(Delivery::AtMostOnce, &["RUNNING"]))
+        .flow(
+            CREATE,
+            vec![
+                ("add", node(insert("PENDING"))),
+                ("set", node(write(&["PENDING"]))),
+                ("commit", node(Does::Flush)),
+            ],
+            &[
+                ("start", "add", None),
+                ("add", "set", None),
+                ("set", "commit", None),
+                ("commit", "end", None),
+            ],
+        )
+        .0;
+    let mut run = Run::new(&program);
+
+    run.choose_all(&[
+        "send port:create",
+        "move port:create",
+        "move port:create",
+        "move port:create",
+    ]);
+
+    assert_eq!(run.outcome, None);
+    insta::assert_snapshot!(run.trace(), @"
+    1 send a1 api create: start m1 no row
+    2 move a1 api create add: insert r1 status=PENDING <- order 1
+    3 move a1 api create set: write r1 status=PENDING <- order 2
+    4 move a1 api create commit: commit r1 status none->PENDING; end <- order 3
+    ");
+}
+
+#[test]
 fn untracked_write_and_send_out_of_the_model_change_no_row() {
     let untracked = Does::Write {
         store: id(STORE),
