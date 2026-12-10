@@ -941,7 +941,10 @@ impl Firing<'_> {
         if let Some(wire) = wire {
             let channel =
                 (self.config.channels.get_mut(wire)).expect("an activation's wire has a channel");
-            channel.held.remove(&id.message);
+            assert!(
+                channel.held.remove(&id.message).is_some(),
+                "a message is acknowledged once"
+            );
         }
         self.config.last.take_if(|last| *last == *id);
         self.events.push(Event::End {
