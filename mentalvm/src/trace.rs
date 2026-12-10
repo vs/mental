@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use mental_model::{External, Id, TransitionFrom, Written};
 
-use crate::step::{ActivationId, Answer, Cap, Choice, Env, MessageId, Outcome, RowId, Sched};
+use crate::step::{ActivationId, Answer, Cap, Choice, Env, Gap, MessageId, Outcome, RowId, Sched};
 
 /// One fired choice: the activation it stepped, the node that activation
 /// was at (`None` when it started), and what happened.
@@ -291,11 +291,14 @@ impl Names {
                 value(to.as_ref()),
                 slug(by)
             ),
-            Outcome::ModelGap { message, port } => format!(
+            Outcome::ModelGap(Gap::Unwired { message, port }) => format!(
                 "model gap: {} to {} has no wire",
                 self.messages.name(message),
                 slug(port)
             ),
+            Outcome::ModelGap(Gap::Rowless { var, by }) => {
+                format!("model gap: {} writes {} on no row", slug(by), slug(var))
+            }
             Outcome::Deadlock { waiting } => {
                 let waiting: Vec<String> = (waiting.iter())
                     .map(|activation| self.activations.name(activation))

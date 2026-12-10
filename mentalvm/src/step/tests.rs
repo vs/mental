@@ -704,7 +704,7 @@ fn send_through_a_port_with_no_wire_is_a_model_gap() {
 
     run.choose_all(&DELIVERED[..4]);
 
-    let Some(Outcome::ModelGap { message, port }) = &run.outcome else {
+    let Some(Outcome::ModelGap(Gap::Unwired { message, port })) = &run.outcome else {
         unreachable!("a model gap, not {:?}", run.outcome);
     };
     assert_eq!((last(&message.node), port), ("n:send", &id(JOBS)));
@@ -1247,6 +1247,33 @@ fn preemption_is_counted_as_spec_says() {
     );
     run.fire(&delivery(&run));
     assert_eq!(run.config.budgets.preemptions, 1);
+}
+
+#[test]
+fn tracked_write_with_no_row_is_a_model_gap() {
+    let mut program = load(&report_jobs()).unwrap();
+    let retry = (program.flows.get_mut(&id("reports/command/port:retry"))).unwrap();
+    let node = |slug: &str| Some(id(&format!("reports/command/beh:retry/n:{slug}")));
+    retry.edges.insert(
+        node("callee-s-get"),
+        vec![(None, node("write-receiver-report-status"))],
+    );
+    let mut run = Run::new(&program);
+
+    run.choose_all(&["send port:retry", "move port:retry", "move port:retry"]);
+
+    assert_eq!(
+        run.outcome,
+        Some(Outcome::ModelGap(Gap::Rowless {
+            var: id("reports/db/store:report/var:status"),
+            by: id("reports/unit:reports/effect:app-cli-retry-write-receiver-report-status"),
+        }))
+    );
+    insta::assert_snapshot!(run.trace(), @"
+    1 send a1 command retry: start m1 no row
+    2 move a1 command retry callee-s-get: read report none <- order 1
+    3 move a1 command retry write-receiver-report-status: model gap: app-cli-retry-write-receiver-report-status writes status on no row <- order 2
+    ");
 }
 
 #[test]

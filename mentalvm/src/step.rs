@@ -175,11 +175,7 @@ pub enum Fired {
 /// How a run ends.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Outcome {
-    /// A send through a required port no wire leaves.
-    ModelGap {
-        message: MessageId,
-        port: Id,
-    },
+    ModelGap(Gap),
     Deadlock {
         waiting: BTreeSet<ActivationId>,
     },
@@ -196,6 +192,16 @@ pub enum Outcome {
         cap: Cap,
     },
     Normal,
+}
+
+/// What the model leaves out that the step needs to go on.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Gap {
+    /// A send through a required port no wire leaves.
+    Unwired { message: MessageId, port: Id },
+    /// A write to a tracked variable while the activation has no row, so
+    /// its machine has no row to be checked on.
+    Rowless { var: Id, by: Id },
 }
 
 /// A hard cap of search.
@@ -687,7 +693,7 @@ impl Firing<'_> {
                         self.insert(id, &mut act, store, given, effect);
                     } else {
                         let to = act.chosen.take().or_else(|| values.first().cloned());
-                        self.write(&mut act, store, var.as_ref(), to, effect);
+                        self.write(&mut act, store, var.as_ref(), to, effect)?;
                     }
                     None
                 }
@@ -848,8 +854,8 @@ impl Firing<'_> {
         self.events.push(Event::Insert { row, values });
     }
 
-    /// A pending write of the activation's row; nothing the model tracks
-    /// without a row or a state variable.
+    /// A pending write of the activation's row; a write to no state variable
+    /// changes nothing the model tracks, and one with no row is a model gap.
     fn write(
         &mut self,
         act: &mut Activation,
@@ -857,8 +863,12 @@ impl Firing<'_> {
         var: Option<&Id>,
         to: Option<Written>,
         effect: &Id,
-    ) {
-        if let (Some(var), Some(row)) = (var, &act.row) {
+    ) -> Result<(), Halt> {
+        if let Some(var) = var {
+            let Some(row) = &act.row else {
+                let (var, by) = (var.clone(), effect.clone());
+                return Err(Box::new(Outcome::ModelGap(Gap::Rowless { var, by })));
+            };
             let pending = act.pending.entry(row.clone()).or_insert_with(|| Pending {
                 store: store.clone(),
                 writes: BTreeMap::new(),
@@ -873,6 +883,7 @@ impl Firing<'_> {
             var: var.cloned(),
             to,
         });
+        Ok(())
     }
 
     /// Commits the pending writes, each checked against its machine from the
@@ -924,7 +935,7 @@ impl Firing<'_> {
         *sent += 1;
         let Some(channel) = self.config.channels.get_mut(port) else {
             let port = port.clone();
-            return Err(Box::new(Outcome::ModelGap { message, port }));
+            return Err(Box::new(Outcome::ModelGap(Gap::Unwired { message, port })));
         };
         channel.queued.insert(message.clone(), act.row.clone());
         self.events.push(Event::Send {
