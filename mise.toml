@@ -19,6 +19,7 @@ typos = "1.52.0"
 rumdl = "0.3.2"
 lychee = "0.24.2"
 "github:agent-sh/agnix" = "0.61.0"
+"cargo:cargo-insta" = "1.49.0"
 
 [tasks]
 
