@@ -69,7 +69,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V2. Cheap, ordered clones
 
-- **Rule:** `Config` derives `Clone, Eq, Ord, Hash` and holds only `Vec`, `BTreeMap`, `BTreeSet`, `Arc<T>` and plain values; per-instance and per-activation parts sit behind `Arc` and change through `Arc::make_mut`. No `RefCell` or `Cell`. `Config` is not serialized: run files hold choices and outcomes, not configurations.
+- **Rule:** `Config` derives `Clone, Eq, Ord`, not `Hash`, since the visited set is a `BTreeSet` ([G6](README.md#g6-ordered-collections-only)), and holds only `Vec`, `BTreeMap`, `BTreeSet`, `Arc<T>` and plain values; per-instance and per-activation parts sit behind `Arc` and change through `Arc::make_mut`. No `RefCell` or `Cell`. `Config` is not serialized: run files hold choices and outcomes, not configurations.
 - **Why:** clone-on-step stays cheap and iteration order deterministic; `Arc` works on wasm32.
 - **Source:** [Stateright `Vec<Arc<A::State>>`, `model_state.rs` L15-L23][sr-state] and [copy-on-write delivery, `model.rs` L402-L450][sr-cow].
 - **Enforced by:** clippy `disallowed-types` ([G6](README.md#g6-ordered-collections-only)); tidy test `mentalvm_no_interior_mutability`.
