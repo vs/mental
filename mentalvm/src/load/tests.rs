@@ -233,6 +233,27 @@ fn load_refuses_format_5() {
 }
 
 #[test]
+fn load_refuses_a_newer_format_saying_to_build_mentalvm_from_mentalc_s_checkout() {
+    let mut files = report_jobs();
+    let newer = FORMAT_VERSION + 1;
+    files
+        .0
+        .insert(FORMAT.to_owned(), format!("{{\"version\":{newer}}}\n"));
+
+    let error = refusal(&files);
+
+    assert_eq!(error.file, FORMAT);
+    assert_eq!(error.line, Some(1));
+    assert_eq!(error.field.as_deref(), Some("version"));
+    assert!(
+        error.problem.contains(&format!("format version {newer}")),
+        "{error}"
+    );
+    assert!(error.fix.contains("same checkout as `mentalc`"), "{error}");
+    assert!(!error.fix.contains("run `mentalc build`"), "{error}");
+}
+
+#[test]
 fn load_refuses_a_format_file_with_no_version() {
     let mut files = report_jobs();
     files.0.insert(FORMAT.to_owned(), "{}\n".to_owned());

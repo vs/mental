@@ -454,15 +454,23 @@ fn check_format(text: &str) -> Result<(), LoadError> {
             None,
             "the file does not name a format version".to_owned(),
         ),
-        FormatError::Version { found } => refusal(
-            FORMAT,
-            Some(1),
-            Some("version".to_owned()),
-            format!(
+        FormatError::Version { found } => {
+            let problem = format!(
                 "the model is in format version {found}, and mentalvm reads version \
                  {FORMAT_VERSION}"
-            ),
-        ),
+            );
+            let error = refusal(FORMAT, Some(1), Some("version".to_owned()), problem);
+            if found > FORMAT_VERSION {
+                LoadError {
+                    fix: "build `mentalvm` from the same checkout as `mentalc`, which wrote the \
+                          newer format"
+                        .to_owned(),
+                    ..error
+                }
+            } else {
+                error
+            }
+        }
     })
 }
 
