@@ -13,8 +13,8 @@ use mental_extract::{
     RootCause, UsedPack, analyse, reached_packs, read_declaration,
 };
 use mental_model::{
-    BuildUnit, Code, Diagnostic, External, Id, Lines, Location, Operator, Origin, Pack, PackClass,
-    Package, Pin, Python, PythonFrom, Rows, Source, jsonl,
+    BuildUnit, Code, Delivery, Diagnostic, External, Id, Lines, Location, Operator, Origin, Pack,
+    PackClass, Package, Pin, Python, PythonFrom, Rows, Source, jsonl,
 };
 use tempfile::TempDir;
 
@@ -47,11 +47,13 @@ name = "decorated"
 bound = "kw:bound"
 max_retries = "kw:retries"
 retry_delay = { from = "kw:delay", unit = "s" }
+delivery = "at-most-once"
 
 [[slot]]
 symbol = "frame:App.job"
 entry = "task"
 handler = "decorated"
+delivery = "at-least-once"
 
 [[type]]
 symbol = "frame:App.task"
@@ -624,6 +626,47 @@ NONE = make(other=1)
 fn an_option_set_twice_gives_no_setting() {
     let app = "from frame import App, make\n\napp = App()\napp.conf.acks = True\napp.conf.acks = False\nmake(level=1)\nmake(level=2)\n";
     assert_eq!(facts(&[("app.py", app)]), Vec::<String>::new());
+}
+
+/// Each task entry takes its slot's delivery, which a late-ack setting of
+/// the slot's pack decides for every task of that pack; written twice, it
+/// decides nothing, and no task has a delivery. A route has none.
+#[test]
+fn a_task_entry_takes_its_delivery_from_its_pack() {
+    let late_ack = FRAME.replace(
+        "member = \"acks\"\nvalue = \"assigned\"\n",
+        "member = \"acks\"\nvalue = \"assigned\"\nmeans = \"late-ack\"\n",
+    );
+    assert_ne!(late_ack, FRAME, "the declaration of `frame` sets `acks`");
+    let app = "from frame import App\n\napp = App()\n\n\n@app.task\ndef work():\n    pass\n\n\n@app.job\ndef queued():\n    pass\n\n\n@app.route(\"/x\")\ndef page():\n    pass\n";
+    let deliveries = |text: &str| {
+        analysed_with(&[("app.py", text)], &late_ack, true, false)
+            .0
+            .deliveries
+    };
+    let work = Id::parse("fx/unit:fx/entry:task-app-work").unwrap();
+    let queued = Id::parse("fx/unit:fx/entry:task-app-queued").unwrap();
+    assert_eq!(
+        deliveries(app),
+        BTreeMap::from([
+            (work.clone(), (Delivery::AtMostOnce, None)),
+            (queued.clone(), (Delivery::AtLeastOnce, None)),
+        ])
+    );
+    let acks = Some(Id::parse("fx/unit:fx/setting:frame-acks").unwrap());
+    assert_eq!(
+        deliveries(&format!("{app}app.conf.acks = True\n")),
+        BTreeMap::from([
+            (work, (Delivery::AtLeastOnce, acks.clone())),
+            (queued, (Delivery::AtLeastOnce, acks)),
+        ])
+    );
+    assert_eq!(
+        deliveries(&format!(
+            "{app}app.conf.acks = True\napp.conf.acks = False\n"
+        )),
+        BTreeMap::new()
+    );
 }
 
 /// No entry point reaches the reads, so `URL`, read with a default, is a

@@ -496,18 +496,20 @@ fn slot() -> impl Strategy<Value = Slot> {
             maybe(),
             maybe(),
             maybe(),
-            prop::option::of(measure())
+            prop::option::of(measure()),
+            prop::sample::select(vec![Delivery::AtMostOnce, Delivery::AtLeastOnce])
         )
-            .prop_map(|(handler, name, queue, bound, max_retries, retry_delay)| {
-                Slot::Task {
+            .prop_map(
+                |(handler, name, queue, bound, max_retries, retry_delay, delivery)| Slot::Task {
                     handler,
                     name,
                     queue,
                     bound,
                     max_retries,
                     retry_delay,
+                    delivery,
                 }
-            }),
+            ),
         (selector(), selector(), selector(), measure()).prop_map(|(each, name, runs, every)| {
             Slot::Schedule {
                 each,
@@ -629,7 +631,7 @@ fn rule_kind() -> impl Strategy<Value = RuleKind> {
                 selector().prop_map(SettingValue::From),
                 level().prop_map(SettingValue::Level),
             ],
-            prop::option::of(Just(Means::Isolation)),
+            prop::option::of(prop::sample::select(vec![Means::Isolation, Means::LateAck])),
             prop::option::of(definition())
         )
             .prop_map(|(name, value, means, raises)| RuleKind::Setting {

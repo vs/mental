@@ -24,9 +24,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use mental_model::{
-    Anchor, BuildUnit, Call, Checker, Config, Definition, Diagnostic, Effect, EffectKind, Entry,
-    External, Field, Flow, Id, IsolationLevel, Kind, Means, Obligation, ObligationKind, Outcome,
-    Package, Pin, RuleKind, Setting, Site, SiteKind, Slug, Source, Stored, Touched, slugify,
+    Anchor, BuildUnit, Call, Checker, Config, Definition, Delivery, Diagnostic, Effect, EffectKind,
+    Entry, External, Field, Flow, Id, IsolationLevel, Kind, Means, Obligation, ObligationKind,
+    Outcome, Package, Pin, RuleKind, Setting, Site, SiteKind, Slot, Slug, Source, Stored, Touched,
+    slugify,
 };
 use ruff_python_ast::ModModule;
 use ruff_text_size::{TextLen, TextRange, TextSize};
@@ -408,6 +409,10 @@ pub struct Facts {
     /// an isolation level among them.
     pub repeated_settings: Vec<(Setting, Anchor)>,
     pub guards: Guards,
+    /// Each task entry's delivery, by its ID, with the `setting` fact that
+    /// decided it when one did; an entry whose delivery the code leaves
+    /// unclear has none.
+    pub deliveries: BTreeMap<Id, (Delivery, Option<Id>)>,
 }
 
 /// What stage 3 needs of the rules behind the facts to give a move its
@@ -486,7 +491,7 @@ impl Analysis<'_> {
             .collect();
         let lookup = lookup::Lookup::new(&contexts, &syntaxes);
         let mut found = Facts::default();
-        let configs_at = self.declared_facts(&contexts, &syntaxes, &lookup, &mut found);
+        let (configs_at, slots) = self.declared_facts(&contexts, &syntaxes, &lookup, &mut found);
         let raised = self.raised(packs);
         let known = effects::Known {
             lookup: &lookup,
@@ -529,6 +534,8 @@ impl Analysis<'_> {
             found.stored.push(stored);
         }
         found.guards = guards(packs, &raised, &found.stored, &found.settings);
+        let written = found.repeated_settings.iter().map(|(setting, _)| setting);
+        found.deliveries = deliveries(packs, &slots, found.settings.iter().chain(written));
         found.entries.sort();
         found.calls.sort();
         found.configs.sort();
@@ -707,14 +714,15 @@ impl Analysis<'_> {
 
     /// The entry points, settings, configuration reads and calls of the
     /// unit, added to `found`, with the configuration read at each place,
-    /// by file and range.
+    /// by file and range, and the slot rule of each route, task and command
+    /// kept, by its ID.
     fn declared_facts(
         &self,
         contexts: &[facts::Context],
         syntaxes: &[facts::Syntax],
         lookup: &lookup::Lookup,
         found: &mut Facts,
-    ) -> effects::ConfigsAt {
+    ) -> (effects::ConfigsAt, BTreeMap<Id, Id>) {
         let functions: BTreeSet<Definition> = syntaxes
             .iter()
             .flat_map(|syntax| syntax.functions.keys().cloned())
@@ -725,11 +733,13 @@ impl Analysis<'_> {
         let mut reads = Vec::new();
         let mut configs_at = BTreeMap::new();
         let mut made = Vec::new();
+        let mut slots = BTreeMap::new();
         for (index, ((file, syntax), context)) in
             self.files.iter().zip(syntaxes).zip(contexts).enumerate()
         {
             let (registered, timers) = entries::entries(context, syntax, lookup);
-            for (entry, range) in registered {
+            for (entry, slot, range) in registered {
+                slots.insert(entry.id.clone(), slot);
                 entries.add(&entry.id.clone(), entry, file, range);
             }
             scheduled.extend(timers.into_iter().map(|timer| (file, timer)));
@@ -749,13 +759,14 @@ impl Analysis<'_> {
                     .map(|call| (file, call)),
             );
         }
+        slots.retain(|entry, _| entries.holds(entry));
         entries::schedules(scheduled, &self.unit.id, &mut entries);
         entries.finish(&mut found.entries, &mut found.anchors);
         found.repeated_settings = settings.repeated().cloned().collect();
         settings.finish(&mut found.settings, &mut found.anchors);
         config::records(reads, &self.unit.id, found);
         calls::edges(made, &self.unit.id, found);
-        configs_at
+        (configs_at, slots)
     }
 
     /// The sites of `file`, by where each is written and its kind.
@@ -863,6 +874,60 @@ fn guards(
         }
     }
     guards
+}
+
+/// The delivery of each task entry among `slots`, which give each entry's
+/// slot rule, by the entry's ID: its slot's, unless a late-ack setting
+/// `written` by a rule of the slot's pack decides it, by `True` or `False`
+/// as the code writes it. Where that pack's late-ack settings are written
+/// more than once, or the one written holds anything else, the entry has
+/// no delivery, as the extractor never guesses one.
+fn deliveries<'s>(
+    packs: &[UsedPack],
+    slots: &BTreeMap<Id, Id>,
+    written: impl IntoIterator<Item = &'s Setting>,
+) -> BTreeMap<Id, (Delivery, Option<Id>)> {
+    let rules: BTreeMap<&Id, (&RuleKind, &Id)> = packs
+        .iter()
+        .flat_map(|used| {
+            used.pack
+                .rules
+                .iter()
+                .map(|rule| (&rule.id, (&rule.kind, used.record)))
+        })
+        .collect();
+    let mut late_acks: BTreeMap<&Id, Vec<&Setting>> = BTreeMap::new();
+    for setting in written {
+        if let (
+            RuleKind::Setting {
+                means: Some(Means::LateAck),
+                ..
+            },
+            pack,
+        ) = rules[&setting.rule]
+        {
+            late_acks.entry(pack).or_default().push(setting);
+        }
+    }
+    slots
+        .iter()
+        .filter_map(|(entry, slot)| {
+            let (RuleKind::Slot(Slot::Task { delivery, .. }), pack) = rules[slot] else {
+                return None;
+            };
+            let decided = match late_acks.get(pack).map(Vec::as_slice) {
+                None => (*delivery, None),
+                Some([setting]) if setting.value == "True" => {
+                    (Delivery::AtLeastOnce, Some(setting.id.clone()))
+                }
+                Some([setting]) if setting.value == "False" => {
+                    (Delivery::AtMostOnce, Some(setting.id.clone()))
+                }
+                Some(_) => return None,
+            };
+            Some((entry.clone(), decided))
+        })
+        .collect()
 }
 
 /// A read of a stored class's records: its file's index, its effect's ID,

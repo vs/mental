@@ -18,11 +18,11 @@ const RULES: &str = r#"{"id":"lib/rule:config-os-environ","symbol":{"definition"
 {"id":"lib/rule:effect-lib-session-session-get","symbol":{"definition":{"module":"lib.session","name":"Session.get"}},"kind":{"effect":{"effect":"read","on":"arg:0","rows":"one","lock":"kw:with_for_update"}},"source":"extractor"}
 {"id":"lib/rule:effect-lib-task-task-delay","symbol":{"definition":{"module":"lib.task","name":"Task.delay"}},"kind":{"effect":{"effect":"send","on":"receiver","raises":[{"module":"lib.errors","name":"Down"},{"module":"lib.errors","name":"Refused"}]}},"source":"extractor"}
 {"id":"lib/rule:effect-s3-client-put-object","symbol":{"pack-type":"s3-client"},"member":"put_object","kind":{"effect":{"effect":"write","on":"kw:Bucket","timeout":{"from":"kw:wait","unit":"ms"}}},"source":"extractor"}
-{"id":"lib/rule:setting-lib-app-app-conf-acks","symbol":{"definition":{"module":"lib.app","name":"App.conf"}},"member":"acks","kind":{"setting":{"name":"acks","value":"assigned"}},"source":"extractor"}
+{"id":"lib/rule:setting-lib-app-app-conf-acks","symbol":{"definition":{"module":"lib.app","name":"App.conf"}},"member":"acks","kind":{"setting":{"name":"acks","value":"assigned","means":"late-ack"}},"source":"extractor"}
 {"id":"lib/rule:setting-lib-engine-create-isolation-level","symbol":{"definition":{"module":"lib.engine","name":"create"}},"kind":{"setting":{"name":"isolation_level","value":"kw:isolation_level","means":"isolation","raises":{"module":"lib.errors","name":"Operational"}}},"source":"extractor"}
 {"id":"lib/rule:slot-lib-app-app-conf-beat","symbol":{"definition":{"module":"lib.app","name":"App.conf"}},"member":"beat","kind":{"slot":{"schedule":{"each":"assigned","name":"key","runs":"item:task","every":{"from":"item:schedule","unit":"s"}}}},"source":"extractor"}
 {"id":"lib/rule:slot-lib-app-app-get","symbol":{"definition":{"module":"lib.app","name":"App.get"}},"kind":{"slot":{"route":{"handler":"decorated","method":"GET","path":"arg:0","router":"receiver"}}},"source":"extractor"}
-{"id":"lib/rule:slot-lib-app-app-task","symbol":{"definition":{"module":"lib.app","name":"App.task"}},"kind":{"slot":{"task":{"handler":"decorated","name":"decorated","queue":"kw:queue","bound":"kw:bind","max_retries":"kw:max_retries","retry_delay":{"from":"kw:delay","unit":"s"}}}},"source":"extractor"}
+{"id":"lib/rule:slot-lib-app-app-task","symbol":{"definition":{"module":"lib.app","name":"App.task"}},"kind":{"slot":{"task":{"handler":"decorated","name":"decorated","queue":"kw:queue","bound":"kw:bind","max_retries":"kw:max_retries","retry_delay":{"from":"kw:delay","unit":"s"},"delivery":"at-most-once"}}},"source":"extractor"}
 {"id":"lib/rule:slot-lib-cli-group-command","symbol":{"definition":{"module":"lib.cli","name":"Group.command"}},"kind":{"slot":{"command":{"handler":"decorated","name":"decorated:name","group":"receiver"}}},"source":"extractor"}
 {"id":"lib/rule:slot-lib-cli-group-run","symbol":{"definition":{"module":"lib.cli","name":"Group.run"}},"kind":{"slot":{"command":{"handler":"decorated","name":"arg:0"}}},"source":"extractor"}
 {"id":"lib/rule:store-lib-orm-base","symbol":{"definition":{"module":"lib.orm","name":"base"}},"kind":{"store":{"field":{"module":"lib.orm","name":"Column"},"abstract_by":"__abstract__","written_by":"kw:onupdate","default_by":"kw:default","key_by":"kw:primary_key","unique_by":["kw:unique"],"unique_raises":{"module":"lib.errors","name":"Integrity"},"version_by":{"attribute":"__mapper_args__","key":"version_id_col"},"version_raises":{"module":"lib.errors","name":"Stale"}}},"source":"extractor"}
@@ -90,7 +90,17 @@ fn a_closed_list_of_a_rule_rejects_what_it_does_not_hold() {
         check(&rule(
             r#"{"setting":{"name":"x","value":"kw:x","means":"timeout"}}"#
         )),
-        "line 1, column 133: unknown variant `timeout`, expected `isolation`"
+        "line 1, column 133: unknown variant `timeout`, expected `isolation` or `late-ack`"
+    );
+    assert_eq!(
+        check(&rule(r#"{"slot":{"task":{"handler":"decorated"}}}"#)),
+        "line 1, column 117: missing field `delivery`"
+    );
+    assert_eq!(
+        check(&rule(
+            r#"{"slot":{"task":{"handler":"decorated","delivery":"exactly-once"}}}"#
+        )),
+        "line 1, column 142: unknown variant `exactly-once`, expected `at-most-once` or `at-least-once`"
     );
     assert_eq!(
         check(&rule(r#"{"setting":{"name":"x","value":"snapshot"}}"#)),
