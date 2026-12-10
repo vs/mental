@@ -279,12 +279,14 @@ impl Facts {
     }
 
     /// Every ID a stage 3 record holds that names a record of the build
-    /// unit or of its stage 3.
+    /// unit or of its stage 3, with the ports stage 5's actors drive.
     fn stage_3_references(&self) -> Vec<&Id> {
         let mut named: Vec<&Id> = Vec::new();
         for entity in &self.entities {
-            if let EntityKind::Service { unit } = &entity.kind {
-                named.push(unit);
+            match &entity.kind {
+                EntityKind::Service { unit } => named.push(unit),
+                EntityKind::Actor { drives } => named.extend(drives),
+                EntityKind::System => {}
             }
         }
         named.extend(self.stores.iter().map(|store| &store.stored));

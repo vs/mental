@@ -197,14 +197,36 @@ fn actors_drive_routes_commands_and_schedules() {
     );
 }
 
+/// With both routes reached by wires, `client` has nothing left to drive
+/// and is no actor, rather than one that drives nothing.
 #[test]
 fn port_reached_by_a_wire_has_no_actor() {
     let found = linked(
-        vec![required("app/worker/port:entry-route-app-create", ROUTE)],
+        vec![
+            required("app/worker/port:entry-route-app-create", ROUTE),
+            required("app/worker/port:entry-route-app-show", OTHER_ROUTE),
+        ],
         BTreeMap::new(),
     );
-    assert_eq!(found.wires.len(), 1);
-    assert_eq!(found.actors[0], actor("client", &["app/api/port:show"]));
+    assert_eq!(found.wires.len(), 2);
+    assert_eq!(
+        found.actors,
+        [
+            actor("clock", &["app/scheduler/port:tick"]),
+            actor("operator", &["app/command/port:retry"]),
+        ]
+    );
+}
+
+/// Extract resolves a send only to a task entry, so no wire leads to a
+/// command or a schedule.
+#[test]
+#[should_panic(expected = "extract resolves a send only to a task entry")]
+fn send_to_a_command_panics_naming_the_invariant() {
+    let _ = linked(
+        vec![required("app/api/port:entry-command-app-retry", COMMAND)],
+        BTreeMap::new(),
+    );
 }
 
 /// Stage 3 gives every entry a provided port, so a required port on an
