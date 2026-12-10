@@ -614,6 +614,27 @@ fn load_refuses_a_condition_that_decides_two_predicates() {
 }
 
 #[test]
+fn load_refuses_raises_on_a_node_that_is_not_a_schedule_point() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        BEHAVIOR,
+        "\"decides\":[\"reports/api/pred:app-api-get-report-condition-report-is-none\"]",
+        "\"decides\":[\"reports/api/pred:app-api-create-report-callee-s-commit-raises-integrityerror\",\"reports/api/pred:app-api-get-report-condition-report-is-none\"]",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, BEHAVIOR, Some(line), Some("nodes[1].decides"));
+    assert!(
+        error.problem.contains(
+            "`reports/api/beh:get-report/n:condition-report-is-none` decides `raises` predicates"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
 fn load_refuses_an_effect_on_a_class_no_store_holds() {
     let mut files = report_jobs();
     let line = replace_on(

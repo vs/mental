@@ -367,15 +367,6 @@ fn wanted<'a>(act: &Activation, does: &'a Does) -> Option<Want<'a>> {
     }
 }
 
-/// Whether a node is a schedule point: a store read, write or flush, a
-/// send, or an outside call.
-fn is_schedule_point(does: &Does) -> bool {
-    matches!(
-        does,
-        Does::Read { .. } | Does::Write { .. } | Does::Flush | Does::Send { .. } | Does::Call
-    )
-}
-
 fn truth(holds: bool) -> Written {
     Written::Literal(holds.to_string())
 }
@@ -635,7 +626,7 @@ impl Firing<'_> {
                 }
             }
             let node = &flow.nodes[&act.node];
-            let point = is_schedule_point(&node.does);
+            let point = node.does.is_schedule_point();
             if wanted(&act, &node.does).is_some() || (point && !go) {
                 break;
             }

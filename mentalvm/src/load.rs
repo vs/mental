@@ -139,6 +139,17 @@ pub(crate) enum Does {
     Pass,
 }
 
+impl Does {
+    /// Whether the node is a schedule point: a store read, write or flush, a
+    /// send, or an outside call.
+    pub(crate) fn is_schedule_point(&self) -> bool {
+        matches!(
+            self,
+            Self::Read { .. } | Self::Write { .. } | Self::Flush | Self::Send { .. } | Self::Call
+        )
+    }
+}
+
 /// How a predicate other than a `raises` one is decided.
 #[derive(Clone, Debug)]
 pub(crate) enum Decision {
@@ -669,6 +680,15 @@ impl<'a> Index<'a> {
                 (StandsFor::Obligation(_), NodeKind::Exit) => Does::Exit,
                 (StandsFor::Obligation(_) | StandsFor::Site(_), _) => Does::Pass,
             };
+            if !raises.is_empty() && !does.is_schedule_point() {
+                let problem = format!(
+                    "the node `{}` decides `raises` predicates, and only a schedule point (a \
+                     store read, write or flush, a send or an outside call) raises in the step",
+                    node.id
+                );
+                let (file, line, field) = at("decides");
+                return Err(refusal(file, Some(line), Some(field), problem));
+            }
             nodes.insert(node.id.clone(), Node { does, raises });
         }
         Ok(Flow { nodes, edges })
