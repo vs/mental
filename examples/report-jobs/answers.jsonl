@@ -11,6 +11,7 @@
 {"role":"name","subject":["reports/command/port:entry-task-app-tasks-generate-report"],"answer":{"names":[{"id":"reports/command/port:entry-task-app-tasks-generate-report","text":"Report generation task"}]}}
 {"role":"name","subject":["reports/command/port:retry"],"answer":{"names":[{"id":"reports/command/port:retry","text":"Retry a failed report"}]}}
 {"role":"name","subject":["reports/command/port:store-report"],"answer":{"names":[{"id":"reports/command/port:store-report","text":"Report table"}]}}
+{"role":"name","subject":["reports/scheduler/port:entry-task-app-tasks-requeue-stuck"],"answer":{"names":[{"id":"reports/scheduler/port:entry-task-app-tasks-requeue-stuck","text":"Stuck job requeue task"}]}}
 {"role":"name","subject":["reports/scheduler/port:requeue-stuck"],"answer":{"names":[{"id":"reports/scheduler/port:requeue-stuck","text":"Requeue stuck jobs"}]}}
 {"role":"name","subject":["reports/worker/port:config-reports-bucket"],"answer":{"names":[{"id":"reports/worker/port:config-reports-bucket","text":"Reports bucket setting"}]}}
 {"role":"name","subject":["reports/worker/port:config-webhook-url"],"answer":{"names":[{"id":"reports/worker/port:config-webhook-url","text":"Webhook URL setting"}]}}

@@ -675,7 +675,7 @@ fn the_second_round_holds_every_name_and_every_summary() {
         .map(|behavior: &Behavior| render_summary(behavior, &derived, &terms));
     let mut expected: Vec<Task> = named.chain(summarized).collect();
     expected.sort_by(|a, b| a.subject.cmp(&b.subject));
-    assert_eq!(expected.len(), 52 + 6);
+    assert_eq!(expected.len(), 53 + 6);
     assert_eq!(stage.ready_tasks(), expected);
 }
 
@@ -744,7 +744,7 @@ fn a_failed_answer_becomes_a_repair_naming_the_check_and_assignment() {
     for failure in &accepted.failures {
         assert!(repair.slice.contains(&failure.message));
     }
-    assert_eq!(stage.ready_tasks().len(), 52 + 6);
+    assert_eq!(stage.ready_tasks().len(), 53 + 6);
 }
 
 #[test]
@@ -780,7 +780,7 @@ fn four_failures_give_summary_unchecked() {
     let last = fail_get_report(&mut stage, 4);
     let asked = stage.ready_tasks();
     assert!(!asked.iter().any(|task| task.subject == [id(GET_REPORT)]));
-    assert_eq!(asked.len(), 52 + 5);
+    assert_eq!(asked.len(), 53 + 5);
     let last = messages(&last).join("; ");
     assert_eq!(
         finish_rightly(stage).unwrap_err(),
