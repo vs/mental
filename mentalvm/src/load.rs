@@ -862,12 +862,13 @@ fn followable(line: usize, behavior: &Behavior, flow: &Flow) -> Result<(), LoadE
         {
             let problem = format!(
                 "the write `{id}` changes `{var}`, whose machine the step checks on the row \
-                 written, and no read by key and no loop over held rows before it gives that row"
+                 written, and no read by key, no insert and no loop over held rows before it \
+                 gives that row"
             );
             return Err(LoadError {
-                fix: "mentalvm checks a write only on a row read by key or in a loop over a \
-                      query's rows: read the row by key or loop over the rows before writing it, \
-                      or report the pattern as one mentalvm should check"
+                fix: "mentalvm checks a write only on a row read by key, inserted, or in a loop \
+                      over a query's rows: read the row by key or loop over the rows before \
+                      writing it, or report the pattern as one mentalvm should check"
                     .to_owned(),
                 ..at("id", problem)
             });
@@ -877,15 +878,20 @@ fn followable(line: usize, behavior: &Behavior, flow: &Flow) -> Result<(), LoadE
 }
 
 /// Whether the step knows the row `write` writes in `store`: one a read by
-/// key of `store` before it took, or one a loop over held rows around it
-/// turns on.
+/// key of `store` or an insert into it before it took, or one a loop over
+/// held rows around it turns on.
 fn binds(flow: &Flow, write: &Id, store: &Id) -> bool {
     flow.nodes.iter().any(|(at, node)| match &node.does {
         Does::Read {
-            store: read,
+            store: taken,
             by_key: true,
             ..
-        } => read == store && ahead(&flow.edges, at, |_| true).contains(write),
+        }
+        | Does::Write {
+            store: taken,
+            insert: Some(_),
+            ..
+        } => taken == store && ahead(&flow.edges, at, |_| true).contains(write),
         Does::Loop { per_row: true, .. } => body(&flow.edges, at).contains(write),
         _ => false,
     })

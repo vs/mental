@@ -991,3 +991,35 @@ proptest! {
         prop_assert_eq!(error.file, file);
     }
 }
+
+#[test]
+fn an_insert_into_the_store_binds_a_later_write_to_its_row() {
+    let id = |text: &str| Id::parse(text).unwrap();
+    let write = |store: &str, insert| Node {
+        does: Does::Write {
+            store: id(store),
+            var: Some(id("t/db/store:job/var:status")),
+            values: Vec::new(),
+            insert,
+            effect: id("t/unit:t/effect:e"),
+        },
+        raises: BTreeSet::new(),
+    };
+    let flow = |inserted: &str| Flow {
+        nodes: [
+            (id("t/b/n:add"), write(inserted, Some(Vec::new()))),
+            (id("t/b/n:set"), write("t/db/store:job", None)),
+        ]
+        .into(),
+        edges: [
+            (None, vec![(None, Some(id("t/b/n:add")))]),
+            (Some(id("t/b/n:add")), vec![(None, Some(id("t/b/n:set")))]),
+            (Some(id("t/b/n:set")), vec![(None, None)]),
+        ]
+        .into(),
+    };
+    let binds = |inserted| binds(&flow(inserted), &id("t/b/n:set"), &id("t/db/store:job"));
+
+    assert!(binds("t/db/store:job"), "an insert into the store");
+    assert!(!binds("t/db/store:log"), "an insert into another store");
+}
