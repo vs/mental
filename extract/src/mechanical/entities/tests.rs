@@ -167,6 +167,28 @@ fn schedule_send_gets_a_required_port() {
     );
 }
 
+/// A schedule's send and a handler's send on one entry share one port,
+/// which keeps the handler's effect.
+#[test]
+fn a_schedule_send_keeps_the_effects_on_its_port() {
+    let mechanical = derived(&format!(
+        r#"
+        {TASK_BUILD}
+        {{"id":"app/unit:app/entry:schedule-nightly","kind":{{"schedule":{{"runs":{{"entry":"app/unit:app/entry:task-app-jobs-build"}},"name":"nightly","every":86400000}}}},"site":"app/unit:app/site:app-jobs-write-receiver-app-conf-beat","source":"extractor"}}
+        {{"id":"app/unit:app/entry:schedule-app-beat-tick","kind":{{"schedule":{{"runs":{{"handler":{{"module":"app","name":"Beat.tick"}}}},"every":1000}}}},"site":"app/unit:app/site:app-beat-tick-decorator-every","source":"extractor"}}
+        {{"id":"app/unit:app/effect:app-beat-tick-callee-build-delay","site":"app/unit:app/site:app-beat-tick-callee-build-delay","in":{{"module":"app","name":"Beat.tick"}},"kind":"send","on":{{"entry":"app/unit:app/entry:task-app-jobs-build"}},"source":"extractor"}}
+        "#
+    ));
+    assert_eq!(
+        jsonl::write(&mechanical.ports),
+        r#"{"id":"app/scheduler/port:entry-task-app-jobs-build","kind":{"required":{"on":{"entry":"app/unit:app/entry:task-app-jobs-build"},"effects":["app/unit:app/effect:app-beat-tick-callee-build-delay"]}}}
+{"id":"app/scheduler/port:nightly","kind":{"provided":{"entry":"app/unit:app/entry:schedule-nightly"}}}
+{"id":"app/scheduler/port:tick","kind":{"provided":{"entry":"app/unit:app/entry:schedule-app-beat-tick"}}}
+{"id":"app/worker/port:build","kind":{"provided":{"entry":"app/unit:app/entry:task-app-jobs-build"}}}
+"#
+    );
+}
+
 /// A literal that gives no slug, or one another literal gives, names its
 /// required port by its first effect, which touches no other target.
 #[test]
