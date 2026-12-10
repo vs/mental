@@ -21,20 +21,19 @@ pub(crate) struct Linked {
 
 /// The wires and actors of the system `system`, from stage 3's `derived`
 /// and the entries and deliveries of stage 2's `facts`. A route's wire is
-/// at most once and a task's takes the task's delivery. A task with no
-/// delivery gets no wire, as link never guesses: that happens only when
-/// its pack's late-ack setting is unclear, an error of stage 2's gate
-/// that stops the build before stage 5. Each route's provided port no
-/// wire reaches is driven by the actor `client`, each command's by
-/// `operator`, and each schedule's by `clock`; a kind with no port left
-/// to drive has no actor.
+/// at most once and a task's takes the task's delivery. Each route's
+/// provided port no wire reaches is driven by the actor `client`, each
+/// command's by `operator`, and each schedule's by `clock`; a kind with no
+/// port left to drive has no actor.
 ///
 /// # Panics
 ///
 /// When a required port's entry has no provided port, as stage 3 gives
 /// every entry one; when it is a command or a schedule, as extract
-/// resolves a send only to a task; or when an entry is not one of
-/// `facts`'.
+/// resolves a send only to a task; when it is a task with no delivery, as
+/// that happens only when its pack's late-ack setting is unclear, an error
+/// of stage 2's gate that stops the build before stage 5; or when an entry
+/// is not one of `facts`'.
 pub(crate) fn link_and_close(system: &Id, derived: &Mechanical, facts: &Facts) -> Linked {
     let kinds: BTreeMap<&Id, &EntryKind> = (facts.entries.iter())
         .map(|entry| (&entry.id, &entry.kind))
@@ -64,7 +63,9 @@ pub(crate) fn link_and_close(system: &Id, derived: &Mechanical, facts: &Facts) -
                 .expect("stage 3 gives every entry a provided port");
             let (delivery, setting) = match kind_of(entry) {
                 EntryKind::Route { .. } => (Delivery::AtMostOnce, None),
-                EntryKind::Task { .. } => facts.deliveries.get(entry)?.clone(),
+                EntryKind::Task { .. } => (facts.deliveries.get(entry))
+                    .expect("stage 2's gate stops the build when a task has no delivery")
+                    .clone(),
                 EntryKind::Command { .. } | EntryKind::Schedule { .. } => {
                     panic!("extract resolves a send only to a task entry")
                 }

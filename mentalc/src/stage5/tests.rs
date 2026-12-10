@@ -164,14 +164,15 @@ fn route_wire_is_at_most_once() {
 }
 
 /// A late-ack setting the code leaves unclear gives its tasks no delivery,
-/// and the build an error that says so; link guesses none.
+/// and stage 2's gate an error that stops the build before stage 5, so a
+/// task always has one here.
 #[test]
-fn entry_with_no_delivery_gets_no_wire() {
-    let found = linked(
+#[should_panic(expected = "stage 2's gate stops the build when a task has no delivery")]
+fn task_with_no_delivery_panics_naming_the_invariant() {
+    let _ = linked(
         vec![required("app/api/port:entry-task-app-work", TASK)],
         BTreeMap::new(),
     );
-    assert_eq!(found.wires, []);
 }
 
 fn actor(slug: &str, drives: &[&str]) -> Entity {
