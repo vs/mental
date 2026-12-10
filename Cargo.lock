@@ -1083,6 +1083,7 @@ name = "mental-mentalvm"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "insta",
  "mental-model",
  "proptest",
  "serde",

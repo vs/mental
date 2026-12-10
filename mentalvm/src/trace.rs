@@ -1,0 +1,365 @@
+//! A run's steps, and the trace that prints them one per line with their
+//! causes.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use mental_model::{External, Id, TransitionFrom, Written};
+
+use crate::step::{ActivationId, Answer, Choice, Env, MessageId, Outcome, RowId, Sched};
+
+/// One fired choice: the activation it stepped, the node that activation
+/// was at (`None` when it started), and what happened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub choice: Choice,
+    pub activation: Option<ActivationId>,
+    pub node: Option<Id>,
+    pub events: Vec<Event>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Start {
+        message: MessageId,
+        row: Option<RowId>,
+    },
+    /// The rows a read held, as the activation sees them.
+    Read {
+        store: Id,
+        rows: Vec<(RowId, BTreeMap<Id, Written>)>,
+    },
+    Insert {
+        row: RowId,
+        values: Vec<(Id, Written)>,
+    },
+    /// A pending write; one of a row or a variable missing is one the model
+    /// does not track.
+    Write {
+        row: Option<RowId>,
+        var: Option<Id>,
+        to: Option<Written>,
+    },
+    Commit {
+        row: RowId,
+        changes: Vec<(Id, TransitionFrom, Option<Written>)>,
+    },
+    /// The node raised instead of running.
+    Raise(External),
+    Send {
+        message: MessageId,
+        port: Id,
+        row: Option<RowId>,
+    },
+    /// A send out of the model.
+    Leave,
+    /// An outside call, waiting for its answer.
+    Call,
+    Holds {
+        predicate: Id,
+        holds: bool,
+    },
+    /// A loop's turn, with the row it holds.
+    Turn {
+        row: Option<RowId>,
+    },
+    Redeliver {
+        message: MessageId,
+        copy: MessageId,
+    },
+    End {
+        raised: bool,
+        rollback: bool,
+        acked: bool,
+    },
+    Outcome(Outcome),
+}
+
+/// The trace: one numbered line per step, with its kind, activation, entity,
+/// port and node, what it did, and its causes by step number: program order,
+/// send→receive, write→read, write→write and read→overwriting write.
+pub fn render(steps: &[Step]) -> String {
+    let mut names = Names::default();
+    let mut causes = Causes::default();
+    let mut out = String::new();
+    for (index, step) in steps.iter().enumerate() {
+        let number = index + 1;
+        let mut line = format!("{number:>2} {}", names.choice(&step.choice));
+        if let Some(activation) = &step.activation {
+            let entity = activation
+                .port
+                .parent()
+                .map_or_else(String::new, |entity| slug(&entity).to_owned());
+            let name = names.activations.name(activation);
+            let _ = write!(line, " {name} {entity} {}", slug(&activation.port));
+        }
+        if let Some(node) = &step.node {
+            let _ = write!(line, " {}", slug(node));
+        }
+        let did: Vec<String> = step.events.iter().map(|event| names.event(event)).collect();
+        let _ = write!(line, ": {}", did.join("; "));
+        let because = causes.of(number, step);
+        if !because.is_empty() {
+            let _ = write!(line, " <- {}", because.join(", "));
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+/// The last segment of an ID, without its kind.
+fn slug(id: &Id) -> &str {
+    let last = id.as_str().rsplit('/').next().unwrap_or_default();
+    last.split_once(':').map_or(last, |(_, slug)| slug)
+}
+
+fn value(value: Option<&Written>) -> &str {
+    match value {
+        Some(Written::Member(member)) => member.name.rsplit('.').next().unwrap_or_default(),
+        Some(Written::Literal(text)) => text,
+        None => "?",
+    }
+}
+
+fn from(from: &TransitionFrom) -> &str {
+    match from {
+        TransitionFrom::None => "none",
+        TransitionFrom::Any => "any",
+        TransitionFrom::Value(written) => value(Some(written)),
+    }
+}
+
+/// Short names, `a1`, `m1`, `r1`, by first appearance.
+struct Short<T> {
+    prefix: &'static str,
+    names: BTreeMap<T, usize>,
+}
+
+impl<T: Ord + Clone> Short<T> {
+    fn new(prefix: &'static str) -> Short<T> {
+        Short {
+            prefix,
+            names: BTreeMap::new(),
+        }
+    }
+
+    fn name(&mut self, key: &T) -> String {
+        let next = self.names.len() + 1;
+        let number = *self.names.entry(key.clone()).or_insert(next);
+        format!("{}{number}", self.prefix)
+    }
+}
+
+struct Names {
+    activations: Short<ActivationId>,
+    messages: Short<MessageId>,
+    rows: Short<RowId>,
+}
+
+impl Default for Names {
+    fn default() -> Names {
+        Names {
+            activations: Short::new("a"),
+            messages: Short::new("m"),
+            rows: Short::new("r"),
+        }
+    }
+}
+
+impl Names {
+    fn choice(&mut self, choice: &Choice) -> String {
+        match choice {
+            Choice::Sched(Sched::Move(_)) => "move".to_owned(),
+            Choice::Sched(Sched::Deliver(message)) => {
+                format!("deliver {}", self.messages.name(message))
+            }
+            Choice::Env(Env::Send { .. }) => "send".to_owned(),
+            Choice::Env(Env::Redeliver(message)) => {
+                format!("redeliver {}", self.messages.name(message))
+            }
+            Choice::Env(Env::Answer { answer, .. }) => match answer {
+                Answer::Return => "return".to_owned(),
+                Answer::Raise(exception) => format!("raise {}", exception.name),
+            },
+            Choice::Data { value: written, .. } => format!("data {}", value(Some(written))),
+        }
+    }
+
+    fn row(&mut self, row: Option<&RowId>) -> String {
+        row.map_or_else(|| "no row".to_owned(), |row| self.rows.name(row))
+    }
+
+    fn event(&mut self, event: &Event) -> String {
+        let values = |values: &mut dyn Iterator<Item = (&Id, &Written)>| {
+            values.fold(String::new(), |mut out, (var, written)| {
+                let _ = write!(out, " {}={}", slug(var), value(Some(written)));
+                out
+            })
+        };
+        match event {
+            Event::Start { message, row } => {
+                format!(
+                    "start {} {}",
+                    self.messages.name(message),
+                    self.row(row.as_ref())
+                )
+            }
+            Event::Read { store, rows } if rows.is_empty() => format!("read {} none", slug(store)),
+            Event::Read { store, rows } => {
+                let rows: Vec<String> = (rows.iter())
+                    .map(|(row, seen)| {
+                        format!("{}{}", self.rows.name(row), values(&mut seen.iter()))
+                    })
+                    .collect();
+                format!("read {} {}", slug(store), rows.join(", "))
+            }
+            Event::Insert { row, values: given } => {
+                let given = values(&mut given.iter().map(|(var, written)| (var, written)));
+                format!("insert {}{given}", self.rows.name(row))
+            }
+            Event::Write {
+                row: Some(row),
+                var: Some(var),
+                to,
+            } => format!(
+                "write {} {}={}",
+                self.rows.name(row),
+                slug(var),
+                value(to.as_ref())
+            ),
+            Event::Write { .. } => "write untracked".to_owned(),
+            Event::Commit { row, changes } => {
+                let changes = (changes.iter()).fold(String::new(), |mut out, (var, was, to)| {
+                    let _ = write!(out, " {} {}->{}", slug(var), from(was), value(to.as_ref()));
+                    out
+                });
+                format!("commit {}{changes}", self.rows.name(row))
+            }
+            Event::Raise(exception) => format!("raise {}", exception.name),
+            Event::Send { message, port, row } => format!(
+                "send {} to {} {}",
+                self.messages.name(message),
+                slug(port),
+                self.row(row.as_ref())
+            ),
+            Event::Leave => "send out of the model".to_owned(),
+            Event::Call => "call, waits".to_owned(),
+            Event::Holds { predicate, holds } => format!("{} {holds}", slug(predicate)),
+            Event::Turn { row } => format!("turn {}", self.row(row.as_ref())),
+            Event::Redeliver { message, copy } => {
+                format!(
+                    "redeliver {} as {}",
+                    self.messages.name(message),
+                    self.messages.name(copy)
+                )
+            }
+            Event::End {
+                raised,
+                rollback,
+                acked,
+            } => {
+                let mut end = "end".to_owned();
+                for (said, word) in [
+                    (*raised, " raised"),
+                    (*rollback, " rollback"),
+                    (*acked, " ack"),
+                ] {
+                    if said {
+                        end.push_str(word);
+                    }
+                }
+                end
+            }
+            Event::Outcome(outcome) => self.outcome(outcome),
+        }
+    }
+
+    fn outcome(&mut self, outcome: &Outcome) -> String {
+        match outcome {
+            Outcome::IllegalWrite {
+                var,
+                from: was,
+                to,
+                by,
+            } => format!(
+                "illegal write {} {}->{} by {}",
+                slug(var),
+                from(was),
+                value(to.as_ref()),
+                slug(by)
+            ),
+            Outcome::ModelGap { message, port } => format!(
+                "model gap: {} to {} has no wire",
+                self.messages.name(message),
+                slug(port)
+            ),
+            other => format!("{other:?}"),
+        }
+    }
+}
+
+/// What each step's causes are found from: the steps before it.
+#[derive(Default)]
+struct Causes {
+    /// Each activation's last step.
+    last: BTreeMap<ActivationId, usize>,
+    /// The step that queued each message.
+    sent: BTreeMap<MessageId, usize>,
+    /// Each row's last commit.
+    committed: BTreeMap<RowId, usize>,
+    /// The reads of each row since its last commit, with their activations.
+    reads: BTreeMap<RowId, BTreeSet<(usize, Option<ActivationId>)>>,
+}
+
+impl Causes {
+    fn of(&mut self, number: usize, step: &Step) -> Vec<String> {
+        let mut causes = BTreeSet::new();
+        if let Some(activation) = &step.activation
+            && let Some(last) = self.last.insert(activation.clone(), number)
+        {
+            causes.insert(("order", last));
+        }
+        if let Choice::Sched(Sched::Deliver(message)) = &step.choice {
+            causes.extend(self.sent.get(message).map(|sent| ("send->receive", *sent)));
+        }
+        for event in &step.events {
+            match event {
+                Event::Send { message, .. } | Event::Redeliver { copy: message, .. } => {
+                    self.sent.insert(message.clone(), number);
+                }
+                Event::Read { rows, .. } => {
+                    for (row, _) in rows {
+                        causes.extend(
+                            self.committed
+                                .get(row)
+                                .map(|commit| ("write->read", *commit)),
+                        );
+                        let reads = self.reads.entry(row.clone()).or_default();
+                        reads.insert((number, step.activation.clone()));
+                    }
+                }
+                Event::Commit { row, .. } => {
+                    causes.extend(
+                        self.committed
+                            .insert(row.clone(), number)
+                            .map(|commit| ("write->write", commit)),
+                    );
+                    let reads = self.reads.remove(row).unwrap_or_default();
+                    causes.extend(
+                        (reads.into_iter())
+                            .filter(|(_, reader)| *reader != step.activation)
+                            .map(|(read, _)| ("read->overwrite", read)),
+                    );
+                }
+                _ => {}
+            }
+        }
+        (causes.into_iter())
+            .map(|(kind, step)| format!("{kind} {step}"))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

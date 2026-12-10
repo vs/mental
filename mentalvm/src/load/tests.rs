@@ -93,7 +93,7 @@ fn warnings() -> Vec<Diagnostic> {
 
 /// report-jobs as a build writes it: the model, its format and the build's
 /// warnings.
-fn report_jobs() -> ModelFiles {
+pub(crate) fn report_jobs() -> ModelFiles {
     let mut files: BTreeMap<String, String> = REPORT_JOBS
         .iter()
         .map(|&(file, text)| (file.to_owned(), text.to_owned()))
@@ -438,6 +438,255 @@ fn load_refuses_each_dangling_reference() {
         assert_rebuild(&error, file, Some(line), Some(field));
         assert!(error.problem.contains("is not"), "{error}");
     }
+}
+
+fn line_of(files: &ModelFiles, file: &str, marker: &str) -> usize {
+    files.0[file]
+        .lines()
+        .position(|line| line.contains(marker))
+        .unwrap()
+        + 1
+}
+
+/// Replaces `from` with `to` on the one line of `file` that holds `marker`,
+/// and gives that line.
+#[track_caller]
+fn replace_on(files: &mut ModelFiles, file: &str, marker: &str, from: &str, to: &str) -> usize {
+    let at = line_of(files, file, marker) - 1;
+    let text = files.0.get_mut(file).unwrap();
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    assert!(
+        lines[at].contains(from),
+        "`{from}` on the line of `{marker}`"
+    );
+    lines[at] = lines[at].replacen(from, to, 1);
+    *text = lines.join("\n") + "\n";
+    at + 1
+}
+
+/// Every node of every behavior `files` load to.
+fn nodes(files: &ModelFiles) -> Vec<Does> {
+    let program = load(files).unwrap();
+    (program.flows.into_values())
+        .flat_map(|flow| flow.nodes.into_values().map(|node| node.does))
+        .collect()
+}
+
+#[test]
+fn load_makes_a_send_to_a_named_target_leave_the_model() {
+    let leaves = |files: &ModelFiles| {
+        (nodes(files).iter())
+            .filter(|does| matches!(does, Does::Send { port: None }))
+            .count()
+    };
+    let mut files = report_jobs();
+    assert_eq!(leaves(&files), 0);
+    replace_on(
+        &mut files,
+        EFFECT,
+        "effect:app-tasks-generate-report-callee-self-retry\"",
+        "{\"entry\":\"reports/unit:reports/entry:task-app-tasks-generate-report\"}",
+        "{\"named\":\"reports\"}",
+    );
+
+    assert_eq!(leaves(&files), 1);
+}
+
+#[test]
+fn load_leaves_a_comparison_with_values_it_cannot_name_to_a_data_choice() {
+    let pending = |files: &ModelFiles| {
+        (nodes(files).into_iter())
+            .find_map(|does| match does {
+                Does::Condition {
+                    predicate,
+                    decision,
+                } if predicate.as_str().ends_with("reportstatus-pending-0") => Some(decision),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut files = report_jobs();
+    assert!(matches!(pending(&files), Decision::Evaluate { .. }));
+    replace_on(
+        &mut files,
+        OBLIGATION,
+        "ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-0\"",
+        ",\"values\":[{\"member\":{\"module\":\"app.models\",\"name\":\"ReportStatus.PENDING\"}}]",
+        "",
+    );
+
+    assert!(matches!(pending(&files), Decision::Choose));
+}
+
+/// Adds a provided port nothing has a behavior for.
+fn idle_port(files: &mut ModelFiles) {
+    replace(
+        files,
+        PORT,
+        "{\"id\":\"reports/worker/port:requeue-stuck\"",
+        "{\"id\":\"reports/worker/port:idle\",\"kind\":{\"provided\":{\"entry\":\"reports/unit:reports/entry:task-app-tasks-requeue-stuck\"}}}\n{\"id\":\"reports/worker/port:requeue-stuck\"",
+    );
+}
+
+#[test]
+fn load_refuses_a_second_behavior_for_a_port() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        BEHAVIOR,
+        "\"port\":\"reports/command/port:retry\"",
+        "\"port\":\"reports/api/port:get-report\"",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, BEHAVIOR, Some(line), Some("port"));
+    assert!(error.problem.contains("second behavior"), "{error}");
+}
+
+#[test]
+fn load_refuses_a_wire_to_a_port_with_no_behavior() {
+    let mut files = report_jobs();
+    idle_port(&mut files);
+    let line = replace(
+        &mut files,
+        WIRE,
+        "\"to\":\"reports/worker/port:requeue-stuck\"",
+        "\"to\":\"reports/worker/port:idle\"",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, WIRE, Some(line), Some("to"));
+    assert!(error.problem.contains("with a behavior"), "{error}");
+}
+
+#[test]
+fn load_refuses_an_actor_driving_a_port_with_no_behavior() {
+    let mut files = report_jobs();
+    idle_port(&mut files);
+    let line = replace(
+        &mut files,
+        ENTITY,
+        "\"drives\":[\"reports/scheduler/port:requeue-stuck\"]",
+        "\"drives\":[\"reports/worker/port:idle\"]",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, ENTITY, Some(line), Some("kind.actor.drives"));
+    assert!(
+        error.problem.contains("`reports/worker/port:idle`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn load_refuses_a_second_wire_from_a_required_port() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        WIRE,
+        "\"from\":\"reports/command/port:entry-task-app-tasks-generate-report\"",
+        "\"from\":\"reports/api/port:entry-task-app-tasks-generate-report\"",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, WIRE, Some(line), Some("from"));
+    assert!(error.problem.contains("second wire"), "{error}");
+}
+
+#[test]
+fn load_refuses_a_condition_that_decides_two_predicates() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        BEHAVIOR,
+        "\"decides\":[\"reports/api/pred:app-api-get-report-condition-report-is-none\"]",
+        "\"decides\":[\"reports/api/pred:app-api-create-report-condition-existing\",\"reports/api/pred:app-api-get-report-condition-report-is-none\"]",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, BEHAVIOR, Some(line), Some("nodes[1].decides"));
+    assert!(error.problem.contains("decides 2 predicates"), "{error}");
+}
+
+#[test]
+fn load_refuses_an_effect_on_a_class_no_store_holds() {
+    let mut files = report_jobs();
+    let line = replace_on(
+        &mut files,
+        EFFECT,
+        "\"id\":\"reports/unit:reports/effect:app-api-get-report-callee-s-get\"",
+        "\"name\":\"Report\"",
+        "\"name\":\"Gone\"",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, EFFECT, Some(line), Some("on.store.class"));
+    assert!(error.problem.contains("`app.models.Gone`"), "{error}");
+}
+
+#[test]
+fn load_refuses_a_read_that_touches_nothing() {
+    let mut files = report_jobs();
+    let line = replace_on(
+        &mut files,
+        EFFECT,
+        "\"id\":\"reports/unit:reports/effect:app-api-get-report-callee-s-get\"",
+        "\"on\":{\"store\":{\"class\":{\"module\":\"app.models\",\"name\":\"Report\"}}},",
+        "",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, EFFECT, Some(line), Some("on"));
+    assert!(error.problem.contains("a read node"), "{error}");
+}
+
+#[test]
+fn load_refuses_a_send_to_an_entry_no_port_of_its_entity_is_on() {
+    let mut files = report_jobs();
+    replace_on(
+        &mut files,
+        EFFECT,
+        "\"id\":\"reports/unit:reports/effect:app-api-create-report-callee-generate-report-delay\"",
+        "entry:task-app-tasks-generate-report",
+        "entry:task-app-tasks-requeue-stuck",
+    );
+    let line = line_of(&files, BEHAVIOR, "\"id\":\"reports/api/beh:create-report\"");
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, BEHAVIOR, Some(line), Some("nodes[8].effect"));
+    assert!(
+        error
+            .problem
+            .contains("`reports/unit:reports/entry:task-app-tasks-requeue-stuck`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn load_refuses_a_filter_predicate_its_effect_does_not_have() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        PREDICATE,
+        "\"text\":\"Report.updated_at < cutoff\"",
+        "\"text\":\"Report.updated_at < later\"",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, PREDICATE, Some(line), Some("from.filter.text"));
+    assert!(
+        error.problem.contains("`Report.updated_at < later`"),
+        "{error}"
+    );
 }
 
 const READ_COMMITTED_BY_DEFAULT: &str = "{\"isolation\":{\"level\":\"read-committed\",\"from\":{\"default\":\"postgres/rule:setting-isolation-level\"}}}";

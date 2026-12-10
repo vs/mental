@@ -1,0 +1,938 @@
+//! The step: the choices a configuration enables, and what firing one does.
+//! Pure: nothing here reads a file, the clock, the environment or chance.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use mental_model::{Delivery, EdgeWhen, External, Id, TransitionFrom, Written};
+use serde::{Deserialize, Serialize};
+
+use crate::load::{Decision, Does, Flow, Program};
+use crate::trace::{Event, Step};
+
+/// An activation, named causally: the port it runs and the message that
+/// started it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ActivationId {
+    pub port: Id,
+    pub message: MessageId,
+}
+
+/// A message, named causally: who sent it, from which node (an actor's: the
+/// port it drives), and the how-manyth such send it is; `copy` counts its
+/// redeliveries, 0 for the message as sent.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct MessageId {
+    pub from: Sender,
+    pub node: Id,
+    pub occurrence: u32,
+    pub copy: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Sender {
+    Actor(Id),
+    Activation(Box<ActivationId>),
+}
+
+/// A step of an activation: the how-manyth schedule point it passed.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct StepId {
+    pub activation: ActivationId,
+    pub index: u32,
+}
+
+/// A row, named by the step that inserted it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct RowId(pub StepId);
+
+/// A row's state variables and their values; a variable it lacks has no
+/// value the model knows.
+pub type Row = BTreeMap<Id, Written>;
+
+/// Everything a run has done so far.
+// shortcut: activations are cloned whole on each step, not shared behind
+// `Arc` as V2 says, since `serde` is built without its `rc` feature; move
+// them behind `Arc` when search's clones show in a profile.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Config {
+    /// Each store's committed rows.
+    pub(crate) stores: BTreeMap<Id, BTreeMap<RowId, Row>>,
+    pub(crate) activations: BTreeMap<ActivationId, Activation>,
+    /// One per wire, by the required port it leaves.
+    pub(crate) channels: BTreeMap<Id, Channel>,
+    pub(crate) budgets: Budgets,
+    /// The activation the last `sched` choice ran, while it lives.
+    pub(crate) last: Option<ActivationId>,
+}
+
+/// A wire's messages, each with the row it carries: queued until delivered,
+/// then held until the activation it started ends.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Channel {
+    pub(crate) queued: BTreeMap<MessageId, Option<RowId>>,
+    pub(crate) held: BTreeMap<MessageId, Option<RowId>>,
+}
+
+/// What the run has used of what search bounds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Budgets {
+    /// Each actor's sends.
+    pub(crate) sends: BTreeMap<Id, u32>,
+    /// Each message's redeliveries, by the message as sent.
+    pub(crate) copies: BTreeMap<MessageId, u32>,
+    pub(crate) preemptions: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Activation {
+    /// The required port whose channel holds its message; `None` for an
+    /// actor's.
+    wire: Option<Id>,
+    node: Id,
+    /// The row it last touched, which a send carries.
+    row: Option<RowId>,
+    /// The rows its last read held.
+    held: Vec<RowId>,
+    /// What it read of each row, with its own pending writes.
+    view: BTreeMap<RowId, Row>,
+    /// Its writes since its last flush, by row.
+    pending: BTreeMap<RowId, Pending>,
+    /// The `data` predicates decided so far.
+    decided: BTreeMap<Id, bool>,
+    /// The value a `data` choice gave the write it is at.
+    chosen: Option<Written>,
+    /// The `env` answer for the node it is at, decided before it runs.
+    answer: Option<Answer>,
+    /// At an outside call, until its answer.
+    waiting: bool,
+    turns: u32,
+    /// The next row of each per-row loop it is in.
+    loops: BTreeMap<Id, usize>,
+    /// The sends of each send node so far.
+    sent: BTreeMap<Id, u32>,
+    /// The schedule points it passed.
+    steps: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct Pending {
+    store: Id,
+    /// Each variable's value (`None`: one the model does not know) and the
+    /// effect that writes it.
+    writes: BTreeMap<Id, (Option<Written>, Id)>,
+}
+
+/// A choice, named by IDs.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Choice {
+    Sched(Sched),
+    Env(Env),
+    /// A predicate's truth (`"true"` or `"false"`), or a write's value.
+    Data {
+        node: Id,
+        activation: ActivationId,
+        turn: u32,
+        value: Written,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Sched {
+    Move(ActivationId),
+    Deliver(MessageId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Env {
+    Send {
+        actor: Id,
+        port: Id,
+    },
+    Redeliver(MessageId),
+    /// What an outside call answers, or whether a node that `raises` does.
+    Answer {
+        activation: ActivationId,
+        node: Id,
+        answer: Answer,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Answer {
+    Return,
+    Raise(External),
+}
+
+/// What firing a choice gives: the next configuration, or how the run ends.
+#[derive(Debug)]
+pub enum Fired {
+    Next(Config, Step),
+    End(Outcome, Step),
+}
+
+/// How a run ends.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Outcome {
+    /// A send through a required port no wire leaves.
+    ModelGap {
+        message: MessageId,
+        port: Id,
+    },
+    Deadlock {
+        waiting: BTreeSet<ActivationId>,
+    },
+    /// A flush of a write whose machine lacks the transition.
+    IllegalWrite {
+        var: Id,
+        from: TransitionFrom,
+        to: Option<Written>,
+        by: Id,
+    },
+    /// A behavior that comes back to a node with no choice between.
+    ZeroTimeCycle,
+    BoundExceeded {
+        cap: Cap,
+    },
+    Normal,
+}
+
+/// A hard cap of search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Cap {
+    Depth,
+    Configurations,
+}
+
+/// Nothing has run: every store empty, every channel empty.
+#[must_use]
+pub fn initial(program: &Program) -> Config {
+    Config {
+        stores: BTreeMap::new(),
+        activations: BTreeMap::new(),
+        channels: (program.wires.keys())
+            .map(|port| (port.clone(), Channel::default()))
+            .collect(),
+        budgets: Budgets::default(),
+        last: None,
+    }
+}
+
+/// Every choice `config` offers, sorted and deduplicated, none pruned.
+#[must_use]
+pub fn enabled(program: &Program, config: &Config) -> Vec<Choice> {
+    let mut choices = Vec::new();
+    for (actor, ports) in &program.actors {
+        choices.extend(ports.iter().map(|port| {
+            let (actor, port) = (actor.clone(), port.clone());
+            Choice::Env(Env::Send { actor, port })
+        }));
+    }
+    for (port, channel) in &config.channels {
+        choices.extend(
+            (channel.queued.keys()).map(|message| Choice::Sched(Sched::Deliver(message.clone()))),
+        );
+        if program.wires[port].delivery == Delivery::AtLeastOnce {
+            choices.extend(
+                (channel.held.keys()).map(|message| Choice::Env(Env::Redeliver(message.clone()))),
+            );
+        }
+    }
+    for (id, act) in &config.activations {
+        let node = &program.flows[&id.port].nodes[&act.node];
+        let answers = act.waiting
+            || (act.answer.is_none()
+                && !node.raises.is_empty()
+                && !matches!(node.does, Does::Call));
+        if answers {
+            let raises = node
+                .raises
+                .iter()
+                .map(|exception| Answer::Raise(exception.clone()));
+            choices.extend(std::iter::once(Answer::Return).chain(raises).map(|answer| {
+                let (activation, node) = (id.clone(), act.node.clone());
+                Choice::Env(Env::Answer {
+                    activation,
+                    node,
+                    answer,
+                })
+            }));
+        } else if let Some(want) = wanted(act, &node.does) {
+            choices.extend(want.values.into_iter().map(|value| Choice::Data {
+                node: act.node.clone(),
+                activation: id.clone(),
+                turn: act.turns,
+                value,
+            }));
+        } else {
+            choices.push(Choice::Sched(Sched::Move(id.clone())));
+        }
+    }
+    choices.sort();
+    choices.dedup();
+    choices
+}
+
+/// Fires `choice`, which `enabled` offers on `config`.
+///
+/// # Panics
+///
+/// When `enabled` does not offer `choice` on `config`.
+#[must_use]
+pub fn fire(program: &Program, config: &Config, choice: &Choice) -> Fired {
+    assert!(
+        enabled(program, config).contains(choice),
+        "fire runs only a choice `enabled` offers on the configuration"
+    );
+    let mut firing = Firing {
+        program,
+        config: config.clone(),
+        events: Vec::new(),
+    };
+    if is_preemption(config, choice) {
+        firing.config.budgets.preemptions += 1;
+    }
+    let (activation, node, result) = firing.fire(choice);
+    let mut step = Step {
+        choice: choice.clone(),
+        activation,
+        node,
+        events: firing.events,
+    };
+    match result {
+        Ok(()) => Fired::Next(firing.config, step),
+        Err(outcome) => {
+            step.events.push(Event::Outcome((*outcome).clone()));
+            Fired::End(*outcome, step)
+        }
+    }
+}
+
+/// Whether `choice` switches away from the activation that ran last while it
+/// can still step: a `sched` choice of another activation, or a delivery.
+///
+/// # Panics
+///
+/// When `config.last` names no activation of `config`, which no
+/// configuration `initial` and `fire` give does.
+#[must_use]
+pub fn is_preemption(config: &Config, choice: &Choice) -> bool {
+    let Some(last) = &config.last else {
+        return false;
+    };
+    let current =
+        (config.activations.get(last)).expect("`last` names a live activation: its end clears it");
+    !current.waiting
+        && match choice {
+            Choice::Sched(Sched::Move(other)) => other != last,
+            Choice::Sched(Sched::Deliver(_)) => true,
+            Choice::Env(_) | Choice::Data { .. } => false,
+        }
+}
+
+/// The `data` choice an activation waits for at a node: the predicate it
+/// decides (`None`: a write's value) and the values it can take.
+struct Want<'a> {
+    predicate: Option<&'a Id>,
+    values: Vec<Written>,
+}
+
+fn wanted<'a>(act: &Activation, does: &'a Does) -> Option<Want<'a>> {
+    let undecided = |predicate: &&Id| !act.decided.contains_key(*predicate);
+    let truths = |predicate: &'a Id| {
+        Some(Want {
+            predicate: Some(predicate),
+            values: vec![truth(false), truth(true)],
+        })
+    };
+    match does {
+        Does::Read { filters, .. } => (filters.iter())
+            .filter(|(_, decision)| matches!(decision, Decision::Choose))
+            .map(|(predicate, _)| predicate)
+            .find(undecided)
+            .and_then(truths),
+        Does::Condition {
+            predicate,
+            decision: Decision::Choose,
+        } => Some(predicate).filter(undecided).and_then(truths),
+        Does::Loop {
+            per_row: false,
+            turns,
+            ..
+        } => turns.as_ref().filter(undecided).and_then(truths),
+        Does::Write { values, .. } if values.len() > 1 && act.chosen.is_none() => Some(Want {
+            predicate: None,
+            values: values.clone(),
+        }),
+        _ => None,
+    }
+}
+
+/// Whether a node is a schedule point: a store read, write or flush, a
+/// send, or an outside call.
+fn is_schedule_point(does: &Does) -> bool {
+    matches!(
+        does,
+        Does::Read { .. } | Does::Write { .. } | Does::Flush | Does::Send { .. } | Does::Call
+    )
+}
+
+fn truth(holds: bool) -> Written {
+    Written::Literal(holds.to_string())
+}
+
+/// Whether `predicate` holds: by the row's value of its variable, or else
+/// by the `data` choice the activation made; an unread row has no value.
+fn decide(
+    row: Option<&Row>,
+    decided: &BTreeMap<Id, bool>,
+    predicate: &Id,
+    decision: &Decision,
+) -> bool {
+    match decision {
+        Decision::Evaluate {
+            var,
+            values,
+            inside,
+        } => {
+            row.and_then(|row| row.get(var))
+                .is_some_and(|value| values.contains(value))
+                == *inside
+        }
+        Decision::Choose => decided[predicate],
+    }
+}
+
+/// Sets a variable of a row to a value, or to none the model knows.
+fn set(row: &mut Row, var: &Id, to: Option<&Written>) {
+    match to {
+        Some(value) => row.insert(var.clone(), value.clone()),
+        None => row.remove(var),
+    };
+}
+
+/// The edges an activation may leave a node by, the first that exists taken.
+type Ways = Vec<Option<EdgeWhen>>;
+
+fn plain() -> Ways {
+    vec![None]
+}
+
+fn raising(exception: External) -> Ways {
+    vec![Some(EdgeWhen::Raises(exception)), Some(EdgeWhen::Raise)]
+}
+
+/// The node the first of `ways` out of `from` leads to, or else how the
+/// activation ends: raised when it leaves by a raise, or when no edge exists
+/// for the raise it was asked to leave by.
+fn edge(flow: &Flow, from: Option<&Id>, ways: &[Option<EdgeWhen>]) -> Result<Id, bool> {
+    let out = flow
+        .edges
+        .get(&from.cloned())
+        .map_or(&[][..], Vec::as_slice);
+    let found = (ways.iter()).find_map(|way| out.iter().find(|(when, _)| when == way));
+    let (when, to) = found.map_or((&ways[0], &None), |(when, to)| (when, to));
+    to.clone()
+        .ok_or(matches!(when, Some(EdgeWhen::Raise | EdgeWhen::Raises(_))))
+}
+
+/// How a firing ends the run, boxed as `Outcome` is large beside `()`.
+type Halt = Box<Outcome>;
+
+/// A choice being fired.
+struct Firing<'a> {
+    program: &'a Program,
+    config: Config,
+    events: Vec<Event>,
+}
+
+impl Firing<'_> {
+    /// Fires `choice`, giving the activation it steps and the node it was at.
+    fn fire(&mut self, choice: &Choice) -> (Option<ActivationId>, Option<Id>, Result<(), Halt>) {
+        match choice {
+            Choice::Sched(Sched::Move(id)) => {
+                self.config.last = Some(id.clone());
+                let act = self.take(id);
+                let node = act.node.clone();
+                (
+                    Some(id.clone()),
+                    Some(node),
+                    self.advance(id, act, None, true),
+                )
+            }
+            Choice::Sched(Sched::Deliver(message)) => {
+                let (id, result) = self.deliver(message);
+                (Some(id), None, result)
+            }
+            Choice::Env(Env::Send { actor, port }) => {
+                let sends = self.config.budgets.sends.entry(actor.clone()).or_default();
+                let id = ActivationId {
+                    port: port.clone(),
+                    message: MessageId {
+                        from: Sender::Actor(actor.clone()),
+                        node: port.clone(),
+                        occurrence: *sends,
+                        copy: 0,
+                    },
+                };
+                *sends += 1;
+                (Some(id.clone()), None, self.start(&id, None, None))
+            }
+            Choice::Env(Env::Redeliver(message)) => {
+                self.redeliver(message);
+                (None, None, Ok(()))
+            }
+            Choice::Env(Env::Answer {
+                activation: id,
+                answer,
+                ..
+            }) => {
+                let mut act = self.take(id);
+                let node = act.node.clone();
+                let leave = if act.waiting {
+                    act.waiting = false;
+                    Some(match answer {
+                        Answer::Return => plain(),
+                        Answer::Raise(exception) => raising(exception.clone()),
+                    })
+                } else {
+                    act.answer = Some(answer.clone());
+                    None
+                };
+                (
+                    Some(id.clone()),
+                    Some(node),
+                    self.advance(id, act, leave, false),
+                )
+            }
+            Choice::Data {
+                activation: id,
+                value,
+                ..
+            } => {
+                let mut act = self.take(id);
+                let flow = &self.program.flows[&id.port];
+                let want = wanted(&act, &flow.nodes[&act.node].does)
+                    .expect("an enabled data choice is one its node wants");
+                if let Some(predicate) = want.predicate {
+                    act.decided.insert(predicate.clone(), *value == truth(true));
+                } else {
+                    act.chosen = Some(value.clone());
+                }
+                let node = act.node.clone();
+                (
+                    Some(id.clone()),
+                    Some(node),
+                    self.advance(id, act, None, false),
+                )
+            }
+        }
+    }
+
+    /// Hands a queued message to the port its wire leads to, held there
+    /// until the activation it starts ends.
+    fn deliver(&mut self, message: &MessageId) -> (ActivationId, Result<(), Halt>) {
+        let (wire, channel) = (self.config.channels.iter_mut())
+            .find(|(_, channel)| channel.queued.contains_key(message))
+            .expect("an enabled delivery names a queued message");
+        let row = channel.queued.remove(message).flatten();
+        channel.held.insert(message.clone(), row.clone());
+        let id = ActivationId {
+            port: self.program.wires[wire].to.clone(),
+            message: message.clone(),
+        };
+        let wire = Some(wire.clone());
+        self.config.last = Some(id.clone());
+        let result = self.start(&id, wire, row);
+        (id, result)
+    }
+
+    /// Queues another copy of a held message, with the row it carries.
+    fn redeliver(&mut self, message: &MessageId) {
+        let base = MessageId {
+            copy: 0,
+            ..message.clone()
+        };
+        let copies = self.config.budgets.copies.entry(base).or_default();
+        *copies += 1;
+        let copy = MessageId {
+            copy: *copies,
+            ..message.clone()
+        };
+        let channel = (self.config.channels.values_mut())
+            .find(|channel| channel.held.contains_key(message))
+            .expect("an enabled redelivery names a held message");
+        channel
+            .queued
+            .insert(copy.clone(), channel.held[message].clone());
+        let message = message.clone();
+        self.events.push(Event::Redeliver { message, copy });
+    }
+
+    fn take(&mut self, id: &ActivationId) -> Activation {
+        (self.config.activations.remove(id)).expect("an enabled choice names a live activation")
+    }
+
+    /// Starts an activation at its behavior's entry.
+    fn start(
+        &mut self,
+        id: &ActivationId,
+        wire: Option<Id>,
+        row: Option<RowId>,
+    ) -> Result<(), Halt> {
+        let row_event = row.clone();
+        self.events.push(Event::Start {
+            message: id.message.clone(),
+            row: row_event,
+        });
+        match edge(&self.program.flows[&id.port], None, &plain()) {
+            Ok(node) => {
+                let act = Activation {
+                    wire,
+                    node,
+                    row,
+                    held: Vec::new(),
+                    view: BTreeMap::new(),
+                    pending: BTreeMap::new(),
+                    decided: BTreeMap::new(),
+                    chosen: None,
+                    answer: None,
+                    waiting: false,
+                    turns: 0,
+                    loops: BTreeMap::new(),
+                    sent: BTreeMap::new(),
+                    steps: 0,
+                };
+                self.advance(id, act, None, false)
+            }
+            Err(raised) => {
+                self.end(id, wire.as_ref(), raised, false);
+                Ok(())
+            }
+        }
+    }
+
+    /// Runs `act` until it stops at a choice or ends: first out of its node
+    /// by `leave`, if given; through the schedule point it is at when `go`
+    /// (a move); and through every node no choice decides.
+    fn advance(
+        &mut self,
+        id: &ActivationId,
+        mut act: Activation,
+        mut leave: Option<Ways>,
+        mut go: bool,
+    ) -> Result<(), Halt> {
+        let program = self.program;
+        let flow = &program.flows[&id.port];
+        let mut seen = BTreeSet::new();
+        loop {
+            if let Some(ways) = leave.take() {
+                match edge(flow, Some(&act.node), &ways) {
+                    Ok(node) => act.node = node,
+                    Err(raised) => {
+                        self.end(id, act.wire.as_ref(), raised, !act.pending.is_empty());
+                        return Ok(());
+                    }
+                }
+            }
+            let node = &flow.nodes[&act.node];
+            let point = is_schedule_point(&node.does);
+            if wanted(&act, &node.does).is_some() || (point && !go) {
+                break;
+            }
+            if point {
+                go = false;
+                act.steps += 1;
+                if let Some(Answer::Raise(exception)) = act.answer.take() {
+                    self.events.push(Event::Raise(exception.clone()));
+                    leave = Some(raising(exception));
+                    continue;
+                }
+            } else if !seen.insert(act.node.clone()) {
+                return Err(Box::new(Outcome::ZeroTimeCycle));
+            }
+            leave = Some(match &node.does {
+                Does::Read {
+                    store,
+                    by_key,
+                    filters,
+                } => {
+                    self.read(&mut act, store, *by_key, filters);
+                    plain()
+                }
+                Does::Write {
+                    store,
+                    var,
+                    values,
+                    insert,
+                    effect,
+                } => {
+                    if let Some(given) = insert {
+                        self.insert(id, &mut act, store, given, effect);
+                    } else {
+                        let to = act.chosen.take().or_else(|| values.first().cloned());
+                        self.write(&mut act, store, var.as_ref(), to, effect);
+                    }
+                    plain()
+                }
+                Does::Flush => {
+                    self.flush(&mut act)?;
+                    plain()
+                }
+                Does::Send { port } => {
+                    self.send(id, &mut act, port.as_ref())?;
+                    plain()
+                }
+                Does::Call => {
+                    act.waiting = true;
+                    self.events.push(Event::Call);
+                    break;
+                }
+                Does::Condition {
+                    predicate,
+                    decision,
+                } => vec![Some(if self.condition(&act, predicate, decision) {
+                    EdgeWhen::True
+                } else {
+                    EdgeWhen::False
+                })],
+                Does::Loop {
+                    per_row,
+                    turns,
+                    forget,
+                } => {
+                    let turn = self.turn(&mut act, *per_row, turns.as_ref(), forget);
+                    if turn && *per_row {
+                        seen.clear();
+                    }
+                    vec![Some(if turn {
+                        EdgeWhen::Iterate
+                    } else {
+                        EdgeWhen::Done
+                    })]
+                }
+                Does::Exit => vec![Some(EdgeWhen::Raise), None],
+                Does::Pass => plain(),
+            });
+        }
+        self.config.activations.insert(id.clone(), act);
+        Ok(())
+    }
+
+    /// Whether a condition holds for the activation's row as it sees it.
+    fn condition(&mut self, act: &Activation, predicate: &Id, decision: &Decision) -> bool {
+        let row = act.row.as_ref().and_then(|row| act.view.get(row));
+        let holds = decide(row, &act.decided, predicate, decision);
+        let predicate = predicate.clone();
+        self.events.push(Event::Holds { predicate, holds });
+        holds
+    }
+
+    /// Whether a loop turns again: a loop that writes once per held row, any
+    /// other while its predicate is chosen true, or always without one.
+    fn turn(
+        &mut self,
+        act: &mut Activation,
+        per_row: bool,
+        turns: Option<&Id>,
+        forget: &BTreeSet<Id>,
+    ) -> bool {
+        let turn = if per_row {
+            let next = act.loops.get(&act.node).copied().unwrap_or_default();
+            let row = act.held.get(next).cloned();
+            let turn = row.is_some();
+            if turn {
+                act.loops.insert(act.node.clone(), next + 1);
+                act.row = row;
+            } else {
+                act.loops.remove(&act.node);
+            }
+            turn
+        } else {
+            turns.is_none_or(|predicate| act.decided.remove(predicate) == Some(true))
+        };
+        if turn {
+            act.turns += 1;
+            act.decided
+                .retain(|predicate, _| !forget.contains(predicate));
+            let row = act.row.clone();
+            self.events.push(Event::Turn { row });
+        }
+        turn
+    }
+
+    /// Holds the activation's row by key, or else every committed row its
+    /// filters hold for, and sees each with its own pending writes.
+    fn read(&mut self, act: &mut Activation, store: &Id, by_key: bool, filters: &[(Id, Decision)]) {
+        let rows = self.config.stores.get(store);
+        let matches = |row: &Row| {
+            (filters.iter())
+                .all(|(predicate, decision)| decide(Some(row), &act.decided, predicate, decision))
+        };
+        act.held = if by_key {
+            (act.row.iter())
+                .filter(|row| rows.is_some_and(|rows| rows.contains_key(*row)))
+                .cloned()
+                .collect()
+        } else {
+            (rows.into_iter().flatten())
+                .filter(|(_, row)| matches(row))
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        let mut seen = Vec::new();
+        for id in &act.held {
+            let mut row = rows.expect("a held row is a committed row of the store")[id].clone();
+            for (var, (to, _)) in act
+                .pending
+                .get(id)
+                .map(|pending| &pending.writes)
+                .into_iter()
+                .flatten()
+            {
+                set(&mut row, var, to.as_ref());
+            }
+            seen.push((id.clone(), row.clone()));
+            act.view.insert(id.clone(), row);
+        }
+        self.events.push(Event::Read {
+            store: store.clone(),
+            rows: seen,
+        });
+    }
+
+    /// A new row, pending with the values the insert gives, and touched.
+    fn insert(
+        &mut self,
+        id: &ActivationId,
+        act: &mut Activation,
+        store: &Id,
+        given: &[(Id, Written)],
+        effect: &Id,
+    ) {
+        let row = RowId(StepId {
+            activation: id.clone(),
+            index: act.steps,
+        });
+        let writes = (given.iter())
+            .map(|(var, value)| (var.clone(), (Some(value.clone()), effect.clone())))
+            .collect();
+        act.pending.insert(
+            row.clone(),
+            Pending {
+                store: store.clone(),
+                writes,
+            },
+        );
+        act.view
+            .insert(row.clone(), given.iter().cloned().collect());
+        act.row = Some(row.clone());
+        let values = given.to_vec();
+        self.events.push(Event::Insert { row, values });
+    }
+
+    /// A pending write of the activation's row; nothing the model tracks
+    /// without a row or a state variable.
+    fn write(
+        &mut self,
+        act: &mut Activation,
+        store: &Id,
+        var: Option<&Id>,
+        to: Option<Written>,
+        effect: &Id,
+    ) {
+        if let (Some(var), Some(row)) = (var, &act.row) {
+            let pending = act.pending.entry(row.clone()).or_insert_with(|| Pending {
+                store: store.clone(),
+                writes: BTreeMap::new(),
+            });
+            pending
+                .writes
+                .insert(var.clone(), (to.clone(), effect.clone()));
+            set(act.view.entry(row.clone()).or_default(), var, to.as_ref());
+        }
+        self.events.push(Event::Write {
+            row: act.row.clone(),
+            var: var.cloned(),
+            to,
+        });
+    }
+
+    /// Commits the pending writes, each checked against its machine from the
+    /// row's committed value.
+    fn flush(&mut self, act: &mut Activation) -> Result<(), Halt> {
+        for (row, pending) in std::mem::take(&mut act.pending) {
+            let committed = (self.config.stores.entry(pending.store).or_default())
+                .entry(row.clone())
+                .or_default();
+            let mut changes = Vec::new();
+            for (var, (to, by)) in pending.writes {
+                let from = (committed.get(&var).cloned())
+                    .map_or(TransitionFrom::None, TransitionFrom::Value);
+                let legal = self.program.legal.get(&var).is_none_or(|legal| {
+                    legal.contains(&(from.clone(), to.clone()))
+                        || (from != TransitionFrom::None
+                            && legal.contains(&(TransitionFrom::Any, to.clone())))
+                });
+                if !legal {
+                    return Err(Box::new(Outcome::IllegalWrite { var, from, to, by }));
+                }
+                set(committed, &var, to.as_ref());
+                changes.push((var, from, to));
+            }
+            self.events.push(Event::Commit { row, changes });
+        }
+        Ok(())
+    }
+
+    /// Queues a message carrying the activation's row on the wire leaving
+    /// `port`; a send out of the model (`None`) leaves it.
+    fn send(
+        &mut self,
+        id: &ActivationId,
+        act: &mut Activation,
+        port: Option<&Id>,
+    ) -> Result<(), Halt> {
+        let Some(port) = port else {
+            self.events.push(Event::Leave);
+            return Ok(());
+        };
+        let sent = act.sent.entry(act.node.clone()).or_default();
+        let message = MessageId {
+            from: Sender::Activation(Box::new(id.clone())),
+            node: act.node.clone(),
+            occurrence: *sent,
+            copy: 0,
+        };
+        *sent += 1;
+        let Some(channel) = self.config.channels.get_mut(port) else {
+            let port = port.clone();
+            return Err(Box::new(Outcome::ModelGap { message, port }));
+        };
+        channel.queued.insert(message.clone(), act.row.clone());
+        self.events.push(Event::Send {
+            message,
+            port: port.clone(),
+            row: act.row.clone(),
+        });
+        Ok(())
+    }
+
+    /// Ends an activation: drops its pending writes and acknowledges the
+    /// message it holds.
+    fn end(&mut self, id: &ActivationId, wire: Option<&Id>, raised: bool, rollback: bool) {
+        if let Some(wire) = wire {
+            let channel =
+                (self.config.channels.get_mut(wire)).expect("an activation's wire has a channel");
+            channel.held.remove(&id.message);
+        }
+        self.config.last.take_if(|last| *last == *id);
+        self.events.push(Event::End {
+            raised,
+            rollback,
+            acked: wire.is_some(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -7,9 +7,10 @@ use std::fmt;
 
 use mental_model::jsonl::{self, FORMAT_VERSION, FormatError, ReadReason};
 use mental_model::{
-    Behavior, Diagnostic, Effect, Entity, EntityKind, Evidence, Field, Id, IsolationFrom,
-    IsolationLevel, Machine, Move, Obligation, Port, PortKind, PortOn, Predicate, PredicateFrom,
-    Setting, Severity, StandsFor, StateVar, Store, Stored, Wire,
+    Behavior, Comparison, Definition, Diagnostic, EdgeWhen, Effect, Entity, EntityKind, Evidence,
+    External, Field, Id, IsolationFrom, IsolationLevel, Machine, Move, NodeKind, Obligation,
+    Operator, Port, PortKind, PortOn, Predicate, PredicateFrom, Rows, Setting, Severity, StandsFor,
+    StateVar, Store, Stored, Touched, TransitionFrom, Wire, Written,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -57,11 +58,100 @@ const REBUILD: &str = "run `mentalc build` to write the model again";
 /// [`FILES`].
 pub struct ModelFiles(pub BTreeMap<String, String>);
 
-/// A model [`load`] checked: every reference it follows resolves, the build
-/// reported no error, and every transaction runs at READ COMMITTED.
+/// A model [`load`] checked, indexed as the step reads it: every reference
+/// the step follows resolves to one target, the build reported no error,
+/// and every transaction runs at READ COMMITTED.
 #[derive(Debug)]
-#[non_exhaustive]
-pub struct Program;
+pub struct Program {
+    /// Each provided port's behavior, by the port.
+    pub(crate) flows: BTreeMap<Id, Flow>,
+    /// Each wire, by the required port it leaves.
+    pub(crate) wires: BTreeMap<Id, Wire>,
+    /// Each actor, with the provided ports it drives.
+    pub(crate) actors: BTreeMap<Id, BTreeSet<Id>>,
+    /// The `(from, to)` pairs each state variable's machine allows, by the
+    /// variable; a variable with no machine takes any write.
+    pub(crate) legal: BTreeMap<Id, BTreeSet<(TransitionFrom, Option<Written>)>>,
+}
+
+/// One behavior: its nodes, and its edges by the node they leave, `None`
+/// for the edge that enters it.
+#[derive(Debug)]
+pub(crate) struct Flow {
+    pub(crate) nodes: BTreeMap<Id, Node>,
+    pub(crate) edges: Edges,
+}
+
+/// A behavior's edges by the node they leave, each with its `when` and the
+/// node it enters; `None` is the start or the end.
+pub(crate) type Edges = BTreeMap<Option<Id>, Vec<(Option<EdgeWhen>, Option<Id>)>>;
+
+#[derive(Debug)]
+pub(crate) struct Node {
+    pub(crate) does: Does,
+    /// The exceptions the node's `raises` predicates name.
+    pub(crate) raises: BTreeSet<External>,
+}
+
+/// What a node does when an activation reaches it.
+#[derive(Debug)]
+pub(crate) enum Does {
+    /// Reads rows of `store`: the activation's own row by key, or else every
+    /// row its filter predicates hold for.
+    Read {
+        store: Id,
+        by_key: bool,
+        filters: Vec<(Id, Decision)>,
+    },
+    /// A pending write of `var` (`None`: a field no state variable tracks),
+    /// with one of `values` (none: a value the model does not know), or an
+    /// insert with the values it gives tracked fields.
+    Write {
+        store: Id,
+        var: Option<Id>,
+        values: Vec<Written>,
+        insert: Option<Vec<(Id, Written)>>,
+        effect: Id,
+    },
+    Flush,
+    /// A send through a required port, or out of the model (`None`).
+    Send {
+        port: Option<Id>,
+    },
+    /// A call outside the model, which waits for its answer.
+    Call,
+    Condition {
+        predicate: Id,
+        decision: Decision,
+    },
+    /// `per_row` when its body writes or sends; else each turn is a `data`
+    /// choice of its `turns` predicate, or with none (`while True`) always
+    /// taken. `forget` holds the predicates its body decides, decided again
+    /// each turn.
+    Loop {
+        per_row: bool,
+        turns: Option<Id>,
+        forget: BTreeSet<Id>,
+    },
+    Exit,
+    /// Nothing the step models: a handler, a call of the repository's own
+    /// code, a clock or a random read.
+    Pass,
+}
+
+/// How a predicate other than a `raises` one is decided.
+#[derive(Clone, Debug)]
+pub(crate) enum Decision {
+    /// Holds when the variable's value is among `values` (`inside`), or when
+    /// it is not (`!inside`).
+    Evaluate {
+        var: Id,
+        values: BTreeSet<Written>,
+        inside: bool,
+    },
+    /// A `data` choice.
+    Choose,
+}
 
 /// Why [`load`] refused a model: where, what, and how to proceed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +211,7 @@ pub fn load(files: &ModelFiles) -> Result<Program, LoadError> {
     known.check_predicates(&records.predicates)?;
     known.check_state(&records)?;
     records.check_isolation()?;
-    Ok(Program)
+    records.program()
 }
 
 struct Records {
@@ -384,6 +474,358 @@ impl Records {
         }
         Ok(())
     }
+
+    /// Indexes the checked records as the step reads them, refusing what it
+    /// cannot follow to exactly one target.
+    fn program(&self) -> Result<Program, LoadError> {
+        let index = Index::of(self);
+        let mut flows = BTreeMap::new();
+        for (line, behavior) in numbered(&self.behaviors) {
+            let flow = index.flow(line, behavior)?;
+            if flows.insert(behavior.port.clone(), flow).is_some() {
+                let problem = format!(
+                    "`{}` has a second behavior, and the step runs one per port",
+                    behavior.port
+                );
+                return Err(refusal(
+                    BEHAVIOR,
+                    Some(line),
+                    Some("port".to_owned()),
+                    problem,
+                ));
+            }
+        }
+        let mut wires = BTreeMap::new();
+        for (line, wire) in numbered(&self.wires) {
+            if !flows.contains_key(&wire.to) {
+                return Err(no_behavior(&wire.to, (WIRE, line, "to")));
+            }
+            if wires.insert(wire.from.clone(), wire.clone()).is_some() {
+                let problem = format!(
+                    "`{}` has a second wire, and a message it sends must have one receiver",
+                    wire.from
+                );
+                return Err(refusal(WIRE, Some(line), Some("from".to_owned()), problem));
+            }
+        }
+        let mut actors = BTreeMap::new();
+        for (line, entity) in numbered(&self.entities) {
+            if let EntityKind::Actor { drives } = &entity.kind {
+                if let Some(port) = drives.iter().find(|port| !flows.contains_key(*port)) {
+                    return Err(no_behavior(port, (ENTITY, line, "kind.actor.drives")));
+                }
+                actors.insert(entity.id.clone(), drives.clone());
+            }
+        }
+        let mut legal: BTreeMap<Id, BTreeSet<_>> = BTreeMap::new();
+        for machine in &self.machines {
+            let var = (machine.id.parent()).expect("load checked each machine is under a variable");
+            let pairs =
+                (machine.transitions.iter()).map(|step| (step.from.clone(), step.to.clone()));
+            legal.entry(var).or_default().extend(pairs);
+        }
+        Ok(Program {
+            flows,
+            wires,
+            actors,
+            legal,
+        })
+    }
+}
+
+fn no_behavior(port: &Id, at: At<&str>) -> LoadError {
+    let what = "a port with a behavior in model/behavior.jsonl, which the step needs to run what \
+                reaches it";
+    dangling(port, at, what)
+}
+
+/// The checked records, by what the step looks them up by.
+struct Index<'a> {
+    effects: BTreeMap<&'a Id, (usize, &'a Effect)>,
+    predicates: BTreeMap<&'a Id, (usize, &'a Predicate)>,
+    obligations: BTreeMap<&'a Id, &'a Obligation>,
+    /// Each store, by the class it stores.
+    stores: BTreeMap<&'a Definition, &'a Id>,
+    /// Each state variable, by its field's class and name.
+    vars: BTreeMap<(&'a Definition, &'a str), &'a Id>,
+    /// Each required port on an entry, by its entity and the entry.
+    sends: BTreeMap<(Option<Id>, &'a Id), &'a Id>,
+}
+
+impl<'a> Index<'a> {
+    fn of(records: &'a Records) -> Index<'a> {
+        let classes: BTreeMap<&Id, &Definition> = (records.stored.iter())
+            .map(|stored| (&stored.id, &stored.class))
+            .collect();
+        let fields: BTreeMap<&Id, &Field> = (records.fields.iter())
+            .map(|field| (&field.id, field))
+            .collect();
+        Index {
+            effects: (numbered(&records.effects))
+                .map(|(line, effect)| (&effect.id, (line, effect)))
+                .collect(),
+            predicates: (numbered(&records.predicates))
+                .map(|(line, predicate)| (&predicate.id, (line, predicate)))
+                .collect(),
+            obligations: (records.obligations.iter())
+                .map(|ob| (&ob.id, ob))
+                .collect(),
+            stores: (records.stores.iter())
+                .map(|store| (classes[&store.stored], &store.id))
+                .collect(),
+            vars: (records.state_vars.iter())
+                .map(|var| {
+                    let field = fields[&var.field];
+                    ((&field.owner, field.name.as_str()), &var.id)
+                })
+                .collect(),
+            sends: (records.ports.iter())
+                .filter_map(|port| match &port.kind {
+                    PortKind::Required {
+                        on: PortOn::Entry(entry),
+                        ..
+                    } => Some(((port.id.parent(), entry), &port.id)),
+                    PortKind::Required { .. } | PortKind::Provided { .. } => None,
+                })
+                .collect(),
+        }
+    }
+
+    fn flow(&self, line: usize, behavior: &Behavior) -> Result<Flow, LoadError> {
+        let mut edges: BTreeMap<Option<Id>, Vec<_>> = BTreeMap::new();
+        for edge in &behavior.edges {
+            let way = (edge.when.clone(), edge.to.clone());
+            edges.entry(edge.from.clone()).or_default().push(way);
+        }
+        let entity = behavior.port.parent();
+        let mut nodes = BTreeMap::new();
+        for (index, node) in behavior.nodes.iter().enumerate() {
+            let at = |field: &str| (BEHAVIOR, line, format!("nodes[{index}].{field}"));
+            let mut raises = BTreeSet::new();
+            let mut decides = Vec::new();
+            for predicate in &node.decides {
+                let (line, record) = self.predicates[predicate];
+                match &record.from {
+                    PredicateFrom::Raises { exception, .. } => {
+                        raises.insert(exception.clone());
+                    }
+                    PredicateFrom::Obligation(_)
+                    | PredicateFrom::Filter { .. }
+                    | PredicateFrom::Turns(_) => {
+                        decides.push((predicate.clone(), self.decision(record, line)?));
+                    }
+                }
+            }
+            let does = match (&node.stands_for, node.kind) {
+                (StandsFor::Starts(entry), _) => Does::Send {
+                    port: Some(
+                        (*(self.sends.get(&(entity.clone(), entry))).expect(
+                            "load checked a required port of the entity is on each started entry",
+                        ))
+                        .clone(),
+                    ),
+                },
+                (StandsFor::Effect(effect), kind) => {
+                    let (effect_line, effect) = self.effects[effect];
+                    self.effect(
+                        kind,
+                        effect,
+                        effect_line,
+                        entity.as_ref(),
+                        decides,
+                        at("effect"),
+                    )?
+                }
+                (StandsFor::Obligation(_), NodeKind::Condition) => {
+                    let [(predicate, decision)] =
+                        <[_; 1]>::try_from(decides).map_err(|decides: Vec<_>| {
+                            let problem = format!(
+                                "the condition `{}` decides {} predicates besides `raises` \
+                                 ones, and the step follows exactly one",
+                                node.id,
+                                decides.len()
+                            );
+                            let (file, line, field) = at("decides");
+                            refusal(file, Some(line), Some(field), problem)
+                        })?;
+                    Does::Condition {
+                        predicate,
+                        decision,
+                    }
+                }
+                (StandsFor::Obligation(_), NodeKind::Loop) => {
+                    let body = body(&edges, &node.id);
+                    let inside =
+                        || (behavior.nodes.iter()).filter(|inner| body.contains(&inner.id));
+                    Does::Loop {
+                        per_row: inside()
+                            .any(|inner| matches!(inner.kind, NodeKind::Write | NodeKind::Send)),
+                        turns: decides.into_iter().next().map(|(predicate, _)| predicate),
+                        forget: inside()
+                            .flat_map(|inner| inner.decides.iter().cloned())
+                            .collect(),
+                    }
+                }
+                (StandsFor::Obligation(_), NodeKind::Exit) => Does::Exit,
+                (StandsFor::Obligation(_) | StandsFor::Site(_), _) => Does::Pass,
+            };
+            nodes.insert(node.id.clone(), Node { does, raises });
+        }
+        Ok(Flow { nodes, edges })
+    }
+
+    /// What an effect's node does, by the node's kind and what the effect
+    /// touches; `decides` holds its filters' predicates.
+    fn effect(
+        &self,
+        kind: NodeKind,
+        effect: &Effect,
+        line: usize,
+        entity: Option<&Id>,
+        decides: Vec<(Id, Decision)>,
+        at: At<String>,
+    ) -> Result<Does, LoadError> {
+        let store = |class: &Definition| {
+            (self.stores.get(class).map(|store| (*store).clone())).ok_or_else(|| {
+                let problem = format!(
+                    "`{}.{}` is not the class of a store in model/store.jsonl",
+                    class.module, class.name
+                );
+                refusal(
+                    EFFECT,
+                    Some(line),
+                    Some("on.store.class".to_owned()),
+                    problem,
+                )
+            })
+        };
+        Ok(match (kind, &effect.on) {
+            (NodeKind::Flush, _) => Does::Flush,
+            (NodeKind::Read, Some(Touched::Store { class, .. })) => Does::Read {
+                store: store(class)?,
+                by_key: effect.filters.is_empty() && effect.rows != Some(Rows::Many),
+                filters: decides,
+            },
+            (NodeKind::Write, Some(Touched::Store { class, field })) => {
+                let var = |name: &str| self.vars.get(&(class, name)).map(|var| (*var).clone());
+                Does::Write {
+                    store: store(class)?,
+                    var: field.as_deref().and_then(var),
+                    values: effect.values.iter().cloned().collect(),
+                    insert: (effect.insert.as_ref()).map(|insert| {
+                        (insert.values.iter())
+                            .filter_map(|given| Some((var(&given.field)?, given.value.clone())))
+                            .collect()
+                    }),
+                    effect: effect.id.clone(),
+                }
+            }
+            (NodeKind::Send, Some(Touched::Entry(entry))) => {
+                let Some(port) = self.sends.get(&(entity.cloned(), entry)) else {
+                    let what = "an entry a required port of the behavior's entity is on, in \
+                                model/port.jsonl";
+                    return Err(dangling(entry, at, what));
+                };
+                Does::Send {
+                    port: Some((*port).clone()),
+                }
+            }
+            (NodeKind::Send, Some(Touched::Named(_))) => Does::Send { port: None },
+            (NodeKind::Request, _)
+            | (
+                NodeKind::Read | NodeKind::Write | NodeKind::Send,
+                Some(Touched::Config(_) | Touched::Named(_)),
+            ) => Does::Call,
+            (NodeKind::Read | NodeKind::Write | NodeKind::Send, _) => {
+                let problem = format!(
+                    "the effect `{}` stands for a {} node, which the step runs only on a store \
+                     (a read or write), an entry or a named target (a send), a setting or a \
+                     named target (an outside call)",
+                    effect.id,
+                    format!("{kind:?}").to_lowercase()
+                );
+                return Err(refusal(EFFECT, Some(line), Some("on".to_owned()), problem));
+            }
+            (
+                NodeKind::Clock
+                | NodeKind::Random
+                | NodeKind::Call
+                | NodeKind::Condition
+                | NodeKind::Loop
+                | NodeKind::Handler
+                | NodeKind::Exit,
+                _,
+            ) => Does::Pass,
+        })
+    }
+
+    /// How the step decides a predicate other than a `raises` one: by its
+    /// comparison when that names a tracked field the step can evaluate,
+    /// and else as a `data` choice.
+    fn decision(&self, predicate: &Predicate, line: usize) -> Result<Decision, LoadError> {
+        let compares: Option<&Comparison> = match &predicate.from {
+            PredicateFrom::Obligation(ob) => self.obligations[ob].compares.as_ref(),
+            PredicateFrom::Filter { effect, text } => {
+                let (_, effect) = self.effects[effect];
+                let Some(filter) = effect.filters.iter().find(|filter| filter.text == *text) else {
+                    let problem = format!(
+                        "`{text}` is not one of the filters of `{}` in model/effect.jsonl",
+                        effect.id
+                    );
+                    let field = Some("from.filter.text".to_owned());
+                    return Err(refusal(PREDICATE, Some(line), field, problem));
+                };
+                filter.compares.as_ref()
+            }
+            PredicateFrom::Turns(_) | PredicateFrom::Raises { .. } => None,
+        };
+        let Some(comparison) = compares else {
+            return Ok(Decision::Choose);
+        };
+        let var = self
+            .vars
+            .get(&(&comparison.store.class, comparison.store.field.as_str()));
+        let inside = match comparison.op {
+            Some(Operator::Eq | Operator::In) => true,
+            Some(Operator::Ne | Operator::NotIn) => false,
+            _ => return Ok(Decision::Choose),
+        };
+        Ok(match var {
+            Some(var) if !comparison.values.is_empty() => Decision::Evaluate {
+                var: (*var).clone(),
+                values: comparison.values.clone(),
+                inside,
+            },
+            _ => Decision::Choose,
+        })
+    }
+}
+
+/// The nodes of a loop's body: those its `iterate` edges lead to that lead
+/// back to it.
+fn body(edges: &Edges, at: &Id) -> BTreeSet<Id> {
+    let next = |from: &Id| {
+        (edges.get(&Some(from.clone())).into_iter().flatten()).filter_map(|(_, to)| to.clone())
+    };
+    let mut ahead = BTreeSet::new();
+    let mut todo: Vec<Id> = (edges.get(&Some(at.clone())).into_iter().flatten())
+        .filter(|(when, _)| *when == Some(EdgeWhen::Iterate))
+        .filter_map(|(_, to)| to.clone())
+        .collect();
+    while let Some(node) = todo.pop() {
+        if node != *at && ahead.insert(node.clone()) {
+            todo.extend(next(&node));
+        }
+    }
+    let mut back = BTreeSet::from([at.clone()]);
+    while let Some(node) = (ahead.iter())
+        .find(|node| !back.contains(*node) && next(node).any(|to| back.contains(&to)))
+        .cloned()
+    {
+        back.insert(node);
+    }
+    back.remove(at);
+    back
 }
 
 /// Where a refusal points: the file, the line and the field.
@@ -499,4 +941,4 @@ fn read<T: DeserializeOwned + Serialize + Ord>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
