@@ -402,28 +402,17 @@ fn set(row: &mut Row, var: &Id, to: Option<&Written>) {
 }
 
 /// The edges an activation may leave a node by, the first that exists taken.
-type Ways = Vec<Option<EdgeWhen>>;
+/// The `when` of the edge an activation leaves a node by.
+type Way = Option<EdgeWhen>;
 
-fn plain() -> Ways {
-    vec![None]
-}
-
-fn raising(exception: External) -> Ways {
-    vec![Some(EdgeWhen::Raises(exception)), Some(EdgeWhen::Raise)]
-}
-
-/// The node the first of `ways` out of `from` leads to, or else how the
-/// activation ends: raised when it leaves by a raise, or when no edge exists
-/// for the raise it was asked to leave by.
-fn edge(flow: &Flow, from: Option<&Id>, ways: &[Option<EdgeWhen>]) -> Result<Id, bool> {
-    let out = flow
-        .edges
-        .get(&from.cloned())
-        .map_or(&[][..], Vec::as_slice);
-    let found = (ways.iter()).find_map(|way| out.iter().find(|(when, _)| when == way));
-    let (when, to) = found.map_or((&ways[0], &None), |(when, to)| (when, to));
+/// The node the edge out of `from` by `way` leads to, or else how the
+/// activation ends: raised when it leaves by a raise.
+fn edge(flow: &Flow, from: Option<&Id>, way: &Way) -> Result<Id, bool> {
+    let (_, to) = (flow.edges[&from.cloned()].iter())
+        .find(|(when, _)| when == way)
+        .expect("load checked each node has an out-edge for each way the step leaves it");
     to.clone()
-        .ok_or(matches!(when, Some(EdgeWhen::Raise | EdgeWhen::Raises(_))))
+        .ok_or(matches!(way, Some(EdgeWhen::Raise | EdgeWhen::Raises(_))))
 }
 
 /// How a firing ends the run, boxed as `Outcome` is large beside `()`.
@@ -482,8 +471,8 @@ impl Firing<'_> {
                 let leave = if act.waiting {
                     act.waiting = false;
                     Some(match answer {
-                        Answer::Return => plain(),
-                        Answer::Raise(exception) => raising(exception.clone()),
+                        Answer::Return => None,
+                        Answer::Raise(exception) => Some(EdgeWhen::Raises(exception.clone())),
                     })
                 } else {
                     act.answer = Some(answer.clone());
@@ -575,7 +564,7 @@ impl Firing<'_> {
             message: id.message.clone(),
             row: row_event,
         });
-        match edge(&self.program.flows[&id.port], None, &plain()) {
+        match edge(&self.program.flows[&id.port], None, &None) {
             Ok(node) => {
                 let act = Activation {
                     wire,
@@ -609,15 +598,15 @@ impl Firing<'_> {
         &mut self,
         id: &ActivationId,
         mut act: Activation,
-        mut leave: Option<Ways>,
+        mut leave: Option<Way>,
         mut go: bool,
     ) -> Result<(), Halt> {
         let program = self.program;
         let flow = &program.flows[&id.port];
         let mut seen = BTreeSet::new();
         loop {
-            if let Some(ways) = leave.take() {
-                match edge(flow, Some(&act.node), &ways) {
+            if let Some(way) = leave.take() {
+                match edge(flow, Some(&act.node), &way) {
                     Ok(node) => act.node = node,
                     Err(raised) => {
                         self.end(id, act.wire.as_ref(), raised, !act.pending.is_empty());
@@ -635,7 +624,7 @@ impl Firing<'_> {
                 act.steps += 1;
                 if let Some(Answer::Raise(exception)) = act.answer.take() {
                     self.events.push(Event::Raise(exception.clone()));
-                    leave = Some(raising(exception));
+                    leave = Some(Some(EdgeWhen::Raises(exception)));
                     continue;
                 }
             } else if !seen.insert(act.node.clone()) {
@@ -648,7 +637,7 @@ impl Firing<'_> {
                     filters,
                 } => {
                     self.read(&mut act, store, *by_key, filters);
-                    plain()
+                    None
                 }
                 Does::Write {
                     store,
@@ -663,15 +652,15 @@ impl Firing<'_> {
                         let to = act.chosen.take().or_else(|| values.first().cloned());
                         self.write(&mut act, store, var.as_ref(), to, effect);
                     }
-                    plain()
+                    None
                 }
                 Does::Flush => {
                     self.flush(&mut act)?;
-                    plain()
+                    None
                 }
                 Does::Send { port } => {
                     self.send(id, &mut act, port.as_ref())?;
-                    plain()
+                    None
                 }
                 Does::Call => {
                     act.waiting = true;
@@ -681,11 +670,11 @@ impl Firing<'_> {
                 Does::Condition {
                     predicate,
                     decision,
-                } => vec![Some(if self.condition(&act, predicate, decision) {
+                } => Some(if self.condition(&act, predicate, decision) {
                     EdgeWhen::True
                 } else {
                     EdgeWhen::False
-                })],
+                }),
                 Does::Loop {
                     per_row,
                     turns,
@@ -695,14 +684,14 @@ impl Firing<'_> {
                     if turn && *per_row {
                         seen.clear();
                     }
-                    vec![Some(if turn {
+                    Some(if turn {
                         EdgeWhen::Iterate
                     } else {
                         EdgeWhen::Done
-                    })]
+                    })
                 }
-                Does::Exit => vec![Some(EdgeWhen::Raise), None],
-                Does::Pass => plain(),
+                Does::Exit => flow.edges[&Some(act.node.clone())][0].0.clone(),
+                Does::Pass => None,
             });
         }
         self.config.activations.insert(id.clone(), act);

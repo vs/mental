@@ -612,6 +612,15 @@ impl<'a> Index<'a> {
         let mut nodes = BTreeMap::new();
         for (index, node) in behavior.nodes.iter().enumerate() {
             let at = |field: &str| (BEHAVIOR, line, format!("nodes[{index}].{field}"));
+            let too_many = |what: &str, decides: usize, follows: &str| {
+                let problem = format!(
+                    "the {what} `{}` decides {decides} predicates besides `raises` ones, and \
+                     the step follows {follows}",
+                    node.id
+                );
+                let (file, line, field) = at("decides");
+                refusal(file, Some(line), Some(field), problem)
+            };
             let mut raises = BTreeSet::new();
             let mut decides = Vec::new();
             for predicate in &node.decides {
@@ -648,23 +657,17 @@ impl<'a> Index<'a> {
                     )?
                 }
                 (StandsFor::Obligation(_), NodeKind::Condition) => {
-                    let [(predicate, decision)] =
-                        <[_; 1]>::try_from(decides).map_err(|decides: Vec<_>| {
-                            let problem = format!(
-                                "the condition `{}` decides {} predicates besides `raises` \
-                                 ones, and the step follows exactly one",
-                                node.id,
-                                decides.len()
-                            );
-                            let (file, line, field) = at("decides");
-                            refusal(file, Some(line), Some(field), problem)
-                        })?;
+                    let [(predicate, decision)] = <[_; 1]>::try_from(decides)
+                        .map_err(|decides| too_many("condition", decides.len(), "exactly one"))?;
                     Does::Condition {
                         predicate,
                         decision,
                     }
                 }
                 (StandsFor::Obligation(_), NodeKind::Loop) => {
+                    if decides.len() > 1 {
+                        return Err(too_many("loop", decides.len(), "at most one"));
+                    }
                     let body = body(&edges, &node.id);
                     let inside =
                         || (behavior.nodes.iter()).filter(|inner| body.contains(&inner.id));
@@ -680,18 +683,11 @@ impl<'a> Index<'a> {
                 (StandsFor::Obligation(_), NodeKind::Exit) => Does::Exit,
                 (StandsFor::Obligation(_) | StandsFor::Site(_), _) => Does::Pass,
             };
-            if !raises.is_empty() && !does.is_schedule_point() {
-                let problem = format!(
-                    "the node `{}` decides `raises` predicates, and only a schedule point (a \
-                     store read, write or flush, a send or an outside call) raises in the step",
-                    node.id
-                );
-                let (file, line, field) = at("decides");
-                return Err(refusal(file, Some(line), Some(field), problem));
-            }
             nodes.insert(node.id.clone(), Node { does, raises });
         }
-        Ok(Flow { nodes, edges })
+        let flow = Flow { nodes, edges };
+        followable(line, behavior, &flow)?;
+        Ok(flow)
     }
 
     /// What an effect's node does, by the node's kind and what the effect
@@ -819,6 +815,90 @@ impl<'a> Index<'a> {
             _ => Decision::Choose,
         })
     }
+}
+
+/// Refuses a flow the step cannot follow: one not entered by exactly one
+/// plain edge, or with a node that raises off a schedule point or leaves by
+/// other edges than the step leaves it by.
+fn followable(line: usize, behavior: &Behavior, flow: &Flow) -> Result<(), LoadError> {
+    if !matches!(flow.edges.get(&None).map(Vec::as_slice), Some([(None, _)])) {
+        let problem = format!(
+            "the behavior `{}` is not entered by exactly one plain edge, which the step enters \
+             it by",
+            behavior.id
+        );
+        let field = Some("edges".to_owned());
+        return Err(refusal(BEHAVIOR, Some(line), field, problem));
+    }
+    for (index, id) in behavior.nodes.iter().map(|node| &node.id).enumerate() {
+        let node = &flow.nodes[id];
+        let at = |field: &str, problem: String| {
+            let field = Some(format!("nodes[{index}].{field}"));
+            refusal(BEHAVIOR, Some(line), field, problem)
+        };
+        if !node.raises.is_empty() && !node.does.is_schedule_point() {
+            let problem = format!(
+                "the node `{id}` decides `raises` predicates, and only a schedule point (a store \
+                 read, write or flush, a send or an outside call) raises in the step"
+            );
+            return Err(at("decides", problem));
+        }
+        let out = flow
+            .edges
+            .get(&Some(id.clone()))
+            .map_or(&[][..], Vec::as_slice);
+        if let Err(follows) = follows(node, out) {
+            let problem =
+                format!("the node `{id}` leaves by edges the step does not follow: {follows}");
+            return Err(at("id", problem));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `out`, a node's out-edges, are the ones the step leaves it by,
+/// and else which those are.
+fn follows(node: &Node, out: &[(Option<EdgeWhen>, Option<Id>)]) -> Result<(), &'static str> {
+    let mut ways: Vec<&Option<EdgeWhen>> = out.iter().map(|(when, _)| when).collect();
+    ways.sort();
+    let (fits, follows) = match &node.does {
+        Does::Condition { .. } => (
+            ways == [&Some(EdgeWhen::True), &Some(EdgeWhen::False)],
+            "a condition leaves by one `true` and one `false` edge",
+        ),
+        Does::Loop {
+            per_row: false,
+            turns: None,
+            ..
+        } => (
+            ways == [&Some(EdgeWhen::Iterate)],
+            "a loop with no predicate always turns, by one `iterate` edge",
+        ),
+        Does::Loop { .. } => (
+            ways == [&Some(EdgeWhen::Iterate), &Some(EdgeWhen::Done)],
+            "a loop leaves by one `iterate` and one `done` edge",
+        ),
+        Does::Exit => (
+            ways == [&None] || ways == [&Some(EdgeWhen::Raise)],
+            "an exit leaves by one plain or `raise` edge",
+        ),
+        Does::Read { .. }
+        | Does::Write { .. }
+        | Does::Flush
+        | Does::Send { .. }
+        | Does::Call
+        | Does::Pass => {
+            let by_raises =
+                (node.raises.iter()).map(|exception| Some(EdgeWhen::Raises(exception.clone())));
+            let expected: Vec<Option<EdgeWhen>> = std::iter::once(None).chain(by_raises).collect();
+            (
+                ways.into_iter().eq(expected.iter()),
+                "a node leaves by one plain edge, and by one `raises` edge for each exception it \
+                 raises",
+            )
+        }
+    };
+    if fits { Ok(()) } else { Err(follows) }
 }
 
 /// The nodes of a loop's body: those its `iterate` edges lead to that lead

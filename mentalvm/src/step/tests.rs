@@ -739,6 +739,11 @@ fn upload() -> Program {
                 "failed",
                 Some(EdgeWhen::Raises(exception("ClientError"))),
             ),
+            (
+                "upload",
+                "end",
+                Some(EdgeWhen::Raises(exception("Timeout"))),
+            ),
             ("failed", "commit", None),
             ("commit", "end", None),
         ],
@@ -842,6 +847,8 @@ fn raises_of_a_node_inside_the_model_are_answered_before_it_runs() {
     let flow = model.0.flows.get_mut(&id(CREATE)).unwrap();
     flow.nodes.get_mut(&at(CREATE, "commit")).unwrap().raises =
         BTreeSet::from([exception("IntegrityError")]);
+    let raised = Some(EdgeWhen::Raises(exception("IntegrityError")));
+    (flow.edges.get_mut(&Some(at(CREATE, "commit"))).unwrap()).push((raised, None));
     let program = model.0;
     let mut run = Run::new(&program);
     run.choose_all(&["send port:create", "move port:create"]);

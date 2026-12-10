@@ -613,6 +613,108 @@ fn load_refuses_a_condition_that_decides_two_predicates() {
     assert!(error.problem.contains("decides 2 predicates"), "{error}");
 }
 
+/// Out-edges the step does not follow, each made by one change to a
+/// behavior: the text and its replacement, the node's field the refusal
+/// names, and the node.
+const UNFOLLOWED: &[(&str, &str, &str, &str)] = &[
+    (
+        "{\"from\":\"reports/api/beh:get-report/n:condition-report-is-none\",\"when\":\"false\"}",
+        "{\"from\":\"reports/api/beh:get-report/n:condition-report-is-none\",\"when\":\"true\"}",
+        "nodes[1].id",
+        "reports/api/beh:get-report/n:condition-report-is-none",
+    ),
+    (
+        "{\"from\":\"reports/api/beh:get-report/n:exit-raise\",\"when\":\"raise\"}",
+        "{\"from\":\"reports/api/beh:get-report/n:exit-raise\",\"when\":\"true\"}",
+        "nodes[2].id",
+        "reports/api/beh:get-report/n:exit-raise",
+    ),
+    (
+        "{\"from\":\"reports/api/beh:get-report/n:callee-s-get\",\"to\":\"reports/api/beh:get-report/n:condition-report-is-none\"}",
+        "{\"from\":\"reports/api/beh:get-report/n:callee-s-get\",\"to\":\"reports/api/beh:get-report/n:condition-report-is-none\",\"when\":\"false\"}",
+        "nodes[0].id",
+        "reports/api/beh:get-report/n:callee-s-get",
+    ),
+    (
+        "{\"from\":\"reports/api/beh:create-report/n:callee-s-commit\",\"when\":{\"raises\":{\"package\":{\"pin\":\"reports/unit:reports/pin:sqlalchemy\"},\"module\":\"sqlalchemy.exc\",\"name\":\"IntegrityError\"}}}",
+        "{\"from\":\"reports/api/beh:create-report/n:callee-s-commit\",\"when\":\"raise\"}",
+        "nodes[7].id",
+        "reports/api/beh:create-report/n:callee-s-commit",
+    ),
+    (
+        "{\"from\":\"reports/worker/beh:requeue-stuck/n:loop-for-report-in-stuck-1\",\"when\":\"done\"}",
+        "{\"from\":\"reports/worker/beh:requeue-stuck/n:loop-for-report-in-stuck-1\",\"when\":\"iterate\"}",
+        "nodes[5].id",
+        "reports/worker/beh:requeue-stuck/n:loop-for-report-in-stuck-1",
+    ),
+    (
+        "\"to\":\"reports/worker/beh:generate-report/n:callee-s-query-filter-order-by-offset-limit-all\",\"when\":\"iterate\"",
+        "\"to\":\"reports/worker/beh:generate-report/n:callee-s-query-filter-order-by-offset-limit-all\",\"when\":\"done\"",
+        "nodes[6].id",
+        "reports/worker/beh:generate-report/n:loop-while-true",
+    ),
+];
+
+#[test]
+fn load_refuses_each_out_edge_the_step_does_not_follow() {
+    for &(from, to, field, node) in UNFOLLOWED {
+        let mut files = report_jobs();
+        let line = replace(&mut files, BEHAVIOR, from, to);
+
+        let error = refusal(&files);
+
+        assert_rebuild(&error, BEHAVIOR, Some(line), Some(field));
+        assert!(
+            error.problem.contains(&format!(
+                "`{node}` leaves by edges the step does not follow"
+            )),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn load_refuses_a_behavior_not_entered_by_one_plain_edge() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        BEHAVIOR,
+        "{\"to\":\"reports/api/beh:get-report/n:callee-s-get\"}",
+        "{\"to\":\"reports/api/beh:get-report/n:callee-s-get\",\"when\":\"true\"}",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, BEHAVIOR, Some(line), Some("edges"));
+    assert!(
+        error
+            .problem
+            .contains("`reports/api/beh:get-report` is not entered by exactly one plain edge"),
+        "{error}"
+    );
+}
+
+#[test]
+fn load_refuses_a_loop_that_decides_two_predicates() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        BEHAVIOR,
+        "\"decides\":[\"reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns\"]",
+        "\"decides\":[\"reports/api/pred:app-api-create-report-condition-existing\",\"reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns\"]",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, BEHAVIOR, Some(line), Some("nodes[10].decides"));
+    assert!(
+        error
+            .problem
+            .contains("the loop `reports/worker/beh:generate-report/n:loop-for-o-in-orders` decides 2 predicates"),
+        "{error}"
+    );
+}
+
 #[test]
 fn load_refuses_raises_on_a_node_that_is_not_a_schedule_point() {
     let mut files = report_jobs();
