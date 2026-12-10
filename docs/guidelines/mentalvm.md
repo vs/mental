@@ -8,7 +8,7 @@
 
 **It never:** reads source code; depends on `mentalc` (models arrive as files); does I/O, reads the clock or entropy, or spawns threads in its core; hides a reduction inside the step function.
 
-The core is a library that compiles to `wasm32-unknown-unknown` for the viewer. The binary is a thin CLI that owns files, the seed and the clock.
+The core is a library with no file, clock, thread or environment access; its WebAssembly build waits for a viewer (spec 13, Later). The binary is a thin CLI that owns the files, the arguments, stdout and the exit code.
 
 ## Module layout
 
@@ -25,7 +25,7 @@ mentalvm/
     run.rs          run files (JSON), written to a temporary file and renamed
     trace.rs        one step per line with typed causes
     cli.rs          arguments and stdout                                     [edge: fs, stdio]
-    main.rs         thin CLI: reads files, sets the exit code                [edge: fs, stdio, clock, entropy]
+    main.rs         thin CLI: reads files, sets the exit code                [edge: fs, stdio]
   tests/            corpus/{bug,correct}/<name>/, cli.rs, determinism.rs, replay.rs, report_jobs.rs
 ```
 

@@ -49,7 +49,7 @@ Also decided by the owner on 2026-11-14, when these guidelines were accepted:
 - `model` uses no `thiserror`: its two error types have hand-written `Display`, so its allowlist stays `serde`, `serde_json`, `blake3` (an exception to the "thiserror in libraries" rule);
 - `blake3` is the only hash in the workspace;
 - `mentalc` adds `anyhow` (error context in the binary) and `tempfile` (atomic writes of the cache and ledger) to its allowlist;
-- `mentalvm`'s `clap` and `anyhow` sit behind a default `cli` feature, so its core builds for WebAssembly without them;
+- `mentalvm` has no `cli` feature yet: the WebAssembly build waits for a viewer, so `clap` and `anyhow` are normal dependencies the binary uses, and the core keeps no file, clock, thread or environment access outside `cli.rs` and `main.rs`;
 - CI adds nextest, `cargo insta test --check` and `cargo fuzz build`;
 - any duplicate ID in a model is an error, even when the two lines are identical ([M6](model.md#m6-identity-is-the-key));
 - the format rules of the [specification](../specification/07-model.md#7-the-model): full IDs only, `equals` on enum predicates, one format version, one file per kind, no stored kind.
