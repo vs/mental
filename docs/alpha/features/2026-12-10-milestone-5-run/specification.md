@@ -17,7 +17,7 @@ Stage 5 and the model format:
 |---|---|---|---|
 | F1 | Stage 5 writes one wire per required port on an entry, joined to the provided port of that entry, with its delivery | Given report-jobs, when `mentalc build` runs, then `wire.jsonl` holds 4 wires: `reports/api`'s, `reports/command`'s and `reports/worker`'s entry port to `reports/worker/port:generate-report`, and `reports/scheduler`'s entry port to `reports/worker/port:requeue-stuck`; each is `exact` and `at-least-once`, naming `reports/unit:reports/setting:celery-task-acks-late` | `mentalc/tests/report_jobs.rs::r6_report_jobs_links_and_closes` (acceptance, slow); `mentalc/src/stage5/tests.rs` (unit) |
 | F2 | A schedule's send leaves through a required port, like every other send | Given report-jobs, then `reports/scheduler` has the required port `reports/scheduler/port:entry-task-app-tasks-requeue-stuck` on the entry its send node starts, with no effects | `mentalc/tests/report_jobs.rs::r1_report_jobs_builds_to_its_reference` (updated reference); `extract/src/mechanical/tests.rs` (unit) |
-| F3 | Delivery comes from the packs, never a guess | Given a pack whose task or schedule slot states no `delivery`, then reading the pack fails naming its path and the key; given Celery's slot (`at-most-once`) and `task_acks_late = True` with `means = "late-ack"`, then the wire is `at-least-once`; given `task_acks_late = False` or no setting, then `at-most-once`; a route's wire, when one exists, is `at-most-once` | `extract/src/pack/tests.rs`, `mentalc/src/stage5/tests.rs` (unit, each branch) |
+| F3 | Delivery comes from the packs, never a guess | Given a pack whose task slot states no `delivery`, then reading the pack fails naming its path and the key; given Celery's slot (`at-most-once`) and `task_acks_late = True` with `means = "late-ack"`, then the wire is `at-least-once`; given `task_acks_late = False` or no setting, then `at-most-once`; a route's wire, when one exists, is `at-most-once` | `extract/src/pack/tests.rs`, `mentalc/src/stage5/tests.rs` (unit, each branch) |
 | F4 | Close writes the actors and the ports each drives | Given report-jobs, then `entity.jsonl` holds `reports/actor:client` driving the two routes, `reports/actor:operator` driving `retry`, and `reports/actor:clock` driving `reports/scheduler/port:requeue-stuck`; a provided port reached by a wire has no actor | `mentalc/tests/report_jobs.rs::r6_report_jobs_links_and_closes` (acceptance, slow); `mentalc/src/stage5/tests.rs` (unit) |
 | F5 | The model format is version 6; the build summary counts wires and actors | Given a build, then `model/format.json` says 6 and the summary line adds wires and actors; given every record kind, then it round-trips through JSONL | `model/tests/records.rs` (property-based round trip); `mentalc/tests/cli.rs` (integration snapshot) |
 
@@ -31,7 +31,7 @@ Stage 5 and the model format:
 | F9 | A hard cap is never reported as clean | Given the depth cap and the configuration cap, each at, just below and just above its value, then at or below the search finishes, and above it exits 1 with `bound exceeded`, the cap, and the flag that raises it | `mentalvm/src/search/tests.rs` (unit, limits) |
 | F10 | A witness is minimized, and checked by replay before it is written | Given any violation, then the minimized schedule still ends in the same violation (its whole identity), is no longer than the input, and is a fixpoint; a minimized schedule that does not reproduce is an internal error, never written | `mentalvm/src/minimize/tests.rs` (property-based, V14, V21) |
 | F11 | Replay gives each choice a verdict | Given a stored run on its own model, then every choice is `matched`; given a model where a stored choice is no longer enabled, then `infeasible` at that choice; given one where the run's kind or position no longer lines up, then `diverged`; a changed model hash is reported | `mentalvm/src/replay/tests.rs` (unit, one per verdict); `mentalvm/tests/corpus.rs` (every corpus witness round-trips through its run file to all `matched`, V22) |
-| F12 | Run files are JSON, written whole or not at all, and runs are deterministic | Given a run file, then it round-trips byte for byte; given random bytes, then the reader fails cleanly; given a failed write or a crash between the write and the rename, then no run file is left half-written; given the same model and bounds twice, then the witnesses are byte-identical | `mentalvm/src/run/tests.rs` (property-based round trip; injected write failure); `mentalvm/tests/determinism.rs` (V23); a cargo-fuzz target for the run-file reader (V17) |
+| F12 | Run files are JSON, written whole or not at all, and runs are deterministic | Given a run file, then it round-trips byte for byte; given random bytes, then the reader fails cleanly; given a failed write or a crash between the write and the rename, then no run file is left half-written; given the same model and bounds twice, then the witnesses are byte-identical | `mentalvm/src/run/tests.rs` (property-based round trip; injected write failure); `mentalvm/tests/determinism.rs` (V23) |
 
 Acceptance and docs:
 
@@ -45,11 +45,11 @@ Acceptance and docs:
 
 ### Stage 5 in `mentalc`
 
-`mentalc/src/stage5.rs` runs after stage 4 and before the files are written, pure like `build::build`. It reads stage 3's records and the packs' meanings and returns records and diagnostics.
+`mentalc/src/stage5.rs` runs in `build::build` right after stage 3, pure like it. It reads stage 3's records and each entry's delivery, which extract finds from the packs as it finds a move's guards (`Facts.guards`), and returns the wires and the actors. They are kept apart from the records stage 4 names, so stage 4 asks nothing about them.
 
 - **Link.** Each required port whose `on` is an `entry` is joined to the provided port of the same entry. The wire is `<required port>/wire:<entity>-<provided port slug>` (for example `reports/api/port:entry-task-app-tasks-generate-report/wire:worker-generate-report`; spec 7's example is updated), with `from`, `to`, `match: exact` and `delivery`, plus the `setting` that decided it when one did. A missing provided port is an internal error (see Failure paths). A `heuristic` match has no producer yet and is not built.
-- **Delivery.** A pack's task and schedule slots must state `delivery`; Celery's is `at-most-once`, since a message is acknowledged on receipt by default. A new `Means::LateAck` on `task_acks_late` makes a wire from that library `at-least-once` when the value is `True`. Routes are `at-most-once`; a client's retry is its own new request.
-- **Stage 3 change.** A schedule's send node gives its service a required port on the entry it starts, with no effects, so every wire runs from a required port (F2).
+- **Delivery.** A pack's task slot must state `delivery`; Celery's is `at-most-once`, since a message is acknowledged on receipt by default. A new `Means::LateAck` on `task_acks_late` makes a wire from that library `at-least-once` when the value is `True`. Routes are `at-most-once`; a client's retry is its own new request.
+- **Stage 3 change.** A schedule's send node gives its service a required port on the entry it starts, with no effects, so every wire runs from a required port (F2). A required port's `effects` may then be empty, and is left out when it is.
 - **Close.** One actor per kind of outside starter: `client` drives each route's provided port, `operator` each command's, `clock` each schedule's. An actor is an `Entity` with `kind: {"actor": {"drives": [<port>…]}}`. Load writes nothing (spec 10.2).
 - **Format 6:** `Kind::Wire`, the actor kind, the `wire.jsonl` file, the new pack field and meaning.
 
@@ -159,11 +159,17 @@ A run file holds the model's hash, the bounds, the schedule and the result, all 
 |---|---|
 | Claim | `report = s.get(Report, report_id, with_for_update=True)` |
 | Requeue | `.with_for_update()` on `requeue_stuck`'s query |
-| Worker | After the page loop, `report = s.get(Report, report_id, with_for_update=True, populate_existing=True)`, then `if report.status != ReportStatus.RUNNING: return` |
+| Worker | After the page loop, `current = s.get(Report, report_id, with_for_update=True, populate_existing=True)`, then `if current.status != ReportStatus.RUNNING: return` |
 
 The worker's re-check holds the lock through the upload and the final commit, so `requeue_stuck` waits for it. Once the lock is granted, `requeue_stuck`'s filter no longer matches a DONE row.
 
-If the worker's new test changes a stage 4 task, the copy gets its own recorded answers file beside `answers.jsonl`. The plan's first task finds out whether it does.
+Checked on 2026-12-10 by building copies with `mentalc build --llm replay=answers.jsonl`:
+
+- **The claim fix alone** builds with `answers.jsonl` as it is.
+- **Reassigning `report`** in the worker fix makes the checker find it ambiguous (`site-unresolved`), so the re-read takes a new name, `current`.
+- **With both fixes**, stage 4 asks things `answers.jsonl` lacks: the name of the new predicate, and a vocabulary whose quote of `requeue_stuck`'s query still stands.
+
+The test therefore appends a hand-written fixture, `mentalvm/tests/data/report-jobs-fixed-answers.jsonl`, to `answers.jsonl` for that copy. A replay file may hold hand-written answers (spec 9.3), each checked like any other, so no LLM is called.
 
 ### Failure paths
 
@@ -189,6 +195,10 @@ If the worker's new test changes a stage 4 task, the copy gets its own recorded 
 | An outside call waits for its answer, an `env` choice | P's rule that an activation runs until it must wait; it makes the claim race need one preemption, as spec 12.3's bounds say | mine, after the builder check |
 | A write is checked against its machine by (from, to) only; `by` is for readers | The machine is the variable's lifecycle; who made a change does not make it legal or illegal | mine, after the builder check |
 | A violation is (outcome, state variable, from, to, writing effect), and the minimizer keeps that whole identity | So one race's several violations stay apart and a witness cannot shrink into another violation's | mine, after the builder check |
+| Stage 5 runs right after stage 3, and its records are kept apart from stage 4's | Stage 4 would otherwise name the actors, and report-jobs' recorded answers have no such task | mine, while planning |
+| Only task slots state `delivery` | Nothing sends to a schedule, so a schedule's delivery would be read by nothing | mine, while planning |
+| The worker fix reads the row again into `current` | Reassigning `report` makes it ambiguous to the checker (`site-unresolved`, run 2026-12-10) | mine, while planning |
+| The run-file reader is fuzzed by property tests, not cargo-fuzz | The project has no cargo-fuzz or nightly toolchain; `exhaustive-testing` accepts a property-based test | mine, while planning |
 | A missing provided port in link is an `expect`, not a diagnostic | No input can reach it (Failure paths); `exhaustive-testing` turns an unreachable branch into an assertion | mine, after the builder check |
 | Load refuses an isolation level other than READ COMMITTED | The step models only that level; running another as READ COMMITTED would give wrong outcomes silently | mine, after the builder check |
 | An effect on a `named` target is an outside call; a send to one leaves the model | Report-jobs has none; this keeps one rule for every outside call | mine, after the builder check |
@@ -203,7 +213,7 @@ If the worker's new test changes a stage 4 task, the copy gets its own recorded 
 | A filter on an untracked field (`updated_at < cutoff`) is a `data` choice per row | Nothing marks it as time; F-S5's "time conditions are env choices" becomes this in spec 12.2 | mine |
 | The visited key adds the last-run activation to V9's budgets | Whether the next switch is a preemption depends on it (research §4) | mine |
 | No identity map: a re-read returns the committed value | The smallest sufficient model; the real fix uses `populate_existing=True` to match | mine |
-| The WebAssembly job and tests (V16, V25) wait for a viewer; the library keeps no file, clock, thread or environment access outside `cli.rs` and `main.rs`, enforced by clippy's `disallowed-methods` | The viewer was deleted (spec 13, Later); the tests would have no consumer | mine |
+| The WebAssembly job and tests (V16, V25) wait for a viewer; the library keeps no file, clock, thread or environment access outside `cli.rs` and `main.rs`, which the reviewer checks: `clippy.toml` lists no disallowed methods today | The viewer was deleted (spec 13, Later); the tests would have no consumer | mine |
 | `mentalvm` keeps its results in `.mental/runs/` and never writes `diagnostics.jsonl` | Each tool writes only its own files | mine |
 | The fixes are not checked against a real Postgres | That needs a database service; milestone 1 ruled that out (research §5) | mine |
 
