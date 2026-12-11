@@ -9,7 +9,7 @@ use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -46,6 +46,26 @@ fn runs(dir: &Path) -> Vec<String> {
 fn searched(dir: &Path) -> Vec<String> {
     assert_eq!(ran(dir, &["search"]).status.code(), Some(1));
     runs(dir)
+}
+
+/// `command`'s exit status and stderr once it ends, its stdout dropped;
+/// the test fails if it runs past 30 seconds, as a `mentalvm` that waits
+/// on a FIFO or a lock would, instead of hanging.
+fn in_time(mut command: Command) -> Output {
+    let mut child = (command.stdout(Stdio::null()).stderr(Stdio::piped()))
+        .spawn()
+        .expect("the built mentalvm runs");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while child.try_wait().expect("the child is waited on").is_none() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let ended = child.try_wait().expect("the child is waited on").is_some();
+    if !ended {
+        child.kill().expect("a running child can be killed");
+    }
+    let output = child.wait_with_output().expect("the child is waited on");
+    assert!(ended, "mentalvm hung: {output:?}");
+    output
 }
 
 /// A run file of `result` with no choices.
@@ -428,25 +448,9 @@ fn search_passes_over_a_fifo_in_the_runs_folder() {
         .unwrap();
     assert!(made.success());
 
-    let mut search = mentalvm(project.path(), &["search"])
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while search.try_wait().unwrap().is_none() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(20));
-    }
-    let ended = search.try_wait().unwrap();
-    if ended.is_none() {
-        search.kill().unwrap();
-        search.wait().unwrap();
-    }
+    let search = in_time(mentalvm(project.path(), &["search"]));
 
-    assert_eq!(
-        ended.and_then(|status| status.code()),
-        Some(0),
-        "search hung"
-    );
+    assert_eq!(search.status.code(), Some(0));
     assert_eq!(runs(project.path()), ["pipe.json"]);
 }
 
@@ -479,8 +483,8 @@ fn search_or_run_while_another_mentalvm_writes_exits_2_and_changes_nothing() {
     let held = File::create(runs_dir.join(LOCK)).unwrap();
     held.lock().unwrap();
 
-    let search = ran(project.path(), &["search"]);
-    let run = ran(project.path(), &["run"]);
+    let search = in_time(mentalvm(project.path(), &["search"]));
+    let run = in_time(mentalvm(project.path(), &["run"]));
 
     assert_eq!(
         (search.status.code(), run.status.code()),

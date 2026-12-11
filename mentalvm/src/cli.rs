@@ -222,7 +222,7 @@ fn ran(
     };
     let name = "run.json";
     let json = checked_json(name, &written)?;
-    let (runs, _lock) = locked_runs(dir)?;
+    let runs = locked_runs(dir)?;
     write_file(&runs, name, &json)?;
     let _ = writeln!(text, "wrote {RUNS}/{name}");
     Ok(if clean {
@@ -244,7 +244,7 @@ fn search(
 ) -> anyhow::Result<Status> {
     let report = explore(program, bounds);
     let written = witnesses(model, &report)?;
-    let (runs, _lock) = locked_runs(dir)?;
+    let runs = locked_runs(dir)?;
     remove_files(&runs, |_, name| is_temporary(name))?;
     for (name, json) in &written {
         write_file(&runs, name, json)?;
@@ -387,10 +387,17 @@ fn checked_json(name: &str, run: &RunFile) -> anyhow::Result<String> {
     Ok(json)
 }
 
-/// `.mental/runs/` under `dir`, made if missing, and its lock file, whose
-/// lock this process holds until it drops the file: one `mentalvm` writes
-/// there at a time, and another is refused rather than kept waiting.
-fn locked_runs(dir: &Path) -> anyhow::Result<(PathBuf, File)> {
+/// `.mental/runs/` while this process holds the lock on its lock file,
+/// which it releases when dropped. The folder is written only through it,
+/// so no write outlives the lock.
+struct LockedRuns {
+    path: PathBuf,
+    _lock: File,
+}
+
+/// `.mental/runs/` under `dir`, made if missing, and locked: one `mentalvm`
+/// writes there at a time, and another is refused rather than kept waiting.
+fn locked_runs(dir: &Path) -> anyhow::Result<LockedRuns> {
     let runs = dir.join(RUNS);
     fs::create_dir_all(&runs).with_context(|| cannot_write(RUNS))?;
     let lock = (File::options().create(true).write(true).truncate(false))
@@ -403,13 +410,16 @@ fn locked_runs(dir: &Path) -> anyhow::Result<(PathBuf, File)> {
         );
     }
     locked.with_context(|| cannot_write(&format!("{RUNS}/{LOCK}")))?;
-    Ok((runs, lock))
+    Ok(LockedRuns {
+        path: runs,
+        _lock: lock,
+    })
 }
 
 /// Removes each regular file of `runs` that `doomed` picks by its path and
 /// name; a link, a folder or a FIFO is never opened or removed.
-fn remove_files(runs: &Path, doomed: impl Fn(&Path, &str) -> bool) -> anyhow::Result<()> {
-    for entry in fs::read_dir(runs).with_context(|| cannot_write(RUNS))? {
+fn remove_files(runs: &LockedRuns, doomed: impl Fn(&Path, &str) -> bool) -> anyhow::Result<()> {
+    for entry in fs::read_dir(&runs.path).with_context(|| cannot_write(RUNS))? {
         let entry = entry.with_context(|| cannot_write(RUNS))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let regular = (entry.file_type()).is_ok_and(|kind| kind.is_file());
@@ -438,9 +448,9 @@ fn is_witness(path: &Path, name: &str) -> bool {
 /// Writes `text` to `runs/name` through a temporary file and a rename, so
 /// that the file is whole or absent; the temporary file is removed when
 /// either fails.
-fn write_file(runs: &Path, name: &str, text: &str) -> anyhow::Result<()> {
-    let temp = runs.join(temporary(std::process::id()));
-    let written = fs::write(&temp, text).and_then(|()| fs::rename(&temp, runs.join(name)));
+fn write_file(runs: &LockedRuns, name: &str, text: &str) -> anyhow::Result<()> {
+    let temp = runs.path.join(temporary(std::process::id()));
+    let written = fs::write(&temp, text).and_then(|()| fs::rename(&temp, runs.path.join(name)));
     if written.is_err() {
         let _ = fs::remove_file(&temp);
     }
