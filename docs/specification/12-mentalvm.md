@@ -45,7 +45,7 @@ A run is identified by **(model, binding, schedule, edits)**. There is no clock 
 
 Search is a depth-first search with an exact visited set and a preemption bound; the first choice it tries is always the non-preempting one. There is no partial-order reduction in version one: an error in it would hide exactly what search exists to find. Witnesses are minimized. Symbolic and sampled runs are Later.
 
-*On report-jobs,* with bounds of 1 request, 2 activations of a port at once, 1 duplicated delivery and 1 preemption, search must find the duplicate claim without being told where to look. After the fix, the stored schedule no longer reproduces it and a fresh search in the same bounds is clean. A replay alone does not verify a fix (F-S11).
+*On report-jobs,* with bounds of 1 request, 2 activations of a port at once, 1 duplicated delivery and 1 preemption, search must find the duplicate claim without being told where to look. After the claim fix, the stored schedules no longer reproduce it and a fresh search in the same bounds reports only the lost update; after both fixes it is clean. A replay alone does not verify a fix (F-S11).
 
 ## 12.4 How a run ends
 
