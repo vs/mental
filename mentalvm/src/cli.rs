@@ -1,0 +1,409 @@
+//! The command line: `mentalvm run`, `search` and `replay`, each in a
+//! project's root on the model `mentalc build` wrote to `.mental/`, with
+//! the run files in `.mental/runs/`. The file-system and output edge.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, anyhow, bail};
+use clap::{Parser, Subcommand};
+
+use crate::load::{FILES, ModelFiles, Program, load};
+use crate::replay::{Replayed, Verdict, replay, run};
+use crate::run::{RunFile, RunResult, from_json, model_hash, to_json, witness_file_name};
+use crate::search::{Bounds, Report, Violation, explore};
+use crate::step::{Cap, Outcome};
+use crate::trace::{ending, render};
+
+/// Runs the model `mentalc build` wrote.
+#[derive(Debug, Parser)]
+#[command(name = "mentalvm", version)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub enum Command {
+    /// Follow a stored run, then the first choice the bounds offer each time, until the run
+    /// ends; writes it to `.mental/runs/run.json`
+    Run {
+        /// A run file `mentalvm search` or `mentalvm run` wrote; without one, the run starts
+        /// from nothing within the acceptance bounds
+        run: Option<PathBuf>,
+    },
+    /// Search every ordering within the bounds for a violation; writes each violation's
+    /// witness to `.mental/runs/`
+    Search(Bounds),
+    /// Give each choice of a stored run its verdict on the current model
+    Replay {
+        /// A run file `mentalvm search` or `mentalvm run` wrote
+        run: PathBuf,
+    },
+}
+
+/// How a command that ran ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// Clean, or every choice matched: exit code 0.
+    Success,
+    /// A violation, a bound exceeded, or a choice not matched: exit code 1.
+    Failure,
+}
+
+impl Status {
+    #[must_use]
+    pub fn code(self) -> u8 {
+        match self {
+            Status::Success => 0,
+            Status::Failure => 1,
+        }
+    }
+}
+
+const RUNS: &str = ".mental/runs";
+
+/// Runs `cli`'s command in the project in `dir` and prints to `out`.
+///
+/// # Errors
+///
+/// No model in `dir`, a model `load` refuses, a run file that cannot be
+/// read, a witness that does not read back, or a file of `.mental/runs/`
+/// that cannot be written: each says what to do.
+pub fn execute(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Status> {
+    let files = read_model(dir)?;
+    let program = load(&files).map_err(|error| anyhow!(".mental/{error}"))?;
+    let model = model_hash(&files);
+    let mut text = String::new();
+    let status = match &cli.command {
+        Command::Run { run: None } => ran(&program, &model, dir, None, &mut text)?,
+        Command::Run { run: Some(path) } => {
+            let stored = read_run(dir, path)?;
+            changed(&model, path, &stored, &mut text);
+            ran(&program, &model, dir, Some(stored), &mut text)?
+        }
+        Command::Search(bounds) => search(&program, &model, bounds, dir, &mut text)?,
+        Command::Replay { run: path } => {
+            let stored = read_run(dir, path)?;
+            changed(&model, path, &stored, &mut text);
+            let replayed = replay(&program, &stored.schedule, &stored.bounds);
+            followed(&replayed, &mut text);
+            if all_matched(&replayed) {
+                Status::Success
+            } else {
+                Status::Failure
+            }
+        }
+    };
+    match out.write_all(text.as_bytes()) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
+            Err(error).context("cannot write the output")
+        }
+        Ok(()) | Err(_) => Ok(status),
+    }
+}
+
+/// The files of [`FILES`] in `dir`'s `.mental/`; a missing one is left for
+/// `load` to refuse.
+fn read_model(dir: &Path) -> anyhow::Result<ModelFiles> {
+    let mental = dir.join(".mental");
+    if !mental.join("model").is_dir() {
+        bail!(
+            "there is no model in .mental/model/; run `mentalc build` in the project's root, \
+             then run mentalvm there"
+        );
+    }
+    let mut files = ModelFiles(BTreeMap::new());
+    for &file in FILES {
+        match fs::read_to_string(mental.join(file)) {
+            Ok(text) => {
+                files.0.insert(file.to_owned(), text);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("cannot read .mental/{file}; run `mentalc build` to write it again")
+                });
+            }
+        }
+    }
+    Ok(files)
+}
+
+fn read_run(dir: &Path, path: &Path) -> anyhow::Result<RunFile> {
+    let shown = path.display();
+    let text = fs::read_to_string(dir.join(path)).with_context(|| {
+        format!(
+            "cannot read the run file {shown}; give the path of a run file `mentalvm search` or \
+             `mentalvm run` wrote"
+        )
+    })?;
+    from_json(&text).map_err(|error| anyhow!("{shown}, {error}"))
+}
+
+/// Says when `stored` ran on another model than `model`; its verdicts are
+/// then on the current one.
+fn changed(model: &str, path: &Path, stored: &RunFile, text: &mut String) {
+    if stored.model != model {
+        let _ = writeln!(
+            text,
+            "the model changed since {} was written: its hash was {}, it is {model} now; the \
+             verdicts are on the current model",
+            path.display(),
+            stored.model
+        );
+    }
+}
+
+/// The trace of `followed`, each stored choice that did not match, and how
+/// the run ended.
+fn followed(followed: &Replayed, text: &mut String) {
+    text.push_str(&render(&followed.steps));
+    let mut matched = 0;
+    for (index, verdict) in followed.verdicts.iter().enumerate() {
+        match verdict {
+            Verdict::Matched => matched += 1,
+            Verdict::Infeasible => {
+                let _ = writeln!(text, "choice {} infeasible", index + 1);
+            }
+            Verdict::Diverged => {
+                let _ = writeln!(text, "choice {} diverged", index + 1);
+            }
+        }
+    }
+    if !followed.verdicts.is_empty() {
+        let stored = followed.verdicts.len();
+        let _ = writeln!(text, "{matched} of {stored} choices matched");
+    }
+    let _ = writeln!(text, "{}", ending(followed.outcome.as_ref()));
+}
+
+fn all_matched(replayed: &Replayed) -> bool {
+    (replayed.verdicts.iter()).all(|verdict| *verdict == Verdict::Matched)
+}
+
+/// `mentalvm run`: `stored`'s schedule, then the first offered choice each
+/// time, written to `.mental/runs/run.json`.
+fn ran(
+    program: &Program,
+    model: &str,
+    dir: &Path,
+    stored: Option<RunFile>,
+    text: &mut String,
+) -> anyhow::Result<Status> {
+    let (bounds, schedule) = stored.map_or_else(
+        || (Bounds::acceptance(), Vec::new()),
+        |stored| (stored.bounds, stored.schedule),
+    );
+    let ran = run(program, &schedule, &bounds);
+    followed(&ran, text);
+    let outcome =
+        (ran.outcome.as_ref()).expect("a run goes on until it ends, so it has an outcome");
+    let result = match outcome {
+        Outcome::Normal => RunResult::Normal,
+        Outcome::BoundExceeded { cap } => RunResult::BoundExceeded { cap: *cap },
+        violated => RunResult::Violation(
+            Violation::of(violated).expect("every other outcome is a violation"),
+        ),
+    };
+    let clean = result == RunResult::Normal && all_matched(&ran);
+    let written = RunFile {
+        model: model.to_owned(),
+        bounds,
+        binding: BTreeMap::new(),
+        schedule: (ran.steps.iter()).map(|step| step.choice.clone()).collect(),
+        result,
+    };
+    let runs = dir.join(RUNS);
+    fs::create_dir_all(&runs).with_context(|| cannot_write(RUNS))?;
+    write_file(&runs, "run.json", &to_json(&written))?;
+    let _ = writeln!(text, "wrote {RUNS}/run.json");
+    Ok(if clean {
+        Status::Success
+    } else {
+        Status::Failure
+    })
+}
+
+/// `mentalvm search`: the witnesses of the last search in `.mental/runs/`
+/// replaced by this one's.
+fn search(
+    program: &Program,
+    model: &str,
+    bounds: &Bounds,
+    dir: &Path,
+    text: &mut String,
+) -> anyhow::Result<Status> {
+    let report = explore(program, bounds);
+    let written = witnesses(model, &report)?;
+    let runs = dir.join(RUNS);
+    fs::create_dir_all(&runs).with_context(|| cannot_write(RUNS))?;
+    for entry in fs::read_dir(&runs).with_context(|| cannot_write(RUNS))? {
+        let entry = entry.with_context(|| cannot_write(RUNS))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_witness(&entry.path(), &name) {
+            fs::remove_file(entry.path())
+                .with_context(|| cannot_write(&format!("{RUNS}/{name}")))?;
+        }
+    }
+    for (name, json) in &written {
+        write_file(&runs, name, json)?;
+    }
+    let Report {
+        bounds,
+        violations,
+        counts,
+        exceeded,
+    } = &report;
+    let _ = writeln!(text, "bounds: {}", flags(bounds));
+    let _ = writeln!(
+        text,
+        "explored {} configurations and {} transitions, at most {} choices deep",
+        counts.configurations, counts.transitions, counts.max_depth
+    );
+    for ((violation, witness), (name, _)) in violations.iter().zip(&written) {
+        let _ = writeln!(
+            text,
+            "{violation}: {} choices, {RUNS}/{name}",
+            witness.len()
+        );
+    }
+    match exceeded {
+        Some(Cap::Minimize) => {
+            let flag = Cap::Minimize.flag();
+            let _ = writeln!(
+                text,
+                "witness not minimal: minimizer round cap, raise {flag}"
+            );
+        }
+        Some(cap) => {
+            let (name, value) = if *cap == Cap::Depth {
+                ("depth", u64::from(bounds.max_depth))
+            } else {
+                ("configurations", bounds.max_configurations)
+            };
+            let flag = cap.flag();
+            let _ = writeln!(
+                text,
+                "bound exceeded: {name}, at {flag} {value}; raise it to search further"
+            );
+        }
+        None if violations.is_empty() => {
+            let _ = writeln!(text, "none within these bounds");
+        }
+        None => {}
+    }
+    Ok(if violations.is_empty() && exceeded.is_none() {
+        Status::Success
+    } else {
+        Status::Failure
+    })
+}
+
+/// `bounds` as the flags that give them.
+fn flags(bounds: &Bounds) -> String {
+    let Bounds {
+        requests,
+        schedule_firings,
+        commands,
+        activations_per_port,
+        duplicates,
+        preemptions,
+        turns,
+        retries,
+        max_depth,
+        max_configurations,
+        max_rounds,
+    } = bounds;
+    format!(
+        "--requests {requests} --schedule-firings {schedule_firings} --commands {commands} \
+         --activations-per-port {activations_per_port} --duplicates {duplicates} \
+         --preemptions {preemptions} --turns {turns} --retries {retries} \
+         --max-depth {max_depth} --max-configurations {max_configurations} \
+         --max-rounds {max_rounds}"
+    )
+}
+
+/// The run file of each witness of `report`, by its file name, each read
+/// back to the run it stores; pure.
+///
+/// # Errors
+///
+/// A witness whose messages chain deeper than a run file reads back, or two
+/// witnesses of one file name, which is a bug of `mentalvm`.
+///
+/// # Panics
+///
+/// When a run file that reads back holds another run: a bug of `to_json`
+/// or `from_json`.
+pub fn witnesses(model: &str, report: &Report) -> anyhow::Result<Vec<(String, String)>> {
+    let mut names = BTreeSet::new();
+    let mut written = Vec::new();
+    for (violation, witness) in &report.violations {
+        let name = witness_file_name(violation);
+        if !names.insert(name.clone()) {
+            bail!(
+                "internal error: two witnesses of this search are both named {name}; report it \
+                 as a mentalvm bug, with the model and the flags of the search"
+            );
+        }
+        let run = RunFile {
+            model: model.to_owned(),
+            bounds: report.bounds.clone(),
+            binding: BTreeMap::new(),
+            schedule: witness.clone(),
+            result: RunResult::Violation(violation.clone()),
+        };
+        let json = to_json(&run);
+        let back = from_json(&json).map_err(|error| {
+            anyhow!(
+                "the witness {name} holds a chain of messages deeper than a run file reads back, \
+                 39 activations each sent by the one before ({}); search again with a lower \
+                 --retries or --max-depth",
+                error.problem
+            )
+        })?;
+        assert!(
+            back == run,
+            "a run file reads back to the run it stores (V17)"
+        );
+        written.push((name, json));
+    }
+    Ok(written)
+}
+
+/// Whether the file `name` at `path` is a witness a search wrote: a run
+/// file of a violation, under that violation's file name. Nothing else in
+/// `.mental/runs/` is a search's to remove.
+fn is_witness(path: &Path, name: &str) -> bool {
+    let read = fs::read_to_string(path)
+        .ok()
+        .and_then(|text| from_json(&text).ok());
+    matches!(
+        read,
+        Some(RunFile { result: RunResult::Violation(violation), .. })
+            if witness_file_name(&violation) == name
+    )
+}
+
+/// Writes `text` to `runs/name` through a temporary file and a rename, so
+/// that the file is whole or absent; the temporary file is removed when
+/// either fails.
+fn write_file(runs: &Path, name: &str, text: &str) -> anyhow::Result<()> {
+    let temp = runs.join(format!(".write-{}.tmp", std::process::id()));
+    let written = fs::write(&temp, text).and_then(|()| fs::rename(&temp, runs.join(name)));
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written.with_context(|| cannot_write(&format!("{RUNS}/{name}")))
+}
+
+fn cannot_write(path: &str) -> String {
+    format!("cannot write {path}; make {RUNS}/ writable, then run mentalvm again")
+}
+
+#[cfg(test)]
+mod tests;

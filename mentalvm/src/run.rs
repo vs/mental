@@ -188,4 +188,4 @@ fn file_safe(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

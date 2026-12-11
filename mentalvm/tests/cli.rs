@@ -1,35 +1,662 @@
-//! The `mentalvm` binary: its help and its commands' exit codes.
+//! The `mentalvm` binary as a user runs it in a project's root: its
+//! commands, exit codes and output, and the run files it writes in
+//! `.mental/runs/`.
 
-use std::process::{Command, Output};
+mod project;
 
-fn mentalvm(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mentalvm"))
-        .args(args)
-        .output()
-        .expect("the built mentalvm runs")
+use std::collections::BTreeMap;
+use std::fs::{self, Permissions};
+use std::io::{self, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use clap::Parser;
+use insta_cmd::assert_cmd_snapshot;
+use mentalvm::{
+    Bounds, Cli, OutcomeKind, RunFile, RunResult, Status, Violation, execute, to_json,
+    witness_file_name,
+};
+use project::{mentalvm, project, ran};
+use tempfile::TempDir;
+
+/// The names in `.mental/runs/`, in order.
+fn runs(dir: &Path) -> Vec<String> {
+    let read = fs::read_dir(dir.join(".mental/runs")).expect("the search made `.mental/runs/`");
+    let mut names: Vec<String> = read
+        .map(|entry| {
+            let name = entry.expect("`.mental/runs/` reads").file_name();
+            name.into_string().expect("a run file's name is UTF-8")
+        })
+        .collect();
+    names.sort();
+    names
 }
 
-#[test]
-fn help_names_the_three_commands() {
-    let output = mentalvm(&["--help"]);
+/// `.mental/runs/` and the names in it after a search, each witness the
+/// search wrote first.
+fn searched(dir: &Path) -> Vec<String> {
+    assert_eq!(ran(dir, &["search"]).status.code(), Some(1));
+    runs(dir)
+}
 
-    assert!(output.status.success());
-    let help = String::from_utf8(output.stdout).unwrap();
-    for command in ["run", "search", "replay"] {
-        assert!(help.contains(&format!("  {command} ")), "{help}");
+/// A run file of `result` with no choices.
+fn run_file(result: RunResult) -> String {
+    to_json(&RunFile {
+        model: "0000000000000000".to_owned(),
+        bounds: Bounds::acceptance(),
+        binding: BTreeMap::new(),
+        schedule: Vec::new(),
+        result,
+    })
+}
+
+/// A deadlock: no corpus model's search on the claim finds one.
+fn deadlock() -> Violation {
+    Violation {
+        kind: OutcomeKind::Deadlock,
+        var: None,
+        from: None,
+        to: None,
+        by: None,
     }
 }
 
 #[test]
-fn each_command_exits_2_saying_it_is_not_built() {
-    for command in ["run", "search", "replay"] {
-        let output = mentalvm(&[command]);
+fn help_names_the_three_commands_and_search_s_bounds() {
+    let dir = TempDir::new().unwrap();
 
-        assert_eq!(output.status.code(), Some(2));
+    assert_cmd_snapshot!(mentalvm(dir.path(), &["--help"]), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    Runs the model `mentalc build` wrote
+
+    Usage: mentalvm <COMMAND>
+
+    Commands:
+      run     Follow a stored run, then the first choice the bounds offer each time, until the run ends; writes it to `.mental/runs/run.json`
+      search  Search every ordering within the bounds for a violation; writes each violation's witness to `.mental/runs/`
+      replay  Give each choice of a stored run its verdict on the current model
+      help    Print this message or the help of the given subcommand(s)
+
+    Options:
+      -h, --help     Print help
+      -V, --version  Print version
+
+    ----- stderr -----
+    ");
+    assert_cmd_snapshot!(mentalvm(dir.path(), &["search", "--help"]), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    Search every ordering within the bounds for a violation; writes each violation's witness to `.mental/runs/`
+
+    Usage: mentalvm search [OPTIONS]
+
+    Options:
+          --requests <REQUESTS>
+              A client's sends [default: 1]
+          --schedule-firings <SCHEDULE_FIRINGS>
+              A clock's sends [default: 1]
+          --commands <COMMANDS>
+              An operator's sends [default: 0]
+          --activations-per-port <ACTIVATIONS_PER_PORT>
+              The activations of one port alive at once [default: 2]
+          --duplicates <DUPLICATES>
+              Redeliveries, of all messages together [default: 1]
+          --preemptions <PREEMPTIONS>
+              Choices that switch away from an activation that could step on [default: 1]
+          --turns <TURNS>
+              An activation's turns of one loop that does not turn once per row [default: 1]
+          --retries <RETRIES>
+              The sends back to its own port in a message's line of senders [default: 1]
+          --max-depth <MAX_DEPTH>
+              The choices on one path [default: 10000]
+          --max-configurations <MAX_CONFIGURATIONS>
+              The configurations explored [default: 1000000]
+          --max-rounds <MAX_ROUNDS>
+              The minimizer's rounds over one witness [default: 100]
+      -h, --help
+              Print help
+
+    ----- stderr -----
+    ");
+}
+
+#[test]
+fn a_command_mentalvm_cannot_parse_exits_2() {
+    let project = project("bug/claim");
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["search", "--requests", "many"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: invalid value 'many' for '--requests <REQUESTS>': invalid digit found in string
+
+    For more information, try '--help'.
+    ");
+}
+
+#[test]
+fn cli_without_a_model_says_to_build_first() {
+    let dir = TempDir::new().unwrap();
+
+    assert_cmd_snapshot!(mentalvm(dir.path(), &["search"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: there is no model in .mental/model/; run `mentalc build` in the project's root, then run mentalvm there
+    ");
+    for args in [&["run"][..], &["replay", "run.json"]] {
+        let output = ran(dir.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(
-            stderr.contains(&format!("`mentalvm {command}` is not built yet")),
-            "{stderr}"
-        );
+        assert!(stderr.contains("run `mentalc build`"), "{stderr}");
     }
+}
+
+/// F6: each model `load` refuses, refused with the file, the place and the
+/// fix.
+#[test]
+fn search_on_a_model_load_refuses_exits_2_naming_the_file_and_the_fix() {
+    let edit = |file: &str, change: &dyn Fn(String) -> String| {
+        let project = project("bug/claim");
+        let path = project.path().join(".mental").join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, change(text)).unwrap();
+        project
+    };
+    let replaced = |from: &'static str, to: &'static str| {
+        move |text: String| {
+            assert!(text.contains(from), "{from}");
+            text.replacen(from, to, 1)
+        }
+    };
+
+    let cut = edit("model/effect.jsonl", &|text| {
+        let second = text.find('\n').unwrap() + 1;
+        text[..second + 40].to_owned()
+    });
+    assert_cmd_snapshot!(mentalvm(cut.path(), &["search"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/model/effect.jsonl, line 2: the line is cut off: the file does not end with a newline; run `mentalc build` to write the model again
+    ");
+    let older = edit("model/format.json", &|_| "{\"version\":5}\n".to_owned());
+    assert_cmd_snapshot!(mentalvm(older.path(), &["search"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/model/format.json, line 1, field `version`: the model is in format version 5, and mentalvm reads version 6; run `mentalc build` to write the model again
+    ");
+    let unwired = edit(
+        "model/wire.jsonl",
+        &replaced(
+            "\"to\":\"reports/worker/port:generate-report\"",
+            "\"to\":\"reports/worker/port:gone\"",
+        ),
+    );
+    assert_cmd_snapshot!(mentalvm(unwired.path(), &["search"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/model/wire.jsonl, line 1, field `to`: `reports/worker/port:gone` is not a provided port in model/port.jsonl; run `mentalc build` to write the model again
+    ");
+    let serializable = edit(
+        "model/move.jsonl",
+        &replaced("\"level\":\"read-committed\"", "\"level\":\"serializable\""),
+    );
+    assert_cmd_snapshot!(mentalvm(serializable.path(), &["search"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/model/move.jsonl, line 1, field `evidence`: the move `reports/api/beh:create-report/move:callee-s-commit` runs at isolation level serializable, by default (rule `postgres/rule:setting-isolation-level`), and mentalvm models read-committed only; set the isolation level to READ COMMITTED, then run `mentalc build`
+    ");
+    let failed = edit("diagnostics.jsonl", &|_| {
+        "{\"id\":\"reports/worker/beh:generate-report\",\"code\":\"reference-missing\",\
+         \"message\":\"the behavior names a node it does not have\"}\n"
+            .to_owned()
+    });
+    assert_cmd_snapshot!(mentalvm(failed.path(), &["search"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/diagnostics.jsonl, line 1, field `code`: the build reported the error `reference-missing`: the behavior names a node it does not have; fix the errors `mentalc build` reports first, then run it again
+    ");
+    let missing = project("bug/claim");
+    fs::remove_file(missing.path().join(".mental/model/move.jsonl")).unwrap();
+    assert_cmd_snapshot!(mentalvm(missing.path(), &["search"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/model/move.jsonl: the file is missing; run `mentalc build` to write the model again
+    ");
+}
+
+#[test]
+fn search_on_a_model_file_that_is_not_utf8_exits_2_naming_it() {
+    let project = project("bug/claim");
+    fs::write(project.path().join(".mental/model/move.jsonl"), [0xff]).unwrap();
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["search"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: cannot read .mental/model/move.jsonl; run `mentalc build` to write it again: stream did not contain valid UTF-8
+    ");
+}
+
+#[test]
+fn search_finds_the_claim_race_within_the_acceptance_bounds_and_writes_its_witnesses() {
+    let project = project("bug/claim");
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["search"]), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    bounds: --requests 1 --schedule-firings 1 --commands 0 --activations-per-port 2 --duplicates 1 --preemptions 1 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100
+    explored 224 configurations and 364 transitions, at most 25 choices deep
+    illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 19 choices, .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json
+    illegal write status FAILED->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 20 choices, .mental/runs/illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--73b7b41aa1ebb0d9.json
+    illegal write status RUNNING->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 16 choices, .mental/runs/illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--667db1b50be6afe1.json
+
+    ----- stderr -----
+    ");
+    insta::assert_debug_snapshot!(runs(project.path()), @r#"
+    [
+        "illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json",
+        "illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--73b7b41aa1ebb0d9.json",
+        "illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--667db1b50be6afe1.json",
+    ]
+    "#);
+}
+
+#[test]
+fn search_with_no_preemption_prints_its_bounds() {
+    let project = project("bug/claim");
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["search", "--preemptions", "0"]), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    bounds: --requests 1 --schedule-firings 1 --commands 0 --activations-per-port 2 --duplicates 1 --preemptions 0 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100
+    explored 75 configurations and 109 transitions, at most 25 choices deep
+    none within these bounds
+
+    ----- stderr -----
+    ");
+    assert_eq!(runs(project.path()), Vec::<String>::new());
+}
+
+/// A hard cap that ends the search is never reported clean.
+#[test]
+fn search_ended_by_a_hard_cap_says_bound_exceeded_and_exits_1() {
+    let project = project("correct/claim-locked");
+
+    assert_cmd_snapshot!(
+        mentalvm(project.path(), &["search", "--max-configurations", "50"]),
+        @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    bounds: --requests 1 --schedule-firings 1 --commands 0 --activations-per-port 2 --duplicates 1 --preemptions 1 --turns 1 --retries 1 --max-depth 10000 --max-configurations 50 --max-rounds 100
+    explored 50 configurations and 73 transitions, at most 19 choices deep
+    bound exceeded: configurations, at --max-configurations 50; raise it to search further
+
+    ----- stderr -----
+    "
+    );
+    assert_cmd_snapshot!(mentalvm(project.path(), &["search", "--max-depth", "5"]), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    bounds: --requests 1 --schedule-firings 1 --commands 0 --activations-per-port 2 --duplicates 1 --preemptions 1 --turns 1 --retries 1 --max-depth 5 --max-configurations 1000000 --max-rounds 100
+    explored 6 configurations and 5 transitions, at most 5 choices deep
+    bound exceeded: depth, at --max-depth 5; raise it to search further
+
+    ----- stderr -----
+    ");
+}
+
+#[test]
+fn search_whose_minimizer_hits_its_round_cap_says_the_witness_is_not_minimal() {
+    let project = project("bug/claim");
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["search", "--max-rounds", "0"]), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    bounds: --requests 1 --schedule-firings 1 --commands 0 --activations-per-port 2 --duplicates 1 --preemptions 1 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 0
+    explored 224 configurations and 364 transitions, at most 25 choices deep
+    illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 19 choices, .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json
+    illegal write status FAILED->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 20 choices, .mental/runs/illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--73b7b41aa1ebb0d9.json
+    illegal write status RUNNING->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 16 choices, .mental/runs/illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--667db1b50be6afe1.json
+    witness not minimal: minimizer round cap, raise --max-rounds
+
+    ----- stderr -----
+    ");
+}
+
+/// A witness of the last search is a run file of a violation under that
+/// violation's file name; nothing else in `.mental/runs/` is removed.
+#[test]
+fn search_replaces_the_witnesses_of_the_last_search() {
+    let project = project("bug/claim");
+    let runs_dir = project.path().join(".mental/runs");
+    fs::create_dir_all(runs_dir.join("folder.json")).unwrap();
+    let stale = witness_file_name(&deadlock());
+    fs::write(
+        runs_dir.join(&stale),
+        run_file(RunResult::Violation(deadlock())),
+    )
+    .unwrap();
+    fs::write(
+        runs_dir.join("mine.json"),
+        run_file(RunResult::Violation(deadlock())),
+    )
+    .unwrap();
+    fs::write(runs_dir.join("run.json"), run_file(RunResult::Normal)).unwrap();
+    fs::write(runs_dir.join("notes.json"), "not a run file\n").unwrap();
+
+    let after = searched(project.path());
+
+    assert!(!after.contains(&stale), "{after:?}");
+    for kept in ["folder.json", "mine.json", "notes.json", "run.json"] {
+        assert!(after.contains(&kept.to_owned()), "{kept}: {after:?}");
+    }
+    assert_eq!(after.len(), 4 + 3, "{after:?}");
+}
+
+/// F12: a search that cannot write its witnesses changes nothing in
+/// `.mental/runs/` and leaves no temporary file there.
+#[test]
+fn search_into_a_read_only_runs_folder_exits_2_and_leaves_it_as_it_was() {
+    let empty = project("bug/claim");
+    let stale = project("bug/claim");
+    let name = witness_file_name(&deadlock());
+    fs::create_dir_all(empty.path().join(".mental/runs")).unwrap();
+    fs::create_dir_all(stale.path().join(".mental/runs")).unwrap();
+    let witness = run_file(RunResult::Violation(deadlock()));
+    fs::write(stale.path().join(".mental/runs").join(&name), witness).unwrap();
+    let read_only = |dir: &TempDir, mode| {
+        fs::set_permissions(
+            dir.path().join(".mental/runs"),
+            Permissions::from_mode(mode),
+        )
+        .unwrap();
+    };
+    read_only(&empty, 0o555);
+    read_only(&stale, 0o555);
+
+    let writing = mentalvm(empty.path(), &["search"]).output().unwrap();
+    let removing = mentalvm(stale.path(), &["search"]).output().unwrap();
+
+    read_only(&empty, 0o755);
+    read_only(&stale, 0o755);
+    assert_eq!(
+        (writing.status.code(), removing.status.code()),
+        (Some(2), Some(2))
+    );
+    insta::assert_snapshot!(String::from_utf8(writing.stderr).unwrap(), @"error: cannot write .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
+    insta::assert_snapshot!(String::from_utf8(removing.stderr).unwrap(), @"error: cannot write .mental/runs/deadlock--96e7094a65d03ab0.json; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
+    assert_eq!(runs(empty.path()), Vec::<String>::new());
+    assert_eq!(runs(stale.path()), [name]);
+}
+
+/// A witness renamed into place over a folder fails after its temporary
+/// file is written: the temporary file is removed.
+#[test]
+fn search_that_cannot_rename_a_witness_into_place_exits_2_and_leaves_no_temporary_file() {
+    let project = project("bug/claim");
+    let first = searched(project.path()).remove(0);
+    let blocked = project.path().join(".mental/runs").join(&first);
+    fs::remove_file(&blocked).unwrap();
+    fs::create_dir(&blocked).unwrap();
+    fs::write(blocked.join("kept"), "").unwrap();
+
+    let output = mentalvm(project.path(), &["search"]).output().unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(&format!("cannot write .mental/runs/{first}")),
+        "{stderr}"
+    );
+    let left = runs(project.path());
+    assert!(left.iter().all(|name| !name.starts_with('.')), "{left:?}");
+    assert!(left.contains(&first), "{left:?}");
+}
+
+#[test]
+fn replay_or_run_of_a_witness_on_a_changed_model_says_so_and_exits_1() {
+    let project = project("bug/claim");
+    let witness = searched(project.path()).remove(0);
+    let locked = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/corpus/correct/claim-locked/model/effect.jsonl"
+    );
+    fs::copy(locked, project.path().join(".mental/model/effect.jsonl")).unwrap();
+
+    let path = format!(".mental/runs/{witness}");
+    assert_cmd_snapshot!(mentalvm(project.path(), &["replay", &path]), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    the model changed since .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json was written: its hash was d0f3457e647f80e3, it is 58299d401c183e38 now; the verdicts are on the current model
+     1 send a1 api create-report: start m1 no row
+     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
+     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
+     4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3
+     5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4
+     6 move a2 worker generate-report callee-s-get: lock r1; read report r1 status=PENDING <- order 5, write->read 3
+     7 redeliver m2: redeliver m2 as m3
+     8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6
+     9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8
+    10 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7
+    11 move a3 worker generate-report callee-s-get: waits for r1 locked by a2 <- order 10
+    12 move a2 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING; release r1 <- order 9, write->write 3
+    choice 12 infeasible
+    choice 13 infeasible
+    choice 14 infeasible
+    choice 15 infeasible
+    choice 16 infeasible
+    choice 17 infeasible
+    choice 18 infeasible
+    choice 19 diverged
+    11 of 19 choices matched
+    the run goes on past its schedule
+
+    ----- stderr -----
+    ");
+    let followed = ran(project.path(), &["run", &path]);
+    assert_eq!(followed.status.code(), Some(1), "a choice not matched");
+    let stdout = String::from_utf8(followed.stdout).unwrap();
+    assert!(stdout.contains("\nthe run ends normally"), "{stdout}");
+}
+
+#[test]
+fn replay_of_a_file_that_is_missing_or_not_a_run_file_exits_2_naming_it() {
+    let project = project("bug/claim");
+    fs::create_dir_all(project.path().join(".mental/runs")).unwrap();
+    fs::write(
+        project.path().join(".mental/runs/notes.json"),
+        "{\"model\":1}\n",
+    )
+    .unwrap();
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["replay", "gone.json"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: cannot read the run file gone.json; give the path of a run file `mentalvm search` or `mentalvm run` wrote: No such file or directory (os error 2)
+    ");
+    assert_cmd_snapshot!(mentalvm(project.path(), &["replay", ".mental/runs/notes.json"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/runs/notes.json, line 1, column 10: invalid type: integer `1`, expected a string; write the run file again with `mentalvm search` or `mentalvm run`, or correct it where the message says
+    ");
+}
+
+#[test]
+fn run_takes_the_first_offered_choice_each_time_and_writes_its_run_file() {
+    let project = project("bug/claim");
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["run"]), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+     1 send a1 api create-report: start m1 no row
+     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
+     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
+     4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3
+     5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4
+     6 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 5, write->read 3
+     7 redeliver m2: redeliver m2 as m3
+     8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6
+     9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8
+    10 move a2 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING <- order 9, write->write 3
+    11 move a2 worker generate-report callee-s3-put-object: call, waits <- order 10
+    12 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7
+    13 move a3 worker generate-report callee-s-get: read report r1 status=RUNNING <- order 12, write->read 10
+    14 return a2 worker generate-report callee-s3-put-object <- order 11
+    15 data false a3 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 true; end ack <- order 13
+    16 move a2 worker generate-report write-receiver-report-status-2: write r1 status=DONE <- order 14
+    17 move a2 worker generate-report callee-s-commit-2: commit r1 status RUNNING->DONE; end ack <- order 16, read->overwrite 13, write->write 10
+    the run ends normally: no choice is offered
+    wrote .mental/runs/run.json
+
+    ----- stderr -----
+    ");
+    assert_eq!(runs(project.path()), ["run.json"]);
+    let replayed = ran(project.path(), &["replay", ".mental/runs/run.json"]);
+    assert_eq!(replayed.status.code(), Some(0));
+}
+
+#[test]
+fn run_from_a_witness_ends_in_its_violation_and_exits_1() {
+    let project = project("bug/claim");
+    let witness = searched(project.path()).remove(0);
+
+    let path = format!(".mental/runs/{witness}");
+    assert_cmd_snapshot!(mentalvm(project.path(), &["run", &path]), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+     1 send a1 api create-report: start m1 no row
+     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
+     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
+     4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3
+     5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4
+     6 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 5, write->read 3
+     7 redeliver m2: redeliver m2 as m3
+     8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6
+     9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8
+    10 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7
+    11 move a3 worker generate-report callee-s-get: read report r1 status=PENDING <- order 10, write->read 3
+    12 data false a3 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 11
+    13 move a3 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 12
+    14 move a3 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING <- order 13, read->overwrite 6, write->write 3
+    15 move a3 worker generate-report callee-s3-put-object: call, waits <- order 14
+    16 return a3 worker generate-report callee-s3-put-object <- order 15
+    17 move a3 worker generate-report write-receiver-report-status-2: write r1 status=DONE <- order 16
+    18 move a3 worker generate-report callee-s-commit-2: commit r1 status RUNNING->DONE; end ack <- order 17, write->write 14
+    19 move a2 worker generate-report callee-s-commit-0: illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0 <- order 9
+    19 of 19 choices matched
+    the run ends in illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0
+    wrote .mental/runs/run.json
+
+    ----- stderr -----
+    ");
+}
+
+#[test]
+fn run_that_reaches_its_depth_cap_says_bound_exceeded_and_exits_1() {
+    let project = project("bug/claim");
+    let runs_dir = project.path().join(".mental/runs");
+    fs::create_dir_all(&runs_dir).unwrap();
+    let capped = RunFile {
+        model: "0000000000000000".to_owned(),
+        bounds: Bounds {
+            max_depth: 3,
+            ..Bounds::acceptance()
+        },
+        binding: BTreeMap::new(),
+        schedule: Vec::new(),
+        result: RunResult::Normal,
+    };
+    fs::write(runs_dir.join("capped.json"), to_json(&capped)).unwrap();
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["run", ".mental/runs/capped.json"]), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    the model changed since .mental/runs/capped.json was written: its hash was 0000000000000000, it is d0f3457e647f80e3 now; the verdicts are on the current model
+     1 send a1 api create-report: start m1 no row
+     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
+     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
+    the run ends in bound exceeded: depth; raise --max-depth
+    wrote .mental/runs/run.json
+
+    ----- stderr -----
+    ");
+}
+
+/// Fails every write with `kind`.
+struct Closed(io::ErrorKind);
+
+impl Write for Closed {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(self.0.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `mentalvm search` on the locked claim, printing to an output that fails
+/// every write with `kind`.
+fn search_printing_to(kind: io::ErrorKind) -> anyhow::Result<Status> {
+    let project = project("correct/claim-locked");
+    let cli = Cli::try_parse_from(["mentalvm", "search"]).expect("`search` parses");
+    execute(&cli, project.path(), &mut Closed(kind))
+}
+
+#[test]
+fn a_reader_that_quits_is_no_failure() {
+    assert_eq!(
+        search_printing_to(io::ErrorKind::BrokenPipe).unwrap(),
+        Status::Success
+    );
+}
+
+#[test]
+fn output_that_cannot_be_written_fails_the_tool() {
+    let error = search_printing_to(io::ErrorKind::StorageFull).unwrap_err();
+
+    assert_eq!(error.to_string(), "cannot write the output");
 }

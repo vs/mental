@@ -4,7 +4,7 @@
 
 ## One job
 
-`mentalvm` interprets the model (spec 12): `initial`, `enabled` and `fire` define every step, and four functions use them: a concrete `run`, bounded-exhaustive `explore`, `replay` with verdicts, and the witness minimizer. Its outcomes are model gaps, deadlocks, illegal writes, zero-time cycles, violated invariants and normal ends.
+`mentalvm` interprets the model (spec 12): `initial`, `enabled` and `fire` define every step, and four functions use them: a concrete `run`, bounded-exhaustive `explore`, `replay` with verdicts, and the witness minimizer. Its outcomes are model gaps, deadlocks, illegal writes, zero-time cycles, bound exceeded and normal ends.
 
 **It never:** reads source code; depends on `mentalc` (models arrive as files); does I/O, reads the clock or entropy, or spawns threads in its core; hides a reduction inside the step function.
 
@@ -24,9 +24,9 @@ mentalvm/
     minimize.rs     the witness minimizer
     run.rs          run files (JSON), the model hash and witness file names; the CLI writes them
     trace.rs        one step per line with typed causes
-    cli.rs          arguments and stdout                                     [edge: fs, stdio]
-    main.rs         thin CLI: reads files, sets the exit code                [edge: fs, stdio]
-  tests/            corpus/{bug,correct}/<name>/, cli.rs, determinism.rs, replay.rs, report_jobs.rs
+    cli.rs          arguments, `.mental/` and run files, stdout              [edge: fs, stdio]
+    main.rs         thin CLI: the current directory, the error, the exit code [edge: stdio]
+  tests/            corpus/{bug,correct}/<name>/, cli.rs, corpus.rs, determinism.rs, report_jobs.rs
 ```
 
 The layout follows milestone 5's design ([specification](../alpha/features/2026-12-10-milestone-5-run/specification.md#mentalvm)). `load.rs` is the one boundary that turns the files into typed data, so the step trusts what it reads. `search.rs` is named for the job `mentalvm search` does. The configuration, choices and outcomes live beside the step that makes them until their size asks for their own files. `trace.rs` keeps the trace's rendering apart from the run files.
@@ -52,7 +52,7 @@ pub fn minimize(m: &Program, schedule: &[Choice], violation: &Violation, bounds:
 | workspace | `model` |
 | normal | `serde`, `serde_json` (the model's records, a diagnostic's code, run files, reports) |
 | normal, used by the binary | `clap` (derive), `anyhow` |
-| dev | `insta`, `proptest`; `model` with the `testkit` feature |
+| dev | `insta`, `insta-cmd`, `proptest`, `tempfile`; `model` with the `testkit` feature |
 
 There is no `cli` feature yet. The WebAssembly build waits for a viewer (the viewer was deleted, spec 13, Later), so nothing builds the core without the CLI. The library keeps no file, clock, thread or environment access outside `cli.rs` and `main.rs`, which the reviewer checks; the feature comes back with the WebAssembly job (V16). No `rand`, no hashing crate, no persistent-collection crate (`im`, `rpds`).
 
@@ -122,14 +122,14 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V9. Bounded DFS with an exact visited set
 
-- **Rule:** bounded-exhaustive search is a single-threaded, stateful DFS over cloned configurations with an exact visited set (a `BTreeMap` of full keys, each marked while on the current path). The visited key includes the budgets used (sends, duplicates, preemptions); depth stays out, as the depth cap ends the whole search instead of pruning a path. No fingerprints in version one; if they ever come, they hash a canonical serialization with blake3 and the exact mode stays as a test oracle.
+- **Rule:** bounded-exhaustive search is a single-threaded, stateful DFS over cloned configurations with an exact visited set (a `BTreeMap` of full keys, each marked while on the current path). The visited key includes the budgets used (sends, duplicates, preemptions) and the activation that ran last, which decides whether a choice preempts; depth stays out, as the depth cap ends the whole search instead of pruning a path. No fingerprints in version one; if they ever come, they hash a canonical serialization with blake3 and the exact mode stays as a test oracle.
 - **Why:** sound by construction, deterministic, no collision analysis; budgets in the key avoid pruning a state first reached with less budget left.
 - **Source:** [PEx `StateCachingMode` Exact][pex-caching]; [Stateright `dfs.rs`][sr-dfs] (depth outside the key); [TLC collision reporting][tlc-fp].
 - **Enforced by:** pinned state counts ([V24](#v24-properties-and-pinned-counts)); a test model where pruning without budgets would miss a violation.
 
 #### V10. Preemptions are counted as loom counts them
 
-- **Rule:** a preemption is a `Sched` or `Pick` choice of another activation, or a delivery, while the current one can still step (it neither waits for an outside call's answer nor for a lock another activation holds); the first choice tried is always the non-preempting one.
+- **Rule:** a preemption is a `Sched` or `Pick` choice that moves another activation than the one that ran last, or a `Sched` choice that delivers a queued message, while the one that ran last can still step: it neither waits for an outside call's answer nor for a lock another activation holds. A switch at a wait or at an activation's end is free, and `Env` and `Data` choices never preempt. The first choice tried is always the non-preempting one.
 - **Why:** matches the spec's bounds language ("1 preemption") and finds witnesses with the fewest preemptions first.
 - **Source:** [loom `execution.rs` L163-L200][loom-exec].
 - **Enforced by:** unit tests on the counter; the report-jobs witness shows exactly one preemption.
@@ -176,7 +176,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 - **Rule:** the library builds for `wasm32-unknown-unknown` with no file system, clock, thread or environment access; bounds replace time limits; the CLI's dependencies are behind the `cli` feature.
 - **Why:** spec 3 and 8: the viewer runs models in the browser. Stateright, Shuttle and loom all read environment variables or wall clocks in their checkers.
 - **Source:** [Shuttle `seed_from_env`][sh-pct]; [loom `LOOM_MAX_*`][loom-lib].
-- **Enforced by:** CI job `cargo build -p mentalvm --lib --no-default-features --target wasm32-unknown-unknown`; clippy `disallowed-methods` (G4).
+- **Enforced by:** waits for a viewer (spec 13, Later): until then there is no `cli` feature and no WebAssembly job, and the reviewer checks that the library keeps no file, clock, thread or environment access outside `cli.rs` and `main.rs`; clippy `disallowed-methods` (G4). With a viewer comes the CI job `cargo build -p mentalvm --lib --no-default-features --target wasm32-unknown-unknown`.
 
 #### V17. Run files are JSON
 
@@ -210,14 +210,14 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V21. Witnesses are checked by replay
 
-- **Rule:** an `assert_witness(program, schedule, bounds, violation)` helper in `replay/tests.rs` replays a witness and accepts it if every choice is `matched` and the run ends in that violation, the check the minimizer makes of its input and result; tests use it alongside snapshots, and search's tests also check that the bounds offer each choice of a witness.
+- **Rule:** `reproduce(program, schedule, bounds, violation)` in `minimize.rs` replays a witness and accepts it if every choice is `matched` and the run ends in that violation, the check the minimizer makes of its input and result; tests use it alongside snapshots, the corpus test on every witness search writes, and search's tests also check that the bounds offer each choice of a witness.
 - **Why:** a legitimate change in search order shows up as a reviewed snapshot diff, not as a false correctness failure.
 - **Source:** [Stateright `assert_discovery`, `checker.rs` L534-L560][sr-discovery].
-- **Enforced by:** the helper.
+- **Enforced by:** `reproduce`, in the minimizer and the corpus test.
 
 #### V22. Replay round trips gate CI
 
-- **Rule:** for every corpus witness, explore, serialize the run file, parse it, replay it: all choices `matched`, same outcome. report-jobs after the CAS fix replays the stored race schedule to `diverged` at the second activation's `reports/worker/beh:generate-report/n:claim`, and a fresh `explore` with the same bounds is clean; a deletion test yields `infeasible`.
+- **Rule:** for every corpus witness, explore, serialize the run file, parse it, replay it: all choices `matched`, same outcome. report-jobs after the row-lock fix (`with_for_update=True` on the claim's read) replays each stored claim-race schedule to `infeasible` at the second activation's read, and a fresh `explore` with the same bounds finds no claim race; a deletion test yields `infeasible`.
 - **Why:** spec 12.3 and F-S11; Shuttle's round-trip tests are `#[ignore]`d today because replay broke unnoticed.
 - **Source:** [Shuttle `tests/basic/replay.rs` L32-L51][sh-replay-tests].
 - **Enforced by:** CI; tidy test `no_should_panic_or_ignore`.
@@ -241,7 +241,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 - **Rule:** the replay and determinism tests also run on the WebAssembly target.
 - **Why:** release and wasm builds differ (overflow checks, `debug_assert!`, target); fingerprints or ordering that differ between native and wasm would break the viewer.
 - **Source:** [SQLite as-delivered testing][sqlite-testing].
-- **Enforced by:** CI job (wasmtime or wasm-bindgen-test runner; choose in the first spike).
+- **Enforced by:** waits for a viewer, with V16's WebAssembly job (wasmtime or wasm-bindgen-test runner; choose in the first spike).
 
 [sr-model]: https://github.com/stateright/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/lib.rs#L158-L179
 [sr-state]: https://github.com/stateright/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/actor/model_state.rs#L15-L23

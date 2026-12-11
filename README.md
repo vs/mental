@@ -62,8 +62,10 @@ cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc --
 cd mentalvm
 cargo fetch
 cargo test
-# run: add the command once the entry point exists
+cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search
 ```
+
+Run `mentalvm` in a project's root after `mentalc build` (above): `mentalvm search` tries every ordering within its bounds and writes a witness per violation to `.mental/runs/`, `mentalvm replay <run.json>` replays one with a verdict per choice, and `mentalvm run [<run.json>]` prints one run's trace. On report-jobs, search finds the claim race and the lost update ([spec 12](docs/specification/12-mentalvm.md#127-commands)).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.
 

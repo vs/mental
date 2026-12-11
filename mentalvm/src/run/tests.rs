@@ -429,7 +429,7 @@ fn from_json_refuses_a_bad_file_saying_where_and_what() {
 /// A run of each choice that holds a message, each message passed on from
 /// the client through a chain of `hops` activations of `add`. An
 /// `answer`'s activation and a row sit deepest in the file.
-fn chained(hops: usize) -> RunFile {
+pub(crate) fn chained(hops: usize) -> RunFile {
     let of_add = |from| ActivationId {
         port: id(ADD),
         message: MessageId {

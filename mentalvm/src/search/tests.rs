@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::load::{ActorKind, Decision, Does};
-use crate::replay::tests::assert_witness;
+use crate::minimize::reproduce;
 use crate::step::tests::{
     ASK, CREATE, JOBS, Model, RUN, STATUS, asking, at, claim, claim_then_upload, condition,
     crossing, guarded, id, insert, is, label, last, locking, member, node, pipeline, read, scan,
@@ -58,7 +58,10 @@ fn witness(report: &Report) -> Vec<String> {
 /// its choices.
 fn assert_witnesses(program: &Program, report: &Report) {
     for (violation, witness) in &report.violations {
-        assert_witness(program, witness, &report.bounds, violation);
+        assert_eq!(
+            reproduce(program, witness, &report.bounds, violation),
+            Ok(())
+        );
         let mut config = initial(program);
         for choice in witness {
             assert!(offered(program, &report.bounds, &config).contains(choice));

@@ -258,4 +258,4 @@ fn decision_of(choice: &Choice) -> Option<Choice> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

@@ -10,18 +10,6 @@ use crate::step::tests::{
 };
 use crate::trace::render;
 
-/// Replays `schedule` within `bounds` and checks that every choice matches
-/// and that the run ends in `violation` (V21).
-#[track_caller]
-pub(crate) fn assert_witness(
-    program: &Program,
-    schedule: &[Choice],
-    bounds: &Bounds,
-    violation: &Violation,
-) {
-    assert_eq!(reproduce(program, schedule, bounds, violation), Ok(()));
-}
-
 /// The choices of a run that fires the choices labeled `wants`.
 fn schedule(program: &Program, wants: &[&str]) -> Vec<Choice> {
     let mut run = Run::new(program);
@@ -70,7 +58,10 @@ fn witness_matches_on_its_own_model() {
     let replayed = replay(&program, &witness, &Bounds::acceptance());
 
     assert_eq!(replayed.steps.len(), witness.len());
-    assert_witness(&program, &witness, &Bounds::acceptance(), &violation);
+    assert_eq!(
+        reproduce(&program, &witness, &Bounds::acceptance(), &violation),
+        Ok(())
+    );
 }
 
 #[test]

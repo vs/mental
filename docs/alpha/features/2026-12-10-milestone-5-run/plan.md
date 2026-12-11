@@ -373,7 +373,7 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
   - change `mentalvm/src/main.rs`, `CLAUDE.md` (mentalvm's `run` row), `CONTRIBUTING.md` (Exceptions rows for `mentalvm/src/main.rs`: `clippy::print_stderr` and `clippy::exit`; for `mentalvm/src/cli.rs`: `clippy::print_stdout`, as `mentalc`'s), `docs/specification/12-mentalvm.md`, `docs/guidelines/mentalvm.md`, `README.md`.
 - **Interfaces:**
   - consumes Tasks 5–11;
-  - produces `mentalvm run [<run.json>]`, `mentalvm search [--requests N --schedule-firings N --commands N --activations-per-port N --duplicates N --preemptions N --turns N --retries N --max-depth N --max-configurations N]` and `mentalvm replay <run.json>`;
+  - produces `mentalvm run [<run.json>]`, `mentalvm search [--requests N --schedule-firings N --commands N --activations-per-port N --duplicates N --preemptions N --turns N --retries N --max-depth N --max-configurations N --max-rounds N]` and `mentalvm replay <run.json>`;
   - each is run in the project's root and reads `.mental/model/`;
   - search writes witnesses to `.mental/runs/<witness_file_name>`, through a temporary file and a rename, and first removes the witnesses of the last search.
 - **Steps:**

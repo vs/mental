@@ -291,6 +291,14 @@ The summary must agree with the full graph; a check enforces it.
 
 **Choice.** A point where more than one thing could happen next: which activation moves, whether a message is duplicated or lost, what an outside service answers, which class an unbound input belongs to.
 
+**Outside call.** A send that leaves the model and waits for its answer: a `request` node, or an effect on a `named` or `config` target, such as the worker's S3 upload. The answer, a return or one of the call's raises, is a choice of the outside.
+
+**Schedule point.** A place where a run may switch to another activation: every store read, write and flush, every send and outside call, and every lock request.
+
+**Preemption.** A switch away from the activation that ran last while it could still step: another activation moves, or a queued message is delivered. A switch while it waits (for an outside call's answer or for a lock) or after it ends is free. Search bounds the number of preemptions in a run. *Example:* the duplicate delivery that starts a second `generate_report` while the first has read `PENDING` but not yet written `RUNNING` is the claim race's one preemption.
+
+**Turn.** One pass through a loop's body. A loop whose body writes or sends turns once for each row its activation holds; any other loop's turns are choices, and search bounds them.
+
 **Scheduler and schedule.** The scheduler makes every choice. The schedule is the recorded list of the choices made. Replaying a schedule reproduces the run.
 
 **Binding.** What a run fixes before it starts: the input classes, the values of predicates the scenario pins down, and the selected variants.
@@ -299,13 +307,13 @@ The summary must agree with the full graph; a check enforces it.
 
 **Strategy.** How the choices of a run are made. *Concrete:* everything is bound, one trace. *Bounded-exhaustive:* every schedule within stated bounds is tried. *Replay:* a stored schedule decides. Symbolic and sampled runs are Later.
 
-**Bounds.** The limits of an exhaustive search: number of requests, activations of a port at once, duplicated messages, preemptions, depth. Results always state their bounds.
+**Bounds.** The limits of an exhaustive search: number of requests, activations of a port at once, duplicated messages, preemptions, turns, depth. Results always state their bounds.
 
 **Fork.** A choice shown as a branching point in a trace; the side not taken can be taken later by flipping it.
 
 **Witness.** A shortest run found by search that reaches a bad state, with its schedule, so it can be replayed. *Example:* the run in which two activations of `generate_report` both read `PENDING` before either writes `RUNNING`.
 
-**Stuck outcome.** Why a run cannot continue: a **model gap** (a message nothing handles), a **deadlock**, an **illegal write**, or a **zero-time cycle**.
+**Stuck outcome.** Why a run cannot continue: a **model gap** (a message nothing handles, or a write to a state variable while the activation holds no row of the write's store), a **deadlock**, an **illegal write**, or a **zero-time cycle**.
 
 **Bound exceeded.** The result when one of the tool's own hard caps is hit (search depth, minimizer rounds, a fixpoint). It says nothing about the model and is never reported as "none within these bounds".
 
@@ -317,7 +325,9 @@ The summary must agree with the full graph; a check enforces it.
 
 **Macro step.** One step that stands for several smaller ones: a whole activation, a summary case, a collapsed segment. A macro step must agree with its expansion.
 
-**Replay verdict.** The result of replaying a stored schedule on a changed model, per choice: *matched*, *infeasible* (the choice no longer exists) or *diverged*.
+**Replay verdict.** The result of replaying a stored schedule on a changed model, per choice: *matched*, *infeasible* or *diverged* (the choice no longer lines up with the run: its kind or place is gone, the run ended before it, or it was the last and the run goes on after it).
+
+**Infeasible.** The replay verdict of a stored choice whose place the run still reaches, but which the changed model does not allow there: it decides with other values, its activation waits for a lock another one holds, or it redelivers a message still held. *Example:* after the claim takes a row lock, the second activation's read in the stored race schedule is infeasible: it now waits for the lock.
 
 **Property.** *Later.* A statement about every run that a search or a prover checks, written in one level's words. *Safety* says nothing bad happens ("at most one worker holds a report"); *liveness* says something good eventually happens ("every requested report ends `DONE` or `FAILED`"). Some properties follow from the model's form and need nobody to write them: no deadlock, no illegal write, no message nothing handles. The others are `property` records, proposed by the LLM or written by a person, and accepted by a person. An *invariant* is a safety property about state.
 

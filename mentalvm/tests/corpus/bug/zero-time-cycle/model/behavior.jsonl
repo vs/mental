@@ -1,0 +1,1 @@
+{"id":"t/api/beh:poll","port":"t/api/port:poll","nodes":[{"id":"t/api/beh:poll/n:loop","kind":"loop","obligation":"t/unit:t/ob:poll-loop","decides":["t/api/pred:poll-loop-turns"]}],"edges":[{"to":"t/api/beh:poll/n:loop"},{"from":"t/api/beh:poll/n:loop","when":"iterate"},{"from":"t/api/beh:poll/n:loop","to":"t/api/beh:poll/n:loop","when":"done"}]}

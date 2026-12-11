@@ -16,10 +16,13 @@ mental-model = { path = "../model" }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+anyhow.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+insta-cmd.workspace = true
 proptest.workspace = true
+tempfile.workspace = true

@@ -1082,12 +1082,15 @@ dependencies = [
 name = "mental-mentalvm"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "clap",
  "insta",
+ "insta-cmd",
  "mental-model",
  "proptest",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

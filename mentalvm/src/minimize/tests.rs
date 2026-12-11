@@ -196,9 +196,11 @@ fn schedule_that_does_not_replay_to_its_violation_is_not_reproduced() {
     assert_eq!((verdicts, outcome), (&matched, &None));
     assert!(
         (error.to_string()).starts_with(&format!(
-            "the witness does not replay to {:?}: its verdicts are {verdicts:?} and its run \
-             ends in None; ",
-            done_from("RUNNING")
+            "the witness does not replay to {}: {} of {} choices matched and the run goes on \
+             past its schedule; ",
+            done_from("RUNNING"),
+            unfinished.len() - 1,
+            unfinished.len()
         )),
         "{error}"
     );

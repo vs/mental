@@ -2,10 +2,11 @@
 //! causes.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
 use mental_model::{External, Id, TransitionFrom, Written};
 
+use crate::search::{OutcomeKind, Violation};
 use crate::step::{ActivationId, Answer, Cap, Choice, Env, Gap, MessageId, Outcome, RowId, Sched};
 
 /// One fired choice: the activation it stepped, the node that activation
@@ -311,33 +312,17 @@ impl Names {
 
     fn outcome(&mut self, outcome: &Outcome) -> String {
         match outcome {
-            Outcome::IllegalWrite {
-                var,
-                from: was,
-                to,
-                by,
-            } => format!(
-                "illegal write {} {}->{} by {}",
-                slug(var),
-                from(was),
-                value(to.as_ref()),
-                slug(by)
-            ),
             Outcome::ModelGap(Gap::Unwired { message, port }) => format!(
                 "model gap: {} to {} has no wire",
                 self.messages.name(message),
                 slug(port)
             ),
-            Outcome::ModelGap(Gap::Rowless { var, by }) => {
-                format!("model gap: {} writes {} on no row", slug(by), slug(var))
-            }
             Outcome::Deadlock { waiting } => {
                 let waiting: Vec<String> = (waiting.iter())
                     .map(|activation| self.activations.name(activation))
                     .collect();
                 format!("deadlock: {} wait", waiting.join(", "))
             }
-            Outcome::ZeroTimeCycle => "zero-time cycle".to_owned(),
             Outcome::BoundExceeded { cap } => format!(
                 "bound exceeded: {}",
                 match cap {
@@ -347,7 +332,71 @@ impl Names {
                 }
             ),
             Outcome::Normal => "normal".to_owned(),
+            Outcome::IllegalWrite { .. }
+            | Outcome::ModelGap(Gap::Rowless { .. })
+            | Outcome::ZeroTimeCycle => Violation::of(outcome)
+                .expect("an illegal write, a rowless write and a zero-time cycle are violations")
+                .to_string(),
         }
+    }
+}
+
+/// A violation in the trace's words, with `?` for a part it lacks.
+impl fmt::Display for Violation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fn id(id: Option<&Id>) -> &str {
+            id.map_or("?", slug)
+        }
+        let Violation {
+            kind,
+            var,
+            from: was,
+            to,
+            by,
+        } = self;
+        match (kind, var) {
+            (OutcomeKind::IllegalWrite, _) => write!(
+                f,
+                "illegal write {} {}->{} by {}",
+                id(var.as_ref()),
+                was.as_ref().map_or("?", from),
+                value(to.as_ref()),
+                id(by.as_ref())
+            ),
+            (OutcomeKind::ModelGap, Some(var)) => write!(
+                f,
+                "model gap: {} writes {} on no row",
+                id(by.as_ref()),
+                slug(var)
+            ),
+            (OutcomeKind::ModelGap, None) => {
+                write!(
+                    f,
+                    "model gap: a send through {} has no wire",
+                    id(by.as_ref())
+                )
+            }
+            (OutcomeKind::Deadlock, _) => f.write_str("deadlock"),
+            (OutcomeKind::ZeroTimeCycle, _) => f.write_str("zero-time cycle"),
+        }
+    }
+}
+
+/// How a run ended, as a sentence: its outcome, and the flag that lets it
+/// go further when a hard cap ended it.
+pub(crate) fn ending(outcome: Option<&Outcome>) -> String {
+    match outcome {
+        None => "the run goes on past its schedule".to_owned(),
+        Some(Outcome::Normal) => "the run ends normally: no choice is offered".to_owned(),
+        Some(capped @ Outcome::BoundExceeded { cap }) => format!(
+            "the run ends in {}; raise {}",
+            Names::default().outcome(capped),
+            cap.flag()
+        ),
+        Some(violated) => format!(
+            "the run ends in {}",
+            Violation::of(violated).expect("every other outcome is a violation")
+        ),
     }
 }
 

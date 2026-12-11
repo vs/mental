@@ -7,6 +7,7 @@ use crate::load::Program;
 use crate::replay::{Verdict, fill, replay};
 use crate::search::{Bounds, Violation};
 use crate::step::{Cap, Choice, Outcome};
+use crate::trace::ending;
 
 /// Why `minimize` gives no fixpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,10 +33,14 @@ impl fmt::Display for MinimizeError {
                 outcome,
             } => write!(
                 f,
-                "the witness does not replay to {violation:?}: its verdicts are {verdicts:?} and \
-                 its run ends in {outcome:?}; the minimizer takes only a schedule that replays to \
-                 its violation: replay it to see where it diverges, and report a witness search \
-                 found as a mentalvm bug"
+                "the witness does not replay to {violation}: {} of {} choices matched and {}; \
+                 the minimizer takes only a schedule that replays to its violation: replay it to \
+                 see where it diverges, and report a witness search found as a mentalvm bug",
+                (verdicts.iter())
+                    .filter(|verdict| **verdict == Verdict::Matched)
+                    .count(),
+                verdicts.len(),
+                ending(outcome.as_deref())
             ),
             MinimizeError::Exceeded { best } => write!(
                 f,
@@ -100,7 +105,11 @@ pub fn minimize(
 
 /// Replays `schedule`: every choice must match and the run end in
 /// `violation` (V21).
-pub(crate) fn reproduce(
+///
+/// # Errors
+///
+/// `NotReproduced` with the verdicts and the outcome when it does not.
+pub fn reproduce(
     program: &Program,
     schedule: &[Choice],
     bounds: &Bounds,

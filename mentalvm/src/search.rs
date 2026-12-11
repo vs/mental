@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use clap::Args;
 use mental_model::{Id, TransitionFrom, Written};
 use serde::{Deserialize, Serialize};
 
@@ -14,31 +15,43 @@ use crate::step::{
 };
 
 /// How far search goes: the search bounds remove the choices that would
-/// pass them, and the hard caps end the search.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// pass them, and the hard caps end the search. Each is a flag of
+/// `mentalvm search`, which defaults to its [`Bounds::acceptance`] value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Args)]
 #[serde(deny_unknown_fields)]
 pub struct Bounds {
     /// A client's sends.
+    #[arg(long, default_value_t = Bounds::acceptance().requests)]
     pub requests: u32,
     /// A clock's sends.
+    #[arg(long, default_value_t = Bounds::acceptance().schedule_firings)]
     pub schedule_firings: u32,
     /// An operator's sends.
+    #[arg(long, default_value_t = Bounds::acceptance().commands)]
     pub commands: u32,
     /// The activations of one port alive at once.
+    #[arg(long, default_value_t = Bounds::acceptance().activations_per_port)]
     pub activations_per_port: u32,
     /// Redeliveries, of all messages together.
+    #[arg(long, default_value_t = Bounds::acceptance().duplicates)]
     pub duplicates: u32,
     /// Choices that switch away from an activation that could step on.
+    #[arg(long, default_value_t = Bounds::acceptance().preemptions)]
     pub preemptions: u32,
     /// An activation's turns of one loop that does not turn once per row.
+    #[arg(long, default_value_t = Bounds::acceptance().turns)]
     pub turns: u32,
     /// The sends back to its own port in a message's line of senders.
+    #[arg(long, default_value_t = Bounds::acceptance().retries)]
     pub retries: u32,
     /// The choices on one path.
+    #[arg(long, default_value_t = Bounds::acceptance().max_depth)]
     pub max_depth: u32,
     /// The configurations explored.
+    #[arg(long, default_value_t = Bounds::acceptance().max_configurations)]
     pub max_configurations: u64,
     /// The minimizer's rounds over one witness.
+    #[arg(long, default_value_t = Bounds::acceptance().max_rounds)]
     pub max_rounds: u32,
 }
 

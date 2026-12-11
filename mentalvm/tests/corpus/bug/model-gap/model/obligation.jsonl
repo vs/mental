@@ -1,0 +1,4 @@
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-is-none","in":{"module":"app.tasks","name":"generate_report"},"kind":"condition","text":"report is None","source":"extractor"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-condition-report-status-reportstatus-pending-0","in":{"module":"app.tasks","name":"generate_report"},"kind":"condition","text":"report.status != ReportStatus.PENDING","compares":{"store":{"class":{"module":"app.models","name":"Report"},"field":"status"},"op":"ne","values":[{"member":{"module":"app.models","name":"ReportStatus.PENDING"}}]},"source":"extractor"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-exit-return-0","in":{"module":"app.tasks","name":"generate_report"},"kind":"exit","source":"extractor"}
+{"id":"reports/unit:reports/ob:app-tasks-generate-report-handler-clienterror","in":{"module":"app.tasks","name":"generate_report"},"kind":"handler","source":"extractor"}

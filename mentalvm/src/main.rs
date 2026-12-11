@@ -1,37 +1,22 @@
-//! `mentalvm`: runs the model `mentalc build` wrote. Only the command names
-//! and `--help` exist so far; each command exits 2 saying it is not built.
+//! `mentalvm`: parses the arguments, runs the command in the current
+//! directory, and reports a failure of the tool itself with exit code 2.
 
-use clap::error::ErrorKind;
-use clap::{CommandFactory, Parser, Subcommand};
+use std::io;
+use std::process::ExitCode;
 
-/// Runs the model `mentalc build` wrote.
-#[derive(Parser)]
-#[command(name = "mentalvm", version)]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
-}
+use anyhow::Context;
+use clap::Parser;
+use mentalvm::Cli;
 
-#[derive(Subcommand)]
-enum Command {
-    /// Follow a stored run, or else the first enabled choice each time
-    Run,
-    /// Search every ordering within the bounds for a violation
-    Search,
-    /// Give each choice of a stored run its verdict on the current model
-    Replay,
-}
-
-fn main() {
-    let name = match Cli::parse().command {
-        Command::Run => "run",
-        Command::Search => "search",
-        Command::Replay => "replay",
-    };
-    Cli::command()
-        .error(
-            ErrorKind::InvalidSubcommand,
-            format!("`mentalvm {name}` is not built yet"),
-        )
-        .exit()
+fn main() -> ExitCode {
+    let ran = std::env::current_dir()
+        .context("cannot read the current directory")
+        .and_then(|dir| mentalvm::execute(&Cli::parse(), &dir, &mut io::stdout().lock()));
+    match ran {
+        Ok(status) => ExitCode::from(status.code()),
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::from(2)
+        }
+    }
 }
