@@ -63,6 +63,8 @@ pub struct Config {
     pub(crate) budgets: Budgets,
     /// The activation the last `sched` choice ran, while it lives.
     pub(crate) last: Option<ActivationId>,
+    /// Each locked row's holder.
+    pub(crate) locks: BTreeMap<RowId, ActivationId>,
 }
 
 /// A wire's messages, each with the row it carries: queued until delivered,
@@ -107,6 +109,9 @@ pub(crate) struct Activation {
     answer: Option<Answer>,
     /// At an outside call, until its answer.
     waiting: bool,
+    /// The rows a locked read or a flush still needs, in row order; it waits
+    /// for the first while another activation holds it.
+    locking: Vec<RowId>,
     turns: u32,
     /// The next row of each per-row loop it is in.
     loops: BTreeMap<Id, usize>,
@@ -135,6 +140,11 @@ pub enum Choice {
         activation: ActivationId,
         turn: u32,
         value: Written,
+    },
+    /// Which activation waiting for a free row's lock gets it.
+    Pick {
+        row: RowId,
+        activation: ActivationId,
     },
 }
 
@@ -222,6 +232,7 @@ pub fn initial(program: &Program) -> Config {
             .collect(),
         budgets: Budgets::default(),
         last: None,
+        locks: BTreeMap::new(),
     }
 }
 
@@ -246,6 +257,13 @@ pub fn enabled(program: &Program, config: &Config) -> Vec<Choice> {
         }
     }
     for (id, act) in &config.activations {
+        if let Some(row) = act.locking.first() {
+            if !config.locks.contains_key(row) {
+                let (row, activation) = (row.clone(), id.clone());
+                choices.push(Choice::Pick { row, activation });
+            }
+            continue;
+        }
         let node = &program.flows[&id.port].nodes[&act.node];
         let answers = act.waiting
             || (act.answer.is_none()
@@ -316,7 +334,8 @@ pub fn fire(program: &Program, config: &Config, choice: &Choice) -> Fired {
 }
 
 /// Whether `choice` switches away from the activation that ran last while it
-/// can still step: a `sched` choice of another activation, or a delivery.
+/// can still step: a `sched` or `pick` choice of another activation, or a
+/// delivery.
 ///
 /// # Panics
 ///
@@ -329,9 +348,14 @@ pub fn is_preemption(config: &Config, choice: &Choice) -> bool {
     };
     let current =
         (config.activations.get(last)).expect("`last` names a live activation: its end clears it");
+    let locked_out = (current.locking.first()).is_some_and(|row| config.locks.contains_key(row));
     !current.waiting
+        && !locked_out
         && match choice {
-            Choice::Sched(Sched::Move(other)) => other != last,
+            Choice::Sched(Sched::Move(other))
+            | Choice::Pick {
+                activation: other, ..
+            } => other != last,
             Choice::Sched(Sched::Deliver(_)) => true,
             Choice::Env(_) | Choice::Data { .. } => false,
         }
@@ -339,7 +363,8 @@ pub fn is_preemption(config: &Config, choice: &Choice) -> bool {
 
 /// The `data` choice an activation waits for at a node: the predicate it
 /// decides (`None`: a write's value), the row a read's filter is decided
-/// for, and the values it can take.
+/// for, and the values it can take. A read waiting for its locks wants
+/// none: it decided its filters for the rows it selected before it waited.
 struct Want<'a> {
     predicate: Option<&'a Id>,
     row: Option<RowId>,
@@ -358,7 +383,7 @@ fn wanted<'a>(
         values: vec![truth(false), truth(true)],
     };
     match does {
-        Does::Read { store, filters, .. } => {
+        Does::Read { store, filters, .. } if act.locking.is_empty() => {
             (stores.get(store).into_iter().flatten()).find_map(|(id, row)| {
                 Some(truths(
                     filter(act, filters, id, row).err()?,
@@ -465,7 +490,7 @@ impl Firing<'_> {
     /// Fires `choice`, giving the activation it steps and the node it was at.
     fn fire(&mut self, choice: &Choice) -> (Option<ActivationId>, Option<Id>, Result<(), Halt>) {
         match choice {
-            Choice::Sched(Sched::Move(id)) => {
+            Choice::Sched(Sched::Move(id)) | Choice::Pick { activation: id, .. } => {
                 self.config.last = Some(id.clone());
                 let act = self.take(id);
                 let node = act.node.clone();
@@ -625,6 +650,7 @@ impl Firing<'_> {
                     chosen: None,
                     answer: None,
                     waiting: false,
+                    locking: Vec::new(),
                     turns: 0,
                     loops: BTreeMap::new(),
                     sent: BTreeMap::new(),
@@ -641,7 +667,7 @@ impl Firing<'_> {
 
     /// Runs `act` until it stops at a choice or ends: first out of its node
     /// by `leave`, if given; through the schedule point it is at when `go`
-    /// (a move); and through every node no choice decides.
+    /// (a move or a pick); and through every node no choice decides.
     fn advance(
         &mut self,
         id: &ActivationId,
@@ -683,8 +709,11 @@ impl Firing<'_> {
                     store,
                     by_key,
                     filters,
+                    lock,
                 } => {
-                    self.read(&mut act, store, *by_key, filters);
+                    if !self.read(id, &mut act, store, *by_key, filters, *lock)? {
+                        break;
+                    }
                     None
                 }
                 Does::Write {
@@ -703,7 +732,9 @@ impl Firing<'_> {
                     None
                 }
                 Does::Flush => {
-                    self.flush(&mut act)?;
+                    if !self.flush(id, &mut act)? {
+                        break;
+                    }
                     None
                 }
                 Does::Send { port } => {
@@ -794,16 +825,28 @@ impl Firing<'_> {
         turn
     }
 
-    /// Holds the activation's row by key, or else every committed row its
-    /// filters hold for, and sees each with its own pending writes.
-    fn read(&mut self, act: &mut Activation, store: &Id, by_key: bool, filters: &[(Id, Decision)]) {
+    /// The committed rows a read selects: the activation's row by key, or
+    /// else every row its filters hold for; with a `holder`, only the rows it
+    /// locks, each checked again as it is now committed.
+    fn selected(
+        &self,
+        holder: Option<&ActivationId>,
+        act: &Activation,
+        store: &Id,
+        by_key: bool,
+        filters: &[(Id, Decision)],
+    ) -> Vec<RowId> {
         let rows = self.config.stores.get(store);
+        let locked =
+            |row: &RowId| holder.is_none_or(|holder| self.config.locks.get(row) == Some(holder));
         let matches = |(id, row): &(&RowId, &Row)| {
-            filter(act, filters, id, row).expect("a read runs once it wants no data choice")
+            locked(id)
+                && filter(act, filters, id, row)
+                    .expect("a read runs once it wants no data choice, and a lock is taken only on a row it selected")
         };
-        act.held = if by_key {
+        if by_key {
             (act.row.iter())
-                .filter(|row| rows.is_some_and(|rows| rows.contains_key(*row)))
+                .filter(|row| rows.is_some_and(|rows| rows.contains_key(*row)) && locked(row))
                 .cloned()
                 .collect()
         } else {
@@ -811,7 +854,31 @@ impl Firing<'_> {
                 .filter(matches)
                 .map(|(id, _)| id.clone())
                 .collect()
-        };
+        }
+    }
+
+    /// Holds the rows a read selects, once it has their locks when it
+    /// locks, and sees each with the activation's own pending writes.
+    /// Whether it ran: a locked read waits for a row another holds.
+    fn read(
+        &mut self,
+        id: &ActivationId,
+        act: &mut Activation,
+        store: &Id,
+        by_key: bool,
+        filters: &[(Id, Decision)],
+        lock: bool,
+    ) -> Result<bool, Halt> {
+        if lock {
+            if act.locking.is_empty() {
+                act.locking = self.selected(None, act, store, by_key, filters);
+            }
+            if !self.lock(id, act, true)? {
+                return Ok(false);
+            }
+        }
+        act.held = self.selected(lock.then_some(id), act, store, by_key, filters);
+        let rows = self.config.stores.get(store);
         let mut seen = Vec::new();
         for id in &act.held {
             let mut row = rows.expect("a held row is a committed row of the store")[id].clone();
@@ -831,6 +898,49 @@ impl Firing<'_> {
             store: store.clone(),
             rows: seen,
         });
+        Ok(true)
+    }
+
+    /// Takes, when `take`, the locks the activation still needs, in row
+    /// order, until a row another activation holds: then it waits for that
+    /// row, and the run ends in deadlock when the wait closes a cycle of
+    /// waits. Whether it has every row it needs.
+    fn lock(&mut self, id: &ActivationId, act: &mut Activation, take: bool) -> Result<bool, Halt> {
+        let locks = &mut self.config.locks;
+        let free = (act.locking.iter())
+            .take_while(|row| locks.get(*row).is_none_or(|holder| holder == id))
+            .count();
+        for row in act.locking.drain(..free) {
+            if take && locks.insert(row.clone(), id.clone()).is_none() {
+                self.events.push(Event::Lock { row });
+            }
+        }
+        let Some(row) = act.locking.first() else {
+            return Ok(true);
+        };
+        let holder = locks[row].clone();
+        let (row, mut next) = (row.clone(), holder.clone());
+        self.events.push(Event::Wait { row, holder });
+        let mut waiting = BTreeSet::from([id.clone()]);
+        while next != *id {
+            assert!(
+                waiting.insert(next.clone()),
+                "each cycle of waits ends the run as it closes"
+            );
+            let waits = self.config.activations[&next].locking.first();
+            let Some(holder) = waits.and_then(|row| self.config.locks.get(row)) else {
+                return Ok(false);
+            };
+            next = holder.clone();
+        }
+        Err(Box::new(Outcome::Deadlock { waiting }))
+    }
+
+    /// Releases every lock the activation holds.
+    fn release(&mut self, id: &ActivationId) {
+        let released = self.config.locks.extract_if(.., |_, holder| holder == id);
+        self.events
+            .extend(released.map(|(row, _)| Event::Release { row }));
     }
 
     /// A new row, pending with the values the insert gives, and touched.
@@ -905,8 +1015,14 @@ impl Firing<'_> {
     }
 
     /// Commits the pending writes, each checked against its machine from the
-    /// row's committed value.
-    fn flush(&mut self, act: &mut Activation) -> Result<(), Halt> {
+    /// row's committed value, then releases every lock the activation holds.
+    /// Whether it ran: it waits while another activation locks a row it
+    /// writes.
+    fn flush(&mut self, id: &ActivationId, act: &mut Activation) -> Result<bool, Halt> {
+        act.locking = act.pending.keys().cloned().collect();
+        if !self.lock(id, act, false)? {
+            return Ok(false);
+        }
         for (row, pending) in std::mem::take(&mut act.pending) {
             let committed = (self.config.stores.entry(pending.store).or_default())
                 .entry(row.clone())
@@ -928,7 +1044,8 @@ impl Firing<'_> {
             }
             self.events.push(Event::Commit { row, changes });
         }
-        Ok(())
+        self.release(id);
+        Ok(true)
     }
 
     /// Queues a message carrying the activation's row on the wire leaving
@@ -964,8 +1081,8 @@ impl Firing<'_> {
         Ok(())
     }
 
-    /// Ends an activation: drops its pending writes and acknowledges the
-    /// message it holds.
+    /// Ends an activation: drops its pending writes, releases its locks and
+    /// acknowledges the message it holds.
     fn end(&mut self, id: &ActivationId, wire: Option<&Id>, raised: bool, rollback: bool) {
         if let Some(wire) = wire {
             let channel =
@@ -976,6 +1093,7 @@ impl Firing<'_> {
             );
         }
         self.config.last.take_if(|last| *last == *id);
+        self.release(id);
         self.events.push(Event::End {
             raised,
             rollback,

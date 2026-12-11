@@ -72,7 +72,7 @@ A new crate and binary, `mentalvm/`, depending on `model` only.
 
 - **Stores** hold rows, each with its state variables' committed values. An insert makes a row, named by its creating step. A message carries the row its sender last touched; a read by key takes the message's row; a read with filters holds the rows whose state-variable filters match.
 - **Activations:** the port, the current node, the rows held, the view of each (what was read plus its own pending writes), the pending writes, the locks held, the predicates decided, and the step that caused it. An activation is named causally: (port, the message that started it).
-- **Locks:** row → the activation holding it. A read with `lock` takes the row's lock; an activation whose locked read or flush touches a row another activation has locked waits. A flush and the activation's end release every lock it holds. When a locked query gets its lock, it re-checks its filter on the committed row, as Postgres READ COMMITTED does. When a lock is released and several activations wait for it, a `pick` choice says which gets it.
+- **Locks:** row → the activation holding it. A read with `lock` takes the row's lock; an activation whose locked read or flush touches a row another activation has locked waits. A flush and the activation's end release every lock it holds. When a locked query gets its lock, it re-checks its filter on the committed row, as Postgres READ COMMITTED does; a row the re-check drops stays locked until the flush or the end. A waiter gets a free row's lock by a `pick` choice, even when it waits alone, so the grant is its own step; when several activations wait for it, the `pick` says which gets it. A flush takes no lock: it waits for a row it writes that another activation has locked, then commits and releases in its one step.
 - **Transactions:** a `flush` node is one step that writes the activation's pending writes, checks each against its machine (from the row's committed value, to the written one), commits them and releases its locks. The SQLAlchemy pack maps both `Session.commit` and `Session.flush` to this one effect (`packs/python/sqlalchemy.toml:77-82`), and spec 6 says a flush ends the transaction. An exception that ends the activation drops its pending writes and releases its locks.
 - **Isolation:** the step models READ COMMITTED only. Load refuses a model whose isolation setting says another level (F6).
 - **Outside calls:** a `request` node, and any effect on a `named` target, sends to the outside and waits. The answer is an `env` choice: a return, or one of the call's `raises`. A send to a `named` target leaves the model and expects no answer. Because an activation waiting on an answer cannot step, a switch away from it is free.
@@ -131,7 +131,7 @@ A search bound removes the choices that would exceed it: at the turn bound, only
 | Outcome | When |
 |---|---|
 | model gap | a message that no case handles, or a write to a tracked variable while the activation holds no row of the write's store |
-| deadlock | activations waiting on each other's locks, with nothing else enabled |
+| deadlock | activations waiting on each other's locks: the wait that closes the cycle ends the run |
 | illegal write | a write whose transition its machine does not have |
 | zero-time cycle | a configuration revisited on the current path (V11) |
 | bound exceeded | a hard cap hit |
@@ -179,7 +179,7 @@ The test therefore appends a hand-written fixture, `mentalvm/tests/data/report-j
   - **Hard caps:** F9.
   - **The minimizer** never writes a witness it has not replayed (F10).
   - **Writes** never leave a half-written run file (F12).
-  - **Step invariants** are asserted: a lock is released only by its holder, a message is acknowledged once, every flushed write is checked against its machine.
+  - **Step invariants** are asserted: a message is acknowledged once, every flushed write is checked against its machine, and each cycle of waits ends the run as it closes. A lock is released only by its holder by construction: a release frees only the releasing activation's rows.
 - **Link's invariant:** stage 3 gives every entry a provided port (`extract/src/mechanical/entities.rs:191-226`), and a required port on an entry exists only for a send that resolved to an extracted entry. So link never misses, and stage 5 asserts that with an `expect` naming the invariant, not a diagnostic that no input could reach.
 
 ## Decisions
@@ -191,6 +191,9 @@ The test therefore appends a hand-written fixture, `mentalvm/tests/data/report-j
 | The fixes use row locks, not conditional updates | No stage 2 or 3 change, milestone 3 already tests the claim lock, and the interpreter needs locks anyway (`L` in spec 12.1) | owner, 2026-12-10 |
 | Stage 5 goes in `mentalc`, `mentalvm` reads files only | Link needs the packs; `fixed-crate-graph` forbids `mentalvm` reading them | mine: the only way the crate graph allows |
 | One spec for the whole milestone, with plan checkpoints | Stage 5 and `mentalvm` meet only at the acceptance test; splitting them would leave stage 5 with no consumer | mine |
+| A deadlock is found when a wait closes a cycle of waits, not when nothing else is enabled | Actors can always send in the step (bounds are search's), so "nothing else enabled" never holds; the activations of a cycle can never step again, so ending the run there loses nothing | mine, from task 7 |
+| A flush takes no lock of the rows it writes | It commits in its one step, so a lock it took would be released in the same step; the cost is that a deadlock between a flush of several rows and a locked read is not found, which report-jobs, flushing one row at a time, cannot show | mine, from task 7 |
+| A waiter gets a free row's lock by a `pick`, even alone; a row the re-check drops stays locked | The grant is the waiter's own step, so the trace and the preemption count see it; Postgres keeps the lock of a row its re-check skips until the transaction ends | mine, from task 7 |
 | A flush is one step that writes, commits and releases, and waits for a row another activation has locked | The pack maps `commit` and `flush` to one effect and spec 6 says it ends the transaction; waiting is what an `UPDATE` does in Postgres, and without it the requeue lock would not stop the worker's write | mine, after the builder check |
 | An outside call waits for its answer, an `env` choice | P's rule that an activation runs until it must wait; it makes the claim race need one preemption, as spec 12.3's bounds say | mine, after the builder check |
 | A write is checked against its machine by (from, to) only; `by` is for readers | The machine is the variable's lifecycle; who made a change does not make it legal or illegal | mine, after the builder check |

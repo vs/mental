@@ -129,7 +129,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V10. Preemptions are counted as loom counts them
 
-- **Rule:** a preemption is a `Sched` choice of another activation while the current one can still step; the first choice tried is always the non-preempting one.
+- **Rule:** a preemption is a `Sched` or `Pick` choice of another activation, or a delivery, while the current one can still step (it neither waits for an outside call's answer nor for a lock another activation holds); the first choice tried is always the non-preempting one.
 - **Why:** matches the spec's bounds language ("1 preemption") and finds witnesses with the fewest preemptions first.
 - **Source:** [loom `execution.rs` L163-L200][loom-exec].
 - **Enforced by:** unit tests on the counter; the report-jobs witness shows exactly one preemption.

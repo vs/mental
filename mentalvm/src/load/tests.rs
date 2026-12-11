@@ -518,6 +518,26 @@ fn load_leaves_a_comparison_with_values_it_cannot_name_to_a_data_choice() {
     assert!(matches!(pending(&files), Decision::Choose));
 }
 
+#[test]
+fn load_carries_a_read_s_lock_to_its_node() {
+    let locks = |files: &ModelFiles| {
+        (nodes(files).iter())
+            .filter(|does| matches!(does, Does::Read { lock: true, .. }))
+            .count()
+    };
+    let mut files = report_jobs();
+    assert_eq!(locks(&files), 0);
+    replace_on(
+        &mut files,
+        EFFECT,
+        "effect:app-tasks-generate-report-callee-s-get\"",
+        "\"rows\":\"one\",",
+        "\"rows\":\"one\",\"lock\":true,",
+    );
+
+    assert_eq!(locks(&files), 1);
+}
+
 /// Adds a provided port nothing has a behavior for.
 fn idle_port(files: &mut ModelFiles) {
     replace(

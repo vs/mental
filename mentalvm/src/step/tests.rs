@@ -44,21 +44,23 @@ fn raising(does: Does, exceptions: &[&str]) -> Node {
     }
 }
 
-fn read() -> Does {
+fn read(lock: bool) -> Does {
     Does::Read {
         store: id(STORE),
         by_key: true,
         filters: Vec::new(),
+        lock,
     }
 }
 
-fn scan(filters: &[(&str, Decision)]) -> Does {
+fn scan(filters: &[(&str, Decision)], lock: bool) -> Does {
     Does::Read {
         store: id(STORE),
         by_key: false,
         filters: (filters.iter())
             .map(|(predicate, decision)| (id(predicate), decision.clone()))
             .collect(),
+        lock,
     }
 }
 
@@ -202,7 +204,7 @@ fn pipeline(delivery: Delivery, then: &[&str]) -> Model {
         .flow(
             RUN,
             vec![
-                ("get", node(read())),
+                ("get", node(read(false))),
                 ("set", node(write(then))),
                 ("commit", node(Does::Flush)),
             ],
@@ -243,6 +245,7 @@ fn label(choice: &Choice) -> String {
             ..
         }) => format!("raise {}", exception.name),
         Choice::Data { value, .. } => format!("data {}", short(value)),
+        Choice::Pick { activation, .. } => format!("pick {}", last(&activation.port)),
     }
 }
 
@@ -371,9 +374,9 @@ fn read_sees_the_activation_s_own_pending_write() {
         .flow(
             RUN,
             vec![
-                ("get", node(read())),
+                ("get", node(read(false))),
                 ("set", node(write(&["RUNNING"]))),
-                ("again", node(read())),
+                ("again", node(read(false))),
             ],
             &[
                 ("start", "get", None),
@@ -430,6 +433,7 @@ fn write_to_a_store_the_message_s_row_is_not_in_is_a_model_gap() {
         store: log.clone(),
         by_key: true,
         filters: Vec::new(),
+        lock: false,
     };
     let set = Does::Write {
         store: log,
@@ -526,7 +530,7 @@ fn untracked_write_and_send_out_of_the_model_change_no_row() {
         .flow(
             RUN,
             vec![
-                ("get", node(read())),
+                ("get", node(read(false))),
                 ("touch", node(untracked)),
                 ("notify", node(Does::Send { port: None })),
                 ("commit", node(Does::Flush)),
@@ -748,7 +752,6 @@ fn commit_of_a_row_another_activation_read_is_traced_read_to_overwrite() {
     let mut run = Run::new(&program);
     run.choose_all(DELIVERED)
         .choose_all(&["redeliver n:send", "deliver n:send"]);
-    let moved = |step: &Step| Choice::Sched(Sched::Move(step.activation.clone().unwrap()));
     let (a2, a3) = (moved(&run.steps[4]), moved(&run.steps[6]));
 
     run.fire(&a3)
@@ -813,7 +816,7 @@ fn upload() -> Program {
     model = model.flow(
         RUN,
         vec![
-            ("get", node(read())),
+            ("get", node(read(false))),
             ("set", node(write(&["RUNNING"]))),
             ("upload", raising(Does::Call, &["ClientError", "Timeout"])),
             ("failed", node(write(&["FAILED"]))),
@@ -964,7 +967,7 @@ fn guarded() -> Program {
     model = model.flow(
         RUN,
         vec![
-            ("get", node(read())),
+            ("get", node(read(false))),
             (
                 "pending",
                 node(condition("t/worker/pred:pending", is(&["PENDING"]))),
@@ -1180,7 +1183,7 @@ fn sweep(filters: &[(&str, Decision)]) -> Program {
         .flow(
             SWEEP,
             vec![
-                ("stuck", node(scan(filters))),
+                ("stuck", node(scan(filters, false))),
                 (
                     "each",
                     node(Does::Loop {
@@ -1352,6 +1355,461 @@ fn preemption_is_counted_as_spec_says() {
     assert_eq!(run.config.budgets.preemptions, 1);
 }
 
+/// `run` locks its job as it reads it, and sets it RUNNING only while it is
+/// PENDING: the claim with its fix.
+fn claim() -> Program {
+    let mut program = guarded();
+    *flow_node(&mut program, "get") = read(true);
+    program
+}
+
+/// `create` adds a RUNNING job and sends it to `run`, which locks it as it
+/// reads it and sets it DONE; `sweep` locks every RUNNING job and sets each
+/// PENDING.
+fn locking() -> Program {
+    let running = [("t/worker/pred:running", is(&["RUNNING"]))];
+    Model::new()
+        .actor(CREATE)
+        .actor(SWEEP)
+        .wire(JOBS, RUN, Delivery::AtMostOnce)
+        .machine(&[
+            (TransitionFrom::None, "RUNNING"),
+            (TransitionFrom::Value(member("RUNNING")), "DONE"),
+            (TransitionFrom::Value(member("RUNNING")), "PENDING"),
+        ])
+        .flow(
+            CREATE,
+            vec![
+                ("add", node(insert("RUNNING"))),
+                ("commit", node(Does::Flush)),
+                ("send", node(send(JOBS))),
+            ],
+            &[
+                ("start", "add", None),
+                ("add", "commit", None),
+                ("commit", "send", None),
+                ("send", "end", None),
+            ],
+        )
+        .flow(
+            RUN,
+            vec![
+                ("get", node(read(true))),
+                ("set", node(write(&["DONE"]))),
+                ("commit", node(Does::Flush)),
+            ],
+            &[
+                ("start", "get", None),
+                ("get", "set", None),
+                ("set", "commit", None),
+                ("commit", "end", None),
+            ],
+        )
+        .flow(
+            SWEEP,
+            vec![
+                ("stuck", node(scan(&running, true))),
+                (
+                    "each",
+                    node(Does::Loop {
+                        per_row: true,
+                        turns: Some(id("t/worker/pred:each")),
+                        forget: BTreeSet::new(),
+                    }),
+                ),
+                ("set", node(write(&["PENDING"]))),
+                ("commit", node(Does::Flush)),
+            ],
+            &[
+                ("start", "stuck", None),
+                ("stuck", "each", None),
+                ("each", "set", Some(EdgeWhen::Iterate)),
+                ("set", "each", None),
+                ("each", "commit", Some(EdgeWhen::Done)),
+                ("commit", "end", None),
+            ],
+        )
+        .0
+}
+
+/// `run` locks its own job, then every job.
+fn crossing() -> Program {
+    let mut model = Model(locking());
+    model = model.flow(
+        RUN,
+        vec![
+            ("get", node(read(true))),
+            ("all", node(scan(&[], true))),
+            ("commit", node(Does::Flush)),
+        ],
+        &[
+            ("start", "get", None),
+            ("get", "all", None),
+            ("all", "commit", None),
+            ("commit", "end", None),
+        ],
+    );
+    model.0
+}
+
+/// The steps that create a RUNNING job and queue its message to `run`.
+const JOB: &[&str] = &[
+    "send port:create",
+    "move port:create",
+    "move port:create",
+    "move port:create",
+];
+
+fn moved(step: &Step) -> Choice {
+    Choice::Sched(Sched::Move(step.activation.clone().unwrap()))
+}
+
+#[test]
+fn locked_read_waits_for_another_activation_s_lock() {
+    let program = claim();
+    let mut run = Run::new(&program);
+    run.choose_all(DELIVERED)
+        .choose_all(&["redeliver n:send", "deliver n:send"]);
+    let (a2, a3) = (moved(&run.steps[4]), moved(&run.steps[6]));
+
+    run.fire(&a2).fire(&a3);
+    assert_eq!(
+        run.labels(),
+        [
+            "move port:run",
+            "redeliver n:send",
+            "redeliver n:send",
+            "send port:create"
+        ],
+        "a3 waits for a2's lock"
+    );
+    run.fire(&a2).fire(&a2).choose("pick port:run");
+
+    assert_eq!(run.statuses(), ["RUNNING"]);
+    assert!(run.config.locks.is_empty());
+    insta::assert_snapshot!(run.trace(), @"
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=PENDING <- order 1
+     3 move a1 api create commit: commit r1 status none->PENDING <- order 2
+     4 move a1 api create send: send m2 to jobs r1; end <- order 3
+     5 deliver m2 a2 worker run: start m2 r1 <- send->receive 4
+     6 redeliver m2: redeliver m2 as m3
+     7 deliver m3 a3 worker run: start m3 r1 <- send->receive 6
+     8 move a2 worker run get: lock r1; read job r1 status=PENDING; pending true <- order 5, write->read 3
+     9 move a3 worker run get: waits for r1 locked by a2 <- order 7
+    10 move a2 worker run set: write r1 status=RUNNING <- order 8
+    11 move a2 worker run commit: commit r1 status PENDING->RUNNING; release r1; end ack <- order 10, write->write 3
+    12 pick r1 a3 worker run get: lock r1; read job r1 status=RUNNING; pending false; release r1; end ack <- order 9, write->read 11
+    ");
+}
+
+#[test]
+fn flush_waits_for_a_row_another_activation_locked() {
+    let mut program = locking();
+    *flow_node(&mut program, "get") = read(false);
+    let mut run = Run::new(&program);
+    run.choose_all(JOB).choose_all(&[
+        "send port:sweep",
+        "move port:sweep",
+        "deliver n:send",
+        "move port:run",
+        "move port:run",
+        "move port:run",
+    ]);
+
+    assert_eq!(
+        run.labels(),
+        ["move port:sweep", "send port:create", "send port:sweep"],
+        "run's flush waits for sweep's lock"
+    );
+    run.choose_all(&["move port:sweep", "move port:sweep", "pick port:run"]);
+
+    assert_eq!(
+        run.outcome,
+        Some(Outcome::IllegalWrite {
+            var: id(STATUS),
+            from: TransitionFrom::Value(member("PENDING")),
+            to: Some(member("DONE")),
+            by: id("t/unit:t/effect:set-status"),
+        })
+    );
+    insta::assert_snapshot!(run.trace(), @"
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=RUNNING <- order 1
+     3 move a1 api create commit: commit r1 status none->RUNNING <- order 2
+     4 move a1 api create send: send m2 to jobs r1; end <- order 3
+     5 send a2 worker sweep: start m3 no row
+     6 move a2 worker sweep stuck: lock r1; read job r1 status=RUNNING; turn r1 <- order 5, write->read 3
+     7 deliver m2 a3 worker run: start m2 r1 <- send->receive 4
+     8 move a3 worker run get: read job r1 status=RUNNING <- order 7, write->read 3
+     9 move a3 worker run set: write r1 status=DONE <- order 8
+    10 move a3 worker run commit: waits for r1 locked by a2 <- order 9
+    11 move a2 worker sweep set: write r1 status=PENDING <- order 6
+    12 move a2 worker sweep commit: commit r1 status RUNNING->PENDING; release r1; end <- order 11, read->overwrite 8, write->write 3
+    13 pick r1 a3 worker run commit: illegal write status PENDING->DONE by set-status <- order 10
+    ");
+}
+
+#[test]
+fn flush_and_end_release_every_lock() {
+    let mut program = locking();
+    let sweep = program.flows.get_mut(&id(SWEEP)).unwrap();
+    (sweep.nodes.get_mut(&at(SWEEP, "commit")).unwrap()).raises =
+        BTreeSet::from([exception("IntegrityError")]);
+    let raised = Some(EdgeWhen::Raises(exception("IntegrityError")));
+    (sweep.edges.get_mut(&Some(at(SWEEP, "commit"))).unwrap()).push((raised, None));
+    let mut traces = Vec::new();
+    for answer in ["return", "raise IntegrityError"] {
+        let mut run = Run::new(&program);
+        run.choose_all(JOB).choose_all(JOB).choose_all(&[
+            "send port:sweep",
+            "move port:sweep",
+            "move port:sweep",
+            "move port:sweep",
+        ]);
+        assert_eq!(run.config.locks.len(), 2, "sweep locks both jobs");
+
+        run.choose_all(&[answer, "move port:sweep"]);
+
+        assert!(run.config.locks.is_empty(), "{answer}");
+        traces.push(format!("{answer}: {:?}\n{}", run.statuses(), run.trace()));
+    }
+
+    insta::assert_snapshot!(traces.join("\n"), @r#"
+    return: ["PENDING", "PENDING"]
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=RUNNING <- order 1
+     3 move a1 api create commit: commit r1 status none->RUNNING <- order 2
+     4 move a1 api create send: send m2 to jobs r1; end <- order 3
+     5 send a2 api create: start m3 no row
+     6 move a2 api create add: insert r2 status=RUNNING <- order 5
+     7 move a2 api create commit: commit r2 status none->RUNNING <- order 6
+     8 move a2 api create send: send m4 to jobs r2; end <- order 7
+     9 send a3 worker sweep: start m5 no row
+    10 move a3 worker sweep stuck: lock r1; lock r2; read job r1 status=RUNNING, r2 status=RUNNING; turn r1 <- order 9, write->read 3, write->read 7
+    11 move a3 worker sweep set: write r1 status=PENDING; turn r2 <- order 10
+    12 move a3 worker sweep set: write r2 status=PENDING <- order 11
+    13 return a3 worker sweep commit <- order 12
+    14 move a3 worker sweep commit: commit r1 status RUNNING->PENDING; commit r2 status RUNNING->PENDING; release r1; release r2; end <- order 13, write->write 3, write->write 7
+
+    raise IntegrityError: ["RUNNING", "RUNNING"]
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=RUNNING <- order 1
+     3 move a1 api create commit: commit r1 status none->RUNNING <- order 2
+     4 move a1 api create send: send m2 to jobs r1; end <- order 3
+     5 send a2 api create: start m3 no row
+     6 move a2 api create add: insert r2 status=RUNNING <- order 5
+     7 move a2 api create commit: commit r2 status none->RUNNING <- order 6
+     8 move a2 api create send: send m4 to jobs r2; end <- order 7
+     9 send a3 worker sweep: start m5 no row
+    10 move a3 worker sweep stuck: lock r1; lock r2; read job r1 status=RUNNING, r2 status=RUNNING; turn r1 <- order 9, write->read 3, write->read 7
+    11 move a3 worker sweep set: write r1 status=PENDING; turn r2 <- order 10
+    12 move a3 worker sweep set: write r2 status=PENDING <- order 11
+    13 raise IntegrityError a3 worker sweep commit <- order 12
+    14 move a3 worker sweep commit: raise IntegrityError; release r1; release r2; end raised rollback <- order 13
+    "#);
+}
+
+#[test]
+fn locked_scan_checks_its_filter_again_when_it_gets_its_locks() {
+    let program = locking();
+    let mut run = Run::new(&program);
+    run.choose_all(JOB).choose_all(JOB).choose_all(&[
+        "deliver n:send",
+        "move port:run",
+        "move port:run",
+        "send port:sweep",
+        "move port:sweep",
+    ]);
+    assert_eq!(run.config.locks.len(), 1, "sweep waits, holding nothing");
+
+    run.choose_all(JOB)
+        .choose_all(&["move port:run", "pick port:sweep"]);
+    while run.labels().contains(&"move port:sweep".to_owned()) {
+        run.choose("move port:sweep");
+    }
+
+    assert_eq!(run.statuses(), ["DONE", "PENDING", "RUNNING"]);
+    insta::assert_snapshot!(run.trace(), @"
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=RUNNING <- order 1
+     3 move a1 api create commit: commit r1 status none->RUNNING <- order 2
+     4 move a1 api create send: send m2 to jobs r1; end <- order 3
+     5 send a2 api create: start m3 no row
+     6 move a2 api create add: insert r2 status=RUNNING <- order 5
+     7 move a2 api create commit: commit r2 status none->RUNNING <- order 6
+     8 move a2 api create send: send m4 to jobs r2; end <- order 7
+     9 deliver m2 a3 worker run: start m2 r1 <- send->receive 4
+    10 move a3 worker run get: lock r1; read job r1 status=RUNNING <- order 9, write->read 3
+    11 move a3 worker run set: write r1 status=DONE <- order 10
+    12 send a4 worker sweep: start m5 no row
+    13 move a4 worker sweep stuck: waits for r1 locked by a3 <- order 12
+    14 send a5 api create: start m6 no row
+    15 move a5 api create add: insert r3 status=RUNNING <- order 14
+    16 move a5 api create commit: commit r3 status none->RUNNING <- order 15
+    17 move a5 api create send: send m7 to jobs r3; end <- order 16
+    18 move a3 worker run commit: commit r1 status RUNNING->DONE; release r1; end ack <- order 11, write->write 3
+    19 pick r1 a4 worker sweep stuck: lock r1; lock r2; read job r2 status=RUNNING; turn r2 <- order 13, write->read 7
+    20 move a4 worker sweep set: write r2 status=PENDING <- order 19
+    21 move a4 worker sweep commit: commit r2 status RUNNING->PENDING; release r1; release r2; end <- order 20, write->write 7
+    ");
+}
+
+#[test]
+fn waiter_takes_no_data_choice_for_a_row_committed_while_it_waits() {
+    let mut program = locking();
+    let sweep = program.flows.get_mut(&id(SWEEP)).unwrap();
+    sweep.nodes.get_mut(&at(SWEEP, "stuck")).unwrap().does =
+        scan(&[("t/worker/pred:stale", Decision::Choose)], true);
+    let mut run = Run::new(&program);
+    run.choose_all(JOB).choose_all(&[
+        "deliver n:send",
+        "move port:run",
+        "send port:sweep",
+        "data true",
+        "move port:sweep",
+    ]);
+    run.choose_all(JOB)
+        .choose_all(&["move port:run", "move port:run", "pick port:sweep"]);
+
+    assert_eq!(run.config.locks.len(), 1, "sweep got its lock");
+    insta::assert_snapshot!(run.trace(), @"
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=RUNNING <- order 1
+     3 move a1 api create commit: commit r1 status none->RUNNING <- order 2
+     4 move a1 api create send: send m2 to jobs r1; end <- order 3
+     5 deliver m2 a2 worker run: start m2 r1 <- send->receive 4
+     6 move a2 worker run get: lock r1; read job r1 status=RUNNING <- order 5, write->read 3
+     7 send a3 worker sweep: start m3 no row
+     8 data true a3 worker sweep stuck: stale r1 true <- order 7
+     9 move a3 worker sweep stuck: waits for r1 locked by a2 <- order 8
+    10 send a4 api create: start m4 no row
+    11 move a4 api create add: insert r2 status=RUNNING <- order 10
+    12 move a4 api create commit: commit r2 status none->RUNNING <- order 11
+    13 move a4 api create send: send m5 to jobs r2; end <- order 12
+    14 move a2 worker run set: write r1 status=DONE <- order 6
+    15 move a2 worker run commit: commit r1 status RUNNING->DONE; release r1; end ack <- order 14, write->write 3
+    16 pick r1 a3 worker sweep stuck: lock r1; read job r1 status=DONE; turn r1 <- order 9, write->read 15
+    ");
+}
+
+#[test]
+fn pick_says_which_waiter_gets_a_released_lock() {
+    let mut program = upload();
+    *flow_node(&mut program, "get") = read(true);
+    let mut run = Run::new(&program);
+    run.choose_all(DELIVERED).choose_all(&[
+        "move port:run",
+        "move port:run",
+        "move port:run",
+        "redeliver n:send",
+        "redeliver n:send",
+        "deliver n:send",
+    ]);
+    let delivery = |run: &Run<'_>| {
+        (enabled(&program, &run.config).into_iter())
+            .find(|choice| matches!(choice, Choice::Sched(Sched::Deliver(_))))
+            .unwrap()
+    };
+    let started = |run: &Run<'_>| run.steps.last().unwrap().activation.clone().unwrap();
+    let a3 = started(&run);
+    run.fire(&Choice::Sched(Sched::Move(a3.clone())));
+    assert!(
+        !is_preemption(&run.config, &delivery(&run)),
+        "a3 waits for a2's lock"
+    );
+    run.fire(&delivery(&run));
+    let a4 = started(&run);
+    run.fire(&Choice::Sched(Sched::Move(a4.clone())))
+        .choose("raise Timeout");
+    let row = run.config.stores[&id(STORE)].keys().next().unwrap().clone();
+    let pick = |activation: &ActivationId| Choice::Pick {
+        row: row.clone(),
+        activation: activation.clone(),
+    };
+
+    assert_eq!(
+        run.labels(),
+        [
+            "pick port:run",
+            "pick port:run",
+            "redeliver n:send",
+            "redeliver n:send",
+            "send port:create"
+        ]
+    );
+    assert!(is_preemption(&run.config, &pick(&a3)), "a4 can step");
+    assert!(!is_preemption(&run.config, &pick(&a4)), "a4 itself");
+    assert_eq!(run.config.budgets.preemptions, 0);
+    run.fire(&pick(&a3));
+
+    assert_eq!(run.config.budgets.preemptions, 1);
+    assert_eq!(
+        run.labels(),
+        [
+            "move port:run",
+            "redeliver n:send",
+            "redeliver n:send",
+            "send port:create"
+        ],
+        "a4 waits for a3"
+    );
+    insta::assert_snapshot!(run.trace(), @"
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=PENDING <- order 1
+     3 move a1 api create commit: commit r1 status none->PENDING <- order 2
+     4 move a1 api create send: send m2 to jobs r1; end <- order 3
+     5 deliver m2 a2 worker run: start m2 r1 <- send->receive 4
+     6 move a2 worker run get: lock r1; read job r1 status=PENDING <- order 5, write->read 3
+     7 move a2 worker run set: write r1 status=RUNNING <- order 6
+     8 move a2 worker run upload: call, waits <- order 7
+     9 redeliver m2: redeliver m2 as m3
+    10 redeliver m2: redeliver m2 as m4
+    11 deliver m3 a3 worker run: start m3 r1 <- send->receive 9
+    12 move a3 worker run get: waits for r1 locked by a2 <- order 11
+    13 deliver m4 a4 worker run: start m4 r1 <- send->receive 10
+    14 move a4 worker run get: waits for r1 locked by a2 <- order 13
+    15 raise Timeout a2 worker run upload: release r1; end raised rollback ack <- order 8
+    16 pick r1 a3 worker run get: lock r1; read job r1 status=PENDING <- order 12, write->read 3
+    ");
+}
+
+#[test]
+fn lock_cycle_is_a_deadlock() {
+    let program = crossing();
+    let mut run = Run::new(&program);
+    run.choose_all(JOB)
+        .choose_all(JOB)
+        .choose_all(&["deliver n:send", "deliver n:send"]);
+    let (a3, a4) = (moved(&run.steps[8]), moved(&run.steps[9]));
+
+    run.fire(&a3).fire(&a4).fire(&a3).fire(&a4);
+
+    let waiting = [&run.steps[8], &run.steps[9]].map(|step| step.activation.clone().unwrap());
+    assert_eq!(
+        run.outcome,
+        Some(Outcome::Deadlock {
+            waiting: BTreeSet::from(waiting)
+        })
+    );
+    insta::assert_snapshot!(run.trace(), @"
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=RUNNING <- order 1
+     3 move a1 api create commit: commit r1 status none->RUNNING <- order 2
+     4 move a1 api create send: send m2 to jobs r1; end <- order 3
+     5 send a2 api create: start m3 no row
+     6 move a2 api create add: insert r2 status=RUNNING <- order 5
+     7 move a2 api create commit: commit r2 status none->RUNNING <- order 6
+     8 move a2 api create send: send m4 to jobs r2; end <- order 7
+     9 deliver m2 a3 worker run: start m2 r1 <- send->receive 4
+    10 deliver m4 a4 worker run: start m4 r2 <- send->receive 8
+    11 move a3 worker run get: lock r1; read job r1 status=RUNNING <- order 9, write->read 3
+    12 move a4 worker run get: lock r2; read job r2 status=RUNNING <- order 10, write->read 7
+    13 move a3 worker run all: waits for r2 locked by a4 <- order 11
+    14 move a4 worker run all: waits for r1 locked by a3; deadlock: a3, a4 wait <- order 12
+    ");
+}
+
 #[test]
 fn tracked_write_with_no_row_is_a_model_gap() {
     let mut program = load(&report_jobs()).unwrap();
@@ -1456,7 +1914,7 @@ proptest! {
 
     #[test]
     fn every_enabled_choice_fires_on_the_tiny_models(
-        model in 0..5_usize,
+        model in 0..8_usize,
         picks in proptest::collection::vec(any::<usize>(), 0..30),
     ) {
         let program = match model {
@@ -1467,6 +1925,9 @@ proptest! {
                 ("t/worker/pred:old", Decision::Choose),
                 ("t/worker/pred:running", is(&["RUNNING"])),
             ]),
+            4 => claim(),
+            5 => locking(),
+            6 => crossing(),
             _ => pipeline(Delivery::AtLeastOnce, &["FAILED", "RUNNING"]).0,
         };
         walk(&program, &picks)?;

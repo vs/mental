@@ -97,11 +97,13 @@ pub(crate) struct Node {
 #[derive(Debug)]
 pub(crate) enum Does {
     /// Reads rows of `store`: the activation's own row by key, or else every
-    /// row its filter predicates hold for.
+    /// row its filter predicates hold for; with `lock`, it locks each row
+    /// until its transaction ends.
     Read {
         store: Id,
         by_key: bool,
         filters: Vec<(Id, Decision)>,
+        lock: bool,
     },
     /// A pending write of `var` (`None`: a field no state variable tracks),
     /// with one of `values` (none: a value the model does not know), or an
@@ -721,6 +723,7 @@ impl<'a> Index<'a> {
                 store: store(class)?,
                 by_key: effect.filters.is_empty() && effect.rows != Some(Rows::Many),
                 filters: decides,
+                lock: effect.lock,
             },
             (NodeKind::Write, Some(Touched::Store { class, field })) => {
                 let var = |name: &str| self.vars.get(&(class, name)).map(|var| (*var).clone());

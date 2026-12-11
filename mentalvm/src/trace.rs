@@ -69,6 +69,18 @@ pub enum Event {
         message: MessageId,
         copy: MessageId,
     },
+    /// A row's lock taken.
+    Lock {
+        row: RowId,
+    },
+    /// The activation waits for a row another holds the lock of.
+    Wait {
+        row: RowId,
+        holder: ActivationId,
+    },
+    Release {
+        row: RowId,
+    },
     End {
         raised: bool,
         rollback: bool,
@@ -187,6 +199,7 @@ impl Names {
                 Answer::Raise(exception) => format!("raise {}", exception.name),
             },
             Choice::Data { value: written, .. } => format!("data {}", value(Some(written))),
+            Choice::Pick { row, .. } => format!("pick {}", self.rows.name(row)),
         }
     }
 
@@ -267,6 +280,13 @@ impl Names {
                     self.messages.name(copy)
                 )
             }
+            Event::Lock { row } => format!("lock {}", self.rows.name(row)),
+            Event::Wait { row, holder } => format!(
+                "waits for {} locked by {}",
+                self.rows.name(row),
+                self.activations.name(holder)
+            ),
+            Event::Release { row } => format!("release {}", self.rows.name(row)),
             Event::End {
                 raised,
                 rollback,
