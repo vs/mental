@@ -398,6 +398,7 @@
       "path": "mentalvm",
       "kind": "cli",
       "stack": "rust",
+      "run": "cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search",
       "traits": {
         "has_ui": false,
         "deployed": false,

@@ -132,7 +132,7 @@ Code: `mentalvm/**/*.rs`. Tests: `mentalvm/tests/**/*.rs`, `mentalvm/**/tests.rs
 | format_check | `cargo fmt --check` |
 | typecheck | `cargo check --all-targets` |
 | structure | `cargo machete` |
-| run | add when the entry point exists |
+| run | `cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search` |
 
 Not code: `examples/`, `docs/research/*/experiments/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
 

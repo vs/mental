@@ -212,7 +212,7 @@ test = "cargo test"
 format = "cargo fmt"
 format_file = "rustfmt --edition 2024 {file}"
 lint_file = ""
-run = ""
+run = "cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search"
 
 [[components.rules]]
 id = "rust:cargo-for-dependencies"
