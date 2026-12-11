@@ -428,7 +428,7 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | V4 Outcomes are data | clippy:panic (crate attribute), unwrap_used | corpus |
 | V5 Named choices with values | principle:semantics-stay-in-the-step | changed-model replay test |
 | V6 enabled is sorted | principle:deterministic-output | debug_assert; determinism test |
-| V7 One chooser, one run loop | reviewer | tidy:traits_have_two_impls |
+| V7 One chooser, one run loop | reviewer | |
 | V8 Replay verdicts | reviewer | one test per verdict |
 | V9 Bounded DFS, exact visited set | reviewer | pinned counts; spec change 3 |
 | V10 Preemptions counted as loom does | reviewer | unit tests |
@@ -437,16 +437,16 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | V13 Seeded, optional sampling | clippy:disallowed-methods | same-seed test |
 | V14 Delete-one minimizer | reviewer | property test; snapshot |
 | V15 No POR in v1 | reviewer | spec change 3 |
-| V16 Core builds for WebAssembly | ci: wasm32 build | clippy:disallowed-methods; principle:pure-core |
+| V16 Core builds for WebAssembly | reviewer until a viewer (spec 13, Later), then ci: wasm32 build | clippy:disallowed-methods; principle:pure-core |
 | V17 Run files are JSON | reviewer | round-trip property; property tests of the reader |
 | V18 Version one scope | principle:no-bloat | tidy:dependencies_justified |
 | V19 One scenario per step rule | reviewer | |
 | V20 Corpus of bug and correct models | ci: corpus tests | reviewer |
-| V21 Witnesses checked by replay | reviewer | `assert_witness` |
+| V21 Witnesses checked by replay | reviewer | `reproduce`, in the minimizer and the corpus test |
 | V22 Replay round trips gate CI | tidy:no_should_panic_or_ignore | CI |
 | V23 Determinism and differential checks | ci: determinism tests | property tests |
 | V24 Properties and pinned counts | reviewer | inline snapshots |
-| V25 Tested on the shipped target | ci: wasm test job | |
+| V25 Tested on the shipped target | waits for a viewer (spec 13, Later), then ci: wasm test job with V16's | |
 
 [ra-style-scale]: https://github.com/rust-lang/rust-analyzer/blob/114dcb8d6f50aca1ef14d67b831a7560362f8f69/docs/book/src/contributing/style.md#L16
 [ra-style-deps]: https://github.com/rust-lang/rust-analyzer/blob/114dcb8d6f50aca1ef14d67b831a7560362f8f69/docs/book/src/contributing/style.md#L55
