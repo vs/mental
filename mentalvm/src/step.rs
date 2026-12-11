@@ -13,6 +13,7 @@ use crate::trace::{Event, Step};
 /// An activation, named causally: the port it runs and the message that
 /// started it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ActivationId {
     pub port: Id,
     pub message: MessageId,
@@ -22,6 +23,7 @@ pub struct ActivationId {
 /// port it drives), and the how-manyth such send it is; `copy` counts its
 /// redeliveries, 0 for the message as sent.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MessageId {
     pub from: Sender,
     pub node: Id,
@@ -30,6 +32,7 @@ pub struct MessageId {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Sender {
     Actor(Id),
     Activation(Box<ActivationId>),
@@ -37,6 +40,7 @@ pub enum Sender {
 
 /// A step of an activation: the how-manyth time a move or a pick ran it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StepId {
     pub activation: ActivationId,
     pub index: u32,
@@ -131,6 +135,7 @@ struct Pending {
 
 /// A choice, named by IDs.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Choice {
     Sched(Sched),
     Env(Env),
@@ -140,8 +145,10 @@ pub enum Choice {
         activation: ActivationId,
         turn: u32,
         /// The predicate it decides; `None` for a write's value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         predicate: Option<Id>,
         /// The row a read's filter is decided for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         row: Option<RowId>,
         value: Written,
     },
@@ -153,12 +160,14 @@ pub enum Choice {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Sched {
     Move(ActivationId),
     Deliver(MessageId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Env {
     Send {
         actor: Id,
@@ -174,6 +183,7 @@ pub enum Env {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Answer {
     Return,
     Raise(External),
@@ -187,7 +197,7 @@ pub enum Fired {
 }
 
 /// How a run ends.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Outcome {
     ModelGap(Gap),
     Deadlock {
@@ -209,7 +219,7 @@ pub enum Outcome {
 }
 
 /// What the model leaves out that the step needs to go on.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Gap {
     /// A send through a required port no wire leaves.
     Unwired { message: MessageId, port: Id },
@@ -221,6 +231,7 @@ pub enum Gap {
 /// A hard cap: a run's and search's depth and configurations, and the
 /// minimizer's rounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Cap {
     Depth,
     Configurations,

@@ -22,7 +22,7 @@ mentalvm/
     search.rs       explore: bounded DFS, the visited set, the budgets, the hard caps
     replay.rs       replay with per-choice verdicts
     minimize.rs     the witness minimizer
-    run.rs          run files (JSON), written to a temporary file and renamed
+    run.rs          run files (JSON), the model hash and witness file names; the CLI writes them
     trace.rs        one step per line with typed causes
     cli.rs          arguments and stdout                                     [edge: fs, stdio]
     main.rs         thin CLI: reads files, sets the exit code                [edge: fs, stdio]
@@ -180,10 +180,10 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V17. Run files are JSON
 
-- **Rule:** run files and reports are JSON through `deny_unknown_fields` types; a run file round-trips byte for byte.
-- **Why:** the no-YAML decision ([G13](README.md#g13-json-out-toml-in-no-yaml)); spec 12.6 now shows a JSON run file.
+- **Rule:** run files and reports are JSON through `deny_unknown_fields` types; a run file is written as indented JSON with a final newline, read in any layout, and round-trips byte for byte. A witness's file name is one path component: the slugs of its violation's identity, cut to fit 255 bytes, and a hash of the whole identity.
+- **Why:** the no-YAML decision ([G13](README.md#g13-json-out-toml-in-no-yaml)); spec 12.6 now shows a JSON run file. A violation's values are text from the analyzed code, so a name made of them alone could leave `.mental/runs/` or collide.
 - **Source:** owner decision; spec 12.6.
-- **Enforced by:** property test of the round trip; cargo-fuzz target for the run-file reader ([T11](testing.md#t11-fuzz-only-readers-of-outside-input)).
+- **Enforced by:** property tests in `run/tests.rs` of the round trip, of the reader on random and cut-off text ([T11](testing.md#t11-fuzz-only-readers-of-outside-input), in place of a cargo-fuzz target), and of witness file names.
 
 #### V18. Version one scope
 

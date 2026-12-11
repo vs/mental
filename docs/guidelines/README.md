@@ -437,7 +437,7 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | V14 Delete-one minimizer | reviewer | property test; snapshot |
 | V15 No POR in v1 | reviewer | spec change 3 |
 | V16 Core builds for WebAssembly | ci: wasm32 build | clippy:disallowed-methods; principle:pure-core |
-| V17 Run files are JSON | reviewer | round-trip property; fuzz target |
+| V17 Run files are JSON | reviewer | round-trip property; property tests of the reader |
 | V18 Version one scope | principle:no-bloat | tidy:dependencies_justified |
 | V19 One scenario per step rule | reviewer | |
 | V20 Corpus of bug and correct models | ci: corpus tests | reviewer |

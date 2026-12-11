@@ -81,7 +81,8 @@ pub struct Counts {
 }
 
 /// The outcomes that are violations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum OutcomeKind {
     ModelGap,
     Deadlock,
@@ -92,13 +93,18 @@ pub enum OutcomeKind {
 /// What a violation is, whatever the run that shows it: the outcome's kind,
 /// and the state variable, the transition and the writing effect where it
 /// has them; `by` names the port of an unwired send.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Violation {
     pub kind: OutcomeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub var: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<TransitionFrom>,
     /// `None` also for a write of a value the model cannot name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<Written>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Id>,
 }
 

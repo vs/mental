@@ -126,12 +126,12 @@ pub fn render(steps: &[Step]) -> String {
 }
 
 /// The last segment of an ID, without its kind.
-fn slug(id: &Id) -> &str {
+pub(crate) fn slug(id: &Id) -> &str {
     let last = id.as_str().rsplit('/').next().unwrap_or_default();
     last.split_once(':').map_or(last, |(_, slug)| slug)
 }
 
-fn value(value: Option<&Written>) -> &str {
+pub(crate) fn value(value: Option<&Written>) -> &str {
     match value {
         Some(Written::Member(member)) => member.name.rsplit('.').next().unwrap_or_default(),
         Some(Written::Literal(text)) => text,
@@ -139,7 +139,7 @@ fn value(value: Option<&Written>) -> &str {
     }
 }
 
-fn from(from: &TransitionFrom) -> &str {
+pub(crate) fn from(from: &TransitionFrom) -> &str {
     match from {
         TransitionFrom::None => "none",
         TransitionFrom::Any => "any",
