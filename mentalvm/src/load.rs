@@ -88,7 +88,8 @@ pub(crate) enum ActorKind {
 impl ActorKind {
     /// The kind an actor's ID names, as stage 5 writes it.
     fn of(actor: &Id) -> Option<ActorKind> {
-        match actor.as_str().rsplit_once("actor:")?.1 {
+        let (_, last) = actor.as_str().rsplit_once('/')?;
+        match last.strip_prefix("actor:")? {
             "client" => Some(ActorKind::Client),
             "operator" => Some(ActorKind::Operator),
             "clock" => Some(ActorKind::Clock),

@@ -621,23 +621,26 @@ fn load_knows_each_actor_s_kind_by_its_id() {
 
 #[test]
 fn load_refuses_an_actor_of_a_kind_it_does_not_know() {
-    let mut files = report_jobs();
-    let line = replace(
-        &mut files,
-        ENTITY,
-        "\"id\":\"reports/actor:clock\"",
-        "\"id\":\"reports/actor:clocks\"",
-    );
+    // The second names a known kind, but not in its last segment.
+    for actor in ["reports/actor:clocks", "reports/actor:client/port:clock"] {
+        let mut files = report_jobs();
+        let line = replace(
+            &mut files,
+            ENTITY,
+            "\"id\":\"reports/actor:clock\"",
+            &format!("\"id\":\"{actor}\""),
+        );
 
-    let error = refusal(&files);
+        let error = refusal(&files);
 
-    assert_rebuild(&error, ENTITY, Some(line), Some("id"));
-    assert!(
-        error
-            .problem
-            .contains("`reports/actor:clocks` is not an actor"),
-        "{error}"
-    );
+        assert_rebuild(&error, ENTITY, Some(line), Some("id"));
+        assert!(
+            error
+                .problem
+                .contains(&format!("`{actor}` is not an actor")),
+            "{error}"
+        );
+    }
 }
 
 #[test]
