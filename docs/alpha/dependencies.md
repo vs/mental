@@ -16,17 +16,17 @@ Log every dependency added, with the reason.
 | clippy | model | Linting, with the pedantic group (a toolchain component) | 2026-11-18 |
 | cargo-llvm-cov | model | Coverage of the lines and branches a pull request changes, run on the dated nightly the kit pins (a kit release moves the date, and `alpha update` brings it in) | 2026-11-18 |
 | cargo-machete | model | Unused dependencies | 2026-11-18 |
-| cargo-insta | model | Runs and reviews the snapshot tests of the insta crate (`cargo insta test`, `cargo insta review`), at the version the lock holds | 2026-11-18 |
+| cargo-insta | model | Runs and reviews the snapshot tests of the insta crate (`cargo insta test`, `cargo insta review`), at the version the lock holds | 2026-12-10 |
 | rustfmt | extract | Formatting (a toolchain component) | 2026-11-18 |
 | clippy | extract | Linting, with the pedantic group (a toolchain component) | 2026-11-18 |
 | cargo-llvm-cov | extract | Coverage of the lines and branches a pull request changes, run on the dated nightly the kit pins (a kit release moves the date, and `alpha update` brings it in) | 2026-11-18 |
 | cargo-machete | extract | Unused dependencies | 2026-11-18 |
-| cargo-insta | extract | Runs and reviews the snapshot tests of the insta crate (`cargo insta test`, `cargo insta review`), at the version the lock holds | 2026-11-18 |
+| cargo-insta | extract | Runs and reviews the snapshot tests of the insta crate (`cargo insta test`, `cargo insta review`), at the version the lock holds | 2026-12-10 |
 | rustfmt | mentalc | Formatting (a toolchain component) | 2026-11-18 |
 | clippy | mentalc | Linting, with the pedantic group (a toolchain component) | 2026-11-18 |
 | cargo-llvm-cov | mentalc | Coverage of the lines and branches a pull request changes, run on the dated nightly the kit pins (a kit release moves the date, and `alpha update` brings it in) | 2026-11-18 |
 | cargo-machete | mentalc | Unused dependencies | 2026-11-18 |
-| cargo-insta | mentalc | Runs and reviews the snapshot tests of the insta crate (`cargo insta test`, `cargo insta review`), at the version the lock holds | 2026-11-18 |
+| cargo-insta | mentalc | Runs and reviews the snapshot tests of the insta crate (`cargo insta test`, `cargo insta review`), at the version the lock holds | 2026-12-10 |
 | rustfmt | mentalvm | Formatting (a toolchain component) | 2026-12-10 |
 | clippy | mentalvm | Linting, with the pedantic group (a toolchain component) | 2026-12-10 |
 | cargo-llvm-cov | mentalvm | Coverage of the lines and branches a pull request changes, run on the dated nightly the kit pins (a kit release moves the date, and `alpha update` brings it in) | 2026-12-10 |
