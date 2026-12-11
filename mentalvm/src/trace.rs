@@ -78,6 +78,7 @@ pub enum Event {
         row: RowId,
         holder: ActivationId,
     },
+    /// A row's lock released.
     Release {
         row: RowId,
     },

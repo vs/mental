@@ -34,7 +34,7 @@ pub enum Sender {
     Activation(Box<ActivationId>),
 }
 
-/// A step of an activation: the how-manyth schedule point it passed.
+/// A step of an activation: the how-manyth time a move or a pick ran it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct StepId {
     pub activation: ActivationId,
@@ -846,7 +846,7 @@ impl Firing<'_> {
         };
         if by_key {
             (act.row.iter())
-                .filter(|row| rows.is_some_and(|rows| rows.contains_key(*row)) && locked(row))
+                .filter(|row| rows.is_some_and(|rows| rows.contains_key(*row)))
                 .cloned()
                 .collect()
         } else {
