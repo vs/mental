@@ -180,6 +180,12 @@ struct Search<'a> {
     program: &'a Program,
     bounds: &'a Bounds,
     /// Each configuration explored, and whether it is on the current path.
+    // shortcut: each configuration is kept whole, about 18 KB, so
+    // report-jobs at the acceptance bounds peaks near 11 GB in release; its
+    // causal IDs nest, and every `RowId` and `MessageId` copies the chain of
+    // `Id` strings under it. Share that chain behind `Arc` (serde's `rc`
+    // feature), or keep a fingerprint of each configuration, when a model
+    // larger than report-jobs is searched.
     visited: BTreeMap<Config, bool>,
     found: BTreeMap<Violation, Vec<Choice>>,
     counts: Counts,

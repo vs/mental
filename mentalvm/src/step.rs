@@ -2,6 +2,7 @@
 //! Pure: nothing here reads a file, the clock, the environment or chance.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use mental_model::{Delivery, EdgeWhen, External, Id, TransitionFrom, Written};
 use serde::{Deserialize, Serialize};
@@ -50,14 +51,11 @@ pub struct RowId(pub StepId);
 pub type Row = BTreeMap<Id, Written>;
 
 /// Everything a run has done so far.
-// shortcut: activations are cloned whole on each step, not shared behind
-// `Arc` as V2 says; move them behind `Arc` when search's clones show in a
-// profile.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Config {
     /// Each store's committed rows.
     pub(crate) stores: BTreeMap<Id, BTreeMap<RowId, Row>>,
-    pub(crate) activations: BTreeMap<ActivationId, Activation>,
+    pub(crate) activations: BTreeMap<ActivationId, Arc<Activation>>,
     /// One per wire, by the required port it leaves.
     pub(crate) channels: BTreeMap<Id, Channel>,
     pub(crate) budgets: Budgets,
@@ -227,7 +225,7 @@ impl Config {
     /// The most turns a live activation took of one loop that does not turn
     /// once per row: the rows it held bound such a loop already.
     pub(crate) fn most_turns(&self, program: &Program) -> u32 {
-        let chosen = |(id, act): (&ActivationId, &Activation)| {
+        let chosen = |(id, act): (&ActivationId, &Arc<Activation>)| {
             let nodes = &program.flows[&id.port].nodes;
             (act.turns.iter())
                 .filter(|(node, _)| matches!(nodes[*node].does, Does::Loop { per_row: false, .. }))
@@ -641,7 +639,8 @@ impl Firing<'_> {
     }
 
     fn take(&mut self, id: &ActivationId) -> Activation {
-        (self.config.activations.remove(id)).expect("an enabled choice names a live activation")
+        let act = self.config.activations.remove(id);
+        Arc::unwrap_or_clone(act.expect("an enabled choice names a live activation"))
     }
 
     /// Starts an activation at its behavior's entry.
@@ -793,7 +792,7 @@ impl Firing<'_> {
                 Does::Pass => None,
             });
         }
-        self.config.activations.insert(id.clone(), act);
+        self.config.activations.insert(id.clone(), Arc::new(act));
         Ok(())
     }
 
