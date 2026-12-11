@@ -309,10 +309,10 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
 - **Files:** create `mentalvm/src/replay.rs`, `mentalvm/src/replay/tests.rs`; change `mentalvm/src/lib.rs`.
 - **Interfaces:**
   - `pub enum Verdict { Matched, Infeasible, Diverged }`;
-  - `pub struct Replayed { pub verdicts: Vec<Verdict>, pub outcome: Outcome, pub steps: Vec<Step> }`;
-  - `pub fn replay(program: &Program, schedule: &[Choice]) -> Replayed`;
-  - `pub fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed`: it follows `schedule`, then the first enabled choice, within the caps;
-  - `pub fn assert_witness(program: &Program, schedule: &[Choice], violation: &Violation)`, kept in the test-support part of `lib.rs` behind `#[cfg(test)]` or `tests/` (V21).
+  - `pub(crate) struct Replayed { verdicts: Vec<Verdict>, outcome: Option<Outcome>, steps: Vec<Step> }`, crate-private as no other crate uses it (`fixed-crate-graph`);
+  - `pub(crate) fn replay(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed`: it fires each stored choice the configuration enables and skips the others, within the hard caps of `bounds`;
+  - `pub(crate) fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed`: it follows `schedule` as `replay` does, then the first choice `bounds` offer each time, the non-preempting one first, within the caps;
+  - V21's check is `pub fn reproduce(program, schedule, bounds, violation) -> Result<(), MinimizeError>` in `minimize.rs` (Task 10), used by the minimizer and the corpus test, in place of a test-only `assert_witness`.
 - **Steps:**
   1. **Write one test per verdict:**
      - `matched`, on the model the schedule came from;
@@ -329,8 +329,8 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
 
 - **Files:** create `mentalvm/src/minimize.rs`, `mentalvm/src/minimize/tests.rs`; change `mentalvm/src/lib.rs`, `mentalvm/src/search.rs`.
 - **Interfaces:**
-  - `pub fn minimize(program: &Program, schedule: &[Choice], violation: &Violation) -> Result<Vec<Choice>, MinimizeError>`. It deletes one choice at a time, fills a skipped choice with the non-preempting default, and keeps a deletion while replay ends in the same whole `Violation`.
-  - It has a cap on rounds, which ends in `Cap::Minimize`.
+  - `pub(crate) fn minimize(program: &Program, schedule: &[Choice], violation: &Violation, bounds: &Bounds) -> Result<Vec<Choice>, MinimizeError>`. It deletes one choice at a time, skips a stored choice the bounds do not offer and fills the run with the first offered choice, the non-preempting one first, and keeps a deletion while the run ends in the same whole `Violation`.
+  - Its cap on rounds is `bounds.max_rounds` (100 at the acceptance bounds, flag `--max-rounds`), which ends in `Cap::Minimize`.
   - `MinimizeError::NotReproduced` is an internal error.
   - `explore` minimizes each witness and replays it before adding it to `Report`.
 - **Steps:**
@@ -388,7 +388,7 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - each bug model reports its outcome, minimized witness and counts as snapshotted;
      - each correct model reports "none within these bounds" with its bounds;
      - every witness round-trips through its run file to all `matched` (V22);
-     - `assert_witness` holds for each.
+     - `reproduce` holds for each (V21).
      - `bug/claim` finds the race, and `correct/claim-locked` finds nothing (F14).
 
      Then extend `determinism.rs` to the corpus. Run them. Expected: they fail.
@@ -397,7 +397,7 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - spec 12: the commands, the choice table with `pick` for locks, the outside-call rule, the outcome list, the trace's causes;
      - guidelines V9 (the last-run activation in the key), V10 (preemption made precise), V16 and V25 (they wait for a viewer), V22 (row-lock fix, `infeasible`);
      - the README: a `mentalvm` section;
-     - CLAUDE.md's `run` row for mentalvm: `cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search`.
+     - CLAUDE.md's `run` row for mentalvm: `cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search`. It needs `.mental/model/`, which mentalc's `run` row writes first; whether the row should build too waits for the owner.
   5. **Verify:** run `mise run check:component:mentalvm`. Expected: pass. Then the `run` row on report-jobs, after building it with Task 4's command. Expected: exit 1 with the claim race and the lost update listed.
   6. **Commit.**
 
@@ -409,21 +409,21 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
   - create `mentalvm/tests/report_jobs.rs`, `mentalvm/tests/data/report-jobs-fixed-answers.jsonl`;
   - change `docs/specification/14-version-one.md`, `docs/alpha/specification.md` (R6's check, as F13 says), `CHANGELOG.md`, `docs/specification/07-model.md` (format 6 note, if not done in Task 1).
 - **Interfaces:**
-  - consumes the `mentalc` binary by path, never as a dependency, so the crate graph keeps `mentalvm` apart from `mentalc` (`fixed-crate-graph`): the test runs `mentalc` from the test binary's `target/<profile>/` folder, and fails with "run `cargo build -p mental-mentalc` first" if it is missing. This is my call: a dev-dependency would add an edge the principle forbids;
+  - consumes the `mentalc` binary by path, never as a dependency, so the crate graph keeps `mentalvm` apart from `mentalc` (`fixed-crate-graph`): the test runs the `mentalc` beside `CARGO_BIN_EXE_mentalvm` in `target/<profile>/`, and fails with "run `cargo build -p mental-mentalc` first" (with `--release` in a release build) if it is missing. This is my call: a dev-dependency would add an edge the principle forbids;
   - consumes `mentalvm`'s CLI from Task 12.
 - **Steps:**
   1. **Write the hand-written answers.**
      - Facts: the claim-only copy builds with `answers.jsonl` as it is; with both fixes, stage 4 misses the name of `…/pred:app-tasks-generate-report-condition-current-status-reportstatus-running` and a vocabulary whose quote of the requeue query stands (verified: spike builds of `/tmp/m5spike.*` on 2026-12-10).
-     - Build the both-fixed copy with `--llm replay=answers.jsonl` plus the fixture. Add each line the miss names, or that a failed check names, written as the answer it asks for. Repeat until the build exits 0.
-  2. **Write the tests,** under `RUN_SLOW_TESTS`, with the helpers copied from `mentalc/tests/report_jobs.rs` (`report_jobs`, `change`):
-     - `r6_search_finds_both_races`: the exact violation set snapshotted. It holds the claim effect `…-status-0`'s writes, among them RUNNING→RUNNING with exactly one preemption in its witness, and the final effects `…-status-1` and `…-status-2` writing from PENDING.
+     - Build the both-fixed copy with `--llm replay=answers.jsonl` merged with the fixture: a fixture line replaces the copy's line of the same role and subject, as replay refuses two answers to one task. Add each line the miss names, or that a failed check names, written as the answer it asks for. Repeat until the build exits 0.
+  2. **Write the tests,** under `RUN_SLOW_TESTS`, in release, taking turns on one lock (one search holds about 10 GB), with the helpers copied from `mentalc/tests/report_jobs.rs` (`report_jobs`, `change`):
+     - `r6_search_finds_both_races`: the exact violation set snapshotted. It holds the claim effect `…-status-0`'s writes, among them RUNNING→RUNNING with exactly one preemption in its witness, and the lost update: illegal writes by `…-status-1`, `…-status-2` or requeue's write, from any state (8 violations; provisional until the owner agrees to that scope).
      - `r6_claim_fix_leaves_only_the_lost_update`: every claim witness replays to `infeasible` at the second activation's read, and a fresh search reports only lost-update violations.
      - `r6_both_fixes_are_clean`: "none within these bounds", the bounds printed, exit 0.
      - The fixes, applied with `change`:
        - claim: `s.get(Report, report_id)` → `s.get(Report, report_id, with_for_update=True)`;
        - requeue: `Report.updated_at < cutoff).all()` → `Report.updated_at < cutoff).with_for_update().all()`;
-       - worker: after `page += 1\n\n`, insert `current = s.get(Report, report_id, with_for_update=True, populate_existing=True)` and `if current.status != ReportStatus.RUNNING: return`.
-  3. **Run** `RUN_SLOW_TESTS=1 cargo test -p mental-mentalvm --test report_jobs`. Expected: pass. If the violation set differs from F13's, stop and record what search found, with each witness's trace: it is either a bug in the step or a spec gap, and a Ruling says which.
+       - worker: after `page += 1\n\n`, insert `current = s.get(Report, report_id, with_for_update=True, populate_existing=True)` and `if current is None or current.status != ReportStatus.RUNNING: return`. Without `current is None`, the checker types `current` as `Report | None`, the status test is a free choice, and search still finds 7 lost updates (provisional until the owner agrees).
+  3. **Run** `cargo build --release -p mental-mentalc`, then `RUN_SLOW_TESTS=1 cargo test --release -p mental-mentalvm --test report_jobs`. Each search also must not print `bound exceeded` or `witness not minimal`. Expected: pass. If the violation set differs from F13's, stop and record what search found, with each witness's trace: it is either a bug in the step or a spec gap, and a Ruling says which.
   4. **Update the docs:**
      - spec 14: milestone 5 done as built;
      - R6's acceptance check: fix one race, then both;
