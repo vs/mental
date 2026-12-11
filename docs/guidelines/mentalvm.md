@@ -108,7 +108,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 - **Rule:** strategies that make choices one at a time share one run loop: `replay` and `run` both follow it in `replay.rs`, `run` going on with the first choice the search bounds offer; `explore` is a separate function that owns its DFS stack. A `Chooser` trait with one method comes with the first strategy that picks differently, such as sampling (V13).
 - **Why:** one choice point and one stack; P's split into operation, bool and integer choices forced three coordinated stacks.
 - **Source:** [Shuttle `Scheduler`, `scheduler/mod.rs` L75-L100][sh-sched]; [P `DFSStrategy.cs`][p-dfs].
-- **Enforced by:** reviewer; tidy test `traits_have_two_impls`, which keeps a one-impl `Chooser` out.
+- **Enforced by:** reviewer.
 
 #### V8. Replay gives a verdict per choice
 

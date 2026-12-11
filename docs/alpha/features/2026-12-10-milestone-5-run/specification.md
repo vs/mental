@@ -140,7 +140,7 @@ A violation is identified by (outcome, state variable, from, to, the writing eff
 
 **Commands** (exit codes as `mentalc`'s, G12):
 
-- `mentalvm run [<run.json>]` follows a stored schedule, or else the first enabled choice each time.
+- `mentalvm run [<run.json>]` follows a stored schedule, or else the first offered choice each time.
 - `mentalvm search [bound flags]` runs with the acceptance bounds by default.
   - Exit 0 when nothing is found within the bounds.
   - Exit 1 with one witness per violation, or on `bound exceeded`.
