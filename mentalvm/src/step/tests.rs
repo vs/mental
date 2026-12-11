@@ -1611,7 +1611,7 @@ fn flush_waits_for_a_row_another_activation_locked() {
 }
 
 /// `run` locks its job, sets it RUNNING and commits, then uploads it
-/// outside the model: the claim fix of report-jobs.
+/// outside the model: a locked claim, without its status check.
 fn claim_then_upload() -> Program {
     let mut model = pipeline(Delivery::AtLeastOnce, &["RUNNING"]);
     model = model.flow(

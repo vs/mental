@@ -463,7 +463,6 @@ fn set(row: &mut Row, var: &Id, to: Option<&Written>) {
     };
 }
 
-/// The edges an activation may leave a node by, the first that exists taken.
 /// The `when` of the edge an activation leaves a node by.
 type Way = Option<EdgeWhen>;
 
