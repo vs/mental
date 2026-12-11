@@ -1550,6 +1550,68 @@ fn flush_waits_for_a_row_another_activation_locked() {
     ");
 }
 
+/// `run` locks its job, sets it RUNNING and commits, then uploads it
+/// outside the model: the claim fix of report-jobs.
+fn claim_then_upload() -> Program {
+    let mut model = pipeline(Delivery::AtLeastOnce, &["RUNNING"]);
+    model = model.flow(
+        RUN,
+        vec![
+            ("get", node(read(true))),
+            ("set", node(write(&["RUNNING"]))),
+            ("commit", node(Does::Flush)),
+            ("upload", node(Does::Call)),
+        ],
+        &[
+            ("start", "get", None),
+            ("get", "set", None),
+            ("set", "commit", None),
+            ("commit", "upload", None),
+            ("upload", "end", None),
+        ],
+    );
+    model.0
+}
+
+#[test]
+fn flush_releases_its_locks_while_the_activation_goes_on() {
+    let program = claim_then_upload();
+    let mut run = Run::new(&program);
+    run.choose_all(DELIVERED)
+        .choose_all(&["redeliver n:send", "deliver n:send"]);
+    let (a2, a3) = (moved(&run.steps[4]), moved(&run.steps[6]));
+    run.fire(&a2).fire(&a3).fire(&a2).fire(&a2);
+
+    assert!(run.config.locks.is_empty(), "a2 committed, at its upload");
+    assert_eq!(
+        run.labels(),
+        [
+            "move port:run",
+            "pick port:run",
+            "redeliver n:send",
+            "redeliver n:send",
+            "send port:create"
+        ]
+    );
+    run.choose("pick port:run");
+
+    assert_eq!(run.config.activations.len(), 2, "a2 and a3 live");
+    insta::assert_snapshot!(run.trace(), @"
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=PENDING <- order 1
+     3 move a1 api create commit: commit r1 status none->PENDING <- order 2
+     4 move a1 api create send: send m2 to jobs r1; end <- order 3
+     5 deliver m2 a2 worker run: start m2 r1 <- send->receive 4
+     6 redeliver m2: redeliver m2 as m3
+     7 deliver m3 a3 worker run: start m3 r1 <- send->receive 6
+     8 move a2 worker run get: lock r1; read job r1 status=PENDING <- order 5, write->read 3
+     9 move a3 worker run get: waits for r1 locked by a2 <- order 7
+    10 move a2 worker run set: write r1 status=RUNNING <- order 8
+    11 move a2 worker run commit: commit r1 status PENDING->RUNNING; release r1 <- order 10, write->write 3
+    12 pick r1 a3 worker run get: lock r1; read job r1 status=RUNNING <- order 9, write->read 11
+    ");
+}
+
 #[test]
 fn flush_and_end_release_every_lock() {
     let mut program = locking();
@@ -1914,7 +1976,7 @@ proptest! {
 
     #[test]
     fn every_enabled_choice_fires_on_the_tiny_models(
-        model in 0..8_usize,
+        model in 0..9_usize,
         picks in proptest::collection::vec(any::<usize>(), 0..30),
     ) {
         let program = match model {
@@ -1928,6 +1990,7 @@ proptest! {
             4 => claim(),
             5 => locking(),
             6 => crossing(),
+            7 => claim_then_upload(),
             _ => pipeline(Delivery::AtLeastOnce, &["FAILED", "RUNNING"]).0,
         };
         walk(&program, &picks)?;
