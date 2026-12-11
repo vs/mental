@@ -19,6 +19,7 @@ Then set up each component:
 - `model`: `cd model && cargo fetch`
 - `extract`: `cd extract && cargo fetch`
 - `mentalc`: `cd mentalc && cargo fetch`
+- `mentalvm`: `cd mentalvm && cargo fetch`
 
 ## Components
 
@@ -29,6 +30,7 @@ Layout: monorepo.
 | model | model | library | rust | nontrivial_logic |
 | extract | extract | library | rust | nontrivial_logic |
 | mentalc | mentalc | cli | rust | network_calls, nontrivial_logic |
+| mentalvm | mentalvm | cli | rust | nontrivial_logic |
 
 Components communicate with each other; keep their contract explicit.
 
@@ -78,6 +80,7 @@ Conventional commits: `type(scope): description`.
 | model | unit, contract |
 | extract | unit, contract |
 | mentalc | unit, integration, end-to-end, contract |
+| mentalvm | unit, integration, end-to-end, contract |
 
 Unit tests sit in a `tests.rs` beside the module they test (`#[cfg(test)] mod tests;`), and behavior through the public API in `<crate>/tests/*.rs`, one file per level or area ([T1](docs/guidelines/testing.md#t1-where-tests-live)); Cargo finds no test in a deeper folder of `tests/`.
 
@@ -129,6 +132,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | model | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | extract | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | mentalc | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| mentalvm | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 
 ### Artifacts and hosting
 
@@ -137,6 +141,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | model | none | - |
 | extract | none | - |
 | mentalc | binary | - |
+| mentalvm | binary | - |
 
 ### Environments
 

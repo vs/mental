@@ -56,6 +56,15 @@ cargo test
 cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc -- build --llm replay=answers.jsonl
 ```
 
+### mentalvm (`mentalvm/`)
+
+```sh
+cd mentalvm
+cargo fetch
+cargo test
+# run: add the command once the entry point exists
+```
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.
 
 ## Documentation
