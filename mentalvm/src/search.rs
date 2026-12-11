@@ -156,13 +156,8 @@ pub struct Report {
 }
 
 /// Searches every ordering of the choices `bounds` allow, until done or a
-/// hard cap.
-///
-/// # Panics
-///
-/// When a configuration comes back on its own path, which the step rules
-/// out: each choice moves on an activation's steps, turns, decisions or
-/// answer, a budget, or a message's delivery, none of which goes back.
+/// hard cap. A configuration that comes back on its own path is a
+/// zero-time cycle.
 #[must_use]
 pub fn explore(program: &Program, bounds: &Bounds) -> Report {
     let mut search = Search {
@@ -216,24 +211,15 @@ impl Search<'_> {
             self.counts.transitions += 1;
             self.counts.max_depth = self.counts.max_depth.max(depth + 1);
             match fire(self.program, &frame.config, &choice) {
-                Fired::End(outcome, _) => {
-                    let violation =
-                        Violation::of(&outcome).expect("fire ends a run only in a violation");
-                    self.found.entry(violation).or_insert_with(|| {
-                        let mut witness = trail.clone();
-                        witness.push(choice);
-                        witness
-                    });
-                }
+                Fired::End(outcome, _) => self.report(&outcome, &trail, choice),
                 Fired::Next(config, _) => {
                     if config.most_turns(self.program) > self.bounds.turns {
                         continue;
                     }
                     if let Some(on_path) = self.visited.get(&config) {
-                        assert!(
-                            !on_path,
-                            "no configuration comes back on its own path: each choice moves the run on"
-                        );
+                        if *on_path {
+                            self.report(&Outcome::ZeroTimeCycle, &trail, choice);
+                        }
                         continue;
                     }
                     path.push(self.enter(config)?);
@@ -242,6 +228,18 @@ impl Search<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Keeps the first witness of the violation `outcome` shows: the path to
+    /// it and the choice that ends the run or, for a zero-time cycle, comes
+    /// back.
+    fn report(&mut self, outcome: &Outcome, trail: &[Choice], choice: Choice) {
+        let violation = Violation::of(outcome).expect("search ends a run only in a violation");
+        self.found.entry(violation).or_insert_with(|| {
+            let mut witness = trail.to_vec();
+            witness.push(choice);
+            witness
+        });
     }
 
     /// Marks a new configuration explored and on the path.

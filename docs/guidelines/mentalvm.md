@@ -136,8 +136,8 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V11. Zero-time cycles come from the current path
 
-- **Rule:** an activation that comes back to a node within one firing, with no choice between, is a zero-time cycle; a configuration revisited off the current DFS path is pruned, and one revisited on it fails an assertion.
-- **Why:** every choice moves on something that never goes back (an activation's steps, turns or decisions, a budget, a message's delivery), so a cycle can only form inside one firing; the step sees it there.
+- **Rule:** a configuration (with `now`) revisited on the current DFS path is a zero-time cycle; one revisited off the current path is pruned. The step also ends a firing in which an activation comes back to a node with no choice between.
+- **Why:** one mechanism gives both pruning and cycle detection; a cycle through a `data` choice (a loop that is chosen not to turn and leads back to itself) shows only across firings.
 - **Source:** [PEx `ExplicitSearchScheduler.java` L249-L290][pex-cycle].
 - **Enforced by:** corpus model `zero-time-cycle`; `search/tests.rs::zero_time_cycle_on_the_current_path`.
 

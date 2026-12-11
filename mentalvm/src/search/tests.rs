@@ -54,23 +54,29 @@ fn witness(report: &Report) -> Vec<String> {
 }
 
 /// Fires each witness from the start, checking that the bounds offer each
-/// choice and that the last ends the run in its violation.
+/// choice and that the last ends the run in its violation, or, for a
+/// zero-time cycle, comes back to a configuration the witness passed.
 fn assert_witnesses(program: &Program, report: &Report) {
     for (violation, witness) in &report.violations {
         let (end, before) = witness.split_last().unwrap();
         let mut config = initial(program);
+        let mut path = vec![config.clone()];
         for choice in before {
             assert!(offered(program, &report.bounds, &config).contains(choice));
             let Fired::Next(next, _) = fire(program, &config, choice) else {
                 unreachable!("the witness of {} ends early", named(violation));
             };
             config = next;
+            path.push(config.clone());
         }
         assert!(offered(program, &report.bounds, &config).contains(end));
-        let Fired::End(outcome, _) = fire(program, &config, end) else {
-            unreachable!("the witness of {} does not end", named(violation));
-        };
-        assert_eq!(Violation::of(&outcome).as_ref(), Some(violation));
+        match fire(program, &config, end) {
+            Fired::End(outcome, _) => assert_eq!(Violation::of(&outcome).as_ref(), Some(violation)),
+            Fired::Next(next, _) => {
+                assert_eq!(violation.kind, OutcomeKind::ZeroTimeCycle);
+                assert!(path.contains(&next), "the witness of a cycle comes back");
+            }
+        }
     }
 }
 
@@ -196,14 +202,16 @@ fn budgets_in_the_key_keep_a_violation() {
 
 #[test]
 fn zero_time_cycle_on_the_current_path() {
+    // A loop whose predicate is chosen false leaves by `done` back to
+    // itself, where it asks for the predicate again: the step stops at
+    // that choice, so only search sees the configuration come back.
     let mut program = asking();
     let flow = program.flows.get_mut(&id(ASK)).unwrap();
-    let Does::Loop { turns, forget, .. } = &mut flow.nodes.get_mut(&at(ASK, "loop")).unwrap().does
-    else {
-        unreachable!("the loop node");
-    };
-    *turns = None;
-    let forgotten = std::mem::take(forget);
+    let out = flow.edges.get_mut(&Some(at(ASK, "loop"))).unwrap();
+    let done = out
+        .iter_mut()
+        .find(|(when, _)| *when == Some(EdgeWhen::Done));
+    done.unwrap().1 = Some(at(ASK, "loop"));
 
     let report = explore(&program, &Bounds::acceptance());
 
@@ -216,16 +224,6 @@ fn zero_time_cycle_on_the_current_path() {
     ]
     "#);
     assert_witnesses(&program, &report);
-
-    let flow = program.flows.get_mut(&id(ASK)).unwrap();
-    let Does::Loop { forget, .. } = &mut flow.nodes.get_mut(&at(ASK, "loop")).unwrap().does else {
-        unreachable!("the loop node");
-    };
-    *forget = forgotten;
-
-    let report = explore(&program, &Bounds::acceptance());
-
-    assert_eq!(found(&report), Vec::<String>::new());
     assert_eq!(report.exceeded, None);
 }
 

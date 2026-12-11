@@ -133,7 +133,7 @@ A search bound removes the choices that would exceed it: at the turn bound, only
 | model gap | a message that no case handles, or a write to a tracked variable while the activation holds no row of the write's store |
 | deadlock | activations waiting on each other's locks: the wait that closes the cycle ends the run |
 | illegal write | a write whose transition its machine does not have |
-| zero-time cycle | an activation that comes back to a node within one step, with no choice between (V11) |
+| zero-time cycle | an activation that comes back to a node within one step, with no choice between, or a configuration search reaches again on its current path (V11) |
 | bound exceeded | a hard cap hit |
 
 A violation is identified by (outcome, state variable, from, to, the writing effect). Search writes one minimized witness per violation under `.mental/runs/`. The minimizer keeps a deletion only while the run still ends in the same violation, the whole identity and not only the outcome kind and node; V14 is updated to say so.
@@ -219,7 +219,7 @@ The test therefore appends a hand-written fixture, `mentalvm/tests/data/report-j
 | Turns and retries are bounds, not free data | Free choices would repeat a configuration on the search path and read as a zero-time cycle | mine |
 | A filter on an untracked field (`updated_at < cutoff`) is a `data` choice per row | Nothing marks it as time; F-S5's "time conditions are env choices" becomes this in spec 12.2 | mine |
 | The visited key adds the last-run activation to V9's budgets | Whether the next switch is a preemption depends on it (research §4) | mine |
-| Search asserts that no configuration comes back on its own path; a zero-time cycle is only the step's | Every choice moves on something that never goes back: an activation's steps, turns, decisions or answer, a budget, or a message's delivery; a branch for it could never run | mine, from task 8 |
+| A configuration search reaches again on its current path is a zero-time cycle, its witness the path and the choice that came back | A loop whose predicate is chosen false and whose `done` edge leads back to it with no schedule point between asks for the same choice again: the step stops at that choice before its own check, and load accepts the graph | mine, from task 8's review |
 | Depth stays out of the visited key | A hard cap ends the whole search instead of pruning one path, so a configuration first reached deeper hides nothing | mine, from task 8 |
 | An actor's kind comes from the end of its ID; load refuses another | The send bounds are per kind, and close writes only `actor:client`, `actor:operator` and `actor:clock` | mine, from task 8 |
 | The turn bound drops a firing that passes it, and a firing that ends the run is always reported | Turns are known only once the choice is fired; the loop's way out then remains | mine, from task 8 |
