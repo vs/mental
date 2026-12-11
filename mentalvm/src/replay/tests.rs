@@ -392,6 +392,17 @@ fn run_follows_its_schedule_then_the_first_offered_choice() {
 }
 
 #[test]
+fn fill_skips_a_choice_not_offered_then_takes_first_offers_up_to_the_schedule_s_length() {
+    let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
+    let piped = schedule(&program, PIPED);
+    let undelivered = [&piped[..4], &piped[5..6]].concat();
+
+    let filled = fill(&program, &undelivered, &Bounds::acceptance());
+
+    assert_eq!(filled, (piped[..5].to_vec(), None));
+}
+
+#[test]
 fn run_depth_cap_at_below_and_above_its_value() {
     let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
     let full = run(&program, &[], &Bounds::acceptance());
