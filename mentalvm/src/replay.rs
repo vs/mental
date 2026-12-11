@@ -64,6 +64,27 @@ pub fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed 
     walk.into()
 }
 
+/// The run the minimizer tries for a shortened schedule: each stored choice
+/// `bounds` offer fires, and in place of one they do not, the first they
+/// offer, the non-preempting one first. Gives the choices fired and how the
+/// run ended; `None` when it goes on past the schedule.
+pub(crate) fn fill(
+    program: &Program,
+    schedule: &[Choice],
+    bounds: &Bounds,
+) -> (Vec<Choice>, Option<Outcome>) {
+    let mut walk = Walk::new(program, bounds);
+    for stored in schedule {
+        let Some(mut offers) = walk.offers() else {
+            break;
+        };
+        let taken = (offers.iter()).position(|offer| offer == stored);
+        walk.fire(&offers.swap_remove(taken.unwrap_or(0)));
+    }
+    let choices = (walk.steps.iter()).map(|step| step.choice.clone());
+    (choices.collect(), walk.outcome)
+}
+
 /// One run, followed a choice at a time.
 struct Walk<'a> {
     program: &'a Program,
@@ -107,21 +128,24 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The choice the run goes on with past its schedule, or `None` once it
-    /// has ended: nothing offered is a normal end, and the depth cap ends it
-    /// as bound exceeded.
+    /// The choice the run goes on with past its schedule: the first offered.
     fn next(&mut self) -> Option<Choice> {
+        self.offers().map(|mut offers| offers.swap_remove(0))
+    }
+
+    /// The choices the run may go on with, never empty, the non-preempting
+    /// ones first; `None` once it has ended: nothing offered is a normal end,
+    /// and the depth cap ends it as bound exceeded.
+    fn offers(&mut self) -> Option<Vec<Choice>> {
         if self.outcome.is_some() {
             return None;
         }
-        let Some(choice) = offered(self.program, self.bounds, &self.config)
-            .into_iter()
-            .next()
-        else {
+        let offers = offered(self.program, self.bounds, &self.config);
+        if offers.is_empty() {
             self.outcome = Some(Outcome::Normal);
             return None;
-        };
-        (!self.deep()).then_some(choice)
+        }
+        (!self.deep()).then_some(offers)
     }
 
     /// Ends the run as bound exceeded when it is as deep as the bounds allow,

@@ -218,11 +218,13 @@ pub enum Gap {
     Rowless { var: Id, by: Id },
 }
 
-/// A hard cap of search.
+/// A hard cap: a run's and search's depth and configurations, and the
+/// minimizer's rounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Cap {
     Depth,
     Configurations,
+    Minimize,
 }
 
 impl Config {

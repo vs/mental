@@ -7,6 +7,7 @@ use mental_model::{Id, TransitionFrom, Written};
 use serde::{Deserialize, Serialize};
 
 use crate::load::{ActorKind, Program};
+use crate::minimize::{MinimizeError, minimize};
 use crate::step::{
     Cap, Choice, Config, Env, Fired, Gap, MessageId, Outcome, Sched, Sender, enabled, fire,
     initial, is_preemption,
@@ -37,6 +38,8 @@ pub struct Bounds {
     pub max_depth: u32,
     /// The configurations explored.
     pub max_configurations: u64,
+    /// The minimizer's rounds over one witness.
+    pub max_rounds: u32,
 }
 
 impl Bounds {
@@ -54,6 +57,7 @@ impl Bounds {
             retries: 1,
             max_depth: 10_000,
             max_configurations: 1_000_000,
+            max_rounds: 100,
         }
     }
 
@@ -140,24 +144,32 @@ impl Cap {
         match self {
             Cap::Depth => "--max-depth",
             Cap::Configurations => "--max-configurations",
+            Cap::Minimize => "--max-rounds",
         }
     }
 }
 
 /// What a search found: each violation with the first run that showed it,
-/// in violation order.
+/// minimized and replayed, in violation order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub bounds: Bounds,
     pub violations: Vec<(Violation, Vec<Choice>)>,
     pub counts: Counts,
-    /// The hard cap that ended the search before it explored everything.
+    /// The hard cap that ended the search before it explored everything
+    /// or, when none did, the minimizer's round cap, which left a witness
+    /// it had not finished shrinking.
     pub exceeded: Option<Cap>,
 }
 
 /// Searches every ordering of the choices `bounds` allow, until done or a
-/// hard cap. A configuration that comes back on its own path is a
-/// zero-time cycle.
+/// hard cap, then minimizes each witness. A configuration that comes back
+/// on its own path is a zero-time cycle.
+///
+/// # Panics
+///
+/// When a witness does not replay to its violation, which no search does:
+/// replay steps the same `initial`, `enabled` and `fire`.
 #[must_use]
 pub fn explore(program: &Program, bounds: &Bounds) -> Report {
     let mut search = Search {
@@ -167,10 +179,22 @@ pub fn explore(program: &Program, bounds: &Bounds) -> Report {
         found: BTreeMap::new(),
         counts: Counts::default(),
     };
-    let exceeded = search.run().err();
+    let mut exceeded = search.run().err();
+    let violations = (search.found.into_iter())
+        .map(|(violation, witness)| {
+            let minimized = match minimize(program, &witness, &violation, bounds) {
+                Err(MinimizeError::Exceeded { best }) => {
+                    exceeded.get_or_insert(Cap::Minimize);
+                    best
+                }
+                minimized => minimized.expect("a witness search found replays to its violation"),
+            };
+            (violation, minimized)
+        })
+        .collect();
     Report {
         bounds: bounds.clone(),
-        violations: search.found.into_iter().collect(),
+        violations,
         counts: search.counts,
         exceeded,
     }
@@ -310,4 +334,4 @@ fn retries(message: &MessageId, to: &Id) -> u32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

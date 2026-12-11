@@ -49,6 +49,7 @@ fn each_outcome_reads_in_the_spec_s_words() {
         Outcome::BoundExceeded {
             cap: Cap::Configurations,
         },
+        Outcome::BoundExceeded { cap: Cap::Minimize },
         Outcome::Normal,
     ];
     let steps: Vec<Step> = (outcomes.into_iter())
@@ -65,6 +66,7 @@ fn each_outcome_reads_in_the_spec_s_words() {
     2 move: zero-time cycle
     3 move: bound exceeded: depth
     4 move: bound exceeded: configurations
-    5 move: normal
+    5 move: bound exceeded: minimizer rounds
+    6 move: normal
     ");
 }

@@ -41,7 +41,8 @@ pub enum Fired { Next(Config, Step), End(Outcome, Step) }
 pub fn run(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // then the first offered choice
 pub fn explore(m: &Model, b: &Binding, bounds: &Bounds) -> Report;
 pub fn replay(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // a verdict per choice
-pub fn minimize(m: &Model, b: &Binding, witness: &Run) -> Run;
+pub fn minimize(m: &Program, schedule: &[Choice], violation: &Violation, bounds: &Bounds)
+    -> Result<Vec<Choice>, MinimizeError>; // a replayed fixpoint, or the best within the round cap
 ```
 
 ## Dependency allowlist
@@ -105,7 +106,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V7. One chooser, one run loop
 
-- **Rule:** strategies that make choices one at a time share one run loop: `replay` and `run` both follow it in `replay.rs`, `run` going on with the first choice the search bounds offer; `explore` is a separate function that owns its DFS stack. A `Chooser` trait with one method comes with the first strategy that picks differently, such as sampling (V13).
+- **Rule:** strategies that make choices one at a time share one run loop: `replay`, `run` and the minimizer's runs all follow it in `replay.rs`, `run` going on with the first choice the search bounds offer; `explore` is a separate function that owns its DFS stack. A `Chooser` trait with one method comes with the first strategy that picks differently, such as sampling (V13).
 - **Why:** one choice point and one stack; P's split into operation, bool and integer choices forced three coordinated stacks.
 - **Source:** [Shuttle `Scheduler`, `scheduler/mod.rs` L75-L100][sh-sched]; [P `DFSStrategy.cs`][p-dfs].
 - **Enforced by:** reviewer.
@@ -156,10 +157,10 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V14. The minimizer deletes one choice at a time
 
-- **Rule:** the minimizer repeats until nothing changes: try the schedule with choice i removed, re-check it by replay with skipped choices filled by the default non-preempting choice, and keep it if the outcome kind and node match. It returns the best schedule found within its cap. Candidates are ranked by fewest unforced choices, then preemptions, then `env` faults, then `Choice` order.
+- **Rule:** a round of the minimizer tries deleting each choice in turn, left to right. It runs the rest on the shared run loop within the search bounds: a stored choice the bounds offer fires, and in place of one they do not, the first they offer, the non-preempting one first. It keeps the deletion while the run still ends in the same violation, its whole identity (outcome, state variable, from, to, writing effect), so a witness cannot shrink into another violation's; the run's choices become the witness, always shorter. Rounds repeat until one deletes nothing, within the round cap `max_rounds`; at the cap it gives the shortest witness found as `Exceeded`, and `explore` reports the cap as `bound exceeded` unless a search cap ended it first. The input and the result are both replayed to all `matched` and the violation. The first deletion that reproduces is kept: candidates are not ranked.
 - **Why:** no studied checker ships a shrinker; proptest's delete-element phase is the simplest proven loop.
 - **Source:** [proptest `VecValueTree::simplify`, `collection.rs` L591-L650][pt-vec]; [proptest shrink loop, `runner.rs` L769-L880][pt-runner].
-- **Enforced by:** property test (output still fails, is no longer than input, and is a fixpoint); snapshot of the report-jobs minimal witness.
+- **Enforced by:** property tests in `minimize/tests.rs` on the tiny and generated models (output still ends in its violation, is no longer than input, and is a fixpoint); `witness_cannot_shrink_into_another_violation`; the round cap tested at, below and above what a witness needs; snapshot of the report-jobs minimal witness.
 
 #### V15. No partial-order reduction in version one
 
@@ -209,7 +210,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V21. Witnesses are checked by replay
 
-- **Rule:** an `assert_witness(program, schedule, violation)` helper in `replay/tests.rs` replays a witness and accepts it if every choice is `matched` and the run ends in that violation; tests use it alongside snapshots, and search's tests also check that the bounds offer each choice of a witness.
+- **Rule:** an `assert_witness(program, schedule, bounds, violation)` helper in `replay/tests.rs` replays a witness and accepts it if every choice is `matched` and the run ends in that violation, the check the minimizer makes of its input and result; tests use it alongside snapshots, and search's tests also check that the bounds offer each choice of a witness.
 - **Why:** a legitimate change in search order shows up as a reviewed snapshot diff, not as a false correctness failure.
 - **Source:** [Stateright `assert_discovery`, `checker.rs` L534-L560][sr-discovery].
 - **Enforced by:** the helper.

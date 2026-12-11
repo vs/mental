@@ -325,6 +325,29 @@ fn configuration_cap_at_below_and_above_its_value() {
 }
 
 #[test]
+fn minimizer_round_cap_marks_the_report_exceeded_after_search_s_caps() {
+    let program = guarded();
+    let full = explore(&program, &Bounds::acceptance());
+    let unminimized = Bounds {
+        max_rounds: 0,
+        ..Bounds::acceptance()
+    };
+    let cut = Bounds {
+        max_configurations: full.counts.configurations - 1,
+        ..unminimized.clone()
+    };
+
+    let capped = explore(&program, &unminimized);
+    let both = explore(&program, &cut);
+
+    assert_eq!(capped.exceeded, Some(Cap::Minimize));
+    assert_eq!((capped.counts, found(&capped)), (full.counts, found(&full)));
+    assert_witnesses(&program, &capped);
+    assert_eq!(found(&both), [LOST]);
+    assert_eq!(both.exceeded, Some(Cap::Configurations));
+}
+
+#[test]
 fn non_preempting_choice_is_tried_first() {
     let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
     let bounds = with("requests", 2);
@@ -723,7 +746,7 @@ fn assert_as_the_oracle(program: &Program, bounds: &Bounds) -> Result<(), TestCa
 
 /// Small bounds with `requests`; a duplicate only with one request, as
 /// the oracle's paths multiply past a test's time budget otherwise.
-fn small_bounds(requests: u32) -> impl Strategy<Value = Bounds> {
+pub(crate) fn small_bounds(requests: u32) -> impl Strategy<Value = Bounds> {
     let duplicates = 0..=u32::from(requests == 1);
     (duplicates, 1..=2_u32, 0..=1_u32, 0..=1_u32, 0..=1_u32).prop_map(
         move |(duplicates, activations_per_port, preemptions, turns, retries)| Bounds {
@@ -740,7 +763,7 @@ fn small_bounds(requests: u32) -> impl Strategy<Value = Bounds> {
 
 /// A node of a generated `run`.
 #[derive(Clone, Debug)]
-enum Part {
+pub(crate) enum Part {
     Read(bool),
     Write(Vec<&'static str>),
     Flush,
@@ -754,7 +777,7 @@ enum Part {
     },
 }
 
-fn part() -> impl Strategy<Value = Part> {
+pub(crate) fn part() -> impl Strategy<Value = Part> {
     prop_oneof![
         any::<bool>().prop_map(Part::Read),
         proptest::sample::subsequence(vec!["PENDING", "RUNNING", "DONE"], 1..=2)
@@ -770,7 +793,11 @@ fn part() -> impl Strategy<Value = Part> {
 /// `create` adds a PENDING job and sends it to `run`, whose nodes are
 /// `parts` in a row; a condition that does not hold ends it. The last
 /// loop's body runs to the end and back to it; it leaves to the end.
-fn generated(parts: &[Part], machine: &[(TransitionFrom, &str)], delivery: Delivery) -> Program {
+pub(crate) fn generated(
+    parts: &[Part],
+    machine: &[(TransitionFrom, &str)],
+    delivery: Delivery,
+) -> Program {
     let names: Vec<String> = (0..parts.len()).map(|index| format!("n{index}")).collect();
     let nodes = (parts.iter().zip(&names))
         .map(|(part, name)| {
@@ -815,7 +842,7 @@ fn generated(parts: &[Part], machine: &[(TransitionFrom, &str)], delivery: Deliv
     model.0
 }
 
-fn transitions() -> impl Strategy<Value = Vec<(TransitionFrom, &'static str)>> {
+pub(crate) fn transitions() -> impl Strategy<Value = Vec<(TransitionFrom, &'static str)>> {
     let optional = vec![
         (TransitionFrom::Value(member("PENDING")), "RUNNING"),
         (TransitionFrom::Value(member("RUNNING")), "DONE"),
@@ -828,32 +855,41 @@ fn transitions() -> impl Strategy<Value = Vec<(TransitionFrom, &'static str)>> {
     })
 }
 
+/// The index of a tiny model, with small bounds for it: two requests where
+/// the client drives two ports.
+pub(crate) fn tiny_models() -> impl Strategy<Value = (usize, Bounds)> {
+    (0..9_usize).prop_flat_map(|model| {
+        let requests = if matches!(model, 3 | 5 | 6) { 2 } else { 1 };
+        (Just(model), small_bounds(requests))
+    })
+}
+
+/// The tiny model `tiny_models` names.
+pub(crate) fn tiny(model: usize) -> Program {
+    match model {
+        0 => upload(),
+        1 => guarded(),
+        2 => asking(),
+        3 => sweep(&[
+            ("t/worker/pred:old", Decision::Choose),
+            ("t/worker/pred:running", is(&["RUNNING"])),
+        ]),
+        4 => claim(),
+        5 => locking(),
+        6 => crossing(),
+        7 => claim_then_upload(),
+        _ => paging(),
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     #[test]
     fn explore_finds_what_the_oracle_finds_on_the_tiny_models(
-        (model, bounds) in (0..9_usize).prop_flat_map(|model| {
-            // Two requests where the client drives two ports.
-            let requests = if matches!(model, 3 | 5 | 6) { 2 } else { 1 };
-            (Just(model), small_bounds(requests))
-        }),
+        (model, bounds) in tiny_models(),
     ) {
-        let program = match model {
-            0 => upload(),
-            1 => guarded(),
-            2 => asking(),
-            3 => sweep(&[
-                ("t/worker/pred:old", Decision::Choose),
-                ("t/worker/pred:running", is(&["RUNNING"])),
-            ]),
-            4 => claim(),
-            5 => locking(),
-            6 => crossing(),
-            7 => claim_then_upload(),
-            _ => paging(),
-        };
-        assert_as_the_oracle(&program, &bounds)?;
+        assert_as_the_oracle(&tiny(model), &bounds)?;
     }
 
     #[test]

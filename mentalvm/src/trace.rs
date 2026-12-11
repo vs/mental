@@ -343,6 +343,7 @@ impl Names {
                 match cap {
                     Cap::Depth => "depth",
                     Cap::Configurations => "configurations",
+                    Cap::Minimize => "minimizer rounds",
                 }
             ),
             Outcome::Normal => "normal".to_owned(),

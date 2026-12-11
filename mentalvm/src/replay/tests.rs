@@ -2,6 +2,7 @@ use mental_model::Delivery;
 
 use super::*;
 use crate::load::{Decision, Does};
+use crate::minimize::reproduce;
 use crate::search::{Violation, explore};
 use crate::step::tests::{
     CREATE, DELIVERED, Model, RUN, Run, SWEEP, at, claim, guarded, id, insert, is, label, node,
@@ -18,16 +19,7 @@ pub(crate) fn assert_witness(
     bounds: &Bounds,
     violation: &Violation,
 ) {
-    let replayed = replay(program, schedule, bounds);
-    assert!(
-        (replayed.verdicts.iter()).all(|verdict| *verdict == Verdict::Matched),
-        "every choice of the witness matches: {:?}",
-        replayed.verdicts
-    );
-    assert_eq!(
-        replayed.outcome.as_ref().and_then(Violation::of).as_ref(),
-        Some(violation)
-    );
+    assert_eq!(reproduce(program, schedule, bounds, violation), Ok(()));
 }
 
 /// The choices of a run that fires the choices labeled `wants`.
