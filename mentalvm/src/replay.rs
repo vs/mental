@@ -141,7 +141,7 @@ impl<'a> Walk<'a> {
     }
 
     /// The choices the run may go on with, never empty, the non-preempting
-    /// one first; `None` once it has ended: nothing offered is a normal end,
+    /// ones first; `None` once it has ended: nothing offered is a normal end,
     /// and the depth cap ends it as bound exceeded.
     fn offers(&mut self) -> Option<Vec<Choice>> {
         if self.outcome.is_some() {
