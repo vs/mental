@@ -10,8 +10,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use mental_model::{
-    Access, Definition, EffectKind, Id, IsolationLevel, Kind, Means, Measure, RouterSelector, Rows,
-    Rule, RuleKind, Selector, SettingValue, Slot, Source, Symbol, VersionBy, When, slugify,
+    Access, Definition, Delivery, EffectKind, Id, IsolationLevel, Kind, Means, Measure,
+    RouterSelector, Rows, Rule, RuleKind, Selector, SettingValue, Slot, Source, Symbol, VersionBy,
+    When, slugify,
 };
 use serde::Deserialize;
 
@@ -143,6 +144,7 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
             source: Source::Extractor,
         });
     }
+    one_late_ack(&rules).map_err(fail)?;
     rules.sort();
     Ok(Declared {
         package: name.clone(),
@@ -151,6 +153,35 @@ pub fn read_declaration(file: &str, text: &str) -> Result<Declared, DeclarationE
         inert: toml.inert,
         rules,
     })
+}
+
+/// Fails when the late-ack settings of `rules` name more than one option:
+/// one option says when a package acknowledges a task's message.
+fn one_late_ack(rules: &[Rule]) -> Result<(), String> {
+    let late_acks: BTreeSet<&str> = rules
+        .iter()
+        .filter_map(|rule| {
+            if let RuleKind::Setting {
+                name,
+                means: Some(Means::LateAck),
+                ..
+            } = &rule.kind
+            {
+                Some(name.as_str())
+            } else {
+                None
+            }
+        })
+        .collect();
+    let late_acks: Vec<String> = late_acks.iter().map(|name| format!("`{name}`")).collect();
+    match late_acks.as_slice() {
+        [rest @ .., last] if !rest.is_empty() => Err(format!(
+            "the `late-ack` settings name more than one option, {} and {last}; give them one \
+             `name`, as one option says when the package acknowledges a task's message",
+            rest.join(", ")
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn symbol_words(symbol: Option<&Symbol>) -> String {
@@ -266,6 +297,7 @@ struct SlotRow {
     bound: Option<Selector>,
     max_retries: Option<Selector>,
     retry_delay: Option<Measure>,
+    delivery: Option<Delivery>,
     each: Option<Selector>,
     runs: Option<Selector>,
     every: Option<Measure>,
@@ -515,6 +547,7 @@ impl SlotRow {
             ("bound", self.bound.is_some()),
             ("max_retries", self.max_retries.is_some()),
             ("retry_delay", self.retry_delay.is_some()),
+            ("delivery", self.delivery.is_some()),
             ("each", self.each.is_some()),
             ("runs", self.runs.is_some()),
             ("every", self.every.is_some()),
@@ -531,6 +564,7 @@ impl SlotRow {
                     "bound",
                     "max_retries",
                     "retry_delay",
+                    "delivery",
                 ],
             ),
             Entry::Schedule => ("schedule", &["each", "name", "runs", "every"]),
@@ -567,6 +601,14 @@ impl SlotRow {
                 bound: self.bound.clone(),
                 max_retries: self.max_retries.clone(),
                 retry_delay: self.retry_delay.clone(),
+                delivery: self.delivery.ok_or_else(|| {
+                    format!(
+                        "a task slot on `{}` needs `delivery`: `at-most-once` when the library \
+                         acknowledges a message on receipt, `at-least-once` when it acknowledges \
+                         once the handler ends",
+                        self.symbol
+                    )
+                })?,
             },
             Entry::Schedule => Slot::Schedule {
                 each: need("each", self.each.as_ref())?,

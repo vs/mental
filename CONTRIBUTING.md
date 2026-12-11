@@ -19,6 +19,7 @@ Then set up each component:
 - `model`: `cd model && cargo fetch`
 - `extract`: `cd extract && cargo fetch`
 - `mentalc`: `cd mentalc && cargo fetch`
+- `mentalvm`: `cd mentalvm && cargo fetch`
 
 ## Components
 
@@ -29,6 +30,7 @@ Layout: monorepo.
 | model | model | library | rust | nontrivial_logic |
 | extract | extract | library | rust | nontrivial_logic |
 | mentalc | mentalc | cli | rust | network_calls, nontrivial_logic |
+| mentalvm | mentalvm | cli | rust | nontrivial_logic |
 
 Components communicate with each other; keep their contract explicit.
 
@@ -78,6 +80,7 @@ Conventional commits: `type(scope): description`.
 | model | unit, contract |
 | extract | unit, contract |
 | mentalc | unit, integration, end-to-end, contract |
+| mentalvm | unit, integration, end-to-end, contract |
 
 Unit tests sit in a `tests.rs` beside the module they test (`#[cfg(test)] mod tests;`), and behavior through the public API in `<crate>/tests/*.rs`, one file per level or area ([T1](docs/guidelines/testing.md#t1-where-tests-live)); Cargo finds no test in a deeper folder of `tests/`.
 
@@ -108,6 +111,7 @@ alpha's docs (the specification, the principles, the dependency log) live in `do
 | `model/Cargo.toml` | `docs/guidelines/model.md` |
 | `extract/Cargo.toml` | `docs/guidelines/extract.md` |
 | `mentalc/Cargo.toml` | `docs/guidelines/mentalc.md` |
+| `mentalvm/Cargo.toml` | `docs/guidelines/mentalvm.md` |
 | `mentalc/src/build.rs`, `mentalc/src/repo.rs`, `extract/src/python/sites.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 
 The Stop hook blocks a change to these paths that leaves the docs untouched.
@@ -129,6 +133,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | model | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | extract | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | mentalc | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| mentalvm | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 
 ### Artifacts and hosting
 
@@ -137,6 +142,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | model | none | - |
 | extract | none | - |
 | mentalc | binary | - |
+| mentalvm | binary | - |
 
 ### Environments
 
@@ -185,6 +191,9 @@ A check skipped or loosened in one place, or a baseline loosened, needs a row he
 | `mentalc/src/main.rs` | `clippy::exit` | sets the exit code 0, 1 or 2 ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
 | `mentalc/src/cli.rs` | `clippy::disallowed_methods` | the CLI edge: renders to stdout ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalc/src/cli.rs` | `clippy::print_stdout` | human and JSON output ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
+| `mentalvm/src/main.rs` | `clippy::disallowed_methods` | the CLI edge: locks stdout and reads the current directory ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
+| `mentalvm/src/main.rs` | `clippy::print_stderr` | prints the error chain ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
+| `mentalvm/src/cli.rs` | `clippy::disallowed_methods` | reads the model and the run file it is given, and writes `.mental/runs/` ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalc/src/repo.rs` | `clippy::disallowed_methods` | the file-system edge ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalc/src/store.rs` | `clippy::disallowed_methods` | reads and writes the project store and the user store of packs ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalc/build.rs`, `mentalc/src/source.rs` | `clippy::disallowed_methods` | the build script reads the workspace's Rust source, through `source.rs`, to hash it into a pack's generator ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
@@ -200,5 +209,6 @@ A check skipped or loosened in one place, or a baseline loosened, needs a row he
 | `docs/research/*/experiments/results/` | `links` | the same recorded output; the prompts as sent hold links relative to the projects they were written for; `lychee.toml` excludes it |
 | `extract/tests/sites.rs`, `mentalc/tests/report_jobs.rs` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget), plan D9) | the tests that need report-jobs' real environment run only under `RUN_SLOW_TESTS`: alpha generates CI from each stack's commands and cannot add `uv sync` to a Cargo workspace member's job without breaking the workspace. CI still checks report-jobs' IDs, kinds and anchors against the fixtures' environment, and every fixture outcome. Lifted when alpha can (owner choice, 2026-11-20) |
 | `extract/tests/java_reference.rs` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | the check of report-jobs-java's reference against javac and Maven runs only under `RUN_SLOW_TESTS`: it needs a JDK 25 and Maven's cache, which alpha's generated Cargo jobs cannot install either. CI still checks the reference's canonical form and anchors (`model/tests/reference.rs`). Lifted with the row above ([plan](docs/plans/java-reference.md), owner choice 2026-11-27) |
+| `mentalvm/tests/report_jobs.rs` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | R6's acceptance builds fixed copies of report-jobs with `mentalc` and searches each, so it needs report-jobs' environment, like `mentalc/tests/report_jobs.rs`, and one search takes about 45 s and 10 GB in release; it runs only under `RUN_SLOW_TESTS`, its searches one at a time, on a release build as [T21](docs/guidelines/testing.md#t21-test-what-ships) asks: `cargo build --release --offline -p mental-mentalc`, then `RUN_SLOW_TESTS=1 cargo test --release --offline -p mental-mentalvm --test report_jobs`. A debug build runs it too, several times slower. Lifted with that test's row |
 | `mentalc/tests/report_jobs.rs::r9_*` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | the check that two builds of report-jobs by the user's `claude` write the same `.mental/` runs only under `RUN_LLM_TESTS`, with `RUN_SLOW_TESTS`: it spends tokens on a real LLM, so it runs by hand with the owner's yes. CI still checks the `agent-cli` backend against a fake `claude` (`mentalc/tests/agent_cli.rs`) |
 | `**/*.md` | `markdown` (MD013) | headings are not length-checked, so their anchors and the links to them stay stable, and code blocks may run to 120 columns for layouts, JSON examples and formulas (owner choice, 2026-11-18) |

@@ -108,7 +108,7 @@ def f(a, b):
         check(source),
         concat!(
             r#"m.f @2 [{"effect":"effect:get"},"#,
-            r#"{"loop":{"ob":"ob:loop-while-true","body":["#,
+            r#"{"loop":{"ob":"ob:loop-while-true","endless":true,"body":["#,
             r#"{"if":{"test":{"ob":"ob:condition-a"},"then":[{"break":"ob:exit-break"}]}},"#,
             r#"{"effect":"effect:list"},"#,
             r#"{"loop":{"ob":"ob:loop-for-y-in-e-list","body":[{"call":"site:g"}]}}]}},"#,
@@ -119,6 +119,24 @@ def f(a, b):
             r#"{"effect":"effect:open"},"#,
             r#"{"if":{"test":{"ob":"ob:condition-a"},"else":[{"effect":"effect:clock"}]}},"#,
             r#"{"effect":"effect:put"}]"#,
+        )
+    );
+}
+
+/// Only the literal `True` makes a loop endless: a `while` on any other
+/// test, `1` and `False` included, may take no turn.
+#[test]
+fn only_a_while_on_the_literal_true_is_endless() {
+    assert_eq!(
+        check(concat!(
+            "def f():\n    while 1:\n        e_put()\n    while False:\n        e_put()\n",
+            "    while e_more():\n        e_put()\n",
+        )),
+        concat!(
+            r#"m.f @1 [{"loop":{"ob":"ob:loop-while-1","body":[{"effect":"effect:put"}]}},"#,
+            r#"{"loop":{"ob":"ob:loop-while-false","body":[{"effect":"effect:put"}]}},"#,
+            r#"{"loop":{"ob":"ob:loop-while-e-more","head":[{"effect":"effect:more"}],"#,
+            r#""body":[{"effect":"effect:put"}]}}]"#,
         )
     );
 }

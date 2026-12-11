@@ -24,12 +24,16 @@ All nondeterminism is resolved outside the step function and recorded as a **sch
 
 | Choice | Decides |
 |---|---|
-| `sched` | which activation moves next |
-| `env` | what the outside does: a stub's answer, a duplicated or lost message, a timer |
-| `data` | the value of an unbound predicate or input class |
-| `pick` | one of several equal targets, such as which waiting activation receives a message |
+| `sched` | which activation moves next, or which queued message is delivered |
+| `env` | what the outside does: an outside call's answer, a redelivery while a message is held on an at-least-once wire, an actor's send to a port it drives (a request, a command, a schedule firing) |
+| `data` | the value of an unbound predicate or input class, and of a write that can store several |
+| `pick` | which waiting activation gets a free row's lock, even when it waits alone, so the grant is its own step |
 
-A run is identified by **(model, binding, schedule, edits)**. Time conditions ("stuck for 15 minutes") are `env` choices; there is no clock (F-S5).
+A run is identified by **(model, binding, schedule, edits)**. There is no clock (F-S5): a filter on an untracked field, such as "stuck for 15 minutes", is a `data` choice for each row it could hold, and a timer is a clock actor's schedule firing.
+
+**Outside calls.** A `request` node, and any effect on a `named` or `config` target, sends to the outside and waits. Its answer, a return or one of the call's `raises`, is an `env` choice. A send to a `named` target leaves the model and expects no answer.
+
+**Schedule points** sit at every store read, write and flush, every send and outside call, and every lock request. A **preemption** is a `sched` or `pick` choice that moves another activation, or delivers a queued message, while the activation that ran last can still step. A switch at a wait (an outside call, a lock) or at an activation's end is free.
 
 ## 12.3 Strategies
 
@@ -39,13 +43,22 @@ A run is identified by **(model, binding, schedule, edits)**. Time conditions ("
 | **Bounded-exhaustive** | every outcome within stated **bounds**, a witness per violation, or an honest "none within these bounds" |
 | **Replay** | a stored schedule on a changed model, with a verdict per choice: `matched`, `infeasible`, `diverged` |
 
-Search is a depth-first search with an exact visited set and a preemption bound. There is no partial-order reduction in version one: an error in it would hide exactly what search exists to find. Witnesses are minimized. Symbolic and sampled runs are Later.
+Search is a depth-first search with an exact visited set and a preemption bound; the first choice it tries is always the non-preempting one. There is no partial-order reduction in version one: an error in it would hide exactly what search exists to find. Witnesses are minimized. Symbolic and sampled runs are Later.
 
-*On report-jobs,* with bounds of 1 request, 2 activations of a port at once, 1 duplicated delivery and 1 preemption, search must find the duplicate claim without being told where to look. After the fix, the stored schedule no longer reproduces it and a fresh search in the same bounds is clean. A replay alone does not verify a fix (F-S11).
+*On report-jobs,* with bounds of 1 request, 2 activations of a port at once, 1 duplicated delivery and 1 preemption, search must find the duplicate claim without being told where to look. After the claim fix, the stored schedules no longer reproduce it and a fresh search in the same bounds reports only the lost update; after both fixes it is clean. A replay alone does not verify a fix (F-S11).
 
 ## 12.4 How a run ends
 
-A run ends normally when nothing is enabled and nothing waits. Otherwise it is stuck: a **model gap** (a message no case handles), a **deadlock**, an **illegal write**, a **zero-time cycle** or a **violated invariant**. Hitting any hard cap is reported as **bound exceeded**, never as "none within these bounds".
+A run goes on with the first choice the bounds offer, the non-preempting one first. It ends **normally** when no choice is offered. Otherwise it ends in a violation:
+
+| Outcome | When |
+|---|---|
+| **model gap** | a message no case handles, or a write to a tracked variable while the activation holds no row of the write's store |
+| **deadlock** | activations waiting on each other's locks: the wait that closes the cycle ends the run |
+| **illegal write** | a write whose transition its state variable's machine does not have |
+| **zero-time cycle** | an activation that comes back to a node within one step with no choice between, or a configuration search reaches again on its current path |
+
+A violation is identified by its outcome, state variable, from, to and the writing effect. Hitting any hard cap is reported as **bound exceeded**, never as "none within these bounds".
 
 ## 12.5 What a result may claim
 
@@ -53,6 +66,18 @@ Every result states its extent: the bounds it held within, and the assumptions i
 
 ## 12.6 Files
 
-A **run file** is small JSON: the model's hash, the binding, the bounds, the schedule and the result, all by full ID. The trace is recomputed from it. A **trace** is one step per line: its kind, activation, instance, node, the state it reads and writes as classes, the steps that caused it, and per upper level the step class it belongs to. Causes make the trace a partial order (F-Z7).
+A **run file** is small JSON: the model's hash, the binding, the bounds, the schedule and the result, all by full ID. The trace is recomputed from it. A **trace** is one step per line: its kind, activation, instance, node, the state it reads and writes as classes, the steps that caused it, and per upper level the step class it belongs to. The causes are typed: program order (`order`), `send->receive`, `write->read`, `write->write` and a read to the write that overwrites it (`read->overwrite`). Causes make the trace a partial order (F-Z7).
+
+## 12.7 Commands
+
+Each command runs in the project's root and reads the model `mentalc build` wrote to `.mental/model/`.
+
+| Command | Does | Exit 0 | Exit 1 |
+|---|---|---|---|
+| `mentalvm run [<run.json>]` | follows the run file's schedule, or none, then the first choice its bounds offer; prints the trace and writes the run to `.mental/runs/run.json` | the run ends normally and every stored choice is `matched` | a violation, a bound exceeded, or a stored choice not `matched` |
+| `mentalvm search [bound flags]` | searches within the bounds, each flag defaulting to the acceptance bounds; prints the bounds it held and one line per violation, and writes each minimized witness to `.mental/runs/`, then removes the last search's witnesses that this one did not write again | none within these bounds | a violation or a bound exceeded |
+| `mentalvm replay <run.json>` | replays the run file's schedule on the current model; prints the trace and each choice that is `infeasible` or `diverged` | every choice `matched` | any other verdict |
+
+The bound flags are `--requests`, `--schedule-firings`, `--commands`, `--activations-per-port`, `--duplicates`, `--preemptions`, `--turns`, `--retries`, the hard caps `--max-depth` and `--max-configurations`, and the minimizer's `--max-rounds`; `mentalvm search --help` gives each one's default. A usage, model or file error exits 2 with what failed and how to proceed. Each run file is written whole, through a temporary file and a rename, and is read back first: a chain of messages deeper than a run file reads back (39 activations, each sent by the one before) is refused. One `mentalvm` writes `.mental/runs/` at a time, holding the lock on `.mental/runs/.lock` while it does; a second exits 2 with "another mentalvm is writing .mental/runs/; wait for it to finish, then run mentalvm again", and never waits. A search removes only regular files: a temporary file a killed search left, at its start, and the last search's witnesses, after it wrote its own, so a search killed partway leaves every witness of the last search or every witness of its own. A run file written for another model is still followed, with a note that the model changed and that the verdicts are on the current one. A witness that the minimizer's round cap stopped is reported as not minimal, with the flag to raise.
 
 Part of the [specification](../specification.md).

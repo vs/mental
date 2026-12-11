@@ -1,0 +1,77 @@
+---
+source: mentalvm/tests/corpus.rs
+---
+$ mentalvm search --activations-per-port 2 --commands 0 --duplicates 1 --max-configurations 1000000 --max-depth 10000 --max-rounds 100 --preemptions 1 --requests 1 --retries 1 --schedule-firings 1 --turns 1
+exit code 1
+bounds: --requests 1 --schedule-firings 1 --commands 0 --activations-per-port 2 --duplicates 1 --preemptions 1 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100
+explored 224 configurations and 364 transitions, at most 25 choices deep
+illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 19 choices, .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json
+illegal write status FAILED->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 20 choices, .mental/runs/illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--73b7b41aa1ebb0d9.json
+illegal write status RUNNING->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 16 choices, .mental/runs/illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--667db1b50be6afe1.json
+
+$ mentalvm replay .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json
+ 1 send a1 api create-report: start m1 no row
+ 2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
+ 3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
+ 4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3
+ 5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4
+ 6 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 5, write->read 3
+ 7 redeliver m2: redeliver m2 as m3
+ 8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6
+ 9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8
+10 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7
+11 move a3 worker generate-report callee-s-get: read report r1 status=PENDING <- order 10, write->read 3
+12 data false a3 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 11
+13 move a3 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 12
+14 move a3 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING <- order 13, read->overwrite 6, write->write 3
+15 move a3 worker generate-report callee-s3-put-object: call, waits <- order 14
+16 return a3 worker generate-report callee-s3-put-object <- order 15
+17 move a3 worker generate-report write-receiver-report-status-2: write r1 status=DONE <- order 16
+18 move a3 worker generate-report callee-s-commit-2: commit r1 status RUNNING->DONE; end ack <- order 17, write->write 14
+19 move a2 worker generate-report callee-s-commit-0: illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0 <- order 9
+19 of 19 choices matched
+the run ends in illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0
+
+$ mentalvm replay .mental/runs/illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--73b7b41aa1ebb0d9.json
+ 1 send a1 api create-report: start m1 no row
+ 2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
+ 3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
+ 4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3
+ 5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4
+ 6 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 5, write->read 3
+ 7 redeliver m2: redeliver m2 as m3
+ 8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6
+ 9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8
+10 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7
+11 move a3 worker generate-report callee-s-get: read report r1 status=PENDING <- order 10, write->read 3
+12 data false a3 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 11
+13 move a3 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 12
+14 move a3 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING <- order 13, read->overwrite 6, write->write 3
+15 move a3 worker generate-report callee-s3-put-object: call, waits <- order 14
+16 raise ClientError a3 worker generate-report callee-s3-put-object <- order 15
+17 data FAILED a3 worker generate-report write-receiver-report-status-1 <- order 16
+18 move a3 worker generate-report write-receiver-report-status-1: write r1 status=FAILED <- order 17
+19 move a3 worker generate-report callee-s-commit-1: commit r1 status RUNNING->FAILED; end ack <- order 18, write->write 14
+20 move a2 worker generate-report callee-s-commit-0: illegal write status FAILED->RUNNING by app-tasks-generate-report-write-receiver-report-status-0 <- order 9
+20 of 20 choices matched
+the run ends in illegal write status FAILED->RUNNING by app-tasks-generate-report-write-receiver-report-status-0
+
+$ mentalvm replay .mental/runs/illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--667db1b50be6afe1.json
+ 1 send a1 api create-report: start m1 no row
+ 2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
+ 3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
+ 4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3
+ 5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4
+ 6 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 5, write->read 3
+ 7 redeliver m2: redeliver m2 as m3
+ 8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6
+ 9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8
+10 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7
+11 move a3 worker generate-report callee-s-get: read report r1 status=PENDING <- order 10, write->read 3
+12 data false a3 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 11
+13 move a3 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 12
+14 move a3 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING <- order 13, read->overwrite 6, write->write 3
+15 move a3 worker generate-report callee-s3-put-object: call, waits <- order 14
+16 move a2 worker generate-report callee-s-commit-0: illegal write status RUNNING->RUNNING by app-tasks-generate-report-write-receiver-report-status-0 <- order 9
+16 of 16 choices matched
+the run ends in illegal write status RUNNING->RUNNING by app-tasks-generate-report-write-receiver-report-status-0

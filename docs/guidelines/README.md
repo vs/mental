@@ -49,7 +49,7 @@ Also decided by the owner on 2026-11-14, when these guidelines were accepted:
 - `model` uses no `thiserror`: its two error types have hand-written `Display`, so its allowlist stays `serde`, `serde_json`, `blake3` (an exception to the "thiserror in libraries" rule);
 - `blake3` is the only hash in the workspace;
 - `mentalc` adds `anyhow` (error context in the binary) and `tempfile` (atomic writes of the cache and ledger) to its allowlist;
-- `mentalvm`'s `clap` and `anyhow` sit behind a default `cli` feature, so its core builds for WebAssembly without them;
+- `mentalvm` has no `cli` feature yet: the WebAssembly build waits for a viewer, so `clap` and `anyhow` are normal dependencies the binary uses, and the core keeps no file, clock, thread or environment access outside `cli.rs` and `main.rs`;
 - CI adds nextest, `cargo insta test --check` and `cargo fuzz build`;
 - any duplicate ID in a model is an error, even when the two lines are identical ([M6](model.md#m6-identity-is-the-key));
 - the format rules of the [specification](../specification/07-model.md#7-the-model): full IDs only, `equals` on enum predicates, one format version, one file per kind, no stored kind.
@@ -63,7 +63,7 @@ Decided by the owner on 2026-11-18, in the [milestone 1 plan](../plans/milestone
 | `model` | none |
 | `extract` | none of its own (`mentalc` hands it file contents; ty reads the roots and the environment, read-only) |
 | `mentalc` | `main.rs`, `cli.rs`, `repo.rs`, `store.rs`, `cache.rs`, `ledger.rs`, `backend/api.rs`, and the build script `mentalc/build.rs` with the `source.rs` it compiles |
-| `mentalvm` | `main.rs` |
+| `mentalvm` | `main.rs`, `cli.rs` |
 
 Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixture files.
 
@@ -169,6 +169,7 @@ Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixt
 - **Why:** one format per direction, and the spec's text model is JSONL (spec 7.5).
 - **Source:** owner decision; spec 7.5.
 - **Enforced by:** tidy test `banned_crates`.
+- **Exception:** `mentalvm`'s commands have no `--json` form until the MCP tools come with the debugger (milestone 7, [spec 14.2](../specification/14-version-one.md#142-milestones)); until then the human output and the run files are their interface ([milestone 5's decisions](../alpha/features/2026-12-10-milestone-5-run/specification.md#decisions)).
 
 #### G14. Serializable types are contracts
 
@@ -188,7 +189,7 @@ Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixt
 
 #### G16. Banned weight
 
-- **Rule:** no `async fn` and none of: `tokio` or any async runtime, `salsa`, `comemo`, `rmcp`, `tree-sitter*`, `ruff_python_semantic`, `jsonschema`, `reqwest`, `mockall`, `expect-test`, `serde_yaml`, `rand`, `ahash`. **One exception:** what the pinned commit of ruff's and ty's crates pulls into `extract` ([X1](extract.md#x1-ruffs-parser-and-tys-crates-pinned-to-one-commit)) is accepted there, salsa, rayon and rand included (242 crates in all at ty 0.0.105). The list holds for every other dependency path, and what `model` and `mentalvm` ship stays free of those crates. Two other exceptions are `rand`, which proptest pulls in: proptest is a dev-dependency that [T8](testing.md#t8-property-tests-are-reproducible) requires, and nothing that ships uses it; and `rand` 0.8, which `biodivine-lib-bdd` pulls into `mentalc` for its random BDD generators: `mentalc` never calls them, and the crate has no feature that leaves `rand` out (chosen in milestone 4, 2026-12-09, with the BDD crate the approved milestone 4 specification names).
+- **Rule:** no `async fn` and none of: `tokio` or any async runtime, `salsa`, `comemo`, `rmcp`, `tree-sitter*`, `ruff_python_semantic`, `jsonschema`, `reqwest`, `mockall`, `expect-test`, `serde_yaml`, `rand`, `ahash`. **One exception:** what the pinned commit of ruff's and ty's crates pulls into `extract` ([X1](extract.md#x1-ruffs-parser-and-tys-crates-pinned-to-one-commit)) is accepted there, salsa, rayon and rand included (242 crates in all at ty 0.0.105). The list holds for every other dependency path, and what `model` and `mentalvm` ship stays free of those crates. Two other exceptions are `rand`, which proptest pulls in: proptest is a dev-dependency that [T8](testing.md#t8-property-tests-are-reproducible) requires, and nothing that ships uses it; and `rand` 0.8, which `biodivine-lib-bdd` pulls into `mentalc` for its random BDD generators: `mentalc` never calls them, and the crate has no feature that leaves `rand` out (chosen in milestone 4, 2026-12-09, with the BDD crate the approved milestone 4 specification names; the owner's yes, 2026-12-10).
 - **Why:** each listed crate solves a problem Mental doesn't have at a cost it can't afford (rmcp: 61 crates and mandatory tokio for 3 tools; Salsa: 27.7k lines; jsonschema: 64 crates). ty's tree is the price of resolving references with a real type checker instead of rules of our own (spec 6.2), and it is paid in one crate.
 - **Source:** [rmcp `Cargo.toml`][rmcp-cargo]; [Salsa `Cargo.toml`][salsa-cargo]; [rust-analyzer dependency policy][ra-style-deps]; owner decision of 2026-11-18.
 - **Enforced by:** tidy tests `banned_crates` (packages in `Cargo.lock` reachable only through ruff's and ty's crates, only through proptest as a dev-dependency, or only through `biodivine-lib-bdd`, are skipped; the normal dependency trees of `model` and `mentalvm` must hold none of the list) and `no_async`.
@@ -427,7 +428,7 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | V4 Outcomes are data | clippy:panic (crate attribute), unwrap_used | corpus |
 | V5 Named choices with values | principle:semantics-stay-in-the-step | changed-model replay test |
 | V6 enabled is sorted | principle:deterministic-output | debug_assert; determinism test |
-| V7 One chooser, one run loop | reviewer | tidy:traits_have_two_impls |
+| V7 One chooser, one run loop | reviewer | |
 | V8 Replay verdicts | reviewer | one test per verdict |
 | V9 Bounded DFS, exact visited set | reviewer | pinned counts; spec change 3 |
 | V10 Preemptions counted as loom does | reviewer | unit tests |
@@ -436,16 +437,16 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 | V13 Seeded, optional sampling | clippy:disallowed-methods | same-seed test |
 | V14 Delete-one minimizer | reviewer | property test; snapshot |
 | V15 No POR in v1 | reviewer | spec change 3 |
-| V16 Core builds for WebAssembly | ci: wasm32 build | clippy:disallowed-methods; principle:pure-core |
-| V17 Run files are JSON | reviewer | round-trip property; fuzz target |
+| V16 Core builds for WebAssembly | reviewer until a viewer (spec 13, Later), then ci: wasm32 build | clippy:disallowed-methods; principle:pure-core |
+| V17 Run files are JSON | reviewer | round-trip property; property tests of the reader |
 | V18 Version one scope | principle:no-bloat | tidy:dependencies_justified |
 | V19 One scenario per step rule | reviewer | |
 | V20 Corpus of bug and correct models | ci: corpus tests | reviewer |
-| V21 Witnesses checked by replay | reviewer | `assert_witness` |
+| V21 Witnesses checked by replay | reviewer | `reproduce`, in the minimizer and the corpus test |
 | V22 Replay round trips gate CI | tidy:no_should_panic_or_ignore | CI |
 | V23 Determinism and differential checks | ci: determinism tests | property tests |
 | V24 Properties and pinned counts | reviewer | inline snapshots |
-| V25 Tested on the shipped target | ci: wasm test job | |
+| V25 Tested on the shipped target | waits for a viewer (spec 13, Later), then ci: wasm test job with V16's | |
 
 [ra-style-scale]: https://github.com/rust-lang/rust-analyzer/blob/114dcb8d6f50aca1ef14d67b831a7560362f8f69/docs/book/src/contributing/style.md#L16
 [ra-style-deps]: https://github.com/rust-lang/rust-analyzer/blob/114dcb8d6f50aca1ef14d67b831a7560362f8f69/docs/book/src/contributing/style.md#L55

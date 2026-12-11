@@ -19,6 +19,7 @@ pub mod rounds;
 #[cfg(test)]
 mod source;
 pub mod stage4;
+mod stage5;
 mod store;
 
 use std::ffi::OsString;
@@ -371,6 +372,7 @@ fn stage_two(
         guards.unique_raises.extend(facts.guards.unique_raises);
         guards.version_raises.extend(facts.guards.version_raises);
         guards.isolation.extend(facts.guards.isolation);
+        found.facts.deliveries.extend(facts.deliveries);
         found
             .packs
             .extend(packs.into_iter().map(|(record, _)| record));

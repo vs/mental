@@ -28,7 +28,7 @@ fn a_declaration_with_one_rule_of_each_kind_reads() {
     let text = format!(
         "{HEAD}\
          [[slot]]\nsymbol = \"lib.app:App.route\"\nentry = \"route\"\nhandler = \"decorated\"\nmethod = \"GET\"\npath = \"arg:0\"\nrouter = \"receiver\"\n\
-         [[slot]]\nsymbol = \"lib.app:App.task\"\nentry = \"task\"\nhandler = \"decorated\"\nretry_delay = {{ from = \"kw:delay\", unit = \"s\" }}\n\
+         [[slot]]\nsymbol = \"lib.app:App.task\"\nentry = \"task\"\nhandler = \"decorated\"\ndelivery = \"at-most-once\"\nretry_delay = {{ from = \"kw:delay\", unit = \"s\" }}\n\
          [[slot]]\nsymbol = \"lib.app:App.conf\"\nmember = \"beat\"\nentry = \"schedule\"\neach = \"assigned\"\nname = \"key\"\nruns = \"item:task\"\nevery = {{ from = \"item:every\", unit = \"ms\" }}\n\
          [[slot]]\nsymbol = \"lib.cli:Group.command\"\nentry = \"command\"\nhandler = \"decorated\"\nname = \"decorated:name\"\n\
          [[effect]]\nsymbol = \"@client\"\nmember = \"put\"\neffect = \"write\"\npending = true\non = \"kw:Bucket\"\nraises = [\"lib.errors:Failed\"]\n\
@@ -202,6 +202,86 @@ fn a_slot_takes_exactly_the_fields_of_its_entry() {
     assert_eq!(
         check(&slot("command", "handler = \"decorated\"\n")),
         "a command slot on `lib:s` needs `name`"
+    );
+}
+
+/// A task slot states how often a message reaches its handler: the
+/// extractor never guesses a delivery (specification 6.6).
+#[test]
+fn task_slot_without_delivery_fails() {
+    let text =
+        format!("{HEAD}[[slot]]\nsymbol = \"lib:s\"\nentry = \"task\"\nhandler = \"decorated\"\n");
+    let error = read_declaration("packs/python/lib.toml", &text).unwrap_err();
+    assert_eq!(error.file, "packs/python/lib.toml");
+    assert_eq!(
+        error.reason,
+        "a task slot on `lib:s` needs `delivery`: `at-most-once` when the library acknowledges \
+         a message on receipt, `at-least-once` when it acknowledges once the handler ends"
+    );
+    assert!(error.to_string().contains("`packs/python/lib.toml`"));
+    assert_eq!(
+        check(&format!(
+            "{HEAD}[[slot]]\nsymbol = \"lib:s\"\nentry = \"command\"\nhandler = \"decorated\"\nname = \"decorated:name\"\ndelivery = \"at-most-once\"\n"
+        )),
+        "a command slot on `lib:s` takes no `delivery`"
+    );
+    assert_eq!(
+        check(&format!(
+            "{HEAD}[[slot]]\nsymbol = \"lib:s\"\nentry = \"task\"\nhandler = \"decorated\"\ndelivery = \"exactly-once\"\n"
+        )),
+        "line 8: unknown variant `exactly-once`, expected `at-most-once` or `at-least-once`"
+    );
+}
+
+/// `late-ack` names the option that acknowledges a task's message once its
+/// handler ends; an unknown meaning does not read.
+#[test]
+fn late_ack_means_is_read() {
+    let setting = |means: &str| {
+        format!(
+            "{HEAD}[[setting]]\nsymbol = \"lib.app:App.conf\"\nmember = \"acks_late\"\nvalue = \"assigned\"\nmeans = \"{means}\"\n"
+        )
+    };
+    let declared = read_declaration("lib.toml", &setting("late-ack")).unwrap();
+    assert_eq!(
+        declared.rules[0].kind,
+        RuleKind::Setting {
+            name: "acks_late".to_owned(),
+            value: SettingValue::From(Selector::Assigned),
+            means: Some(Means::LateAck),
+            raises: None,
+        }
+    );
+    assert_eq!(
+        check(&setting("acks")),
+        "line 8: unknown variant `acks`, expected `isolation` or `late-ack`"
+    );
+}
+
+/// One option says when a package acknowledges a task's message, so the
+/// late-ack settings of a declaration share one name: two would leave the
+/// tasks' delivery to whichever the code writes, and none is guessed.
+#[test]
+fn late_ack_settings_share_one_name() {
+    let setting = |member: &str| {
+        format!(
+            "[[setting]]\nsymbol = \"lib.app:App.conf\"\nmember = \"{member}\"\nvalue = \"assigned\"\nmeans = \"late-ack\"\n"
+        )
+    };
+    let update = "[[setting]]\nsymbol = \"lib.app:App.update\"\nname = \"acks_late\"\nvalue = \"kw:acks_late\"\nmeans = \"late-ack\"\n";
+    let one_name = format!("{HEAD}{}{update}", setting("acks_late"));
+    assert_eq!(
+        read_declaration("lib.toml", &one_name).unwrap().rules.len(),
+        2
+    );
+    assert_eq!(
+        check(&format!(
+            "{HEAD}{}{}",
+            setting("acks_late"),
+            setting("acks")
+        )),
+        "the `late-ack` settings name more than one option, `acks` and `acks_late`; give them one \
+         `name`, as one option says when the package acknowledges a task's message"
     );
 }
 

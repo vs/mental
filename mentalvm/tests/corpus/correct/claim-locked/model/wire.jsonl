@@ -1,0 +1,1 @@
+{"id":"reports/api/port:entry-task-app-tasks-generate-report/wire:worker-generate-report","from":"reports/api/port:entry-task-app-tasks-generate-report","to":"reports/worker/port:generate-report","match":"exact","delivery":"at-least-once","setting":"reports/unit:reports/setting:celery-task-acks-late"}

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use mental_model::{BuildUnit, Code, Id, Name, Source};
+use mental_model::{BuildUnit, Code, EntityKind, Id, Name, Source};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -87,11 +87,15 @@ fn reference<T: DeserializeOwned + Serialize + Ord>(name: &str) -> Vec<T> {
 }
 
 /// Stage 4's records, written into report-jobs' stage 3 records, give the
-/// files of its reference.
+/// files of its reference, with stage 5's actors among the entities.
 #[test]
 fn a_finished_stage_four_writes_the_reference_files() {
+    let (actors, entities): (Vec<Entity>, Vec<Entity>) = reference::<Entity>("entity.jsonl")
+        .into_iter()
+        .partition(|entity| matches!(entity.kind, EntityKind::Actor { .. }));
+    assert_eq!(actors.len(), 3);
     let mut derived = Mechanical {
-        entities: reference("entity.jsonl"),
+        entities,
         stores: reference("store.jsonl"),
         ports: reference("port.jsonl"),
         state_vars: reference("state_var.jsonl"),
@@ -151,6 +155,10 @@ fn a_finished_stage_four_writes_the_reference_files() {
             system: Id::parse("reports").unwrap(),
             derived,
             files: Vec::new(),
+        }),
+        linked: Some(Linked {
+            wires: reference("wire.jsonl"),
+            actors,
         }),
         gaps: 0,
         anchors: Vec::new(),

@@ -19,6 +19,7 @@ typos = "1.52.0"
 rumdl = "0.3.2"
 lychee = "0.24.2"
 "github:agent-sh/agnix" = "0.61.0"
+"cargo:cargo-insta" = "1.49.0"
 
 [tasks]
 
@@ -64,6 +65,9 @@ run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps
 dir = "mentalc"
 run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
 
+[tasks."check:component:mentalvm"]
+dir = "mentalvm"
+run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
@@ -75,4 +79,4 @@ depends = ["check:vulns", "check:links-online", "check:review-dates"]
 
 [tasks.check]
 description = "Run the pull-request checks and every component's checks"
-depends = ["ci", "check:component:model", "check:component:extract", "check:component:mentalc"]
+depends = ["ci", "check:component:model", "check:component:extract", "check:component:mentalc", "check:component:mentalvm"]

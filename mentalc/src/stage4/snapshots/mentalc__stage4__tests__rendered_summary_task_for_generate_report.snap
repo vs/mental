@@ -4,7 +4,7 @@ expression: rendered(&task)
 ---
 role: summarize
 subject: reports/worker/beh:generate-report
-key: 20ea3d52e948e9c44806c42b96249afe391ec2d3c6b917f6ff127f0f91075798
+key: 0ad65ef4695bf41d810ee5a8652ae219482bb481a94eb794ad478694fdcd8fa0
 model: claude-sonnet-5-5
 effort: medium
 
@@ -123,7 +123,7 @@ The guard grammar, with `a`, `b` and `c` standing for predicate IDs:
 {"id":"reports/worker/beh:generate-report/n:exit-return-0","kind":"exit","obligation":"reports/unit:reports/ob:app-tasks-generate-report-exit-return-0"}
 {"id":"reports/worker/beh:generate-report/n:write-receiver-report-status-0","kind":"write","effect":"reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-0"}
 {"id":"reports/worker/beh:generate-report/n:callee-s-commit-0","kind":"flush","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-commit-0"}
-{"id":"reports/worker/beh:generate-report/n:loop-while-true","kind":"loop","obligation":"reports/unit:reports/ob:app-tasks-generate-report-loop-while-true","decides":["reports/worker/pred:app-tasks-generate-report-loop-while-true-turns"]}
+{"id":"reports/worker/beh:generate-report/n:loop-while-true","kind":"loop","obligation":"reports/unit:reports/ob:app-tasks-generate-report-loop-while-true"}
 {"id":"reports/worker/beh:generate-report/n:callee-s-query-filter-order-by-offset-limit-all","kind":"read","effect":"reports/unit:reports/effect:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all","decides":["reports/worker/pred:app-tasks-generate-report-callee-s-query-filter-order-by-offset-limit-all-order-created-between-report-start-report-end"]}
 {"id":"reports/worker/beh:generate-report/n:condition-not-orders","kind":"condition","obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-not-orders","decides":["reports/worker/pred:app-tasks-generate-report-condition-not-orders"]}
 {"id":"reports/worker/beh:generate-report/n:exit-break","kind":"exit","obligation":"reports/unit:reports/ob:app-tasks-generate-report-exit-break"}
@@ -176,7 +176,6 @@ The guard grammar, with `a`, `b` and `c` standing for predicate IDs:
 {"from":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","to":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","when":"iterate"}
 {"from":"reports/worker/beh:generate-report/n:loop-for-o-in-orders","to":"reports/worker/beh:generate-report/n:loop-while-true","when":"done"}
 {"from":"reports/worker/beh:generate-report/n:loop-while-true","to":"reports/worker/beh:generate-report/n:callee-s-query-filter-order-by-offset-limit-all","when":"iterate"}
-{"from":"reports/worker/beh:generate-report/n:loop-while-true","to":"reports/worker/beh:generate-report/n:callee-s3-put-object","when":"done"}
 {"from":"reports/worker/beh:generate-report/n:write-receiver-report-status-0","to":"reports/worker/beh:generate-report/n:callee-s-commit-0"}
 {"from":"reports/worker/beh:generate-report/n:write-receiver-report-status-1","to":"reports/worker/beh:generate-report/n:callee-s-commit-1"}
 {"from":"reports/worker/beh:generate-report/n:write-receiver-report-status-2","to":"reports/worker/beh:generate-report/n:write-receiver-report-url"}
@@ -194,7 +193,6 @@ The guard grammar, with `a`, `b` and `c` standing for predicate IDs:
 {"id":"reports/worker/pred:app-tasks-generate-report-condition-self-request-retries-self-max-retries","from":{"obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-self-request-retries-self-max-retries"}}
 {"id":"reports/worker/pred:app-tasks-generate-report-condition-webhook-url","from":{"obligation":"reports/unit:reports/ob:app-tasks-generate-report-condition-webhook-url"}}
 {"id":"reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns","from":{"turns":"reports/worker/beh:generate-report/n:loop-for-o-in-orders"}}
-{"id":"reports/worker/pred:app-tasks-generate-report-loop-while-true-turns","from":{"turns":"reports/worker/beh:generate-report/n:loop-while-true"}}
 </predicates>
 
 <anchors>
@@ -209,7 +207,6 @@ The guard grammar, with `a`, `b` and `c` standing for predicate IDs:
 {"id":"reports/worker/pred:app-tasks-generate-report-condition-self-request-retries-self-max-retries","path":"src/app/tasks.py","quote":"            report.status = (ReportStatus.FAILED if self.request.retries >= self.max_retries"}
 {"id":"reports/worker/pred:app-tasks-generate-report-condition-webhook-url","path":"src/app/tasks.py","quote":"    if WEBHOOK_URL:"}
 {"id":"reports/worker/pred:app-tasks-generate-report-loop-for-o-in-orders-turns","path":"src/app/tasks.py","quote":"            writer.writerows((o.id, o.created, o.total_cents) for o in orders)"}
-{"id":"reports/worker/pred:app-tasks-generate-report-loop-while-true-turns","path":"src/app/tasks.py","quote":"        while True:"}
 </anchors>
 
 </behavior>

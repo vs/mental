@@ -24,9 +24,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use mental_model::{
-    Anchor, BuildUnit, Call, Checker, Config, Definition, Diagnostic, Effect, EffectKind, Entry,
-    External, Field, Flow, Id, IsolationLevel, Kind, Means, Obligation, ObligationKind, Outcome,
-    Package, Pin, RuleKind, Setting, Site, SiteKind, Slug, Source, Stored, Touched, slugify,
+    Anchor, BuildUnit, Call, Checker, Config, Definition, Delivery, Diagnostic, Effect, EffectKind,
+    Entry, External, Field, Flow, Id, IsolationLevel, Kind, Means, Obligation, ObligationKind,
+    Outcome, Package, Pin, RuleKind, Setting, Site, SiteKind, Slot, Slug, Source, Stored, Touched,
+    slugify,
 };
 use ruff_python_ast::ModModule;
 use ruff_text_size::{TextLen, TextRange, TextSize};
@@ -404,10 +405,14 @@ pub struct Facts {
     pub flows: Vec<Flow>,
     pub anchors: Vec<Anchor>,
     /// Each setting found in more than one place, so not kept, with the
-    /// anchor of each place, in the order of their IDs: the gate warns of
-    /// an isolation level among them.
+    /// anchor of each place, in the order of their IDs: the gate reports an
+    /// isolation level or a late-ack setting among them.
     pub repeated_settings: Vec<(Setting, Anchor)>,
     pub guards: Guards,
+    /// Each task entry's delivery, by its ID, with the `setting` fact that
+    /// decided it when one did; an entry whose delivery the code leaves
+    /// unclear has none.
+    pub deliveries: BTreeMap<Id, (Delivery, Option<Id>)>,
 }
 
 /// What stage 3 needs of the rules behind the facts to give a move its
@@ -486,7 +491,7 @@ impl Analysis<'_> {
             .collect();
         let lookup = lookup::Lookup::new(&contexts, &syntaxes);
         let mut found = Facts::default();
-        let configs_at = self.declared_facts(&contexts, &syntaxes, &lookup, &mut found);
+        let (configs_at, slots) = self.declared_facts(&contexts, &syntaxes, &lookup, &mut found);
         let raised = self.raised(packs);
         let known = effects::Known {
             lookup: &lookup,
@@ -528,7 +533,10 @@ impl Analysis<'_> {
             found.anchors.push(self.anchor(&stored.id, file, range));
             found.stored.push(stored);
         }
-        found.guards = guards(packs, &raised, &found.stored, &found.settings);
+        let kinds = rule_kinds(packs);
+        found.guards = guards(&kinds, &raised, &found.stored, &found.settings);
+        let written = found.repeated_settings.iter().map(|(setting, _)| setting);
+        found.deliveries = deliveries(&kinds, &slots, found.settings.iter().chain(written));
         found.entries.sort();
         found.calls.sort();
         found.configs.sort();
@@ -707,14 +715,15 @@ impl Analysis<'_> {
 
     /// The entry points, settings, configuration reads and calls of the
     /// unit, added to `found`, with the configuration read at each place,
-    /// by file and range.
+    /// by file and range, and the slot rule of each route, task and command
+    /// kept, by its ID.
     fn declared_facts(
         &self,
         contexts: &[facts::Context],
         syntaxes: &[facts::Syntax],
         lookup: &lookup::Lookup,
         found: &mut Facts,
-    ) -> effects::ConfigsAt {
+    ) -> (effects::ConfigsAt, BTreeMap<Id, Id>) {
         let functions: BTreeSet<Definition> = syntaxes
             .iter()
             .flat_map(|syntax| syntax.functions.keys().cloned())
@@ -725,11 +734,13 @@ impl Analysis<'_> {
         let mut reads = Vec::new();
         let mut configs_at = BTreeMap::new();
         let mut made = Vec::new();
+        let mut slots = BTreeMap::new();
         for (index, ((file, syntax), context)) in
             self.files.iter().zip(syntaxes).zip(contexts).enumerate()
         {
             let (registered, timers) = entries::entries(context, syntax, lookup);
-            for (entry, range) in registered {
+            for (entry, slot, range) in registered {
+                slots.insert(entry.id.clone(), slot);
                 entries.add(&entry.id.clone(), entry, file, range);
             }
             scheduled.extend(timers.into_iter().map(|timer| (file, timer)));
@@ -749,13 +760,14 @@ impl Analysis<'_> {
                     .map(|call| (file, call)),
             );
         }
+        slots.retain(|entry, _| entries.holds(entry));
         entries::schedules(scheduled, &self.unit.id, &mut entries);
         entries.finish(&mut found.entries, &mut found.anchors);
         found.repeated_settings = settings.repeated().cloned().collect();
         settings.finish(&mut found.settings, &mut found.anchors);
         config::records(reads, &self.unit.id, found);
         calls::edges(made, &self.unit.id, found);
-        configs_at
+        (configs_at, slots)
     }
 
     /// The sites of `file`, by where each is written and its kind.
@@ -811,23 +823,34 @@ impl Analysis<'_> {
     }
 }
 
-/// The guards of the unit whose rules are `packs`'s, of its `stored` and
-/// `settings` facts, each exception as `raised` holds it; the database's
-/// default is the build's to set.
+/// The kind of each rule of the packs a unit uses, by its ID, with the ID
+/// of its pack's record.
+type RuleKinds<'p> = BTreeMap<&'p Id, (&'p RuleKind, &'p Id)>;
+
+fn rule_kinds<'p>(packs: &[UsedPack<'p>]) -> RuleKinds<'p> {
+    packs
+        .iter()
+        .flat_map(|used| {
+            used.pack
+                .rules
+                .iter()
+                .map(|rule| (&rule.id, (&rule.kind, used.record)))
+        })
+        .collect()
+}
+
+/// The guards of the unit whose rules are those of `kinds`, of its
+/// `stored` and `settings` facts, each exception as `raised` holds it; the
+/// database's default is the build's to set.
 fn guards(
-    packs: &[UsedPack],
+    kinds: &RuleKinds,
     raised: &BTreeMap<Definition, External>,
     stored: &[Stored],
     settings: &[Setting],
 ) -> Guards {
-    let rules: BTreeMap<&Id, &RuleKind> = packs
+    let store_raises: BTreeMap<&Id, [&Option<Definition>; 2]> = kinds
         .iter()
-        .flat_map(|used| &used.pack.rules)
-        .map(|rule| (&rule.id, &rule.kind))
-        .collect();
-    let store_raises: BTreeMap<&Id, [&Option<Definition>; 2]> = rules
-        .iter()
-        .filter_map(|(id, kind)| {
+        .filter_map(|(id, (kind, _))| {
             if let RuleKind::Store {
                 unique_raises,
                 version_raises,
@@ -852,7 +875,7 @@ fn guards(
         }
     }
     for setting in settings {
-        let kind = rules[&setting.rule];
+        let (kind, _) = kinds[&setting.rule];
         if let RuleKind::Setting {
             means: Some(Means::Isolation),
             raises,
@@ -863,6 +886,57 @@ fn guards(
         }
     }
     guards
+}
+
+/// The delivery of each task entry among `slots`, which give each entry's
+/// slot rule, by the entry's ID: its slot's, unless a late-ack setting
+/// `written` by a rule of the slot's pack decides it, by `True` or `False`
+/// as the code writes it. Where that pack's late-ack setting is written
+/// more than once, or holds anything else, the entry has no delivery, as
+/// the extractor never guesses one; the gate reports it.
+fn deliveries<'s>(
+    kinds: &RuleKinds,
+    slots: &BTreeMap<Id, Id>,
+    written: impl IntoIterator<Item = &'s Setting>,
+) -> BTreeMap<Id, (Delivery, Option<Id>)> {
+    let mut late_acks: BTreeMap<&Id, Vec<&Setting>> = BTreeMap::new();
+    for setting in written {
+        if let (
+            RuleKind::Setting {
+                means: Some(Means::LateAck),
+                ..
+            },
+            pack,
+        ) = kinds[&setting.rule]
+        {
+            late_acks.entry(pack).or_default().push(setting);
+        }
+    }
+    slots
+        .iter()
+        .filter_map(|(entry, slot)| {
+            let (RuleKind::Slot(Slot::Task { delivery, .. }), pack) = kinds[slot] else {
+                return None;
+            };
+            let decided = match late_acks.get(pack).map(Vec::as_slice) {
+                None => (*delivery, None),
+                Some([setting]) => (late_ack(&setting.value)?, Some(setting.id.clone())),
+                Some(_) => return None,
+            };
+            Some((entry.clone(), decided))
+        })
+        .collect()
+}
+
+/// The delivery a late-ack setting gives its pack's tasks, by its `value`
+/// as the code writes it: `True` acknowledges a message once its handler
+/// ends, `False` on receipt, and anything else decides nothing.
+fn late_ack(value: &str) -> Option<Delivery> {
+    match value {
+        "True" => Some(Delivery::AtLeastOnce),
+        "False" => Some(Delivery::AtMostOnce),
+        _ => None,
+    }
 }
 
 /// A read of a stored class's records: its file's index, its effect's ID,
@@ -924,7 +998,8 @@ impl Analysis<'_> {
     /// groups `left_out` that are the unit's, a configuration value read
     /// with a default everywhere, and a setting of the isolation level, by
     /// a rule of a reached declaration, that names no level; and, wherever
-    /// it is, an isolation level set in more than one place.
+    /// it is, an isolation level set in more than one place, and a late-ack
+    /// setting set in more than one place or to no `True` or `False`.
     ///
     /// # Panics
     ///
@@ -966,19 +1041,19 @@ impl Analysis<'_> {
             })
             .map(|declared| declared.package.as_str())
             .collect();
-        let isolation: BTreeSet<&Id> = reached
+        let means: BTreeMap<&Id, Means> = reached
             .iter()
             .flat_map(|reached| &reached.declaration.declared.rules)
-            .filter(|rule| {
-                matches!(
-                    rule.kind,
-                    RuleKind::Setting {
-                        means: Some(Means::Isolation),
-                        ..
-                    }
-                )
+            .filter_map(|rule| {
+                if let RuleKind::Setting {
+                    means: Some(means), ..
+                } = rule.kind
+                {
+                    Some((&rule.id, means))
+                } else {
+                    None
+                }
             })
-            .map(|rule| &rule.id)
             .collect();
         let packages: BTreeMap<Package, (String, bool)> = pins
             .iter()
@@ -1030,7 +1105,7 @@ impl Analysis<'_> {
                 facts,
                 packages: &packages,
                 slotted: &slotted,
-                isolation: &isolation,
+                means: &means,
                 binding: &binding,
                 left_out,
             },

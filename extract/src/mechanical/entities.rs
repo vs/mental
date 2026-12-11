@@ -1,7 +1,8 @@
 //! Entities, stores, ports and state variables (spec 8, 8.3): a service per
 //! kind of entry point with a provided port per entry, the system `db` with
 //! a store per stored class, the required ports a service's handlers' own
-//! effects reach, and a state variable per tracked field.
+//! effects and its schedules' sends reach, and a state variable per tracked
+//! field.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -189,7 +190,8 @@ fn stores(facts: &Facts) -> Stores<'_> {
 }
 
 /// Every port: a provided port per entry point, and per service a required
-/// port per thing its handlers' own effects touch. Shortcut (spec 8.3): a
+/// port per thing its handlers' own effects touch and per entry point its
+/// schedules start, which no effect stands for. Shortcut (spec 8.3): a
 /// behavior is its handler's own flow, so a callee's effects reach no port.
 fn ports(facts: &Facts, services: &BTreeMap<&Id, (Id, Id)>, stores: &Stores<'_>) -> Vec<Port> {
     let mut ports_of: BTreeMap<&Id, Vec<(Names, PortKind)>> = BTreeMap::new();
@@ -247,10 +249,23 @@ fn ports(facts: &Facts, services: &BTreeMap<&Id, (Id, Id)>, stores: &Stores<'_>)
             effects.insert(effect.id.clone());
         }
     }
+    for entry in &facts.entries {
+        if let EntryKind::Schedule {
+            runs: Runs::Entry(started),
+            ..
+        } = &entry.kind
+        {
+            let (service, _) = &services[&entry.id];
+            let on = PortOn::Entry(started.clone());
+            required.entry((service, on)).or_default();
+        }
+    }
     for ((service, on), effects) in required {
         let mut names = vec![required_slug(&on)];
         if let PortOn::Named(_) = on {
-            let first = effects.first().expect("a required port has an effect");
+            let first = effects
+                .first()
+                .expect("a named target's port has its effect");
             names.push(slugify(&format!("named-{}", slug_of(first).as_str())));
         }
         let kind = PortKind::Required { on, effects };

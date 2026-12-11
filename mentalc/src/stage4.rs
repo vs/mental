@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use answer::{NameAnswer, NamesAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
+pub(crate) use checks::own_slug;
 pub use checks::{Check, Failure};
 use checks::{Phrases, check_name, check_summary, check_terms, failure, holding};
 pub(crate) use task::template;

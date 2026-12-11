@@ -50,7 +50,7 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
 }
 
 /// Every file a build with every stage writes.
-const FILES: [&str; 26] = [
+const FILES: [&str; 27] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
@@ -73,6 +73,7 @@ const FILES: [&str; 26] = [
     "model/predicate.jsonl",
     "model/behavior.jsonl",
     "model/move.jsonl",
+    "model/wire.jsonl",
     "model/term.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
@@ -128,7 +129,7 @@ fn build_without_an_environment() {
         })
         .collect();
     assert_eq!(written(&dir, "anchors.jsonl"), jsonl::write(&build_anchors));
-    assert_eq!(written(&dir, "model/format.json"), "{\"version\":4}\n");
+    assert_eq!(written(&dir, "model/format.json"), "{\"version\":6}\n");
     assert_eq!(
         written(&dir, "diagnostics.jsonl"),
         "{\"id\":\"reports/unit:reports\",\"code\":\"environment-missing\",\"message\":\"the project has no environment (`.venv/pyvenv.cfg`); run `uv sync` to make it\"}\n"
@@ -154,11 +155,11 @@ fn build_json_prints_the_diagnostics_lines() {
 fn build_with_an_environment_runs_every_stage() {
     let dir = report_jobs();
     sync(&dir);
-    assert_cmd_snapshot!(mentalc(&dir, &["build"]), @r"
+    assert_cmd_snapshot!(mentalc(&dir, &["build"]), @"
     success: true
     exit_code: 0
     ----- stdout -----
-    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0, wires 0, actors 0)
     stage 4: tasks 0, from the cache 0, calls 0, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
@@ -185,7 +186,7 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let left: Vec<&str> = FILES[3..23]
+    let left: Vec<&str> = FILES[3..24]
         .iter()
         .copied()
         .chain(["resolution.json"])
@@ -734,7 +735,7 @@ fn a_gap_in_the_facts_stops_before_stage_three() {
         .collect();
     assert_eq!(
         left,
-        [&FILES[..14], &FILES[23..]].concat(),
+        [&FILES[..14], &FILES[24..]].concat(),
         "stage 2's files stay"
     );
 }
@@ -760,7 +761,7 @@ fn a_second_build_reads_each_pack_from_a_store() {
     assert!(
         stdlib.starts_with(
             "{\"id\":\"reports/unit:reports/pack:stdlib\",\"ecosystem\":\"python\",\
-             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":4,\"generator\":\""
+             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":6,\"generator\":\""
         ) && stdlib.ends_with("\"class\":\"modelled\",\"closed\":true,\"source\":\"extractor\"}"),
         "{stdlib}"
     );

@@ -132,7 +132,7 @@ fn without<T: serde::de::DeserializeOwned + Serialize + Ord>(
 
 /// A record without a name or a summary writes no such field, so stage 3
 /// writes its files as before stage 4's fields: only `format.json` tells
-/// format 4 from format 3.
+/// format 4 from format 3. Stage 5's actors are never named.
 #[test]
 fn a_record_without_a_name_writes_no_name_field() {
     macro_rules! reference {
@@ -140,8 +140,12 @@ fn a_record_without_a_name_writes_no_name_field() {
             include_str!(concat!("../../../../examples/report-jobs/model/", $file))
         };
     }
+    let entities = jsonl::read::<Entity>(reference!("entity.jsonl")).unwrap();
+    let (actors, named): (Vec<Entity>, Vec<Entity>) =
+        (entities.into_iter()).partition(|r| matches!(r.kind, EntityKind::Actor { .. }));
+    assert!(actors.iter().all(|r| r.name.is_none()));
     for (written, cut) in [
-        without(reference!("entity.jsonl"), "name", |r: &mut Entity| {
+        without(&jsonl::write(&named), "name", |r: &mut Entity| {
             r.name.take().is_some()
         }),
         without(reference!("port.jsonl"), "name", |r: &mut Port| {
@@ -288,4 +292,77 @@ fn an_unknown_field_in_a_summary_fails_to_read() {
         read.ends_with(": unknown field `by`, expected `text` or `call`"),
         "{read}"
     );
+}
+
+const ENTRY_PORT: &str = "reports/api/port:entry-task-app-tasks-generate-report";
+const ACKS_LATE: &str = "reports/unit:reports/setting:celery-task-acks-late";
+
+/// A wire is written with `setting` last, and without it when no setting
+/// decided its delivery.
+#[test]
+fn wire_round_trips() {
+    let id = |text: &str| Id::parse(text).unwrap();
+    let wire = |setting: Option<Id>| Wire {
+        id: id(&format!("{ENTRY_PORT}/wire:worker-generate-report")),
+        from: id(ENTRY_PORT),
+        to: id("reports/worker/port:generate-report"),
+        matching: Match::Exact,
+        delivery: Delivery::AtLeastOnce,
+        setting,
+    };
+    let line = format!(
+        "{{\"id\":\"{ENTRY_PORT}/wire:worker-generate-report\",\"from\":\"{ENTRY_PORT}\",\
+         \"to\":\"reports/worker/port:generate-report\",\"match\":\"exact\",\
+         \"delivery\":\"at-least-once\""
+    );
+    for (record, text) in [
+        (
+            wire(Some(id(ACKS_LATE))),
+            format!("{line},\"setting\":\"{ACKS_LATE}\"}}\n"),
+        ),
+        (wire(None), format!("{line}}}\n")),
+    ] {
+        assert_eq!(jsonl::write(std::slice::from_ref(&record)), text);
+        assert_eq!(jsonl::read::<Wire>(&text), Ok(vec![record]));
+    }
+    assert_eq!(word(&Delivery::AtMostOnce), r#""at-most-once""#);
+}
+
+#[test]
+fn actor_drives_at_least_one_port() {
+    let read = |drives: &str| {
+        jsonl::read::<Entity>(&format!(
+            "{{\"id\":\"reports/actor:client\",\"kind\":{{\"actor\":{{\"drives\":[{drives}]}}}}}}\n"
+        ))
+    };
+    let port = "reports/api/port:create-report";
+    assert_eq!(
+        read(&format!("\"{port}\"")).map(|entities| entities[0].kind.clone()),
+        Ok(EntityKind::Actor {
+            drives: [Id::parse(port).unwrap()].into(),
+        })
+    );
+    let error = read("").unwrap_err().to_string();
+    assert!(
+        error.ends_with(
+            ": the list is empty, and this field always has a member: write its members, or \
+             leave out the record, which then stands for nothing"
+        ),
+        "{error}"
+    );
+}
+
+/// A schedule's send leaves through a required port with no effects, which
+/// writes no `effects` field.
+#[test]
+fn required_port_without_effects_round_trips() {
+    let text = "{\"id\":\"reports/scheduler/port:entry-task-app-tasks-requeue-stuck\",\
+                \"kind\":{\"required\":{\"on\":{\"entry\":\
+                \"reports/unit:reports/entry:task-app-tasks-requeue-stuck\"}}}}\n";
+    let ports = jsonl::read::<Port>(text).unwrap();
+    assert!(
+        matches!(&ports[0].kind, PortKind::Required { effects, .. } if effects.is_empty()),
+        "{ports:?}"
+    );
+    assert_eq!(jsonl::write(&ports), text);
 }

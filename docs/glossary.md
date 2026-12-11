@@ -25,7 +25,7 @@ Most examples come from the sample repository in [`examples/report-jobs`](../exa
 - *Examples:* the `api` service, a worker process, the Postgres server, the `reports` table, the user, the function `create_report`, a lock.
 - *Test:* if you can ask "what goes in and out of it?", it is an entity.
 
-**Service.** *Decided by the owner, 2026-12-08.* An entity that runs the code. In stage 3 a service holds the entry points of one kind in one build unit, each as a provided port: `api` (routes), `worker` (tasks), `scheduler` (schedules) or `command` (commands), with the unit's slug added when two units have entry points of that kind (`api-web`). Its required ports are what its handlers' own effects touch: a store, a configuration read, an entry point it starts, or a literal it names.
+**Service.** *Decided by the owner, 2026-12-08.* An entity that runs the code. In stage 3 a service holds the entry points of one kind in one build unit, each as a provided port: `api` (routes), `worker` (tasks), `scheduler` (schedules) or `command` (commands), with the unit's slug added when two units have entry points of that kind (`api-web`). Its required ports are what its handlers' own effects touch (a store, a configuration read, an entry point it starts, or a literal it names) and each entry point its schedules start.
 
 **Boundary and interior.** The boundary is the set of an entity's ports. The interior is what is inside: child entities and the wires between them. A *closed* entity shows only its boundary. An *open* entity shows its interior too. Opening an entity must explain every one of its ports: each port is connected to something inside, or the gap is reported.
 
@@ -40,6 +40,10 @@ Most examples come from the sample repository in [`examples/report-jobs`](../exa
 
 A wire also carries a **channel**: how messages travel on it. A channel is ordered or unordered, may lose messages, may deliver one twice, and may have a size limit. *Example:* the wire from Redis to the workers is at-least-once (it may deliver a task twice) because the code sets `task_acks_late = True`.
 
+*Decided for milestone 5:* stage 5 writes one assembly wire per required port on an entry point, from that port to the entry point's provided port, as `reports/api/port:entry-task-app-tasks-generate-report/wire:worker-generate-report`. Its match is `exact`, and its channel is its delivery.
+
+**Delivery.** *Decided for milestone 5.* How often a wire hands over each message: **at-most-once** (a message may be lost, never repeated) or **at-least-once** (a message may arrive twice, never lost). It comes from the packs, never a guess. *Example:* a Celery task is at-most-once, since a worker acknowledges it on receipt; `task_acks_late = True` makes it at-least-once. A route is at-most-once: a client's retry is a new request.
+
 **Message.** One unit of interaction passing through a port and along a wire: an HTTP request, a SQL statement, a task, a function call. A message has a schema (its fields) and may be nested in layers (HTTP inside TLS inside TCP).
 
 **Adapter.** A change of a message's form on a wire that keeps no state and maps one message to one message, such as Docker's port mapping. Anything that keeps state, such as TLS termination, is an entity.
@@ -48,7 +52,7 @@ A wire also carries a **channel**: how messages travel on it. A channel is order
 
 **Facet.** One of two containment trees over the same instances. The *logical* facet says what a thing is part of (system → service → component). The *physical* facet says where it runs (host → container → process). **Allocation** links them: "the `api` service runs as the process in container `api`".
 
-**Actor.** An entity outside the code that starts interactions: a user, an operator, a clock. An actor's behavior is not compiled from code; it is a list of what the actor *may* do.
+**Actor.** An entity outside the code that starts interactions: a user, an operator, a clock. An actor's behavior is not compiled from code; it is a list of what the actor *may* do. *Decided for milestone 5:* an actor is an entity under the system that drives at least one provided port: `reports/actor:client` drives the routes, `reports/actor:operator` the commands and `reports/actor:clock` the schedules.
 
 **External.** An entity outside the repository that the code calls: S3, a payment API. It is modeled by a pack when one exists, otherwise by a stub.
 
@@ -287,6 +291,14 @@ The summary must agree with the full graph; a check enforces it.
 
 **Choice.** A point where more than one thing could happen next: which activation moves, whether a message is duplicated or lost, what an outside service answers, which class an unbound input belongs to.
 
+**Outside call.** A send that leaves the model and waits for its answer: a `request` node, or an effect on a `named` or `config` target, such as the worker's S3 upload. The answer, a return or one of the call's raises, is a choice of the outside.
+
+**Schedule point.** A place where a run may switch to another activation: every store read, write and flush, every send and outside call, and every lock request.
+
+**Preemption.** A switch away from the activation that ran last while it could still step: another activation moves, or a queued message is delivered. A switch while it waits (for an outside call's answer or for a lock) or after it ends is free. Search bounds the number of preemptions in a run. *Example:* the duplicate delivery that starts a second `generate_report` while the first has read `PENDING` and has not yet committed its pending write of `RUNNING` is the claim race's one preemption.
+
+**Turn.** One pass through a loop's body. A loop whose body writes or sends turns once for each row its activation holds; any other loop's turns are choices, and search bounds them.
+
 **Scheduler and schedule.** The scheduler makes every choice. The schedule is the recorded list of the choices made. Replaying a schedule reproduces the run.
 
 **Binding.** What a run fixes before it starts: the input classes, the values of predicates the scenario pins down, and the selected variants.
@@ -295,13 +307,13 @@ The summary must agree with the full graph; a check enforces it.
 
 **Strategy.** How the choices of a run are made. *Concrete:* everything is bound, one trace. *Bounded-exhaustive:* every schedule within stated bounds is tried. *Replay:* a stored schedule decides. Symbolic and sampled runs are Later.
 
-**Bounds.** The limits of an exhaustive search: number of requests, activations of a port at once, duplicated messages, preemptions, depth. Results always state their bounds.
+**Bounds.** The limits of an exhaustive search: number of requests, activations of a port at once, duplicated messages, preemptions, turns, depth. Results always state their bounds.
 
 **Fork.** A choice shown as a branching point in a trace; the side not taken can be taken later by flipping it.
 
 **Witness.** A shortest run found by search that reaches a bad state, with its schedule, so it can be replayed. *Example:* the run in which two activations of `generate_report` both read `PENDING` before either writes `RUNNING`.
 
-**Stuck outcome.** Why a run cannot continue: a **model gap** (a message nothing handles), a **deadlock**, an **illegal write**, or a **zero-time cycle**.
+**Stuck outcome.** Why a run cannot continue: a **model gap** (a message nothing handles, or a write to a state variable while the activation holds no row of the write's store), a **deadlock**, an **illegal write**, or a **zero-time cycle**.
 
 **Bound exceeded.** The result when one of the tool's own hard caps is hit (search depth, minimizer rounds, a fixpoint). It says nothing about the model and is never reported as "none within these bounds".
 
@@ -313,7 +325,9 @@ The summary must agree with the full graph; a check enforces it.
 
 **Macro step.** One step that stands for several smaller ones: a whole activation, a summary case, a collapsed segment. A macro step must agree with its expansion.
 
-**Replay verdict.** The result of replaying a stored schedule on a changed model, per choice: *matched*, *infeasible* (the choice no longer exists) or *diverged*.
+**Replay verdict.** The result of replaying a stored schedule on a changed model, per choice: *matched*, *infeasible* or *diverged* (the choice no longer lines up with the run: its kind or place is gone, the run ended before it, or it was the last and the run goes on after it).
+
+**Infeasible.** The replay verdict of a stored choice whose place the run still reaches, but which the changed model does not allow there: it decides with other values, its activation waits for a lock another one holds, or it redelivers a message still held. *Example:* after the claim takes a row lock, the second activation's read in the stored race schedule is infeasible: it now waits for the lock.
 
 **Property.** *Later.* A statement about every run that a search or a prover checks, written in one level's words. *Safety* says nothing bad happens ("at most one worker holds a report"); *liveness* says something good eventually happens ("every requested report ends `DONE` or `FAILED`"). Some properties follow from the model's form and need nobody to write them: no deadlock, no illegal write, no message nothing handles. The others are `property` records, proposed by the LLM or written by a person, and accepted by a person. An *invariant* is a safety property about state.
 

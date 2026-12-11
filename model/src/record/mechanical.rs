@@ -38,8 +38,8 @@ pub struct Name {
     pub call: String,
 }
 
-/// A service the code runs as, or an outside system that holds stores: one
-/// line of `entity.jsonl`.
+/// A service the code runs as, an outside system that holds stores, or an
+/// actor that starts interactions from outside: one line of `entity.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entity {
@@ -56,6 +56,13 @@ pub enum EntityKind {
     Service { unit: Id },
     /// An outside system that holds stores, as `db` holds the stored classes.
     System,
+    /// A kind of outside starter, which stage 5 adds: `client`, `operator`
+    /// or `clock`. `drives` holds the `port` IDs of the provided ports it
+    /// sends to.
+    Actor {
+        #[serde(deserialize_with = "non_empty")]
+        drives: BTreeSet<Id>,
+    },
 }
 
 /// Data that outlives an interaction: one line of `store.jsonl`.
@@ -83,12 +90,51 @@ pub struct Port {
 pub enum PortKind {
     /// Where the system is entered. `entry` holds an `entry` ID.
     Provided { entry: Id },
-    /// What a service's effects reach. `effects` holds `effect` IDs.
+    /// What a service's effects reach. `effects` holds `effect` IDs, and is
+    /// empty on the port of a schedule's send, which has no effect fact.
     Required {
         on: PortOn,
-        #[serde(deserialize_with = "non_empty")]
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         effects: BTreeSet<Id>,
     },
+}
+
+/// A link from a required port to the provided port it reaches, which
+/// stage 5 adds: one line of `wire.jsonl`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wire {
+    pub id: Id,
+    /// The `port` ID of the required port.
+    pub from: Id,
+    /// The `port` ID of the provided port.
+    pub to: Id,
+    #[serde(rename = "match")]
+    pub matching: Match,
+    pub delivery: Delivery,
+    /// The `setting` ID that decided `delivery`, left out when none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<Id>,
+}
+
+/// How a wire's ends were joined: a closed list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Match {
+    /// By a key both ends name, such as the entry point a send starts.
+    Exact,
+}
+
+/// How often a message sent along a wire reaches its provided port: a
+/// closed list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Delivery {
+    /// Acknowledged on receipt: never twice, and lost if its handler stops.
+    AtMostOnce,
+    /// Acknowledged when its handler ends: redelivered until then, so it may
+    /// arrive twice.
+    AtLeastOnce,
 }
 
 /// What a required port reaches, as an effect's `on` names it, with a store

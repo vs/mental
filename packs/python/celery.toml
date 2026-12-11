@@ -12,6 +12,7 @@ name = "decorated"
 bound = "kw:bind"
 max_retries = "kw:max_retries"
 retry_delay = { from = "kw:default_retry_delay", unit = "s" }
+delivery = "at-most-once"
 
 [[slot]]
 symbol = "celery.app.base:Celery.conf"
@@ -55,3 +56,4 @@ raises = ["celery.exceptions:Retry"]
 symbol = "celery.app.base:Celery.conf"
 member = "task_acks_late"
 value = "assigned"
+means = "late-ack"

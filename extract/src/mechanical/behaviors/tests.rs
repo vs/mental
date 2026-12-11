@@ -825,6 +825,149 @@ fn a_loop_iterates_into_its_head_and_is_done_into_its_else() {
     );
 }
 
+/// `while True:` always takes its first turn and leaves only by a `break`,
+/// so its node decides nothing, has no `done` edge, and its `else` is no
+/// node.
+#[test]
+fn an_endless_loop_only_iterates_and_its_else_is_dropped() {
+    let mechanical = derived(
+        &[
+            TASK_BUILD.to_owned(),
+            ob("loop-while-true", "loop"),
+            ob("condition-done", "condition"),
+            ob("exit-break", "exit"),
+            effect("callee-put", "write", ""),
+            effect("callee-done", "flush", ""),
+            effect("callee-close", "flush", ""),
+            flow(
+                "build",
+                r#"[
+            {"loop":{"ob":"ob:loop-while-true","endless":true,"body":[
+                {"effect":"effect:callee-put"},
+                {"if":{"test":{"ob":"ob:condition-done"},"then":[{"break":"ob:exit-break"}]}}
+            ],"else":[{"effect":"effect:callee-done"}]}},
+            {"effect":"effect:callee-close"}
+        ]"#,
+            ),
+        ]
+        .join("\n"),
+    );
+    let behavior = behavior(&mechanical);
+    assert_eq!(
+        nodes(behavior),
+        [
+            "loop-while-true Loop",
+            "callee-put Write",
+            "condition-done Condition condition-done",
+            "exit-break Exit",
+            "callee-close Flush",
+        ]
+    );
+    assert_eq!(
+        edges(behavior),
+        [
+            "- -> loop-while-true",
+            "callee-close -> -",
+            "callee-put -> condition-done",
+            "condition-done -> exit-break True",
+            "condition-done -> loop-while-true False",
+            "exit-break -> callee-close",
+            "loop-while-true -> callee-put Iterate",
+        ]
+    );
+    assert_eq!(
+        predicates(&mechanical),
+        r#"{"id":"app/worker/pred:app-jobs-build-condition-done","from":{"obligation":"app/unit:app/ob:app-jobs-build-condition-done"}}
+"#
+    );
+}
+
+/// A `while True:` only a raise leaves keeps its zero-turn path, so its
+/// behavior keeps a path to an exit: the loop drops it only for a `return`
+/// anywhere in its body, or a `break` of its own, which one in a nested
+/// loop's body is not, nor one in the `else` of a nested loop that always
+/// turns.
+#[test]
+fn an_endless_loop_drops_its_zero_turn_path_only_when_a_break_or_return_leaves_it() {
+    let cases = [
+        (r#"{"break":"ob:exit-break"}"#, true),
+        (r#"{"effect":"effect:callee-put"}"#, false),
+        (
+            r#"{"assert":{"test":{"ob":"ob:condition-a"}}},{"raise":"ob:exit-raise"},{"continue":"ob:exit-continue"}"#,
+            false,
+        ),
+        (
+            r#"{"if":{"test":{"ob":"ob:condition-a"},"else":[{"return":"ob:exit-return"}]}}"#,
+            true,
+        ),
+        (
+            r#"{"loop":{"ob":"ob:loop-for-x","body":[{"break":"ob:exit-break"}]}}"#,
+            false,
+        ),
+        (
+            r#"{"loop":{"ob":"ob:loop-for-x","body":[{"return":"ob:exit-return"}]}}"#,
+            true,
+        ),
+        (
+            r#"{"loop":{"ob":"ob:loop-for-x","else":[{"break":"ob:exit-break"}]}}"#,
+            true,
+        ),
+        (
+            r#"{"loop":{"ob":"ob:loop-for-x","endless":true,"body":[{"break":"ob:exit-break"}],"else":[{"break":"ob:exit-break-1"}]}}"#,
+            false,
+        ),
+        (
+            r#"{"try":{"body":[{"effect":"effect:callee-put"}],"handlers":[{"ob":"ob:handler-any","body":[{"break":"ob:exit-break"}]}]}}"#,
+            true,
+        ),
+        (
+            r#"{"try":{"body":[{"effect":"effect:callee-put"}],"finally":[{"return":"ob:exit-return"}]}}"#,
+            true,
+        ),
+        (r#"{"try":{"body":[{"break":"ob:exit-break"}]}}"#, true),
+        (
+            r#"{"try":{"body":[{"effect":"effect:callee-put"}],"else":[{"break":"ob:exit-break"}]}}"#,
+            true,
+        ),
+        (
+            r#"{"match":{"cases":[{"ob":"ob:condition-1","body":[{"break":"ob:exit-break"}]}]}}"#,
+            true,
+        ),
+    ];
+    for (body, drops) in cases {
+        let mechanical = derived(
+            &[
+                TASK_BUILD.to_owned(),
+                ob("loop-while-true", "loop"),
+                ob("loop-for-x", "loop"),
+                ob("condition-a", "condition"),
+                ob("condition-1", "condition"),
+                ob("handler-any", "handler"),
+                ob("exit-break", "exit"),
+                ob("exit-break-1", "exit"),
+                ob("exit-continue", "exit"),
+                ob("exit-raise", "exit"),
+                ob("exit-return", "exit"),
+                effect("callee-put", "write", ""),
+                flow(
+                    "build",
+                    &format!(
+                        r#"[{{"loop":{{"ob":"ob:loop-while-true","endless":true,"body":[{body}]}}}}]"#
+                    ),
+                ),
+            ]
+            .join("\n"),
+        );
+        let behavior = behavior(&mechanical);
+        let done = edges(behavior)
+            .iter()
+            .any(|edge| edge.starts_with("loop-while-true ") && edge.ends_with(" Done"));
+        let turns =
+            nodes(behavior).contains(&"loop-while-true Loop loop-while-true-turns".to_owned());
+        assert_eq!((done, turns), (!drops, !drops), "{body}");
+    }
+}
+
 #[test]
 fn the_cases_of_a_match_are_tested_in_turn() {
     let mechanical = derived(&[

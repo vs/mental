@@ -16,7 +16,7 @@ Software developers first: people who change concurrent or distributed systems a
 | R3 | mentalc extracts facts with packs and static tools only. | Given report-jobs, when extraction runs, then the facts list 6 entry points (2 routes, 2 tasks, 1 schedule, 1 command) and 2 state variables, list every branch as an obligation, and report WEBHOOK_URL as an optional configuration read, with no LLM call. |
 | R4 | The mechanical model predicts findings with no LLM and no interpreter. | Given report-jobs, when the mechanical model and its static checks are built, then the four known findings are predicted. |
 | R5 | An LLM names and summarizes every port, and every answer is checked before it counts. | Given report-jobs and recorded answers, when mentalc build runs with the replay backend, then every port has a named summary that passes coverage, guard algebra and summary agreement; and given the k-th call fails, for every k, then the build either succeeds after a repair or exits with a clear error and writes no partial model. |
-| R6 | mentalvm runs the model and searches all orderings within stated bounds. | Given the report-jobs model, when search runs, then it confirms the duplicate claim with a replayable witness; and given the claim fixed in the code, then a rebuild and a fresh search within the same bounds report no violation. |
+| R6 | mentalvm runs the model and searches all orderings within stated bounds. | Given the report-jobs model, when search runs, then it finds the duplicate claim and the lost update, each with a replayable witness; given the claim fixed in the code, then a rebuild and a fresh search within the same bounds report only the lost update; and given both fixed, they report no violation (owner's call, 2026-12-10). |
 | R7 | A run can be read at several levels. | Given the duplicate-claim witness, when levels are built, then the race shows at the goal level as delivered twice and its cause at the move level, and the pair check passes. |
 | R8 | A person and an agent debug one run together. | Given the witness, when a person steps it in the terminal debugger and an agent through the MCP tools, then both see the same step at each point. |
 | R9 | Everything runs locally with the user's own coding agent as the LLM, and output is deterministic. | Given report-jobs, when mentalc build runs twice with the agent-cli backend and no API key, then both runs succeed and write byte-identical model files; given agent-cli with claude not on the PATH, then it fails with an error naming the fix; and given the api backend with no key, then it fails with an error naming the variable. |
@@ -35,6 +35,7 @@ These parts of the specification stay open until you settle them. Until then the
 | model | Owns the record format: IDs, records, guards, the canonical JSONL text, the well-formedness checks and the diagnostic type that every other crate reads and writes. | - |
 | extract | Turns build files and Python source into the build model and facts (sites and outcomes from ty, call graph, obligations, effects, state variables, entry points), with no I/O of its own (ty reads the roots and the environment) and no LLM. | model |
 | mentalc | Owns the build: reads the repository at its one I/O edge, runs the six stages, asks LLM backends for judgment, checks every answer and writes .mental/ with its cache and ledger. | model, extract |
+| mentalvm | Runs the built model: loads .mental/model/ once at its boundary, steps it with a pure step function, and runs it concretely, searches every ordering within stated bounds, replays a stored run and minimizes a witness; reads only files in the model format and writes only .mental/runs/. | model |
 
 ## Contracts
 
@@ -49,6 +50,7 @@ Every error a user sees says what went wrong and how to fix it.
 | model | exceptions | Typed exceptions whose message says how to fix the problem. |
 | extract | exceptions | Typed exceptions whose message says how to fix the problem. |
 | mentalc | message-and-exit-code | A message on stderr and a non-zero exit code. |
+| mentalvm | message-and-exit-code | A message on stderr and a non-zero exit code. |
 
 Categories:
 

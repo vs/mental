@@ -1,0 +1,8 @@
+---
+source: mentalvm/tests/corpus.rs
+---
+$ mentalvm search --activations-per-port 2 --commands 0 --duplicates 1 --max-configurations 1000000 --max-depth 10000 --max-rounds 100 --preemptions 1 --requests 1 --retries 1 --schedule-firings 1 --turns 1
+exit code 0
+bounds: --requests 1 --schedule-firings 1 --commands 0 --activations-per-port 2 --duplicates 1 --preemptions 1 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100
+explored 212 configurations and 329 transitions, at most 26 choices deep
+none within these bounds

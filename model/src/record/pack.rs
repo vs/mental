@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use crate::Id;
 use crate::record::Source;
 use crate::record::fact::{EffectKind, PackClass, Rows, is_false};
-use crate::record::mechanical::IsolationLevel;
+use crate::record::mechanical::{Delivery, IsolationLevel};
 use crate::record::site::Definition;
 
 /// The one record that says what a pack is: one line of a pack's `pack.jsonl`.
@@ -172,6 +172,10 @@ pub struct VersionBy {
 pub enum Means {
     /// The isolation level of the transactions.
     Isolation,
+    /// Whether a task's message is acknowledged once its handler ends, so
+    /// it is redelivered until then: `True` makes the task's delivery
+    /// at-least-once.
+    LateAck,
 }
 
 /// Where a setting's value comes from: the code, or, on a database's rule,
@@ -238,6 +242,8 @@ pub enum Slot {
         max_retries: Option<Selector>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_delay: Option<Measure>,
+        /// How often a message reaches the task when the code sets nothing.
+        delivery: Delivery,
     },
     /// A table of timers: one entry point per item of `each`.
     Schedule {

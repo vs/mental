@@ -392,6 +392,21 @@
         "ml": false,
         "nontrivial_logic": true
       }
+    },
+    {
+      "name": "mentalvm",
+      "path": "mentalvm",
+      "kind": "cli",
+      "stack": "rust",
+      "run": "cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search",
+      "traits": {
+        "has_ui": false,
+        "deployed": false,
+        "network_calls": false,
+        "persisted_data": false,
+        "ml": false,
+        "nontrivial_logic": true
+      }
     }
   ],
   "testing": {
@@ -412,6 +427,15 @@
       },
       {
         "name": "mentalc",
+        "levels": [
+          "unit",
+          "integration",
+          "end-to-end",
+          "contract"
+        ]
+      },
+      {
+        "name": "mentalvm",
         "levels": [
           "unit",
           "integration",
@@ -538,6 +562,11 @@
         "name": "mentalc",
         "artifact": "binary",
         "hosting": ""
+      },
+      {
+        "name": "mentalvm",
+        "artifact": "binary",
+        "hosting": ""
       }
     ]
   },
@@ -655,6 +684,13 @@
           "model",
           "extract"
         ]
+      },
+      {
+        "name": "mentalvm",
+        "responsibility": "Runs the built model: loads .mental/model/ once at its boundary, steps it with a pure step function, and runs it concretely, searches every ordering within stated bounds, replays a stored run and minimizes a witness; reads only files in the model format and writes only .mental/runs/.",
+        "calls": [
+          "model"
+        ]
       }
     ],
     "contracts": {
@@ -716,6 +752,10 @@
       },
       {
         "name": "mentalc",
+        "format": "message-and-exit-code"
+      },
+      {
+        "name": "mentalvm",
         "format": "message-and-exit-code"
       }
     ],
@@ -894,7 +934,8 @@
       "extract": "2026-11-18",
       "mentalc": "2026-11-18",
       "mentaldbg": "2026-11-30",
-      "viewer": "2026-11-30"
+      "viewer": "2026-11-30",
+      "mentalvm": "2026-12-10"
     },
     "preexisting": [
       ".gitignore",

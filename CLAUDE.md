@@ -65,7 +65,7 @@ Mental compiles a repository into a model of the system that you can run: play a
 
 ## Stack rules
 
-### rust (model, extract, mentalc)
+### rust (model, extract, mentalc, mentalvm)
 
 - **rust:cargo-for-dependencies**: Declare each dependency once, in `[workspace.dependencies]` of the root Cargo.toml, and name it in a member with `foo.workspace = true`; add and remove them with cargo commands where cargo supports it, never by copying versions into a member.
 - **rust:typed-boundaries**: Parse external input (arguments, environment, files, JSON) into typed structs at the boundary (clap and serde derives); don't pass `serde_json::Value` or raw strings inward.
@@ -118,6 +118,21 @@ Code: `mentalc/**/*.rs`. Tests: `mentalc/tests/**/*.rs`, `mentalc/**/tests.rs`. 
 | typecheck | `cargo check --all-targets` |
 | structure | `cargo machete` |
 | run | `cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc -- build --llm replay=answers.jsonl` |
+
+### mentalvm (rust, `mentalvm/`)
+
+Code: `mentalvm/**/*.rs`. Tests: `mentalvm/tests/**/*.rs`, `mentalvm/**/tests.rs`. Not checked: `mentalvm/**/.*/**`, `mentalvm/**/target/**`.
+
+| Step | Command |
+|---|---|
+| setup | `cargo fetch` |
+| test | `cargo test` |
+| lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
+| format | `cargo fmt` |
+| format_check | `cargo fmt --check` |
+| typecheck | `cargo check --all-targets` |
+| structure | `cargo machete` |
+| run | `cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search` |
 
 Not code: `examples/`, `docs/research/*/experiments/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
 

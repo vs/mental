@@ -26,13 +26,14 @@ pub(super) struct Scheduled {
     pub(super) range: TextRange,
 }
 
-/// The routes, tasks and commands of one file, each with the range of its
-/// decorator, and its timers.
+/// The routes, tasks and commands of one file, each with the ID of the
+/// slot rule that registers it and the range of its decorator, and its
+/// timers.
 pub(super) fn entries(
     context: &Context,
     syntax: &Syntax,
     lookup: &Lookup,
-) -> (Vec<(Entry, TextRange)>, Vec<Scheduled>) {
+) -> (Vec<(Entry, Id, TextRange)>, Vec<Scheduled>) {
     let mut found = Vec::new();
     for (def, at) in &syntax.decorated {
         for decorator in &def.decorator_list {
@@ -60,6 +61,7 @@ pub(super) fn entries(
                         site: site.clone(),
                         source: source(used.record),
                     },
+                    rule.id.clone(),
                     expression.range(),
                 ));
             }
@@ -186,6 +188,7 @@ fn registered(
             bound,
             max_retries,
             retry_delay,
+            delivery: _,
         } => {
             let handler = take(handler)?.definition()?;
             let kind = EntryKind::Task {

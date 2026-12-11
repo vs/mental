@@ -42,6 +42,7 @@ fn entry_points_are_provided_ports_grouped_by_slot_kind() {
         jsonl::write(&mechanical.ports),
         r#"{"id":"app/api/port:show","kind":{"provided":{"entry":"app/unit:app/entry:route-app-api-show"}}}
 {"id":"app/command/port:redo","kind":{"provided":{"entry":"app/unit:app/entry:command-app-cli-redo"}}}
+{"id":"app/scheduler/port:entry-task-app-jobs-build","kind":{"required":{"on":{"entry":"app/unit:app/entry:task-app-jobs-build"}}}}
 {"id":"app/scheduler/port:nightly","kind":{"provided":{"entry":"app/unit:app/entry:schedule-nightly"}}}
 {"id":"app/scheduler/port:tick","kind":{"provided":{"entry":"app/unit:app/entry:schedule-app-beat-tick"}}}
 {"id":"app/worker/port:build","kind":{"provided":{"entry":"app/unit:app/entry:task-app-jobs-build"}}}
@@ -110,6 +111,7 @@ fn two_ports_whose_handlers_share_a_name_take_their_modules() {
 {"id":"app/api/port:app-b-show","kind":{"provided":{"entry":"app/unit:app/entry:route-app-b-show"}}}
 {"id":"app/api/port:app-c-store-item","kind":{"provided":{"entry":"app/unit:app/entry:route-app-c-store-item"}}}
 {"id":"app/api/port:store-item","kind":{"required":{"on":{"store":"app/db/store:item"},"effects":["app/unit:app/effect:app-c-store-item-callee-s-get"]}}}
+{"id":"app/scheduler/port:entry-route-app-a-show","kind":{"required":{"on":{"entry":"app/unit:app/entry:route-app-a-show"}}}}
 {"id":"app/scheduler/port:schedule-store-item","kind":{"provided":{"entry":"app/unit:app/entry:schedule-store-item"}}}
 {"id":"app/scheduler/port:store-item","kind":{"required":{"on":{"store":"app/db/store:item"},"effects":["app/unit:app/effect:app-beat-tick-callee-s-get"]}}}
 {"id":"app/scheduler/port:tick","kind":{"provided":{"entry":"app/unit:app/entry:schedule-app-beat-tick"}}}
@@ -144,6 +146,45 @@ fn a_handlers_own_effects_are_required_ports_and_a_callees_are_not() {
 {"id":"app/api/port:store-item","kind":{"required":{"on":{"store":"app/db/store:item"},"effects":["app/unit:app/effect:app-api-create-callee-s-add","app/unit:app/effect:app-api-create-callee-s-get"]}}}
 {"id":"app/worker/port:build","kind":{"provided":{"entry":"app/unit:app/entry:task-app-jobs-build"}}}
 {"id":"app/worker/port:store-item","kind":{"required":{"on":{"store":"app/db/store:item"},"effects":["app/unit:app/effect:app-jobs-build-callee-s-get"]}}}
+"#
+    );
+}
+
+#[test]
+fn schedule_send_gets_a_required_port() {
+    let mechanical = derived(&format!(
+        r#"
+        {TASK_BUILD}
+        {{"id":"app/unit:app/entry:schedule-nightly","kind":{{"schedule":{{"runs":{{"entry":"app/unit:app/entry:task-app-jobs-build"}},"name":"nightly","every":86400000}}}},"site":"app/unit:app/site:app-jobs-write-receiver-app-conf-beat","source":"extractor"}}
+        "#
+    ));
+    assert_eq!(
+        jsonl::write(&mechanical.ports),
+        r#"{"id":"app/scheduler/port:entry-task-app-jobs-build","kind":{"required":{"on":{"entry":"app/unit:app/entry:task-app-jobs-build"}}}}
+{"id":"app/scheduler/port:nightly","kind":{"provided":{"entry":"app/unit:app/entry:schedule-nightly"}}}
+{"id":"app/worker/port:build","kind":{"provided":{"entry":"app/unit:app/entry:task-app-jobs-build"}}}
+"#
+    );
+}
+
+/// A schedule's send and a handler's send on one entry share one port,
+/// which keeps the handler's effect.
+#[test]
+fn a_schedule_send_keeps_the_effects_on_its_port() {
+    let mechanical = derived(&format!(
+        r#"
+        {TASK_BUILD}
+        {{"id":"app/unit:app/entry:schedule-nightly","kind":{{"schedule":{{"runs":{{"entry":"app/unit:app/entry:task-app-jobs-build"}},"name":"nightly","every":86400000}}}},"site":"app/unit:app/site:app-jobs-write-receiver-app-conf-beat","source":"extractor"}}
+        {{"id":"app/unit:app/entry:schedule-app-beat-tick","kind":{{"schedule":{{"runs":{{"handler":{{"module":"app","name":"Beat.tick"}}}},"every":1000}}}},"site":"app/unit:app/site:app-beat-tick-decorator-every","source":"extractor"}}
+        {{"id":"app/unit:app/effect:app-beat-tick-callee-build-delay","site":"app/unit:app/site:app-beat-tick-callee-build-delay","in":{{"module":"app","name":"Beat.tick"}},"kind":"send","on":{{"entry":"app/unit:app/entry:task-app-jobs-build"}},"source":"extractor"}}
+        "#
+    ));
+    assert_eq!(
+        jsonl::write(&mechanical.ports),
+        r#"{"id":"app/scheduler/port:entry-task-app-jobs-build","kind":{"required":{"on":{"entry":"app/unit:app/entry:task-app-jobs-build"},"effects":["app/unit:app/effect:app-beat-tick-callee-build-delay"]}}}
+{"id":"app/scheduler/port:nightly","kind":{"provided":{"entry":"app/unit:app/entry:schedule-nightly"}}}
+{"id":"app/scheduler/port:tick","kind":{"provided":{"entry":"app/unit:app/entry:schedule-app-beat-tick"}}}
+{"id":"app/worker/port:build","kind":{"provided":{"entry":"app/unit:app/entry:task-app-jobs-build"}}}
 "#
     );
 }

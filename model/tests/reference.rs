@@ -9,7 +9,7 @@ use mental_model::{
     EntryKind, Evidence, External, Field, Flow, Guard, Id, IsolationFrom, IsolationLevel, Machine,
     Move, Obligation, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Runs,
     Setting, Site, StandsFor, StateVar, Step, Store, Stored, Term, Test, Touched, TransitionFrom,
-    Verdict, Written, jsonl,
+    Verdict, Wire, Written, jsonl,
 };
 
 /// One example: its reference records and every file its anchors quote.
@@ -35,6 +35,7 @@ struct Reference {
     behaviors: &'static str,
     moves: &'static str,
     terms: &'static str,
+    wires: &'static str,
     anchors: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
@@ -81,15 +82,17 @@ macro_rules! reference {
             behaviors: include_str!(concat!("../../examples/", $example, "/model/behavior.jsonl")),
             moves: include_str!(concat!("../../examples/", $example, "/model/move.jsonl")),
             terms: "",
+            wires: "",
             anchors: include_str!(concat!("../../examples/", $example, "/model/anchors.jsonl")),
             files: example_files!($example: $($path),+),
         }
     };
 }
 
-/// The one reference stage 4 is written for by hand.
+/// The one reference stages 4 and 5 are written for by hand.
 const REPORT_JOBS: Reference = Reference {
     terms: include_str!("../../examples/report-jobs/model/term.jsonl"),
+    wires: include_str!("../../examples/report-jobs/model/wire.jsonl"),
     ..reference!("report-jobs":
         "pyproject.toml",
         "uv.lock",
@@ -119,7 +122,7 @@ const REPORT_JOBS_JAVA: Reference = reference!("report-jobs-java":
 const REFERENCES: [Reference; 2] = [REPORT_JOBS, REPORT_JOBS_JAVA];
 
 /// The records of one reference past stage 1, read strictly: the facts of
-/// stage 2 and the records of stages 3 and 4.
+/// stage 2 and the records of stages 3, 4 and 5.
 struct Facts {
     entries: Vec<Entry>,
     effects: Vec<Effect>,
@@ -139,6 +142,7 @@ struct Facts {
     behaviors: Vec<Behavior>,
     moves: Vec<Move>,
     terms: Vec<Term>,
+    wires: Vec<Wire>,
 }
 
 impl Facts {
@@ -173,6 +177,7 @@ impl Facts {
                 .expect("the reference\'s behaviors are canonical"),
             moves: jsonl::read(reference.moves).expect("the reference\'s moves are canonical"),
             terms: jsonl::read(reference.terms).expect("the reference\'s terms are canonical"),
+            wires: jsonl::read(reference.wires).expect("the reference\'s wires are canonical"),
         }
     }
 
@@ -279,12 +284,15 @@ impl Facts {
     }
 
     /// Every ID a stage 3 record holds that names a record of the build
-    /// unit or of its stage 3.
+    /// unit or of its stage 3, with what stage 5's wires join and the ports
+    /// its actors drive.
     fn stage_3_references(&self) -> Vec<&Id> {
         let mut named: Vec<&Id> = Vec::new();
         for entity in &self.entities {
-            if let EntityKind::Service { unit } = &entity.kind {
-                named.push(unit);
+            match &entity.kind {
+                EntityKind::Service { unit } => named.push(unit),
+                EntityKind::Actor { drives } => named.extend(drives),
+                EntityKind::System => {}
             }
         }
         named.extend(self.stores.iter().map(|store| &store.stored));
@@ -298,6 +306,9 @@ impl Facts {
                     named.extend(effects);
                 }
             }
+        }
+        for wire in &self.wires {
+            named.extend([&wire.from, &wire.to].into_iter().chain(&wire.setting));
         }
         for state_var in &self.state_vars {
             named.push(&state_var.field);
@@ -397,6 +408,7 @@ fn steps_references<'a>(steps: &'a [Step], named: &mut Vec<&'a Id>) {
                 head,
                 body,
                 otherwise,
+                ..
             } => {
                 named.push(ob);
                 for steps in [head, body, otherwise] {
@@ -718,7 +730,7 @@ fn r4_report_jobs_has_the_records_its_milestone_names() {
         .expect("generate_report has a behavior");
     assert_eq!(
         (generate_report.nodes.len(), generate_report.edges.len()),
-        (25, 36)
+        (25, 35)
     );
 
     assert_eq!(facts.moves.len(), 6);

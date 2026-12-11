@@ -17,9 +17,10 @@ pub use fact::{
 };
 pub use llm::Term;
 pub use mechanical::{
-    Behavior, Edge, EdgeWhen, Entity, EntityKind, Evidence, IsolationFrom, IsolationLevel, Machine,
-    Move, Name, Node, NodeKind, Port, PortKind, PortOn, Predicate, PredicateFrom, StandsFor,
-    StateVar, Store, Summary, SummaryCase, Transition, TransitionFrom, Verdict,
+    Behavior, Delivery, Edge, EdgeWhen, Entity, EntityKind, Evidence, IsolationFrom,
+    IsolationLevel, Machine, Match, Move, Name, Node, NodeKind, Port, PortKind, PortOn, Predicate,
+    PredicateFrom, StandsFor, StateVar, Store, Summary, SummaryCase, Transition, TransitionFrom,
+    Verdict, Wire,
 };
 pub use pack::{
     Access, Means, Measure, Pack, RouterSelector, Rule, RuleKind, Selector, SelectorError,

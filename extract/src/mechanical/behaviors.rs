@@ -192,6 +192,49 @@ pub(super) fn caught(index: &Index, around: &[(Id, &Handler)], raised: &External
     taking.map(|(node, _)| node.clone())
 }
 
+/// Whether a loop always takes its first turn: a `while True:` whose body a
+/// `break` of its own or a `return` leaves. One that only a raise leaves
+/// keeps its zero-turn path, so that its behavior keeps a path to an exit.
+fn always_turns(endless: bool, body: &[Step]) -> bool {
+    endless && leaves(body, true)
+}
+
+/// Whether `steps` hold a `return` or, when `own`, a `break` of the loop
+/// they are the body of. A loop's `head` holds neither: it is the steps of
+/// an expression.
+fn leaves(steps: &[Step], own: bool) -> bool {
+    steps.iter().any(|step| match step {
+        Step::Return(_) => true,
+        Step::Break(_) => own,
+        Step::Effect(_)
+        | Step::Call(_)
+        | Step::Raise(_)
+        | Step::Continue(_)
+        | Step::Assert { .. } => false,
+        Step::If {
+            then, otherwise, ..
+        } => leaves(then, own) || leaves(otherwise, own),
+        Step::Loop {
+            endless,
+            body,
+            otherwise,
+            ..
+        } => leaves(body, false) || (!always_turns(*endless, body) && leaves(otherwise, own)),
+        Step::Try {
+            body,
+            handlers,
+            otherwise,
+            finally,
+        } => {
+            leaves(body, own)
+                || handlers.iter().any(|handler| leaves(&handler.body, own))
+                || leaves(otherwise, own)
+                || leaves(finally, own)
+        }
+        Step::Match { cases } => cases.iter().any(|case| leaves(&case.body, own)),
+    })
+}
+
 /// The slug a function's facts start with.
 fn slug_of_definition(function: &Definition) -> Slug {
     slugify(&format!("{}.{}", function.module, function.name))
@@ -447,14 +490,22 @@ impl<'f> Build<'_, 'f> {
                 Step::Assert { test } => self.tests(test),
                 Step::Loop {
                     ob,
+                    endless,
                     head,
                     body,
                     otherwise,
                 } => {
-                    self.turns(ob);
+                    let always = always_turns(*endless, body);
+                    if always {
+                        self.obligation(ob, NodeKind::Loop);
+                    } else {
+                        self.turns(ob);
+                    }
                     self.list(head);
                     self.list(body);
-                    self.list(otherwise);
+                    if !always {
+                        self.list(otherwise);
+                    }
                 }
                 Step::Try {
                     body,
@@ -629,19 +680,13 @@ impl<'f> Build<'_, 'f> {
             Step::Assert { test } => self.test(test, next, None),
             Step::Loop {
                 ob,
+                endless,
                 head,
                 body,
                 otherwise,
             } => {
-                let node = self.node(ob);
-                let done = self.block(otherwise, next.clone());
-                self.loops.push((node.clone(), next));
-                let turn = self.block(body, Some(node.clone()));
-                let iterate = self.block(head, turn);
-                self.loops.pop();
-                self.edge(Some(node.clone()), iterate, Some(EdgeWhen::Iterate));
-                self.edge(Some(node.clone()), done, Some(EdgeWhen::Done));
-                Some(node)
+                let otherwise = (!always_turns(*endless, body)).then_some(&otherwise[..]);
+                Some(self.repeat(ob, head, body, otherwise, next))
             }
             Step::Try {
                 body,
@@ -673,6 +718,30 @@ impl<'f> Build<'_, 'f> {
                 Some(node)
             }),
         }
+    }
+
+    /// A loop's node: `iterate` into its `head` and `body`, whose end goes
+    /// back to it, and, unless it always turns, `done` to its `otherwise`
+    /// and on to `next`.
+    fn repeat(
+        &mut self,
+        ob: &Id,
+        head: &'f [Step],
+        body: &'f [Step],
+        otherwise: Option<&'f [Step]>,
+        next: Target,
+    ) -> Id {
+        let node = self.node(ob);
+        if let Some(otherwise) = otherwise {
+            let done = self.block(otherwise, next.clone());
+            self.edge(Some(node.clone()), done, Some(EdgeWhen::Done));
+        }
+        self.loops.push((node.clone(), next));
+        let turn = self.block(body, Some(node.clone()));
+        let iterate = self.block(head, turn);
+        self.loops.pop();
+        self.edge(Some(node.clone()), iterate, Some(EdgeWhen::Iterate));
+        node
     }
 
     /// An exit's node, with its one edge to `to`.

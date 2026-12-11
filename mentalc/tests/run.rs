@@ -361,7 +361,7 @@ fn a_pack_that_cannot_be_kept_fails_the_tool() {
     });
     let error = check(&dir, &mut io::sink());
     assert!(
-        error.starts_with("cannot write the pack `.mental/packs/python/stdlib/3.12/4-")
+        error.starts_with("cannot write the pack `.mental/packs/python/stdlib/3.12/6-")
             && error.ends_with("`; check that `.mental/packs` is a folder mentalc may write to"),
         "{error}"
     );
