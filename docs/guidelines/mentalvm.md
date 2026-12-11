@@ -38,10 +38,9 @@ pub fn initial(m: &Model, b: &Binding) -> Config;
 pub fn enabled(m: &Model, c: &Config) -> Vec<Choice>;          // sorted, deduplicated
 pub fn fire(m: &Model, c: &Config, ch: &Choice) -> Fired;      // never panics on model input
 pub enum Fired { Next(Config, Step), End(Outcome, Step) }
-pub trait Chooser { fn choose(&mut self, c: &Config, enabled: &[Choice]) -> Option<Choice>; }
-pub fn run(m: &Model, b: &Binding, ch: &mut impl Chooser, bounds: &Bounds) -> Run;
+pub fn run(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // then the first offered choice
 pub fn explore(m: &Model, b: &Binding, bounds: &Bounds) -> Report;
-pub fn replay(m: &Model, b: &Binding, s: &Schedule) -> Replay;
+pub fn replay(m: &Program, schedule: &[Choice]) -> Replayed;   // a verdict per choice
 pub fn minimize(m: &Model, b: &Binding, witness: &Run) -> Run;
 ```
 
@@ -92,7 +91,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V5. Choices are named by semantic IDs and carry values
 
-- **Rule:** all nondeterminism is one `Choice` enum (`Sched`, `Env`, `Data`, `Pick`) named by semantic IDs and carrying its value; a schedule is `Vec<Choice>`, never action indices and never "regenerate from a seed". Bool and integer choices are `Data` choices.
+- **Rule:** all nondeterminism is one `Choice` enum (`Sched`, `Env`, `Data`, `Pick`) named by semantic IDs and carrying its value; a schedule is `Vec<Choice>`, never action indices and never "regenerate from a seed". Bool and integer choices are `Data` choices. A `Data` choice names the predicate it decides and, for a read's filter, the row, so a stored choice for one filter or row never matches another's.
 - **Why:** replay on a changed model must match choices by name, stored values survive model edits, and one enum means one DFS stack (P keeps three parallel ones).
 - **Source:** [Stateright index paths, `path.rs` L21-L90][sr-path]; [Shuttle seed-derived random steps][sh-sched]; [P value-carrying `ScheduleStep`][p-step].
 - **Enforced by:** the changed-model replay test ([V22](#v22-replay-round-trips-gate-ci)); reviewer.
@@ -106,17 +105,17 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V7. One chooser, one run loop
 
-- **Rule:** strategies that make choices one at a time implement a single `Chooser` trait with one method, driving one `run` loop; `explore` is a separate function that owns its DFS stack.
+- **Rule:** strategies that make choices one at a time share one run loop: `replay` and `run` both follow it in `replay.rs`, `run` going on with the first choice the search bounds offer; `explore` is a separate function that owns its DFS stack. A `Chooser` trait with one method comes with the first strategy that picks differently, such as sampling (V13).
 - **Why:** one choice point and one stack; P's split into operation, bool and integer choices forced three coordinated stacks.
 - **Source:** [Shuttle `Scheduler`, `scheduler/mod.rs` L75-L100][sh-sched]; [P `DFSStrategy.cs`][p-dfs].
-- **Enforced by:** reviewer; tidy test `traits_have_two_impls` (replay and binding choosers).
+- **Enforced by:** reviewer; tidy test `traits_have_two_impls`, which keeps a one-impl `Chooser` out.
 
 #### V8. Replay gives a verdict per choice
 
-- **Rule:** `replay` reports `matched`, `infeasible` (the named choice is not in `enabled`) or `diverged` (the kind or position no longer lines up, or the run ends before or after the schedule) for each choice, and accepts an optional strategy that continues after the first mismatch.
-- **Why:** spec 12.3; P's three named "not reproducible" cases map onto these verdicts, and its suffix strategy is "replay, then search on".
+- **Rule:** `replay` gives each stored choice a verdict on the configuration it reaches: `matched` (`enabled` offers it, and it fires), `infeasible` (it is not offered, but the configuration offers the same decision with other values, or its activation waits for a lock another activation holds) or `diverged` (its kind or position no longer lines up, the run ended before it, or, for the last choice, the run goes on after it; replay's outcome is then `None`). A choice that is not matched is skipped and replay goes on with the next. `run` follows a schedule the same way, then the first choice the search bounds offer, the non-preempting one first, until the run ends, nothing is offered (a normal end) or a hard cap ends it as `bound exceeded`.
+- **Why:** spec 12.3; P's three named "not reproducible" cases map onto these verdicts, and its suffix strategy is "replay, then search on". Actors can always send, so going on with the first *enabled* choice would send until the depth cap and no run would end normally.
 - **Source:** [P `ReplayStrategy.cs` L93-L107][p-replay].
-- **Enforced by:** one unit test per verdict in `replay/tests.rs`; snapshot of the report-jobs post-fix replay.
+- **Enforced by:** one unit test per verdict in `replay/tests.rs`, and one where a changed filter or row set must not read as `matched`; snapshot of the report-jobs post-fix replay.
 
 ### Search
 
@@ -210,7 +209,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V21. Witnesses are checked by replay
 
-- **Rule:** an `assert_witness(model, schedule, outcome)` helper replays a witness and accepts it if it really produces the outcome; tests use it alongside snapshots.
+- **Rule:** an `assert_witness(program, schedule, violation)` helper in `replay/tests.rs` replays a witness and accepts it if every choice is `matched` and the run ends in that violation; tests use it alongside snapshots, and search's tests also check that the bounds offer each choice of a witness.
 - **Why:** a legitimate change in search order shows up as a reviewed snapshot diff, not as a false correctness failure.
 - **Source:** [Stateright `assert_discovery`, `checker.rs` L534-L560][sr-discovery].
 - **Enforced by:** the helper.

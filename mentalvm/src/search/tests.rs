@@ -5,6 +5,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::load::{ActorKind, Decision, Does};
+use crate::replay::tests::assert_witness;
 use crate::step::tests::{
     ASK, CREATE, JOBS, Model, RUN, STATUS, asking, at, claim, claim_then_upload, condition,
     crossing, guarded, id, insert, is, label, last, locking, member, node, pipeline, read, scan,
@@ -53,28 +54,16 @@ fn witness(report: &Report) -> Vec<String> {
     witness.iter().map(label).collect()
 }
 
-/// Fires each witness from the start, checking that the bounds offer each
-/// choice and that the last ends the run in its violation, or, for a
-/// zero-time cycle, comes back to a configuration the witness passed.
+/// Checks each witness by replay (V21), and that the bounds offer each of
+/// its choices.
 fn assert_witnesses(program: &Program, report: &Report) {
     for (violation, witness) in &report.violations {
-        let (end, before) = witness.split_last().unwrap();
+        assert_witness(program, witness, violation);
         let mut config = initial(program);
-        let mut path = vec![config.clone()];
-        for choice in before {
+        for choice in witness {
             assert!(offered(program, &report.bounds, &config).contains(choice));
-            let Fired::Next(next, _) = fire(program, &config, choice) else {
-                unreachable!("the witness of {} ends early", named(violation));
-            };
-            config = next;
-            path.push(config.clone());
-        }
-        assert!(offered(program, &report.bounds, &config).contains(end));
-        match fire(program, &config, end) {
-            Fired::End(outcome, _) => assert_eq!(Violation::of(&outcome).as_ref(), Some(violation)),
-            Fired::Next(next, _) => {
-                assert_eq!(violation.kind, OutcomeKind::ZeroTimeCycle);
-                assert!(path.contains(&next), "the witness of a cycle comes back");
+            if let Fired::Next(next, _) = fire(program, &config, choice) {
+                config = next;
             }
         }
     }

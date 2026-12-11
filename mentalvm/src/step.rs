@@ -139,6 +139,10 @@ pub enum Choice {
         node: Id,
         activation: ActivationId,
         turn: u32,
+        /// The predicate it decides; `None` for a write's value.
+        predicate: Option<Id>,
+        /// The row a read's filter is decided for.
+        row: Option<RowId>,
         value: Written,
     },
     /// Which activation waiting for a free row's lock gets it.
@@ -306,6 +310,8 @@ pub fn enabled(program: &Program, config: &Config) -> Vec<Choice> {
                 node: act.node.clone(),
                 activation: id.clone(),
                 turn: act.turns.values().sum(),
+                predicate: want.predicate.cloned(),
+                row: want.row.clone(),
                 value,
             }));
         } else {
@@ -565,21 +571,20 @@ impl Firing<'_> {
             }
             Choice::Data {
                 activation: id,
+                predicate,
+                row,
                 value,
                 ..
             } => {
                 let mut act = self.take(id);
-                let flow = &self.program.flows[&id.port];
-                let want = wanted(&act, &flow.nodes[&act.node].does, &self.config.stores)
-                    .expect("an enabled data choice is one its node wants");
                 let holds = *value == truth(true);
-                if let Some(predicate) = want.predicate {
-                    if let Some(row) = want.row {
+                if let Some(predicate) = predicate {
+                    if let Some(row) = row {
                         let rows = act.filtered.entry(predicate.clone()).or_default();
                         rows.insert(row.clone(), holds);
                         self.events.push(Event::Holds {
                             predicate: predicate.clone(),
-                            row: Some(row),
+                            row: Some(row.clone()),
                             holds,
                         });
                     } else {

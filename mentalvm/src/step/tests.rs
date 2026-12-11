@@ -261,15 +261,15 @@ pub(crate) fn label(choice: &Choice) -> String {
 }
 
 /// A run that fires the choices a test names.
-struct Run<'a> {
+pub(crate) struct Run<'a> {
     program: &'a Program,
     config: Config,
-    steps: Vec<Step>,
+    pub(crate) steps: Vec<Step>,
     outcome: Option<Outcome>,
 }
 
 impl Run<'_> {
-    fn new(program: &Program) -> Run<'_> {
+    pub(crate) fn new(program: &Program) -> Run<'_> {
         Run {
             program,
             config: initial(program),
@@ -290,7 +290,7 @@ impl Run<'_> {
 
     /// Fires the first enabled choice labeled `want`.
     #[track_caller]
-    fn choose(&mut self, want: &str) -> &mut Self {
+    pub(crate) fn choose(&mut self, want: &str) -> &mut Self {
         let choice = (enabled(self.program, &self.config).into_iter())
             .find(|choice| label(choice) == want)
             .ok_or_else(|| format!("`{want}` is not among {:?}", self.labels()))
@@ -299,7 +299,7 @@ impl Run<'_> {
     }
 
     #[track_caller]
-    fn choose_all(&mut self, wants: &[&str]) -> &mut Self {
+    pub(crate) fn choose_all(&mut self, wants: &[&str]) -> &mut Self {
         for want in wants {
             self.choose(want);
         }
@@ -334,7 +334,7 @@ impl Run<'_> {
 }
 
 /// The steps that create a job and deliver it to `run`.
-const DELIVERED: &[&str] = &[
+pub(crate) const DELIVERED: &[&str] = &[
     "send port:create",
     "move port:create",
     "move port:create",
@@ -1170,7 +1170,7 @@ fn loop_that_decides_nothing_turns_until_a_choice_stops_it() {
     ");
 }
 
-const SWEEP: &str = "t/worker/port:sweep";
+pub(crate) const SWEEP: &str = "t/worker/port:sweep";
 
 /// `create` adds RUNNING jobs; `sweep` scans for RUNNING ones, sets each
 /// PENDING and sends it on, then commits.
