@@ -1058,9 +1058,9 @@ fn refusal(file: &str, line: Option<usize>, field: Option<String>, problem: Stri
 
 /// A build that stopped at an error left a model it did not finish.
 fn refuse_build_errors(diagnostics: &[Diagnostic]) -> Result<(), LoadError> {
-    let Some((line, error)) =
-        numbered(diagnostics).find(|(_, diagnostic)| diagnostic.code.severity() == Severity::Error)
-    else {
+    let first_error =
+        numbered(diagnostics).find(|(_, diagnostic)| diagnostic.code.severity() == Severity::Error);
+    let Some((line, error)) = first_error else {
         return Ok(());
     };
     let code = serde_json::to_value(error.code).expect("a code is written as a string");
