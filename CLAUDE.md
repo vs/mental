@@ -80,7 +80,7 @@ Code: `model/**/*.rs`. Tests: `model/tests/**/*.rs`, `model/**/tests.rs`. Not ch
 
 | Step | Command |
 |---|---|
-| setup | `cargo fetch` |
+| setup | `cargo fetch --target host-tuple` |
 | test | `cargo test` |
 | lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | format | `cargo fmt` |
@@ -95,7 +95,7 @@ Code: `extract/**/*.rs`. Tests: `extract/tests/**/*.rs`, `extract/**/tests.rs`. 
 
 | Step | Command |
 |---|---|
-| setup | `cargo fetch` |
+| setup | `cargo fetch --target host-tuple` |
 | test | `cargo test` |
 | lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | format | `cargo fmt` |
@@ -110,7 +110,7 @@ Code: `mentalc/**/*.rs`. Tests: `mentalc/tests/**/*.rs`, `mentalc/**/tests.rs`. 
 
 | Step | Command |
 |---|---|
-| setup | `cargo fetch` |
+| setup | `cargo fetch --target host-tuple` |
 | test | `cargo test` |
 | lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | format | `cargo fmt` |
@@ -125,7 +125,7 @@ Code: `mentalvm/**/*.rs`. Tests: `mentalvm/tests/**/*.rs`, `mentalvm/**/tests.rs
 
 | Step | Command |
 |---|---|
-| setup | `cargo fetch` |
+| setup | `cargo fetch --target host-tuple` |
 | test | `cargo test` |
 | lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | format | `cargo fmt` |

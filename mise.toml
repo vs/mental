@@ -20,6 +20,8 @@ rumdl = "0.3.2"
 lychee = "0.24.2"
 "github:agent-sh/agnix" = "0.61.0"
 "cargo:cargo-insta" = "1.49.0"
+uv = "0.13.13"
+"pipx:diff-cover" = "11.0.1"
 
 [tasks]
 
@@ -55,19 +57,19 @@ run = "mise outdated --no-global --bump --json | python3 -c \"import json,sys; d
 
 [tasks."check:component:model"]
 dir = "model"
-run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
+run = ["cargo fetch --target host-tuple", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
 
 [tasks."check:component:extract"]
 dir = "extract"
-run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
+run = ["cargo fetch --target host-tuple", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
 
 [tasks."check:component:mentalc"]
 dir = "mentalc"
-run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
+run = ["cargo fetch --target host-tuple", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
 
 [tasks."check:component:mentalvm"]
 dir = "mentalvm"
-run = ["cargo fetch", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
+run = ["cargo fetch --target host-tuple", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
@@ -80,3 +82,23 @@ depends = ["check:vulns", "check:links-online", "check:review-dates"]
 [tasks.check]
 description = "Run the pull-request checks and every component's checks"
 depends = ["ci", "check:component:model", "check:component:extract", "check:component:mentalc", "check:component:mentalvm"]
+
+[tasks."coverage:diff:model"]
+dir = "model"
+run = ["cargo +nightly-2026-11-10 llvm-cov --branch --cobertura --output-path coverage.xml", "diff-cover coverage.xml --fail-under=100 --branch-coverage"]
+
+[tasks."coverage:diff:extract"]
+dir = "extract"
+run = ["cargo +nightly-2026-11-10 llvm-cov --branch --cobertura --output-path coverage.xml", "diff-cover coverage.xml --fail-under=100 --branch-coverage"]
+
+[tasks."coverage:diff:mentalc"]
+dir = "mentalc"
+run = ["cargo +nightly-2026-11-10 llvm-cov --branch --cobertura --output-path coverage.xml", "diff-cover coverage.xml --fail-under=100 --branch-coverage"]
+
+[tasks."coverage:diff:mentalvm"]
+dir = "mentalvm"
+run = ["cargo +nightly-2026-11-10 llvm-cov --branch --cobertura --output-path coverage.xml", "diff-cover coverage.xml --fail-under=100 --branch-coverage"]
+
+[tasks."coverage:diff"]
+description = "Check the changed lines' coverage against origin/main"
+depends = ["coverage:diff:model", "coverage:diff:extract", "coverage:diff:mentalc", "coverage:diff:mentalvm"]
