@@ -65,7 +65,7 @@ impl std::error::Error for MinimizeError {}
 ///
 /// `NotReproduced` when `schedule` does not replay to `violation`, and
 /// `Exceeded` when `bounds.max_rounds` rounds all deleted something.
-pub fn minimize(
+pub(crate) fn minimize(
     program: &Program,
     schedule: &[Choice],
     violation: &Violation,

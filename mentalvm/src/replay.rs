@@ -30,17 +30,17 @@ pub enum Verdict {
 /// A schedule followed: a verdict per stored choice, the steps fired, and
 /// how the run ended; `None` when replay's run goes on past the schedule.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Replayed {
-    pub verdicts: Vec<Verdict>,
-    pub outcome: Option<Outcome>,
-    pub steps: Vec<Step>,
+pub(crate) struct Replayed {
+    pub(crate) verdicts: Vec<Verdict>,
+    pub(crate) outcome: Option<Outcome>,
+    pub(crate) steps: Vec<Step>,
 }
 
 /// Follows `schedule` on `program` within the hard caps of `bounds`, firing
 /// each stored choice it enables and skipping the others. The run ends as
 /// `run` would end it: nothing offered is a normal end.
 #[must_use]
-pub fn replay(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed {
+pub(crate) fn replay(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed {
     let mut walk = Walk::new(program, bounds);
     walk.follow(schedule);
     if walk.next().is_some()
@@ -55,7 +55,7 @@ pub fn replay(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replay
 /// `bounds` offer each time, the non-preempting one first, until the run
 /// ends, nothing is offered (a normal end) or a hard cap is hit.
 #[must_use]
-pub fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed {
+pub(crate) fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed {
     let mut walk = Walk::new(program, bounds);
     walk.follow(schedule);
     while let Some(choice) = walk.next() {
