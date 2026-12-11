@@ -249,6 +249,7 @@ The test therefore appends a hand-written fixture, `mentalvm/tests/data/report-j
 | The WebAssembly job and tests (V16, V25) wait for a viewer; the library keeps no file, clock, thread or environment access outside `cli.rs` and `main.rs`, which the reviewer checks: `clippy.toml` lists no disallowed methods today | The viewer was deleted (spec 13, Later); the tests would have no consumer | mine |
 | `mentalvm` keeps its results in `.mental/runs/` and never writes `diagnostics.jsonl` | Each tool writes only its own files | mine |
 | `mentalvm`'s commands have no `--json` form in milestone 5, against [G13](../../../guidelines/README.md#g13-json-out-toml-in-no-yaml); the human output and the run files are the interface, and `--json` comes with the MCP tools of the debugger (milestone 7, spec 14.2) | No consumer reads `mentalvm`'s output as data before an agent drives it, and the run files already hold every result as JSON; a JSON view now would be a contract nobody uses | mine, from task 12 |
+| `run` and `search` hold an exclusive lock on `.mental/runs/.lock` (std's `File::try_lock`) for their whole write; a second `mentalvm` exits 2 at once instead of waiting | Without it, one search removed another's live temporary file, so both failed with the wrong advice; refusing keeps a scripted loop from hanging, and the lock file is never removed, so every process locks the same file | mine, from task 12 |
 | The fixes are not checked against a real Postgres | That needs a database service; milestone 1 ruled that out (research §5) | mine |
 
 ## Out of scope

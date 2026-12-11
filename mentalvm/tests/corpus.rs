@@ -53,6 +53,7 @@ fn each_model_s_search_finds_its_outcome_and_each_witness_replays() {
         let runs = project.path().join(".mental/runs");
         let mut witnesses: Vec<String> = (fs::read_dir(&runs).unwrap())
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name != ".lock")
             .collect();
         witnesses.sort();
         assert_eq!(witnesses.is_empty(), clean || model == "bug/bound-exceeded");

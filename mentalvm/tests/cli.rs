@@ -5,7 +5,7 @@
 mod project;
 
 use std::collections::BTreeMap;
-use std::fs::{self, Permissions};
+use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -22,7 +22,12 @@ use mentalvm::{
 use project::{mentalvm, project, ran};
 use tempfile::TempDir;
 
-/// The names in `.mental/runs/`, in order.
+/// The file in `.mental/runs/` whose lock one `mentalvm` holds while it
+/// writes there.
+const LOCK: &str = ".lock";
+
+/// The names in `.mental/runs/` but the lock `mentalvm` keeps there, in
+/// order.
 fn runs(dir: &Path) -> Vec<String> {
     let read = fs::read_dir(dir.join(".mental/runs")).expect("the search made `.mental/runs/`");
     let mut names: Vec<String> = read
@@ -30,6 +35,7 @@ fn runs(dir: &Path) -> Vec<String> {
             let name = entry.expect("`.mental/runs/` reads").file_name();
             name.into_string().expect("a run file's name is UTF-8")
         })
+        .filter(|name| name != LOCK)
         .collect();
     names.sort();
     names
@@ -459,6 +465,30 @@ fn search_removes_the_temporary_file_a_killed_search_left() {
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(runs(project.path()), [".write-2.tmp", ".write-mine.tmp"]);
+    assert!(runs_dir.join(LOCK).is_file());
+}
+
+/// One `mentalvm` writes `.mental/runs/` at a time: a search or a run that
+/// finds the lock held exits 2 and leaves the folder as it was.
+#[test]
+fn search_or_run_while_another_mentalvm_writes_exits_2_and_changes_nothing() {
+    let project = project("bug/claim");
+    let runs_dir = project.path().join(".mental/runs");
+    fs::create_dir_all(&runs_dir).unwrap();
+    fs::write(runs_dir.join(".write-1.tmp"), "").unwrap();
+    let held = File::create(runs_dir.join(LOCK)).unwrap();
+    held.lock().unwrap();
+
+    let search = ran(project.path(), &["search"]);
+    let run = ran(project.path(), &["run"]);
+
+    assert_eq!(
+        (search.status.code(), run.status.code()),
+        (Some(2), Some(2))
+    );
+    insta::assert_snapshot!(String::from_utf8(search.stderr).unwrap(), @"error: another mentalvm is writing .mental/runs/; wait for it to finish, then run mentalvm again");
+    insta::assert_snapshot!(String::from_utf8(run.stderr).unwrap(), @"error: another mentalvm is writing .mental/runs/; wait for it to finish, then run mentalvm again");
+    assert_eq!(runs(project.path()), [".write-1.tmp"]);
 }
 
 /// F12: a temporary file a search cannot remove stops it before it writes.
@@ -468,6 +498,7 @@ fn search_that_cannot_remove_a_temporary_file_exits_2_naming_it() {
     let runs_dir = project.path().join(".mental/runs");
     fs::create_dir_all(&runs_dir).unwrap();
     fs::write(runs_dir.join(".write-1.tmp"), "").unwrap();
+    fs::write(runs_dir.join(LOCK), "").unwrap();
     fs::set_permissions(&runs_dir, Permissions::from_mode(0o555)).unwrap();
 
     let output = ran(project.path(), &["search"]);
@@ -478,7 +509,8 @@ fn search_that_cannot_remove_a_temporary_file_exits_2_naming_it() {
 }
 
 /// F12: a search that cannot write its witnesses changes nothing in
-/// `.mental/runs/` and leaves no temporary file there.
+/// `.mental/runs/` and leaves no temporary file there. The empty folder
+/// stops it at the lock; the one a search used before, at the witness.
 #[test]
 fn search_into_a_read_only_runs_folder_exits_2_and_leaves_it_as_it_was() {
     let empty = project("bug/claim");
@@ -488,6 +520,7 @@ fn search_into_a_read_only_runs_folder_exits_2_and_leaves_it_as_it_was() {
     fs::create_dir_all(stale.path().join(".mental/runs")).unwrap();
     let witness = run_file(RunResult::Violation(deadlock()));
     fs::write(stale.path().join(".mental/runs").join(&name), witness).unwrap();
+    fs::write(stale.path().join(".mental/runs").join(LOCK), "").unwrap();
     let read_only = |dir: &TempDir, mode| {
         fs::set_permissions(
             dir.path().join(".mental/runs"),
@@ -507,7 +540,7 @@ fn search_into_a_read_only_runs_folder_exits_2_and_leaves_it_as_it_was() {
         (writing.status.code(), replacing.status.code()),
         (Some(2), Some(2))
     );
-    insta::assert_snapshot!(String::from_utf8(writing.stderr).unwrap(), @"error: cannot write .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
+    insta::assert_snapshot!(String::from_utf8(writing.stderr).unwrap(), @"error: cannot write .mental/runs/.lock; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
     insta::assert_snapshot!(String::from_utf8(replacing.stderr).unwrap(), @"error: cannot write .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
     assert_eq!(runs(empty.path()), Vec::<String>::new());
     assert_eq!(runs(stale.path()), [name]);

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -65,6 +65,9 @@ impl Status {
 }
 
 const RUNS: &str = ".mental/runs";
+/// The file in `.mental/runs/` whose lock one `mentalvm` holds while it
+/// writes there; it is never removed, so every process locks the same file.
+const LOCK: &str = ".lock";
 
 /// Runs `cli`'s command in the project in `dir` and prints to `out`.
 ///
@@ -219,8 +222,7 @@ fn ran(
     };
     let name = "run.json";
     let json = checked_json(name, &written)?;
-    let runs = dir.join(RUNS);
-    fs::create_dir_all(&runs).with_context(|| cannot_write(RUNS))?;
+    let (runs, _lock) = locked_runs(dir)?;
     write_file(&runs, name, &json)?;
     let _ = writeln!(text, "wrote {RUNS}/{name}");
     Ok(if clean {
@@ -242,8 +244,7 @@ fn search(
 ) -> anyhow::Result<Status> {
     let report = explore(program, bounds);
     let written = witnesses(model, &report)?;
-    let runs = dir.join(RUNS);
-    fs::create_dir_all(&runs).with_context(|| cannot_write(RUNS))?;
+    let (runs, _lock) = locked_runs(dir)?;
     remove_files(&runs, |_, name| is_temporary(name))?;
     for (name, json) in &written {
         write_file(&runs, name, json)?;
@@ -384,6 +385,25 @@ fn checked_json(name: &str, run: &RunFile) -> anyhow::Result<String> {
         "a run file reads back to the run it stores (V17)"
     );
     Ok(json)
+}
+
+/// `.mental/runs/` under `dir`, made if missing, and its lock file, whose
+/// lock this process holds until it drops the file: one `mentalvm` writes
+/// there at a time, and another is refused rather than kept waiting.
+fn locked_runs(dir: &Path) -> anyhow::Result<(PathBuf, File)> {
+    let runs = dir.join(RUNS);
+    fs::create_dir_all(&runs).with_context(|| cannot_write(RUNS))?;
+    let lock = (File::options().create(true).write(true).truncate(false))
+        .open(runs.join(LOCK))
+        .with_context(|| cannot_write(&format!("{RUNS}/{LOCK}")))?;
+    let locked = lock.try_lock();
+    if matches!(locked, Err(TryLockError::WouldBlock)) {
+        bail!(
+            "another mentalvm is writing {RUNS}/; wait for it to finish, then run mentalvm again"
+        );
+    }
+    locked.with_context(|| cannot_write(&format!("{RUNS}/{LOCK}")))?;
+    Ok((runs, lock))
 }
 
 /// Removes each regular file of `runs` that `doomed` picks by its path and
