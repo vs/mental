@@ -1,13 +1,15 @@
-use mental_model::{Delivery, TransitionFrom};
+use mental_model::{Definition, Delivery, TransitionFrom, Written};
 use proptest::prelude::*;
 use proptest::sample::Index;
 
 use super::*;
+use crate::load::load;
+use crate::load::tests::report_jobs;
 use crate::replay::fill;
 use crate::search::tests::{generated, part, small_bounds, tiny, tiny_models, transitions};
 use crate::search::{OutcomeKind, explore, offered};
 use crate::step::tests::{DELIVERED, Run, STATUS, id, member, pipeline};
-use crate::step::{Cap, Fired, fire, initial};
+use crate::step::{Cap, Fired, fire, initial, is_preemption};
 
 /// `create` adds a PENDING job and sends it at least once to `run`, which
 /// reads it and sets it RUNNING or DONE: the machine allows neither from
@@ -66,6 +68,61 @@ fn witness_cannot_shrink_into_another_violation() {
     );
     assert_eq!(minimized, witness);
     reproduce(&program, &minimized, &bounds, &done_from("RUNNING")).unwrap();
+}
+
+/// The clock's requeue run, which touches no row while the store is empty.
+const REQUEUED: &[&str] = &[
+    "send port:requeue-stuck",
+    "move port:requeue-stuck",
+    "deliver n:task-app-tasks-requeue-stuck",
+    "move port:requeue-stuck",
+    "move port:requeue-stuck",
+];
+
+#[test]
+fn unrelated_run_before_the_claim_race_is_deleted() {
+    let program = load(&report_jobs()).unwrap();
+    let bounds = Bounds::acceptance();
+    let unclocked = Bounds {
+        schedule_firings: 0,
+        retries: 0,
+        max_rounds: 0,
+        ..bounds.clone()
+    };
+    let running = TransitionFrom::Value(Written::Member(Definition {
+        module: "app.models".to_owned(),
+        name: "ReportStatus.RUNNING".to_owned(),
+    }));
+    let report = explore(&program, &unclocked);
+    let Some((race, claimed)) = (report.violations.into_iter())
+        .find(|(violation, _)| violation.from.as_ref() == Some(&running))
+    else {
+        unreachable!("search finds the claim race");
+    };
+    let requeued = schedule(&program, &[REQUEUED]);
+    let witness = [requeued.as_slice(), &claimed].concat();
+
+    let minimized = minimize(&program, &witness, &race, &bounds).unwrap();
+
+    assert!(
+        !requeued.iter().any(|choice| minimized.contains(choice)),
+        "{minimized:?}"
+    );
+    assert_eq!(preemptions(&program, &minimized), 1);
+    assert_eq!(reproduce(&program, &minimized, &bounds, &race), Ok(()));
+}
+
+/// The preemptions of a run that fires `schedule`.
+fn preemptions(program: &Program, schedule: &[Choice]) -> usize {
+    let mut config = initial(program);
+    let mut preemptions = 0;
+    for choice in schedule {
+        preemptions += usize::from(is_preemption(&config, choice));
+        if let Fired::Next(next, _) = fire(program, &config, choice) {
+            config = next;
+        }
+    }
+    preemptions
 }
 
 #[test]
@@ -200,26 +257,33 @@ fn assert_minimal(
     Ok(())
 }
 
-/// Checks every witness search finds, and the witness of a run that
-/// takes the offered choices `picks` points at, when it ends in a
-/// violation.
+/// Minimizes every witness search finds, as search found it, and the
+/// witness of a run that takes the offered choices `picks` points at,
+/// when it ends in a violation, and checks each result.
 fn assert_minimized(
     program: &Program,
     bounds: &Bounds,
     picks: &[Index],
 ) -> Result<(), TestCaseError> {
-    let report = explore(program, bounds);
+    let unminimized = Bounds {
+        max_rounds: 0,
+        ..bounds.clone()
+    };
+    let mut witnesses = explore(program, &unminimized).violations;
     let (walked, outcome) = walk(program, bounds, picks);
+    witnesses.extend(
+        outcome
+            .as_ref()
+            .and_then(Violation::of)
+            .map(|violation| (violation, walked)),
+    );
 
-    for (violation, witness) in &report.violations {
-        assert_minimal(program, bounds, violation, witness, witness)?;
-    }
-    if let Some(violation) = outcome.as_ref().and_then(Violation::of) {
-        let minimized = minimize(program, &walked, &violation, bounds);
+    for (violation, witness) in &witnesses {
+        let minimized = minimize(program, witness, violation, bounds);
         let Ok(minimized) = minimized else {
             return Err(TestCaseError::fail(format!("{minimized:?}")));
         };
-        assert_minimal(program, bounds, &violation, &walked, &minimized)?;
+        assert_minimal(program, bounds, violation, witness, &minimized)?;
     }
     Ok(())
 }

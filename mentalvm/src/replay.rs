@@ -65,9 +65,10 @@ pub fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed 
 }
 
 /// The run the minimizer tries for a shortened schedule: each stored choice
-/// `bounds` offer fires, and in place of one they do not, the first they
-/// offer, the non-preempting one first. Gives the choices fired and how the
-/// run ended; `None` when it goes on past the schedule.
+/// `bounds` offer fires and the others are skipped, then the first choice
+/// they offer, the non-preempting one first, until the run is as long as
+/// the schedule. Gives the choices fired and how the run ended; `None`
+/// when it goes on past that length.
 pub(crate) fn fill(
     program: &Program,
     schedule: &[Choice],
@@ -75,11 +76,17 @@ pub(crate) fn fill(
 ) -> (Vec<Choice>, Option<Outcome>) {
     let mut walk = Walk::new(program, bounds);
     for stored in schedule {
-        let Some(mut offers) = walk.offers() else {
+        let Some(offers) = walk.offers() else {
             break;
         };
-        let taken = (offers.iter()).position(|offer| offer == stored);
-        walk.fire(&offers.swap_remove(taken.unwrap_or(0)));
+        if offers.contains(stored) {
+            walk.fire(stored);
+        }
+    }
+    while walk.steps.len() < schedule.len()
+        && let Some(choice) = walk.next()
+    {
+        walk.fire(&choice);
     }
     let choices = (walk.steps.iter()).map(|step| step.choice.clone());
     (choices.collect(), walk.outcome)
@@ -134,7 +141,7 @@ impl<'a> Walk<'a> {
     }
 
     /// The choices the run may go on with, never empty, the non-preempting
-    /// ones first; `None` once it has ended: nothing offered is a normal end,
+    /// one first; `None` once it has ended: nothing offered is a normal end,
     /// and the depth cap ends it as bound exceeded.
     fn offers(&mut self) -> Option<Vec<Choice>> {
         if self.outcome.is_some() {
