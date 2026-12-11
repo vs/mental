@@ -40,7 +40,7 @@ pub fn fire(m: &Model, c: &Config, ch: &Choice) -> Fired;      // never panics o
 pub enum Fired { Next(Config, Step), End(Outcome, Step) }
 pub fn run(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // then the first offered choice
 pub fn explore(m: &Model, b: &Binding, bounds: &Bounds) -> Report;
-pub fn replay(m: &Program, schedule: &[Choice]) -> Replayed;   // a verdict per choice
+pub fn replay(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // a verdict per choice
 pub fn minimize(m: &Model, b: &Binding, witness: &Run) -> Run;
 ```
 
@@ -112,7 +112,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V8. Replay gives a verdict per choice
 
-- **Rule:** `replay` gives each stored choice a verdict on the configuration it reaches: `matched` (`enabled` offers it, and it fires), `infeasible` (it is not offered, but the configuration offers the same decision with other values, or its activation waits for a lock another activation holds) or `diverged` (its kind or position no longer lines up, the run ended before it, or, for the last choice, the run goes on after it; replay's outcome is then `None`). A choice that is not matched is skipped and replay goes on with the next. `run` follows a schedule the same way, then the first choice the search bounds offer, the non-preempting one first, until the run ends, nothing is offered (a normal end) or a hard cap ends it as `bound exceeded`.
+- **Rule:** `replay` gives each stored choice a verdict on the configuration it reaches: `matched` (`enabled` offers it, and it fires), `infeasible` (it is not offered, but the configuration offers the same decision with other values, its activation waits for a lock another activation holds, or it redelivers a message a channel still holds) or `diverged` (its kind or position no longer lines up, the run ended before it, a hard cap included, or, for a last choice that matched, the run goes on after it; replay's outcome is then `None`). A choice that is not matched is skipped and replay goes on with the next. `replay` and `run` take the search bounds and end a run the same way: a hard cap ends it as `bound exceeded`, and nothing offered by the bounds is a normal end, so a run that ended normally replays to all `matched`. `run` follows a schedule as replay does, then the first choice the bounds offer, the non-preempting one first.
 - **Why:** spec 12.3; P's three named "not reproducible" cases map onto these verdicts, and its suffix strategy is "replay, then search on". Actors can always send, so going on with the first *enabled* choice would send until the depth cap and no run would end normally.
 - **Source:** [P `ReplayStrategy.cs` L93-L107][p-replay].
 - **Enforced by:** one unit test per verdict in `replay/tests.rs`, and one where a changed filter or row set must not read as `matched`; snapshot of the report-jobs post-fix replay.

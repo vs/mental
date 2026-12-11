@@ -58,7 +58,7 @@ fn witness(report: &Report) -> Vec<String> {
 /// its choices.
 fn assert_witnesses(program: &Program, report: &Report) {
     for (violation, witness) in &report.violations {
-        assert_witness(program, witness, violation);
+        assert_witness(program, witness, &report.bounds, violation);
         let mut config = initial(program);
         for choice in witness {
             assert!(offered(program, &report.bounds, &config).contains(choice));

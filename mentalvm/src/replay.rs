@@ -17,11 +17,13 @@ use crate::trace::{Event, Step};
 pub enum Verdict {
     /// The configuration enables it, and it fired.
     Matched,
-    /// The configuration offers what it decides, but with other values, or
-    /// its activation waits for a lock another activation holds.
+    /// The configuration offers what it decides, but with other values, its
+    /// activation waits for a lock another activation holds, or it
+    /// redelivers a message a channel still holds.
     Infeasible,
-    /// Its kind or position no longer lines up, the run ended before it, or,
-    /// for the last choice, the run goes on after it.
+    /// Its kind or position no longer lines up, the run ended before it (a
+    /// hard cap included), or it is a last choice that matched and the run
+    /// goes on after it.
     Diverged,
 }
 
@@ -34,18 +36,17 @@ pub struct Replayed {
     pub steps: Vec<Step>,
 }
 
-/// Follows `schedule` on `program`, firing each stored choice it enables
-/// and skipping the others.
+/// Follows `schedule` on `program` within the hard caps of `bounds`, firing
+/// each stored choice it enables and skipping the others. The run ends as
+/// `run` would end it: nothing offered is a normal end.
 #[must_use]
-pub fn replay(program: &Program, schedule: &[Choice]) -> Replayed {
-    let mut walk = Walk::new(program, None);
+pub fn replay(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed {
+    let mut walk = Walk::new(program, bounds);
     walk.follow(schedule);
-    if walk.outcome.is_none() {
-        if enabled(program, &walk.config).is_empty() {
-            walk.outcome = Some(Outcome::Normal);
-        } else if let Some(last) = walk.verdicts.last_mut() {
-            *last = Verdict::Diverged;
-        }
+    if walk.next().is_some()
+        && let Some(last) = (walk.verdicts.last_mut()).filter(|last| **last == Verdict::Matched)
+    {
+        *last = Verdict::Diverged;
     }
     walk.into()
 }
@@ -55,13 +56,10 @@ pub fn replay(program: &Program, schedule: &[Choice]) -> Replayed {
 /// ends, nothing is offered (a normal end) or a hard cap is hit.
 #[must_use]
 pub fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed {
-    let mut walk = Walk::new(program, Some(bounds));
+    let mut walk = Walk::new(program, bounds);
     walk.follow(schedule);
-    while walk.outcome.is_none() {
-        match offered(program, bounds, &walk.config).first() {
-            Some(choice) => walk.fire(&choice.clone()),
-            None => walk.outcome = Some(Outcome::Normal),
-        }
+    while let Some(choice) = walk.next() {
+        walk.fire(&choice);
     }
     walk.into()
 }
@@ -69,8 +67,7 @@ pub fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed 
 /// One run, followed a choice at a time.
 struct Walk<'a> {
     program: &'a Program,
-    /// The hard caps `run` keeps; replay's run is as long as its schedule.
-    caps: Option<&'a Bounds>,
+    bounds: &'a Bounds,
     config: Config,
     /// Every configuration the run passed: one it comes back to is a
     /// zero-time cycle.
@@ -81,11 +78,11 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    fn new(program: &'a Program, caps: Option<&'a Bounds>) -> Walk<'a> {
+    fn new(program: &'a Program, bounds: &'a Bounds) -> Walk<'a> {
         let config = initial(program);
         let mut walk = Walk {
             program,
-            caps,
+            bounds,
             config: config.clone(),
             passed: BTreeSet::new(),
             verdicts: Vec::new(),
@@ -98,12 +95,43 @@ impl<'a> Walk<'a> {
 
     fn follow(&mut self, schedule: &[Choice]) {
         for choice in schedule {
-            let verdict = self.verdict(choice);
+            let mut verdict = self.verdict(choice);
             if verdict == Verdict::Matched {
-                self.fire(choice);
+                if self.deep() {
+                    verdict = Verdict::Diverged;
+                } else {
+                    self.fire(choice);
+                }
             }
             self.verdicts.push(verdict);
         }
+    }
+
+    /// The choice the run goes on with past its schedule, or `None` once it
+    /// has ended: nothing offered is a normal end, and the depth cap ends it
+    /// as bound exceeded.
+    fn next(&mut self) -> Option<Choice> {
+        if self.outcome.is_some() {
+            return None;
+        }
+        let Some(choice) = offered(self.program, self.bounds, &self.config)
+            .into_iter()
+            .next()
+        else {
+            self.outcome = Some(Outcome::Normal);
+            return None;
+        };
+        (!self.deep()).then_some(choice)
+    }
+
+    /// Ends the run as bound exceeded when it is as deep as the bounds allow,
+    /// as search checks before each firing.
+    fn deep(&mut self) -> bool {
+        let deep = self.steps.len() == self.bounds.max_depth as usize;
+        if deep {
+            self.outcome = Some(Outcome::BoundExceeded { cap: Cap::Depth });
+        }
+        deep
     }
 
     fn verdict(&self, choice: &Choice) -> Verdict {
@@ -121,7 +149,9 @@ impl<'a> Walk<'a> {
             self.config.activations.contains_key(activation)
                 && !(offers.iter()).any(|offer| activation_of(offer) == Some(activation))
         });
-        if decided_otherwise || waits_for_a_lock {
+        let redelivers_a_held_message = matches!(choice, Choice::Env(Env::Redeliver(message))
+            if (self.config.channels.values()).any(|channel| channel.held.contains_key(message)));
+        if decided_otherwise || waits_for_a_lock || redelivers_a_held_message {
             Verdict::Infeasible
         } else {
             Verdict::Diverged
@@ -129,10 +159,6 @@ impl<'a> Walk<'a> {
     }
 
     fn fire(&mut self, choice: &Choice) {
-        if (self.caps).is_some_and(|bounds| self.steps.len() == bounds.max_depth as usize) {
-            self.outcome = Some(Outcome::BoundExceeded { cap: Cap::Depth });
-            return;
-        }
         match fire(self.program, &self.config, choice) {
             Fired::End(outcome, step) => {
                 self.steps.push(step);
@@ -151,8 +177,7 @@ impl<'a> Walk<'a> {
     }
 
     fn enter(&mut self, config: Config) {
-        let full = |bounds: &Bounds| self.passed.len() as u64 == bounds.max_configurations;
-        if self.caps.is_some_and(full) {
+        if self.passed.len() as u64 == self.bounds.max_configurations {
             self.outcome = Some(Outcome::BoundExceeded {
                 cap: Cap::Configurations,
             });

@@ -9,11 +9,16 @@ use crate::step::tests::{
 };
 use crate::trace::render;
 
-/// Replays `schedule` and checks that every choice matches and that the run
-/// ends in `violation` (V21).
+/// Replays `schedule` within `bounds` and checks that every choice matches
+/// and that the run ends in `violation` (V21).
 #[track_caller]
-pub(crate) fn assert_witness(program: &Program, schedule: &[Choice], violation: &Violation) {
-    let replayed = replay(program, schedule);
+pub(crate) fn assert_witness(
+    program: &Program,
+    schedule: &[Choice],
+    bounds: &Bounds,
+    violation: &Violation,
+) {
+    let replayed = replay(program, schedule, bounds);
     assert!(
         (replayed.verdicts.iter()).all(|verdict| *verdict == Verdict::Matched),
         "every choice of the witness matches: {:?}",
@@ -70,17 +75,30 @@ fn witness_matches_on_its_own_model() {
     let program = guarded();
     let (violation, witness) = race();
 
-    let replayed = replay(&program, &witness);
+    let replayed = replay(&program, &witness, &Bounds::acceptance());
 
     assert_eq!(replayed.steps.len(), witness.len());
-    assert_witness(&program, &witness, &violation);
+    assert_witness(&program, &witness, &Bounds::acceptance(), &violation);
+}
+
+#[test]
+fn run_that_ends_normally_replays_to_all_matched() {
+    let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
+    let ran = run(&program, &[], &Bounds::acceptance());
+    let stored: Vec<Choice> = (ran.steps.iter()).map(|step| step.choice.clone()).collect();
+
+    let replayed = replay(&program, &stored, &Bounds::acceptance());
+
+    assert_eq!(ran.outcome, Some(Outcome::Normal));
+    assert_eq!(replayed.verdicts, vec![Verdict::Matched; stored.len()]);
+    assert_eq!((replayed.outcome, replayed.steps), (ran.outcome, ran.steps));
 }
 
 #[test]
 fn race_witness_is_infeasible_against_a_locked_claim() {
     let (_, witness) = race();
 
-    let replayed = replay(&claim(), &witness);
+    let replayed = replay(&claim(), &witness, &Bounds::acceptance());
 
     let shown = [verdicts(&witness, &replayed), render(&replayed.steps)];
     insta::assert_snapshot!(shown.join("\n"), @"
@@ -114,7 +132,8 @@ fn race_witness_is_infeasible_against_a_locked_claim() {
 
 #[test]
 fn stored_value_no_longer_offered_is_infeasible() {
-    let chosen = |then| pipeline(Delivery::AtMostOnce, then).0;
+    let chosen_on = |delivery, then| pipeline(delivery, then).0;
+    let chosen = |then| chosen_on(Delivery::AtMostOnce, then);
     let failed = [
         DELIVERED,
         &["move port:run", "data FAILED", "move port:run"],
@@ -128,13 +147,29 @@ fn stored_value_no_longer_offered_is_infeasible() {
     ]
     .concat();
     let raising = schedule(&upload(), &raised);
+    let redelivered = [DELIVERED, &["redeliver n:send", "move port:run"]].concat();
+    let redelivering = schedule(
+        &chosen_on(Delivery::AtLeastOnce, &["RUNNING"]),
+        &redelivered,
+    );
     let mut timeout = upload();
     let flow = timeout.flows.get_mut(&id(RUN)).unwrap();
     let call = flow.nodes.get_mut(&at(RUN, "upload")).unwrap();
     call.raises.retain(|exception| exception.name == "Timeout");
 
-    let values = replay(&chosen(&["RUNNING", "PENDING"]), &failing);
-    let answers = replay(&timeout, &raising);
+    let values = replay(
+        &chosen(&["RUNNING", "PENDING"]),
+        &failing,
+        &Bounds::acceptance(),
+    );
+    let answers = replay(&timeout, &raising, &Bounds::acceptance());
+    let redeliveries = replay(&chosen(&["RUNNING"]), &redelivering, &Bounds::acceptance());
+    let ending = &failing[..failing.len() - 1];
+    let ended = replay(
+        &chosen(&["RUNNING", "PENDING"]),
+        ending,
+        &Bounds::acceptance(),
+    );
 
     insta::assert_snapshot!(verdicts(&failing, &values), @"
     send port:create: Matched
@@ -160,6 +195,21 @@ fn stored_value_no_longer_offered_is_infeasible() {
     move port:run: Diverged
     outcome: None
     ");
+    insta::assert_snapshot!(verdicts(&redelivering, &redeliveries), @"
+    send port:create: Matched
+    move port:create: Matched
+    move port:create: Matched
+    move port:create: Matched
+    deliver n:send: Matched
+    redeliver n:send: Infeasible
+    move port:run: Diverged
+    outcome: None
+    ");
+    assert_eq!(
+        (ended.verdicts.last(), ended.outcome),
+        (Some(&Verdict::Infeasible), None),
+        "the run goes on past a last choice that is infeasible"
+    );
 }
 
 #[test]
@@ -167,8 +217,12 @@ fn choice_out_of_line_diverges() {
     let set = |then| pipeline(Delivery::AtMostOnce, then).0;
     let piped = schedule(&set(&["RUNNING"]), PIPED);
 
-    let kind = replay(&set(&["RUNNING", "FAILED"]), &piped);
-    let position = replay(&set(&["RUNNING"]), &piped[1..]);
+    let kind = replay(&set(&["RUNNING", "FAILED"]), &piped, &Bounds::acceptance());
+    let position = replay(&set(&["RUNNING"]), &piped[1..], &Bounds::acceptance());
+    let at_least_once = pipeline(Delivery::AtLeastOnce, &["RUNNING"]).0;
+    let redelivered = schedule(&at_least_once, &[DELIVERED, &["redeliver n:send"]].concat());
+    let undelivered = [&redelivered[..4], &redelivered[5..]].concat();
+    let early = replay(&at_least_once, &undelivered, &Bounds::acceptance());
 
     insta::assert_snapshot!(verdicts(&piped, &kind), @"
     send port:create: Matched
@@ -191,6 +245,11 @@ fn choice_out_of_line_diverges() {
     move port:run: Diverged
     outcome: None
     ");
+    assert_eq!(
+        early.verdicts.last(),
+        Some(&Verdict::Diverged),
+        "a redelivery stored before its delivery"
+    );
 }
 
 #[test]
@@ -199,7 +258,7 @@ fn run_that_ends_early_diverges_after_its_end() {
     let piped = schedule(&model.0, PIPED);
     model.0.wires.clear();
 
-    let replayed = replay(&model.0, &piped);
+    let replayed = replay(&model.0, &piped, &Bounds::acceptance());
 
     insta::assert_snapshot!(verdicts(&piped, &replayed), @r#"
     send port:create: Matched
@@ -219,8 +278,8 @@ fn run_that_goes_on_past_the_schedule_diverges_at_its_last_choice() {
     let (_, witness) = race();
     let short = &witness[..witness.len() - 1];
 
-    let replayed = replay(&guarded(), short);
-    let unstarted = replay(&guarded(), &[]);
+    let replayed = replay(&guarded(), short, &Bounds::acceptance());
+    let unstarted = replay(&guarded(), &[], &Bounds::acceptance());
 
     assert_eq!((unstarted.verdicts, unstarted.outcome), (vec![], None));
     assert_eq!(replayed.outcome, None);
@@ -237,8 +296,8 @@ fn run_that_goes_on_past_the_schedule_diverges_at_its_last_choice() {
 fn replay_with_nothing_enabled_ends_normally() {
     let stored = schedule(&pipeline(Delivery::AtMostOnce, &["RUNNING"]).0, PIPED);
 
-    let empty = replay(&Model::new().0, &[]);
-    let actorless = replay(&Model::new().0, &stored[..1]);
+    let empty = replay(&Model::new().0, &[], &Bounds::acceptance());
+    let actorless = replay(&Model::new().0, &stored[..1], &Bounds::acceptance());
 
     assert_eq!(empty.outcome, Some(Outcome::Normal));
     assert_eq!(Violation::of(&Outcome::Normal), None);
@@ -302,7 +361,7 @@ fn data_choice_for_another_row_or_filter_diverges() {
     ] {
         let stored = schedule(&scanning(&from), &[&sent[..], decided].concat());
 
-        let replayed = replay(&scanning(&to), &stored);
+        let replayed = replay(&scanning(&to), &stored, &Bounds::acceptance());
 
         replays.push(verdicts(
             &stored[sent.len()..],
@@ -316,8 +375,8 @@ fn data_choice_for_another_row_or_filter_diverges() {
     insta::assert_snapshot!(replays.join("\n\n"), @"
     data true: Diverged
     data false: Matched
-    move port:sweep: Diverged
-    outcome: None
+    move port:sweep: Matched
+    outcome: Some(Normal)
 
     data true: Diverged
     data true: Matched
@@ -361,6 +420,22 @@ fn run_depth_cap_at_below_and_above_its_value() {
 
         assert_eq!(ran.outcome.as_ref(), Some(outcome), "max depth {cap}");
         assert!(ran.steps.len() <= cap as usize);
+    }
+    let piped = schedule(&program, PIPED);
+    let shallow = Bounds {
+        max_depth: 5,
+        ..Bounds::acceptance()
+    };
+    let stopped = [Verdict::Matched; 5]
+        .into_iter()
+        .chain([Verdict::Diverged; 3]);
+    for followed in [
+        run(&program, &piped, &shallow),
+        replay(&program, &piped, &shallow),
+    ] {
+        assert_eq!(followed.verdicts, stopped.clone().collect::<Vec<_>>());
+        assert_eq!(followed.outcome.as_ref(), Some(&exceeded));
+        assert_eq!(followed.steps.len(), 5);
     }
     assert_eq!(Violation::of(&exceeded), None);
 }
