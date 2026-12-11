@@ -609,27 +609,119 @@ fn explored_counts_of_three_tiny_models() {
     "#);
 }
 
+/// What a path has spent of the bounds, counted from its choices alone.
+#[derive(Clone, Default)]
+struct Spent {
+    sends: BTreeMap<Id, u32>,
+    duplicates: u32,
+    preemptions: u32,
+    /// Each activation a delivery started, with the sends back to its own
+    /// port in its line of senders.
+    retries: BTreeMap<ActivationId, u32>,
+}
+
+/// The port a queued message goes to: the wire from its send's port.
+fn receiver<'a>(program: &'a Program, message: &MessageId) -> &'a Id {
+    let Sender::Activation(sender) = &message.from else {
+        unreachable!("an actor's message starts its activation at once");
+    };
+    let Does::Send { port: Some(port) } = &program.flows[&sender.port].nodes[&message.node].does
+    else {
+        unreachable!("a queued message left by a wired send");
+    };
+    &program.wires[port].to
+}
+
+/// The fires the oracle may spend on one case: its paths multiply, and a
+/// case past them is dropped to keep each property test within T19's 1 s.
+const FUEL: u32 = 5_000;
+
 /// Every violation a search with no visited set finds, trying every
-/// choice the bounds offer on every path: V23's oracle.
-fn enumerate(program: &Program, bounds: &Bounds, config: &Config, found: &mut BTreeSet<Violation>) {
-    for choice in offered(program, bounds, config) {
+/// enabled choice the bounds allow on every path: V23's oracle. It keeps
+/// its own count of the bounds, apart from the configuration's budgets.
+/// `None` when it runs out of `fuel`.
+fn enumerate(
+    program: &Program,
+    bounds: &Bounds,
+    config: &Config,
+    before: &Spent,
+    fuel: &mut u32,
+    found: &mut BTreeSet<Violation>,
+) -> Option<()> {
+    let live = |port: &Id| {
+        (config.activations.keys())
+            .filter(|id| id.port == *port)
+            .count()
+    };
+    for choice in enabled(program, config) {
+        let mut spent = before.clone();
+        if is_preemption(config, &choice) {
+            spent.preemptions += 1;
+        }
+        let within = match &choice {
+            Choice::Env(Env::Send { actor, port }) => {
+                let sends = spent.sends.entry(actor.clone()).or_default();
+                *sends += 1;
+                let bound = match program.actors[actor].0 {
+                    ActorKind::Client => bounds.requests,
+                    ActorKind::Operator => bounds.commands,
+                    ActorKind::Clock => bounds.schedule_firings,
+                };
+                *sends <= bound && live(port) < bounds.activations_per_port as usize
+            }
+            Choice::Env(Env::Redeliver(_)) => {
+                spent.duplicates += 1;
+                spent.duplicates <= bounds.duplicates
+            }
+            Choice::Sched(Sched::Deliver(message)) => {
+                let port = receiver(program, message);
+                let retries = match &message.from {
+                    Sender::Activation(sender) if sender.port == *port => {
+                        spent.retries.get(sender).copied().unwrap_or(0) + 1
+                    }
+                    _ => 0,
+                };
+                let started = ActivationId {
+                    port: port.clone(),
+                    message: message.clone(),
+                };
+                spent.retries.insert(started, retries);
+                retries <= bounds.retries && live(port) < bounds.activations_per_port as usize
+            }
+            _ => true,
+        };
+        if !within || spent.preemptions > bounds.preemptions {
+            continue;
+        }
+        *fuel = fuel.checked_sub(1)?;
         match fire(program, config, &choice) {
             Fired::End(outcome, _) => {
                 found.insert(Violation::of(&outcome).unwrap());
             }
             Fired::Next(next, _) => {
                 if next.most_turns(program) <= bounds.turns {
-                    enumerate(program, bounds, &next, found);
+                    enumerate(program, bounds, &next, &spent, fuel, found)?;
                 }
             }
         }
     }
+    Some(())
 }
 
 fn assert_as_the_oracle(program: &Program, bounds: &Bounds) -> Result<(), TestCaseError> {
-    let report = explore(program, bounds);
     let mut oracle = BTreeSet::new();
-    enumerate(program, bounds, &initial(program), &mut oracle);
+    let start = initial(program);
+    let mut fuel = FUEL;
+    let done = enumerate(
+        program,
+        bounds,
+        &start,
+        &Spent::default(),
+        &mut fuel,
+        &mut oracle,
+    );
+    prop_assume!(done.is_some(), "the oracle ran out of fuel");
+    let report = explore(program, bounds);
 
     prop_assert_eq!(report.exceeded, None);
     let searched: BTreeSet<_> = (report.violations.iter())
@@ -666,6 +758,11 @@ enum Part {
     Evaluate,
     Choose,
     Retry,
+    /// A loop over the rows held, or else while its predicate is chosen
+    /// true.
+    Loop {
+        per_row: bool,
+    },
 }
 
 fn part() -> impl Strategy<Value = Part> {
@@ -677,11 +774,13 @@ fn part() -> impl Strategy<Value = Part> {
         Just(Part::Evaluate),
         Just(Part::Choose),
         Just(Part::Retry),
+        any::<bool>().prop_map(|per_row| Part::Loop { per_row }),
     ]
 }
 
 /// `create` adds a PENDING job and sends it to `run`, whose nodes are
-/// `parts` in a row; a condition that does not hold ends it.
+/// `parts` in a row; a condition that does not hold ends it. The last
+/// loop's body runs to the end and back to it; it leaves to the end.
 fn generated(parts: &[Part], machine: &[(TransitionFrom, &str)], delivery: Delivery) -> Program {
     let names: Vec<String> = (0..parts.len()).map(|index| format!("n{index}")).collect();
     let nodes = (parts.iter().zip(&names))
@@ -693,20 +792,33 @@ fn generated(parts: &[Part], machine: &[(TransitionFrom, &str)], delivery: Deliv
                 Part::Evaluate => condition(&format!("t/worker/pred:{name}"), is(&["PENDING"])),
                 Part::Choose => condition(&format!("t/worker/pred:{name}"), Decision::Choose),
                 Part::Retry => send(JOBS),
+                Part::Loop { per_row } => Does::Loop {
+                    per_row: *per_row,
+                    turns: (!per_row).then(|| id(&format!("t/worker/pred:{name}"))),
+                    forget: BTreeSet::new(),
+                },
             };
             (name.as_str(), node(does))
         })
         .collect();
+    let last_loop = (parts.iter().zip(&names))
+        .rfind(|(part, _)| matches!(part, Part::Loop { .. }))
+        .map(|(_, name)| name.as_str());
     let mut edges = vec![("start", names.first().map_or("end", String::as_str), None)];
     for (index, (part, name)) in parts.iter().zip(&names).enumerate() {
-        let next = names.get(index + 1).map_or("end", String::as_str);
-        if matches!(part, Part::Evaluate | Part::Choose) {
-            edges.extend([
+        let next = (names.get(index + 1).map(String::as_str))
+            .or(last_loop)
+            .unwrap_or("end");
+        match part {
+            Part::Evaluate | Part::Choose => edges.extend([
                 (name.as_str(), next, Some(EdgeWhen::True)),
                 (name.as_str(), "end", Some(EdgeWhen::False)),
-            ]);
-        } else {
-            edges.push((name.as_str(), next, None));
+            ]),
+            Part::Loop { .. } => edges.extend([
+                (name.as_str(), next, Some(EdgeWhen::Iterate)),
+                (name.as_str(), "end", Some(EdgeWhen::Done)),
+            ]),
+            _ => edges.push((name.as_str(), next, None)),
         }
     }
     let mut model = pipeline(delivery, &["RUNNING"]).machine(machine);
