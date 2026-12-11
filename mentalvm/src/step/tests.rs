@@ -5,14 +5,14 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::load::tests::report_jobs;
-use crate::load::{Decision, Does, Flow, Node, load};
+use crate::load::{ActorKind, Decision, Does, Flow, Node, load};
 use crate::trace::render;
 
-fn id(text: &str) -> Id {
+pub(crate) fn id(text: &str) -> Id {
     Id::parse(text).unwrap()
 }
 
-fn member(name: &str) -> Written {
+pub(crate) fn member(name: &str) -> Written {
     Written::Member(Definition {
         module: "app".to_owned(),
         name: format!("Status.{name}"),
@@ -28,9 +28,9 @@ fn exception(name: &str) -> External {
 }
 
 const STORE: &str = "t/db/store:job";
-const STATUS: &str = "t/db/store:job/var:status";
+pub(crate) const STATUS: &str = "t/db/store:job/var:status";
 
-fn node(does: Does) -> Node {
+pub(crate) fn node(does: Does) -> Node {
     Node {
         does,
         raises: BTreeSet::new(),
@@ -44,7 +44,7 @@ fn raising(does: Does, exceptions: &[&str]) -> Node {
     }
 }
 
-fn read(lock: bool) -> Does {
+pub(crate) fn read(lock: bool) -> Does {
     Does::Read {
         store: id(STORE),
         by_key: true,
@@ -53,7 +53,7 @@ fn read(lock: bool) -> Does {
     }
 }
 
-fn scan(filters: &[(&str, Decision)], lock: bool) -> Does {
+pub(crate) fn scan(filters: &[(&str, Decision)], lock: bool) -> Does {
     Does::Read {
         store: id(STORE),
         by_key: false,
@@ -64,7 +64,7 @@ fn scan(filters: &[(&str, Decision)], lock: bool) -> Does {
     }
 }
 
-fn write(values: &[&str]) -> Does {
+pub(crate) fn write(values: &[&str]) -> Does {
     Does::Write {
         store: id(STORE),
         var: Some(id(STATUS)),
@@ -74,7 +74,7 @@ fn write(values: &[&str]) -> Does {
     }
 }
 
-fn insert(status: &str) -> Does {
+pub(crate) fn insert(status: &str) -> Does {
     Does::Write {
         store: id(STORE),
         var: None,
@@ -84,13 +84,13 @@ fn insert(status: &str) -> Does {
     }
 }
 
-fn send(port: &str) -> Does {
+pub(crate) fn send(port: &str) -> Does {
     Does::Send {
         port: Some(id(port)),
     }
 }
 
-fn is(values: &[&str]) -> Decision {
+pub(crate) fn is(values: &[&str]) -> Decision {
     Decision::Evaluate {
         var: id(STATUS),
         values: values.iter().map(|value| member(value)).collect(),
@@ -98,7 +98,7 @@ fn is(values: &[&str]) -> Decision {
     }
 }
 
-fn condition(predicate: &str, decision: Decision) -> Does {
+pub(crate) fn condition(predicate: &str, decision: Decision) -> Does {
     Does::Condition {
         predicate: id(predicate),
         decision,
@@ -106,13 +106,13 @@ fn condition(predicate: &str, decision: Decision) -> Does {
 }
 
 /// A behavior's edges: from a node, or `start`, to a node, or `end`.
-type Edges<'a> = &'a [(&'a str, &'a str, Option<EdgeWhen>)];
+pub(crate) type Edges<'a> = &'a [(&'a str, &'a str, Option<EdgeWhen>)];
 
 /// A tiny program, built a part at a time.
-struct Model(Program);
+pub(crate) struct Model(pub(crate) Program);
 
 impl Model {
-    fn new() -> Model {
+    pub(crate) fn new() -> Model {
         Model(Program {
             flows: BTreeMap::new(),
             wires: BTreeMap::new(),
@@ -122,13 +122,24 @@ impl Model {
     }
 
     /// `t/actor:client` drives `port`.
-    fn actor(mut self, port: &str) -> Model {
-        let actor = self.0.actors.entry(id("t/actor:client")).or_default();
-        actor.insert(id(port));
+    pub(crate) fn actor(self, port: &str) -> Model {
+        self.driver(ActorKind::Client, port)
+    }
+
+    /// The actor of `kind` drives `port`.
+    pub(crate) fn driver(mut self, kind: ActorKind, port: &str) -> Model {
+        let name = match kind {
+            ActorKind::Client => "client",
+            ActorKind::Operator => "operator",
+            ActorKind::Clock => "clock",
+        };
+        let actor = (self.0.actors.entry(id(&format!("t/actor:{name}"))))
+            .or_insert_with(|| (kind, BTreeSet::new()));
+        actor.1.insert(id(port));
         self
     }
 
-    fn wire(mut self, from: &str, to: &str, delivery: Delivery) -> Model {
+    pub(crate) fn wire(mut self, from: &str, to: &str, delivery: Delivery) -> Model {
         let wire = Wire {
             id: id(&format!("{from}/wire:queue")),
             from: id(from),
@@ -142,14 +153,14 @@ impl Model {
     }
 
     /// The status machine allows each `(from, to)`.
-    fn machine(mut self, pairs: &[(TransitionFrom, &str)]) -> Model {
+    pub(crate) fn machine(mut self, pairs: &[(TransitionFrom, &str)]) -> Model {
         let legal = (pairs.iter()).map(|(from, to)| (from.clone(), Some(member(to))));
         self.0.legal.insert(id(STATUS), legal.collect());
         self
     }
 
     /// The behavior of `port`: its nodes by name, under `port`.
-    fn flow(mut self, port: &str, nodes: Vec<(&str, Node)>, edges: Edges<'_>) -> Model {
+    pub(crate) fn flow(mut self, port: &str, nodes: Vec<(&str, Node)>, edges: Edges<'_>) -> Model {
         let named = |name: &str| (!matches!(name, "start" | "end")).then(|| at(port, name));
         let mut ways: BTreeMap<Option<Id>, Vec<_>> = BTreeMap::new();
         for (from, to, when) in edges {
@@ -168,17 +179,17 @@ impl Model {
     }
 }
 
-fn at(port: &str, name: &str) -> Id {
+pub(crate) fn at(port: &str, name: &str) -> Id {
     id(&format!("{port}/n:{name}"))
 }
 
-const CREATE: &str = "t/api/port:create";
-const JOBS: &str = "t/api/port:jobs";
-const RUN: &str = "t/worker/port:run";
+pub(crate) const CREATE: &str = "t/api/port:create";
+pub(crate) const JOBS: &str = "t/api/port:jobs";
+pub(crate) const RUN: &str = "t/worker/port:run";
 
 /// `create` adds a PENDING job and sends it to `run`; `run` reads it and
 /// sets it to `then`, or else chooses among `then`'s values.
-fn pipeline(delivery: Delivery, then: &[&str]) -> Model {
+pub(crate) fn pipeline(delivery: Delivery, then: &[&str]) -> Model {
     Model::new()
         .actor(CREATE)
         .wire(JOBS, RUN, delivery)
@@ -218,11 +229,11 @@ fn pipeline(delivery: Delivery, then: &[&str]) -> Model {
 }
 
 /// The last segment of an ID.
-fn last(id: &Id) -> &str {
+pub(crate) fn last(id: &Id) -> &str {
     id.as_str().rsplit('/').next().unwrap()
 }
 
-fn short(value: &Written) -> &str {
+pub(crate) fn short(value: &Written) -> &str {
     match value {
         Written::Member(member) => member.name.rsplit('.').next().unwrap(),
         Written::Literal(text) => text,
@@ -230,7 +241,7 @@ fn short(value: &Written) -> &str {
 }
 
 /// How a test names a choice.
-fn label(choice: &Choice) -> String {
+pub(crate) fn label(choice: &Choice) -> String {
     match choice {
         Choice::Sched(Sched::Move(activation)) => format!("move {}", last(&activation.port)),
         Choice::Sched(Sched::Deliver(message)) => format!("deliver {}", last(&message.node)),
@@ -811,7 +822,7 @@ fn send_through_a_port_with_no_wire_is_a_model_gap() {
 
 /// `run` reads its job, sets it RUNNING, then uploads it outside the
 /// model; an upload that raises `Timeout` ends the run.
-fn upload() -> Program {
+pub(crate) fn upload() -> Program {
     let mut model = pipeline(Delivery::AtLeastOnce, &["RUNNING"]);
     model = model.flow(
         RUN,
@@ -962,7 +973,7 @@ fn raises_of_a_node_inside_the_model_are_answered_before_it_runs() {
 }
 
 /// `run` sets its job RUNNING only while it is PENDING.
-fn guarded() -> Program {
+pub(crate) fn guarded() -> Program {
     let mut model = pipeline(Delivery::AtLeastOnce, &["RUNNING"]);
     model = model.flow(
         RUN,
@@ -1058,11 +1069,11 @@ fn flow_node<'a>(program: &'a mut Program, name: &str) -> &'a mut Does {
     &mut flow.nodes.get_mut(&at(RUN, name)).unwrap().does
 }
 
-const ASK: &str = "t/api/port:ask";
+pub(crate) const ASK: &str = "t/api/port:ask";
 
 /// `ask` decides `p` at two conditions, then turns a loop whose body
 /// decides `q`.
-fn asking() -> Program {
+pub(crate) fn asking() -> Program {
     let choose = |predicate: &str| node(condition(predicate, Decision::Choose));
     Model::new()
         .actor(ASK)
@@ -1163,7 +1174,7 @@ const SWEEP: &str = "t/worker/port:sweep";
 
 /// `create` adds RUNNING jobs; `sweep` scans for RUNNING ones, sets each
 /// PENDING and sends it on, then commits.
-fn sweep(filters: &[(&str, Decision)]) -> Program {
+pub(crate) fn sweep(filters: &[(&str, Decision)]) -> Program {
     Model::new()
         .actor(CREATE)
         .actor(SWEEP)
@@ -1417,7 +1428,7 @@ fn preemption_is_counted_as_spec_says() {
 
 /// `run` locks its job as it reads it, and sets it RUNNING only while it is
 /// PENDING: the claim with its fix.
-fn claim() -> Program {
+pub(crate) fn claim() -> Program {
     let mut program = guarded();
     *flow_node(&mut program, "get") = read(true);
     program
@@ -1426,7 +1437,7 @@ fn claim() -> Program {
 /// `create` adds a RUNNING job and sends it to `run`, which locks it as it
 /// reads it and sets it DONE; `sweep` locks every RUNNING job and sets each
 /// PENDING.
-fn locking() -> Program {
+pub(crate) fn locking() -> Program {
     let running = [("t/worker/pred:running", is(&["RUNNING"]))];
     Model::new()
         .actor(CREATE)
@@ -1493,7 +1504,7 @@ fn locking() -> Program {
 }
 
 /// `run` locks its own job, then every job.
-fn crossing() -> Program {
+pub(crate) fn crossing() -> Program {
     let mut model = Model(locking());
     model = model.flow(
         RUN,
@@ -1612,7 +1623,7 @@ fn flush_waits_for_a_row_another_activation_locked() {
 
 /// `run` locks its job, sets it RUNNING and commits, then uploads it
 /// outside the model: a locked claim, without its status check.
-fn claim_then_upload() -> Program {
+pub(crate) fn claim_then_upload() -> Program {
     let mut model = pipeline(Delivery::AtLeastOnce, &["RUNNING"]);
     model = model.flow(
         RUN,

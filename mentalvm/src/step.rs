@@ -112,7 +112,8 @@ pub(crate) struct Activation {
     /// The rows a locked read or a flush still needs, in row order; it waits
     /// for the first while another activation holds it.
     locking: Vec<RowId>,
-    turns: u32,
+    /// The turns of each loop so far.
+    turns: BTreeMap<Id, u32>,
     /// The rows each per-row loop it is in has still to turn over: the
     /// rows it held as the loop first turned.
     loops: BTreeMap<Id, Vec<RowId>>,
@@ -222,6 +223,25 @@ pub enum Cap {
     Configurations,
 }
 
+impl Config {
+    /// The most turns a live activation took of one loop that does not turn
+    /// once per row: the rows it held bound such a loop already.
+    pub(crate) fn most_turns(&self, program: &Program) -> u32 {
+        let chosen = |(id, act): (&ActivationId, &Activation)| {
+            let nodes = &program.flows[&id.port].nodes;
+            (act.turns.iter())
+                .filter(|(node, _)| matches!(nodes[*node].does, Does::Loop { per_row: false, .. }))
+                .map(|(_, turns)| *turns)
+                .max()
+        };
+        self.activations
+            .iter()
+            .filter_map(chosen)
+            .max()
+            .unwrap_or(0)
+    }
+}
+
 /// Nothing has run: every store empty, every channel empty.
 #[must_use]
 pub fn initial(program: &Program) -> Config {
@@ -241,7 +261,7 @@ pub fn initial(program: &Program) -> Config {
 #[must_use]
 pub fn enabled(program: &Program, config: &Config) -> Vec<Choice> {
     let mut choices = Vec::new();
-    for (actor, ports) in &program.actors {
+    for (actor, (_, ports)) in &program.actors {
         choices.extend(ports.iter().map(|port| {
             let (actor, port) = (actor.clone(), port.clone());
             Choice::Env(Env::Send { actor, port })
@@ -287,7 +307,7 @@ pub fn enabled(program: &Program, config: &Config) -> Vec<Choice> {
             choices.extend(want.values.into_iter().map(|value| Choice::Data {
                 node: act.node.clone(),
                 activation: id.clone(),
-                turn: act.turns,
+                turn: act.turns.values().sum(),
                 value,
             }));
         } else {
@@ -651,7 +671,7 @@ impl Firing<'_> {
                     answer: None,
                     waiting: false,
                     locking: Vec::new(),
-                    turns: 0,
+                    turns: BTreeMap::new(),
                     loops: BTreeMap::new(),
                     sent: BTreeMap::new(),
                     steps: 0,
@@ -813,7 +833,7 @@ impl Firing<'_> {
             turns.is_none_or(|predicate| act.decided.remove(predicate) == Some(true))
         };
         if turn {
-            act.turns += 1;
+            *act.turns.entry(act.node.clone()).or_default() += 1;
             act.decided
                 .retain(|predicate, _| !forget.contains(predicate));
             act.filtered
@@ -1102,4 +1122,4 @@ impl Firing<'_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

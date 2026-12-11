@@ -602,6 +602,45 @@ fn load_refuses_an_actor_driving_a_port_with_no_behavior() {
 }
 
 #[test]
+fn load_knows_each_actor_s_kind_by_its_id() {
+    let program = load(&report_jobs()).unwrap();
+
+    let kinds: Vec<_> = (program.actors.iter())
+        .map(|(actor, (kind, _))| (actor.as_str(), *kind))
+        .collect();
+
+    assert_eq!(
+        kinds,
+        [
+            ("reports/actor:client", ActorKind::Client),
+            ("reports/actor:clock", ActorKind::Clock),
+            ("reports/actor:operator", ActorKind::Operator),
+        ]
+    );
+}
+
+#[test]
+fn load_refuses_an_actor_of_a_kind_it_does_not_know() {
+    let mut files = report_jobs();
+    let line = replace(
+        &mut files,
+        ENTITY,
+        "\"id\":\"reports/actor:clock\"",
+        "\"id\":\"reports/actor:clocks\"",
+    );
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, ENTITY, Some(line), Some("id"));
+    assert!(
+        error
+            .problem
+            .contains("`reports/actor:clocks` is not an actor"),
+        "{error}"
+    );
+}
+
+#[test]
 fn load_refuses_a_second_wire_from_a_required_port() {
     let mut files = report_jobs();
     let line = replace(

@@ -115,14 +115,14 @@ The lost update needs no preemption:
 
 **Bounds**, each stated in every result:
 
-- requests (route sends), commands and schedule firings, per actor;
-- activations of one port at once;
-- duplicate deliveries;
+- requests (route sends), commands and schedule firings, per actor: a client's sends, an operator's and a clock's, each actor's kind read from its ID;
+- activations of one port at once, checked at the send or delivery that would start one;
+- duplicate deliveries, of all messages together;
 - preemptions;
-- turns per loop;
-- retries per message.
+- turns per loop, for a loop that does not turn once per row: a per-row loop is bound by the rows it holds;
+- retries per message: the sends back to its own port along a message's line of senders, checked at its delivery.
 
-A search bound removes the choices that would exceed it: at the turn bound, only a loop's way out is offered. That is not a violation. The hard caps, depth and configurations, end the search with `bound exceeded`. The acceptance bounds are 1 request, 1 schedule firing, 0 commands, 2 activations of a port at once, 1 duplicate, 1 preemption, 1 turn and 1 retry. These are spec 12.3's bounds plus the schedule firing that the lost update needs.
+A search bound removes the choices that would exceed it: at the turn bound, only a loop's way out is offered. That is not a violation. A preempting choice is tried after every non-preempting one. The hard caps, depth (the choices on one path) and configurations (those explored), end the whole search with `bound exceeded`, keeping the violations found so far. The acceptance bounds are 1 request, 1 schedule firing, 0 commands, 2 activations of a port at once, 1 duplicate, 1 preemption, 1 turn and 1 retry. These are spec 12.3's bounds plus the schedule firing that the lost update needs.
 
 **The visited set** (V9) keys on the whole configuration, the budgets used, and the activation that ran last.
 
@@ -133,7 +133,7 @@ A search bound removes the choices that would exceed it: at the turn bound, only
 | model gap | a message that no case handles, or a write to a tracked variable while the activation holds no row of the write's store |
 | deadlock | activations waiting on each other's locks: the wait that closes the cycle ends the run |
 | illegal write | a write whose transition its machine does not have |
-| zero-time cycle | a configuration revisited on the current path (V11) |
+| zero-time cycle | an activation that comes back to a node within one step, with no choice between (V11) |
 | bound exceeded | a hard cap hit |
 
 A violation is identified by (outcome, state variable, from, to, the writing effect). Search writes one minimized witness per violation under `.mental/runs/`. The minimizer keeps a deletion only while the run still ends in the same violation, the whole identity and not only the outcome kind and node; V14 is updated to say so.
@@ -219,6 +219,10 @@ The test therefore appends a hand-written fixture, `mentalvm/tests/data/report-j
 | Turns and retries are bounds, not free data | Free choices would repeat a configuration on the search path and read as a zero-time cycle | mine |
 | A filter on an untracked field (`updated_at < cutoff`) is a `data` choice per row | Nothing marks it as time; F-S5's "time conditions are env choices" becomes this in spec 12.2 | mine |
 | The visited key adds the last-run activation to V9's budgets | Whether the next switch is a preemption depends on it (research §4) | mine |
+| Search asserts that no configuration comes back on its own path; a zero-time cycle is only the step's | Every choice moves on something that never goes back: an activation's steps, turns, decisions or answer, a budget, or a message's delivery; a branch for it could never run | mine, from task 8 |
+| Depth stays out of the visited key | A hard cap ends the whole search instead of pruning one path, so a configuration first reached deeper hides nothing | mine, from task 8 |
+| An actor's kind comes from the end of its ID; load refuses another | The send bounds are per kind, and close writes only `actor:client`, `actor:operator` and `actor:clock` | mine, from task 8 |
+| The turn bound drops a firing that passes it, and a firing that ends the run is always reported | Turns are known only once the choice is fired; the loop's way out then remains | mine, from task 8 |
 | No identity map: a re-read returns the committed value | The smallest sufficient model; the real fix uses `populate_existing=True` to match | mine |
 | The WebAssembly job and tests (V16, V25) wait for a viewer; the library keeps no file, clock, thread or environment access outside `cli.rs` and `main.rs`, which the reviewer checks: `clippy.toml` lists no disallowed methods today | The viewer was deleted (spec 13, Later); the tests would have no consumer | mine |
 | `mentalvm` keeps its results in `.mental/runs/` and never writes `diagnostics.jsonl` | Each tool writes only its own files | mine |

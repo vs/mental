@@ -122,7 +122,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V9. Bounded DFS with an exact visited set
 
-- **Rule:** bounded-exhaustive search is a single-threaded, stateful DFS over cloned configurations with an exact visited set (`BTreeSet` of full keys). The visited key includes the remaining budgets (duplicates, preemptions, depth). No fingerprints in version one; if they ever come, they hash a canonical serialization with blake3 and the exact mode stays as a test oracle.
+- **Rule:** bounded-exhaustive search is a single-threaded, stateful DFS over cloned configurations with an exact visited set (a `BTreeMap` of full keys, each marked while on the current path). The visited key includes the budgets used (sends, duplicates, preemptions); depth stays out, as the depth cap ends the whole search instead of pruning a path. No fingerprints in version one; if they ever come, they hash a canonical serialization with blake3 and the exact mode stays as a test oracle.
 - **Why:** sound by construction, deterministic, no collision analysis; budgets in the key avoid pruning a state first reached with less budget left.
 - **Source:** [PEx `StateCachingMode` Exact][pex-caching]; [Stateright `dfs.rs`][sr-dfs] (depth outside the key); [TLC collision reporting][tlc-fp].
 - **Enforced by:** pinned state counts ([V24](#v24-properties-and-pinned-counts)); a test model where pruning without budgets would miss a violation.
@@ -136,10 +136,10 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V11. Zero-time cycles come from the current path
 
-- **Rule:** a configuration (with `now`) revisited on the current DFS path is a zero-time cycle; one revisited off the current path is pruned.
-- **Why:** one mechanism gives both pruning and cycle detection.
+- **Rule:** an activation that comes back to a node within one firing, with no choice between, is a zero-time cycle; a configuration revisited off the current DFS path is pruned, and one revisited on it fails an assertion.
+- **Why:** every choice moves on something that never goes back (an activation's steps, turns or decisions, a budget, a message's delivery), so a cycle can only form inside one firing; the step sees it there.
 - **Source:** [PEx `ExplicitSearchScheduler.java` L249-L290][pex-cycle].
-- **Enforced by:** corpus model `zero-time-cycle`.
+- **Enforced by:** corpus model `zero-time-cycle`; `search/tests.rs::zero_time_cycle_on_the_current_path`.
 
 #### V12. Every loop has a hard cap
 

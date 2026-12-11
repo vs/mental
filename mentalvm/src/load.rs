@@ -67,11 +67,34 @@ pub struct Program {
     pub(crate) flows: BTreeMap<Id, Flow>,
     /// Each wire, by the required port it leaves.
     pub(crate) wires: BTreeMap<Id, Wire>,
-    /// Each actor, with the provided ports it drives.
-    pub(crate) actors: BTreeMap<Id, BTreeSet<Id>>,
+    /// Each actor, with its kind and the provided ports it drives.
+    pub(crate) actors: BTreeMap<Id, (ActorKind, BTreeSet<Id>)>,
     /// The `(from, to)` pairs each state variable's machine allows, by the
     /// variable; a variable with no machine takes any write.
     pub(crate) legal: BTreeMap<Id, BTreeSet<(TransitionFrom, Option<Written>)>>,
+}
+
+/// Who an actor stands for, which says what bound its sends count against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ActorKind {
+    /// Sends requests to routes.
+    Client,
+    /// Runs commands.
+    Operator,
+    /// Fires schedules.
+    Clock,
+}
+
+impl ActorKind {
+    /// The kind an actor's ID names, as stage 5 writes it.
+    fn of(actor: &Id) -> Option<ActorKind> {
+        match actor.as_str().rsplit_once("actor:")?.1 {
+            "client" => Some(ActorKind::Client),
+            "operator" => Some(ActorKind::Operator),
+            "clock" => Some(ActorKind::Clock),
+            _ => None,
+        }
+    }
 }
 
 /// One behavior: its nodes, and its edges by the node they leave, `None`
@@ -527,7 +550,14 @@ impl Records {
                 if let Some(port) = drives.iter().find(|port| !flows.contains_key(*port)) {
                     return Err(no_behavior(port, (ENTITY, line, "kind.actor.drives")));
                 }
-                actors.insert(entity.id.clone(), drives.clone());
+                let Some(kind) = ActorKind::of(&entity.id) else {
+                    let problem = format!(
+                        "`{}` is not an actor `mentalvm` knows: it ends in `actor:client`, `actor:operator` or `actor:clock`",
+                        entity.id
+                    );
+                    return Err(refusal(ENTITY, Some(line), Some("id".to_owned()), problem));
+                };
+                actors.insert(entity.id.clone(), (kind, drives.clone()));
             }
         }
         let mut legal: BTreeMap<Id, BTreeSet<_>> = BTreeMap::new();

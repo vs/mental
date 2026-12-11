@@ -1,0 +1,309 @@
+//! Search: every ordering of the choices the bounds allow, depth first over
+//! cloned configurations, each configuration explored once.
+
+use std::collections::BTreeMap;
+
+use mental_model::{Id, TransitionFrom, Written};
+use serde::{Deserialize, Serialize};
+
+use crate::load::{ActorKind, Program};
+use crate::step::{
+    Cap, Choice, Config, Env, Fired, Gap, MessageId, Outcome, Sched, Sender, enabled, fire,
+    initial, is_preemption,
+};
+
+/// How far search goes: the search bounds remove the choices that would
+/// pass them, and the hard caps end the search.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bounds {
+    /// A client's sends.
+    pub requests: u32,
+    /// A clock's sends.
+    pub schedule_firings: u32,
+    /// An operator's sends.
+    pub commands: u32,
+    /// The activations of one port alive at once.
+    pub activations_per_port: u32,
+    /// Redeliveries, of all messages together.
+    pub duplicates: u32,
+    /// Choices that switch away from an activation that could step on.
+    pub preemptions: u32,
+    /// An activation's turns of one loop that does not turn once per row.
+    pub turns: u32,
+    /// The sends back to its own port in a message's line of senders.
+    pub retries: u32,
+    /// The choices on one path.
+    pub max_depth: u32,
+    /// The configurations explored.
+    pub max_configurations: u64,
+}
+
+impl Bounds {
+    /// Spec 12.3's bounds plus the schedule firing the lost update needs.
+    #[must_use]
+    pub fn acceptance() -> Bounds {
+        Bounds {
+            requests: 1,
+            schedule_firings: 1,
+            commands: 0,
+            activations_per_port: 2,
+            duplicates: 1,
+            preemptions: 1,
+            turns: 1,
+            retries: 1,
+            max_depth: 10_000,
+            max_configurations: 1_000_000,
+        }
+    }
+
+    fn sends(&self, kind: ActorKind) -> u32 {
+        match kind {
+            ActorKind::Client => self.requests,
+            ActorKind::Operator => self.commands,
+            ActorKind::Clock => self.schedule_firings,
+        }
+    }
+}
+
+/// How much a search explored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub configurations: u64,
+    /// The choices fired.
+    pub transitions: u64,
+    /// The most choices on one path.
+    pub max_depth: u32,
+}
+
+/// The outcomes that are violations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OutcomeKind {
+    ModelGap,
+    Deadlock,
+    IllegalWrite,
+    ZeroTimeCycle,
+}
+
+/// What a violation is, whatever the run that shows it: the outcome's kind,
+/// and the state variable, the transition and the writing effect where it
+/// has them; `by` names the port of an unwired send.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Violation {
+    pub kind: OutcomeKind,
+    pub var: Option<Id>,
+    pub from: Option<TransitionFrom>,
+    /// `None` also for a write of a value the model cannot name.
+    pub to: Option<Written>,
+    pub by: Option<Id>,
+}
+
+impl Violation {
+    /// The violation a run that ends in `outcome` shows; `None` for an
+    /// outcome that is not one.
+    pub(crate) fn of(outcome: &Outcome) -> Option<Violation> {
+        let kind = |kind| Violation {
+            kind,
+            var: None,
+            from: None,
+            to: None,
+            by: None,
+        };
+        Some(match outcome {
+            Outcome::ModelGap(Gap::Unwired { port, .. }) => Violation {
+                by: Some(port.clone()),
+                ..kind(OutcomeKind::ModelGap)
+            },
+            Outcome::ModelGap(Gap::Rowless { var, by }) => Violation {
+                var: Some(var.clone()),
+                by: Some(by.clone()),
+                ..kind(OutcomeKind::ModelGap)
+            },
+            Outcome::Deadlock { .. } => kind(OutcomeKind::Deadlock),
+            Outcome::IllegalWrite { var, from, to, by } => Violation {
+                kind: OutcomeKind::IllegalWrite,
+                var: Some(var.clone()),
+                from: Some(from.clone()),
+                to: to.clone(),
+                by: Some(by.clone()),
+            },
+            Outcome::ZeroTimeCycle => kind(OutcomeKind::ZeroTimeCycle),
+            Outcome::BoundExceeded { .. } | Outcome::Normal => return None,
+        })
+    }
+}
+
+impl Cap {
+    /// The `mentalvm search` flag that raises the cap.
+    #[must_use]
+    pub fn flag(self) -> &'static str {
+        match self {
+            Cap::Depth => "--max-depth",
+            Cap::Configurations => "--max-configurations",
+        }
+    }
+}
+
+/// What a search found: each violation with the first run that showed it,
+/// in violation order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub bounds: Bounds,
+    pub violations: Vec<(Violation, Vec<Choice>)>,
+    pub counts: Counts,
+    /// The hard cap that ended the search before it explored everything.
+    pub exceeded: Option<Cap>,
+}
+
+/// Searches every ordering of the choices `bounds` allow, until done or a
+/// hard cap.
+///
+/// # Panics
+///
+/// When a configuration comes back on its own path, which the step rules
+/// out: each choice moves on an activation's steps, turns, decisions or
+/// answer, a budget, or a message's delivery, none of which goes back.
+#[must_use]
+pub fn explore(program: &Program, bounds: &Bounds) -> Report {
+    let mut search = Search {
+        program,
+        bounds,
+        visited: BTreeMap::new(),
+        found: BTreeMap::new(),
+        counts: Counts::default(),
+    };
+    let exceeded = search.run().err();
+    Report {
+        bounds: bounds.clone(),
+        violations: search.found.into_iter().collect(),
+        counts: search.counts,
+        exceeded,
+    }
+}
+
+struct Search<'a> {
+    program: &'a Program,
+    bounds: &'a Bounds,
+    /// Each configuration explored, and whether it is on the current path.
+    visited: BTreeMap<Config, bool>,
+    found: BTreeMap<Violation, Vec<Choice>>,
+    counts: Counts,
+}
+
+/// A configuration on the current path, with the choices still to try.
+struct Frame {
+    config: Config,
+    choices: std::vec::IntoIter<Choice>,
+}
+
+impl Search<'_> {
+    fn run(&mut self) -> Result<(), Cap> {
+        let mut path = vec![self.enter(initial(self.program))?];
+        let mut trail: Vec<Choice> = Vec::new();
+        while let Some(frame) = path.last_mut() {
+            let Some(choice) = frame.choices.next() else {
+                let frame = path
+                    .pop()
+                    .expect("the loop runs while the path has a frame");
+                self.visited.insert(frame.config, false);
+                trail.pop();
+                continue;
+            };
+            let depth = u32::try_from(trail.len()).expect("a path is no longer than `max_depth`");
+            if depth == self.bounds.max_depth {
+                return Err(Cap::Depth);
+            }
+            self.counts.transitions += 1;
+            self.counts.max_depth = self.counts.max_depth.max(depth + 1);
+            match fire(self.program, &frame.config, &choice) {
+                Fired::End(outcome, _) => {
+                    let violation =
+                        Violation::of(&outcome).expect("fire ends a run only in a violation");
+                    self.found.entry(violation).or_insert_with(|| {
+                        let mut witness = trail.clone();
+                        witness.push(choice);
+                        witness
+                    });
+                }
+                Fired::Next(config, _) => {
+                    if config.most_turns(self.program) > self.bounds.turns {
+                        continue;
+                    }
+                    if let Some(on_path) = self.visited.get(&config) {
+                        assert!(
+                            !on_path,
+                            "no configuration comes back on its own path: each choice moves the run on"
+                        );
+                        continue;
+                    }
+                    path.push(self.enter(config)?);
+                    trail.push(choice);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Marks a new configuration explored and on the path.
+    fn enter(&mut self, config: Config) -> Result<Frame, Cap> {
+        if self.counts.configurations == self.bounds.max_configurations {
+            return Err(Cap::Configurations);
+        }
+        self.counts.configurations += 1;
+        self.visited.insert(config.clone(), true);
+        let choices = offered(self.program, self.bounds, &config).into_iter();
+        Ok(Frame { config, choices })
+    }
+}
+
+/// The choices `config` enables that keep within the search bounds, those
+/// that preempt last: a send past its actor's bound or into a port at its
+/// bound of activations, a redelivery past the duplicates, a delivery into
+/// such a port or past the retries, and a preemption past the preemptions.
+/// The turn bound needs the choice fired: search drops what passes it.
+pub(crate) fn offered(program: &Program, bounds: &Bounds, config: &Config) -> Vec<Choice> {
+    let has_room = |port: &Id| {
+        let live = config.activations.keys().filter(|id| id.port == *port);
+        live.count() < bounds.activations_per_port as usize
+    };
+    let within = |choice: &Choice| match choice {
+        Choice::Env(Env::Send { actor, port }) => {
+            let sent = config.budgets.sends.get(actor).copied().unwrap_or(0);
+            sent < bounds.sends(program.actors[actor].0) && has_room(port)
+        }
+        Choice::Env(Env::Redeliver(_)) => {
+            config.budgets.copies.values().sum::<u32>() < bounds.duplicates
+        }
+        Choice::Sched(Sched::Deliver(message)) => {
+            let (wire, _) = (config.channels.iter())
+                .find(|(_, channel)| channel.queued.contains_key(message))
+                .expect("an enabled delivery names a queued message");
+            let to = &program.wires[wire].to;
+            has_room(to) && retries(message, to) <= bounds.retries
+        }
+        Choice::Sched(Sched::Move(_))
+        | Choice::Env(Env::Answer { .. })
+        | Choice::Data { .. }
+        | Choice::Pick { .. } => true,
+    };
+    let preempting = config.budgets.preemptions < bounds.preemptions;
+    let (mut free, preempts): (Vec<Choice>, Vec<Choice>) = (enabled(program, config).into_iter())
+        .filter(within)
+        .partition(|choice| !is_preemption(config, choice));
+    if preempting {
+        free.extend(preempts);
+    }
+    free
+}
+
+/// How many times the line of senders of `message`, sent to `to`, sent
+/// back to `to` from an activation of `to`.
+fn retries(message: &MessageId, to: &Id) -> u32 {
+    match &message.from {
+        Sender::Activation(sender) if sender.port == *to => 1 + retries(&sender.message, to),
+        Sender::Actor(_) | Sender::Activation(_) => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests;
