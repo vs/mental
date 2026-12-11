@@ -33,7 +33,7 @@ The product's primary name is `mentalvm`: its website will be at `mentalvm.dev`,
 
 ```sh
 cd model
-cargo fetch
+cargo fetch --target host-tuple
 cargo test
 # run: add the command once the entry point exists
 ```
@@ -42,7 +42,7 @@ cargo test
 
 ```sh
 cd extract
-cargo fetch
+cargo fetch --target host-tuple
 cargo test
 # run: add the command once the entry point exists
 ```
@@ -51,7 +51,7 @@ cargo test
 
 ```sh
 cd mentalc
-cargo fetch
+cargo fetch --target host-tuple
 cargo test
 cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc -- build --llm replay=answers.jsonl
 ```
@@ -60,7 +60,7 @@ cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc --
 
 ```sh
 cd mentalvm
-cargo fetch
+cargo fetch --target host-tuple
 cargo test
 cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search
 ```

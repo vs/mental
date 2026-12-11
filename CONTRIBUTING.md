@@ -16,10 +16,10 @@ git config core.hooksPath .claude/alpha/githooks
 
 Then set up each component:
 
-- `model`: `cd model && cargo fetch`
-- `extract`: `cd extract && cargo fetch`
-- `mentalc`: `cd mentalc && cargo fetch`
-- `mentalvm`: `cd mentalvm && cargo fetch`
+- `model`: `cd model && cargo fetch --target host-tuple`
+- `extract`: `cd extract && cargo fetch --target host-tuple`
+- `mentalc`: `cd mentalc && cargo fetch --target host-tuple`
+- `mentalvm`: `cd mentalvm && cargo fetch --target host-tuple`
 
 ## Components
 
@@ -38,7 +38,7 @@ Not code: `examples/`, `docs/research/*/experiments/`, `extract/tests/fixtures/`
 
 ### Tool choices
 
-- rust: rustfmt, clippy, cargo-llvm-cov, cargo-machete. Commands: `cargo fetch`, `cargo test`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo fmt`, `cargo fmt --check`, `cargo check --all-targets`, `cargo machete`. Its components form one workspace at the repository root (`Cargo.toml`, `clippy.toml`, `rust-toolchain.toml`, one lockfile); each command covers the component it runs in
+- rust: rustfmt, clippy, cargo-llvm-cov, cargo-machete, cargo-insta. Commands: `cargo fetch --target host-tuple`, `cargo test`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo fmt`, `cargo fmt --check`, `cargo check --all-targets`, `cargo machete`. Its components form one workspace at the repository root (`Cargo.toml`, `clippy.toml`, `rust-toolchain.toml`, one lockfile); each command covers the component it runs in
 
 ## Checks
 
@@ -130,10 +130,10 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 
 | Component | Checks |
 |---|---|
-| model | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
-| extract | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
-| mentalc | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
-| mentalvm | `cargo fetch`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| model | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| extract | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| mentalc | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| mentalvm | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 
 ### Artifacts and hosting
 

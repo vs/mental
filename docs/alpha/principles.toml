@@ -3,7 +3,7 @@
 # hooks and reviewers read this file.
 
 schema = 1
-kit_version = "2.8.0"
+kit_version = "2.9.0"
 dependency_log = "docs/alpha/dependencies.md"
 not_code = ["examples", "docs/research/*/experiments", "extract/tests/fixtures", "extract/tests/data"]
 
@@ -83,7 +83,7 @@ exclude_globs = ["model/**/.*/**", "model/**/target/**"]
 workspace = ["Cargo.toml", "clippy.toml", "rust-toolchain.toml"]
 
 [components.commands]
-setup = "cargo fetch"
+setup = "cargo fetch --target host-tuple"
 format_check = "cargo fmt --check"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
 typecheck = "cargo check --all-targets"
@@ -123,7 +123,7 @@ exclude_globs = ["extract/**/.*/**", "extract/**/target/**"]
 workspace = ["Cargo.toml", "clippy.toml", "rust-toolchain.toml"]
 
 [components.commands]
-setup = "cargo fetch"
+setup = "cargo fetch --target host-tuple"
 format_check = "cargo fmt --check"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
 typecheck = "cargo check --all-targets"
@@ -163,7 +163,7 @@ exclude_globs = ["mentalc/**/.*/**", "mentalc/**/target/**"]
 workspace = ["Cargo.toml", "clippy.toml", "rust-toolchain.toml"]
 
 [components.commands]
-setup = "cargo fetch"
+setup = "cargo fetch --target host-tuple"
 format_check = "cargo fmt --check"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
 typecheck = "cargo check --all-targets"
@@ -203,7 +203,7 @@ exclude_globs = ["mentalvm/**/.*/**", "mentalvm/**/target/**"]
 workspace = ["Cargo.toml", "clippy.toml", "rust-toolchain.toml"]
 
 [components.commands]
-setup = "cargo fetch"
+setup = "cargo fetch --target host-tuple"
 format_check = "cargo fmt --check"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
 typecheck = "cargo check --all-targets"
