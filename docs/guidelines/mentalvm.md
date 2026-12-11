@@ -180,10 +180,10 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V17. Run files are JSON
 
-- **Rule:** run files and reports are JSON through `deny_unknown_fields` types; a run file is written as indented JSON with a final newline, read in any layout, and round-trips byte for byte. A run file holds a message chain up to 40 activations deep, the most serde_json's reader nests (128 levels); the CLI reads each run file back before it renames it into place and reports a deeper chain as an error naming that bound. A witness's file name is one path component: the slugs of its violation's identity, cut to fit 255 bytes, and a hash of the whole identity.
+- **Rule:** run files and reports are JSON through `deny_unknown_fields` types; a run file is written as indented JSON with a final newline, read in any layout, and round-trips byte for byte. A run file holds a message chain up to 39 activations deep, the most serde_json's reader nests (128 levels) in every choice: an `answer`'s activation and a row sit one level deeper than a move's; the CLI reads each run file back before it renames it into place and reports a deeper chain as an error naming that bound. A witness's file name is one path component: the slugs of its violation's identity, cut to fit 255 bytes, and a hash of the whole identity.
 - **Why:** the no-YAML decision ([G13](README.md#g13-json-out-toml-in-no-yaml)); spec 12.6 now shows a JSON run file. A violation's values are text from the analyzed code, so a name made of them alone could leave `.mental/runs/` or collide.
 - **Source:** owner decision; spec 12.6.
-- **Enforced by:** property tests in `run/tests.rs` of the round trip, of the reader on random, cut-off and changed text and on the compact layout ([T11](testing.md#t11-fuzz-only-readers-of-outside-input), in place of a cargo-fuzz target), and of witness file names; a unit test of the 40-activation chain.
+- **Enforced by:** property tests in `run/tests.rs` of the round trip, of the reader on random, cut-off and changed text and on the compact layout ([T11](testing.md#t11-fuzz-only-readers-of-outside-input), in place of a cargo-fuzz target), and of witness file names; a unit test of the 39-activation chain in every choice that holds a message.
 
 #### V18. Version one scope
 

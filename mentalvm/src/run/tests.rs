@@ -426,8 +426,9 @@ fn from_json_refuses_a_bad_file_saying_where_and_what() {
     }
 }
 
-/// A run of one move of `add`, whose message a chain of `hops` activations
-/// of `add` passed on from the client.
+/// A run of each choice that holds a message, each message passed on from
+/// the client through a chain of `hops` activations of `add`. An
+/// `answer`'s activation and a row sit deepest in the file.
 fn chained(hops: usize) -> RunFile {
     let of_add = |from| ActivationId {
         port: id(ADD),
@@ -442,19 +443,42 @@ fn chained(hops: usize) -> RunFile {
     for _ in 0..hops {
         from = Sender::Activation(Box::new(of_add(from)));
     }
+    let activation = of_add(from);
+    let row = RowId(StepId {
+        activation: activation.clone(),
+        index: 0,
+    });
     RunFile {
-        schedule: vec![Choice::Sched(Sched::Move(of_add(from)))],
+        schedule: vec![
+            Choice::Sched(Sched::Move(activation.clone())),
+            Choice::Sched(Sched::Deliver(activation.message.clone())),
+            Choice::Env(Env::Redeliver(activation.message.clone())),
+            Choice::Env(Env::Answer {
+                activation: activation.clone(),
+                node: id(ADD),
+                answer: Answer::Return,
+            }),
+            Choice::Data {
+                node: id(ADD),
+                activation: activation.clone(),
+                turn: 0,
+                predicate: None,
+                row: Some(row.clone()),
+                value: member("PENDING"),
+            },
+            Choice::Pick { row, activation },
+        ],
         result: RunResult::Normal,
         ..sample()
     }
 }
 
 #[test]
-fn a_run_file_holds_a_message_chain_up_to_40_activations_deep() {
-    let deepest = chained(40);
+fn a_run_file_holds_a_message_chain_up_to_39_activations_deep_in_every_choice() {
+    let deepest = chained(39);
     assert_eq!(from_json(&to_json(&deepest)).unwrap(), deepest);
 
-    let error = from_json(&to_json(&chained(41))).unwrap_err();
+    let error = from_json(&to_json(&chained(40))).unwrap_err();
 
     assert!(
         error.problem.contains("recursion limit exceeded"),
