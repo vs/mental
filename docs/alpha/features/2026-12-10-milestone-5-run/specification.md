@@ -37,7 +37,7 @@ Acceptance and docs:
 
 | ID | Requirement | Acceptance check | Test |
 |---|---|---|---|
-| F13 | On report-jobs, search finds both races; after fixing the claim only the lost update remains; after fixing both it is clean | Given report-jobs built with `--llm replay=…` and the acceptance bounds, when `mentalvm search` runs, then it reports the claim race (illegal writes of `reports/db/store:report/var:status` by the claim's effect `…/effect:app-tasks-generate-report-write-receiver-report-status-0`, among them RUNNING→RUNNING, whose witness shows exactly one preemption) and the lost update (illegal writes by the final effects `…-status-1` or `…-status-2` from PENDING), each violation with a minimized witness; given the claim fix, then every claim-race witness replays to `infeasible` at the second activation's read, and a fresh search reports only lost-update violations; the test pins each run's exact violation set in a snapshot; given both fixes, then a fresh search reports "none within these bounds" with the bounds | `mentalvm/tests/report_jobs.rs` (acceptance, slow, R6) |
+| F13 | On report-jobs, search finds both races; after fixing the claim only the lost update remains; after fixing both it is clean | Given report-jobs built with `--llm replay=…` and the acceptance bounds, when `mentalvm search` runs, then it reports the claim race (illegal writes of `reports/db/store:report/var:status` by the claim's effect `…/effect:app-tasks-generate-report-write-receiver-report-status-0`, among them RUNNING→RUNNING, whose witness shows exactly one preemption) and the lost update (illegal writes by the final effects `…-status-1` or `…-status-2`, or by `requeue_stuck`'s write, from any state: 8 violations, provisional pending the owner's answer to Q9), each violation with a minimized witness; given the claim fix, then every claim-race witness replays to `infeasible` at the choice right after the second activation's read, where it waits for the claim's lock, and a fresh search reports only the 8 lost-update violations; the test pins each search's exact violation set (11, then 8) and the claim race's minimized witness in snapshots; given both fixes, then a fresh search exits 0 and reports "none within these bounds" with the bounds | `mentalvm/tests/report_jobs.rs` (acceptance, slow, R6) |
 | F14 | The claim race runs in CI without report-jobs' environment | Given a hand-written corpus model cut from report-jobs' claim and its fixed twin, then search finds the race in the first and nothing in the second | `mentalvm/tests/corpus.rs` (corpus `bug/claim` and `correct/claim-locked`) |
 | F15 | `mentalvm` is a component with its own commands, and the docs move with it | Given the repository, then CLAUDE.md, `mise.toml` and CI list `mentalvm`'s setup, test, lint, format, typecheck, structure and run commands; `fixed-crate-graph` names `mentalvm`; `semantics-stay-in-the-step` is active; specs 7, 10, 12 and 14, R6, guidelines V9, V10, V16, V22 and V25, the glossary, the README and the changelog say what Design and Decisions say | `/alpha:update` checks; `mise run check` (links, spelling, Markdown); reason recorded with `untested.py --docs` for the prose |
 
@@ -159,7 +159,7 @@ A run file holds the model's hash, the bounds, the schedule and the result, all 
 |---|---|
 | Claim | `report = s.get(Report, report_id, with_for_update=True)` |
 | Requeue | `.with_for_update()` on `requeue_stuck`'s query |
-| Worker | After the page loop, `current = s.get(Report, report_id, with_for_update=True, populate_existing=True)`, then `if current.status != ReportStatus.RUNNING: return` |
+| Worker | After the page loop, `current = s.get(Report, report_id, with_for_update=True, populate_existing=True)`, then `if current is None or current.status != ReportStatus.RUNNING: return` |
 
 The worker's re-check holds the lock through the upload and the final commit, so `requeue_stuck` waits for it. Once the lock is granted, `requeue_stuck`'s filter no longer matches a DONE row.
 
@@ -167,9 +167,10 @@ Checked on 2026-12-10 by building copies with `mentalc build --llm replay=answer
 
 - **The claim fix alone** builds with `answers.jsonl` as it is.
 - **Reassigning `report`** in the worker fix makes the checker find it ambiguous (`site-unresolved`), so the re-read takes a new name, `current`.
-- **With both fixes**, stage 4 asks things `answers.jsonl` lacks: the name of the new predicate, and a vocabulary whose quote of `requeue_stuck`'s query still stands.
+- **Reading `current.status` unguarded** leaves `current` a `Report | None` to the checker, so the test names no stored field and search takes the re-check as a free `data` choice: the both-fixed search then found 7 lost-update violations (checked 2026-12-11). `current is None or` narrows `current`, as the claim's own test does for `report`.
+- **With both fixes**, stage 4 asks things `answers.jsonl` lacks: the names of the two new predicates and of the requeue query's renamed ones, a vocabulary whose quote of `requeue_stuck`'s query still stands, and summaries of `generate_report` and `requeue_stuck` over their new nodes.
 
-The test therefore appends a hand-written fixture, `mentalvm/tests/data/report-jobs-fixed-answers.jsonl`, to `answers.jsonl` for that copy. A replay file may hold hand-written answers (spec 9.3), each checked like any other, so no LLM is called.
+The test therefore merges a hand-written fixture, `mentalvm/tests/data/report-jobs-fixed-answers.jsonl`, into that copy's `answers.jsonl`: it drops each line whose role and subject a fixture line answers, then appends the fixture, since the replay backend refuses two answers to one task. A replay file may hold hand-written answers (spec 9.3), each checked like any other, so no LLM is called.
 
 ### Failure paths
 
@@ -198,6 +199,9 @@ The test therefore appends a hand-written fixture, `mentalvm/tests/data/report-j
 | An outside call waits for its answer, an `env` choice | P's rule that an activation runs until it must wait; it makes the claim race need one preemption, as spec 12.3's bounds say | mine, after the builder check |
 | A write is checked against its machine by (from, to) only; `by` is for readers | The machine is the variable's lifecycle; who made a change does not make it legal or illegal | mine, after the builder check |
 | A violation is (outcome, state variable, from, to, writing effect), and the minimizer keeps that whole identity | So one race's several violations stay apart and a witness cannot shrink into another violation's | mine, after the builder check |
+| The worker fix tests `current is None` before `current.status` | Unguarded, the checker types `current` as `Report \| None`, so stage 2 ties the test to no field and search finds 7 lost updates after both fixes; the guard is what a strict type checker asks of the code anyway | mine, from task 13 |
+| The report-jobs searches take turns: a static mutex is held through each of the three tests | One search takes about 10 GB, and the three tests keep the plan's names and fail apart; the cost is that the claim-fix test searches the unfixed copy again for its witnesses (about a minute in release) | mine, from task 13 |
+| The test finds `mentalc` beside `CARGO_BIN_EXE_mentalvm` | The test binary itself lives under `target/<profile>/build/`, not `deps/`, with this Cargo; `mentalvm`'s binary is always in `target/<profile>/`, where `cargo build -p mental-mentalc` puts `mentalc` | mine, from task 13 |
 | Stage 5 runs right after stage 3, and its records are kept apart from stage 4's | Stage 4 would otherwise name the actors, and report-jobs' recorded answers have no such task | mine, while planning |
 | Only task slots state `delivery` | Nothing sends to a schedule, so a schedule's delivery would be read by nothing | mine, while planning |
 | The worker fix reads the row again into `current` | Reassigning `report` makes it ambiguous to the checker (`site-unresolved`, run 2026-12-10) | mine, while planning |
