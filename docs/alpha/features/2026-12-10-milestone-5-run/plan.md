@@ -375,7 +375,7 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
   - consumes Tasks 5–11;
   - produces `mentalvm run [<run.json>]`, `mentalvm search [--requests N --schedule-firings N --commands N --activations-per-port N --duplicates N --preemptions N --turns N --retries N --max-depth N --max-configurations N --max-rounds N]` and `mentalvm replay <run.json>`;
   - each is run in the project's root and reads `.mental/model/`;
-  - search writes witnesses to `.mental/runs/<witness_file_name>`, through a temporary file and a rename, and first removes the witnesses of the last search.
+  - search writes witnesses to `.mental/runs/<witness_file_name>`, through a temporary file and a rename: it removes a temporary file a killed search left, writes its own witnesses, then removes the last search's witnesses it did not write again, regular files only.
 - **Steps:**
   1. **Write the CLI tests** in `mentalvm/tests/cli.rs` (insta-cmd snapshots of exit code, stdout and stderr), one per F6 refusal, run through the binary:
      - `cli_without_a_model_says_to_build_first` (Review Focus 2);

@@ -217,10 +217,12 @@ fn ran(
         schedule: (ran.steps.iter()).map(|step| step.choice.clone()).collect(),
         result,
     };
+    let name = "run.json";
+    let json = checked_json(name, &written)?;
     let runs = dir.join(RUNS);
     fs::create_dir_all(&runs).with_context(|| cannot_write(RUNS))?;
-    write_file(&runs, "run.json", &to_json(&written))?;
-    let _ = writeln!(text, "wrote {RUNS}/run.json");
+    write_file(&runs, name, &json)?;
+    let _ = writeln!(text, "wrote {RUNS}/{name}");
     Ok(if clean {
         Status::Success
     } else {
@@ -229,7 +231,8 @@ fn ran(
 }
 
 /// `mentalvm search`: the witnesses of the last search in `.mental/runs/`
-/// replaced by this one's.
+/// replaced by this one's. A search killed while it writes leaves the last
+/// witnesses and at most a temporary file, which the next one removes.
 fn search(
     program: &Program,
     model: &str,
@@ -241,17 +244,14 @@ fn search(
     let written = witnesses(model, &report)?;
     let runs = dir.join(RUNS);
     fs::create_dir_all(&runs).with_context(|| cannot_write(RUNS))?;
-    for entry in fs::read_dir(&runs).with_context(|| cannot_write(RUNS))? {
-        let entry = entry.with_context(|| cannot_write(RUNS))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if is_witness(&entry.path(), &name) {
-            fs::remove_file(entry.path())
-                .with_context(|| cannot_write(&format!("{RUNS}/{name}")))?;
-        }
-    }
+    remove_files(&runs, |_, name| is_temporary(name))?;
     for (name, json) in &written {
         write_file(&runs, name, json)?;
     }
+    let names: BTreeSet<&str> = (written.iter()).map(|(name, _)| name.as_str()).collect();
+    remove_files(&runs, |path, name| {
+        !names.contains(name) && is_witness(path, name)
+    })?;
     let Report {
         bounds,
         violations,
@@ -357,27 +357,53 @@ pub fn witnesses(model: &str, report: &Report) -> anyhow::Result<Vec<(String, St
             schedule: witness.clone(),
             result: RunResult::Violation(violation.clone()),
         };
-        let json = to_json(&run);
-        let back = from_json(&json).map_err(|error| {
-            anyhow!(
-                "the witness {name} holds a chain of messages deeper than a run file reads back, \
-                 39 activations each sent by the one before ({}); search again with a lower \
-                 --retries or --max-depth",
-                error.problem
-            )
-        })?;
-        assert!(
-            back == run,
-            "a run file reads back to the run it stores (V17)"
-        );
+        let json = checked_json(&name, &run)?;
         written.push((name, json));
     }
     Ok(written)
 }
 
-/// Whether the file `name` at `path` is a witness a search wrote: a run
-/// file of a violation, under that violation's file name. Nothing else in
-/// `.mental/runs/` is a search's to remove.
+/// `run` as the run file `name` holds it, once it reads back.
+///
+/// # Panics
+///
+/// When a run file that reads back holds another run: a bug of `to_json`
+/// or `from_json`.
+fn checked_json(name: &str, run: &RunFile) -> anyhow::Result<String> {
+    let json = to_json(run);
+    let back = from_json(&json).map_err(|error| {
+        anyhow!(
+            "{RUNS}/{name} would hold a chain of messages deeper than a run file reads back, 39 \
+             activations each sent by the one before ({}); search again with a lower --retries \
+             or --max-depth",
+            error.problem
+        )
+    })?;
+    assert!(
+        back == *run,
+        "a run file reads back to the run it stores (V17)"
+    );
+    Ok(json)
+}
+
+/// Removes each regular file of `runs` that `doomed` picks by its path and
+/// name; a link, a folder or a FIFO is never opened or removed.
+fn remove_files(runs: &Path, doomed: impl Fn(&Path, &str) -> bool) -> anyhow::Result<()> {
+    for entry in fs::read_dir(runs).with_context(|| cannot_write(RUNS))? {
+        let entry = entry.with_context(|| cannot_write(RUNS))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let regular = (entry.file_type()).is_ok_and(|kind| kind.is_file());
+        if regular && doomed(&entry.path(), &name) {
+            fs::remove_file(entry.path())
+                .with_context(|| cannot_write(&format!("{RUNS}/{name}")))?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the regular file `name` at `path` is a witness a search wrote:
+/// a run file of a violation, under that violation's file name. Nothing
+/// else in `.mental/runs/` is a search's to remove.
 fn is_witness(path: &Path, name: &str) -> bool {
     let read = fs::read_to_string(path)
         .ok()
@@ -393,12 +419,24 @@ fn is_witness(path: &Path, name: &str) -> bool {
 /// that the file is whole or absent; the temporary file is removed when
 /// either fails.
 fn write_file(runs: &Path, name: &str, text: &str) -> anyhow::Result<()> {
-    let temp = runs.join(format!(".write-{}.tmp", std::process::id()));
+    let temp = runs.join(temporary(std::process::id()));
     let written = fs::write(&temp, text).and_then(|()| fs::rename(&temp, runs.join(name)));
     if written.is_err() {
         let _ = fs::remove_file(&temp);
     }
     written.with_context(|| cannot_write(&format!("{RUNS}/{name}")))
+}
+
+/// The name of a run file while process `pid` writes it.
+fn temporary(pid: u32) -> String {
+    format!(".write-{pid}.tmp")
+}
+
+/// Whether `name` is the name [`temporary`] gives some process.
+fn is_temporary(name: &str) -> bool {
+    (name.strip_prefix(".write-"))
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+        .is_some_and(|pid| pid.parse::<u32>().is_ok())
 }
 
 fn cannot_write(path: &str) -> String {

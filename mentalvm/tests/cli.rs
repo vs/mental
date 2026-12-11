@@ -9,6 +9,9 @@ use std::fs::{self, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 use insta_cmd::assert_cmd_snapshot;
@@ -386,6 +389,94 @@ fn search_replaces_the_witnesses_of_the_last_search() {
     assert_eq!(after.len(), 4 + 3, "{after:?}");
 }
 
+/// A search removes only regular files: a link named like a witness of
+/// the last search stays, and so does what it points to.
+#[cfg(unix)]
+#[test]
+fn search_leaves_a_link_named_like_a_witness() {
+    let project = project("bug/claim");
+    let first = searched(project.path()).remove(0);
+    let runs_dir = project.path().join(".mental/runs");
+    let target = project.path().join("kept.json");
+    fs::rename(runs_dir.join(&first), &target).unwrap();
+    std::os::unix::fs::symlink(&target, runs_dir.join(&first)).unwrap();
+
+    let output = ran(project.path(), &["search", "--preemptions", "0"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(runs(project.path()), [first]);
+    assert!(target.is_file());
+}
+
+/// A search never opens a FIFO in `.mental/runs/`, which would wait for a
+/// writer forever.
+#[cfg(unix)]
+#[test]
+fn search_passes_over_a_fifo_in_the_runs_folder() {
+    let project = project("correct/claim-locked");
+    let runs_dir = project.path().join(".mental/runs");
+    fs::create_dir_all(&runs_dir).unwrap();
+    let made = Command::new("mkfifo")
+        .arg(runs_dir.join("pipe.json"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let mut search = mentalvm(project.path(), &["search"])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while search.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let ended = search.try_wait().unwrap();
+    if ended.is_none() {
+        search.kill().unwrap();
+        search.wait().unwrap();
+    }
+
+    assert_eq!(
+        ended.and_then(|status| status.code()),
+        Some(0),
+        "search hung"
+    );
+    assert_eq!(runs(project.path()), ["pipe.json"]);
+}
+
+/// A search killed while it wrote a witness leaves its temporary file; the
+/// next search removes it, and only a regular file of the names a search
+/// gives its temporary files.
+#[test]
+fn search_removes_the_temporary_file_a_killed_search_left() {
+    let project = project("correct/claim-locked");
+    let runs_dir = project.path().join(".mental/runs");
+    fs::create_dir_all(runs_dir.join(".write-2.tmp")).unwrap();
+    fs::write(runs_dir.join(".write-1.tmp"), "{\"model\"").unwrap();
+    fs::write(runs_dir.join(".write-mine.tmp"), "").unwrap();
+
+    let output = ran(project.path(), &["search"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(runs(project.path()), [".write-2.tmp", ".write-mine.tmp"]);
+}
+
+/// F12: a temporary file a search cannot remove stops it before it writes.
+#[test]
+fn search_that_cannot_remove_a_temporary_file_exits_2_naming_it() {
+    let project = project("correct/claim-locked");
+    let runs_dir = project.path().join(".mental/runs");
+    fs::create_dir_all(&runs_dir).unwrap();
+    fs::write(runs_dir.join(".write-1.tmp"), "").unwrap();
+    fs::set_permissions(&runs_dir, Permissions::from_mode(0o555)).unwrap();
+
+    let output = ran(project.path(), &["search"]);
+
+    fs::set_permissions(&runs_dir, Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    insta::assert_snapshot!(String::from_utf8(output.stderr).unwrap(), @"error: cannot write .mental/runs/.write-1.tmp; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
+}
+
 /// F12: a search that cannot write its witnesses changes nothing in
 /// `.mental/runs/` and leaves no temporary file there.
 #[test]
@@ -408,24 +499,25 @@ fn search_into_a_read_only_runs_folder_exits_2_and_leaves_it_as_it_was() {
     read_only(&stale, 0o555);
 
     let writing = mentalvm(empty.path(), &["search"]).output().unwrap();
-    let removing = mentalvm(stale.path(), &["search"]).output().unwrap();
+    let replacing = mentalvm(stale.path(), &["search"]).output().unwrap();
 
     read_only(&empty, 0o755);
     read_only(&stale, 0o755);
     assert_eq!(
-        (writing.status.code(), removing.status.code()),
+        (writing.status.code(), replacing.status.code()),
         (Some(2), Some(2))
     );
     insta::assert_snapshot!(String::from_utf8(writing.stderr).unwrap(), @"error: cannot write .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
-    insta::assert_snapshot!(String::from_utf8(removing.stderr).unwrap(), @"error: cannot write .mental/runs/deadlock--96e7094a65d03ab0.json; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
+    insta::assert_snapshot!(String::from_utf8(replacing.stderr).unwrap(), @"error: cannot write .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
     assert_eq!(runs(empty.path()), Vec::<String>::new());
     assert_eq!(runs(stale.path()), [name]);
 }
 
 /// A witness renamed into place over a folder fails after its temporary
-/// file is written: the temporary file is removed.
+/// file is written: the temporary file is removed, and the last search's
+/// witnesses stay, since they are removed only after every write.
 #[test]
-fn search_that_cannot_rename_a_witness_into_place_exits_2_and_leaves_no_temporary_file() {
+fn search_that_cannot_rename_a_witness_into_place_exits_2_and_keeps_the_last_witnesses() {
     let project = project("bug/claim");
     let first = searched(project.path()).remove(0);
     let blocked = project.path().join(".mental/runs").join(&first);
@@ -444,6 +536,7 @@ fn search_that_cannot_rename_a_witness_into_place_exits_2_and_leaves_no_temporar
     let left = runs(project.path());
     assert!(left.iter().all(|name| !name.starts_with('.')), "{left:?}");
     assert!(left.contains(&first), "{left:?}");
+    assert_eq!(left.len(), 3, "{left:?}");
 }
 
 #[test]
