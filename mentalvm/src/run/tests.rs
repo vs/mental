@@ -426,6 +426,42 @@ fn from_json_refuses_a_bad_file_saying_where_and_what() {
     }
 }
 
+/// A run of one move of `add`, whose message a chain of `hops` activations
+/// of `add` passed on from the client.
+fn chained(hops: usize) -> RunFile {
+    let of_add = |from| ActivationId {
+        port: id(ADD),
+        message: MessageId {
+            from,
+            node: id(ADD),
+            occurrence: 0,
+            copy: 0,
+        },
+    };
+    let mut from = Sender::Actor(id(CLIENT));
+    for _ in 0..hops {
+        from = Sender::Activation(Box::new(of_add(from)));
+    }
+    RunFile {
+        schedule: vec![Choice::Sched(Sched::Move(of_add(from)))],
+        result: RunResult::Normal,
+        ..sample()
+    }
+}
+
+#[test]
+fn a_run_file_holds_a_message_chain_up_to_40_activations_deep() {
+    let deepest = chained(40);
+    assert_eq!(from_json(&to_json(&deepest)).unwrap(), deepest);
+
+    let error = from_json(&to_json(&chained(41))).unwrap_err();
+
+    assert!(
+        error.problem.contains("recursion limit exceeded"),
+        "{error}"
+    );
+}
+
 #[test]
 fn from_json_refuses_a_file_missing_a_field() {
     let valid = to_json(&sample());
@@ -521,6 +557,7 @@ proptest! {
 
         prop_assert_eq!(&read, &run);
         prop_assert_eq!(to_json(&read), text);
+        prop_assert_eq!(from_json(&serde_json::to_string(&run).unwrap()).unwrap(), run);
     }
 
     #[test]

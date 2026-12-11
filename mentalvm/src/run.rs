@@ -166,7 +166,7 @@ pub fn witness_file_name(violation: &Violation) -> String {
         by.as_ref().map(trace::slug),
     ];
     let slugs: Vec<String> = (parts.into_iter().flatten())
-        .map(slug)
+        .map(file_safe)
         .filter(|slug| !slug.is_empty())
         .collect();
     let identity =
@@ -179,7 +179,7 @@ pub fn witness_file_name(violation: &Violation) -> String {
 
 /// The ASCII letters and digits of `text`, lowercased, each run of other
 /// characters one `-`.
-fn slug(text: &str) -> String {
+fn file_safe(text: &str) -> String {
     (text.split(|c: char| !c.is_ascii_alphanumeric()))
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
