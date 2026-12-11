@@ -192,7 +192,8 @@ fn mentalvm(dir: &Path, args: &[&str]) -> Output {
         .expect("the built mentalvm runs")
 }
 
-/// What `mentalvm search` printed in `dir`, after it exited with `code`.
+/// What `mentalvm search` printed in `dir`, after it exited with `code`
+/// having searched within all its bounds and minimized every witness.
 fn searched(dir: &TempDir, code: i32) -> String {
     let output = mentalvm(dir.path(), &["search"]);
     let stdout = String::from_utf8(output.stdout).expect("mentalvm prints UTF-8");
@@ -201,6 +202,12 @@ fn searched(dir: &TempDir, code: i32) -> String {
         Some(code),
         "{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !(stdout.lines())
+            .any(|line| line.starts_with("bound exceeded")
+                || line.starts_with("witness not minimal")),
+        "{stdout}"
     );
     stdout
 }
