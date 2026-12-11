@@ -397,7 +397,7 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - spec 12: the commands, the choice table with `pick` for locks, the outside-call rule, the outcome list, the trace's causes;
      - guidelines V9 (the last-run activation in the key), V10 (preemption made precise), V16 and V25 (they wait for a viewer), V22 (row-lock fix, `infeasible`);
      - the README: a `mentalvm` section;
-     - CLAUDE.md's `run` row for mentalvm: `cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search`. It needs `.mental/model/`, which mentalc's `run` row writes first; whether the row should build too waits for the owner.
+     - CLAUDE.md's `run` row for mentalvm: `cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search`. It needs `.mental/model/`, which mentalc's `run` row writes first; the owner kept the row as built (2026-12-11).
   5. **Verify:** run `mise run check:component:mentalvm`. Expected: pass. Then the `run` row on report-jobs, after building it with Task 4's command. Expected: exit 1 with the claim race and the lost update listed.
   6. **Commit.**
 
