@@ -1258,6 +1258,66 @@ fn loop_that_writes_turns_once_per_held_row() {
 }
 
 #[test]
+fn loop_that_writes_turns_over_the_rows_it_first_held() {
+    let running = [("t/worker/pred:running", is(&["RUNNING"]))];
+    let program = Model(locking())
+        .flow(
+            SWEEP,
+            vec![
+                ("stuck", node(scan(&running, false))),
+                (
+                    "each",
+                    node(Does::Loop {
+                        per_row: true,
+                        turns: Some(id("t/worker/pred:each")),
+                        forget: BTreeSet::new(),
+                    }),
+                ),
+                ("get", node(read(true))),
+                ("set", node(write(&["PENDING"]))),
+                ("commit", node(Does::Flush)),
+            ],
+            &[
+                ("start", "stuck", None),
+                ("stuck", "each", None),
+                ("each", "get", Some(EdgeWhen::Iterate)),
+                ("get", "set", None),
+                ("set", "each", None),
+                ("each", "commit", Some(EdgeWhen::Done)),
+                ("commit", "end", None),
+            ],
+        )
+        .0;
+    let mut run = Run::new(&program);
+    run.choose_all(JOB)
+        .choose_all(JOB)
+        .choose("send port:sweep");
+    while run.labels().contains(&"move port:sweep".to_owned()) {
+        run.choose("move port:sweep");
+    }
+
+    assert_eq!(run.statuses(), ["PENDING", "PENDING"]);
+    assert!(run.config.locks.is_empty());
+    insta::assert_snapshot!(run.trace(), @"
+     1 send a1 api create: start m1 no row
+     2 move a1 api create add: insert r1 status=RUNNING <- order 1
+     3 move a1 api create commit: commit r1 status none->RUNNING <- order 2
+     4 move a1 api create send: send m2 to jobs r1; end <- order 3
+     5 send a2 api create: start m3 no row
+     6 move a2 api create add: insert r2 status=RUNNING <- order 5
+     7 move a2 api create commit: commit r2 status none->RUNNING <- order 6
+     8 move a2 api create send: send m4 to jobs r2; end <- order 7
+     9 send a3 worker sweep: start m5 no row
+    10 move a3 worker sweep stuck: read job r1 status=RUNNING, r2 status=RUNNING; turn r1 <- order 9, write->read 3, write->read 7
+    11 move a3 worker sweep get: lock r1; read job r1 status=RUNNING <- order 10, write->read 3
+    12 move a3 worker sweep set: write r1 status=PENDING; turn r2 <- order 11
+    13 move a3 worker sweep get: lock r2; read job r2 status=RUNNING <- order 12, write->read 7
+    14 move a3 worker sweep set: write r2 status=PENDING <- order 13
+    15 move a3 worker sweep commit: commit r1 status RUNNING->PENDING; commit r2 status RUNNING->PENDING; release r1; release r2; end <- order 14, write->write 3, write->write 7
+    ");
+}
+
+#[test]
 fn scan_decides_its_data_filter_once_per_row() {
     let program = sweep(&[
         ("t/worker/pred:old", Decision::Choose),

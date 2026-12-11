@@ -113,8 +113,9 @@ pub(crate) struct Activation {
     /// for the first while another activation holds it.
     locking: Vec<RowId>,
     turns: u32,
-    /// The next row of each per-row loop it is in.
-    loops: BTreeMap<Id, usize>,
+    /// The rows each per-row loop it is in has still to turn over: the
+    /// rows it held as the loop first turned.
+    loops: BTreeMap<Id, Vec<RowId>>,
     /// The sends of each send node so far.
     sent: BTreeMap<Id, u32>,
     /// The schedule points it passed.
@@ -790,8 +791,9 @@ impl Firing<'_> {
         holds
     }
 
-    /// Whether a loop turns again: a loop that writes once per held row, any
-    /// other while its predicate is chosen true, or always without one.
+    /// Whether a loop turns again: a loop that writes once per row held as
+    /// it first turned, any other while its predicate is chosen true, or
+    /// always without one.
     fn turn(
         &mut self,
         act: &mut Activation,
@@ -800,16 +802,14 @@ impl Firing<'_> {
         forget: &BTreeSet<Id>,
     ) -> bool {
         let turn = if per_row {
-            let next = act.loops.get(&act.node).copied().unwrap_or_default();
-            let row = act.held.get(next).cloned();
-            let turn = row.is_some();
-            if turn {
-                act.loops.insert(act.node.clone(), next + 1);
-                act.row = row;
-            } else {
+            let rows = (act.loops.entry(act.node.clone())).or_insert_with(|| act.held.clone());
+            if rows.is_empty() {
                 act.loops.remove(&act.node);
+                false
+            } else {
+                act.row = Some(rows.remove(0));
+                true
             }
-            turn
         } else {
             turns.is_none_or(|predicate| act.decided.remove(predicate) == Some(true))
         };

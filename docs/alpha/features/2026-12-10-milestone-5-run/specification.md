@@ -85,7 +85,7 @@ A new crate and binary, `mentalvm/`, depending on `model` only.
 2. A `raises` predicate is an `env` choice: what an outside system or the database answers.
 3. Every other predicate is a `data` choice, decided the first time a node reads it (a read's filter once for each committed row it could hold), and kept for the activation (and for the turn, inside a loop).
 
-A loop whose body writes or sends turns once per row the activation holds, and a message sent in a turn carries that turn's row; any other loop's turns are `data` choices.
+A loop whose body writes or sends turns once per row the activation held as the loop first turned (a read in its body does not change them), and a message sent in a turn carries that turn's row; any other loop's turns are `data` choices.
 
 **Choices** (V5):
 
