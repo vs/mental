@@ -191,11 +191,9 @@ A check skipped or loosened in one place, or a baseline loosened, needs a row he
 | `mentalc/src/main.rs` | `clippy::exit` | sets the exit code 0, 1 or 2 ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
 | `mentalc/src/cli.rs` | `clippy::disallowed_methods` | the CLI edge: renders to stdout ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalc/src/cli.rs` | `clippy::print_stdout` | human and JSON output ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
-| `mentalvm/src/main.rs` | `clippy::disallowed_methods` | the CLI edge: stdout and the current directory ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
+| `mentalvm/src/main.rs` | `clippy::disallowed_methods` | the CLI edge: locks stdout and reads the current directory ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalvm/src/main.rs` | `clippy::print_stderr` | prints the error chain ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
-| `mentalvm/src/main.rs` | `clippy::exit` | sets the exit code 0, 1 or 2 ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
-| `mentalvm/src/cli.rs` | `clippy::disallowed_methods` | the CLI edge: reads `.mental/` and a run file, writes `.mental/runs/` and renders to stdout ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
-| `mentalvm/src/cli.rs` | `clippy::print_stdout` | the trace and the search's report ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
+| `mentalvm/src/cli.rs` | `clippy::disallowed_methods` | reads the model and the run file it is given, and writes `.mental/runs/` ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalc/src/repo.rs` | `clippy::disallowed_methods` | the file-system edge ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalc/src/store.rs` | `clippy::disallowed_methods` | reads and writes the project store and the user store of packs ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalc/build.rs`, `mentalc/src/source.rs` | `clippy::disallowed_methods` | the build script reads the workspace's Rust source, through `source.rs`, to hash it into a pack's generator ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |

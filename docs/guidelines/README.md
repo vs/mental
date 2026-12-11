@@ -169,6 +169,7 @@ Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixt
 - **Why:** one format per direction, and the spec's text model is JSONL (spec 7.5).
 - **Source:** owner decision; spec 7.5.
 - **Enforced by:** tidy test `banned_crates`.
+- **Exception:** `mentalvm`'s commands have no `--json` form until the MCP tools come with the debugger (milestone 7, [spec 14.2](../specification/14-version-one.md#142-milestones)); until then the human output and the run files are their interface ([milestone 5's decisions](../alpha/features/2026-12-10-milestone-5-run/specification.md#decisions)).
 
 #### G14. Serializable types are contracts
 

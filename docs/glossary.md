@@ -295,7 +295,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Schedule point.** A place where a run may switch to another activation: every store read, write and flush, every send and outside call, and every lock request.
 
-**Preemption.** A switch away from the activation that ran last while it could still step: another activation moves, or a queued message is delivered. A switch while it waits (for an outside call's answer or for a lock) or after it ends is free. Search bounds the number of preemptions in a run. *Example:* the duplicate delivery that starts a second `generate_report` while the first has read `PENDING` but not yet written `RUNNING` is the claim race's one preemption.
+**Preemption.** A switch away from the activation that ran last while it could still step: another activation moves, or a queued message is delivered. A switch while it waits (for an outside call's answer or for a lock) or after it ends is free. Search bounds the number of preemptions in a run. *Example:* the duplicate delivery that starts a second `generate_report` while the first has read `PENDING` and has not yet committed its pending write of `RUNNING` is the claim race's one preemption.
 
 **Turn.** One pass through a loop's body. A loop whose body writes or sends turns once for each row its activation holds; any other loop's turns are choices, and search bounds them.
 
