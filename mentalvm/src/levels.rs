@@ -427,7 +427,8 @@ fn moves_of<'a>(ladder: &'a Ladder, port: &Id, by: &Id) -> Vec<&'a Move> {
 ///
 /// # Errors
 ///
-/// A level the model lacks, which `mentalc build` writes again.
+/// A level the model lacks: another level it has, or for a model with no
+/// level, `mentalc build` writing it again.
 pub(crate) fn fold(
     program: &Program,
     steps: &[Step],
@@ -436,20 +437,26 @@ pub(crate) fn fold(
     let kinds = &program.ladder.kinds;
     if !kinds.contains(&level) {
         let has: Vec<&str> = kinds.iter().map(|kind| word(*kind)).collect();
+        let (others, fix) = if has.is_empty() {
+            ("nor any other".to_owned(), REBUILD.to_owned())
+        } else {
+            (
+                format!("only {}", has.join(", ")),
+                "pass `--level` with one of those: goals and outcomes need a status field with \
+                 an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and \
+                 writes, as the warning `levels-no-subject` of `mentalc build` says"
+                    .to_owned(),
+            )
+        };
         return Err(LoadError {
             file: LEVEL.to_owned(),
             line: None,
             field: None,
             problem: format!(
-                "the model has no {} level to fold to, {}",
-                word(level),
-                if has.is_empty() {
-                    "nor any other".to_owned()
-                } else {
-                    format!("only {}", has.join(", "))
-                }
+                "the model has no {} level to fold to, {others}",
+                word(level)
             ),
-            fix: REBUILD.to_owned(),
+            fix,
         });
     }
     let mut out = String::new();

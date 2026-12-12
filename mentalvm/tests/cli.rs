@@ -864,7 +864,7 @@ fn replay_level_prints_one_line_per_instance_with_its_name_and_counts() {
 }
 
 #[test]
-fn replay_level_the_model_lacks_exits_2_saying_to_rebuild() {
+fn replay_level_the_model_lacks_exits_2_naming_the_levels_it_has() {
     let project = project("bug/claim");
     for file in ["level.jsonl", "step_class.jsonl"] {
         let path = project.path().join(".mental/model").join(file);
@@ -886,7 +886,7 @@ fn replay_level_the_model_lacks_exits_2_saying_to_rebuild() {
     ----- stdout -----
 
     ----- stderr -----
-    error: .mental/model/level.jsonl: the model has no goal level to fold to, only activation, move; run `mentalc build` to write the model again
+    error: .mental/model/level.jsonl: the model has no goal level to fold to, only activation, move; pass `--level` with one of those: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes, as the warning `levels-no-subject` of `mentalc build` says
     ");
 }
 
