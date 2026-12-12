@@ -1296,6 +1296,46 @@ fn a_port_over_the_class_cap_fails_the_build_and_writes_no_levels() {
     }
 }
 
+/// A handler that nothing in its `try` raises into is entered by no path,
+/// so the move closing in it is in no activation class, and the build goes
+/// on past stage 6.
+#[test]
+fn a_move_in_a_handler_no_path_enters_builds() {
+    let dir = storing_job();
+    fs::write(
+        dir.path().join("src/main.py"),
+        "from click.core import Group\n\
+         from sqlalchemy.orm.decl_api import declarative_base\n\
+         from sqlalchemy.orm.session import Session\n\
+         from sqlalchemy.sql.schema import Column\n\n\
+         Base = declarative_base()\n\n\n\
+         class Job(Base):\n    __tablename__ = \"job\"\n    id = Column(primary_key=True)\n    \
+         status = Column()\n\n\n\
+         grp = Group()\n\n\n\
+         @grp.command()\ndef run():\n    s = Session()\n    job: Job = s.get(Job, 1)\n    \
+         try:\n        x = int(\"1\")\n    except ValueError:\n        job.status = \"failed\"\n        \
+         s.commit()\n",
+    )
+    .expect("`src/` is writable");
+    let summary = r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[{"name":"run","guard":"","reaches":["reports/command/beh:run/n:callee-s-get"]}]}}"#;
+    let lines = [NO_TERMS, summary];
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES[..]].concat());
+    assert_cmd_snapshot!(mentalc(&dir, &REPLAY), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    wrote .mental/ (build units: 1, pins: 40, sites: 17: resolved 3, external 14, unresolved 0; facts: entries 1, effects 3, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 1, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 0, behaviors 1, moves 1, wires 0, actors 1, levels 2, step classes 1)
+    stage 4: tasks 7, from the cache 0, calls 7, repairs 0, tokens 0, cost $0.00
+
+    ----- stderr -----
+    ");
+    assert_eq!(
+        written(&dir, "model/step_class.jsonl"),
+        "{\"id\":\"reports/level:activation/class:command-run-none\",\
+         \"on\":{\"activation\":{\"port\":\"reports/command/port:run\"}}}\n"
+    );
+}
+
 /// A summary that fails its checks four times fails the build: the stage
 /// 3 files are written bare, without the names the other answers gave, and
 /// an earlier build's terms go.

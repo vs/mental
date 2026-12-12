@@ -29,9 +29,9 @@ pub(crate) struct Ladder {
 ///
 /// # Panics
 ///
-/// When a move is in no activation class: every node of a behavior has a
-/// path to its way out, as extract keeps one, so every move lies on a
-/// path.
+/// When a move whose closing node a path reaches is in no activation
+/// class: every node of a behavior has a path to its way out, as extract
+/// keeps one, so every node a path reaches lies on a whole path.
 pub(crate) fn derive(
     system: &Id,
     derived: &Mechanical,
@@ -49,8 +49,10 @@ pub(crate) fn derive(
         .collect();
     let mut classes = Vec::new();
     let mut errors = Vec::new();
+    let mut reached = BTreeSet::new();
     for behavior in &derived.behaviors {
-        let sequences = sequences(behavior, &closing);
+        let (sequences, nodes) = sequences(behavior, &closing);
+        reached.extend(nodes);
         if sequences.len() > CAP {
             errors.push(Diagnostic {
                 id: Some(behavior.port.clone()),
@@ -96,8 +98,10 @@ pub(crate) fn derive(
     }
     let held: BTreeSet<&Id> = classes.iter().flat_map(|class| &class.children).collect();
     assert!(
-        derived.moves.iter().all(|step| held.contains(&step.id)),
-        "coverage: every move is in an activation class"
+        (derived.moves.iter())
+            .filter(|step| reached.contains(&step.closes))
+            .all(|step| held.contains(&step.id)),
+        "coverage: every move whose closing node a path reaches is in an activation class"
     );
     let levels = vec![
         Level {
@@ -117,12 +121,13 @@ pub(crate) fn derive(
 }
 
 /// The sequences of moves the paths of `behavior` close, each in closing
-/// order with a move a loop closes again kept at its first close.
-/// `closing` gives the move each closing node closes.
-fn sequences<'a>(
-    behavior: &Behavior,
+/// order with a move a loop closes again kept at its first close, and the
+/// nodes those paths reach. `closing` gives the move each closing node
+/// closes.
+fn sequences<'a, 'b>(
+    behavior: &'b Behavior,
     closing: &BTreeMap<&Id, &'a Move>,
-) -> BTreeSet<Vec<&'a Move>> {
+) -> (BTreeSet<Vec<&'a Move>>, BTreeSet<&'b Id>) {
     let mut next: BTreeMap<Option<&Id>, Vec<Option<&Id>>> = BTreeMap::new();
     for edge in &behavior.edges {
         next.entry(edge.from.as_ref())
@@ -149,7 +154,7 @@ fn sequences<'a>(
             }
         }
     }
-    sequences
+    (sequences, seen.into_iter().map(|(node, _)| node).collect())
 }
 
 #[cfg(test)]

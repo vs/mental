@@ -40,7 +40,7 @@ The LLM names step classes ("claim the report") and writes one sentence beginnin
 
 | Check | Rule | Run by |
 |---|---|---|
-| **Coverage** | every lower step class is mapped or marked support | `mentalc` |
+| **Coverage** | every lower step class a path from its port reaches is mapped or marked support | `mentalc` |
 | **Barrier** | a name uses only its level's words: a goal never says "Redis" | `mentalc` |
 | **Name truth** | a name's nouns match the step's footprint | `mentalc` |
 | **Pair** | running the lower level and projecting upward gives exactly the upper steps the map names | `mentalvm check` |

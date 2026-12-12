@@ -175,6 +175,25 @@ fn a_loop_around_a_move_counts_it_once() {
     );
 }
 
+/// A handler nothing in its `try` raises into is entered by no edge: the
+/// move closing in it is on no path, so it is in no class, and no run can
+/// reach it either.
+#[test]
+fn a_move_no_path_reaches_is_in_no_class() {
+    let derived = mechanical(
+        vec![behavior(
+            &["a", "handler"],
+            &[("", "a"), ("a", ""), ("handler", "")],
+        )],
+        vec![closing("a"), closing("handler")],
+        Vec::new(),
+    );
+    assert_eq!(
+        class_ids(&ladder(&derived)),
+        BTreeSet::from(["app/level:activation/class:worker-work-a"])
+    );
+}
+
 fn reference<T: DeserializeOwned + Serialize + Ord>(name: &str) -> Vec<T> {
     let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs/model");
     let text = fs::read_to_string(model.join(name)).expect("the reference has the file");

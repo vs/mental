@@ -94,7 +94,7 @@ The run check is local to a step: every upper-state transition a step makes must
 
 - No subject: the warning `levels-no-subject`; the build succeeds with activation and move levels (F8).
 - Over 64 activation classes on a port: the error `levels-too-many-classes` (F4).
-- Coverage (every move is in a class or is support) holds by construction and is asserted as an invariant, not reported.
+- Coverage (every move whose closing node a path from its behavior's start reaches is in a class or is support) holds by construction and is asserted as an invariant, not reported. A move no path reaches, as in a handler nothing in its `try` raises into, is in no class: no run reaches it either.
 - `step-unchecked`, `charter-unchecked` and `group-unchecked` are errors, as `name-unchecked` and `summary-unchecked` are today: the build exits 1.
 - `mentalvm`: a dangling ladder reference exits 2 (F13); a missing level exits 2 (F15); a step no class covers is `not shown`, never a violation (F14); a run check failure exits 1 (F16); a map check failure exits 1 (F17).
 
