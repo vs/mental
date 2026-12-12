@@ -54,7 +54,7 @@ A wire also carries a **channel**: how messages travel on it. A channel is order
 
 **Actor.** An entity outside the code that starts interactions: a user, an operator, a clock. An actor's behavior is not compiled from code; it is a list of what the actor *may* do. *Decided for milestone 5:* an actor is an entity under the system that drives at least one provided port: `reports/actor:client` drives the routes, `reports/actor:operator` the commands and `reports/actor:clock` the schedules.
 
-**Component.** *Decided for milestone 6.* A box of a build unit's modules that services use, stored as an entity `{"component": {"unit": …, "modules": […]}}` under the system, as `reports/component:app-models`. A module shared by two services sits in one component that both use, so a component is not inside a service. Stage 6 splits a unit into one component per module, and stage 4's group task merges them and names each.
+**Component.** *Decided for milestone 6.* A box of a build unit's modules that services use, stored as an entity `{"component": {"unit": …, "modules": […]}}` under the system, as `reports/component:app-models`. A module shared by two services sits in one component that both use, so a component is not inside a service. Stage 6 splits a unit into one component per module that holds a flow or a stored class, and stage 4's group task merges them and names each.
 
 **External.** An entity outside the repository that the code calls: S3, a payment API. It is modeled by a pack when one exists, otherwise by a stub.
 
