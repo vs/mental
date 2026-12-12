@@ -356,11 +356,18 @@ pub fn fire(program: &Program, config: &Config, choice: &Choice) -> Fired {
         firing.config.budgets.preemptions += 1;
     }
     let (activation, node, result) = firing.fire(choice);
+    let stands_at = match &result {
+        Ok(()) => (activation.as_ref())
+            .and_then(|id| firing.config.activations.get(id))
+            .map(|act| act.node.clone()),
+        Err(_) => node.clone(),
+    };
     let mut step = Step {
         choice: choice.clone(),
         activation,
         node,
         events: firing.events,
+        stands_at,
     };
     match result {
         Ok(()) => Fired::Next(firing.config, step),

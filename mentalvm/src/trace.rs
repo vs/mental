@@ -12,13 +12,16 @@ use crate::search::{OutcomeKind, Violation};
 use crate::step::{ActivationId, Answer, Cap, Choice, Env, Gap, MessageId, Outcome, RowId, Sched};
 
 /// One fired choice: the activation it stepped, the node that activation
-/// was at (`None` when it started), and what happened.
+/// was at (`None` when it started), what happened, and the node the
+/// activation stands at after it: the one it runs next, or the one the
+/// run halted at; `None` once it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     pub choice: Choice,
     pub activation: Option<ActivationId>,
     pub node: Option<Id>,
     pub events: Vec<Event>,
+    pub stands_at: Option<Id>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

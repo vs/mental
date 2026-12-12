@@ -78,6 +78,22 @@ fn an_open_activation_is_tagged_with_the_classes_it_can_still_become() {
     assert_eq!(activations[9..], vec![worker; 5]);
 }
 
+/// Once the upload returns, step 18, the worker stands at the write of
+/// DONE: the FAILED path's class is behind it, though the upload's node,
+/// which it just ran, still reaches that path.
+#[test]
+fn an_open_activation_past_a_branch_is_tagged_only_with_what_its_next_node_reaches() {
+    let tags = report_jobs_tags(&[CREATE_THEN_CLAIM, INTO_THE_UPLOAD, &["return"]]);
+
+    let done = class(
+        "activation",
+        "worker-generate-report-callee-s-commit-0-callee-s-commit-2",
+    );
+    let activations: Vec<Option<Tag>> = tags.into_iter().map(|tags| tags.activation).collect();
+    assert_eq!(activations.len(), 18);
+    assert_eq!(activations[9..], vec![Some(Tag::Open([done].into())); 9]);
+}
+
 #[test]
 fn a_step_on_shared_nodes_joins_the_move_that_closes_next() {
     let tags = report_jobs_tags(&[CREATE_THEN_CLAIM, INTO_THE_UPLOAD, TO_DONE]);
@@ -240,19 +256,21 @@ fn work_activation() -> ActivationId {
     }
 }
 
-/// One activation of `WORK` stepping through `path`, its last step ending
-/// it when `ended`.
-fn through(path: &[&str], ended: bool) -> Vec<Step> {
+/// One activation of `WORK` stepping through `path`, then standing at
+/// `then`, or ended by its last step when `then` is `None`.
+fn through(path: &[&str], then: Option<&str>) -> Vec<Step> {
     let activation = work_activation();
-    let mut steps: Vec<Step> = (path.iter())
-        .map(|slug| Step {
+    let next = (path.iter().skip(1).copied().map(Some)).chain([then]);
+    let mut steps: Vec<Step> = (path.iter().zip(next))
+        .map(|(slug, next)| Step {
             choice: Choice::Sched(Sched::Move(activation.clone())),
             activation: Some(activation.clone()),
             node: Some(id(&work_node(slug))),
             events: Vec::new(),
+            stands_at: next.map(|slug| id(&work_node(slug))),
         })
         .collect();
-    if ended {
+    if then.is_none() {
         let last = steps.last_mut().expect("the test's path has a step");
         last.events.push(Event::End {
             raised: false,
@@ -276,8 +294,8 @@ fn an_activation_whose_moves_fit_no_class_is_not_shown() {
     let only_both = work(&nodes, &edges, &nodes, &[&["a", "b"]]);
     let only_b = work(&nodes, &edges, &nodes, &[&["b"]]);
 
-    let ended = activation_tags(&only_both, &through(&["a"], true));
-    let open = activation_tags(&only_b, &through(&["a"], false));
+    let ended = activation_tags(&only_both, &through(&["a"], None));
+    let open = activation_tags(&only_b, &through(&["a"], Some("b")));
 
     assert_eq!(ended, [Some(Tag::NotShown)]);
     assert_eq!(open, [Some(Tag::NotShown)]);
@@ -305,7 +323,7 @@ fn an_open_activation_in_a_loop_is_tagged_with_the_classes_holding_its_moves() {
         &[&[], &["a"], &["b"], &["a", "b"]],
     );
 
-    let tags = activation_tags(&program, &through(&["l", "x", "b", "l"], false));
+    let tags = activation_tags(&program, &through(&["l", "x", "b", "l"], Some("x")));
 
     let open = ["b", "a-b"].map(|slug| id(&format!("t/level:activation/class:{slug}")));
     assert_eq!(tags, vec![Some(Tag::Open(open.into())); 4]);
@@ -316,12 +334,13 @@ fn a_model_with_no_activation_level_tags_no_activation() {
     let nodes = ["a"];
     let mut program = work(&nodes, &[("", "a"), ("a", "")], &nodes, &[]);
     program.ladder.kinds.remove(&LevelKind::Activation);
-    let mut steps = through(&["a"], true);
+    let mut steps = through(&["a"], None);
     steps.push(Step {
         choice: Choice::Env(Env::Redeliver(work_activation().message)),
         activation: None,
         node: None,
         events: Vec::new(),
+        stands_at: None,
     });
 
     let tags = project(&program, &steps);
@@ -386,7 +405,7 @@ fn a_goal_instance_takes_its_own_actor_s_goal_and_the_outcome_its_commit_writes(
         outcome_class("a"),
         outcome_class("b"),
     ]);
-    let mut steps = through(&["a", "a"], true);
+    let mut steps = through(&["a", "a"], None);
     steps[0].events.push(commit("b", "running"));
     steps[1].events.push(commit("b", "done"));
 

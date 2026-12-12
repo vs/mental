@@ -117,6 +117,7 @@ pub(crate) fn project(program: &Program, steps: &[Step]) -> Vec<Tags> {
             .map_or(Tag::NotShown, |class| Tag::Class(class.id.clone()))
         } else {
             let last = *indices.last().expect("an activation has a step");
+            let stands_at = steps[last].stands_at.as_ref();
             let moves_of = |class: &StepClass| -> Vec<&Move> {
                 (class.children.iter())
                     .map(|child| {
@@ -127,7 +128,7 @@ pub(crate) fn project(program: &Program, steps: &[Step]) -> Vec<Tags> {
                     .collect()
             };
             let open: BTreeSet<Id> = classes
-                .filter(|class| can_become(behavior, at(last), &closed, &moves_of(class)))
+                .filter(|class| can_become(behavior, stands_at, &closed, &moves_of(class)))
                 .map(|class| class.id.clone())
                 .collect();
             if open.is_empty() {

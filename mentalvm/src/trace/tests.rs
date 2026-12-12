@@ -17,6 +17,7 @@ fn illegal_write_from_any_state_reads_as_any() {
         }),
         activation: None,
         node: None,
+        stands_at: None,
         events: vec![Event::Outcome(Outcome::IllegalWrite {
             var: id("t/db/store:job/var:status"),
             from: TransitionFrom::Any,
@@ -60,6 +61,7 @@ fn each_outcome_reads_in_the_spec_s_words() {
             activation: None,
             node: None,
             events: vec![Event::Outcome(outcome)],
+            stands_at: None,
         })
         .collect();
 
