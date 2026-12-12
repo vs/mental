@@ -799,7 +799,8 @@ const FUEL: u32 = 5_000;
 /// enabled choice the bounds allow in `mode` on every path: V23's oracle.
 /// It keeps its own count of the bounds, apart from the configuration's
 /// budgets, and calls `visit` with the steps of each finished path: one
-/// whose last step ends the run, or one it tries no further choice on.
+/// whose last step ends the run, or one no choice within the bounds goes
+/// on from.
 /// `None` when it runs out of `fuel` fires.
 pub(crate) fn enumerate(
     program: &Program,

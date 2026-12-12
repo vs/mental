@@ -1088,10 +1088,11 @@ fn fold_to_the_move_level_ends_a_run_at_a_pick_of_its_closing_node() {
 
 /// What L7 cut from the paths it walked: the paths; the activations that
 /// ended, each cut by the moves it closed; the activations still open at
-/// their path's end, which are not cut; the goal instances, each cut by its
-/// actor and port; each instance that fell in no static class, with its
-/// path; and the static activation and goal classes no instance fell in.
-#[derive(Debug, Default, PartialEq, Eq)]
+/// their path's end, which are not cut but must still be able to become a
+/// static class; the goal instances, each cut by its actor and port; each
+/// instance that fell in no static class, with its path; and the static
+/// activation and goal classes no instance fell in.
+#[derive(Default)]
 struct Cut {
     paths: u64,
     activations: u64,
@@ -1180,6 +1181,10 @@ fn sequential(duplicates: u32) -> Bounds {
 fn l7_static_classes_match_cut_runs() {
     let program = load(&report_jobs()).unwrap();
     let bounds = sequential(u32::from(std::env::var_os("RUN_SLOW_TESTS").is_some()));
+    let counts = match bounds.duplicates {
+        0 => (380, 1_964, 24, 1_105),
+        _ => (144_234, 1_029_832, 11_726, 398_678),
+    };
 
     let cut = cut_runs(&program, &bounds);
 
@@ -1188,6 +1193,7 @@ fn l7_static_classes_match_cut_runs() {
         bounds.duplicates, cut.paths, cut.activations, cut.open, cut.goals, cut.unreached
     );
     assert_eq!(cut.misfits, Vec::<String>::new());
+    assert_eq!((cut.paths, cut.activations, cut.open, cut.goals), counts);
     assert_eq!(
         cut.unreached,
         [id(
