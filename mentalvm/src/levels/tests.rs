@@ -329,6 +329,64 @@ fn an_open_activation_in_a_loop_is_tagged_with_the_classes_holding_its_moves() {
     assert_eq!(tags, vec![Some(Tag::Open(open.into())); 4]);
 }
 
+/// The same loop, ended after closing `b` and then `a`: the class lists
+/// them in the order the activation reaches their nodes, `a` first.
+#[test]
+fn an_ended_activation_takes_the_class_of_its_moves_in_activation_order() {
+    let nodes = ["l", "x", "a", "b"];
+    let edges = [
+        ("", "l"),
+        ("l", "x"),
+        ("x", "a"),
+        ("x", "b"),
+        ("a", "l"),
+        ("b", "l"),
+        ("l", ""),
+    ];
+    let program = work(&nodes, &edges, &["a", "b"], &[&["a"], &["b"], &["a", "b"]]);
+
+    let tags = activation_tags(&program, &through(&["l", "x", "b", "l", "x", "a"], None));
+
+    let both = id("t/level:activation/class:a-b");
+    assert_eq!(tags, vec![Some(Tag::Class(both)); 6]);
+}
+
+/// The loop `s` turns into `a` or leaves through `b`, and both moves hold
+/// `s`: each pass through `s` joins the move that closes next.
+#[test]
+fn a_step_on_a_node_two_moves_share_joins_the_one_that_closes_first() {
+    let nodes = ["s", "a", "b"];
+    let edges = [("", "s"), ("s", "a"), ("a", "s"), ("s", "b"), ("b", "")];
+    let mut program = work(&nodes, &edges, &["a", "b"], &[&["a", "b"]]);
+    let (_, moves) = program.ladder.flows.get_mut(&id(WORK)).unwrap();
+    for step in moves {
+        step.nodes.insert(id(&work_node("s")));
+    }
+
+    let tags = project(&program, &through(&["s", "a", "s", "b"], None));
+
+    let moves: Vec<BTreeSet<Id>> = tags.into_iter().map(|tags| tags.moves).collect();
+    let [a, b] =
+        ["a", "b"].map(|slug| BTreeSet::from([id(&format!("t/worker/beh:work/move:{slug}"))]));
+    assert_eq!(moves, [a.clone(), a, b.clone(), b]);
+}
+
+#[test]
+fn an_ended_activation_is_classed_without_its_support_moves() {
+    let nodes = ["a", "s"];
+    let edges = [("", "a"), ("a", "s"), ("s", "")];
+    let mut program = work(&nodes, &edges, &nodes, &[&["a"]]);
+    program
+        .ladder
+        .support
+        .insert(id("t/worker/beh:work/move:s"));
+
+    let tags = activation_tags(&program, &through(&nodes, None));
+
+    let a = id("t/level:activation/class:a");
+    assert_eq!(tags, vec![Some(Tag::Class(a)); 2]);
+}
+
 #[test]
 fn a_model_with_no_activation_level_tags_no_activation() {
     let nodes = ["a"];
@@ -367,11 +425,12 @@ fn goal_class(actor: &str, port: &str) -> StepClass {
     .expect("the test's goal class reads")
 }
 
-fn outcome_class(var: &str) -> StepClass {
+/// The outcome class of `var` written "done", over the goal class `goal`.
+fn outcome_class(var: &str, goal: &str) -> StepClass {
     serde_json::from_value(serde_json::json!({
         "id": format!("t/level:outcome/class:{var}-done"),
         "on": {"outcome": {"var": format!("t/var:{var}"), "state": {"literal": "done"}}},
-        "children": ["t/level:goal/class:client-work"],
+        "children": [format!("t/level:goal/class:{goal}")],
     }))
     .expect("the test's outcome class reads")
 }
@@ -402,12 +461,14 @@ fn a_goal_instance_takes_its_own_actor_s_goal_and_the_outcome_its_commit_writes(
         goal_class("other", "work"),
         goal_class("client", "other"),
         goal_class("client", "work"),
-        outcome_class("a"),
-        outcome_class("b"),
+        outcome_class("a", "client-work"),
+        outcome_class("b", "client-work"),
+        outcome_class("c", "other-work"),
     ]);
-    let mut steps = through(&["a", "a"], None);
+    let mut steps = through(&["a", "a", "a"], None);
     steps[0].events.push(commit("b", "running"));
     steps[1].events.push(commit("b", "done"));
+    steps[2].events.push(commit("a", "done"));
 
     let tags = project(&program, &steps);
 
@@ -421,6 +482,7 @@ fn a_goal_instance_takes_its_own_actor_s_goal_and_the_outcome_its_commit_writes(
         read,
         [
             (goal.clone(), Some(Tag::Open(open.into()))),
+            (goal.clone(), Some(Tag::Class(done.clone()))),
             (goal, Some(Tag::Class(done))),
         ]
     );
