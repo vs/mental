@@ -682,9 +682,13 @@ fn a_cached_answer_failing_on_changed_code_is_noted_and_asked_again() {
     let output = mentalc(&dir, &REPLAY).output().unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
-    let note = (stdout.lines())
-        .find(|line| line.starts_with("note: "))
-        .unwrap();
+    let mut lines = stdout.lines();
+    let no_subject = lines.next().unwrap();
+    assert!(
+        no_subject.starts_with("warning[levels-no-subject]"),
+        "{stdout}"
+    );
+    let note = lines.next().unwrap();
     assert!(
         note.starts_with(
             "note: the cached answer to the vocabulary task about `reports` fails its checks \
