@@ -1,8 +1,9 @@
-use mental_model::{TransitionFrom, Written};
+use mental_model::{EdgeWhen, TransitionFrom, Written};
 
 use crate::load::tests::report_jobs;
+use crate::load::{Decision, Does};
 use crate::load::{ModelFiles, load};
-use crate::step::tests::{Model, Run, id};
+use crate::step::tests::{JOBS, Model, Run, at, condition, id, node, send};
 use crate::step::{ActivationId, RowId, Sched, StepId};
 use crate::trace::render;
 
@@ -180,8 +181,9 @@ fn a_model_with_no_goal_level_tags_only_activations_and_moves() {
 
 const WORK: &str = "t/worker/port:work";
 
+/// The node `slug` of `WORK`'s behavior, named as the step names it.
 fn work_node(slug: &str) -> String {
-    format!("t/worker/beh:work/n:{slug}")
+    at(WORK, slug).to_string()
 }
 
 /// A program that runs nothing, whose ladder has the activation and move
@@ -385,6 +387,45 @@ fn an_ended_activation_is_classed_without_its_support_moves() {
 
     let a = id("t/level:activation/class:a");
     assert_eq!(tags, vec![Some(Tag::Class(a)); 2]);
+}
+
+/// `x` turns into `a` or `b`, and `a` sends through a port with no wire:
+/// the run halts at `a`, past the branch, so the activation stands there
+/// and can no longer become `b`'s class.
+#[test]
+fn an_activation_halted_past_a_branch_stands_at_the_node_it_halted_at() {
+    let nodes = ["x", "a", "b"];
+    let edges = [("", "x"), ("x", "a"), ("x", "b"), ("a", ""), ("b", "")];
+    let mut program = (Model::new().actor(WORK))
+        .flow(
+            WORK,
+            vec![
+                ("x", node(condition("t/worker/pred:p", Decision::Choose))),
+                ("a", node(send(JOBS))),
+                ("b", node(Does::Flush)),
+            ],
+            &[
+                ("start", "x", None),
+                ("x", "a", Some(EdgeWhen::True)),
+                ("x", "b", Some(EdgeWhen::False)),
+                ("a", "end", None),
+                ("b", "end", None),
+            ],
+        )
+        .0;
+    program.ladder = work(&nodes, &edges, &["a", "b"], &[&["a"], &["b"]]).ladder;
+    let mut run = Run::new(&program);
+
+    run.choose_all(&["send port:work", "data true", "move port:work"]);
+
+    let halted = run.steps.last().unwrap();
+    assert_eq!(halted.node, Some(id(&work_node("a"))));
+    assert_eq!(halted.stands_at, halted.node);
+    let a = id("t/level:activation/class:a");
+    assert_eq!(
+        activation_tags(&program, &run.steps),
+        vec![Some(Tag::Open([a].into())); 3]
+    );
 }
 
 #[test]

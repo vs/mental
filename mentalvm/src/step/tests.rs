@@ -723,6 +723,13 @@ fn end_acknowledges_the_message_it_held() {
         .choose_all(&["move port:run", "move port:run", "move port:run"]);
 
     assert_eq!(run.labels(), ["send port:create"]);
+    let stands_at: Vec<Option<Id>> = (run.steps[5..].iter())
+        .map(|step| step.stands_at.clone())
+        .collect();
+    assert_eq!(
+        stands_at,
+        [Some(at(RUN, "set")), Some(at(RUN, "commit")), None]
+    );
     insta::assert_snapshot!(run.trace(), @"
     1 send a1 api create: start m1 no row
     2 move a1 api create add: insert r1 status=PENDING <- order 1
