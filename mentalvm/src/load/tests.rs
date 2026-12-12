@@ -577,6 +577,19 @@ fn load_refuses_a_reached_move_no_class_or_support_names() {
 }
 
 #[test]
+fn load_accepts_a_reached_move_only_the_support_names() {
+    let mut files = report_jobs();
+    let child = ",\"children\":[\"reports/api/beh:create-report/move:callee-s-commit\"]";
+    replace(&mut files, STEP_CLASS, child, "");
+    let call = "3a7a95c8a757e01ecdfabff94f93422aaa76ac81adae4bfec8c7ab21d8bf356d\"}}";
+    let support = "3a7a95c8a757e01ecdfabff94f93422aaa76ac81adae4bfec8c7ab21d8bf356d\"},\
+                   \"support\":[\"reports/api/beh:create-report/move:callee-s-commit\"]}";
+    replace(&mut files, LEVEL, call, support);
+
+    load(&files).unwrap();
+}
+
+#[test]
 fn load_accepts_a_move_no_path_reaches_that_nothing_names() {
     let mut files = report_jobs();
     let flush = "\"to\":\"reports/worker/beh:requeue-stuck/n:callee-s-commit\",\"when\":\"done\"";
@@ -613,6 +626,19 @@ fn load_refuses_a_level_whose_id_names_another_kind() {
 
     assert_rebuild(&error, LEVEL, Some(line), Some("kind"));
     assert!(error.problem.contains("has the kind `goal`"), "{error}");
+}
+
+/// An activation class lists its moves in the order its activation
+/// closes them, which need not be the order of their names.
+#[test]
+fn load_accepts_activation_children_out_of_name_order() {
+    let mut files = report_jobs();
+    let worker = "reports/worker/beh:generate-report/move:callee-s-commit";
+    let named = format!("[\"{worker}-0\",\"{worker}-1\"]");
+    let swapped = format!("[\"{worker}-1\",\"{worker}-0\"]");
+    replace(&mut files, STEP_CLASS, &named, &swapped);
+
+    load(&files).unwrap();
 }
 
 #[test]
