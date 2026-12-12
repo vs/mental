@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::ops::Bound;
 
 use mental_model::{
-    Behavior, Change, ClassOn, Id, LevelKind, Move, StepClass, TransitionFrom, Written,
+    Behavior, Change, ClassOn, Id, LevelKind, Move, StandsFor, StepClass, TransitionFrom, Written,
     activation_order, can_become,
 };
 
@@ -174,7 +174,7 @@ fn goals(ladder: &Ladder, steps: &[Step], tags: &mut [Tags]) {
                 _ => None,
             })
             .flatten()
-            .find_map(|(var, _, to)| {
+            .find_map(|(var, _, to, _)| {
                 (outcomes.iter()).find(|class| {
                     matches!(&class.on, ClassOn::Outcome { var: of, state } if of == var && Some(state) == to.as_ref())
                 })
@@ -206,48 +206,50 @@ pub struct Breach {
 /// The run check of `step`, of a run of `program`: each transition it
 /// makes, each row's from that row's committed state and an illegal write
 /// included, must be in the changes of some class it can belong to at each
-/// level the model has: its move, the one closing at its node or else the
-/// ones holding it; the activation classes of its port holding that move;
-/// the goal class of the actor and port at the root of its `Sender` chain;
-/// and the outcome classes over that goal. A level where no class fits is
-/// not checked. It reads only the step, so search can run it on each one.
+/// level the model has: the moves holding the node of the write that made
+/// it, as a move's changes are those of the writes its nodes stand for;
+/// the activation classes of its port holding one of those moves; the goal
+/// class of the actor and port at the root of its `Sender` chain; and the
+/// outcome classes over that goal. A transition no class at a level fits
+/// is not checked there. It reads only the step, so search can run it on
+/// each one.
 pub(crate) fn run_check(program: &Program, step: &Step) -> Option<Breach> {
     let made = transitions(program, step);
     if made.is_empty() {
         return None;
     }
     let activation = (step.activation.as_ref()).expect("only an activation's step commits");
-    let node = (step.node.as_ref()).expect("an activation commits at a node, never as it starts");
     let ladder = &program.ladder;
     for &level in &ladder.kinds {
-        let holders = holders(ladder, level, activation, node);
-        let Some((class, _)) = holders.first() else {
-            continue;
-        };
-        let lacking = (made.iter()).find(|change| {
-            !(holders.iter()).any(|(_, changes)| {
+        for (change, by) in &made {
+            let holders = holders(ladder, level, activation, by);
+            let Some((class, _)) = holders.first() else {
+                continue;
+            };
+            let held = (holders.iter()).any(|(_, changes)| {
                 allows(&change.from, |from| {
                     changes.contains(&Change {
                         from: from.clone(),
-                        ..(*change).clone()
+                        ..change.clone()
                     })
                 })
-            })
-        });
-        if let Some(change) = lacking {
-            return Some(Breach {
-                level,
-                class: (*class).clone(),
-                change: change.clone(),
             });
+            if !held {
+                return Some(Breach {
+                    level,
+                    class: (*class).clone(),
+                    change: change.clone(),
+                });
+            }
         }
     }
     None
 }
 
 /// The transitions of the state variables with a machine that `step`
-/// makes: its commits, and the write that ended the run as illegal.
-fn transitions(program: &Program, step: &Step) -> Vec<Change> {
+/// makes, each with the write effect that made it: its commits, and the
+/// write that ended the run as illegal.
+fn transitions<'a>(program: &Program, step: &'a Step) -> Vec<(Change, &'a Id)> {
     let change = |var: &Id, from: &TransitionFrom, to: &Option<Written>| Change {
         var: var.clone(),
         from: from.clone(),
@@ -256,28 +258,28 @@ fn transitions(program: &Program, step: &Step) -> Vec<Change> {
     (step.events.iter())
         .flat_map(|event| match event {
             Event::Commit { changes, .. } => (changes.iter())
-                .map(|(var, from, to)| change(var, from, to))
+                .map(|(var, from, to, by)| (change(var, from, to), by))
                 .collect(),
-            Event::Outcome(Outcome::IllegalWrite { var, from, to, .. }) => {
-                vec![change(var, from, to)]
+            Event::Outcome(Outcome::IllegalWrite { var, from, to, by }) => {
+                vec![(change(var, from, to), by)]
             }
             _ => Vec::new(),
         })
-        .filter(|change| program.legal.contains_key(&change.var))
+        .filter(|(change, _)| program.legal.contains_key(&change.var))
         .collect()
 }
 
-/// The classes at `level` a step of `activation` at `node` can belong to,
-/// with their changes.
+/// The classes at `level` a transition of `activation` that the write
+/// effect `by` made can belong to, with their changes.
 fn holders<'a>(
     ladder: &'a Ladder,
     level: LevelKind,
     activation: &'a ActivationId,
-    node: &Id,
+    by: &Id,
 ) -> Vec<(&'a Id, &'a BTreeSet<Change>)> {
     let of = |class: &'a StepClass| (&class.id, &class.changes);
     match level {
-        LevelKind::Move => (moves_at(ladder, &activation.port, node).into_iter())
+        LevelKind::Move => (moves_of(ladder, &activation.port, by).into_iter())
             .map(|step| {
                 let changes = (ladder.move_changes.get(&step.id))
                     .expect("load gives the ladder each move's changes");
@@ -285,7 +287,7 @@ fn holders<'a>(
             })
             .collect(),
         LevelKind::Activation => {
-            let moves = moves_at(ladder, &activation.port, node);
+            let moves = moves_of(ladder, &activation.port, by);
             (ladder.classes.iter())
                 .filter(|class| {
                     matches!(&class.on, ClassOn::Activation { port } if *port == activation.port)
@@ -304,19 +306,18 @@ fn holders<'a>(
     }
 }
 
-/// The moves of `port` a step at `node` belongs to: the one closing there,
-/// or, at a node the write-run rule left inside a move, the ones holding it.
-fn moves_at<'a>(ladder: &'a Ladder, port: &Id, node: &Id) -> Vec<&'a Move> {
-    let (_, moves) = (ladder.flows.get(port))
+/// The moves of `port` holding a node that stands for the effect `by`.
+fn moves_of<'a>(ladder: &'a Ladder, port: &Id, by: &Id) -> Vec<&'a Move> {
+    let (behavior, moves) = (ladder.flows.get(port))
         .expect("load gives the ladder the behavior of each port an activation runs");
-    let closing: Vec<&Move> = (moves.iter()).filter(|step| step.closes == *node).collect();
-    if closing.is_empty() {
-        (moves.iter())
-            .filter(|step| step.nodes.contains(node))
-            .collect()
-    } else {
-        closing
-    }
+    let effect = StandsFor::Effect(by.clone());
+    let at: Vec<&Id> = (behavior.nodes.iter())
+        .filter(|node| node.stands_for == effect)
+        .map(|node| &node.id)
+        .collect();
+    (moves.iter())
+        .filter(|step| at.iter().any(|node| step.nodes.contains(*node)))
+        .collect()
 }
 
 /// `steps`, a run of `program`, folded to `level`: one line per instance
@@ -514,7 +515,7 @@ impl<'a> Folding<'a> {
         );
         let made: Vec<String> = (members.iter())
             .flat_map(|&index| transitions(self.program, &self.steps[index]))
-            .map(|change| {
+            .map(|(change, _)| {
                 format!(
                     "{} {}->{}",
                     slug(&change.var),

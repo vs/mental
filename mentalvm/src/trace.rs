@@ -46,9 +46,11 @@ pub enum Event {
         var: Option<Id>,
         to: Option<Written>,
     },
+    /// Each change of the row as its variable, from, to, and the write
+    /// effect that made it.
     Commit {
         row: RowId,
-        changes: Vec<(Id, TransitionFrom, Option<Written>)>,
+        changes: Vec<(Id, TransitionFrom, Option<Written>, Id)>,
     },
     /// The node raised instead of running.
     Raise(External),
@@ -290,7 +292,7 @@ impl Names {
             ),
             Event::Write { .. } => "write untracked".to_owned(),
             Event::Commit { row, changes } => {
-                let changes = (changes.iter()).fold(String::new(), |mut out, (var, was, to)| {
+                let changes = (changes.iter()).fold(String::new(), |mut out, (var, was, to, _)| {
                     let _ = write!(out, " {} {}->{}", slug(var), from(was), value(to.as_ref()));
                     out
                 });

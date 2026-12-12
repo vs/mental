@@ -1088,7 +1088,7 @@ impl Firing<'_> {
                     return Err(Box::new(Outcome::IllegalWrite { var, from, to, by }));
                 }
                 set(committed, &var, to.as_ref());
-                changes.push((var, from, to));
+                changes.push((var, from, to, by));
             }
             self.events.push(Event::Commit { row, changes });
         }

@@ -186,6 +186,11 @@ fn work_node(slug: &str) -> String {
     at(WORK, slug).to_string()
 }
 
+/// The effect the node `slug` of [`work`]'s behavior stands for.
+fn effect_of(slug: &str) -> String {
+    format!("t/unit:t/effect:{slug}")
+}
+
 /// A program that runs nothing, whose ladder has the activation and move
 /// levels of `WORK`: its behavior of the nodes `nodes` and the `edges`
 /// between them (`""` the start or the end), a move closing at each node
@@ -197,7 +202,7 @@ fn work(nodes: &[&str], edges: &[(&str, &str)], closes: &[&str], classes: &[&[&s
         "id": "t/worker/beh:work",
         "port": WORK,
         "nodes": (nodes.iter()).map(|slug| serde_json::json!({
-            "id": work_node(slug), "kind": "flush", "effect": format!("t/unit:t/effect:{slug}"),
+            "id": work_node(slug), "kind": "flush", "effect": effect_of(slug),
         })).collect::<Vec<_>>(),
         "edges": (edges.iter())
             .map(|(from, to)| serde_json::json!({"from": end(from), "to": end(to)}))
@@ -487,6 +492,7 @@ fn commit(var: &str, state: &str) -> Event {
             id(&format!("t/var:{var}")),
             TransitionFrom::Any,
             Some(Written::Literal(state.to_owned())),
+            id(&effect_of("a")),
         )],
     }
 }
@@ -546,15 +552,23 @@ fn change(from: &str, to: &str) -> Change {
     }
 }
 
-/// The commit of `changes` to the row `index` of [`work_activation`].
-fn commit_to(index: u32, changes: Vec<Change>) -> Event {
+/// The commit of `changes` to the row `index` of [`work_activation`], made
+/// by the write at the node `written_at` of [`work`].
+fn commit_to(index: u32, written_at: &str, changes: Vec<Change>) -> Event {
     Event::Commit {
         row: RowId(StepId {
             activation: work_activation(),
             index,
         }),
         changes: (changes.into_iter())
-            .map(|change| (change.var, change.from, change.to))
+            .map(|change| {
+                (
+                    change.var,
+                    change.from,
+                    change.to,
+                    id(&effect_of(written_at)),
+                )
+            })
             .collect(),
     }
 }
@@ -613,13 +627,16 @@ fn run_check_checks_each_row_s_transition() {
 
     let two_resets = doing(
         "a",
-        vec![commit_to(1, vec![reset.clone()]), commit_to(2, vec![reset])],
+        vec![
+            commit_to(1, "a", vec![reset.clone()]),
+            commit_to(2, "a", vec![reset]),
+        ],
     );
     let reset_and_stale = doing(
         "a",
         vec![
-            commit_to(1, vec![change("running", "pending")]),
-            commit_to(2, vec![stale.clone()]),
+            commit_to(1, "a", vec![change("running", "pending")]),
+            commit_to(2, "a", vec![stale.clone()]),
         ],
     );
 
@@ -645,9 +662,9 @@ fn run_check_reports_the_highest_failing_level() {
         var: id(STATUS),
         from: stale.from.clone(),
         to: stale.to.clone(),
-        by: id("t/unit:t/effect:a"),
+        by: id(&effect_of("a")),
     };
-    let resets = doing("a", vec![commit_to(1, vec![reset.clone()])]);
+    let resets = doing("a", vec![commit_to(1, "a", vec![reset.clone()])]);
     let overwrites = doing("a", vec![Event::Outcome(illegal)]);
 
     let only_the_outcome_holds = run_check(&program, &resets);
@@ -670,10 +687,10 @@ fn run_check_reports_the_highest_failing_level() {
 }
 
 /// A change from any state holds a commit from a state, never the insert
-/// of a new row; a variable with no machine is not checked; a node no
-/// move holds is checked from its goal up, and one a move holds without
-/// closing there, as the write-run rule makes, against that move; a
-/// redelivery commits nothing.
+/// of a new row; a variable with no machine is not checked; a write at a
+/// node no move holds is checked from its goal up, and one at a node a
+/// move holds without closing there, as the write-run rule makes, against
+/// that move; a redelivery commits nothing.
 #[test]
 fn run_check_passes_a_transition_its_classes_hold() {
     let claim = change("pending", "running");
@@ -691,15 +708,15 @@ fn run_check_passes_a_transition_its_classes_hold() {
         stands_at: None,
     };
 
-    let claims = doing("a", vec![commit_to(1, vec![claim.clone(), untracked])]);
-    let inserts = doing("a", vec![commit_to(1, vec![inserted.clone()])]);
+    let claims = doing("a", vec![commit_to(1, "a", vec![claim.clone(), untracked])]);
+    let inserts = doing("a", vec![commit_to(1, "a", vec![inserted.clone()])]);
     let held_from_the_goal_up =
         levelled([vec![claim.clone()], vec![claim.clone()], vec![], vec![]]);
     let mut merged = levelled([vec![claim.clone()], vec![claim.clone()], vec![], vec![]]);
     let (_, moves) = merged.ladder.flows.get_mut(&id(WORK)).unwrap();
     moves[0].nodes.insert(id(&work_node("b")));
-    let claims_at_b = doing("b", vec![commit_to(1, vec![claim.clone()])]);
-    let claims_in_the_move = doing("a", vec![commit_to(1, vec![claim.clone()])]);
+    let claims_at_b = doing("b", vec![commit_to(1, "b", vec![claim.clone()])]);
+    let claims_in_the_move = doing("a", vec![commit_to(1, "a", vec![claim.clone()])]);
 
     assert_eq!(run_check(&program, &claims), None);
     assert_eq!(
@@ -723,7 +740,7 @@ fn run_check_skips_a_level_with_no_class_and_checks_the_ones_below() {
     let claim = change("pending", "running");
     let mut program = levelled([vec![], vec![claim.clone()], vec![], vec![]]);
     (program.ladder.classes).retain(|class| !matches!(class.on, ClassOn::Outcome { .. }));
-    let claims = doing("a", vec![commit_to(1, vec![claim.clone()])]);
+    let claims = doing("a", vec![commit_to(1, "a", vec![claim.clone()])]);
 
     assert_eq!(
         run_check(&program, &claims),
@@ -750,10 +767,10 @@ fn two_moves(classes: [Vec<Change>; 2], moves: [Vec<Change>; 2]) -> Program {
 }
 
 #[test]
-fn run_check_takes_only_the_activation_classes_holding_the_step_s_move() {
+fn run_check_takes_only_the_activation_classes_holding_the_write_s_move() {
     let claim = change("pending", "running");
     let program = two_moves([vec![], vec![claim.clone()]], [vec![], vec![claim.clone()]]);
-    let claims = doing("a", vec![commit_to(1, vec![claim.clone()])]);
+    let claims = doing("a", vec![commit_to(1, "a", vec![claim.clone()])]);
 
     assert_eq!(
         run_check(&program, &claims),
@@ -761,27 +778,26 @@ fn run_check_takes_only_the_activation_classes_holding_the_step_s_move() {
     );
 }
 
-/// The move closing at a node holds a step there, not another move the
-/// write-run rule ran through it.
+/// An `UPDATE` writes without a pending write, so stage 6 closes a move
+/// there, while the transaction commits it at the flush after it, which
+/// lies in the next move: the write's move holds the commit.
 #[test]
-fn run_check_takes_the_move_closing_at_a_node_over_one_holding_it() {
+fn run_check_checks_a_commit_against_the_move_of_its_write() {
     let claim = change("pending", "running");
-    let mut program = two_moves(
-        [vec![claim.clone()], vec![claim.clone()]],
-        [vec![], vec![claim.clone()]],
-    );
+    let done = change("running", "done");
+    let nodes = ["c1", "f1", "c2"];
+    let edges = [("", "c1"), ("c1", "f1"), ("f1", "c2"), ("c2", "")];
+    let mut program = work(&nodes, &edges, &["c1", "c2"], &[&["c1", "c2"]]);
+    program.ladder.classes[0].changes = BTreeSet::from([claim.clone(), done.clone()]);
+    let move_id = |slug: &str| id(&format!("t/worker/beh:work/move:{slug}"));
+    (program.ladder.move_changes).insert(move_id("c1"), BTreeSet::from([claim.clone()]));
+    (program.ladder.move_changes).insert(move_id("c2"), BTreeSet::from([done]));
     let (_, moves) = program.ladder.flows.get_mut(&id(WORK)).unwrap();
-    moves[1].nodes.insert(id(&work_node("a")));
-    let claims = doing("a", vec![commit_to(1, vec![claim.clone()])]);
+    moves[1].nodes.insert(id(&work_node("f1")));
+    program.legal.insert(id(STATUS), BTreeSet::new());
+    let flush = doing("f1", vec![commit_to(1, "c1", vec![claim])]);
 
-    assert_eq!(
-        run_check(&program, &claims),
-        Some(Breach {
-            level: LevelKind::Move,
-            class: id("t/worker/beh:work/move:a"),
-            change: claim,
-        })
-    );
+    assert_eq!(run_check(&program, &flush), None);
 }
 
 /// F15: report-jobs' task, delivered, redelivered and delivered again: two

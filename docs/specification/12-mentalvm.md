@@ -77,12 +77,12 @@ A line's tags close it, after two spaces, from the top level down: `[outcome …
 
 The **run check** reads one step. Each transition the step makes of a state variable with a machine must be in the changes of a class the step can belong to, at each level the model has. Each row's transition runs from that row's own state, and the write an illegal write stopped counts. The classes are:
 
-- **Move:** the move closing at the step's node, or else the moves holding it.
-- **Activation:** the activation classes of its port that hold that move.
+- **Move:** the moves holding the node of the write that made the transition, as a move's changes are those of the writes its nodes stand for. A transaction commits at a flush, which may lie in a later move than an `UPDATE` it commits.
+- **Activation:** the activation classes of its port that hold one of those moves.
 - **Goal:** the goal at the root of its messages.
 - **Outcome:** the outcome classes over that goal.
 
-A level where no class fits is not checked. A failure names the highest level that fails, since every level below it fails too.
+A transition no class at a level fits is not checked there. A failure names the highest level that fails, since every level below it fails too.
 
 `mentalvm replay <run.json> --level <kind>` prints the trace folded to that level, in place of the trace: one line per instance, in the order of its first step. A redelivery is a step of no activation, so it appears only from the goal level up. Each line holds:
 
