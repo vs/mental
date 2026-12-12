@@ -48,7 +48,7 @@ mentalc/
     backend/replay.rs the replay backend: a file's answers, by role and subject     [edge: fs]
     mcp.rs            serve(reader: impl BufRead, writer: impl Write)
   build.rs            the build script: hashes the source into a pack's generator     [edge: fs]
-  prompts/            <name>.md templates (system, vocabulary, name, summarize, repair), embedded with include_str!
+  prompts/            <name>.md templates (system, vocabulary, name, summarize, step, charter, repair), embedded with include_str!
   prompts.lock        template -> (version, blake3 hash)
   tests/              cli.rs  mcp.rs  report_jobs.rs  run.rs  stage4.rs
 ```
