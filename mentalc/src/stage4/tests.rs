@@ -1,44 +1,48 @@
 use std::collections::BTreeSet;
 
-use mental_extract::Mechanical;
+use mental_extract::{Facts, Mechanical};
 use std::collections::BTreeMap;
 
 use mental_model::{
-    Anchor, Behavior, Charter, Code, Diagnostic, Id, Kind, Level, Lines, Name, Predicate,
-    StepClass, StepName, Summary, Term, jsonl,
+    Anchor, Behavior, Call, Charter, Code, Definition, Diagnostic, Entity, EntityKind, Id, Kind,
+    Level, Lines, Name, Predicate, Source, StepClass, StepName, Summary, Term, jsonl,
 };
 use proptest::prelude::*;
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
 use super::answer::{
-    CharterAnswer, NamesAnswer, StepAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer,
+    CharterAnswer, GroupAnswer, NamesAnswer, StepAnswer, SummaryAnswer, TermAnswer,
+    VocabularyAnswer,
 };
 use super::checks::tests::{
-    SOURCES, derived, id, reference_answers, reference_records, reference_terms,
+    SOURCES, derived, id, reference_answers, reference_components, reference_records,
+    reference_terms,
 };
 use super::checks::{Check, Failure, check_summary};
 use super::schema::schema;
 use super::task::{
-    LOCK, Named, Role, Task, key, render_charter, render_names, render_repair, render_steps,
-    render_summary, render_vocabulary, template,
+    LOCK, Named, Role, Task, key, render_charter, render_group, render_names, render_repair,
+    render_steps, render_summary, render_vocabulary, template,
 };
 use super::{Asker, Finished, Stage4};
 use crate::backend::Line;
 use crate::cache::canonical;
+use crate::stage6::Ladder;
 
 const ANCHORS: &str = include_str!("../../../examples/report-jobs/model/anchors.jsonl");
 const TERMS: &str = include_str!("../../../examples/report-jobs/model/term.jsonl");
 const README: &str = include_str!("../../../examples/report-jobs/README.md");
 const STEP_CLASSES: &str = include_str!("../../../examples/report-jobs/model/step_class.jsonl");
 const LEVELS: &str = include_str!("../../../examples/report-jobs/model/level.jsonl");
-const TEMPLATES: [(&str, &str); 7] = [
+const TEMPLATES: [(&str, &str); 8] = [
     ("system.md", include_str!("../../prompts/system.md")),
     ("vocabulary.md", include_str!("../../prompts/vocabulary.md")),
     ("name.md", include_str!("../../prompts/name.md")),
     ("summarize.md", include_str!("../../prompts/summarize.md")),
     ("step.md", include_str!("../../prompts/step.md")),
     ("charter.md", include_str!("../../prompts/charter.md")),
+    ("group.md", include_str!("../../prompts/group.md")),
     ("repair.md", include_str!("../../prompts/repair.md")),
 ];
 
@@ -78,6 +82,58 @@ fn levels() -> Vec<Level> {
         level.charter = None;
     }
     levels
+}
+
+/// report-jobs' facts that stage 4 reads: what each module holds and the
+/// calls between them.
+fn facts() -> Facts {
+    Facts {
+        entries: jsonl::read(include_str!(
+            "../../../examples/report-jobs/model/entry.jsonl"
+        ))
+        .unwrap(),
+        calls: jsonl::read(include_str!(
+            "../../../examples/report-jobs/model/call.jsonl"
+        ))
+        .unwrap(),
+        effects: jsonl::read(include_str!(
+            "../../../examples/report-jobs/model/effect.jsonl"
+        ))
+        .unwrap(),
+        stored: jsonl::read(include_str!(
+            "../../../examples/report-jobs/model/stored.jsonl"
+        ))
+        .unwrap(),
+        obligations: jsonl::read(include_str!(
+            "../../../examples/report-jobs/model/obligation.jsonl"
+        ))
+        .unwrap(),
+        flows: jsonl::read(include_str!(
+            "../../../examples/report-jobs/model/flow.jsonl"
+        ))
+        .unwrap(),
+        ..Facts::default()
+    }
+}
+
+/// report-jobs' default split, as stage 6 gives it: one unnamed component
+/// per module.
+fn components() -> Vec<Entity> {
+    let mut components = reference_components();
+    for component in &mut components {
+        component.name = None;
+    }
+    components
+}
+
+/// report-jobs' ladder as stage 6 gives it.
+fn ladder() -> Ladder {
+    Ladder {
+        levels: levels(),
+        classes: classes(),
+        components: components(),
+        warnings: Vec::new(),
+    }
 }
 
 /// The words report-jobs' goal and outcome names never say: its
@@ -165,6 +221,7 @@ fn every_schema_requires_every_field_and_has_no_integer() {
         schema::<SummaryAnswer>(),
         schema::<StepAnswer>(),
         schema::<CharterAnswer>(),
+        schema::<GroupAnswer>(),
     ];
     for schema in &schemas {
         assert_restricted(schema);
@@ -348,6 +405,7 @@ fn each_role_is_logged_with_its_templates_lock_line() {
         Role::Summarize,
         Role::Step,
         Role::Charter,
+        Role::Group,
         Role::Repair,
     ];
     let lines: Vec<String> = roles.into_iter().map(locked).collect();
@@ -372,10 +430,10 @@ fn a_lock_missing_a_template_or_naming_another_or_twice_is_stale() {
         stale(&without_repair.join("\n")),
         Err("repair.md has no lock line".to_owned())
     );
-    let extra = format!("{LOCK}group.md 1 00\n");
+    let extra = format!("{LOCK}other.md 1 00\n");
     assert_eq!(
         stale(&extra),
-        Err("group.md is locked but is no template".to_owned())
+        Err("other.md is locked but is no template".to_owned())
     );
     let twice = format!("{LOCK}{}\n", LOCK.lines().next().unwrap());
     assert_eq!(
@@ -522,7 +580,7 @@ fn a_names_answer_reads_each_name() {
 }
 
 /// A right answer of each kind and the path of an object in it.
-const ANSWERS: [(&str, &str); 5] = [
+const ANSWERS: [(&str, &str); 6] = [
     (
         r#"{"cases":[{"name":"n","guard":"","reaches":[]}]}"#,
         "/cases/0",
@@ -537,10 +595,29 @@ const ANSWERS: [(&str, &str); 5] = [
         "/names/0",
     ),
     (r#"{"readers":"r","question":"q"}"#, ""),
+    (
+        r#"{"components":[{"name":"n","modules":["m"]}]}"#,
+        "/components/0",
+    ),
 ];
-const FIELDS: [&str; 15] = [
-    "cases", "name", "guard", "reaches", "terms", "term", "sense", "path", "quote", "names", "id",
-    "text", "so_that", "readers", "question",
+const FIELDS: [&str; 17] = [
+    "cases",
+    "name",
+    "guard",
+    "reaches",
+    "terms",
+    "term",
+    "sense",
+    "path",
+    "quote",
+    "names",
+    "id",
+    "text",
+    "so_that",
+    "readers",
+    "question",
+    "components",
+    "modules",
 ];
 
 /// Whether `answer` reads as the answer of its kind, the kind of
@@ -551,7 +628,8 @@ fn reads(kind: usize, answer: Value) -> bool {
         1 => serde_json::from_value::<VocabularyAnswer>(answer).is_ok(),
         2 => serde_json::from_value::<NamesAnswer>(answer).is_ok(),
         3 => serde_json::from_value::<StepAnswer>(answer).is_ok(),
-        _ => serde_json::from_value::<CharterAnswer>(answer).is_ok(),
+        4 => serde_json::from_value::<CharterAnswer>(answer).is_ok(),
+        _ => serde_json::from_value::<GroupAnswer>(answer).is_ok(),
     }
 }
 
@@ -564,7 +642,7 @@ fn json_value() -> impl Strategy<Value = Value> {
     ];
     leaf.prop_recursive(4, 32, 4, |inner| {
         let key =
-            "(cases|terms|names|name|guard|reaches|term|sense|path|quote|id|text|so_that|readers|question|[a-z]{1,3})";
+            "(cases|terms|names|name|guard|reaches|term|sense|path|quote|id|text|so_that|readers|question|components|modules|[a-z]{1,3})";
         prop_oneof![
             prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
             prop::collection::btree_map(key, inner, 0..4)
@@ -576,7 +654,7 @@ fn json_value() -> impl Strategy<Value = Value> {
 proptest! {
     #[test]
     fn any_json_reads_as_an_answer_or_fails_without_panicking(
-        kind in 0..5usize,
+        kind in 0..6usize,
         answer in json_value(),
     ) {
         reads(kind, answer);
@@ -584,7 +662,7 @@ proptest! {
 
     #[test]
     fn an_unknown_field_is_always_turned_down(
-        kind in 0..5usize,
+        kind in 0..6usize,
         field in "[a-z_]{1,8}",
         nested: bool,
     ) {
@@ -603,8 +681,8 @@ fn stage() -> Stage4 {
     Stage4::new(
         &id("reports"),
         &anchored(),
-        &levels(),
-        &classes(),
+        &facts(),
+        &ladder(),
         &barrier(),
         &files(),
         Some(README),
@@ -748,9 +826,14 @@ fn the_second_round_holds_every_name_and_every_summary() {
     let childless = (classes.iter())
         .filter(|class| class.children.is_empty())
         .map(|class| render_steps(&[class], &[], &terms));
-    let mut expected: Vec<Task> = named.chain(summarized).chain(childless).collect();
+    let components = components();
+    let split: Vec<&Entity> = components.iter().collect();
+    let grouped = render_group(&split, &facts(), &terms);
+    let mut expected: Vec<Task> = (named.chain(summarized).chain(childless))
+        .chain([grouped])
+        .collect();
     expected.sort_by(|a, b| a.subject.cmp(&b.subject));
-    assert_eq!(expected.len(), 53 + 6 + 5);
+    assert_eq!(expected.len(), 53 + 6 + 5 + 1);
     assert_eq!(stage.ready_tasks(), expected);
 }
 
@@ -812,6 +895,7 @@ fn r5_the_reference_answers_pass_and_give_the_reference_records() {
         })
         .collect();
     assert_eq!(finished.terms, terms);
+    assert_eq!(finished.components, reference_components());
 }
 
 #[test]
@@ -838,7 +922,7 @@ fn a_failed_answer_becomes_a_repair_naming_the_check_and_assignment() {
     for failure in &accepted.failures {
         assert!(repair.slice.contains(&failure.message));
     }
-    assert_eq!(stage.ready_tasks().len(), 53 + 6 + 5);
+    assert_eq!(stage.ready_tasks().len(), 53 + 6 + 5 + 1);
 }
 
 #[test]
@@ -874,7 +958,7 @@ fn four_failures_give_summary_unchecked() {
     let last = fail_get_report(&mut stage, 4);
     let asked = stage.ready_tasks();
     assert!(!asked.iter().any(|task| task.subject == [id(GET_REPORT)]));
-    assert_eq!(asked.len(), 53 + 5 + 5);
+    assert_eq!(asked.len(), 53 + 5 + 5 + 1);
     let last = messages(&last).join("; ");
     assert_eq!(
         finish_rightly(stage).unwrap_err(),
@@ -1204,15 +1288,22 @@ fn a_stage_with_nothing_to_name_or_summarize_asks_nothing() {
     derived.predicates.clear();
     derived.moves.clear();
     let barrier = BTreeSet::new();
-    let summarized = Stage4::new(&id("reports"), &derived, &[], &[], &barrier, &files(), None);
+    let ladder = Ladder {
+        levels: Vec::new(),
+        classes: Vec::new(),
+        components: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let (system, facts) = (id("reports"), Facts::default());
+    let summarized = Stage4::new(&system, &derived, &facts, &ladder, &barrier, &files(), None);
     assert_eq!(summarized.ready_tasks().len(), 1);
     derived.behaviors.clear();
-    let stage = Stage4::new(&id("reports"), &derived, &[], &[], &barrier, &files(), None);
+    let stage = Stage4::new(&system, &derived, &facts, &ladder, &barrier, &files(), None);
     assert_eq!(stage.ready_tasks(), []);
     let finished = stage.finish(Asker::Build).unwrap();
     assert!(finished.names.is_empty() && finished.summaries.is_empty());
     assert!(finished.steps.is_empty() && finished.charters.is_empty());
-    assert_eq!(finished.terms, []);
+    assert_eq!((finished.terms, finished.components), (vec![], vec![]));
 }
 
 /// Stage 4 of report-jobs whose cached vocabulary failed its recheck for
@@ -1272,7 +1363,7 @@ fn four_failing_additions_settle_the_vocabulary_on_its_kept_terms() {
     let roles: BTreeSet<Role> = stage.ready_tasks().iter().map(|task| task.role).collect();
     assert_eq!(
         roles,
-        BTreeSet::from([Role::Name, Role::Summarize, Role::Step])
+        BTreeSet::from([Role::Name, Role::Summarize, Role::Step, Role::Group])
     );
     let finished = finish_rightly(stage).unwrap();
     let call = canonical(&own).1;
@@ -1817,5 +1908,316 @@ fn charter_unchecked_after_three_repairs() {
             Code::CharterUnchecked,
             &last.join("; ")
         )]
+    );
+}
+
+const APP_API: &str = "reports/component:app-api";
+const APP_MODELS: &str = "reports/component:app-models";
+
+/// The group answer giving each of `boxes`, a name and its modules.
+fn group(boxes: &[(&str, &[&str])]) -> Value {
+    let given: Vec<Value> = (boxes.iter())
+        .map(|(name, modules)| json!({"name": name, "modules": modules}))
+        .collect();
+    json!({"components": given})
+}
+
+/// report-jobs' reference boxes, with `changed` in place of the box of
+/// its first module.
+fn reference_group_but(changed: (&str, &[&str])) -> Value {
+    let mut boxes: Vec<(&str, &[&str])> = vec![
+        ("Report routes", &["app.api"]),
+        ("Retry command", &["app.cli"]),
+        ("Report and order tables", &["app.models"]),
+        ("Report worker tasks", &["app.tasks"]),
+    ];
+    let at = (boxes.iter())
+        .position(|(_, modules)| modules[0] == changed.1[0])
+        .unwrap();
+    boxes[at] = changed;
+    group(&boxes)
+}
+
+/// Answers the group task of `stage` with `answer`; the failures.
+fn answer_group(stage: &mut Stage4, answer: &Value) -> Vec<String> {
+    let task = ready(stage, APP_API);
+    messages(&stage.accept(&task, answer).failures)
+}
+
+/// The group task shows the default split, each module's component, and
+/// no call edge, as report-jobs' handlers call no function of another
+/// module; it is asked once per build unit with the names, of the strong
+/// model.
+#[test]
+fn group_task_shows_the_default_split() {
+    let stage = named_stage();
+    let task = ready(&stage, APP_API);
+    let ids = ["group", APP_API, "reports/component:app-cli", APP_MODELS];
+    let ids = [&ids[..], &["reports/component:app-tasks"]].concat();
+    assert_eq!(
+        (task.role, task.key.as_str(), task.model),
+        (Role::Group, key(&ids).as_str(), "claude-sonnet-5-5")
+    );
+    assert!(task.slice.contains(
+        r#"{"id":"reports/component:app-models","kind":{"component":{"unit":"reports/unit:reports","modules":["app.models"]}}}"#
+    ));
+    insta::assert_snapshot!(rendered(&task));
+}
+
+/// A call between two modules of the split is an edge, shown once; a call
+/// within one module, or to or from a module outside the split, is none.
+#[test]
+fn group_task_shows_each_call_between_two_modules_once() {
+    let call = |n: usize, from: &str, to: &str| Call {
+        id: id(&format!("reports/unit:reports/call:c{n}")),
+        from: Definition {
+            module: from.to_owned(),
+            name: "f".to_owned(),
+        },
+        to: Definition {
+            module: to.to_owned(),
+            name: "g".to_owned(),
+        },
+        sites: BTreeSet::new(),
+        source: Source::Extractor,
+    };
+    let facts = Facts {
+        calls: vec![
+            call(1, "app.api", "app.models"),
+            call(2, "app.api", "app.models"),
+            call(3, "app.api", "app.api"),
+            call(4, "app.api", "app.db"),
+            call(5, "app.db", "app.api"),
+            call(6, "app.tasks", "app.cli"),
+        ],
+        ..facts()
+    };
+    let components = components();
+    let split: Vec<&Entity> = components.iter().collect();
+    let task = render_group(&split, &facts, &reference_terms());
+    let calls = (task.slice.split("<calls>\n").nth(1))
+        .and_then(|rest| rest.split("</calls>").next())
+        .unwrap();
+    assert_eq!(
+        calls,
+        "{\"from\":\"app.api\",\"to\":\"app.models\"}\n{\"from\":\"app.tasks\",\"to\":\"app.cli\"}\n"
+    );
+}
+
+/// Stage 6 makes only components; an entity of another kind in the split
+/// is a bug.
+#[test]
+#[should_panic(expected = "stage 6 makes only components")]
+fn a_component_of_another_kind_panics_naming_the_invariant() {
+    let system: Entity =
+        serde_json::from_value(json!({"id": "reports", "kind": "system"})).unwrap();
+    render_group(&[&system], &facts(), &reference_terms());
+}
+
+/// A passing answer that merges two modules gives one box under the ID of
+/// its first module, named, its call the answer's hash.
+#[test]
+fn group_answer_merging_two_modules_gives_one_component() {
+    let mut stage = named_stage();
+    let merged = group(&[
+        ("Report routes and retry command", &["app.cli", "app.api"]),
+        ("Report and order tables", &["app.models"]),
+        ("Report worker tasks", &["app.tasks"]),
+    ]);
+    assert_eq!(answer_group(&mut stage, &merged), Vec::<String>::new());
+    let finished = finish_rightly(stage).unwrap();
+    let call = canonical(&merged).1;
+    let component = |at: &str, modules: &[&str], text: &str| Entity {
+        id: id(at),
+        kind: EntityKind::Component {
+            unit: id("reports/unit:reports"),
+            modules: modules.iter().map(|m| (*m).to_owned()).collect(),
+        },
+        name: Some(Name {
+            text: text.to_owned(),
+            call: call.clone(),
+        }),
+    };
+    assert_eq!(
+        finished.components,
+        [
+            component(
+                APP_API,
+                &["app.api", "app.cli"],
+                "Report routes and retry command"
+            ),
+            component(APP_MODELS, &["app.models"], "Report and order tables"),
+            component(
+                "reports/component:app-tasks",
+                &["app.tasks"],
+                "Report worker tasks"
+            ),
+        ]
+    );
+}
+
+/// F11: an answer that leaves a module out goes back as a repair, whose
+/// right answer gives the reference's components.
+#[test]
+fn group_answer_leaving_a_module_out_is_repaired() {
+    let mut stage = named_stage();
+    let task = ready(&stage, APP_API);
+    let short = group(&[
+        ("Report routes", &["app.api"]),
+        ("Report and order tables", &["app.models"]),
+        ("Report worker tasks", &["app.tasks"]),
+    ]);
+    let accepted = stage.accept(&task, &short);
+    assert_eq!(accepted.items, []);
+    assert_eq!(
+        messages(&accepted.failures),
+        [
+            "IDs: the answer leaves out the module `app.cli`; put every module the task lists in \
+          one box"
+        ]
+    );
+    let repair = ready(&stage, APP_API);
+    let rendered = render_repair(&task, &short, &accepted.failures);
+    assert_eq!(
+        repair,
+        Task {
+            tries: 1,
+            ..rendered
+        }
+    );
+    let right = right(&repair);
+    let accepted = stage.accept(&repair, &right);
+    assert_eq!(accepted.items, [(task.key, right)]);
+    let finished = finish_rightly(stage).unwrap();
+    assert_eq!(finished.components, reference_components());
+}
+
+/// F11: a module in two boxes, or twice in one, is repaired.
+#[test]
+fn group_answer_putting_a_module_in_two_boxes_is_repaired() {
+    let mut stage = named_stage();
+    let twice = reference_group_but(("Report routes", &["app.api", "app.cli"]));
+    assert_eq!(
+        answer_group(&mut stage, &twice),
+        ["IDs: the answer lists the module `app.cli` 2 times; put each module in exactly one box"]
+    );
+    let doubled = reference_group_but(("Report routes", &["app.api", "app.api"]));
+    assert_eq!(
+        answer_group(&mut stage, &doubled),
+        ["IDs: the answer lists the module `app.api` 2 times; put each module in exactly one box"]
+    );
+}
+
+/// F11: a module the task does not list, and a box with no module, are
+/// repaired.
+#[test]
+fn group_answer_naming_an_unknown_module_is_repaired() {
+    let mut stage = named_stage();
+    let unknown = reference_group_but(("Report routes", &["app.api", "app.nowhere"]));
+    assert_eq!(
+        answer_group(&mut stage, &unknown),
+        [
+            "IDs: the answer lists the module `app.nowhere`, which the task does not list; put \
+          only the modules it lists in boxes"
+        ]
+    );
+    let mut empty = reference_group_but(("Report routes", &["app.api"]));
+    let boxes = empty["components"].as_array_mut().unwrap();
+    boxes.push(json!({"name": "Nothing", "modules": []}));
+    assert_eq!(
+        answer_group(&mut stage, &empty),
+        ["IDs: the box `Nothing` holds no module; give each box a module"]
+    );
+}
+
+/// F11: a box whose name says a phrase its modules never touch is
+/// repaired: no module of `app.models` retries.
+#[test]
+fn group_box_name_failing_name_truth_is_repaired() {
+    let mut stage = named_stage();
+    let wrong = reference_group_but(("Retry tables", &["app.models"]));
+    assert_eq!(
+        answer_group(&mut stage, &wrong),
+        [format!(
+            "names: the name `Retry tables` of `{APP_MODELS}` says `retry`, which the record \
+             does not read, write or reach; name only what it touches"
+        )]
+    );
+    let nameless = reference_group_but(("42", &["app.models"]));
+    assert_eq!(
+        answer_group(&mut stage, &nameless),
+        [format!(
+            "names: the name `42` of `{APP_MODELS}` has no ASCII letter; name the record in words"
+        )]
+    );
+}
+
+/// Two boxes splitting the modules of one default component, which share
+/// a slug, would take one ID, and are repaired; each build unit is grouped
+/// by its own task, about its own modules.
+#[test]
+fn each_build_unit_is_grouped_alone_and_a_shared_slug_stays_in_one_box() {
+    let component = |at: &str, unit: &str, modules: &[&str]| Entity {
+        id: id(at),
+        kind: EntityKind::Component {
+            unit: id(unit),
+            modules: modules.iter().map(|m| (*m).to_owned()).collect(),
+        },
+        name: None,
+    };
+    let ladder = Ladder {
+        components: vec![
+            component(APP_API, "reports/unit:reports", &["app.api", "app_api"]),
+            component(APP_MODELS, "reports/unit:reports", &["app.models"]),
+            component("reports/component:jobs", "reports/unit:other", &["jobs"]),
+        ],
+        ..ladder()
+    };
+    let mut stage = Stage4::new(
+        &id("reports"),
+        &anchored(),
+        &facts(),
+        &ladder,
+        &barrier(),
+        &files(),
+        Some(README),
+    );
+    stage.accept(&stage.ready_tasks()[0], &vocabulary());
+    let other = ready(&stage, "reports/component:jobs");
+    assert!(other.slice.contains(r#""modules":["jobs"]"#));
+    assert!(!other.slice.contains("app.api"));
+    let split = group(&[
+        ("Report routes", &["app.api"]),
+        ("Report routing", &["app_api"]),
+        ("Report and order tables", &["app.models"]),
+    ]);
+    assert_eq!(
+        answer_group(&mut stage, &split),
+        [format!(
+            "IDs: the boxes `Report routes` and `Report routing` both take the ID `{APP_API}`, as \
+             `app.api` and `app_api` share a slug; put them in one box"
+        )]
+    );
+    let joined = group(&[
+        ("Report routes", &["app_api", "app.api"]),
+        ("Report and order tables", &["app.models"]),
+    ]);
+    assert_eq!(answer_group(&mut stage, &joined), Vec::<String>::new());
+}
+
+/// F11: after 3 repairs the group is unchecked, and the build fails with
+/// `group-unchecked` on the unit's first component.
+#[test]
+fn group_unchecked_after_three_repairs() {
+    let mut stage = named_stage();
+    let short = group(&[("Report routes", &["app.api"])]);
+    let mut last = Vec::new();
+    for _ in 0..4 {
+        last = answer_group(&mut stage, &short);
+    }
+    assert_eq!(last.len(), 3);
+    assert_eq!(
+        finish_rightly(stage).unwrap_err(),
+        [unchecked(APP_API, Code::GroupUnchecked, &last.join("; "))]
     );
 }

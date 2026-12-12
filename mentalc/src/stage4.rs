@@ -11,32 +11,33 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mental_extract::Mechanical;
+use mental_extract::{Facts, Mechanical};
 use mental_model::{
-    Anchor, Charter, ClassOn, Code, Diagnostic, Id, Kind, Level, LevelKind, Name, Predicate,
-    StepClass, StepName, Summary, Term,
+    Anchor, Charter, ClassOn, Code, Diagnostic, Entity, EntityKind, Id, Kind, Level, LevelKind,
+    Name, Predicate, StepClass, StepName, Summary, Term,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use answer::{
-    CharterAnswer, Given, NameAnswer, NamesAnswer, StepAnswer, StepNameAnswer, SummaryAnswer,
-    TermAnswer, VocabularyAnswer,
+    CharterAnswer, Given, GroupAnswer, NameAnswer, NamesAnswer, StepAnswer, StepNameAnswer,
+    SummaryAnswer, TermAnswer, VocabularyAnswer,
 };
 pub use checks::{Check, Failure};
 use checks::{
-    Phrases, check_barrier, check_name, check_summary, check_terms, class_footprint, failure,
-    footprint, holding,
+    Phrases, check_barrier, check_name, check_summary, check_terms, class_footprint,
+    component_footprint, failure, footprint, holding,
 };
 pub(crate) use checks::{barrier_words, own_slug};
 pub(crate) use task::template;
 use task::{
-    Named, render_charter, render_names, render_repair, render_steps, render_summary,
-    render_vocabulary,
+    Named, component, render_charter, render_group, render_names, render_repair, render_steps,
+    render_summary, render_vocabulary,
 };
 pub use task::{Role, Task};
 
 use crate::cache::canonical;
+use crate::stage6::Ladder;
 
 /// The repairs a unit is asked after its first answer fails (specification
 /// 9.2), so a unit gets 4 answers at most.
@@ -45,20 +46,24 @@ const REPAIRS: usize = 3;
 const OPEN: &str = "accept and fail take a task of ready_tasks, while its unit is open";
 
 /// Stage 4 of one system as rounds of tasks (specification 9.3): the
-/// vocabulary alone, then every name and summary, each step class's name
-/// once its children are named, and each level's charter once its classes
-/// are, each failed answer asked again as its unit's repair in the next
-/// round. It calls nothing: a driver asks each round's tasks, hands each
+/// vocabulary alone, then every name and summary and each build unit's
+/// group, each step class's name once its children are named, and each
+/// level's charter once its classes are, each failed answer asked again
+/// as its unit's repair in the next round. It calls nothing: a driver asks each round's tasks, hands each
 /// answer to [`Stage4::accept`] and keeps the items it returns, and hands
 /// each cached answer to [`Stage4::recheck`].
 #[derive(Clone)]
 pub struct Stage4 {
     system: Id,
     derived: Mechanical,
+    /// Stage 2's facts, which tell what each module holds and calls.
+    facts: Facts,
     /// Stage 6's levels, without charters.
     levels: Vec<Level>,
     /// Stage 6's step classes, unnamed.
     classes: Vec<StepClass>,
+    /// Stage 6's default split, unnamed.
+    components: Vec<Entity>,
     /// The words a goal's or an outcome's name never says.
     barrier: BTreeSet<String>,
     files: Vec<(String, String)>,
@@ -69,7 +74,8 @@ pub struct Stage4 {
     kept: Vec<TermAnswer>,
     /// Each unit under the ID it is about: the system for the vocabulary, a
     /// behavior for its summary, a step class for its step name, a level
-    /// for its charter, and a record for its name.
+    /// for its charter, a build unit's first component for its group, and
+    /// a record for its name.
     units: BTreeMap<Id, Unit>,
     /// Set with the names' units, once the vocabulary is accepted.
     phrases: Option<Phrases>,
@@ -104,6 +110,8 @@ enum Item {
     Name(Name),
     Step(StepName),
     Charter(Charter),
+    /// A build unit's components, named.
+    Group(Vec<Entity>),
 }
 
 /// A unit's item when its answer passed, or else what failed.
@@ -130,7 +138,7 @@ pub enum Asker {
 }
 
 /// Stage 4's records once every unit is accepted, each map in ID order and
-/// the terms in ID order too, with its warnings.
+/// the terms and the components in ID order too, with its warnings.
 #[derive(Debug)]
 pub struct Finished {
     pub names: BTreeMap<Id, Name>,
@@ -138,21 +146,24 @@ pub struct Finished {
     pub charters: BTreeMap<Id, Charter>,
     pub summaries: BTreeMap<Id, Summary>,
     pub terms: Vec<(Term, Anchor)>,
+    /// Every build unit's components, named, in place of stage 6's split.
+    pub components: Vec<Entity>,
     pub warnings: Vec<Diagnostic>,
 }
 
 impl Stage4 {
-    /// Stage 4 of `system`, whose stage 3 is `derived` and stage 6's levels
-    /// `levels` and step classes `classes`, with `barrier`, the words a
-    /// goal's or an outcome's name never says, `files`, each a path and its
-    /// text, and its README. It asks nothing when `derived` has no record
-    /// to name and no behavior to summarize, as a vocabulary would then be
-    /// the glossary of nothing.
+    /// Stage 4 of `system`, whose stage 2 found `facts`, stage 3 is
+    /// `derived` and stage 6 `ladder`, with `barrier`, the words a goal's or
+    /// an outcome's name never says, `files`, each a path and its text, and
+    /// its README. It asks nothing when `derived` has no record to name and
+    /// no behavior to summarize, as a vocabulary would then be the glossary
+    /// of nothing; a module that holds a flow or a stored class makes a
+    /// record to name, so no component is then left to group.
     pub fn new(
         system: &Id,
         derived: &Mechanical,
-        levels: &[Level],
-        classes: &[StepClass],
+        facts: &Facts,
+        ladder: &Ladder,
         barrier: &BTreeSet<String>,
         files: &[(String, String)],
         readme: Option<&str>,
@@ -165,8 +176,10 @@ impl Stage4 {
         Stage4 {
             system: system.clone(),
             derived: derived.clone(),
-            levels: levels.to_vec(),
-            classes: classes.to_vec(),
+            facts: facts.clone(),
+            levels: ladder.levels.clone(),
+            classes: ladder.classes.clone(),
+            components: ladder.components.clone(),
             barrier: barrier.clone(),
             files: files.to_vec(),
             readme: readme.map(str::to_owned),
@@ -260,6 +273,7 @@ impl Stage4 {
                 self.accept_names(task, answer, given, Stage4::check_step)
             }
             Some(Kind::Level) => self.accept_charter(subject, answer),
+            Some(Kind::Component) => self.accept_group(subject, answer),
             Some(_) => {
                 let given = read::<NamesAnswer>(answer).map(|names| names.names);
                 self.accept_names(task, answer, given, Stage4::check_record_name)
@@ -334,8 +348,9 @@ impl Stage4 {
     /// # Errors
     ///
     /// One `term-unchecked`, `summary-unchecked`, `step-unchecked`,
-    /// `charter-unchecked` or `name-unchecked` per unit that failed its last
-    /// repair, naming how `asker` asks it anew, with the warnings.
+    /// `charter-unchecked`, `group-unchecked` or `name-unchecked` per unit
+    /// that failed its last repair, naming how `asker` asks it anew, with
+    /// the warnings.
     ///
     /// # Panics
     ///
@@ -347,6 +362,7 @@ impl Stage4 {
             charters: BTreeMap::new(),
             summaries: BTreeMap::new(),
             terms: Vec::new(),
+            components: Vec::new(),
             warnings: self.warnings,
         };
         let mut unchecked = Vec::new();
@@ -356,6 +372,7 @@ impl Stage4 {
                 Some(Kind::Behavior) => Code::SummaryUnchecked,
                 Some(Kind::StepClass) => Code::StepUnchecked,
                 Some(Kind::Level) => Code::CharterUnchecked,
+                Some(Kind::Component) => Code::GroupUnchecked,
                 Some(_) => Code::NameUnchecked,
             };
             match state {
@@ -371,6 +388,9 @@ impl Stage4 {
                 }
                 State::Accepted(Item::Charter(charter)) => {
                     finished.charters.insert(id, charter);
+                }
+                State::Accepted(Item::Group(components)) => {
+                    finished.components.extend(components);
                 }
                 State::Unchecked(last) => {
                     let anew = match asker {
@@ -397,6 +417,7 @@ impl Stage4 {
             }
         }
         finished.terms.sort_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+        finished.components.sort_by(|a, b| a.id.cmp(&b.id));
         if unchecked.is_empty() {
             Ok(finished)
         } else {
@@ -475,9 +496,10 @@ impl Stage4 {
     }
 
     /// Opens a unit for the name of each entity, port, state variable,
-    /// predicate and move, for the summary of each behavior, for the step
-    /// name of each step class with no children, and for the charter of
-    /// each level with no classes, with `terms` as their glossary.
+    /// predicate and move, for the summary of each behavior, for the group
+    /// of each build unit's components, for the step name of each step
+    /// class with no children, and for the charter of each level with no
+    /// classes, with `terms` as their glossary.
     fn open_named(&mut self, terms: &[(Term, Anchor)]) {
         let terms: Vec<Term> = terms.iter().map(|(term, _)| term.clone()).collect();
         let derived = &self.derived;
@@ -489,7 +511,17 @@ impl Stage4 {
             let task = render_summary(behavior, derived, &terms);
             (behavior.id.clone(), Unit::new(task))
         });
-        self.units.extend(names.chain(summaries));
+        let units: BTreeSet<&Id> = (self.components.iter())
+            .map(|entity| component(entity).0)
+            .collect();
+        let groups: Vec<(Id, Unit)> = (units.into_iter())
+            .map(|unit| {
+                let split = self.split(unit);
+                let task = render_group(&split, &self.facts, &terms);
+                (split[0].id.clone(), Unit::new(task))
+            })
+            .collect();
+        self.units.extend(names.chain(summaries).chain(groups));
         self.phrases = Some(Phrases::new(&terms, derived));
         self.glossary = terms;
         self.open_ready();
@@ -535,7 +567,9 @@ impl Stage4 {
                 name: &step.text,
                 so_that: Some(&step.so_that),
             }),
-            State::Accepted(Item::Terms(_) | Item::Summary(_) | Item::Charter(_))
+            State::Accepted(
+                Item::Terms(_) | Item::Summary(_) | Item::Charter(_) | Item::Group(_),
+            )
             | State::Asking(_)
             | State::Unchecked(_) => None,
         }
@@ -614,6 +648,114 @@ impl Stage4 {
         let unit = self.units.get_mut(level).expect(OPEN);
         unit.settle(answer.clone(), checked, &mut accepted);
         accepted
+    }
+
+    /// The default components of the build unit `unit`, in ID order.
+    fn split(&self, unit: &Id) -> Vec<&Entity> {
+        (self.components.iter())
+            .filter(|&entity| component(entity).0 == unit)
+            .collect()
+    }
+
+    /// Checks `answer`, the group of the build unit whose first component
+    /// is `first`, and settles its unit.
+    fn accept_group(&mut self, first: &Id, answer: &Value) -> Accepted {
+        let checked = read::<GroupAnswer>(answer)
+            .and_then(|group| self.check_group(first, &group, &canonical(answer).1));
+        let mut accepted = Accepted::default();
+        let unit = self.units.get_mut(first).expect(OPEN);
+        unit.settle(answer.clone(), checked, &mut accepted);
+        accepted
+    }
+
+    /// The components `given` makes of the build unit whose first default
+    /// component is `first`, each named, its call `call`, when its boxes
+    /// hold every module of the unit's split once and no other, each box
+    /// takes the ID of its first module's default component, no ID twice,
+    /// and each name says only what its box's modules touch.
+    fn check_group(&self, first: &Id, given: &GroupAnswer, call: &str) -> Verdict {
+        let unit = (self.components.iter())
+            .find(|entity| entity.id == *first)
+            .map(|entity| component(entity).0)
+            .expect("a group unit is about the first component of a build unit");
+        let listed: BTreeMap<&str, &Id> = (self.split(unit).into_iter())
+            .flat_map(|entity| {
+                (component(entity).1.iter()).map(|module| (module.as_str(), &entity.id))
+            })
+            .collect();
+        let mut counts: BTreeMap<&str, usize> = listed.keys().map(|&module| (module, 0)).collect();
+        let mut failures = Vec::new();
+        for boxed in &given.components {
+            if boxed.modules.is_empty() {
+                let message = format_args!(
+                    "the box `{}` holds no module; give each box a module",
+                    boxed.name
+                );
+                failures.push(failure(Check::Ids, None, message));
+            }
+            for module in &boxed.modules {
+                if let Some(count) = counts.get_mut(module.as_str()) {
+                    *count += 1;
+                } else {
+                    let message = format_args!(
+                        "the answer lists the module `{module}`, which the task does not list; \
+                         put only the modules it lists in boxes"
+                    );
+                    failures.push(failure(Check::Ids, None, message));
+                }
+            }
+        }
+        for (module, count) in counts {
+            let message = match count {
+                0 => format!(
+                    "the answer leaves out the module `{module}`; put every module the task \
+                     lists in one box"
+                ),
+                1 => continue,
+                _ => format!(
+                    "the answer lists the module `{module}` {count} times; put each module in \
+                     exactly one box"
+                ),
+            };
+            failures.push(failure(Check::Ids, None, format_args!("{message}")));
+        }
+        if !failures.is_empty() {
+            return Err(failures);
+        }
+        let phrases = (self.phrases.as_ref()).expect("groups are asked once the vocabulary is");
+        let mut taken: BTreeMap<&Id, (&str, &str)> = BTreeMap::new();
+        let mut components = Vec::new();
+        for boxed in &given.components {
+            let module = (boxed.modules.iter().min()).expect("each box holds a module, as checked");
+            let id = listed[module.as_str()];
+            if let Some((other, its)) = taken.insert(id, (&boxed.name, module)) {
+                let message = format_args!(
+                    "the boxes `{other}` and `{}` both take the ID `{id}`, as `{its}` and \
+                     `{module}` share a slug; put them in one box",
+                    boxed.name
+                );
+                failures.push(failure(Check::Ids, None, message));
+                continue;
+            }
+            let modules: BTreeSet<String> = boxed.modules.iter().cloned().collect();
+            let touched = component_footprint(id, &modules, &self.facts, &self.derived);
+            failures.extend(check_name(id, &boxed.name, phrases, &touched).err());
+            components.push(Entity {
+                id: id.clone(),
+                kind: EntityKind::Component {
+                    unit: unit.clone(),
+                    modules,
+                },
+                name: Some(Name {
+                    text: boxed.name.clone(),
+                    call: call.to_owned(),
+                }),
+            });
+        }
+        if !failures.is_empty() {
+            return Err(failures);
+        }
+        Ok(Item::Group(components))
     }
 
     /// Splits `given`, read from `answer`, the names of the records or

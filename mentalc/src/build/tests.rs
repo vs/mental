@@ -87,13 +87,16 @@ fn reference<T: DeserializeOwned + Serialize + Ord>(name: &str) -> Vec<T> {
 }
 
 /// Stage 4's records, written into report-jobs' stage 3 records, give the
-/// files of its reference, with stage 5's actors among the entities.
+/// files of its reference, with stage 5's actors and stage 4's components
+/// among the entities.
 #[test]
 fn a_finished_stage_four_writes_the_reference_files() {
     let (actors, entities): (Vec<Entity>, Vec<Entity>) = reference::<Entity>("entity.jsonl")
         .into_iter()
         .partition(|entity| matches!(entity.kind, EntityKind::Actor { .. }));
-    assert_eq!(actors.len(), 3);
+    let (components, entities): (Vec<Entity>, Vec<Entity>) = (entities.into_iter())
+        .partition(|entity| matches!(entity.kind, EntityKind::Component { .. }));
+    assert_eq!((actors.len(), components.len()), (3, 4));
     let mut derived = Mechanical {
         entities,
         stores: reference("store.jsonl"),
@@ -117,12 +120,16 @@ fn a_finished_stage_four_writes_the_reference_files() {
     let summaries = (derived.behaviors.iter_mut())
         .map(|b| (b.id.clone(), b.summary.take().unwrap()))
         .collect();
-    let mut levels: Vec<Level> = reference("level.jsonl");
-    let charters = (levels.iter_mut())
+    let mut ladder = Ladder {
+        levels: reference("level.jsonl"),
+        classes: reference("step_class.jsonl"),
+        components: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let charters = (ladder.levels.iter_mut())
         .map(|level| (level.id.clone(), level.charter.take().unwrap()))
         .collect();
-    let mut classes: Vec<StepClass> = reference("step_class.jsonl");
-    let steps = (classes.iter_mut())
+    let steps = (ladder.classes.iter_mut())
         .map(|class| (class.id.clone(), class.name.take().unwrap()))
         .collect();
     let anchors: Vec<Anchor> = reference("anchors.jsonl");
@@ -149,9 +156,9 @@ fn a_finished_stage_four_writes_the_reference_files() {
         diagnostics: Vec::new(),
         stage_three: Some(StageThree {
             system: Id::parse("reports").unwrap(),
+            facts: Facts::default(),
             derived,
-            levels,
-            classes,
+            ladder,
             barrier: BTreeSet::new(),
             files: Vec::new(),
         }),
@@ -174,6 +181,7 @@ fn a_finished_stage_four_writes_the_reference_files() {
         steps,
         charters,
         terms,
+        components,
         warnings: vec![warning.clone()],
     }));
     for (path, text) in &built.files[..11] {

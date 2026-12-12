@@ -5,14 +5,15 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use mental_extract::Mechanical;
-use mental_model::{Behavior, Id, Kind, Level, PortKind, StepClass, Term};
+use mental_extract::{Facts, Mechanical};
+use mental_model::{Behavior, Entity, EntityKind, Id, Kind, Level, PortKind, StepClass, Term};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ledger::Template;
 use crate::stage4::answer::{
-    CharterAnswer, NamesAnswer, StepAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer,
+    CharterAnswer, GroupAnswer, NamesAnswer, StepAnswer, SummaryAnswer, TermAnswer,
+    VocabularyAnswer,
 };
 use crate::stage4::checks::{Failure, own_slug};
 use crate::stage4::schema::schema;
@@ -23,6 +24,7 @@ const NAME: &str = include_str!("../../prompts/name.md");
 const SUMMARIZE: &str = include_str!("../../prompts/summarize.md");
 const STEP: &str = include_str!("../../prompts/step.md");
 const CHARTER: &str = include_str!("../../prompts/charter.md");
+const GROUP: &str = include_str!("../../prompts/group.md");
 const REPAIR: &str = include_str!("../../prompts/repair.md");
 /// Each template's version and hash, one `<template> <version> <blake3>`
 /// line each; a test holds every hash to its template.
@@ -31,7 +33,8 @@ pub(crate) const LOCK: &str = include_str!("../../prompts.lock");
 /// Names, step names, charters and the vocabulary: short answers a small
 /// model gives well.
 const SMALL: (&str, &str) = ("claude-haiku-5-5", "low");
-/// Summaries and their repairs, which must split a graph's paths exactly.
+/// Summaries and groups, and their repairs, which must split a graph's
+/// paths, or a unit's modules, exactly.
 const STRONG: (&str, &str) = ("claude-sonnet-5-5", "medium");
 
 /// What a task asks for.
@@ -43,6 +46,7 @@ pub enum Role {
     Summarize,
     Step,
     Charter,
+    Group,
     /// Its unit's task again, with the failed answer and what failed.
     Repair,
 }
@@ -56,6 +60,7 @@ impl Role {
             Role::Summarize => "summarize",
             Role::Step => "step",
             Role::Charter => "charter",
+            Role::Group => "group",
             Role::Repair => "repair",
         }
     }
@@ -67,8 +72,8 @@ impl Role {
 pub struct Task {
     pub role: Role,
     /// The system for the vocabulary, the records for names, the step
-    /// classes for step names, the level for its charter, and the behavior
-    /// for a summary.
+    /// classes for step names, the level for its charter, the behavior for
+    /// a summary, and a build unit's first component for its group.
     pub subject: Vec<Id>,
     /// The system prompt, the role's template, the glossary and the
     /// answer schema.
@@ -77,8 +82,9 @@ pub struct Task {
     pub schema: Value,
     /// The key of the unit's accepted answer (specification 9.4): for a
     /// summary, its content without the model and effort; for names, step
-    /// names, a charter and the vocabulary, the IDs they are about. A
-    /// repair keeps its unit's.
+    /// names, a charter and the vocabulary, the IDs they are about; for a
+    /// group, the IDs of its unit's default split. A repair keeps its
+    /// unit's.
     pub key: String,
     pub model: &'static str,
     pub effort: &'static str,
@@ -90,8 +96,8 @@ pub struct Task {
 impl Task {
     /// The role that first asks the task's unit, which a repair is about
     /// too: the vocabulary of the system, the summary of a behavior, the
-    /// step name of a step class, the charter of a level, or the name of
-    /// any other record.
+    /// step name of a step class, the charter of a level, the group of a
+    /// build unit's components, or the name of any other record.
     #[must_use]
     pub fn unit_role(&self) -> Role {
         match self.subject[0].kind() {
@@ -99,6 +105,7 @@ impl Task {
             Some(Kind::Behavior) => Role::Summarize,
             Some(Kind::StepClass) => Role::Step,
             Some(Kind::Level) => Role::Charter,
+            Some(Kind::Component) => Role::Group,
             Some(_) => Role::Name,
         }
     }
@@ -264,6 +271,63 @@ pub(crate) fn render_charter(level: &Level, classes: &[Named], terms: &[Term]) -
         effort: SMALL.1,
         tries: 0,
     }
+}
+
+/// A call from a function of one module to a function of another, as a
+/// group task shows it.
+#[derive(Serialize, PartialEq, Eq, PartialOrd, Ord)]
+struct Edge<'a> {
+    from: &'a str,
+    to: &'a str,
+}
+
+/// The task grouping `split`, the default components of one build unit,
+/// each one module or the modules that share its slug, into named
+/// components, with each call of `facts` between two of their modules
+/// once, and `terms` as the glossary. Its key holds only the split's IDs,
+/// so a group is kept while its unit's modules are.
+pub(crate) fn render_group(split: &[&Entity], facts: &Facts, terms: &[Term]) -> Task {
+    let modules: BTreeSet<&str> = (split.iter())
+        .flat_map(|&entity| component(entity).1.iter().map(String::as_str))
+        .collect();
+    let edges: BTreeSet<Edge> = (facts.calls.iter())
+        .map(|call| Edge {
+            from: &call.from.module,
+            to: &call.to.module,
+        })
+        .filter(|edge| {
+            edge.from != edge.to && modules.contains(edge.from) && modules.contains(edge.to)
+        })
+        .collect();
+    let mut slice = section("components", &lines(split.iter().copied()));
+    slice.push_str(&section("calls", &lines(edges.iter())));
+    let ids = split.iter().map(|component| component.id.as_str());
+    let schema = schema::<GroupAnswer>();
+    Task {
+        role: Role::Group,
+        subject: vec![split[0].id.clone()],
+        prefix: prefix(GROUP, Some(terms), &schema),
+        slice,
+        schema,
+        key: key(&std::iter::once(Role::Group.word())
+            .chain(ids)
+            .collect::<Vec<_>>()),
+        model: STRONG.0,
+        effort: STRONG.1,
+        tries: 0,
+    }
+}
+
+/// The build unit and the modules of `entity`, a component.
+///
+/// # Panics
+///
+/// When `entity` is no component: stage 6 makes only components.
+pub(crate) fn component(entity: &Entity) -> (&Id, &BTreeSet<String>) {
+    let EntityKind::Component { unit, modules } = &entity.kind else {
+        panic!("stage 6 makes only components");
+    };
+    (unit, modules)
 }
 
 /// The task summarizing `behavior` of `derived`, with `terms` as the

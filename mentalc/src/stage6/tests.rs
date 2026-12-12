@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use mental_extract::{Facts, Mechanical};
 use mental_model::{
-    Behavior, Change, ClassOn, Code, Definition, Diagnostic, Entity, EntityKind, Id, Level,
-    LevelKind, Lines, Location, Machine, Move, StepClass, Transition, TransitionFrom, Written,
-    activation_order, jsonl,
+    Behavior, Change, ClassOn, Code, Definition, Diagnostic, Entity, EntityKind, Flow, Id, Level,
+    LevelKind, Lines, Location, Machine, Move, Source, StepClass, Stored, Transition,
+    TransitionFrom, Written, activation_order, jsonl,
 };
 use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
@@ -864,6 +864,8 @@ fn report_jobs_ladder() -> Ladder {
     let facts = Facts {
         entries: reference("entry.jsonl"),
         fields: reference("field.jsonl"),
+        flows: reference("flow.jsonl"),
+        stored: reference("stored.jsonl"),
         ..Facts::default()
     };
     let entities: Vec<Entity> = reference("entity.jsonl");
@@ -1019,6 +1021,77 @@ fn report_jobs_derives_its_reference_ladder() {
     }
     assert_eq!(jsonl::write(&ladder.levels), jsonl::write(&levels));
     assert_eq!(ladder.classes, reference_classes());
+}
+
+/// report-jobs' default split is its reference's components, unnamed: one
+/// for each module holding a flow or a stored class, which leaves out
+/// `app.db`.
+#[test]
+fn default_split_is_one_component_per_module() {
+    let mut expected: Vec<Entity> = (reference::<Entity>("entity.jsonl").into_iter())
+        .filter(|entity| matches!(entity.kind, EntityKind::Component { .. }))
+        .collect();
+    for component in &mut expected {
+        component.name = None;
+    }
+    assert_eq!(expected.len(), 4);
+    assert_eq!(report_jobs_ladder().components, expected);
+}
+
+/// Two modules whose dotted names give one slug share the component of
+/// that slug, and a module with flows in two functions is in it once.
+#[test]
+fn modules_sharing_a_slug_share_a_component() {
+    let flow = |slug: &str, module: &str| Flow {
+        id: id(&format!("app/unit:app/flow:{slug}")),
+        within: Definition {
+            module: module.to_owned(),
+            name: "f".to_owned(),
+        },
+        steps: Vec::new(),
+        source: Source::Extractor,
+    };
+    let stored = Stored {
+        id: id("app/unit:app/stored:app-models-job"),
+        class: Definition {
+            module: "app.models".to_owned(),
+            name: "Job".to_owned(),
+        },
+        unique: BTreeSet::new(),
+        version: None,
+        rule: id("sqlalchemy/rule:store"),
+        source: Source::Extractor,
+    };
+    let facts = Facts {
+        flows: vec![
+            flow("app-a-b-f", "app.a_b"),
+            flow("app-a-b-f-2", "app.a.b"),
+            flow("app-a-b-g", "app.a_b"),
+        ],
+        stored: vec![stored],
+        ..Facts::default()
+    };
+    let linked = Linked {
+        wires: Vec::new(),
+        actors: Vec::new(),
+    };
+    let derived = mechanical(Vec::new(), Vec::new(), Vec::new());
+    let ladder = derive(&id("app"), &derived, &facts, &linked).expect("the ladder derives");
+    let component = |slug: &str, modules: &[&str]| Entity {
+        id: id(&format!("app/component:{slug}")),
+        kind: EntityKind::Component {
+            unit: id("app/unit:app"),
+            modules: modules.iter().map(|&module| module.to_owned()).collect(),
+        },
+        name: None,
+    };
+    assert_eq!(
+        ladder.components,
+        [
+            component("app-a-b", &["app.a.b", "app.a_b"]),
+            component("app-models", &["app.models"]),
+        ]
+    );
 }
 
 /// A behavior whose paths fork into `count` moves, each closing a path of

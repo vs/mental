@@ -9,11 +9,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use mental_extract::Mechanical;
+use mental_extract::{Facts, Mechanical};
 use mental_model::{
     Anchor, Charter, ClassOn, Code, Entity, EntityKind, Id, Level, LevelKind, Name, StepClass,
     StepName, Summary, Term, jsonl,
 };
+use mentalc::Ladder;
 use mentalc::backend::{Attempt, Backend, BackendError, Outcome, Replay};
 use mentalc::cache::Cache;
 use mentalc::ledger::{KnownBy, Ledger, Line, Tokens};
@@ -25,8 +26,9 @@ use tempfile::TempDir;
 
 const GET_REPORT: &str = "reports/api/beh:get-report";
 /// Every task of report-jobs' stage 4, a repair not counted: the
-/// vocabulary, 53 names, 6 summaries, 16 step names and 4 charters.
-const TASKS: usize = 80;
+/// vocabulary, 53 names, 6 summaries, 16 step names, 4 charters and 1
+/// group.
+const TASKS: usize = 81;
 
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs")
@@ -42,12 +44,38 @@ fn reference<T: serde::de::DeserializeOwned + serde::Serialize + Ord>(name: &str
     jsonl::read(&text).expect("the reference is canonical")
 }
 
-/// report-jobs' entities but stage 5's actors.
+/// report-jobs' entities but stage 5's actors and stage 4's components.
 fn stage_3_entities() -> Vec<Entity> {
     let entities: Vec<Entity> = reference("entity.jsonl");
     (entities.into_iter())
-        .filter(|r| !matches!(r.kind, EntityKind::Actor { .. }))
+        .filter(|r| {
+            !matches!(
+                r.kind,
+                EntityKind::Actor { .. } | EntityKind::Component { .. }
+            )
+        })
         .collect()
+}
+
+/// report-jobs' components, named as its reference names them.
+fn components() -> Vec<Entity> {
+    let entities: Vec<Entity> = reference("entity.jsonl");
+    (entities.into_iter())
+        .filter(|r| matches!(r.kind, EntityKind::Component { .. }))
+        .collect()
+}
+
+/// report-jobs' facts that tell what each module holds and calls.
+fn facts() -> Facts {
+    Facts {
+        entries: reference("entry.jsonl"),
+        calls: reference("call.jsonl"),
+        effects: reference("effect.jsonl"),
+        stored: reference("stored.jsonl"),
+        obligations: reference("obligation.jsonl"),
+        flows: reference("flow.jsonl"),
+        ..Facts::default()
+    }
 }
 
 /// report-jobs' stage 3 records, as its reference holds them without what
@@ -145,14 +173,25 @@ fn barrier() -> BTreeSet<String> {
     words.map(str::to_owned).into()
 }
 
-/// Stage 4 of report-jobs with `derived` as its stage 3.
+/// Stage 4 of report-jobs with `derived` as its stage 3, and stage 6's
+/// default split.
 fn stage(derived: &Mechanical) -> Stage4 {
     let readme = fs::read_to_string(example().join("README.md")).expect("report-jobs has one");
+    let mut split = components();
+    for r in &mut split {
+        r.name = None;
+    }
+    let ladder = Ladder {
+        levels: levels(derived),
+        classes: classes(derived),
+        components: split,
+        warnings: Vec::new(),
+    };
     Stage4::new(
         &id("reports"),
         derived,
-        &levels(derived),
-        &classes(derived),
+        &facts(),
+        &ladder,
         &barrier(),
         &files(),
         Some(&readme),
@@ -348,6 +387,7 @@ fn reference_finished() -> Finished {
         steps,
         charters,
         terms,
+        components: components(),
         warnings: Vec::new(),
     }
 }
@@ -359,6 +399,7 @@ fn assert_finished(ran: &Ran, expected: &Finished) {
     assert_eq!(finished.steps, expected.steps);
     assert_eq!(finished.charters, expected.charters);
     assert_eq!(finished.terms, expected.terms);
+    assert_eq!(finished.components, expected.components);
     assert_eq!(finished.warnings, expected.warnings);
 }
 
@@ -682,10 +723,10 @@ fn a_failed_cache_write_exits_2_and_a_rerun_asks_once_more() {
 }
 
 /// report-jobs' stage 3 cut down to the behavior of `GET /reports/{id}`
-/// and the one predicate it decides, so its stage 4 is five calls in two
-/// rounds: the vocabulary, then the predicate's name, the summary and the
-/// charters of the activation and move levels, which hold no class; with
-/// no port, it has no step class.
+/// and the one predicate it decides, so its stage 4 is six calls in two
+/// rounds: the vocabulary, then the predicate's name, the summary, the
+/// group of report-jobs' modules and the charters of the activation and
+/// move levels, which hold no class; with no port, it has no step class.
 fn get_report_alone() -> Mechanical {
     let mut derived = derived();
     derived.entities.clear();
@@ -811,7 +852,7 @@ fn r5_every_failed_call_is_repaired_or_reported() {
     let mut clean_backend = Scripted::right();
     let clean = build(clean_dir.path(), &derived, Some(&mut clean_backend)).unwrap();
     let expected = clean.outcome.as_ref().expect("every answer passes");
-    assert_eq!((clean.asked.calls, clean.asked.repairs), (5, 0));
+    assert_eq!((clean.asked.calls, clean.asked.repairs), (6, 0));
     for k in 1..=clean.asked.calls {
         let mental = TempDir::new().unwrap();
         let mut refused = Countdown::new(k, Failing::Attempt);
@@ -873,9 +914,9 @@ fn r5_every_failed_call_is_repaired_or_reported() {
 
 /// The calls of a build of report-jobs that packs its 53 names and its
 /// step names 25 to a call: the vocabulary, three packs of names, the 6
-/// summaries, a pack of step names in each of the four rounds that name
-/// step classes, and the 4 charters.
-const PACKED_CALLS: usize = 1 + 3 + 6 + 4 + 4;
+/// summaries, the group, a pack of step names in each of the four rounds
+/// that name step classes, and the 4 charters.
+const PACKED_CALLS: usize = 1 + 3 + 6 + 1 + 4 + 4;
 
 /// Review Focus 3, end to end: a packed answer missing one name has only
 /// that name repaired; its neighbors are accepted, and cached, by the

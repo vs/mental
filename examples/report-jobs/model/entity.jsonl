@@ -3,6 +3,10 @@
 {"id":"reports/actor:operator","kind":{"actor":{"drives":["reports/command/port:retry"]}}}
 {"id":"reports/api","kind":{"service":{"unit":"reports/unit:reports"}},"name":{"text":"Report API","call":"0476aab2aac47e27932d63c3ba0f8d3249273f7552a82a1e918612be1560da33"}}
 {"id":"reports/command","kind":{"service":{"unit":"reports/unit:reports"}},"name":{"text":"Operator command line","call":"9c91adef807c20ad0d8f858ac1861871afa33d03fb90145fd140ba5f43b3c406"}}
+{"id":"reports/component:app-api","kind":{"component":{"unit":"reports/unit:reports","modules":["app.api"]}},"name":{"text":"Report routes","call":"fc2ee18b662b7c9d55392035fe1345eed64223224200e072c1675dd8747b8cfd"}}
+{"id":"reports/component:app-cli","kind":{"component":{"unit":"reports/unit:reports","modules":["app.cli"]}},"name":{"text":"Retry command","call":"fc2ee18b662b7c9d55392035fe1345eed64223224200e072c1675dd8747b8cfd"}}
+{"id":"reports/component:app-models","kind":{"component":{"unit":"reports/unit:reports","modules":["app.models"]}},"name":{"text":"Report and order tables","call":"fc2ee18b662b7c9d55392035fe1345eed64223224200e072c1675dd8747b8cfd"}}
+{"id":"reports/component:app-tasks","kind":{"component":{"unit":"reports/unit:reports","modules":["app.tasks"]}},"name":{"text":"Report worker tasks","call":"fc2ee18b662b7c9d55392035fe1345eed64223224200e072c1675dd8747b8cfd"}}
 {"id":"reports/db","kind":"system","name":{"text":"Report and order database","call":"5e1f91ddab19a3af8dd380850fc294222ac1cb2066d7dd2188f1305fe9fe4174"}}
 {"id":"reports/scheduler","kind":{"service":{"unit":"reports/unit:reports"}},"name":{"text":"Requeue schedule","call":"249e170f074195c31e0318500ac4d48f73405061863829a97f28d4045ffb3e9d"}}
 {"id":"reports/worker","kind":{"service":{"unit":"reports/unit:reports"}},"name":{"text":"Report worker","call":"8e2f23353851f9421c2aec735438dd457bd565ffa43a5351112a02e231a3d807"}}

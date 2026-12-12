@@ -1,0 +1,100 @@
+---
+source: mentalc/src/stage4/tests.rs
+expression: rendered(&task)
+---
+role: group
+subject: reports/component:app-api
+key: f04d322aa22c4c645db1486bb85ae0ba17f90edc627c8b181ed967258ee75383
+model: claude-sonnet-5-5
+effort: medium
+
+=== prefix ===
+# Your part in building a model
+
+You help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.
+
+- Answer only from what the task gives you. You cannot open files or run anything.
+- Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.
+- Answer with JSON that matches the answer schema, and nothing else.
+- Write short, plain English, in the project's own words where the glossary gives them.
+
+# Task: a build unit's components
+
+Group the modules of one build unit into components, the boxes a reader sees when the model zooms out, and name each box. The task shows the default split, one component for each module that holds a handler or a stored class (or for the modules whose names give one slug), and each call from a function of one of those modules to a function of another.
+
+- `components`: the boxes. Merge modules that do one job together, such as a module and the module whose functions only it calls; keep apart modules that do different jobs. Put every module the task lists in exactly one box, and no module it does not list.
+- `name`: the box's display name, in a few words, such as `Report routes`. It must hold an ASCII letter, and may say only what the box's modules read, write or reach.
+- `modules`: the dotted names of the box's modules, exactly as the task lists them, such as `app.api`. Modules that share a component in the task stay in one box.
+
+Name each box in the words of the project's domain, as the glossary says them.
+
+<glossary>
+- report: A request for a CSV of the orders between two dates, and the file built for it.
+- order: A sale, with the date it was created and its total, that reports list.
+- report status: Where a report is in its life: pending, running, done or failed.
+- pending: Waiting for a worker to build it.
+- running: Claimed by a worker that is building it.
+- done: Built and uploaded, with the URL of its file.
+- failed: Given up on after the upload failed on every retry.
+- idempotency key: The key a client sends so that asking twice creates one report.
+- date range: The start and end dates a report covers, at most 366 days apart.
+- queue: Where report tasks wait for a worker.
+- retry: Another try at building a report, by the worker or by an operator.
+- stuck: Running for more than 15 minutes since its last update.
+- requeue: To queue a report's task again.
+- bucket: The S3 bucket report files are uploaded to.
+- webhook: An address told when a report is done, if one is set.
+- s3: The object store report files are uploaded to.
+- csv: The format of a report's file: one row per order.
+- cutoff: The time before which a running report's last update makes it stuck.
+</glossary>
+
+<answer-schema>
+{
+  "additionalProperties": false,
+  "description": "A build unit's modules grouped into named components.",
+  "properties": {
+    "components": {
+      "items": {
+        "additionalProperties": false,
+        "description": "One component: the modules it holds, and its name.",
+        "properties": {
+          "modules": {
+            "description": "The dotted names of the modules it holds, exactly as listed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "The component's display name, in a few words.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "modules",
+          "name"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "components"
+  ],
+  "type": "object"
+}
+</answer-schema>
+
+=== slice ===
+<components>
+{"id":"reports/component:app-api","kind":{"component":{"unit":"reports/unit:reports","modules":["app.api"]}}}
+{"id":"reports/component:app-cli","kind":{"component":{"unit":"reports/unit:reports","modules":["app.cli"]}}}
+{"id":"reports/component:app-models","kind":{"component":{"unit":"reports/unit:reports","modules":["app.models"]}}}
+{"id":"reports/component:app-tasks","kind":{"component":{"unit":"reports/unit:reports","modules":["app.tasks"]}}}
+</components>
+
+<calls>
+
+</calls>

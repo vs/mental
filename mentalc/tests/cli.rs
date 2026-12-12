@@ -163,7 +163,7 @@ fn build_with_an_environment_runs_every_stage() {
     exit_code: 0
     ----- stdout -----
     warning[levels-no-subject]: no state variable has a lifecycle machine, so the model has no goal or outcome level: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes; add one, or go on with the activation and move levels
-    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0, wires 0, actors 0, levels 2, step classes 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0, wires 0, actors 0, levels 2, step classes 0, components 0)
     stage 4: tasks 0, from the cache 0, calls 0, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
@@ -1196,9 +1196,11 @@ fn install_sqlalchemy(dir: &TempDir) {
     );
 }
 
-/// The names of [`storing_job`]'s records and of the activation classes
-/// of its command, which stores the job or, when its code changes, nothing.
-const STORING_JOB_NAMES: [&str; 8] = [
+/// The names of [`storing_job`]'s records, of the component of its one
+/// module and of the activation classes of its command, which stores the
+/// job or, when its code changes, nothing.
+const STORING_JOB_NAMES: [&str; 9] = [
+    r#"{"role":"group","subject":["reports/component:main"],"answer":{"components":[{"name":"Main job command","modules":["main"]}]}}"#,
     r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
     r#"{"role":"name","subject":["reports/command/beh:run/move:callee-s-commit"],"answer":{"names":[{"id":"reports/command/beh:run/move:callee-s-commit","text":"Commit the job"}]}}"#,
     r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
@@ -1352,7 +1354,7 @@ fn a_port_over_the_class_cap_fails_the_build_and_writes_no_levels() {
     exit_code: 1
     ----- stdout -----
     error[levels-too-many-classes] src/main.py:19: the port reports/command/port:run of `run` in src/main.py has at least 65 activation classes, more than the cap of 64, as its paths close that many sequences of moves; split the function or raise an issue
-    wrote .mental/ (build units: 1, pins: 40, sites: 27: resolved 9, external 18, unresolved 0; facts: entries 1, effects 15, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 7, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 7, behaviors 1, moves 7, wires 0, actors 1, levels 0, step classes 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 27: resolved 9, external 18, unresolved 0; facts: entries 1, effects 15, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 7, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 7, behaviors 1, moves 7, wires 0, actors 1, levels 0, step classes 0, components 0)
 
     ----- stderr -----
     ");
@@ -1390,8 +1392,8 @@ fn a_move_in_a_handler_no_path_enters_builds() {
     exit_code: 0
     ----- stdout -----
     warning[levels-no-subject]: no state variable has a lifecycle machine, so the model has no goal or outcome level: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes; add one, or go on with the activation and move levels
-    wrote .mental/ (build units: 1, pins: 40, sites: 17: resolved 3, external 14, unresolved 0; facts: entries 1, effects 3, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 1, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 0, behaviors 1, moves 1, wires 0, actors 1, levels 2, step classes 1)
-    stage 4: tasks 10, from the cache 0, calls 10, repairs 0, tokens 0, cost $0.00
+    wrote .mental/ (build units: 1, pins: 40, sites: 17: resolved 3, external 14, unresolved 0; facts: entries 1, effects 3, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 1, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 0, behaviors 1, moves 1, wires 0, actors 1, levels 2, step classes 1, components 1)
+    stage 4: tasks 11, from the cache 0, calls 11, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
     ");
@@ -1430,7 +1432,7 @@ fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
     );
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 11, from the cache 0, calls 14, repairs 3, tokens 0, cost $0.00\n"
+            "stage 4: tasks 12, from the cache 0, calls 15, repairs 3, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );
@@ -1448,4 +1450,32 @@ fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
         );
     }
     assert!(!dir.path().join(".mental/model/term.jsonl").exists());
+}
+
+/// A group answer that leaves out the unit's one module fails its checks
+/// four times and fails the build with `group-unchecked`: `entity.jsonl`
+/// holds stage 6's default split, the module's own component, unnamed.
+#[test]
+fn a_group_failing_four_times_writes_the_default_split_unnamed() {
+    let dir = storing_job();
+    let wrong =
+        r#"{"role":"group","subject":["reports/component:main"],"answer":{"components":[]}}"#;
+    let lines = [NO_TERMS, STORING_JOB_SUMMARY, wrong];
+    answers(
+        &dir,
+        &[&lines[..], &STORING_JOB_NAMES[1..], &CHARTERS].concat(),
+    );
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&written(&dir, "diagnostics.jsonl")).unwrap();
+    let codes: Vec<Code> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
+    assert_eq!(codes, [Code::LevelsNoSubject, Code::GroupUnchecked]);
+    let component = "{\"id\":\"reports/component:main\",\"kind\":{\"component\":\
+                     {\"unit\":\"reports/unit:reports\",\"modules\":[\"main\"]}}}\n";
+    assert!(written(&dir, "model/entity.jsonl").contains(component));
+    assert!(stdout.contains("components 1)"), "{stdout}");
 }

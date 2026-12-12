@@ -5,10 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mental_extract::Mechanical;
+use mental_extract::{Facts, Mechanical, handler};
 use mental_model::{
-    Anchor, AnchorStatus, Id, Kind, Lines, Node, Port, PortKind, PortOn, StandsFor, StepClass,
-    Term, Written, slugify,
+    Anchor, AnchorStatus, Definition, Id, Kind, Lines, Node, Port, PortKind, PortOn, StandsFor,
+    StepClass, Term, Written, slugify,
 };
 
 use super::{Check, Failure, failure};
@@ -272,6 +272,45 @@ pub(crate) fn class_footprint(
         } else {
             footprint(child, derived)
         });
+    }
+    touched
+}
+
+/// The words of what the component `component` of `modules` touches, with
+/// its own: what each effect, obligation and entry point of `facts` in one
+/// of its modules reaches, and each class stored in one of them, with its
+/// store and that store's state variables.
+pub(crate) fn component_footprint(
+    component: &Id,
+    modules: &BTreeSet<String>,
+    facts: &Facts,
+    derived: &Mechanical,
+) -> BTreeSet<String> {
+    let inside = |definition: &Definition| modules.contains(&definition.module);
+    let mut touched: BTreeSet<String> = words(component).collect();
+    let effects = (facts.effects.iter())
+        .filter(|effect| inside(&effect.within))
+        .map(|effect| &effect.id);
+    let obligations = (facts.obligations.iter())
+        .filter(|obligation| inside(&obligation.within))
+        .map(|obligation| &obligation.id);
+    let entries = (facts.entries.iter())
+        .filter(|entry| handler(&entry.kind).is_some_and(inside))
+        .map(|entry| &entry.id);
+    for fact in effects.chain(obligations).chain(entries) {
+        touched.extend(reach_words(fact, derived));
+    }
+    for stored in facts.stored.iter().filter(|stored| inside(&stored.class)) {
+        touched.extend(words(&stored.id));
+        let stores = derived
+            .stores
+            .iter()
+            .filter(|store| store.stored == stored.id);
+        for store in stores {
+            let vars = derived.state_vars.iter();
+            let vars = vars.filter(|var| var.id.parent().as_ref() == Some(&store.id));
+            touched.extend(words(&store.id).chain(vars.flat_map(|var| words(&var.id))));
+        }
     }
     touched
 }

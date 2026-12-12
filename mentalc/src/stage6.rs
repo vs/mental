@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mental_extract::{Facts, Mechanical, handler};
 use mental_model::{
-    Behavior, ClassOn, Code, Diagnostic, EntityKind, Id, Kind, Level, LevelKind, Location, Move,
-    PortKind, PortOn, StandsFor, StepClass, TransitionFrom, Written, activation_order,
+    Behavior, ClassOn, Code, Diagnostic, Entity, EntityKind, Id, Kind, Level, LevelKind, Location,
+    Move, PortKind, PortOn, StandsFor, StepClass, TransitionFrom, Written, activation_order,
     move_changes, slugify,
 };
 
@@ -21,12 +21,16 @@ use crate::stage5::Linked;
 /// The most activation classes one port may have.
 const CAP: usize = 64;
 
-/// The levels, the step classes above the move level, and the warning
-/// `levels-no-subject` when there is no subject.
-pub(crate) struct Ladder {
-    pub(crate) levels: Vec<Level>,
-    pub(crate) classes: Vec<StepClass>,
-    pub(crate) warnings: Vec<Diagnostic>,
+/// The levels, the step classes above the move level, the default split
+/// into components, and the warning `levels-no-subject` when there is no
+/// subject.
+pub struct Ladder {
+    pub levels: Vec<Level>,
+    pub classes: Vec<StepClass>,
+    /// One unnamed component per module that holds a flow or a stored
+    /// class, which stage 4's group task merges and names.
+    pub components: Vec<Entity>,
+    pub warnings: Vec<Diagnostic>,
 }
 
 /// The ladder of the system `system`: the activation classes of each
@@ -140,8 +144,40 @@ pub(crate) fn derive(
     Ok(Ladder {
         levels,
         classes,
+        components: default_split(system, facts),
         warnings,
     })
+}
+
+/// The default split of `system`: a component for each module of `facts`
+/// that holds a flow or a stored class, under the build unit of its facts,
+/// its ID the module's slug, so modules whose names give one slug share it.
+// shortcut: two build units with a module of one slug share the component
+// of the first, as entity IDs carry no unit; key components by unit when a
+// project has two units.
+fn default_split(system: &Id, facts: &Facts) -> Vec<Entity> {
+    let held = (facts.flows.iter().map(|flow| (&flow.id, &flow.within))).chain(
+        facts
+            .stored
+            .iter()
+            .map(|stored| (&stored.id, &stored.class)),
+    );
+    let mut split: BTreeMap<Id, (Id, BTreeSet<String>)> = BTreeMap::new();
+    for (fact, definition) in held {
+        let slug = slugify(&definition.module)
+            .expect("a Python module's dotted name holds an ASCII letter or digit");
+        let unit = (fact.parent()).expect("a flow or stored fact lies under its build unit");
+        let (_, modules) =
+            (split.entry(system.child(Kind::Component, &slug))).or_insert((unit, BTreeSet::new()));
+        modules.insert(definition.module.clone());
+    }
+    (split.into_iter())
+        .map(|(id, (unit, modules))| Entity {
+            id,
+            kind: EntityKind::Component { unit, modules },
+            name: None,
+        })
+        .collect()
 }
 
 /// A step class stage 6 makes, what a message calls it, and where its code

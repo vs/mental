@@ -1202,12 +1202,18 @@ pub(crate) const SOURCES: [(&str, &str); 5] = [
 type WrittenTerm<'a> = (&'a str, &'a str, &'a str, &'a str);
 
 /// report-jobs' records as the reference holds them, stage 4's names and
-/// summaries included, without their anchors or stage 5's actors.
+/// summaries included, without their anchors, stage 5's actors or stage
+/// 6's components.
 pub(crate) fn reference_records() -> Mechanical {
     let entities: Vec<Entity> = jsonl::read(ENTITIES).unwrap();
     Mechanical {
         entities: (entities.into_iter())
-            .filter(|r| !matches!(r.kind, EntityKind::Actor { .. }))
+            .filter(|r| {
+                !matches!(
+                    r.kind,
+                    EntityKind::Actor { .. } | EntityKind::Component { .. }
+                )
+            })
             .collect(),
         stores: jsonl::read(STORES).unwrap(),
         ports: jsonl::read(PORTS).unwrap(),
@@ -1218,6 +1224,14 @@ pub(crate) fn reference_records() -> Mechanical {
         moves: jsonl::read(MOVES).unwrap(),
         anchors: Vec::new(),
     }
+}
+
+/// report-jobs' components as the reference holds them, named.
+pub(crate) fn reference_components() -> Vec<Entity> {
+    let entities: Vec<Entity> = jsonl::read(ENTITIES).unwrap();
+    (entities.into_iter())
+        .filter(|r| matches!(r.kind, EntityKind::Component { .. }))
+        .collect()
 }
 
 /// report-jobs' stage 3 records, without their anchors: the reference's,

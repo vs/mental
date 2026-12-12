@@ -92,6 +92,23 @@ pub(crate) struct CharterAnswer {
     pub question: String,
 }
 
+/// A build unit's modules grouped into named components.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GroupAnswer {
+    pub components: Vec<BoxAnswer>,
+}
+
+/// One component: the modules it holds, and its name.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BoxAnswer {
+    /// The component's display name, in a few words.
+    pub name: String,
+    /// The dotted names of the modules it holds, exactly as listed.
+    pub modules: Vec<String>,
+}
+
 /// One subject's entry in an answer that names each subject its task
 /// lists.
 pub(crate) trait Given: Serialize {
