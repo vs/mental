@@ -595,20 +595,11 @@ fn doing(node: &str, events: Vec<Event>) -> Step {
 }
 
 fn breach(level: LevelKind, class: &str, change: Change) -> Breach {
-    let class = id(&format!("t/level:{}/class:{class}", slug_of(level)));
+    let class = id(&format!("t/level:{}/class:{class}", word(level)));
     Breach {
         level,
         class,
         change,
-    }
-}
-
-fn slug_of(level: LevelKind) -> &'static str {
-    match level {
-        LevelKind::Outcome => "outcome",
-        LevelKind::Goal => "goal",
-        LevelKind::Activation => "activation",
-        LevelKind::Move => "move",
     }
 }
 
@@ -725,6 +716,72 @@ fn run_check_passes_a_transition_its_classes_hold() {
         Some(breach(LevelKind::Activation, "a", claim))
     );
     assert_eq!(run_check(&program, &redelivery), None);
+}
+
+#[test]
+fn run_check_skips_a_level_with_no_class_and_checks_the_ones_below() {
+    let claim = change("pending", "running");
+    let mut program = levelled([vec![], vec![claim.clone()], vec![], vec![]]);
+    (program.ladder.classes).retain(|class| !matches!(class.on, ClassOn::Outcome { .. }));
+    let claims = doing("a", vec![commit_to(1, vec![claim.clone()])]);
+
+    assert_eq!(
+        run_check(&program, &claims),
+        Some(breach(LevelKind::Activation, "a", claim))
+    );
+}
+
+/// [`work`] with the nodes `a` and `b` in turn, a move closing at each and
+/// an activation class of each, a machine on `STATUS`, and the changes
+/// `held` gives each class and each move, `a`'s first.
+fn two_moves(classes: [Vec<Change>; 2], moves: [Vec<Change>; 2]) -> Program {
+    let nodes = ["a", "b"];
+    let edges = [("", "a"), ("a", "b"), ("b", "")];
+    let mut program = work(&nodes, &edges, &nodes, &[&["a"], &["b"]]);
+    for (class, held) in program.ladder.classes.iter_mut().zip(classes) {
+        class.changes = held.into_iter().collect();
+    }
+    for (slug, held) in nodes.into_iter().zip(moves) {
+        let move_id = id(&format!("t/worker/beh:work/move:{slug}"));
+        (program.ladder.move_changes).insert(move_id, held.into_iter().collect());
+    }
+    program.legal.insert(id(STATUS), BTreeSet::new());
+    program
+}
+
+#[test]
+fn run_check_takes_only_the_activation_classes_holding_the_step_s_move() {
+    let claim = change("pending", "running");
+    let program = two_moves([vec![], vec![claim.clone()]], [vec![], vec![claim.clone()]]);
+    let claims = doing("a", vec![commit_to(1, vec![claim.clone()])]);
+
+    assert_eq!(
+        run_check(&program, &claims),
+        Some(breach(LevelKind::Activation, "a", claim))
+    );
+}
+
+/// The move closing at a node holds a step there, not another move the
+/// write-run rule ran through it.
+#[test]
+fn run_check_takes_the_move_closing_at_a_node_over_one_holding_it() {
+    let claim = change("pending", "running");
+    let mut program = two_moves(
+        [vec![claim.clone()], vec![claim.clone()]],
+        [vec![], vec![claim.clone()]],
+    );
+    let (_, moves) = program.ladder.flows.get_mut(&id(WORK)).unwrap();
+    moves[1].nodes.insert(id(&work_node("a")));
+    let claims = doing("a", vec![commit_to(1, vec![claim.clone()])]);
+
+    assert_eq!(
+        run_check(&program, &claims),
+        Some(Breach {
+            level: LevelKind::Move,
+            class: id("t/worker/beh:work/move:a"),
+            change: claim,
+        })
+    );
 }
 
 /// F15: report-jobs' task, delivered, redelivered and delivered again: two
