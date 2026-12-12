@@ -389,13 +389,6 @@ pub(crate) fn offered(
     config: &Config,
     mode: Mode,
 ) -> Vec<Choice> {
-    let may_send = match mode {
-        Mode::Search => true,
-        Mode::Check => {
-            config.activations.is_empty()
-                && (config.channels.values()).all(|channel| channel.queued.is_empty())
-        }
-    };
     let has_room = |port: &Id| {
         let live = config.activations.keys().filter(|id| id.port == *port);
         live.count() < bounds.activations_per_port as usize
@@ -403,7 +396,7 @@ pub(crate) fn offered(
     let within = |choice: &Choice| match choice {
         Choice::Env(Env::Send { actor, port }) => {
             let sent = config.budgets.sends.get(actor).copied().unwrap_or(0);
-            may_send && sent < bounds.sends(program.actors[actor].0) && has_room(port)
+            may_send(config, mode) && sent < bounds.sends(program.actors[actor].0) && has_room(port)
         }
         Choice::Env(Env::Redeliver(_)) => {
             config.budgets.copies.values().sum::<u32>() < bounds.duplicates
@@ -428,6 +421,19 @@ pub(crate) fn offered(
         free.extend(preempts);
     }
     free
+}
+
+/// Whether an actor may send in `config`: always in search mode; in check
+/// mode, only while every goal is at rest: no activation runs and no
+/// message waits in a channel.
+pub(crate) fn may_send(config: &Config, mode: Mode) -> bool {
+    match mode {
+        Mode::Search => true,
+        Mode::Check => {
+            config.activations.is_empty()
+                && (config.channels.values()).all(|channel| channel.queued.is_empty())
+        }
+    }
 }
 
 /// How many times the line of senders of `message`, sent to `to`, sent

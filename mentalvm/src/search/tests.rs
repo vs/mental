@@ -14,6 +14,7 @@ use crate::step::tests::{
 use crate::step::{
     ActivationId, Fired, Gap, MessageId, Outcome, Sched, Sender, fire, initial, is_preemption,
 };
+use crate::trace::{Event, Step};
 
 /// A violation as a test reads it: its kind, then the last segment of
 /// each field it has.
@@ -794,90 +795,128 @@ fn receiver<'a>(program: &'a Program, message: &MessageId) -> &'a Id {
 /// case past them is dropped to keep each property test within T19's 1 s.
 const FUEL: u32 = 5_000;
 
-/// Every violation a search with no visited set finds, trying every
-/// enabled choice the bounds allow on every path: V23's oracle. It keeps
-/// its own count of the bounds, apart from the configuration's budgets.
-/// `None` when it runs out of `fuel`.
-fn enumerate(
+/// Walks every path a search with no visited set walks, trying every
+/// enabled choice the bounds allow in `mode` on every path: V23's oracle.
+/// It keeps its own count of the bounds, apart from the configuration's
+/// budgets, and calls `visit` with the steps of each finished path: one
+/// whose last step ends the run, or one it tries no further choice on.
+/// `None` when it runs out of `fuel` fires.
+pub(crate) fn enumerate(
     program: &Program,
     bounds: &Bounds,
-    config: &Config,
-    before: &Spent,
-    fuel: &mut u32,
-    found: &mut BTreeSet<Violation>,
+    mode: Mode,
+    fuel: u32,
+    visit: &mut dyn FnMut(&[Step]),
 ) -> Option<()> {
-    let live = |port: &Id| {
-        (config.activations.keys())
-            .filter(|id| id.port == *port)
-            .count()
+    let mut paths = Paths {
+        program,
+        bounds,
+        mode,
+        fuel,
+        path: Vec::new(),
+        visit,
     };
-    for choice in enabled(program, config) {
-        let mut spent = before.clone();
-        if is_preemption(config, &choice) {
-            spent.preemptions += 1;
-        }
-        let within = match &choice {
-            Choice::Env(Env::Send { actor, port }) => {
-                let sends = spent.sends.entry(actor.clone()).or_default();
-                *sends += 1;
-                let bound = match program.actors[actor].0 {
-                    ActorKind::Client => bounds.requests,
-                    ActorKind::Operator => bounds.commands,
-                    ActorKind::Clock => bounds.schedule_firings,
-                };
-                *sends <= bound && live(port) < bounds.activations_per_port as usize
-            }
-            Choice::Env(Env::Redeliver(_)) => {
-                spent.duplicates += 1;
-                spent.duplicates <= bounds.duplicates
-            }
-            Choice::Sched(Sched::Deliver(message)) => {
-                let port = receiver(program, message);
-                let retries = match &message.from {
-                    Sender::Activation(sender) if sender.port == *port => {
-                        spent.retries.get(sender).copied().unwrap_or(0) + 1
-                    }
-                    _ => 0,
-                };
-                let started = ActivationId {
-                    port: port.clone(),
-                    message: message.clone(),
-                };
-                spent.retries.insert(started, retries);
-                retries <= bounds.retries && live(port) < bounds.activations_per_port as usize
-            }
-            _ => true,
+    paths.branch(&initial(program), &Spent::default())
+}
+
+/// What [`enumerate`] walks with: the steps of the current path, and the
+/// fires it may still spend.
+struct Paths<'a> {
+    program: &'a Program,
+    bounds: &'a Bounds,
+    mode: Mode,
+    fuel: u32,
+    path: Vec<Step>,
+    visit: &'a mut dyn FnMut(&[Step]),
+}
+
+impl Paths<'_> {
+    /// Walks every path on from `config`, where the path so far has spent
+    /// `before`.
+    fn branch(&mut self, config: &Config, before: &Spent) -> Option<()> {
+        let (program, bounds) = (self.program, self.bounds);
+        let live = |port: &Id| {
+            (config.activations.keys())
+                .filter(|id| id.port == *port)
+                .count()
         };
-        if !within || spent.preemptions > bounds.preemptions {
-            continue;
-        }
-        *fuel = fuel.checked_sub(1)?;
-        match fire(program, config, &choice) {
-            Fired::End(outcome, _) => {
-                found.insert(Violation::of(&outcome).unwrap());
+        let mut went_on = false;
+        for choice in enabled(program, config) {
+            let mut spent = before.clone();
+            if is_preemption(config, &choice) {
+                spent.preemptions += 1;
             }
-            Fired::Next(next, _) => {
-                if next.most_turns(program) <= bounds.turns {
-                    enumerate(program, bounds, &next, &spent, fuel, found)?;
+            let within = match &choice {
+                Choice::Env(Env::Send { actor, port }) => {
+                    let sends = spent.sends.entry(actor.clone()).or_default();
+                    *sends += 1;
+                    let bound = match program.actors[actor].0 {
+                        ActorKind::Client => bounds.requests,
+                        ActorKind::Operator => bounds.commands,
+                        ActorKind::Clock => bounds.schedule_firings,
+                    };
+                    *sends <= bound
+                        && live(port) < bounds.activations_per_port as usize
+                        && may_send(config, self.mode)
                 }
+                Choice::Env(Env::Redeliver(_)) => {
+                    spent.duplicates += 1;
+                    spent.duplicates <= bounds.duplicates
+                }
+                Choice::Sched(Sched::Deliver(message)) => {
+                    let port = receiver(program, message);
+                    let retries = match &message.from {
+                        Sender::Activation(sender) if sender.port == *port => {
+                            spent.retries.get(sender).copied().unwrap_or(0) + 1
+                        }
+                        _ => 0,
+                    };
+                    let started = ActivationId {
+                        port: port.clone(),
+                        message: message.clone(),
+                    };
+                    spent.retries.insert(started, retries);
+                    retries <= bounds.retries && live(port) < bounds.activations_per_port as usize
+                }
+                _ => true,
+            };
+            if !within || spent.preemptions > bounds.preemptions {
+                continue;
             }
+            self.fuel = self.fuel.checked_sub(1)?;
+            let (next, step) = match fire(program, config, &choice) {
+                Fired::End(_, step) => (None, step),
+                Fired::Next(next, step) => {
+                    if next.most_turns(program) > bounds.turns {
+                        continue;
+                    }
+                    (Some(next), step)
+                }
+            };
+            went_on = true;
+            self.path.push(step);
+            match next {
+                Some(next) => self.branch(&next, &spent)?,
+                None => (self.visit)(&self.path),
+            }
+            self.path.pop();
         }
+        if !went_on {
+            (self.visit)(&self.path);
+        }
+        Some(())
     }
-    Some(())
 }
 
 fn assert_as_the_oracle(program: &Program, bounds: &Bounds) -> Result<(), TestCaseError> {
     let mut oracle = BTreeSet::new();
-    let start = initial(program);
-    let mut fuel = FUEL;
-    let done = enumerate(
-        program,
-        bounds,
-        &start,
-        &Spent::default(),
-        &mut fuel,
-        &mut oracle,
-    );
+    let done = enumerate(program, bounds, Mode::Search, FUEL, &mut |steps| {
+        let end = steps.last().and_then(|step| step.events.last());
+        if let Some(Event::Outcome(outcome)) = end {
+            let violation = Violation::of(outcome).expect("search ends a run only in a violation");
+            oracle.insert(violation);
+        }
+    });
     prop_assume!(done.is_some(), "the oracle ran out of fuel");
     let report = explore(program, bounds);
 

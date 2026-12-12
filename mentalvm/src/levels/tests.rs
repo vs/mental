@@ -3,7 +3,8 @@ use mental_model::{Change, EdgeWhen, TransitionFrom, Written};
 use crate::load::tests::report_jobs;
 use crate::load::{Decision, Does};
 use crate::load::{ModelFiles, load};
-use crate::step::tests::{JOBS, Model, Run, at, condition, id, node, send};
+use crate::search::tests::enumerate;
+use crate::step::tests::{JOBS, Model, Run, at, condition, id, label, node, send};
 use crate::step::{ActivationId, Answer, Outcome, RowId, Sched, StepId};
 use crate::trace::render;
 
@@ -1083,4 +1084,154 @@ fn fold_to_the_move_level_ends_a_run_at_a_pick_of_its_closing_node() {
         folded,
         "move a1.1 a: deliveries: 1\nmove a1.2 a: deliveries: 1 <- order 1\n"
     );
+}
+
+/// What L7 cut from the paths it walked: the paths; the activations that
+/// ended, each cut by the moves it closed; the activations still open at
+/// their path's end, which are not cut; the goal instances, each cut by its
+/// actor and port; each instance that fell in no static class, with its
+/// path; and the static activation and goal classes no instance fell in.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Cut {
+    paths: u64,
+    activations: u64,
+    open: u64,
+    goals: u64,
+    misfits: Vec<String>,
+    unreached: Vec<Id>,
+}
+
+/// L7 on `program`: walks every path `bounds` allow, where an actor sends
+/// only when every goal is at rest, and cuts each into the activation and
+/// goal instances [`Folding`] names, each falling in the static class
+/// [`project`] tags it with.
+fn cut_runs(program: &Program, bounds: &Bounds) -> Cut {
+    let mut cut = Cut::default();
+    let mut reached = BTreeSet::new();
+    let walked = enumerate(program, bounds, Mode::Check, u32::MAX, &mut |steps| {
+        cut.paths += 1;
+        let folding = Folding::new(program, steps);
+        let mut instances: BTreeMap<(LevelKind, &str), (&Tag, String)> = BTreeMap::new();
+        for ((step, goal), tags) in steps.iter().zip(&folding.goals).zip(&folding.tags) {
+            let tag = (tags.goal.as_ref()).expect("report-jobs has a goal level");
+            (instances.entry((LevelKind::Goal, goal))).or_insert_with(|| {
+                let (actor, port, _) = root(message_of(step));
+                (tag, format!("of {} at {}", slug(actor), slug(port)))
+            });
+        }
+        let activations = (steps.iter().zip(&folding.activations).zip(&folding.tags)).filter_map(
+            |((step, named), tags)| Some((step.activation.as_ref()?, &named.as_ref()?.0, tags)),
+        );
+        for (activation, name, tags) in activations {
+            let tag = (tags.activation.as_ref()).expect("report-jobs has an activation level");
+            (instances.entry((LevelKind::Activation, name)))
+                .or_insert_with(|| (tag, format!("at {}", slug(&activation.port))));
+        }
+        for ((level, name), (tag, of)) in instances {
+            match tag {
+                Tag::Class(class) => {
+                    let count = match level {
+                        LevelKind::Goal => &mut cut.goals,
+                        _ => &mut cut.activations,
+                    };
+                    *count += 1;
+                    reached.insert(class.clone());
+                }
+                Tag::Open(_) => cut.open += 1,
+                Tag::NotShown => {
+                    let path: Vec<String> = steps.iter().map(|step| label(&step.choice)).collect();
+                    cut.misfits.push(format!(
+                        "{} {name} {of} on path {}: {}",
+                        word(level),
+                        cut.paths,
+                        path.join(", ")
+                    ));
+                }
+            }
+        }
+    });
+    assert_eq!(
+        walked,
+        Some(()),
+        "the walk spends fewer than u32::MAX fires"
+    );
+    cut.unreached = (program.ladder.classes.iter())
+        .filter(|class| matches!(class.on, ClassOn::Activation { .. } | ClassOn::Goal { .. }))
+        .map(|class| class.id.clone())
+        .filter(|id| !reached.contains(id))
+        .collect();
+    cut
+}
+
+/// The sequential bounds of the map check, with `duplicates`.
+fn sequential(duplicates: u32) -> Bounds {
+    Bounds {
+        duplicates,
+        ..Bounds::sequential(10_000, 1_000_000)
+    }
+}
+
+/// F18, experiment L7: on report-jobs, every path's activation and goal
+/// instances fall in a static class, and only the operator's retry commit
+/// (see [`check_lists_the_classes_no_run_reached`]) is in a class no path
+/// reaches. With `RUN_SLOW_TESTS`, the walk adds one duplicated delivery,
+/// as D23 says; without it, it stays within T19's budget.
+#[test]
+fn l7_static_classes_match_cut_runs() {
+    let program = load(&report_jobs()).unwrap();
+    let bounds = sequential(u32::from(std::env::var_os("RUN_SLOW_TESTS").is_some()));
+
+    let cut = cut_runs(&program, &bounds);
+
+    println!(
+        "duplicates {}: paths {}, activations cut {}, open {}, goal instances {}; unreached {:?}",
+        bounds.duplicates, cut.paths, cut.activations, cut.open, cut.goals, cut.unreached
+    );
+    assert_eq!(cut.misfits, Vec::<String>::new());
+    assert_eq!(
+        cut.unreached,
+        [id(
+            "reports/level:activation/class:command-retry-callee-s-commit"
+        )]
+    );
+}
+
+/// L7 names each instance that falls in no static class, with its path:
+/// without the client's goal class and the create's activation class, the
+/// client's request and its first activation fit none.
+#[test]
+fn cut_runs_name_each_instance_no_static_class_holds() {
+    let mut program = load(&report_jobs()).unwrap();
+    let gone = [
+        id("reports/level:goal/class:client-api-create-report"),
+        id("reports/level:activation/class:api-create-report-callee-s-commit"),
+    ];
+    program
+        .ladder
+        .classes
+        .retain(|class| !gone.contains(&class.id));
+    let client_only = Bounds {
+        schedule_firings: 0,
+        commands: 0,
+        ..sequential(0)
+    };
+
+    let cut = cut_runs(&program, &client_only);
+
+    let instances: BTreeSet<&str> = (cut.misfits.iter())
+        .map(|misfit| misfit.split_once(" on path").unwrap().0)
+        .collect();
+    assert_eq!(
+        instances,
+        BTreeSet::from([
+            "activation a1 at create-report",
+            "goal g1 of client at create-report"
+        ])
+    );
+    insta::assert_debug_snapshot!(&cut.misfits[..2], @r#"
+    [
+        "goal g1 of client at create-report on path 1: send port:create-report, data false, move port:create-report, data false, move port:create-report, return, move port:create-report, return, move port:create-report, deliver n:callee-generate-report-delay, move port:generate-report, data false, move port:generate-report, move port:generate-report, move port:generate-report, data false, data true",
+        "activation a1 at create-report on path 1: send port:create-report, data false, move port:create-report, data false, move port:create-report, return, move port:create-report, return, move port:create-report, deliver n:callee-generate-report-delay, move port:generate-report, data false, move port:generate-report, move port:generate-report, move port:generate-report, data false, data true",
+    ]
+    "#);
 }
