@@ -250,6 +250,22 @@ pub(crate) fn run_check(program: &Program, step: &Step) -> Option<Breach> {
     None
 }
 
+/// Whether `breach` is the transition of the illegal write that ends
+/// `step`: one no class holds, as its machine allows it nowhere.
+pub(crate) fn is_illegal_write(breach: &Breach, step: &Step) -> bool {
+    (step.events.iter()).any(|event| match event {
+        Event::Outcome(Outcome::IllegalWrite { var, from, to, .. }) => {
+            let change = Change {
+                var: var.clone(),
+                from: from.clone(),
+                to: to.clone(),
+            };
+            change == breach.change
+        }
+        _ => false,
+    })
+}
+
 /// The outcome, goal and move classes `step`, of a run of `program`,
 /// reaches: an outcome class when it makes a transition to its rest state,
 /// a goal class when its actor sends to its port, and a move when the step

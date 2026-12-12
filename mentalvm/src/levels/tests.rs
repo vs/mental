@@ -687,6 +687,27 @@ fn run_check_reports_the_highest_failing_level() {
     );
 }
 
+/// F17: a breach is the illegal write that ends its step only on that
+/// write's own transition, never on a row the same flush committed first.
+#[test]
+fn a_breach_is_an_illegal_write_only_on_its_own_transition() {
+    let (reset, stale) = (change("running", "pending"), change("done", "running"));
+    let illegal = Event::Outcome(Outcome::IllegalWrite {
+        var: id(STATUS),
+        from: stale.from.clone(),
+        to: stale.to.clone(),
+        by: id(&effect_of("a")),
+    });
+    let commit = commit_to(1, "a", vec![reset.clone()]);
+    let ends_illegally = doing("a", vec![commit.clone(), illegal]);
+    let commits = doing("a", vec![commit]);
+    let on = |change| breach(LevelKind::Goal, "client-work", change);
+
+    assert!(is_illegal_write(&on(stale), &ends_illegally));
+    assert!(!is_illegal_write(&on(reset.clone()), &ends_illegally));
+    assert!(!is_illegal_write(&on(reset), &commits));
+}
+
 /// A change from any state holds a commit from a state, never the insert
 /// of a new row; a variable with no machine is not checked; a write at a
 /// node no move holds is checked from its goal up, and one at a node a

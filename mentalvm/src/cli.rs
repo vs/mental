@@ -13,7 +13,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Parser, Subcommand};
 use mental_model::LevelKind;
 
-use crate::levels::{CheckReport, LEVELS, check, fold, word};
+use crate::levels::{CheckReport, LEVELS, check, fold, is_illegal_write, word};
 use crate::load::{FILES, ModelFiles, Program, load};
 use crate::replay::{Replayed, Verdict, replay, run};
 use crate::run::{RunFile, RunResult, from_json, model_hash, to_json, witness_file_name};
@@ -359,11 +359,17 @@ fn checked(
         let (folded, _) = fold(program, &replayed.steps, breach.level)
             .expect("a breach is at a level the model has");
         text.push_str(&folded);
+        let last = (replayed.steps.last()).expect("a breach's run has the step that breaks it");
+        let cause = if is_illegal_write(&breach, last) {
+            "the run ends in an illegal write, a transition its machine allows nowhere; run \
+             `mentalvm search` for its minimized witness, then fix the write or the machine"
+        } else {
+            "the classes `mentalc build` cut miss a transition this run makes; run `mentalc \
+             build` again, and if the check still fails, report it as a mentalc bug with the model"
+        };
         let _ = writeln!(
             text,
-            "the map check fails at the {} level: the classes `mentalc build` cut miss a \
-             transition this run makes; run `mentalc build` again, and if the check still fails, \
-             report it as a mentalc bug with the model",
+            "the map check fails at the {} level: {cause}",
             word(breach.level)
         );
         return Status::Failure;

@@ -237,6 +237,40 @@ fn check_on_a_class_missing_a_transition_exits_1_with_the_run_at_that_level() {
     "#);
 }
 
+/// `piece` cut from each place it stands in the model file `file` of
+/// `project`.
+fn cut(project: &Path, file: &str, piece: &str) {
+    let path = project.join(".mental/model").join(file);
+    let text = fs::read_to_string(&path).expect("the model file reads");
+    assert!(text.contains(piece), "{file} holds {piece}");
+    fs::write(&path, text.replace(piece, "")).expect("the model file can be written");
+}
+
+/// F17: with `RUNNING->DONE` gone from the machine and from every class, a
+/// finished report is an illegal write; the map check fails on its
+/// transition, which no class holds, and points at `mentalvm search`, not
+/// at `mentalc`.
+#[test]
+fn check_on_an_illegal_write_points_at_search() {
+    let project = project("correct/claim-locked");
+    let (running, done) = (
+        "{\"member\":{\"module\":\"app.models\",\"name\":\"ReportStatus.RUNNING\"}}",
+        "{\"member\":{\"module\":\"app.models\",\"name\":\"ReportStatus.DONE\"}}",
+    );
+    let by = "reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-2";
+    let status = "reports/db/store:report/var:status";
+    let transition = format!(",{{\"from\":{running},\"to\":{done},\"by\":\"{by}\"}}");
+    let change = format!(",{{\"var\":\"{status}\",\"from\":{running},\"to\":{done}}}");
+    cut(project.path(), "machine.jsonl", &transition);
+    cut(project.path(), "step_class.jsonl", &change);
+
+    let output = mentalvm(project.path(), &["check"]).output().unwrap();
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    insta::assert_snapshot!(stdout.lines().last().unwrap(), @"the map check fails at the outcome level: the run ends in an illegal write, a transition its machine allows nowhere; run `mentalvm search` for its minimized witness, then fix the write or the machine");
+}
+
 /// A hard cap that ends the map check is never reported as a pass.
 #[test]
 fn check_reaching_a_hard_cap_says_bound_exceeded_and_exits_1() {
