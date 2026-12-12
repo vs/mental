@@ -84,7 +84,7 @@ The **run check** reads one step. Each transition the step makes of a state vari
 
 A level where no class fits is not checked. A failure names the highest level that fails, since every level below it fails too.
 
-`mentalvm replay <run.json> --level <kind>` prints the trace folded to that level, in place of the trace: one line per instance, in the order of its first step. Each line holds:
+`mentalvm replay <run.json> --level <kind>` prints the trace folded to that level, in place of the trace: one line per instance, in the order of its first step. A redelivery is a step of no activation, so it appears only from the goal level up. Each line holds:
 
 - the level and the instance, named `g1`, `g2` by first appearance for a goal instance, by the activation's name in the trace for an activation, and by that name and the run's number for a move, as `a1.2` for the second run of `a1` (a move instance is one run of the activation's steps with the same move tag, which ends at the move's closing node);
 - its classes, as the tags show them, each with the name the model gives it in quotes;
@@ -92,7 +92,7 @@ A level where no class fits is not checked. A failure names the highest level th
 - the transitions it made;
 - after `<-`, the causes of its steps from outside it.
 
-Under an instance with a step that fails the run check comes a line per failing step: `step N fails the run check:`, then the transition, its level and one of the classes it can belong to. Every lower instance of the instance's steps follows, indented, down to the move. The duplicate-claim witness folded to the goal level starts with the client's request: `goal g1 client-api-create-report: deliveries: 2;` and its four transitions, the last `status DONE->RUNNING`. The lines under it start:
+Under an instance with a step that fails the run check comes a line per failing step: `step N fails the run check:`, then the transition, its level and one of the classes it can belong to. Every lower instance of the instance's steps follows, indented, down to the move. The test corpus's model `mentalvm/tests/corpus/bug/claim` names its moves but not its goals or activations. Its duplicate-claim witness, folded to the goal level, starts with the client's request: `goal g1 client-api-create-report: deliveries: 2;` and its four transitions, the last `status DONE->RUNNING`. The lines under it start:
 
 ```text
   step 19 fails the run check: status DONE->RUNNING is in no outcome class it can belong to, such as report-status-done
