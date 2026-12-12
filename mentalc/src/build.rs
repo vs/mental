@@ -360,7 +360,7 @@ fn stages_three_to_six(
         .collect();
     let mut diagnostics = check(&derived, facts, sites, &read);
     let linked = link_and_close(system, &derived, facts);
-    let ladder = derive(system, &derived, &linked)
+    let ladder = derive(system, &derived, facts, &linked)
         .map_err(|errors| diagnostics.extend(errors))
         .ok();
     (derived, linked, ladder, diagnostics)

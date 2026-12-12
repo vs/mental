@@ -3,10 +3,10 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use mental_extract::Mechanical;
+use mental_extract::{Facts, Mechanical};
 use mental_model::{
-    Behavior, Change, ClassOn, Code, Definition, Id, Machine, Move, StepClass, Transition,
-    TransitionFrom, Written, jsonl,
+    Behavior, Change, ClassOn, Code, Definition, Diagnostic, Id, Lines, Location, Machine, Move,
+    StepClass, Transition, TransitionFrom, Written, jsonl,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -18,6 +18,7 @@ use crate::stage5::Linked;
 const BEHAVIOR: &str = "app/worker/beh:work";
 const PORT: &str = "app/worker/port:work";
 const LEVEL: &str = "app/level:activation/class:worker-work";
+const ENTRY: &str = "app/unit:app/entry:task-app-worker-work";
 
 fn id(text: &str) -> Id {
     Id::parse(text).expect("the test's IDs are valid")
@@ -60,26 +61,53 @@ fn closing(slug: &str) -> Move {
     .expect("the test's move reads")
 }
 
+/// Stage 3's records with `behaviors`, `moves` and `machines`, and the
+/// port [`PORT`], which [`ENTRY`] provides, and the anchor of [`BEHAVIOR`]
+/// at line 4 of `app/worker.py`.
 fn mechanical(behaviors: Vec<Behavior>, moves: Vec<Move>, machines: Vec<Machine>) -> Mechanical {
     Mechanical {
         entities: Vec::new(),
         stores: Vec::new(),
-        ports: Vec::new(),
+        ports: vec![
+            serde_json::from_value(json!({"id": PORT, "kind": {"provided": {"entry": ENTRY}}}))
+                .expect("the test's port reads"),
+        ],
         state_vars: Vec::new(),
         machines,
         predicates: Vec::new(),
         behaviors,
         moves,
-        anchors: Vec::new(),
+        anchors: vec![
+            serde_json::from_value(json!({
+                "id": BEHAVIOR, "path": "app/worker.py", "lines": [4, 4], "quote": "def work():",
+            }))
+            .expect("the test's anchor reads"),
+        ],
     }
 }
 
-fn ladder(derived: &Mechanical) -> Ladder {
+/// The stage 6 records of `derived`, whose [`ENTRY`] is the task that
+/// runs `app.worker.work`.
+fn try_ladder(derived: &Mechanical) -> Result<Ladder, Vec<Diagnostic>> {
+    let entry = json!({
+        "id": ENTRY,
+        "kind": {"task": {"handler": {"module": "app.worker", "name": "work"}}},
+        "site": "app/unit:app/site:app-worker-work-decorator-task",
+        "source": "extractor",
+    });
+    let facts = Facts {
+        entries: vec![serde_json::from_value(entry).expect("the test's entry reads")],
+        ..Facts::default()
+    };
     let linked = Linked {
         wires: Vec::new(),
         actors: Vec::new(),
     };
-    derive(&id("app"), derived, &linked).expect("the ladder derives")
+    derive(&id("app"), derived, &facts, &linked)
+}
+
+fn ladder(derived: &Mechanical) -> Ladder {
+    try_ladder(derived).expect("the ladder derives")
 }
 
 fn class_ids(ladder: &Ladder) -> BTreeSet<&str> {
@@ -227,19 +255,27 @@ fn reference<T: DeserializeOwned + Serialize + Ord>(name: &str) -> Vec<T> {
 
 /// report-jobs' stage 3 records, as its reference holds them.
 fn report_jobs() -> Mechanical {
-    mechanical(
-        reference("behavior.jsonl"),
-        reference("move.jsonl"),
-        reference("machine.jsonl"),
-    )
+    Mechanical {
+        ports: reference("port.jsonl"),
+        anchors: reference("anchors.jsonl"),
+        ..mechanical(
+            reference("behavior.jsonl"),
+            reference("move.jsonl"),
+            reference("machine.jsonl"),
+        )
+    }
 }
 
 fn report_jobs_ladder() -> Ladder {
+    let facts = Facts {
+        entries: reference("entry.jsonl"),
+        ..Facts::default()
+    };
     let linked = Linked {
         wires: reference("wire.jsonl"),
         actors: Vec::new(),
     };
-    derive(&id("reports"), &report_jobs(), &linked).expect("report-jobs' ladder derives")
+    derive(&id("reports"), &report_jobs(), &facts, &linked).expect("report-jobs' ladder derives")
 }
 
 /// `generate_report`'s summary has 12 cases, which differ by what changes
@@ -305,27 +341,27 @@ fn a_port_with_63_or_64_classes_builds() {
 
 #[test]
 fn a_port_with_65_classes_fails() {
-    let linked = Linked {
-        wires: Vec::new(),
-        actors: Vec::new(),
-    };
-    let Err(errors) = derive(&id("app"), &fan(65), &linked) else {
+    let Err(errors) = try_ladder(&fan(65)) else {
         panic!("65 classes are over the cap");
     };
     let [error] = errors.as_slice() else {
         panic!("one error per port over the cap, not {errors:?}");
     };
+    let at = Location {
+        path: "app/worker.py".to_owned(),
+        lines: Lines::new(4, 4).expect("line 4 is a line"),
+    };
     assert_eq!(
-        (error.id.as_ref(), error.code),
-        (Some(&id(PORT)), Code::LevelsTooManyClasses)
+        (error.id.as_ref(), error.code, error.at.as_ref()),
+        (Some(&id(PORT)), Code::LevelsTooManyClasses, Some(&at))
     );
     assert!(
-        error
+        error.message.starts_with(
+            "the port app/worker/port:work of `work` in app/worker.py has at least 65 activation \
+             classes, more than the cap of 64"
+        ) && error
             .message
-            .contains("at least 65 activation classes, more than the cap of 64")
-            && error
-                .message
-                .contains("split the function or raise an issue"),
+            .contains("split the function or raise an issue"),
         "{}",
         error.message
     );
@@ -359,13 +395,9 @@ fn optional_steps(count: usize, moves: bool) -> Mechanical {
 /// stops at the 65th, so the error comes at once.
 #[test]
 fn twenty_optional_commits_fail_fast() {
-    let linked = Linked {
-        wires: Vec::new(),
-        actors: Vec::new(),
-    };
     let derived = optional_steps(20, true);
     let start = Instant::now();
-    let Err(errors) = derive(&id("app"), &derived, &linked) else {
+    let Err(errors) = try_ladder(&derived) else {
         panic!("2^20 classes are over the cap");
     };
     assert!(

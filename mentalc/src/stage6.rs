@@ -5,10 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mental_extract::Mechanical;
+use mental_extract::{Facts, Mechanical, handler};
 use mental_model::{
-    Behavior, ClassOn, Code, Diagnostic, Id, Kind, Level, LevelKind, Move, StepClass,
-    activation_order, move_changes, slugify,
+    Behavior, ClassOn, Code, Diagnostic, Id, Kind, Level, LevelKind, Location, Move, PortKind,
+    StepClass, activation_order, move_changes, slugify,
 };
 
 use crate::stage4::own_slug;
@@ -35,6 +35,7 @@ pub(crate) struct Ladder {
 pub(crate) fn derive(
     system: &Id,
     derived: &Mechanical,
+    facts: &Facts,
     _linked: &Linked,
 ) -> Result<Ladder, Vec<Diagnostic>> {
     let level = |kind: &str| {
@@ -53,15 +54,17 @@ pub(crate) fn derive(
     for behavior in &derived.behaviors {
         let (sequences, nodes) = sequences(behavior, &closing);
         reached.extend(nodes);
+        let (at, runs) = runs(behavior, derived, facts);
         if sequences.len() > CAP {
             errors.push(Diagnostic {
                 id: Some(behavior.port.clone()),
                 code: Code::LevelsTooManyClasses,
-                at: None,
+                at: Some(at),
                 message: format!(
-                    "its behavior has at least {} activation classes, more than the cap of \
-                     {CAP}, as its paths close that many sequences of moves; split the function \
-                     or raise an issue",
+                    "the port {} of {runs} has at least {} activation classes, more than the cap \
+                     of {CAP}, as its paths close that many sequences of moves; split the \
+                     function or raise an issue",
+                    behavior.port,
                     sequences.len()
                 ),
             });
@@ -119,6 +122,40 @@ pub(crate) fn derive(
         },
     ];
     Ok(Ladder { levels, classes })
+}
+
+/// Where the code of `behavior` stands, and what a message calls it: the
+/// function it runs, "`generate_report` in src/app/tasks.py", or "a
+/// schedule in src/app/tasks.py" when a schedule starts another entry
+/// point.
+///
+/// # Panics
+///
+/// If `behavior` has no anchor, or no entry of `facts` provides its port:
+/// stage 3 anchors each behavior, on the port of an entry point.
+fn runs(behavior: &Behavior, derived: &Mechanical, facts: &Facts) -> (Location, String) {
+    let anchor = (derived.anchors.iter())
+        .find(|anchor| anchor.id == behavior.id)
+        .expect("stage 3 anchors each behavior");
+    let entry = (derived.ports.iter())
+        .find_map(|port| match &port.kind {
+            PortKind::Provided { entry } if port.id == behavior.port => Some(entry),
+            PortKind::Provided { .. } | PortKind::Required { .. } => None,
+        })
+        .and_then(|entry| facts.entries.iter().find(|fact| &fact.id == entry))
+        .expect("a behavior runs on the port of an entry point");
+    let runs = match handler(&entry.kind) {
+        Some(function) => {
+            let name = (function.name.rsplit('.').next()).expect("a split yields a part");
+            format!("`{name}` in {}", anchor.path)
+        }
+        None => format!("a schedule in {}", anchor.path),
+    };
+    let at = Location {
+        path: anchor.path.clone(),
+        lines: anchor.lines,
+    };
+    (at, runs)
 }
 
 /// The sequences of moves the paths of `behavior` close, each in the
