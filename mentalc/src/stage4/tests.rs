@@ -1286,6 +1286,7 @@ fn a_stale_vocabulary_off_its_schema_keeps_nothing() {
     assert_eq!(stage.ready_tasks(), [task]);
 }
 
+/// It keeps stage 6's default split, unnamed, as no group is asked.
 #[test]
 fn a_stage_with_nothing_to_name_or_summarize_asks_nothing() {
     let mut derived = anchored();
@@ -1295,10 +1296,15 @@ fn a_stage_with_nothing_to_name_or_summarize_asks_nothing() {
     derived.predicates.clear();
     derived.moves.clear();
     let barrier = BTreeSet::new();
+    let helper = Component {
+        id: id("reports/component:helper"),
+        unit: id("reports/unit:reports"),
+        modules: ["helper".to_owned()].into(),
+    };
     let ladder = Ladder {
         levels: Vec::new(),
         classes: Vec::new(),
-        components: Vec::new(),
+        components: vec![helper.clone()],
         warnings: Vec::new(),
     };
     let (system, facts) = (id("reports"), Facts::default());
@@ -1310,7 +1316,8 @@ fn a_stage_with_nothing_to_name_or_summarize_asks_nothing() {
     let finished = stage.finish(Asker::Build).unwrap();
     assert!(finished.names.is_empty() && finished.summaries.is_empty());
     assert!(finished.steps.is_empty() && finished.charters.is_empty());
-    assert_eq!((finished.terms, finished.components), (vec![], vec![]));
+    assert_eq!(finished.terms, []);
+    assert_eq!(finished.components, [helper.entity()]);
 }
 
 /// Stage 4 of report-jobs whose cached vocabulary failed its recheck for

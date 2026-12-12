@@ -110,8 +110,8 @@ enum Item {
     Name(Name),
     Step(StepName),
     Charter(Charter),
-    /// A build unit's components, named.
-    Group(Vec<Entity>),
+    /// A build unit and its components, named.
+    Group(Id, Vec<Entity>),
 }
 
 /// A unit's item when its answer passed, or else what failed.
@@ -146,7 +146,8 @@ pub struct Finished {
     pub charters: BTreeMap<Id, Charter>,
     pub summaries: BTreeMap<Id, Summary>,
     pub terms: Vec<(Term, Anchor)>,
-    /// Every build unit's components, named, in place of stage 6's split.
+    /// Every build unit's components: named by its group, or stage 6's
+    /// split, unnamed, for a unit no group was asked for.
     pub components: Vec<Entity>,
     pub warnings: Vec<Diagnostic>,
 }
@@ -157,8 +158,9 @@ impl Stage4 {
     /// an outcome's name never says, `files`, each a path and its text, and
     /// its README. It asks nothing when `derived` has no record to name and
     /// no behavior to summarize, as a vocabulary would then be the glossary
-    /// of nothing; a module that holds a flow or a stored class makes a
-    /// record to name, so no component is then left to group.
+    /// of nothing, and then keeps stage 6's default split unnamed, as a
+    /// flow in a function no entry point runs makes a component but no
+    /// record.
     pub fn new(
         system: &Id,
         derived: &Mechanical,
@@ -366,6 +368,7 @@ impl Stage4 {
             warnings: self.warnings,
         };
         let mut unchecked = Vec::new();
+        let mut grouped = BTreeSet::new();
         for (id, Unit { task, state, .. }) in self.units {
             let code = match id.kind() {
                 None => Code::TermUnchecked,
@@ -389,7 +392,8 @@ impl Stage4 {
                 State::Accepted(Item::Charter(charter)) => {
                     finished.charters.insert(id, charter);
                 }
-                State::Accepted(Item::Group(components)) => {
+                State::Accepted(Item::Group(unit, components)) => {
+                    grouped.insert(unit);
                     finished.components.extend(components);
                 }
                 State::Unchecked(last) => {
@@ -417,6 +421,11 @@ impl Stage4 {
             }
         }
         finished.terms.sort_by(|(a, _), (b, _)| a.id.cmp(&b.id));
+        let ungrouped = self
+            .components
+            .iter()
+            .filter(|split| !grouped.contains(&split.unit));
+        finished.components.extend(ungrouped.map(Component::entity));
         finished.components.sort_by(|a, b| a.id.cmp(&b.id));
         if unchecked.is_empty() {
             Ok(finished)
@@ -566,7 +575,7 @@ impl Stage4 {
                 so_that: Some(&step.so_that),
             }),
             State::Accepted(
-                Item::Terms(_) | Item::Summary(_) | Item::Charter(_) | Item::Group(_),
+                Item::Terms(_) | Item::Summary(_) | Item::Charter(_) | Item::Group(..),
             )
             | State::Asking(_)
             | State::Unchecked(_) => None,
@@ -751,7 +760,7 @@ impl Stage4 {
         if !failures.is_empty() {
             return Err(failures);
         }
-        Ok(Item::Group(components))
+        Ok(Item::Group(unit.clone(), components))
     }
 
     /// Splits `given`, read from `answer`, the names of the records or

@@ -898,6 +898,29 @@ fn a_module_with_no_ascii_letter_builds() {
     assert!(stdout.contains(", components 1)"), "{stdout}");
 }
 
+/// A flow in a function no entry point runs makes a component but nothing
+/// to name, so stage 4 asks nothing and the build writes the default
+/// split, unnamed.
+#[test]
+fn a_component_with_nothing_to_ask_is_written_unnamed() {
+    let dir = report_jobs();
+    sync(&dir);
+    let code = "def f(x):\n    if x:\n        return 2\n    return 1\n";
+    fs::write(dir.path().join("src/helper.py"), code).unwrap();
+    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(", components 1)\nstage 4: tasks 0,"),
+        "{stdout}"
+    );
+    assert_eq!(
+        written(&dir, "model/entity.jsonl"),
+        "{\"id\":\"reports/component:helper\",\"kind\":{\"component\":{\"unit\":\"reports/unit:reports\",\"modules\":[\"helper\"]}}}\n"
+    );
+}
+
 /// `mentalc build` with `args` on a copy whose answers a fake `claude`
 /// running `script` gives, found on a `PATH` of its own besides the
 /// system's tools.
