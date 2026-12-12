@@ -64,6 +64,8 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | review-dates | Suppressions past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
+`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, against origin/main: it runs the coverage of each component the gate covers (`model`, `extract`, `mentalc`, `mentalvm`), then diff-cover on the changed lines. diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.
+
 ## Commit convention
 
 Conventional commits: `type(scope): description`.
