@@ -3,7 +3,6 @@ use mental_model::{Change, EdgeWhen, TransitionFrom, Written};
 use crate::load::tests::report_jobs;
 use crate::load::{Decision, Does};
 use crate::load::{ModelFiles, load};
-use crate::search::Bounds;
 use crate::step::tests::{JOBS, Model, Run, at, condition, id, node, send};
 use crate::step::{ActivationId, Outcome, RowId, Sched, StepId};
 use crate::trace::render;
@@ -833,12 +832,50 @@ fn check_lists_the_classes_no_run_reached() {
 
     let report = check(&program, 10_000, 1_000_000);
 
-    assert_eq!(report.bounds, Bounds::sequential(10_000, 1_000_000));
     assert_eq!((report.breach, report.exceeded), (None, None));
     assert_eq!(
         report.unreached,
         [id("reports/command/beh:retry/move:callee-s-commit")]
     );
+}
+
+/// F17: with the client's goal class holding neither the create's insert
+/// nor the worker's claim, the first step of the first run breaks the map,
+/// and the check stops there: the claim's breach, later in that run, is
+/// never reported.
+#[test]
+fn check_stops_at_the_first_breach() {
+    let mut program = load(&report_jobs()).unwrap();
+    let goal = id("reports/level:goal/class:client-api-create-report");
+    let status = id("reports/db/store:report/var:status");
+    let state = |name: &str| {
+        Written::Member(mental_model::Definition {
+            module: "app.models".to_owned(),
+            name: format!("ReportStatus.{name}"),
+        })
+    };
+    let insert = Change {
+        var: status.clone(),
+        from: TransitionFrom::None,
+        to: Some(state("PENDING")),
+    };
+    let claim = Change {
+        var: status,
+        from: TransitionFrom::Value(state("PENDING")),
+        to: Some(state("RUNNING")),
+    };
+    let class = (program.ladder.classes.iter_mut())
+        .find(|class| class.id == goal)
+        .unwrap();
+    assert!(class.changes.remove(&insert) && class.changes.remove(&claim));
+
+    let (breach, choices) = check(&program, 10_000, 1_000_000).breach.unwrap();
+
+    let breach = (breach.level, breach.class, breach.change);
+    assert_eq!(breach, (LevelKind::Goal, goal, insert));
+    let labels: Vec<String> = choices.iter().map(crate::step::tests::label).collect();
+    assert_eq!(labels.last().unwrap(), "move port:create-report");
+    assert!(!labels.iter().any(|label| label.contains("generate-report")));
 }
 
 /// F17: a step reaches the outcome class whose variable it brings to the
@@ -881,6 +918,20 @@ fn reached_names_the_outcome_goal_and_move_a_step_reaches() {
         Vec::<&Id>::new()
     );
     assert_eq!(reached(&program, &send), [&goal]);
+    for (actor, port) in [
+        ("t/actor:other", WORK),
+        ("t/actor:client", "t/worker/port:other"),
+    ] {
+        send.choice = Choice::Env(Env::Send {
+            actor: id(actor),
+            port: id(port),
+        });
+        assert_eq!(
+            reached(&program, &send),
+            Vec::<&Id>::new(),
+            "{actor} to {port}"
+        );
+    }
     assert_eq!(reached(&no_moves, &done), [&outcome]);
 }
 

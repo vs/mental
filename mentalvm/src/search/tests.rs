@@ -464,6 +464,24 @@ fn check_mode_offers_a_send_when_every_goal_is_at_rest() {
     assert_eq!(second, ["send port:create"]);
 }
 
+/// F17: the sequential bounds let the client send once: at rest after its
+/// first request, it is offered nothing more.
+#[test]
+fn sequential_bounds_offer_one_request() {
+    let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
+    let mut run = Run::new(&program);
+    run.choose_all(AT_REST);
+
+    let offers = offered(
+        &program,
+        &Bounds::sequential(10, 10),
+        &run.config,
+        Mode::Check,
+    );
+
+    assert_eq!(offers, []);
+}
+
 /// Search sends whenever its bounds allow, a goal live or not.
 #[test]
 fn search_mode_offers_the_send_while_a_goal_is_live() {
@@ -472,6 +490,22 @@ fn search_mode_offers_the_send_while_a_goal_is_live() {
 
     assert_eq!(creating, ["move port:create", "send port:create"]);
     assert_eq!(queued, ["deliver n:send", "send port:create"]);
+}
+
+/// F17: the map check leaves violations to search: paging's model gap is
+/// search's, and a check-mode walk reports none. Paging's machine is taken
+/// out, as a test model has no ladder to run-check a transition against.
+#[test]
+fn check_mode_reports_no_violation() {
+    let mut program = paging();
+    program.legal.clear();
+    let bounds = with("turns", 1);
+
+    let searched = walk(&program, &bounds, Mode::Search).report;
+    let checked = walk(&program, &bounds, Mode::Check).report;
+
+    assert_eq!(found(&searched), ["ModelGap port:report"]);
+    assert_eq!(found(&checked), Vec::<String>::new());
 }
 
 /// `mark` inserts a job after setting every job RUNNING, so its second run
