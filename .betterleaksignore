@@ -26,3 +26,9 @@ mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_name_task.snap:gen
 mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_summary_task_for_generate_report.snap:generic-api-key:7
 # a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-09)
 mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_vocabulary_task.snap:generic-api-key:7
+# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-12)
+mentalc/src/stage4/snapshots/mentalc__stage4__tests__charter_task_renders_its_level_s_kind_and_classes.snap:generic-api-key:7
+# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-12)
+mentalc/src/stage4/snapshots/mentalc__stage4__tests__group_task_shows_the_default_split.snap:generic-api-key:7
+# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-12)
+mentalc/src/stage4/snapshots/mentalc__stage4__tests__step_task_lists_a_class_with_its_children_s_names.snap:generic-api-key:7
