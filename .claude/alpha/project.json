@@ -643,12 +643,12 @@
       {
         "id": "R6",
         "text": "mentalvm runs the model and searches all orderings within stated bounds.",
-        "acceptance": "Given the report-jobs model, when search runs, then it confirms the duplicate claim with a replayable witness; and given the claim fixed in the code, then a rebuild and a fresh search within the same bounds report no violation."
+        "acceptance": "Given the report-jobs model, when search runs, then it finds the duplicate claim and the lost update, each with a replayable witness; given the claim fixed in the code, then a rebuild and a fresh search within the same bounds report only the lost update; and given both fixed, they report no violation (owner's call, 2026-12-10)."
       },
       {
         "id": "R7",
         "text": "A run can be read at several levels.",
-        "acceptance": "Given the duplicate-claim witness, when levels are built, then the race shows at the goal level as delivered twice and its cause at the move level, and the pair check passes."
+        "acceptance": "Given report-jobs built and searched, when levels are built, then the map check passes; and when the duplicate-claim witness is replayed at the goal level, then it shows the client's request delivered twice and fails the run check (at the outcome level, the highest that breaks), with its cause at the move level (approved by the user on 2026-12-12)."
       },
       {
         "id": "R8",
