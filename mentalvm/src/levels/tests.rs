@@ -1105,11 +1105,11 @@ struct Cut {
 /// L7 on `program`: walks every path `bounds` allow, where an actor sends
 /// only when every goal is at rest, and cuts each into the activation and
 /// goal instances [`Folding`] names, each falling in the static class
-/// [`project`] tags it with.
-fn cut_runs(program: &Program, bounds: &Bounds) -> Cut {
+/// [`project`] tags it with, spending at most `fuel` fires.
+fn cut_runs(program: &Program, bounds: &Bounds, fuel: u32) -> Cut {
     let mut cut = Cut::default();
     let mut reached = BTreeSet::new();
-    let walked = enumerate(program, bounds, Mode::Check, u32::MAX, &mut |steps| {
+    let walked = enumerate(program, bounds, Mode::Check, fuel, &mut |steps| {
         cut.paths += 1;
         let folding = Folding::new(program, steps);
         let mut instances: BTreeMap<(LevelKind, &str), (&Tag, String)> = BTreeMap::new();
@@ -1154,7 +1154,7 @@ fn cut_runs(program: &Program, bounds: &Bounds) -> Cut {
     assert_eq!(
         walked,
         Some(()),
-        "the walk spends fewer than u32::MAX fires"
+        "the walk spends no more fires than its form allows"
     );
     cut.unreached = (program.ladder.classes.iter())
         .filter(|class| matches!(class.on, ClassOn::Activation { .. } | ClassOn::Goal { .. }))
@@ -1181,12 +1181,12 @@ fn sequential(duplicates: u32) -> Bounds {
 fn l7_static_classes_match_cut_runs() {
     let program = load(&report_jobs()).unwrap();
     let bounds = sequential(u32::from(std::env::var_os("RUN_SLOW_TESTS").is_some()));
-    let counts = match bounds.duplicates {
-        0 => (380, 1_964, 24, 1_105),
-        _ => (144_234, 1_029_832, 11_726, 398_678),
+    let (fuel, counts) = match bounds.duplicates {
+        0 => (3_000, (380, 1_964, 24, 1_105)),
+        _ => (1_000_000, (144_234, 1_029_832, 11_726, 398_678)),
     };
 
-    let cut = cut_runs(&program, &bounds);
+    let cut = cut_runs(&program, &bounds, fuel);
 
     println!(
         "duplicates {}: paths {}, activations cut {}, open {}, goal instances {}; unreached {:?}",
@@ -1222,7 +1222,7 @@ fn cut_runs_name_each_instance_no_static_class_holds() {
         ..sequential(0)
     };
 
-    let cut = cut_runs(&program, &client_only);
+    let cut = cut_runs(&program, &client_only, 3_000);
 
     let instances: BTreeSet<&str> = (cut.misfits.iter())
         .map(|misfit| misfit.split_once(" on path").unwrap().0)
