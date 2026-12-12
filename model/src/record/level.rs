@@ -131,7 +131,10 @@ pub fn move_changes(
 /// closed inside one loop (one strongly connected part of the behavior's
 /// graph) in the order the behavior lists their closing nodes, whichever
 /// turn closed them first, and the others in closing order. Paths that
-/// close the same moves of a loop on different turns are one class.
+/// close the same moves of a loop on different turns are one class. As
+/// the path reaches each move from the one before it, a move lies in the
+/// loop of the one before it when its closing node reaches back to that
+/// one's.
 ///
 /// # Panics
 ///
@@ -162,9 +165,8 @@ pub fn activation_order<'a>(behavior: &Behavior, mut closed: Vec<&'a Move>) -> V
             .position(|node| node.id == step.closes)
             .expect("a move closes at a node of its behavior")
     };
-    for run in
-        closed.chunk_by_mut(|a, b| reaches(&a.closes, &b.closes) && reaches(&b.closes, &a.closes))
-    {
+    let one_loop = |earlier: &&Move, later: &&Move| reaches(&later.closes, &earlier.closes);
+    for run in closed.chunk_by_mut(one_loop) {
         run.sort_by_key(|step| position(step));
     }
     closed
