@@ -796,7 +796,7 @@ fn fold_counts_a_redelivered_message_twice() {
         "deliver n:callee-generate-report-delay",
     ]);
 
-    let fold = |level| fold(&program, &run.steps, level).unwrap();
+    let fold = |level| fold(&program, &run.steps, level).unwrap().0;
 
     insta::assert_snapshot!(fold(LevelKind::Outcome), @"outcome g1 report-status-done|report-status-failed: deliveries: 2; status none->PENDING, status PENDING->RUNNING");
     insta::assert_snapshot!(fold(LevelKind::Goal), @r#"goal g1 client-api-create-report "Request a report": deliveries: 2; status none->PENDING, status PENDING->RUNNING"#);
@@ -828,7 +828,7 @@ fn fold_shows_an_instance_no_class_fits_as_not_shown() {
     let edges = [("", "a"), ("a", "b"), ("a", ""), ("b", "")];
     let only_both = work(&nodes, &edges, &nodes, &[&["a", "b"]]);
 
-    let folded = fold(&only_both, &through(&["a"], None), LevelKind::Activation).unwrap();
+    let (folded, _) = fold(&only_both, &through(&["a"], None), LevelKind::Activation).unwrap();
 
     assert_eq!(folded, "activation a1 not shown: deliveries: 1\n");
 }
@@ -841,7 +841,7 @@ fn fold_to_the_move_level_splits_a_loop_at_each_close() {
     let edges = [("", "a"), ("a", "a"), ("a", "")];
     let program = work(&nodes, &edges, &nodes, &[&["a"]]);
 
-    let folded = fold(&program, &through(&["a", "a"], None), LevelKind::Move).unwrap();
+    let (folded, _) = fold(&program, &through(&["a", "a"], None), LevelKind::Move).unwrap();
 
     insta::assert_snapshot!(folded, @"
     move a1.1 a: deliveries: 1

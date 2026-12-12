@@ -13,7 +13,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Parser, Subcommand};
 use mental_model::LevelKind;
 
-use crate::levels::{LEVELS, fold, run_check, word};
+use crate::levels::{LEVELS, fold, word};
 use crate::load::{FILES, ModelFiles, Program, load};
 use crate::replay::{Replayed, Verdict, replay, run};
 use crate::run::{RunFile, RunResult, from_json, model_hash, to_json, witness_file_name};
@@ -105,11 +105,8 @@ pub fn execute(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Sta
             let replayed = replay(&program, &stored.schedule, &stored.bounds);
             let (shown, checked) = match level {
                 None => (render(&program, &replayed.steps), true),
-                Some(level) => (
-                    fold(&program, &replayed.steps, *level)
-                        .map_err(|error| anyhow!(".mental/{error}"))?,
-                    (replayed.steps.iter()).all(|step| run_check(&program, step).is_none()),
-                ),
+                Some(level) => fold(&program, &replayed.steps, *level)
+                    .map_err(|error| anyhow!(".mental/{error}"))?,
             };
             followed(&shown, &replayed, &mut text);
             if all_matched(&replayed) && checked {

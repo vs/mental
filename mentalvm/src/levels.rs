@@ -326,7 +326,8 @@ fn moves_at<'a>(ladder: &'a Ladder, port: &Id, node: &Id) -> Vec<&'a Move> {
 /// redelivered copy counted again), the transitions it made, and the
 /// causes of its steps from outside it. Each step of it that fails the
 /// run check adds a line saying where, and its lower instances follow,
-/// indented, down to the move.
+/// indented, down to the move. With the lines, whether every step passes
+/// the run check.
 ///
 /// # Errors
 ///
@@ -335,7 +336,7 @@ pub(crate) fn fold(
     program: &Program,
     steps: &[Step],
     level: LevelKind,
-) -> Result<String, LoadError> {
+) -> Result<(String, bool), LoadError> {
     let kinds = &program.ladder.kinds;
     if !kinds.contains(&level) {
         let has: Vec<&str> = kinds.iter().map(|kind| word(*kind)).collect();
@@ -357,8 +358,9 @@ pub(crate) fn fold(
     }
     let mut out = String::new();
     let all: Vec<usize> = (0..steps.len()).collect();
-    Folding::new(program, steps).lines(level, &all, 0, &mut out);
-    Ok(out)
+    let folding = Folding::new(program, steps);
+    folding.lines(level, &all, 0, &mut out);
+    Ok((out, folding.breaches.iter().all(Option::is_none)))
 }
 
 /// Every kind of level, from the top.
