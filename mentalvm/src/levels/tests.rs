@@ -733,7 +733,7 @@ fn run_check_skips_a_level_with_no_class_and_checks_the_ones_below() {
 
 /// [`work`] with the nodes `a` and `b` in turn, a move closing at each and
 /// an activation class of each, a machine on `STATUS`, and the changes
-/// `held` gives each class and each move, `a`'s first.
+/// `classes` gives each class and `moves` each move, `a`'s first.
 fn two_moves(classes: [Vec<Change>; 2], moves: [Vec<Change>; 2]) -> Program {
     let nodes = ["a", "b"];
     let edges = [("", "a"), ("a", "b"), ("b", "")];
