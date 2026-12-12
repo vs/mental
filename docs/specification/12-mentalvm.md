@@ -86,7 +86,7 @@ A transition no class at a level fits is not checked there. A failure names the 
 
 `mentalvm replay <run.json> --level <kind>` prints the trace folded to that level, in place of the trace: one line per instance, in the order of its first step. A redelivery is a step of no activation, so it appears only from the goal level up. Each line holds:
 
-- the level and the instance, named `g1`, `g2` by first appearance for a goal instance, by the activation's name in the trace for an activation, and by that name and the run's number for a move, as `a1.2` for the second run of `a1` (a move instance is one run of the activation's steps with the same move tag, which ends at the move's closing node);
+- the level and the instance, named `g1`, `g2` by first appearance for a goal instance, by the activation's name in the trace for an activation, and by that name and the run's number for a move, as `a1.2` for the second run of `a1` (a move instance is one run of the activation's steps with the same move tag, which ends at the step that runs the move's closing node: an answer to a node that can raise, or a wait for a row's lock, leaves it standing there and does not end it);
 - its classes, as the tags show them, each with the name the model gives it in quotes;
 - `deliveries:`, the most activations one message started in it, a redelivered copy counted again;
 - the transitions it made;

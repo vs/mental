@@ -12,7 +12,7 @@ use mental_model::{
 
 use crate::load::{LEVEL, LoadError, Program, REBUILD};
 use crate::search::{Bounds, Mode, walk};
-use crate::step::{ActivationId, Cap, Choice, Env, MessageId, Outcome, Sender, allows};
+use crate::step::{ActivationId, Cap, Choice, Env, MessageId, Outcome, Sched, Sender, allows};
 use crate::trace::{Because, Event, Short, Step, causes, cited, from, slug, value};
 
 /// The levels of a model, as [`project`] reads them.
@@ -508,7 +508,13 @@ impl<'a> Folding<'a> {
                 *run += 1;
             }
             let (_, moves) = &program.ladder.flows[&activation.port];
+            let runs_its_node = matches!(
+                step.choice,
+                Choice::Sched(Sched::Move(_)) | Choice::Pick { .. }
+            ) && !(step.events.iter())
+                .any(|event| matches!(event, Event::Wait { .. }));
             let closes = tags.moves.len() == 1
+                && runs_its_node
                 && (moves.iter()).any(|held| {
                     tags.moves.contains(&held.id) && step.node.as_ref() == Some(&held.closes)
                 });

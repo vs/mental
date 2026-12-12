@@ -4,7 +4,7 @@ use crate::load::tests::report_jobs;
 use crate::load::{Decision, Does};
 use crate::load::{ModelFiles, load};
 use crate::step::tests::{JOBS, Model, Run, at, condition, id, node, send};
-use crate::step::{ActivationId, Outcome, RowId, Sched, StepId};
+use crate::step::{ActivationId, Answer, Outcome, RowId, Sched, StepId};
 use crate::trace::render;
 
 use super::*;
@@ -1014,4 +1014,49 @@ fn fold_to_the_move_level_splits_a_loop_at_each_close() {
     move a1.1 a: deliveries: 1
     move a1.2 a: deliveries: 1 <- order 1
     ");
+}
+
+/// A move instance ends at the step that runs its closing node, not at a
+/// step that leaves the activation standing there: report-jobs' commit is
+/// answered first, as it can raise, and a flush can wait for a row's lock.
+#[test]
+fn fold_to_the_move_level_ends_a_run_only_where_its_closing_node_runs() {
+    let nodes = ["a"];
+    let program = work(&nodes, &[("", "a"), ("a", "")], &nodes, &[&["a"]]);
+    let activation = work_activation();
+    let a = id(&work_node("a"));
+    let standing = |choice: Choice, events: Vec<Event>| Step {
+        choice,
+        activation: Some(activation.clone()),
+        node: Some(a.clone()),
+        events,
+        stands_at: Some(a.clone()),
+    };
+    let answered = Choice::Env(Env::Answer {
+        activation: activation.clone(),
+        node: a.clone(),
+        answer: Answer::Return,
+    });
+    let row = RowId(StepId {
+        activation: activation.clone(),
+        index: 0,
+    });
+    let waits = Event::Wait {
+        row: row.clone(),
+        holder: activation.clone(),
+    };
+    let mut steps = vec![
+        standing(answered, Vec::new()),
+        standing(Choice::Sched(Sched::Move(activation.clone())), vec![waits]),
+    ];
+    let mut picked = through(&nodes, None);
+    picked[0].choice = Choice::Pick {
+        row,
+        activation: activation.clone(),
+    };
+    steps.append(&mut picked);
+
+    let (folded, _) = fold(&program, &steps, LevelKind::Move).unwrap();
+
+    assert_eq!(folded, "move a1.1 a: deliveries: 1\n");
 }

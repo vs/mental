@@ -431,10 +431,20 @@ fn r7_claim_race_shows_at_the_goal_level() {
                 && breach.contains(&format!(" fails the run check: {transition} is in no ")),
             "{folded}"
         );
-        let claims: Vec<&str> = lines
+        let moves: Vec<&str> = lines.filter(|line| line.starts_with("    move ")).collect();
+        let stored: Vec<&&str> = (moves.iter())
             .filter(|line| {
-                line.starts_with("    move ")
-                    && line.contains(r#" callee-s-commit-0 "Claim a pending report as running": "#)
+                line.starts_with("    move a1.")
+                    && line.contains(r#" callee-s-commit "Store a new pending report": "#)
+            })
+            .collect();
+        assert!(
+            matches!(stored[..], [one] if one.contains("; status none->PENDING")),
+            "{folded}"
+        );
+        let claims: Vec<&&str> = (moves.iter())
+            .filter(|line| {
+                line.contains(r#" callee-s-commit-0 "Claim a pending report as running": "#)
             })
             .collect();
         let overwritten = (claims.iter()).position(|claim| claim.contains(" read->overwrite "));
