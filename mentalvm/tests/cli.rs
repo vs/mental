@@ -91,7 +91,7 @@ fn deadlock() -> Violation {
 }
 
 #[test]
-fn help_names_the_three_commands_and_search_s_bounds() {
+fn help_names_the_four_commands_and_search_s_bounds() {
     let dir = TempDir::new().unwrap();
 
     assert_cmd_snapshot!(mentalvm(dir.path(), &["--help"]), @"
@@ -106,6 +106,7 @@ fn help_names_the_three_commands_and_search_s_bounds() {
       run     Follow a stored run, then the first choice the bounds offer each time, until the run ends; writes it to `.mental/runs/run.json`
       search  Search every ordering within the bounds for a violation; writes each violation's witness to `.mental/runs/`
       replay  Give each choice of a stored run its verdict on the current model
+      check   Check that each class holds every transition its steps make, in each run where an actor sends only when every goal is at rest; lists the classes no run reached
       help    Print this message or the help of the given subcommand(s)
 
     Options:
@@ -147,6 +148,118 @@ fn help_names_the_three_commands_and_search_s_bounds() {
               The minimizer's rounds over one witness [default: 100]
       -h, --help
               Print help
+
+    ----- stderr -----
+    ");
+}
+
+/// F17: the map check of a model whose classes hold every transition its
+/// runs make passes, and writes no run.
+#[test]
+fn check_on_a_correct_model_exits_0_with_its_bounds() {
+    let project = project("correct/claim-locked");
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["check"]), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    bounds: --requests 1 --schedule-firings 1 --commands 1 --activations-per-port 1 --duplicates 0 --preemptions 0 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100; an actor sends only when every goal is at rest
+    the map check passes
+
+    ----- stderr -----
+    ");
+    assert!(!project.path().join(".mental/runs").exists());
+}
+
+/// F17: the model gap ends every run that would finish a report, so the map
+/// check lists the outcome classes and moves past it as unreached, and
+/// leaves the gap itself to `search`.
+#[test]
+fn check_lists_the_classes_no_run_reached() {
+    let project = project("bug/model-gap");
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["check"]), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    bounds: --requests 1 --schedule-firings 1 --commands 1 --activations-per-port 1 --duplicates 0 --preemptions 0 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100; an actor sends only when every goal is at rest
+    no run reached reports/level:outcome/class:report-status-done
+    no run reached reports/level:outcome/class:report-status-failed
+    no run reached reports/worker/beh:generate-report/move:callee-s-commit-0
+    no run reached reports/worker/beh:generate-report/move:callee-s-commit-1
+    no run reached reports/worker/beh:generate-report/move:callee-s-commit-2
+    the map check passes
+
+    ----- stderr -----
+    ");
+}
+
+/// F17: the client's goal class no longer holds the worker's claim,
+/// `PENDING->RUNNING`, so the first run that claims a report breaks the
+/// map at the goal level, and shows at that level.
+#[test]
+fn check_on_a_class_missing_a_transition_exits_1_with_the_run_at_that_level() {
+    let project = project("correct/claim-locked");
+    let path = project.path().join(".mental/model/step_class.jsonl");
+    let claim = ",{\"var\":\"reports/db/store:report/var:status\",\"from\":{\"member\":\
+                 {\"module\":\"app.models\",\"name\":\"ReportStatus.PENDING\"}},\"to\":\
+                 {\"member\":{\"module\":\"app.models\",\"name\":\"ReportStatus.RUNNING\"}}}";
+    let text = fs::read_to_string(&path).unwrap();
+    let edited: Vec<String> = (text.lines())
+        .map(|line| {
+            if line.contains("\"id\":\"reports/level:goal/class:client-api-create-report\"") {
+                assert!(line.contains(claim), "{line}");
+                line.replacen(claim, "", 1)
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    fs::write(&path, edited.join("\n") + "\n").unwrap();
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["check"]), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    bounds: --requests 1 --schedule-firings 1 --commands 1 --activations-per-port 1 --duplicates 0 --preemptions 0 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100; an actor sends only when every goal is at rest
+    goal g1 client-api-create-report: deliveries: 1; status none->PENDING, status PENDING->RUNNING
+      step 9 fails the run check: status PENDING->RUNNING is in no goal class it can belong to, such as client-api-create-report
+      activation a1 api-create-report-callee-s-commit: deliveries: 1; status none->PENDING
+        move a1.1 not shown: deliveries: 1
+        move a1.2 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
+        move a1.3 not shown: deliveries: 1 <- order 3
+      activation a2 worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2: deliveries: 1; status PENDING->RUNNING <- send->receive 4, write->read 3, write->write 3
+        move a2.1 not shown: deliveries: 1 <- send->receive 4
+        move a2.2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status PENDING->RUNNING <- order 5, write->read 3, write->write 3
+    the map check fails at the goal level: the classes `mentalc build` cut miss a transition this run makes; run `mentalc build` again, and if the check still fails, report it as a mentalc bug with the model
+
+    ----- stderr -----
+    "#);
+}
+
+/// A hard cap that ends the map check is never reported as a pass.
+#[test]
+fn check_reaching_a_hard_cap_says_bound_exceeded_and_exits_1() {
+    let project = project("correct/claim-locked");
+
+    assert_cmd_snapshot!(
+        mentalvm(project.path(), &["check", "--max-configurations", "5"]),
+        @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    bounds: --requests 1 --schedule-firings 1 --commands 1 --activations-per-port 1 --duplicates 0 --preemptions 0 --turns 1 --retries 1 --max-depth 10000 --max-configurations 5 --max-rounds 100; an actor sends only when every goal is at rest
+    bound exceeded: configurations, at --max-configurations 5; raise it to search further
+
+    ----- stderr -----
+    "
+    );
+    assert_cmd_snapshot!(mentalvm(project.path(), &["check", "--max-depth", "3"]), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    bounds: --requests 1 --schedule-firings 1 --commands 1 --activations-per-port 1 --duplicates 0 --preemptions 0 --turns 1 --retries 1 --max-depth 3 --max-configurations 1000000 --max-rounds 100; an actor sends only when every goal is at rest
+    bound exceeded: depth, at --max-depth 3; raise it to search further
 
     ----- stderr -----
     ");

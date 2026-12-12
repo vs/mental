@@ -265,7 +265,7 @@ pub(crate) fn label(choice: &Choice) -> String {
 /// A run that fires the choices a test names.
 pub(crate) struct Run<'a> {
     program: &'a Program,
-    config: Config,
+    pub(crate) config: Config,
     pub(crate) steps: Vec<Step>,
     outcome: Option<Outcome>,
 }

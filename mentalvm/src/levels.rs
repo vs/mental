@@ -11,7 +11,8 @@ use mental_model::{
 };
 
 use crate::load::{LEVEL, LoadError, Program, REBUILD};
-use crate::step::{ActivationId, Choice, Env, MessageId, Outcome, Sender, allows};
+use crate::search::{Bounds, Mode, walk};
+use crate::step::{ActivationId, Cap, Choice, Env, MessageId, Outcome, Sender, allows};
 use crate::trace::{Because, Event, Short, Step, causes, cited, from, slug, value};
 
 /// The levels of a model, as [`project`] reads them.
@@ -247,6 +248,83 @@ pub(crate) fn run_check(program: &Program, step: &Step) -> Option<Breach> {
         }
     }
     None
+}
+
+/// The outcome, goal and move classes `step`, of a run of `program`,
+/// reaches: an outcome class when it makes a transition to its rest state,
+/// a goal class when its actor sends to its port, and a move when the step
+/// is at the node the move closes at.
+pub(crate) fn reached<'a>(program: &'a Program, step: &Step) -> Vec<&'a Id> {
+    let ladder = &program.ladder;
+    let made = transitions(program, step);
+    let mut reached: Vec<&Id> = (ladder.classes.iter())
+        .filter(|class| match &class.on {
+            ClassOn::Outcome { var, state } => (made.iter())
+                .any(|(change, _)| change.var == *var && change.to.as_ref() == Some(state)),
+            ClassOn::Goal { actor, port } => matches!(
+                &step.choice,
+                Choice::Env(Env::Send { actor: by, port: to }) if by == actor && to == port
+            ),
+            ClassOn::Activation { .. } => false,
+        })
+        .map(|class| &class.id)
+        .collect();
+    if let (Some(activation), Some(node)) = (&step.activation, &step.node)
+        && ladder.kinds.contains(&LevelKind::Move)
+    {
+        let (_, moves) = &ladder.flows[&activation.port];
+        reached.extend(
+            (moves.iter())
+                .filter(|held| held.closes == *node)
+                .map(|held| &held.id),
+        );
+    }
+    reached
+}
+
+/// What the map check found: the bounds it ran under; the first step that
+/// failed the run check, with the choices that led to it; the outcome,
+/// goal and move classes no run reached, from the top level down; and the
+/// hard cap that ended it before it explored everything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckReport {
+    pub bounds: Bounds,
+    pub breach: Option<(Breach, Vec<Choice>)>,
+    pub unreached: Vec<Id>,
+    pub exceeded: Option<Cap>,
+}
+
+/// The map check of `program`: search's explorer under
+/// [`Bounds::sequential`], where an actor sends only when every goal is at
+/// rest, running the run check at each step until the first that fails it.
+/// Activation classes are never listed as unreached: whether a run reached
+/// one depends on the whole activation, not one step.
+#[must_use]
+pub fn check(program: &Program, max_depth: u32, max_configurations: u64) -> CheckReport {
+    let bounds = Bounds::sequential(max_depth, max_configurations);
+    let walked = walk(program, &bounds, Mode::Check);
+    let ladder = &program.ladder;
+    let of = |level: fn(&ClassOn) -> bool| {
+        (ladder.classes.iter())
+            .filter(move |class| level(&class.on))
+            .map(|class| &class.id)
+    };
+    let moves = (ladder.flows.values())
+        .filter(|_| ladder.kinds.contains(&LevelKind::Move))
+        .flat_map(|(_, moves)| moves)
+        .map(|held| &held.id);
+    let unreached = (of(|on| matches!(on, ClassOn::Outcome { .. })))
+        .chain(of(|on| matches!(on, ClassOn::Goal { .. })))
+        .chain(moves)
+        .filter(|id| !walked.reached.contains(*id))
+        .cloned()
+        .collect();
+    CheckReport {
+        bounds,
+        breach: walked.breach,
+        unreached,
+        exceeded: walked.report.exceeded,
+    }
 }
 
 /// The transitions of the state variables with a machine that `step`

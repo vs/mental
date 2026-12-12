@@ -3,6 +3,7 @@ use mental_model::{Change, EdgeWhen, TransitionFrom, Written};
 use crate::load::tests::report_jobs;
 use crate::load::{Decision, Does};
 use crate::load::{ModelFiles, load};
+use crate::search::Bounds;
 use crate::step::tests::{JOBS, Model, Run, at, condition, id, node, send};
 use crate::step::{ActivationId, Outcome, RowId, Sched, StepId};
 use crate::trace::render;
@@ -798,6 +799,84 @@ fn run_check_checks_a_commit_against_the_move_of_its_write() {
     let flush = doing("f1", vec![commit_to(1, "c1", vec![claim])]);
 
     assert_eq!(run_check(&program, &flush), None);
+}
+
+/// F17: report-jobs' operator reads the report to retry by an argument no
+/// run binds to a row, so its read finds no row and the retry refuses on
+/// either branch: its commit is the one class no run reaches. Every outcome
+/// and goal is reached, and requeue's move closes even when no report is
+/// stuck.
+#[test]
+fn check_lists_the_classes_no_run_reached() {
+    let program = load(&report_jobs()).unwrap();
+
+    let report = check(&program, 10_000, 1_000_000);
+
+    assert_eq!(report.bounds, Bounds::sequential(10_000, 1_000_000));
+    assert_eq!((report.breach, report.exceeded), (None, None));
+    assert_eq!(
+        report.unreached,
+        [id("reports/command/beh:retry/move:callee-s-commit")]
+    );
+}
+
+/// F17: a step reaches the outcome class whose variable it brings to the
+/// class's rest state, the goal class of the actor and port it sends to,
+/// and the move that closes at its node, when the model has a move level.
+#[test]
+fn reached_names_the_outcome_goal_and_move_a_step_reaches() {
+    let levelled = || {
+        let mut program = levelled([(); 4].map(|()| Vec::new()));
+        program.legal.insert(id("t/var:other"), BTreeSet::new());
+        program
+    };
+    let program = levelled();
+    let at_rest = |change| doing("a", vec![commit_to(1, "a", vec![change])]);
+    let other = Change {
+        var: id("t/var:other"),
+        ..change("running", "done")
+    };
+    let mut send = doing("a", Vec::new());
+    (send.activation, send.node) = (None, None);
+    send.choice = Choice::Env(Env::Send {
+        actor: id("t/actor:client"),
+        port: id(WORK),
+    });
+    let mut no_moves = levelled();
+    no_moves.ladder.kinds.remove(&LevelKind::Move);
+
+    let outcome = id("t/level:outcome/class:status-done");
+    let goal = id("t/level:goal/class:client-work");
+    let move_a = id("t/worker/beh:work/move:a");
+    let done = at_rest(change("running", "done"));
+    assert_eq!(reached(&program, &done), [&outcome, &move_a]);
+    assert_eq!(
+        reached(&program, &at_rest(change("pending", "running"))),
+        [&move_a]
+    );
+    assert_eq!(reached(&program, &at_rest(other)), [&move_a]);
+    assert_eq!(
+        reached(&program, &doing("b", Vec::new())),
+        Vec::<&Id>::new()
+    );
+    assert_eq!(reached(&program, &send), [&goal]);
+    assert_eq!(reached(&no_moves, &done), [&outcome]);
+}
+
+/// F17: with nothing to run, the map check lists every outcome class, goal
+/// class and move, but no move of a model without a move level.
+#[test]
+fn check_lists_moves_only_on_a_move_level() {
+    let mut program = levelled([(); 4].map(|()| Vec::new()));
+    let unreached = check(&program, 10, 10).unreached;
+    program.ladder.kinds.remove(&LevelKind::Move);
+    let without_moves = check(&program, 10, 10).unreached;
+
+    let outcome = id("t/level:outcome/class:status-done");
+    let goal = id("t/level:goal/class:client-work");
+    let move_a = id("t/worker/beh:work/move:a");
+    assert_eq!(unreached, [outcome.clone(), goal.clone(), move_a]);
+    assert_eq!(without_moves, [outcome, goal]);
 }
 
 /// F15: report-jobs' task, delivered, redelivered and delivered again: two

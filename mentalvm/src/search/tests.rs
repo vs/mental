@@ -7,7 +7,7 @@ use super::*;
 use crate::load::{ActorKind, Decision, Does};
 use crate::minimize::reproduce;
 use crate::step::tests::{
-    ASK, CREATE, JOBS, Model, RUN, STATUS, asking, at, claim, claim_then_upload, condition,
+    ASK, CREATE, JOBS, Model, RUN, Run, STATUS, asking, at, claim, claim_then_upload, condition,
     crossing, guarded, id, insert, is, label, last, locking, member, node, pipeline, read, scan,
     send, short, sweep, upload, write,
 };
@@ -64,7 +64,7 @@ fn assert_witnesses(program: &Program, report: &Report) {
         );
         let mut config = initial(program);
         for choice in witness {
-            assert!(offered(program, &report.bounds, &config).contains(choice));
+            assert!(offered(program, &report.bounds, &config, Mode::Search).contains(choice));
             if let Fired::Next(next, _) = fire(program, &config, choice) {
                 config = next;
             }
@@ -387,13 +387,91 @@ fn non_preempting_choice_is_tried_first() {
         ["move 0 preempts", "move 1", "send port:create"]
     );
     assert_eq!(
-        marked(offered(&program, &bounds, &config)),
+        marked(offered(&program, &bounds, &config, Mode::Search)),
         ["move 1", "move 0 preempts"]
     );
     assert_eq!(
-        marked(offered(&program, &with("preemptions", 0), &config)),
+        marked(offered(
+            &program,
+            &with("preemptions", 0),
+            &config,
+            Mode::Search
+        )),
         ["move 1"]
     );
+}
+
+/// The labels of what `offered` gives in `mode`, with two requests, once
+/// [`pipeline`]'s run has made the choices `chosen`.
+fn offered_after(chosen: &[&str], mode: Mode) -> Vec<String> {
+    let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
+    let mut run = Run::new(&program);
+    run.choose_all(chosen);
+    let offers = offered(&program, &with("requests", 2), &run.config, mode);
+    offers.iter().map(label).collect()
+}
+
+/// The client has sent; its request's activation runs.
+const CREATING: &[&str] = &["send port:create"];
+/// The request's activation has ended, its job's message queued.
+const QUEUED: &[&str] = &[
+    "send port:create",
+    "move port:create",
+    "move port:create",
+    "move port:create",
+];
+/// The job's message is delivered; its activation runs.
+const RUNNING: &[&str] = &[
+    "send port:create",
+    "move port:create",
+    "move port:create",
+    "move port:create",
+    "deliver n:send",
+];
+/// The job's activation has ended: the client's goal is at rest.
+const AT_REST: &[&str] = &[
+    "send port:create",
+    "move port:create",
+    "move port:create",
+    "move port:create",
+    "deliver n:send",
+    "move port:run",
+    "move port:run",
+    "move port:run",
+];
+
+/// F17: in check mode, no actor sends while an activation runs or a
+/// message waits.
+#[test]
+fn check_mode_offers_no_send_while_a_goal_is_live() {
+    let creating = offered_after(CREATING, Mode::Check);
+    let queued = offered_after(QUEUED, Mode::Check);
+    let running = offered_after(RUNNING, Mode::Check);
+
+    assert_eq!(creating, ["move port:create"]);
+    assert_eq!(queued, ["deliver n:send"]);
+    assert_eq!(running, ["move port:run"]);
+}
+
+/// F17: in check mode, an actor sends at the start and once every goal is
+/// at rest.
+#[test]
+fn check_mode_offers_a_send_when_every_goal_is_at_rest() {
+    let first = offered_after(&[], Mode::Check);
+    let second = offered_after(AT_REST, Mode::Check);
+
+    assert_eq!(first, ["send port:create"]);
+    assert_eq!(second, ["send port:create"]);
+}
+
+/// Search sends whenever its bounds allow, a goal live or not.
+#[test]
+fn search_mode_offers_the_send_while_a_goal_is_live() {
+    let creating = offered_after(CREATING, Mode::Search);
+    let queued = offered_after(QUEUED, Mode::Search);
+
+    assert_eq!(creating, ["move port:create", "send port:create"]);
+    assert_eq!(queued, ["deliver n:send", "send port:create"]);
 }
 
 /// `mark` inserts a job after setting every job RUNNING, so its second run

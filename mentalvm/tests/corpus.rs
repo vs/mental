@@ -151,3 +151,21 @@ fn the_claim_witness_fails_the_run_check_at_the_goal_level() {
     the run ends in illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0
     "#);
 }
+
+/// F17: the map check of each correct model passes, as `mentalvm check`
+/// runs it.
+#[test]
+fn each_correct_model_s_check_exits_0() {
+    for model in models::models() {
+        if !model.starts_with("correct/") {
+            continue;
+        }
+        let project = project::project(&model);
+
+        let checked = project::ran(project.path(), &["check"]);
+
+        let stdout = String::from_utf8(checked.stdout).unwrap();
+        assert!(checked.status.success(), "{model}: {stdout}");
+        assert!(stdout.contains("the map check passes"), "{model}: {stdout}");
+    }
+}

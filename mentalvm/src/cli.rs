@@ -1,4 +1,4 @@
-//! The command line: `mentalvm run`, `search` and `replay`, each in a
+//! The command line: `mentalvm run`, `search`, `replay` and `check`, each in a
 //! project's root on the model `mentalc build` wrote to `.mental/`, with
 //! the run files in `.mental/runs/`. The file-system and output edge.
 
@@ -13,7 +13,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Parser, Subcommand};
 use mental_model::LevelKind;
 
-use crate::levels::{LEVELS, fold, word};
+use crate::levels::{CheckReport, LEVELS, check, fold, word};
 use crate::load::{FILES, ModelFiles, Program, load};
 use crate::replay::{Replayed, Verdict, replay, run};
 use crate::run::{RunFile, RunResult, from_json, model_hash, to_json, witness_file_name};
@@ -52,6 +52,16 @@ pub enum Command {
                 .expect("clap passes only a level's word")
         }))]
         level: Option<LevelKind>,
+    },
+    /// Check that each class holds every transition its steps make, in each run where an actor
+    /// sends only when every goal is at rest; lists the classes no run reached
+    Check {
+        /// The choices on one path
+        #[arg(long, default_value_t = Bounds::acceptance().max_depth)]
+        max_depth: u32,
+        /// The configurations explored
+        #[arg(long, default_value_t = Bounds::acceptance().max_configurations)]
+        max_configurations: u64,
     },
 }
 
@@ -115,6 +125,10 @@ pub fn execute(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Sta
                 Status::Failure
             }
         }
+        Command::Check {
+            max_depth,
+            max_configurations,
+        } => checked(&program, *max_depth, *max_configurations, &mut text),
     };
     match out.write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
@@ -295,18 +309,7 @@ fn search(
                 "witness not minimal: minimizer round cap, raise {flag}"
             );
         }
-        Some(cap) => {
-            let (name, value) = if *cap == Cap::Depth {
-                ("depth", u64::from(bounds.max_depth))
-            } else {
-                ("configurations", bounds.max_configurations)
-            };
-            let flag = cap.flag();
-            let _ = writeln!(
-                text,
-                "bound exceeded: {name}, at {flag} {value}; raise it to search further"
-            );
-        }
+        Some(cap) => text.push_str(&exceeded_line(*cap, bounds)),
         None if violations.is_empty() => {
             let _ = writeln!(text, "none within these bounds");
         }
@@ -317,6 +320,63 @@ fn search(
     } else {
         Status::Failure
     })
+}
+
+/// The line that says search's hard cap `cap`, at its value in `bounds`,
+/// ended the walk.
+fn exceeded_line(cap: Cap, bounds: &Bounds) -> String {
+    let (name, value) = if cap == Cap::Depth {
+        ("depth", u64::from(bounds.max_depth))
+    } else {
+        ("configurations", bounds.max_configurations)
+    };
+    let flag = cap.flag();
+    format!("bound exceeded: {name}, at {flag} {value}; raise it to search further\n")
+}
+
+/// `mentalvm check`: the map check's bounds, then the first run that breaks
+/// it folded to the level it breaks at, the hard cap that ended it, or the
+/// classes no run reached.
+fn checked(
+    program: &Program,
+    max_depth: u32,
+    max_configurations: u64,
+    text: &mut String,
+) -> Status {
+    let CheckReport {
+        bounds,
+        breach,
+        unreached,
+        exceeded,
+    } = check(program, max_depth, max_configurations);
+    let _ = writeln!(
+        text,
+        "bounds: {}; an actor sends only when every goal is at rest",
+        flags(&bounds)
+    );
+    if let Some((breach, choices)) = breach {
+        let replayed = replay(program, &choices, &bounds);
+        let (folded, _) = fold(program, &replayed.steps, breach.level)
+            .expect("a breach is at a level the model has");
+        text.push_str(&folded);
+        let _ = writeln!(
+            text,
+            "the map check fails at the {} level: the classes `mentalc build` cut miss a \
+             transition this run makes; run `mentalc build` again, and if the check still fails, \
+             report it as a mentalc bug with the model",
+            word(breach.level)
+        );
+        return Status::Failure;
+    }
+    if let Some(cap) = exceeded {
+        text.push_str(&exceeded_line(cap, &bounds));
+        return Status::Failure;
+    }
+    for class in &unreached {
+        let _ = writeln!(text, "no run reached {class}");
+    }
+    let _ = writeln!(text, "the map check passes");
+    Status::Success
 }
 
 /// `bounds` as the flags that give them.

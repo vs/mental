@@ -4,7 +4,7 @@
 
 ## One job
 
-`mentalvm` interprets the model (spec 12): `initial`, `enabled` and `fire` define every step, and four functions use them: a concrete `run`, bounded-exhaustive `explore`, `replay` with verdicts, and the witness minimizer. Its outcomes are model gaps, deadlocks, illegal writes, zero-time cycles, bound exceeded and normal ends.
+`mentalvm` interprets the model (spec 12): `initial`, `enabled` and `fire` define every step, and five functions use them: a concrete `run`, bounded-exhaustive `explore`, the map `check` on the same explorer, `replay` with verdicts, and the witness minimizer. Its outcomes are model gaps, deadlocks, illegal writes, zero-time cycles, bound exceeded and normal ends.
 
 **It never:** reads source code; depends on `mentalc` (models arrive as files); does I/O, reads the clock or entropy, or spawns threads in its core; hides a reduction inside the step function.
 
@@ -40,6 +40,7 @@ pub fn fire(m: &Model, c: &Config, ch: &Choice) -> Fired;      // never panics o
 pub enum Fired { Next(Config, Step), End(Outcome, Step) }
 pub fn run(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // then the first offered choice
 pub fn explore(m: &Model, b: &Binding, bounds: &Bounds) -> Report;
+pub fn check(m: &Program, max_depth: u32, max_configurations: u64) -> CheckReport; // explore's walk, sequential bounds
 pub fn replay(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // a verdict per choice
 pub fn minimize(m: &Program, schedule: &[Choice], violation: &Violation, bounds: &Bounds)
     -> Result<Vec<Choice>, MinimizeError>; // a replayed fixpoint, or the best within the round cap
@@ -106,7 +107,7 @@ There is no `cli` feature yet. The WebAssembly build waits for a viewer (the vie
 
 #### V7. One chooser, one run loop
 
-- **Rule:** strategies that make choices one at a time share one run loop: `replay`, `run` and the minimizer's runs all follow it in `replay.rs`, `run` going on with the first choice the search bounds offer; `explore` is a separate function that owns its DFS stack. A `Chooser` trait with one method comes with the first strategy that picks differently, such as sampling (V13).
+- **Rule:** strategies that make choices one at a time share one run loop: `replay`, `run` and the minimizer's runs all follow it in `replay.rs`, `run` going on with the first choice the search bounds offer; the explorer is a separate function, `walk`, that owns its DFS stack, and `explore` and `check` both run it. A `Chooser` trait with one method comes with the first strategy that picks differently, such as sampling (V13).
 - **Why:** one choice point and one stack; P's split into operation, bool and integer choices forced three coordinated stacks.
 - **Source:** [Shuttle `Scheduler`, `scheduler/mod.rs` L75-L100][sh-sched]; [P `DFSStrategy.cs`][p-dfs].
 - **Enforced by:** reviewer.

@@ -1,12 +1,14 @@
 //! Search: every ordering of the choices the bounds allow, depth first over
-//! cloned configurations, each configuration explored once.
+//! cloned configurations, each configuration explored once; in check mode,
+//! the map check of every step.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use clap::Args;
 use mental_model::{Id, TransitionFrom, Written};
 use serde::{Deserialize, Serialize};
 
+use crate::levels::{Breach, reached, run_check};
 use crate::load::{ActorKind, Program};
 use crate::minimize::{MinimizeError, minimize};
 use crate::step::{
@@ -71,6 +73,25 @@ impl Bounds {
             max_depth: 10_000,
             max_configurations: 1_000_000,
             max_rounds: 100,
+        }
+    }
+
+    /// The map check's bounds: one send per actor kind, one activation per
+    /// port, no duplicate and no preemption, with the acceptance turns and
+    /// retries. With [`Mode::Check`], an actor sends only when every goal
+    /// is at rest.
+    #[must_use]
+    pub fn sequential(max_depth: u32, max_configurations: u64) -> Bounds {
+        Bounds {
+            requests: 1,
+            schedule_firings: 1,
+            commands: 1,
+            activations_per_port: 1,
+            duplicates: 0,
+            preemptions: 0,
+            max_depth,
+            max_configurations,
+            ..Bounds::acceptance()
         }
     }
 
@@ -184,21 +205,54 @@ pub struct Report {
 /// Searches every ordering of the choices `bounds` allow, until done or a
 /// hard cap, then minimizes each witness. A configuration that comes back
 /// on its own path is a zero-time cycle.
+#[must_use]
+pub fn explore(program: &Program, bounds: &Bounds) -> Report {
+    walk(program, bounds, Mode::Search).report
+}
+
+/// What the explorer does at each step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Look for violations.
+    Search,
+    /// Run the map check: an actor sends only when every goal is at rest,
+    /// and each step fired must pass the run check.
+    Check,
+}
+
+/// What a walk of the explorer found: the search's report, its violations
+/// left out in check mode; the first step that failed the run check, with
+/// the choices that led to it; and the outcome, goal and move classes the
+/// steps reached, in check mode.
+pub(crate) struct Walk {
+    pub(crate) report: Report,
+    pub(crate) breach: Option<(Breach, Vec<Choice>)>,
+    pub(crate) reached: BTreeSet<Id>,
+}
+
+/// Explores every ordering of the choices `bounds` allow in `mode`, until
+/// done, a hard cap or, in check mode, the first breach; in search mode,
+/// then minimizes each witness.
 ///
 /// # Panics
 ///
 /// When a witness does not replay to its violation, which no search does:
 /// replay steps the same `initial`, `enabled` and `fire`.
-#[must_use]
-pub fn explore(program: &Program, bounds: &Bounds) -> Report {
+pub(crate) fn walk(program: &Program, bounds: &Bounds, mode: Mode) -> Walk {
     let mut search = Search {
         program,
         bounds,
+        mode,
         visited: BTreeMap::new(),
         found: BTreeMap::new(),
         counts: Counts::default(),
+        breach: None,
+        reached: BTreeSet::new(),
     };
     let mut exceeded = search.run().err();
+    if mode == Mode::Check {
+        search.found.clear();
+    }
     let violations = (search.found.into_iter())
         .map(|(violation, witness)| {
             let minimized = match minimize(program, &witness, &violation, bounds) {
@@ -211,17 +265,22 @@ pub fn explore(program: &Program, bounds: &Bounds) -> Report {
             (violation, minimized)
         })
         .collect();
-    Report {
-        bounds: bounds.clone(),
-        violations,
-        counts: search.counts,
-        exceeded,
+    Walk {
+        report: Report {
+            bounds: bounds.clone(),
+            violations,
+            counts: search.counts,
+            exceeded,
+        },
+        breach: search.breach,
+        reached: search.reached,
     }
 }
 
 struct Search<'a> {
     program: &'a Program,
     bounds: &'a Bounds,
+    mode: Mode,
     /// Each configuration explored, and whether it is on the current path.
     // shortcut: each configuration is kept whole, about 18 KB, so
     // report-jobs at the acceptance bounds peaks near 11 GB in release; its
@@ -232,6 +291,8 @@ struct Search<'a> {
     visited: BTreeMap<Config, bool>,
     found: BTreeMap<Violation, Vec<Choice>>,
     counts: Counts,
+    breach: Option<(Breach, Vec<Choice>)>,
+    reached: BTreeSet<Id>,
 }
 
 /// A configuration on the current path, with the choices still to try.
@@ -259,12 +320,24 @@ impl Search<'_> {
             }
             self.counts.transitions += 1;
             self.counts.max_depth = self.counts.max_depth.max(depth + 1);
-            match fire(self.program, &frame.config, &choice) {
+            let fired = fire(self.program, &frame.config, &choice);
+            if let Fired::Next(config, _) = &fired
+                && config.most_turns(self.program) > self.bounds.turns
+            {
+                continue;
+            }
+            if self.mode == Mode::Check {
+                let (Fired::End(_, step) | Fired::Next(_, step)) = &fired;
+                if let Some(breach) = run_check(self.program, step) {
+                    self.breach = Some((breach, [trail.as_slice(), &[choice]].concat()));
+                    return Ok(());
+                }
+                self.reached
+                    .extend(reached(self.program, step).into_iter().cloned());
+            }
+            match fired {
                 Fired::End(outcome, _) => self.report(&outcome, &trail, choice),
                 Fired::Next(config, _) => {
-                    if config.most_turns(self.program) > self.bounds.turns {
-                        continue;
-                    }
                     if let Some(on_path) = self.visited.get(&config) {
                         if *on_path {
                             self.report(&Outcome::ZeroTimeCycle, &trail, choice);
@@ -298,7 +371,7 @@ impl Search<'_> {
         }
         self.counts.configurations += 1;
         self.visited.insert(config.clone(), true);
-        let choices = offered(self.program, self.bounds, &config).into_iter();
+        let choices = offered(self.program, self.bounds, &config, self.mode).into_iter();
         Ok(Frame { config, choices })
     }
 }
@@ -306,9 +379,23 @@ impl Search<'_> {
 /// The choices `config` enables that keep within the search bounds, those
 /// that preempt last: a send past its actor's bound or into a port at its
 /// bound of activations, a redelivery past the duplicates, a delivery into
-/// such a port or past the retries, and a preemption past the preemptions.
-/// The turn bound needs the choice fired: search drops what passes it.
-pub(crate) fn offered(program: &Program, bounds: &Bounds, config: &Config) -> Vec<Choice> {
+/// such a port or past the retries, and a preemption past the preemptions;
+/// in check mode, also a send while a goal is live: an activation runs or
+/// a message waits in a channel. The turn bound needs the choice fired:
+/// search drops what passes it.
+pub(crate) fn offered(
+    program: &Program,
+    bounds: &Bounds,
+    config: &Config,
+    mode: Mode,
+) -> Vec<Choice> {
+    let may_send = match mode {
+        Mode::Search => true,
+        Mode::Check => {
+            config.activations.is_empty()
+                && (config.channels.values()).all(|channel| channel.queued.is_empty())
+        }
+    };
     let has_room = |port: &Id| {
         let live = config.activations.keys().filter(|id| id.port == *port);
         live.count() < bounds.activations_per_port as usize
@@ -316,7 +403,7 @@ pub(crate) fn offered(program: &Program, bounds: &Bounds, config: &Config) -> Ve
     let within = |choice: &Choice| match choice {
         Choice::Env(Env::Send { actor, port }) => {
             let sent = config.budgets.sends.get(actor).copied().unwrap_or(0);
-            sent < bounds.sends(program.actors[actor].0) && has_room(port)
+            may_send && sent < bounds.sends(program.actors[actor].0) && has_room(port)
         }
         Choice::Env(Env::Redeliver(_)) => {
             config.budgets.copies.values().sum::<u32>() < bounds.duplicates

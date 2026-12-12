@@ -65,7 +65,7 @@ cargo test
 cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search
 ```
 
-Run `mentalvm` in a project's root after `mentalc build` (above): `mentalvm search` tries every ordering within its bounds and writes a witness per violation to `.mental/runs/`, `mentalvm replay <run.json>` replays one with a verdict per choice (with `--level goal`, folded to the client's requests and checked against them), and `mentalvm run [<run.json>]` prints one run's trace. On report-jobs, search finds the claim race and the lost update ([spec 12](docs/specification/12-mentalvm.md#127-commands)).
+Run `mentalvm` in a project's root after `mentalc build` (above): `mentalvm search` tries every ordering within its bounds and writes a witness per violation to `.mental/runs/`, `mentalvm replay <run.json>` replays one with a verdict per choice (with `--level goal`, folded to the client's requests and checked against them), `mentalvm run [<run.json>]` prints one run's trace, and `mentalvm check` checks that the classes `mentalc build` cut hold every transition of every run in which an actor sends only when every goal is at rest. On report-jobs, search finds the claim race and the lost update ([spec 12](docs/specification/12-mentalvm.md#127-commands)).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.
 

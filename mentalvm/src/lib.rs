@@ -13,6 +13,7 @@ mod step;
 mod trace;
 
 pub use cli::{Cli, Command, Status, execute, witnesses};
+pub use levels::{Breach, CheckReport, check};
 pub use load::{FILES, LoadError, ModelFiles, Program, load};
 pub use minimize::{MinimizeError, reproduce};
 pub use replay::Verdict;
