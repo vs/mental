@@ -260,27 +260,41 @@ fn sends<'a>(derived: &'a Mechanical, linked: &'a Linked) -> BTreeMap<&'a Id, BT
 }
 
 /// The moves of `derived` that write nothing in the cone of influence of
-/// `subjects`: the least set of state variables that holds each subject
-/// and each variable a behavior tests when it writes one of the set, or
-/// sends, through `sends`, to a behavior that does.
+/// `subjects`, by their writes or the transitions they make: the least set
+/// of state variables that holds each subject and each variable a behavior
+/// tests when it writes one of the set, or sends, through `sends`, to a
+/// behavior that does.
 fn support<'a>(
     subjects: &BTreeSet<Id>,
     derived: &'a Mechanical,
     facts: &Facts,
     sends: &BTreeMap<&Id, BTreeSet<&Id>>,
 ) -> BTreeSet<&'a Id> {
+    let writes: BTreeMap<&Id, BTreeSet<Id>> = (derived.behaviors.iter())
+        .flat_map(|behavior| {
+            (derived.moves.iter())
+                .filter(|step| step.id.parent().as_ref() == Some(&behavior.id))
+                .map(|step| {
+                    let changed = move_changes(&step.nodes, behavior, &derived.machines)
+                        .into_iter()
+                        .map(|change| change.var);
+                    (
+                        &step.id,
+                        step.writes.iter().cloned().chain(changed).collect(),
+                    )
+                })
+        })
+        .collect();
     let mut cone: BTreeSet<&Id> = subjects.iter().collect();
     let mut influencing: BTreeSet<&Id> = BTreeSet::new();
     let mut grew = true;
     while grew {
         grew = false;
         for behavior in &derived.behaviors {
-            let writes = || {
-                (derived.moves.iter())
-                    .filter(|step| step.id.parent().as_ref() == Some(&behavior.id))
-                    .flat_map(|step| &step.writes)
-            };
-            let influences = writes().any(|var| cone.contains(var))
+            let influences = (writes.iter())
+                .filter(|(step, _)| step.parent().as_ref() == Some(&behavior.id))
+                .flat_map(|(_, vars)| vars)
+                .any(|var| cone.contains(var))
                 || sends[&behavior.port]
                     .iter()
                     .any(|port| influencing.contains(port));
@@ -290,9 +304,9 @@ fn support<'a>(
             }
         }
     }
-    (derived.moves.iter())
-        .filter(|step| !step.writes.iter().any(|var| cone.contains(var)))
-        .map(|step| &step.id)
+    (writes.into_iter())
+        .filter(|(_, vars)| !vars.iter().any(|var| cone.contains(var)))
+        .map(|(step, _)| step)
         .collect()
 }
 

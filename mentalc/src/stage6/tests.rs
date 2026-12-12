@@ -130,7 +130,8 @@ fn pending() -> Written {
 
 /// One path closes `a`, one `a` then `b`, and one nothing: three
 /// activation classes, each with its moves in closing order and the
-/// changes they make.
+/// changes they make. `a` makes `none→PENDING` and `b` writes the status,
+/// so neither is support.
 #[test]
 fn paths_closing_a_then_a_b_then_none_make_three_classes() {
     let mut derived = mechanical(
@@ -145,12 +146,13 @@ fn paths_closing_a_then_a_b_then_none_make_three_classes() {
                 ("b", ""),
             ],
         )],
-        ["a", "b"]
-            .map(|slug| Move {
+        vec![
+            closing("a"),
+            Move {
                 writes: BTreeSet::from([id("app/db/store:job/var:status")]),
-                ..closing(slug)
-            })
-            .into(),
+                ..closing("b")
+            },
+        ],
         vec![Machine {
             id: id("app/db/store:job/var:status/machine:status"),
             transitions: BTreeSet::from([Transition {
@@ -633,6 +635,37 @@ fn an_actor_of_another_kind_panics_naming_the_invariant() {
         "kind": "system",
     })));
     system.ladder();
+}
+
+/// The client's insert takes `PENDING` from a column default, so its move
+/// makes the transition `none→PENDING` but writes no variable: it is in
+/// the cone, so no support, and the activation class holds it.
+#[test]
+fn a_move_making_a_transition_without_writing_is_no_support() {
+    let ladder = system()
+        .port("api", "submit", &[Step::Commit("add", &[])])
+        .var("status", &[], &[("none", "PENDING", "api-submit-add")])
+        .actor("client", &["app/api/port:submit"])
+        .ladder();
+    let support: Vec<&BTreeSet<Id>> = (ladder.levels.iter())
+        .map(|level| &level.support)
+        .filter(|support| !support.is_empty())
+        .collect();
+    assert_eq!(support, Vec::<&BTreeSet<Id>>::new());
+    assert_eq!(
+        on_level(&ladder, "activation"),
+        BTreeMap::from([(
+            "app/level:activation/class:api-submit-add",
+            vec!["app/api/beh:submit/move:add"]
+        )])
+    );
+    assert_eq!(
+        on_level(&ladder, "outcome"),
+        BTreeMap::from([(
+            "app/level:outcome/class:job-status-pending",
+            vec!["app/level:goal/class:client-api-submit"]
+        )])
+    );
 }
 
 /// The client's insert leaves `none` and nothing leaves `PENDING`: `none`
