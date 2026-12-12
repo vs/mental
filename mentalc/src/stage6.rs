@@ -14,6 +14,7 @@ use mental_model::{
     Move, PortKind, PortOn, StandsFor, StepClass, TransitionFrom, Written, activation_order,
     move_changes, slugify,
 };
+use serde::Serialize;
 
 use crate::stage4::own_slug;
 use crate::stage5::Linked;
@@ -27,10 +28,33 @@ const CAP: usize = 64;
 pub struct Ladder {
     pub levels: Vec<Level>,
     pub classes: Vec<StepClass>,
-    /// One unnamed component per module that holds a flow or a stored
-    /// class, which stage 4's group task merges and names.
-    pub components: Vec<Entity>,
+    /// One component per module that holds a flow or a stored class,
+    /// which stage 4's group task merges and names.
+    pub components: Vec<Component>,
     pub warnings: Vec<Diagnostic>,
+}
+
+/// A component of the default split, unnamed.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Component {
+    pub id: Id,
+    pub unit: Id,
+    pub modules: BTreeSet<String>,
+}
+
+impl Component {
+    /// The component as `entity.jsonl` holds it, unnamed.
+    #[must_use]
+    pub fn entity(&self) -> Entity {
+        Entity {
+            id: self.id.clone(),
+            kind: EntityKind::Component {
+                unit: self.unit.clone(),
+                modules: self.modules.clone(),
+            },
+            name: None,
+        }
+    }
 }
 
 /// The ladder of the system `system`: the activation classes of each
@@ -155,7 +179,7 @@ pub(crate) fn derive(
 // shortcut: two build units with a module of one slug share the component
 // of the first, as entity IDs carry no unit; key components by unit when a
 // project has two units.
-fn default_split(system: &Id, facts: &Facts) -> Vec<Entity> {
+fn default_split(system: &Id, facts: &Facts) -> Vec<Component> {
     let held = (facts.flows.iter().map(|flow| (&flow.id, &flow.within))).chain(
         facts
             .stored
@@ -172,11 +196,7 @@ fn default_split(system: &Id, facts: &Facts) -> Vec<Entity> {
         modules.insert(definition.module.clone());
     }
     (split.into_iter())
-        .map(|(id, (unit, modules))| Entity {
-            id,
-            kind: EntityKind::Component { unit, modules },
-            name: None,
-        })
+        .map(|(id, (unit, modules))| Component { id, unit, modules })
         .collect()
 }
 

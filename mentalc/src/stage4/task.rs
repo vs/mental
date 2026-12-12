@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use mental_extract::{Facts, Mechanical};
-use mental_model::{Behavior, Entity, EntityKind, Id, Kind, Level, PortKind, StepClass, Term};
+use mental_model::{Behavior, Id, Kind, Level, PortKind, StepClass, Term};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -17,6 +17,7 @@ use crate::stage4::answer::{
 };
 use crate::stage4::checks::{Failure, own_slug};
 use crate::stage4::schema::schema;
+use crate::stage6::Component;
 
 const SYSTEM: &str = include_str!("../../prompts/system.md");
 const VOCABULARY: &str = include_str!("../../prompts/vocabulary.md");
@@ -286,9 +287,9 @@ struct Edge<'a> {
 /// components, with each call of `facts` between two of their modules
 /// once, and `terms` as the glossary. Its key holds only the split's IDs,
 /// so a group is kept while its unit's modules are.
-pub(crate) fn render_group(split: &[&Entity], facts: &Facts, terms: &[Term]) -> Task {
+pub(crate) fn render_group(split: &[&Component], facts: &Facts, terms: &[Term]) -> Task {
     let modules: BTreeSet<&str> = (split.iter())
-        .flat_map(|&entity| component(entity).1.iter().map(String::as_str))
+        .flat_map(|component| component.modules.iter().map(String::as_str))
         .collect();
     let edges: BTreeSet<Edge> = (facts.calls.iter())
         .map(|call| Edge {
@@ -316,18 +317,6 @@ pub(crate) fn render_group(split: &[&Entity], facts: &Facts, terms: &[Term]) -> 
         effort: STRONG.1,
         tries: 0,
     }
-}
-
-/// The build unit and the modules of `entity`, a component.
-///
-/// # Panics
-///
-/// When `entity` is no component: stage 6 makes only components.
-pub(crate) fn component(entity: &Entity) -> (&Id, &BTreeSet<String>) {
-    let EntityKind::Component { unit, modules } = &entity.kind else {
-        panic!("stage 6 makes only components");
-    };
-    (unit, modules)
 }
 
 /// The task summarizing `behavior` of `derived`, with `terms` as the

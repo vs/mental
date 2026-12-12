@@ -44,7 +44,7 @@ use crate::stage4::{Asker, Stage4};
 use crate::store::{Found, Stores};
 
 pub use cli::{Cli, Command, TaskAction};
-pub use stage6::Ladder;
+pub use stage6::{Component, Ladder};
 
 /// How a command that ran ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

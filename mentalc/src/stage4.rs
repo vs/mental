@@ -31,13 +31,13 @@ use checks::{
 pub(crate) use checks::{barrier_words, own_slug};
 pub(crate) use task::template;
 use task::{
-    Named, component, render_charter, render_group, render_names, render_repair, render_steps,
-    render_summary, render_vocabulary,
+    Named, render_charter, render_group, render_names, render_repair, render_steps, render_summary,
+    render_vocabulary,
 };
 pub use task::{Role, Task};
 
 use crate::cache::canonical;
-use crate::stage6::Ladder;
+use crate::stage6::{Component, Ladder};
 
 /// The repairs a unit is asked after its first answer fails (specification
 /// 9.2), so a unit gets 4 answers at most.
@@ -62,8 +62,8 @@ pub struct Stage4 {
     levels: Vec<Level>,
     /// Stage 6's step classes, unnamed.
     classes: Vec<StepClass>,
-    /// Stage 6's default split, unnamed.
-    components: Vec<Entity>,
+    /// Stage 6's default split.
+    components: Vec<Component>,
     /// The words a goal's or an outcome's name never says.
     barrier: BTreeSet<String>,
     files: Vec<(String, String)>,
@@ -511,9 +511,7 @@ impl Stage4 {
             let task = render_summary(behavior, derived, &terms);
             (behavior.id.clone(), Unit::new(task))
         });
-        let units: BTreeSet<&Id> = (self.components.iter())
-            .map(|entity| component(entity).0)
-            .collect();
+        let units: BTreeSet<&Id> = self.components.iter().map(|split| &split.unit).collect();
         let groups: Vec<(Id, Unit)> = (units.into_iter())
             .map(|unit| {
                 let split = self.split(unit);
@@ -651,9 +649,9 @@ impl Stage4 {
     }
 
     /// The default components of the build unit `unit`, in ID order.
-    fn split(&self, unit: &Id) -> Vec<&Entity> {
+    fn split(&self, unit: &Id) -> Vec<&Component> {
         (self.components.iter())
-            .filter(|&entity| component(entity).0 == unit)
+            .filter(|split| split.unit == *unit)
             .collect()
     }
 
@@ -675,13 +673,11 @@ impl Stage4 {
     /// and each name says only what its box's modules touch.
     fn check_group(&self, first: &Id, given: &GroupAnswer, call: &str) -> Verdict {
         let unit = (self.components.iter())
-            .find(|entity| entity.id == *first)
-            .map(|entity| component(entity).0)
+            .find(|split| split.id == *first)
+            .map(|split| &split.unit)
             .expect("a group unit is about the first component of a build unit");
         let listed: BTreeMap<&str, &Id> = (self.split(unit).into_iter())
-            .flat_map(|entity| {
-                (component(entity).1.iter()).map(|module| (module.as_str(), &entity.id))
-            })
+            .flat_map(|split| (split.modules.iter()).map(|module| (module.as_str(), &split.id)))
             .collect();
         let mut counts: BTreeMap<&str, usize> = listed.keys().map(|&module| (module, 0)).collect();
         let mut failures = Vec::new();

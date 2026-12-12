@@ -14,12 +14,12 @@ use mental_model::{
     Anchor, Charter, ClassOn, Code, Entity, EntityKind, Id, Level, LevelKind, Name, StepClass,
     StepName, Summary, Term, jsonl,
 };
-use mentalc::Ladder;
 use mentalc::backend::{Attempt, Backend, BackendError, Outcome, Replay};
 use mentalc::cache::Cache;
 use mentalc::ledger::{KnownBy, Ledger, Line, Tokens};
 use mentalc::rounds::{Ran, run};
 use mentalc::stage4::{Finished, Role, Stage4, Task};
+use mentalc::{Component, Ladder};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -177,14 +177,18 @@ fn barrier() -> BTreeSet<String> {
 /// default split.
 fn stage(derived: &Mechanical) -> Stage4 {
     let readme = fs::read_to_string(example().join("README.md")).expect("report-jobs has one");
-    let mut split = components();
-    for r in &mut split {
-        r.name = None;
-    }
+    let split = (components().into_iter()).filter_map(|r| match r.kind {
+        EntityKind::Component { unit, modules } => Some(Component {
+            id: r.id,
+            unit,
+            modules,
+        }),
+        _ => None,
+    });
     let ladder = Ladder {
         levels: levels(derived),
         classes: classes(derived),
-        components: split,
+        components: split.collect(),
         warnings: Vec::new(),
     };
     Stage4::new(

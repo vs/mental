@@ -19,7 +19,7 @@ use mental_model::{
 use crate::Status;
 use crate::stage4::{Finished, barrier_words};
 use crate::stage5::{Linked, link_and_close};
-use crate::stage6::{Ladder, derive};
+use crate::stage6::{Component, Ladder, derive};
 
 /// Stage 2's files, in the order `.mental/` lists them.
 const STAGE_TWO: [&str; 11] = [
@@ -286,7 +286,7 @@ pub(crate) fn build(
     };
     let (stage_three_texts, linked_texts, totals, stage_three, linked) = match derived {
         Some((system, facts, derived, linked, ladder, barrier, files)) => (
-            stage_three_files(&derived, &linked.actors, split(ladder.as_ref())).map(Some),
+            stage_three_files(&derived, &linked.actors, &split(ladder.as_ref())).map(Some),
             stages_five_and_six_files(&linked, ladder.as_ref()),
             Some(totals_of(&derived, &linked, ladder.as_ref())),
             (ladder.filter(|_| !failed(&diagnostics))).map(|ladder| StageThree {
@@ -408,13 +408,15 @@ fn totals_of(derived: &Mechanical, linked: &Linked, ladder: Option<&Ladder>) -> 
         actors: linked.actors.len(),
         levels: ladder.map_or(0, |ladder| ladder.levels.len()),
         step_classes: ladder.map_or(0, |ladder| ladder.classes.len()),
-        components: split(ladder).len(),
+        components: ladder.map_or(0, |ladder| ladder.components.len()),
     }
 }
 
 /// Stage 6's default split, unnamed; none when it failed.
-fn split(ladder: Option<&Ladder>) -> &[Entity] {
-    ladder.map_or(&[], |ladder| &ladder.components)
+fn split(ladder: Option<&Ladder>) -> Vec<Entity> {
+    ladder.map_or(Vec::new(), |ladder| {
+        ladder.components.iter().map(Component::entity).collect()
+    })
 }
 
 /// The text of each of [`STAGES_FIVE_AND_SIX`] for `linked` and `ladder`;

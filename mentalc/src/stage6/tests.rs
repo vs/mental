@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use super::{CAP, Ladder, derive, sequences};
+use super::{CAP, Component, Ladder, derive, sequences};
 use crate::stage5::Linked;
 
 const BEHAVIOR: &str = "app/worker/beh:work";
@@ -1035,7 +1035,10 @@ fn default_split_is_one_component_per_module() {
         component.name = None;
     }
     assert_eq!(expected.len(), 4);
-    assert_eq!(report_jobs_ladder().components, expected);
+    let split: Vec<Entity> = (report_jobs_ladder().components.iter())
+        .map(Component::entity)
+        .collect();
+    assert_eq!(split, expected);
 }
 
 /// Two modules whose dotted names give one slug share the component of
@@ -1077,13 +1080,10 @@ fn modules_sharing_a_slug_share_a_component() {
     };
     let derived = mechanical(Vec::new(), Vec::new(), Vec::new());
     let ladder = derive(&id("app"), &derived, &facts, &linked).expect("the ladder derives");
-    let component = |slug: &str, modules: &[&str]| Entity {
+    let component = |slug: &str, modules: &[&str]| Component {
         id: id(&format!("app/component:{slug}")),
-        kind: EntityKind::Component {
-            unit: id("app/unit:app"),
-            modules: modules.iter().map(|&module| module.to_owned()).collect(),
-        },
-        name: None,
+        unit: id("app/unit:app"),
+        modules: modules.iter().map(|&module| module.to_owned()).collect(),
     };
     assert_eq!(
         ladder.components,

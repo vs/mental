@@ -28,6 +28,7 @@ use super::task::{
 use super::{Asker, Finished, Stage4};
 use crate::backend::Line;
 use crate::cache::canonical;
+use crate::stage6::Component;
 use crate::stage6::Ladder;
 
 const ANCHORS: &str = include_str!("../../../examples/report-jobs/model/anchors.jsonl");
@@ -116,14 +117,20 @@ fn facts() -> Facts {
     }
 }
 
-/// report-jobs' default split, as stage 6 gives it: one unnamed component
-/// per module.
-fn components() -> Vec<Entity> {
-    let mut components = reference_components();
-    for component in &mut components {
-        component.name = None;
-    }
-    components
+/// report-jobs' default split, as stage 6 gives it: one component per
+/// module.
+fn components() -> Vec<Component> {
+    let split = reference_components().into_iter().map(|entity| {
+        let EntityKind::Component { unit, modules } = entity.kind else {
+            panic!("reference_components holds only components");
+        };
+        Component {
+            id: entity.id,
+            unit,
+            modules,
+        }
+    });
+    split.collect()
 }
 
 /// report-jobs' ladder as stage 6 gives it.
@@ -827,7 +834,7 @@ fn the_second_round_holds_every_name_and_every_summary() {
         .filter(|class| class.children.is_empty())
         .map(|class| render_steps(&[class], &[], &terms));
     let components = components();
-    let split: Vec<&Entity> = components.iter().collect();
+    let split: Vec<&Component> = components.iter().collect();
     let grouped = render_group(&split, &facts(), &terms);
     let mut expected: Vec<Task> = (named.chain(summarized).chain(childless))
         .chain([grouped])
@@ -1959,7 +1966,7 @@ fn group_task_shows_the_default_split() {
         (Role::Group, key(&ids).as_str(), "claude-sonnet-5-5")
     );
     assert!(task.slice.contains(
-        r#"{"id":"reports/component:app-models","kind":{"component":{"unit":"reports/unit:reports","modules":["app.models"]}}}"#
+        r#"{"id":"reports/component:app-models","unit":"reports/unit:reports","modules":["app.models"]}"#
     ));
     insta::assert_snapshot!(rendered(&task));
 }
@@ -1993,7 +2000,7 @@ fn group_task_shows_each_call_between_two_modules_once() {
         ..facts()
     };
     let components = components();
-    let split: Vec<&Entity> = components.iter().collect();
+    let split: Vec<&Component> = components.iter().collect();
     let task = render_group(&split, &facts, &reference_terms());
     let calls = (task.slice.split("<calls>\n").nth(1))
         .and_then(|rest| rest.split("</calls>").next())
@@ -2002,16 +2009,6 @@ fn group_task_shows_each_call_between_two_modules_once() {
         calls,
         "{\"from\":\"app.api\",\"to\":\"app.models\"}\n{\"from\":\"app.tasks\",\"to\":\"app.cli\"}\n"
     );
-}
-
-/// Stage 6 makes only components; an entity of another kind in the split
-/// is a bug.
-#[test]
-#[should_panic(expected = "stage 6 makes only components")]
-fn a_component_of_another_kind_panics_naming_the_invariant() {
-    let system: Entity =
-        serde_json::from_value(json!({"id": "reports", "kind": "system"})).unwrap();
-    render_group(&[&system], &facts(), &reference_terms());
 }
 
 /// A passing answer that merges two modules gives one box under the ID of
@@ -2157,13 +2154,10 @@ fn group_box_name_failing_name_truth_is_repaired() {
 /// by its own task, about its own modules.
 #[test]
 fn each_build_unit_is_grouped_alone_and_a_shared_slug_stays_in_one_box() {
-    let component = |at: &str, unit: &str, modules: &[&str]| Entity {
+    let component = |at: &str, unit: &str, modules: &[&str]| Component {
         id: id(at),
-        kind: EntityKind::Component {
-            unit: id(unit),
-            modules: modules.iter().map(|m| (*m).to_owned()).collect(),
-        },
-        name: None,
+        unit: id(unit),
+        modules: modules.iter().map(|m| (*m).to_owned()).collect(),
     };
     let ladder = Ladder {
         components: vec![

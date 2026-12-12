@@ -89,10 +89,10 @@ Name each box in the words of the project's domain, as the glossary says them.
 
 === slice ===
 <components>
-{"id":"reports/component:app-api","kind":{"component":{"unit":"reports/unit:reports","modules":["app.api"]}}}
-{"id":"reports/component:app-cli","kind":{"component":{"unit":"reports/unit:reports","modules":["app.cli"]}}}
-{"id":"reports/component:app-models","kind":{"component":{"unit":"reports/unit:reports","modules":["app.models"]}}}
-{"id":"reports/component:app-tasks","kind":{"component":{"unit":"reports/unit:reports","modules":["app.tasks"]}}}
+{"id":"reports/component:app-api","unit":"reports/unit:reports","modules":["app.api"]}
+{"id":"reports/component:app-cli","unit":"reports/unit:reports","modules":["app.cli"]}
+{"id":"reports/component:app-models","unit":"reports/unit:reports","modules":["app.models"]}
+{"id":"reports/component:app-tasks","unit":"reports/unit:reports","modules":["app.tasks"]}
 </components>
 
 <calls>
