@@ -530,6 +530,15 @@ fn edge(flow: &Flow, from: Option<&Id>, way: &Way) -> Result<Id, bool> {
 /// How a firing ends the run, boxed as `Outcome` is large beside `()`.
 type Halt = Box<Outcome>;
 
+impl Choice {
+    /// Whether firing it runs the schedule point its activation stands at:
+    /// a move or a lock's pick does; an answer or a data choice only readies
+    /// the node for a later move.
+    pub(crate) fn runs_its_node(&self) -> bool {
+        matches!(self, Choice::Sched(Sched::Move(_)) | Choice::Pick { .. })
+    }
+}
+
 /// A choice being fired.
 struct Firing<'a> {
     program: &'a Program,
@@ -548,7 +557,7 @@ impl Firing<'_> {
                 (
                     Some(id.clone()),
                     Some(node),
-                    self.advance(id, act, None, true),
+                    self.advance(id, act, None, choice.runs_its_node()),
                 )
             }
             Choice::Sched(Sched::Deliver(message)) => {
@@ -593,7 +602,7 @@ impl Firing<'_> {
                 (
                     Some(id.clone()),
                     Some(node),
-                    self.advance(id, act, leave, false),
+                    self.advance(id, act, leave, choice.runs_its_node()),
                 )
             }
             Choice::Data {
@@ -624,7 +633,7 @@ impl Firing<'_> {
                 (
                     Some(id.clone()),
                     Some(node),
-                    self.advance(id, act, None, false),
+                    self.advance(id, act, None, choice.runs_its_node()),
                 )
             }
         }
