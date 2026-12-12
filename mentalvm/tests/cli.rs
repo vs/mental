@@ -701,14 +701,14 @@ fn replay_level_prints_one_line_per_instance_with_its_name_and_counts() {
     success: true
     exit_code: 0
     ----- stdout -----
-    move a1 not shown: deliveries: 1
-    move a1 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
-    move a1 not shown: deliveries: 1 <- order 3
-    move a2 not shown: deliveries: 1 <- send->receive 4
-    move a2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status PENDING->RUNNING <- order 5, write->read 3, write->write 3
-    move a2 callee-s-commit-2 "Mark the report done": deliveries: 1; status RUNNING->DONE <- order 10, read->overwrite 13, write->write 10
-    move a3 not shown: deliveries: 1 <- send->receive 7
-    move a3 callee-s-commit-0 "Claim a pending report as running": deliveries: 1 <- order 12, write->read 10
+    move a1.1 not shown: deliveries: 1
+    move a1.2 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
+    move a1.3 not shown: deliveries: 1 <- order 3
+    move a2.1 not shown: deliveries: 1 <- send->receive 4
+    move a2.2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status PENDING->RUNNING <- order 5, write->read 3, write->write 3
+    move a2.3 callee-s-commit-2 "Mark the report done": deliveries: 1; status RUNNING->DONE <- order 10, read->overwrite 13, write->write 10
+    move a3.1 not shown: deliveries: 1 <- send->receive 7
+    move a3.2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1 <- order 12, write->read 10
     17 of 17 choices matched
     the run ends normally: no choice is offered
 

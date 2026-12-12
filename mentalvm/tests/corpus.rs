@@ -137,16 +137,16 @@ fn the_claim_witness_fails_the_run_check_at_the_goal_level() {
     goal g1 client-api-create-report: deliveries: 2; status none->PENDING, status PENDING->RUNNING, status RUNNING->DONE, status DONE->RUNNING
       step 19 fails the run check: status DONE->RUNNING is in no outcome class it can belong to, such as report-status-done
       activation a1 api-create-report-callee-s-commit: deliveries: 1; status none->PENDING
-        move a1 not shown: deliveries: 1
-        move a1 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
-        move a1 not shown: deliveries: 1 <- order 3
+        move a1.1 not shown: deliveries: 1
+        move a1.2 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
+        move a1.3 not shown: deliveries: 1 <- order 3
       activation a2 worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2: deliveries: 1; status DONE->RUNNING <- send->receive 4, write->read 3
-        move a2 not shown: deliveries: 1 <- send->receive 4
-        move a2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status DONE->RUNNING <- order 5, write->read 3
+        move a2.1 not shown: deliveries: 1 <- send->receive 4
+        move a2.2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status DONE->RUNNING <- order 5, write->read 3
       activation a3 worker-generate-report-callee-s-commit-0-callee-s-commit-2: deliveries: 1; status PENDING->RUNNING, status RUNNING->DONE <- read->overwrite 6, send->receive 7, write->read 3, write->write 3
-        move a3 not shown: deliveries: 1 <- send->receive 7
-        move a3 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status PENDING->RUNNING <- order 10, read->overwrite 6, write->read 3, write->write 3
-        move a3 callee-s-commit-2 "Mark the report done": deliveries: 1; status RUNNING->DONE <- order 14, write->write 14
+        move a3.1 not shown: deliveries: 1 <- send->receive 7
+        move a3.2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status PENDING->RUNNING <- order 10, read->overwrite 6, write->read 3, write->write 3
+        move a3.3 callee-s-commit-2 "Mark the report done": deliveries: 1; status RUNNING->DONE <- order 14, write->write 14
     19 of 19 choices matched
     the run ends in illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0
     "#);

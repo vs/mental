@@ -832,3 +832,19 @@ fn fold_shows_an_instance_no_class_fits_as_not_shown() {
 
     assert_eq!(folded, "activation a1 not shown: deliveries: 1\n");
 }
+
+/// Each turn of a loop through the move's closing node is a move instance
+/// of its own, named by the activation and the turn.
+#[test]
+fn fold_to_the_move_level_splits_a_loop_at_each_close() {
+    let nodes = ["a"];
+    let edges = [("", "a"), ("a", "a"), ("a", "")];
+    let program = work(&nodes, &edges, &nodes, &[&["a"]]);
+
+    let folded = fold(&program, &through(&["a", "a"], None), LevelKind::Move).unwrap();
+
+    insta::assert_snapshot!(folded, @"
+    move a1.1 a: deliveries: 1
+    move a1.2 a: deliveries: 1 <- order 1
+    ");
+}

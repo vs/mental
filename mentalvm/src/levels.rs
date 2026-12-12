@@ -449,8 +449,8 @@ impl<'a> Folding<'a> {
         let lower = (self.program.ladder.kinds)
             .range((Bound::Excluded(level), Bound::Unbounded))
             .next();
-        for (_, members) in instances {
-            let _ = writeln!(out, "{indent}{}", self.line(level, &members));
+        for (label, members) in instances {
+            let _ = writeln!(out, "{indent}{}", self.line(level, &label, &members));
             let breaches: Vec<(usize, &Breach)> = (members.iter())
                 .filter_map(|&index| Some((index, self.breaches[index].as_ref()?)))
                 .collect();
@@ -485,30 +485,25 @@ impl<'a> Folding<'a> {
         }
     }
 
-    /// The instance at `level` the step at `index` is in; none for a
-    /// redelivery below the goal level.
+    /// The name of the instance at `level` the step at `index` is in: its
+    /// goal instance's, its activation's, or for a move its activation's
+    /// and the run's, as `a1.2`; none for a redelivery below the goal
+    /// level.
     fn key(&self, level: LevelKind, index: usize) -> Option<String> {
         match level {
             LevelKind::Outcome | LevelKind::Goal => Some(self.goals[index].clone()),
             LevelKind::Activation => Some(self.activations[index].as_ref()?.0.clone()),
             LevelKind::Move => {
                 let (name, run) = self.activations[index].as_ref()?;
-                Some(format!("{name} {run}"))
+                Some(format!("{name}.{run}"))
             }
         }
     }
 
-    /// The line of the instance at `level` of the steps at `members`.
-    fn line(&self, level: LevelKind, members: &[usize]) -> String {
+    /// The line of the instance at `level` named `label`, of the steps at
+    /// `members`.
+    fn line(&self, level: LevelKind, label: &str, members: &[usize]) -> String {
         let last = *members.last().expect("an instance has a step");
-        let label = match level {
-            LevelKind::Outcome | LevelKind::Goal => &self.goals[last],
-            LevelKind::Activation | LevelKind::Move => {
-                &(self.activations[last].as_ref())
-                    .expect("key gives an instance below the goal level only an activation's steps")
-                    .0
-            }
-        };
         let mut line = format!(
             "{} {label} {}: deliveries: {}",
             word(level),

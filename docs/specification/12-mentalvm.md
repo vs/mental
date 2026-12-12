@@ -86,7 +86,7 @@ A level where no class fits is not checked. A failure names the highest level th
 
 `mentalvm replay <run.json> --level <kind>` prints the trace folded to that level, in place of the trace: one line per instance, in the order of its first step. Each line holds:
 
-- the level and the instance, named `g1`, `g2` by first appearance for a goal instance, and by the activation's name in the trace for an activation and its moves (a move instance is one run of the activation's steps with the same move tag, which ends at the move's closing node);
+- the level and the instance, named `g1`, `g2` by first appearance for a goal instance, by the activation's name in the trace for an activation, and by that name and the run's number for a move, as `a1.2` for the second run of `a1` (a move instance is one run of the activation's steps with the same move tag, which ends at the move's closing node);
 - its classes, as the tags show them, each with the name the model gives it in quotes;
 - `deliveries:`, the most activations one message started in it, a redelivered copy counted again;
 - the transitions it made;
@@ -97,6 +97,8 @@ Under an instance with a step that fails the run check comes a line per failing 
 ```text
   step 19 fails the run check: status DONE->RUNNING is in no outcome class it can belong to, such as report-status-done
   activation a1 api-create-report-callee-s-commit: deliveries: 1; status none->PENDING
+    move a1.1 not shown: deliveries: 1
+    move a1.2 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
 ```
 
 `mentalvm` refuses a model whose levels do not hold together, with exit 2, naming the file, line and field: a class under no level of its kind, a class's subject or child that does not resolve, a level whose ID names another kind, support off the move level or naming no move, a goal's or outcome's children out of order, and a move a path from its behavior's start reaches that neither an activation class nor the support list names.
