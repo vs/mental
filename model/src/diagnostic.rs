@@ -48,6 +48,9 @@ pub enum Code {
     /// That option is set to anything but a literal `True` or `False`, so
     /// no task of its library has a delivery.
     LateAckUnknown,
+    /// Two step classes make one ID from their code names, as the moves
+    /// `a`, `b` and `a-b` do, so their records would merge.
+    LevelsClassIdTaken,
     /// No store has a state variable with a lifecycle machine, so the
     /// ladder has no goal or outcome level.
     LevelsNoSubject,
@@ -127,7 +130,7 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 38] = [
+    pub const ALL: [Code; 39] = [
         Code::AnchorBroken,
         Code::CharterUnchecked,
         Code::ConfigOptional,
@@ -141,6 +144,7 @@ impl Code {
         Code::IsolationUnknownUnreached,
         Code::LateAckRepeated,
         Code::LateAckUnknown,
+        Code::LevelsClassIdTaken,
         Code::LevelsNoSubject,
         Code::LevelsTooManyClasses,
         Code::LockAmbiguous,
@@ -181,6 +185,7 @@ impl Code {
             | Code::IsolationUnknown
             | Code::LateAckRepeated
             | Code::LateAckUnknown
+            | Code::LevelsClassIdTaken
             | Code::LevelsTooManyClasses
             | Code::LockAmbiguous
             | Code::LockInvalid

@@ -41,6 +41,7 @@ Error {"code":"isolation-unknown","message":"m"}
 Warning {"code":"isolation-unknown-unreached","message":"m"}
 Error {"code":"late-ack-repeated","message":"m"}
 Error {"code":"late-ack-unknown","message":"m"}
+Error {"code":"levels-class-id-taken","message":"m"}
 Warning {"code":"levels-no-subject","message":"m"}
 Error {"code":"levels-too-many-classes","message":"m"}
 Error {"code":"lock-ambiguous","message":"m"}

@@ -428,3 +428,43 @@ fn twenty_forks_closing_no_move_are_one_class_at_once() {
         BTreeSet::from(["app/level:activation/class:worker-work-none"])
     );
 }
+
+/// Moves `a`, `b` and `a-b`: the path closing `a` then `b` and the path
+/// closing `a-b` both make the ID `worker-work-a-b`, which fails the build
+/// rather than merge two classes.
+#[test]
+fn two_classes_with_one_id_fail() {
+    let derived = mechanical(
+        vec![behavior(
+            &["fork", "a", "b", "a-b"],
+            &[
+                ("", "fork"),
+                ("fork", "a"),
+                ("a", "b"),
+                ("b", ""),
+                ("fork", "a-b"),
+                ("a-b", ""),
+            ],
+        )],
+        vec![closing("a"), closing("b"), closing("a-b")],
+        Vec::new(),
+    );
+    let Err(errors) = try_ladder(&derived) else {
+        panic!("two classes take one ID");
+    };
+    let taken = Diagnostic {
+        id: Some(id(&format!("{LEVEL}-a-b"))),
+        code: Code::LevelsClassIdTaken,
+        at: Some(Location {
+            path: "app/worker.py".to_owned(),
+            lines: Lines::new(4, 4).expect("line 4 is a line"),
+        }),
+        message: "two step classes take the ID app/level:activation/class:worker-work-a-b: the \
+                  activation class of the port app/worker/port:work of `work` in app/worker.py \
+                  closing a, b, and the activation class of the port app/worker/port:work of \
+                  `work` in app/worker.py closing a-b; rename one of the functions or raise an \
+                  issue"
+            .to_owned(),
+    };
+    assert_eq!(errors, [taken]);
+}

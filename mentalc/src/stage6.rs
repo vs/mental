@@ -1,8 +1,9 @@
 //! Stage 6: the ladder of levels (spec 11). An activation class is a
 //! provided port and the moves one path of its behavior closes, in
-//! [`activation_order`]; the move level's classes are stage 3's moves. Pure, like
-//! stage 5, whose records it reads.
+//! [`activation_order`]; the move level's classes are stage 3's moves.
+//! Pure, like stage 5, whose records it reads.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_extract::{Facts, Mechanical, handler};
@@ -25,7 +26,8 @@ pub(crate) struct Ladder {
 
 /// The activation and move levels of the system `system` and the
 /// activation classes of each behavior of `derived`, or an error
-/// `levels-too-many-classes` for each port with more than 64.
+/// `levels-too-many-classes` for each port with more than 64 and
+/// `levels-class-id-taken` for each class whose ID another took.
 ///
 /// # Panics
 ///
@@ -48,7 +50,7 @@ pub(crate) fn derive(
     let closing: BTreeMap<&Id, &Move> = (derived.moves.iter())
         .map(|step| (&step.closes, step))
         .collect();
-    let mut classes = Vec::new();
+    let mut classes = Classes::default();
     let mut errors = Vec::new();
     let mut reached = BTreeSet::new();
     for behavior in &derived.behaviors {
@@ -59,7 +61,7 @@ pub(crate) fn derive(
             errors.push(Diagnostic {
                 id: Some(behavior.port.clone()),
                 code: Code::LevelsTooManyClasses,
-                at: Some(at),
+                at: Some(at.clone()),
                 message: format!(
                     "the port {} of {runs} has at least {} activation classes, more than the cap \
                      of {CAP}, as its paths close that many sequences of moves; split the \
@@ -74,17 +76,15 @@ pub(crate) fn derive(
         let entity = own_slug(&entity);
         let port = own_slug(&behavior.port);
         for sequence in sequences {
-            let moves: Vec<String> = (sequence.iter())
-                .map(|step| own_slug(&step.id).to_owned())
-                .collect();
-            let moves = if moves.is_empty() {
-                "none".to_owned()
+            let moves: Vec<&str> = (sequence.iter()).map(|step| own_slug(&step.id)).collect();
+            let (slug, closes) = if moves.is_empty() {
+                ("none".to_owned(), "no move".to_owned())
             } else {
-                moves.join("-")
+                (moves.join("-"), moves.join(", "))
             };
-            let slug = slugify(&format!("{entity}-{port}-{moves}"))
+            let slug = slugify(&format!("{entity}-{port}-{slug}"))
                 .expect("slugs joined by `-` make a slug");
-            classes.push(StepClass {
+            let class = StepClass {
                 id: activation.child(Kind::StepClass, &slug),
                 on: ClassOn::Activation {
                     port: behavior.port.clone(),
@@ -94,12 +94,20 @@ pub(crate) fn derive(
                     .flat_map(|step| move_changes(&step.nodes, behavior, &derived.machines))
                     .collect(),
                 name: None,
-            });
+            };
+            let origin = format!(
+                "the activation class of the port {} of {runs} closing {closes}",
+                behavior.port
+            );
+            errors.extend(classes.add(class, origin, &at).err());
         }
     }
     if !errors.is_empty() {
         return Err(errors);
     }
+    let classes: Vec<StepClass> = (classes.made.into_values())
+        .map(|(class, _)| class)
+        .collect();
     let held: BTreeSet<&Id> = classes.iter().flat_map(|class| &class.children).collect();
     assert!(
         (derived.moves.iter())
@@ -122,6 +130,37 @@ pub(crate) fn derive(
         },
     ];
     Ok(Ladder { levels, classes })
+}
+
+/// The step classes stage 6 made, by ID, each with what a message calls
+/// it.
+#[derive(Default)]
+struct Classes {
+    made: BTreeMap<Id, (StepClass, String)>,
+}
+
+impl Classes {
+    /// Adds `class`, which a message calls `origin`; or, when a class made
+    /// before took its ID, gives the error `levels-class-id-taken` at `at`.
+    fn add(&mut self, class: StepClass, origin: String, at: &Location) -> Result<(), Diagnostic> {
+        match self.made.entry(class.id.clone()) {
+            Entry::Vacant(free) => {
+                free.insert((class, origin));
+                Ok(())
+            }
+            Entry::Occupied(taken) => Err(Diagnostic {
+                id: Some(class.id.clone()),
+                code: Code::LevelsClassIdTaken,
+                at: Some(at.clone()),
+                message: format!(
+                    "two step classes take the ID {}: {}, and {origin}; rename one of the \
+                     functions or raise an issue",
+                    class.id,
+                    taken.get().1
+                ),
+            }),
+        }
+    }
 }
 
 /// Where the code of `behavior` stands, and what a message calls it: the
