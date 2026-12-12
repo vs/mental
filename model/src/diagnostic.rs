@@ -13,6 +13,9 @@ pub enum Code {
     /// An anchor of a stage 2 or 3 record names a file the build did not
     /// read, or quotes text that is nowhere in that file.
     AnchorBroken,
+    /// The LLM gave no charter of a level that passes its checks, after
+    /// the last repair.
+    CharterUnchecked,
     /// Every read of a configuration value has a default.
     ConfigOptional,
     /// A declaration names a symbol the installed version of its package
@@ -26,6 +29,9 @@ pub enum Code {
     EntryMissing,
     /// The project has no `.venv`.
     EnvironmentMissing,
+    /// The LLM gave no grouping of a build unit's modules into components
+    /// that passes its checks, after the last repair.
+    GroupUnchecked,
     /// The isolation level is set in more than one place, so no setting
     /// holds it and the database's default stands.
     IsolationRepeated,
@@ -42,6 +48,11 @@ pub enum Code {
     /// That option is set to anything but a literal `True` or `False`, so
     /// no task of its library has a delivery.
     LateAckUnknown,
+    /// No store has a state variable with a lifecycle machine, so the
+    /// ladder has no goal or outcome level.
+    LevelsNoSubject,
+    /// A port's behavior has more activation classes than the cap.
+    LevelsTooManyClasses,
     /// The `uv.lock` locks one package more than once, such as at one
     /// version per platform; a pin has one version.
     LockAmbiguous,
@@ -92,6 +103,9 @@ pub enum Code {
     /// Prediction: a state has an exit that is not sure to come after some
     /// way in, so a row can stay in it.
     StateStranded,
+    /// The LLM gave no name of a step class that passes its checks, after
+    /// the last repair.
+    StepUnchecked,
     /// The LLM gave no summary of a behavior that passes its checks, after
     /// the last repair.
     SummaryUnchecked,
@@ -113,18 +127,22 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 33] = [
+    pub const ALL: [Code; 38] = [
         Code::AnchorBroken,
+        Code::CharterUnchecked,
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
         Code::EntryMissing,
         Code::EnvironmentMissing,
+        Code::GroupUnchecked,
         Code::IsolationRepeated,
         Code::IsolationUnknown,
         Code::IsolationUnknownUnreached,
         Code::LateAckRepeated,
         Code::LateAckUnknown,
+        Code::LevelsNoSubject,
+        Code::LevelsTooManyClasses,
         Code::LockAmbiguous,
         Code::LockInvalid,
         Code::LockMissing,
@@ -143,6 +161,7 @@ impl Code {
         Code::ReferenceMissing,
         Code::SiteUnresolved,
         Code::StateStranded,
+        Code::StepUnchecked,
         Code::SummaryUnchecked,
         Code::SyntaxError,
         Code::TermAdditionUnchecked,
@@ -153,13 +172,16 @@ impl Code {
     pub fn severity(self) -> Severity {
         match self {
             Code::AnchorBroken
+            | Code::CharterUnchecked
             | Code::DeclarationSymbolMissing
             | Code::DeclarationVersion
             | Code::EntryMissing
             | Code::EnvironmentMissing
+            | Code::GroupUnchecked
             | Code::IsolationUnknown
             | Code::LateAckRepeated
             | Code::LateAckUnknown
+            | Code::LevelsTooManyClasses
             | Code::LockAmbiguous
             | Code::LockInvalid
             | Code::LockMissing
@@ -173,11 +195,13 @@ impl Code {
             | Code::PythonVersionUnknown
             | Code::ReferenceMissing
             | Code::SiteUnresolved
+            | Code::StepUnchecked
             | Code::SummaryUnchecked
             | Code::TermUnchecked => Severity::Error,
             Code::ConfigOptional
             | Code::IsolationRepeated
             | Code::IsolationUnknownUnreached
+            | Code::LevelsNoSubject
             | Code::ModuleMissingUnreached
             | Code::ModuleOptional
             | Code::MoveRace

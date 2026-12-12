@@ -1,8 +1,8 @@
 //! What the record types accept when read.
 
 use mental_model::{
-    Behavior, BuildUnit, Call, Effect, Entry, Machine, Move, Obligation, PackUse, Pin, Port,
-    Predicate, Site, Wire, jsonl,
+    Behavior, BuildUnit, Call, Effect, Entity, Entry, Machine, Move, Obligation, PackUse, Pin,
+    Port, Predicate, Site, Wire, jsonl,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -472,6 +472,22 @@ fn a_move_has_nodes_and_evidence() {
     assert_eq!(
         check::<Move>(&moved("", "atomic")),
         format!("line 1, column 181: {EMPTY}")
+    );
+}
+
+#[test]
+fn component_needs_a_module() {
+    assert_eq!(
+        check::<Entity>(
+            r#"{"id":"reports/component:app-models","kind":{"component":{"unit":"reports/unit:reports","modules":[]}}}"#
+        ),
+        format!("line 1, column 101: {EMPTY}")
+    );
+    assert_eq!(
+        check::<Entity>(
+            r#"{"id":"reports/component:app-models","kind":{"component":{"unit":"reports/unit:reports","modules":["app.db","app.models"]}}}"#
+        ),
+        "ok"
     );
 }
 

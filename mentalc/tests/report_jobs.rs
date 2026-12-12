@@ -648,7 +648,9 @@ fn r6_report_jobs_links_and_closes() {
                     entity.id.as_str().to_owned(),
                     drives.iter().map(|port| port.as_str().to_owned()).collect(),
                 )),
-                EntityKind::Service { .. } | EntityKind::System => None,
+                EntityKind::Service { .. } | EntityKind::System | EntityKind::Component { .. } => {
+                    None
+                }
             })
             .collect();
     let driving = |actor: &str, ports: &[&str]| {

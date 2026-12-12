@@ -3,21 +3,21 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Access, Anchor, Behavior, Call, Case, Code, Comparison, Config, Definition, Delivery,
-    Diagnostic, Edge, EdgeWhen, Effect, EffectKind, Entity, EntityKind, Entry, EntryKind, Evidence,
-    External, Field, Filter, Flow, Given, Guard, Handler, Id, Insert, IsolationFrom,
-    IsolationLevel, Lines, Location, Machine, Match, Means, Measure, Move, Name, Node, NodeKind,
-    Obligation, ObligationKind, Operator, Pack, PackClass, PackUse, Package, Port, PortKind,
-    PortOn, Predicate, PredicateFrom, RouterSelector, Rows, Rule, RuleKind, Runs, Selector,
-    Setting, SettingValue, Slot, Source, StandsFor, StateVar, Step, Store, Stored, StoredField,
-    Summary, SummaryCase, Symbol, Term, Test, Touched, Transition, TransitionFrom, Unit, Verdict,
-    VersionBy, When, Wire, Written, jsonl,
+    Access, Anchor, Behavior, Call, Case, Change, Charter, ClassOn, Code, Comparison, Config,
+    Definition, Delivery, Diagnostic, Edge, EdgeWhen, Effect, EffectKind, Entity, EntityKind,
+    Entry, EntryKind, Evidence, External, Field, Filter, Flow, Given, Guard, Handler, Id, Insert,
+    IsolationFrom, IsolationLevel, Level, LevelKind, Lines, Location, Machine, Match, Means,
+    Measure, Move, Name, Node, NodeKind, Obligation, ObligationKind, Operator, Pack, PackClass,
+    PackUse, Package, Port, PortKind, PortOn, Predicate, PredicateFrom, RouterSelector, Rows, Rule,
+    RuleKind, Runs, Selector, Setting, SettingValue, Slot, Source, StandsFor, StateVar, Step,
+    StepClass, StepName, Store, Stored, StoredField, Summary, SummaryCase, Symbol, Term, Test,
+    Touched, Transition, TransitionFrom, Unit, Verdict, VersionBy, When, Wire, Written, jsonl,
 };
 use proptest::prelude::*;
 
 /// An ID: a system, maybe an entity, then up to two kinded segments.
 fn id() -> impl Strategy<Value = Id> {
-    "[a-z]{1,3}(/[a-z]{1,3})?(/(unit|pin|site|entry|effect|field|ob|call|config|setting|stored|pack|rule|store|actor|port|wire|var|machine|pred|beh|n|move|case|term):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
+    "[a-z]{1,3}(/[a-z]{1,3})?(/(unit|pin|site|entry|effect|field|ob|call|config|setting|stored|pack|rule|store|actor|port|wire|var|machine|pred|beh|n|move|case|term|level|class|component):[a-z][a-z0-9]{0,2}(-[a-z0-9]{1,2})?){0,2}"
         .prop_map(|text| Id::parse(&text).expect("the pattern makes only IDs"))
 }
 
@@ -723,6 +723,8 @@ fn entity() -> impl Strategy<Value = Entity> {
         id().prop_map(|unit| EntityKind::Service { unit }),
         Just(EntityKind::System),
         some_ids().prop_map(|drives| EntityKind::Actor { drives }),
+        (id(), prop::collection::btree_set(text(), 1..3))
+            .prop_map(|(unit, modules)| EntityKind::Component { unit, modules }),
     ];
     (id(), kind, name()).prop_map(|(id, kind, name)| Entity { id, kind, name })
 }
@@ -774,13 +776,16 @@ fn state_var() -> impl Strategy<Value = StateVar> {
         })
 }
 
-fn machine() -> impl Strategy<Value = Machine> {
-    let from = prop_oneof![
+fn transition_from() -> impl Strategy<Value = TransitionFrom> {
+    prop_oneof![
         Just(TransitionFrom::None),
         Just(TransitionFrom::Any),
         written().prop_map(TransitionFrom::Value),
-    ];
-    let transition = (from, prop::option::of(written()), id())
+    ]
+}
+
+fn machine() -> impl Strategy<Value = Machine> {
+    let transition = (transition_from(), prop::option::of(written()), id())
         .prop_map(|(from, to, by)| Transition { from, to, by });
     (id(), prop::collection::btree_set(transition, 1..4))
         .prop_map(|(id, transitions)| Machine { id, transitions })
@@ -903,6 +908,55 @@ fn moved() -> impl Strategy<Value = Move> {
         )
 }
 
+fn ladder_level() -> impl Strategy<Value = Level> {
+    let kind = prop::sample::select(vec![
+        LevelKind::Outcome,
+        LevelKind::Goal,
+        LevelKind::Activation,
+        LevelKind::Move,
+    ]);
+    let charter = (text(), text(), text()).prop_map(|(readers, question, call)| Charter {
+        readers,
+        question,
+        call,
+    });
+    (id(), kind, prop::option::of(charter), ids()).prop_map(|(id, kind, charter, support)| Level {
+        id,
+        kind,
+        charter,
+        support,
+    })
+}
+
+fn step_class() -> impl Strategy<Value = StepClass> {
+    let on = prop_oneof![
+        (id(), written()).prop_map(|(var, state)| ClassOn::Outcome { var, state }),
+        (id(), id()).prop_map(|(actor, port)| ClassOn::Goal { actor, port }),
+        id().prop_map(|port| ClassOn::Activation { port }),
+    ];
+    let change = (id(), transition_from(), prop::option::of(written()))
+        .prop_map(|(var, from, to)| Change { var, from, to });
+    let name = (text(), text(), text()).prop_map(|(text, so_that, call)| StepName {
+        text,
+        so_that,
+        call,
+    });
+    (
+        id(),
+        on,
+        prop::collection::vec(id(), 0..3),
+        prop::collection::btree_set(change, 0..3),
+        prop::option::of(name),
+    )
+        .prop_map(|(id, on, children, changes, name)| StepClass {
+            id,
+            on,
+            children,
+            changes,
+            name,
+        })
+}
+
 proptest! {
     #[test]
     fn an_accepted_selector_displays_back_to_its_text(
@@ -946,6 +1000,8 @@ reads_back_sorted! {
     behaviors_read_back_sorted: behavior => Behavior;
     moves_read_back_sorted: moved => Move;
     terms_read_back_sorted: term => Term;
+    levels_read_back_sorted: ladder_level => Level;
+    step_classes_read_back_sorted: step_class => StepClass;
     entries_read_back_sorted: entry => Entry;
     effects_read_back_sorted: effect => Effect;
     stored_read_back_sorted: stored => Stored;
@@ -993,6 +1049,8 @@ writes_back_its_bytes! {
     an_accepted_behavior_file_writes_back_to_its_bytes: behavior => Behavior;
     an_accepted_move_file_writes_back_to_its_bytes: moved => Move;
     an_accepted_term_file_writes_back_to_its_bytes: term => Term;
+    an_accepted_level_file_writes_back_to_its_bytes: ladder_level => Level;
+    an_accepted_step_class_file_writes_back_to_its_bytes: step_class => StepClass;
 }
 
 fn lines() -> impl Strategy<Value = Lines> {

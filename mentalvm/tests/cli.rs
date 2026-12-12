@@ -225,7 +225,7 @@ fn search_on_a_model_load_refuses_exits_2_naming_the_file_and_the_fix() {
     ----- stdout -----
 
     ----- stderr -----
-    error: .mental/model/format.json, line 1, field `version`: the model is in format version 5, and mentalvm reads version 6; run `mentalc build` to write the model again
+    error: .mental/model/format.json, line 1, field `version`: the model is in format version 5, and mentalvm reads version 7; run `mentalc build` to write the model again
     ");
     let unwired = edit(
         "model/wire.jsonl",
@@ -591,7 +591,7 @@ fn replay_or_run_of_a_witness_on_a_changed_model_says_so_and_exits_1() {
     success: false
     exit_code: 1
     ----- stdout -----
-    the model changed since .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json was written: its hash was d0f3457e647f80e3, it is 58299d401c183e38 now; the verdicts are on the current model
+    the model changed since .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json was written: its hash was 073e94ffbf143794, it is a36c1168b4f9c7bf now; the verdicts are on the current model
      1 send a1 api create-report: start m1 no row
      2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
      3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
@@ -744,7 +744,7 @@ fn run_that_reaches_its_depth_cap_says_bound_exceeded_and_exits_1() {
     success: false
     exit_code: 1
     ----- stdout -----
-    the model changed since .mental/runs/capped.json was written: its hash was 0000000000000000, it is d0f3457e647f80e3 now; the verdicts are on the current model
+    the model changed since .mental/runs/capped.json was written: its hash was 0000000000000000, it is 073e94ffbf143794 now; the verdicts are on the current model
      1 send a1 api create-report: start m1 no row
      2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
      3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2

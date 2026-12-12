@@ -66,10 +66,16 @@ pub enum Kind {
     Case,
     /// A term of the project's vocabulary, under the system: `reports/term:report`.
     Term,
+    /// A level of the ladder, under the system: `reports/level:goal`.
+    Level,
+    /// A step class, under its level: `reports/level:goal/class:client-api-create-report`.
+    StepClass,
+    /// A component of a build unit's code, under the system: `reports/component:app-models`.
+    Component,
 }
 
 impl Kind {
-    const ALL: [Kind; 27] = [
+    const ALL: [Kind; 30] = [
         Kind::Unit,
         Kind::Pin,
         Kind::Site,
@@ -97,6 +103,9 @@ impl Kind {
         Kind::Move,
         Kind::Case,
         Kind::Term,
+        Kind::Level,
+        Kind::StepClass,
+        Kind::Component,
     ];
 
     /// The prefix of the kind's segment; an entity's segment has none.
@@ -129,6 +138,9 @@ impl Kind {
             Kind::Move => "move",
             Kind::Case => "case",
             Kind::Term => "term",
+            Kind::Level => "level",
+            Kind::StepClass => "class",
+            Kind::Component => "component",
         })
     }
 

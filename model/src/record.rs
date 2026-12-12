@@ -4,6 +4,7 @@
 
 mod build;
 mod fact;
+mod level;
 mod llm;
 mod mechanical;
 mod pack;
@@ -15,6 +16,7 @@ pub use fact::{
     Given, Handler, Insert, Obligation, ObligationKind, Operator, PackClass, PackUse, Rows, Runs,
     Setting, Step, Stored, StoredField, Test, Touched, Written,
 };
+pub use level::{Change, Charter, ClassOn, Level, LevelKind, StepClass, StepName};
 pub use llm::Term;
 pub use mechanical::{
     Behavior, Delivery, Edge, EdgeWhen, Entity, EntityKind, Evidence, IsolationFrom,
