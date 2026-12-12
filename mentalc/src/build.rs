@@ -3,9 +3,9 @@
 //! either, stage 3's records derived from them, what the checks predict
 //! from those, and stage 5's wires and actors; and when stage 3 found
 //! none, stage 4's names, summaries, step names, charters, components and
-//! terms, all
-//! assembled into the model's files and the diagnostics. It reads and
-//! writes nothing and calls no LLM; `repo`, `store` and `rounds` do.
+//! terms, all assembled into the model's files and the diagnostics. It
+//! reads and writes nothing and calls no LLM; `repo`, `store` and `rounds`
+//! do.
 
 use std::collections::BTreeSet;
 
