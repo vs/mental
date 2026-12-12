@@ -1286,7 +1286,7 @@ fn a_port_over_the_class_cap_fails_the_build_and_writes_no_levels() {
     success: false
     exit_code: 1
     ----- stdout -----
-    error[levels-too-many-classes] reports/command/port:run: its behavior has 128 activation classes, one per sequence of moves its paths close, over the cap of 64; split the function or raise an issue
+    error[levels-too-many-classes] reports/command/port:run: its behavior has at least 65 activation classes, more than the cap of 64, as its paths close that many sequences of moves; split the function or raise an issue
     wrote .mental/ (build units: 1, pins: 40, sites: 27: resolved 9, external 18, unresolved 0; facts: entries 1, effects 15, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 7, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 7, behaviors 1, moves 7, wires 0, actors 1, levels 0, step classes 0)
 
     ----- stderr -----

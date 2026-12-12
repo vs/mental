@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use mental_extract::Mechanical;
 use mental_model::{
@@ -295,11 +296,79 @@ fn a_port_with_65_classes_fails() {
         (Some(&id(PORT)), Code::LevelsTooManyClasses)
     );
     assert!(
-        error.message.contains("65")
+        error
+            .message
+            .contains("at least 65 activation classes, more than the cap of 64")
             && error
                 .message
                 .contains("split the function or raise an issue"),
         "{}",
         error.message
+    );
+}
+
+/// `count` forks in a row, each with one branch through a step of its own
+/// and one past it; a move closes at each step when `moves` is set.
+fn optional_steps(count: usize, moves: bool) -> Mechanical {
+    let forks: Vec<String> = (0..count).map(|index| format!("fork{index}")).collect();
+    let steps: Vec<String> = (0..count).map(|index| format!("step{index}")).collect();
+    let mut slugs: Vec<&str> = Vec::new();
+    let mut edges: Vec<(&str, &str)> = vec![("", "fork0")];
+    for (index, (fork, step)) in forks.iter().zip(&steps).enumerate() {
+        let next = forks.get(index + 1).map_or("", String::as_str);
+        slugs.extend([fork.as_str(), step.as_str()]);
+        edges.extend([
+            (fork.as_str(), step.as_str()),
+            (step.as_str(), next),
+            (fork.as_str(), next),
+        ]);
+    }
+    let moves = if moves {
+        steps.iter().map(|step| closing(step)).collect()
+    } else {
+        Vec::new()
+    };
+    mechanical(vec![behavior(&slugs, &edges)], moves, Vec::new())
+}
+
+/// 20 commits a path may each skip make 2^20 sequences of moves; the walk
+/// stops at the 65th, so the error comes at once.
+#[test]
+fn twenty_optional_commits_fail_fast() {
+    let linked = Linked {
+        wires: Vec::new(),
+        actors: Vec::new(),
+    };
+    let derived = optional_steps(20, true);
+    let start = Instant::now();
+    let Err(errors) = derive(&id("app"), &derived, &linked) else {
+        panic!("2^20 classes are over the cap");
+    };
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(
+        errors.iter().map(|error| error.code).collect::<Vec<_>>(),
+        [Code::LevelsTooManyClasses]
+    );
+}
+
+/// 20 forks in a row whose branches close no move are one class, and the
+/// walk merges the paths that meet with the same moves closed.
+#[test]
+fn twenty_forks_closing_no_move_are_one_class_at_once() {
+    let derived = optional_steps(20, false);
+    let start = Instant::now();
+    let ladder = ladder(&derived);
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(
+        class_ids(&ladder),
+        BTreeSet::from(["app/level:activation/class:worker-work-none"])
     );
 }

@@ -59,8 +59,9 @@ pub(crate) fn derive(
                 code: Code::LevelsTooManyClasses,
                 at: None,
                 message: format!(
-                    "its behavior has {} activation classes, one per sequence of moves its \
-                     paths close, over the cap of {CAP}; split the function or raise an issue",
+                    "its behavior has at least {} activation classes, more than the cap of \
+                     {CAP}, as its paths close that many sequences of moves; split the function \
+                     or raise an issue",
                     sequences.len()
                 ),
             });
@@ -122,7 +123,8 @@ pub(crate) fn derive(
 
 /// The sequences of moves the paths of `behavior` close, each in closing
 /// order with a move a loop closes again kept at its first close, and the
-/// nodes those paths reach. `closing` gives the move each closing node
+/// nodes those paths reach; or, once more than [`CAP`] sequences are found,
+/// the first `CAP + 1` of them. `closing` gives the move each closing node
 /// closes.
 fn sequences<'a, 'b>(
     behavior: &'b Behavior,
@@ -141,6 +143,9 @@ fn sequences<'a, 'b>(
         for &to in next.get(&at).into_iter().flatten() {
             let Some(node) = to else {
                 sequences.insert(closed.clone());
+                if sequences.len() > CAP {
+                    return (sequences, BTreeSet::new());
+                }
                 continue;
             };
             let mut closed = closed.clone();
