@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use insta_cmd::{SpawnExt, assert_cmd_snapshot};
-use mental_model::{Anchor, BuildUnit, Id, PackUse, jsonl};
+use mental_model::{Anchor, BuildUnit, Code, Diagnostic, Id, PackUse, jsonl};
 use tempfile::TempDir;
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/report-jobs");
@@ -162,6 +162,7 @@ fn build_with_an_environment_runs_every_stage() {
     success: true
     exit_code: 0
     ----- stdout -----
+    warning[levels-no-subject]: no state variable has a lifecycle machine, so the model has no goal or outcome level: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes; add one, or go on with the activation and move levels
     wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0, wires 0, actors 0, levels 2, step classes 0)
     stage 4: tasks 0, from the cache 0, calls 0, repairs 0, tokens 0, cost $0.00
 
@@ -173,7 +174,12 @@ fn build_with_an_environment_runs_every_stage() {
     );
     assert_eq!(written(&dir, "model/site.jsonl"), "");
     assert_eq!(written(&dir, "model/term.jsonl"), "");
-    assert_eq!(written(&dir, "diagnostics.jsonl"), "");
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&written(&dir, "diagnostics.jsonl")).unwrap();
+    let codes: Vec<Code> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
+    assert_eq!(codes, [Code::LevelsNoSubject]);
     assert_eq!(
         written(&dir, "resolution.json"),
         "{\"all\":{\"resolved\":0,\"external\":0},\"kinds\":{}}\n"
@@ -676,7 +682,9 @@ fn a_cached_answer_failing_on_changed_code_is_noted_and_asked_again() {
     let output = mentalc(&dir, &REPLAY).output().unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
-    let note = stdout.lines().next().unwrap();
+    let note = (stdout.lines())
+        .find(|line| line.starts_with("note: "))
+        .unwrap();
     assert!(
         note.starts_with(
             "note: the cached answer to the vocabulary task about `reports` fails its checks \
@@ -1104,12 +1112,20 @@ fn a_missing_module_in_a_script_warns_and_builds() {
     let output = mentalc(&dir, &REPLAY).output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let diagnostics = written(&dir, "diagnostics.jsonl");
+    let [no_subject, missing] = diagnostics.lines().collect::<Vec<_>>()[..] else {
+        panic!("two diagnostics, not {diagnostics}");
+    };
+    assert!(
+        no_subject.contains("\"code\":\"levels-no-subject\""),
+        "{no_subject}"
+    );
     assert_eq!(
-        written(&dir, "diagnostics.jsonl"),
+        missing,
         "{\"id\":\"reports/unit:reports/site:seed-import-faker\",\
          \"code\":\"module-missing-unreached\",\"message\":\"the import `faker` names a module \
          that is neither under a root nor in the environment; no entry point reaches it; run \
-         `uv sync`, or add the package that provides it with `uv add`\"}\n"
+         `uv sync`, or add the package that provides it with `uv add`\"}"
     );
 }
 
@@ -1250,6 +1266,33 @@ fn a_stored_class_takes_the_databases_default_level() {
     );
 }
 
+/// [`storing_job`]'s status is a column with no enum, so no variable has a
+/// machine and the model has no subject: the build succeeds with the
+/// activation and move levels and warns that goals and outcomes need a
+/// status field with an enum.
+#[test]
+fn a_build_with_no_subject_warns() {
+    let dir = storing_job();
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let warning = "warning[levels-no-subject]: no state variable has a lifecycle machine, so the \
+                   model has no goal or outcome level: goals and outcomes need a status field \
+                   with an enum";
+    assert!(stdout.starts_with(warning), "{stdout}");
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&written(&dir, "diagnostics.jsonl")).unwrap();
+    let codes: Vec<Code> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
+    assert_eq!(codes, [Code::LevelsNoSubject]);
+    assert_eq!(
+        written(&dir, "model/level.jsonl"),
+        "{\"id\":\"reports/level:activation\",\"kind\":\"activation\"}\n\
+         {\"id\":\"reports/level:move\",\"kind\":\"move\"}\n"
+    );
+}
+
 /// A command with seven commits, each of which a path may skip, has 128
 /// sequences of moves, over the cap of 64 activation classes: the build
 /// fails before stage 4, and an earlier build's levels and step classes
@@ -1324,6 +1367,7 @@ fn a_move_in_a_handler_no_path_enters_builds() {
     success: true
     exit_code: 0
     ----- stdout -----
+    warning[levels-no-subject]: no state variable has a lifecycle machine, so the model has no goal or outcome level: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes; add one, or go on with the activation and move levels
     wrote .mental/ (build units: 1, pins: 40, sites: 17: resolved 3, external 14, unresolved 0; facts: entries 1, effects 3, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 1, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 0, behaviors 1, moves 1, wires 0, actors 1, levels 2, step classes 1)
     stage 4: tasks 7, from the cache 0, calls 7, repairs 0, tokens 0, cost $0.00
 
@@ -1353,7 +1397,9 @@ fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert!(
-        stdout.starts_with("error[summary-unchecked] reports/command/beh:run: "),
+        (stdout.lines().nth(1)).is_some_and(
+            |line| line.starts_with("error[summary-unchecked] reports/command/beh:run: ")
+        ),
         "{stdout}"
     );
     assert!(
@@ -1362,11 +1408,12 @@ fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
         ),
         "{stdout}"
     );
-    let diagnostics = written(&dir, "diagnostics.jsonl");
-    let codes: Vec<&str> = (diagnostics.lines())
-        .map(|line| line.split('"').nth(7).unwrap())
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&written(&dir, "diagnostics.jsonl")).unwrap();
+    let codes: Vec<Code> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
         .collect();
-    assert_eq!(codes, ["summary-unchecked"]);
+    assert_eq!(codes, [Code::LevelsNoSubject, Code::SummaryUnchecked]);
     for path in &FILES[14..22] {
         let text = written(&dir, path);
         assert!(

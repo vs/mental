@@ -404,7 +404,13 @@ fn tries_are_counted_across_processes() {
     let stdout = String::from_utf8(built.stdout).unwrap();
     assert_eq!(built.status.code(), Some(1), "{stdout}");
     let key = ledger(&dir)[0]["units"][0].as_str().unwrap().to_owned();
-    let unchecked = stdout.lines().next().unwrap();
+    let mut lines = stdout.lines();
+    let no_subject = lines.next().unwrap();
+    assert!(
+        no_subject.starts_with("warning[levels-no-subject]"),
+        "{stdout}"
+    );
+    let unchecked = lines.next().unwrap();
     assert!(
         unchecked.starts_with("error[term-unchecked] reports: the LLM gave no answer that passes its checks in 4 tries"),
         "{stdout}"

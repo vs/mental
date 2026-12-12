@@ -523,6 +523,7 @@ fn a_fact_names_only_records_of_its_reference() {
                 .map(|pin| pin.id),
         );
         known.extend(facts.nodes().cloned());
+        known.extend(facts.classes.iter().map(|class| class.id.clone()));
         for named in facts.references() {
             assert!(known.contains(named), "{named} is no record");
         }

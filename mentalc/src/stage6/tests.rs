@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use mental_extract::{Facts, Mechanical};
 use mental_model::{
-    Behavior, Change, ClassOn, Code, Definition, Diagnostic, Id, Lines, Location, Machine, Move,
-    StepClass, Transition, TransitionFrom, Written, activation_order, jsonl,
+    Behavior, Change, ClassOn, Code, Definition, Diagnostic, Entity, EntityKind, Id, LevelKind,
+    Lines, Location, Machine, Move, StepClass, Transition, TransitionFrom, Written,
+    activation_order, jsonl,
 };
 use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
@@ -127,12 +128,12 @@ fn pending() -> Written {
     })
 }
 
-/// One path closes `a`, one `a` then `b`, and one nothing: three classes,
-/// each with its moves in closing order and the changes they make, under
-/// the activation level, beside the move level.
+/// One path closes `a`, one `a` then `b`, and one nothing: three
+/// activation classes, each with its moves in closing order and the
+/// changes they make.
 #[test]
 fn paths_closing_a_then_a_b_then_none_make_three_classes() {
-    let derived = mechanical(
+    let mut derived = mechanical(
         vec![behavior(
             &["fork", "a", "b"],
             &[
@@ -144,7 +145,12 @@ fn paths_closing_a_then_a_b_then_none_make_three_classes() {
                 ("b", ""),
             ],
         )],
-        vec![closing("a"), closing("b")],
+        ["a", "b"]
+            .map(|slug| Move {
+                writes: BTreeSet::from([id("app/db/store:job/var:status")]),
+                ..closing(slug)
+            })
+            .into(),
         vec![Machine {
             id: id("app/db/store:job/var:status/machine:status"),
             transitions: BTreeSet::from([Transition {
@@ -154,13 +160,11 @@ fn paths_closing_a_then_a_b_then_none_make_three_classes() {
             }]),
         }],
     );
+    derived.anchors.push(read(json!({
+        "id": "app/db/store:job/var:status", "path": "app/models.py", "lines": [1, 1],
+        "quote": "class Job:",
+    })));
     let ladder = ladder(&derived);
-    let levels: Vec<&str> = ladder
-        .levels
-        .iter()
-        .map(|level| level.id.as_str())
-        .collect();
-    assert_eq!(levels, ["app/level:activation", "app/level:move"]);
     let inserted = BTreeSet::from([Change {
         var: id("app/db/store:job/var:status"),
         from: TransitionFrom::None,
@@ -175,8 +179,11 @@ fn paths_closing_a_then_a_b_then_none_make_three_classes() {
         changes: changes.clone(),
         name: None,
     };
+    let activations: Vec<&StepClass> = (ladder.classes.iter())
+        .filter(|class| matches!(class.on, ClassOn::Activation { .. }))
+        .collect();
     assert_eq!(
-        jsonl::write(&ladder.classes),
+        jsonl::write(&activations),
         jsonl::write(&[
             class("a", &["a"], &inserted),
             class("a-b", &["a", "b"], &inserted),
@@ -249,6 +256,547 @@ fn a_move_no_path_reaches_is_in_no_class() {
     );
 }
 
+const JOB: &str = "app/db/store:job";
+
+/// A step of a [`System`]'s behavior: the node `n:<slug>`, which stands for
+/// the effect `<entity>-<port>-<slug>`.
+enum Step<'a> {
+    /// A flush closing a move that writes the variables of `job` it names.
+    Commit(&'a str, &'a [&'a str]),
+    /// A send through a required port wired to the provided port `to`.
+    Send(&'a str, &'a str),
+    /// A schedule's send, which starts the entry point `task-<slug>`
+    /// through a required port wired to the provided port `to`.
+    Start(&'a str, &'a str),
+}
+
+/// A system of the store `job`, built a port, a variable and an actor at a
+/// time.
+struct System {
+    derived: Mechanical,
+    facts: Facts,
+    linked: Linked,
+}
+
+fn system() -> System {
+    System {
+        derived: Mechanical {
+            ports: Vec::new(),
+            anchors: Vec::new(),
+            ..mechanical(Vec::new(), Vec::new(), Vec::new())
+        },
+        facts: Facts::default(),
+        linked: Linked {
+            wires: Vec::new(),
+            actors: Vec::new(),
+        },
+    }
+}
+
+/// The state `JobStatus.<name>`, or the literal `<name>` when it is lower
+/// case, as a column of strings holds.
+fn state(name: &str) -> Written {
+    if name.chars().all(char::is_lowercase) {
+        return Written::Literal(name.to_owned());
+    }
+    Written::Member(Definition {
+        module: "app.models".to_owned(),
+        name: format!("JobStatus.{name}"),
+    })
+}
+
+fn read<T: DeserializeOwned>(value: serde_json::Value) -> T {
+    serde_json::from_value(value).expect("the test's record reads")
+}
+
+impl System {
+    /// Adds the provided port `app/<entity>/port:<port>`, which a task
+    /// runs, and its behavior, which takes `steps` in one line.
+    fn port(mut self, entity: &str, port: &str, steps: &[Step]) -> System {
+        let provided = format!("app/{entity}/port:{port}");
+        let behavior = format!("app/{entity}/beh:{port}");
+        let entry = format!("app/unit:app/entry:task-{entity}-{port}");
+        let node = |slug: &str| format!("{behavior}/n:{slug}");
+        let effect = |slug: &str| format!("app/unit:app/effect:{entity}-{port}-{slug}");
+        let mut nodes = Vec::new();
+        let mut line = vec![None];
+        for step in steps {
+            let slug = match step {
+                Step::Commit(slug, writes) => {
+                    let writes: Vec<String> = (writes.iter())
+                        .map(|var| format!("{JOB}/var:{var}"))
+                        .collect();
+                    self.derived.moves.push(read(json!({
+                        "id": format!("{behavior}/move:{slug}"),
+                        "closes": node(slug),
+                        "nodes": [node(slug)],
+                        "writes": writes,
+                        "verdict": "atomic",
+                        "evidence": [{"isolation": {
+                            "level": "read-committed",
+                            "from": {"default": "app/unit:app/rule:read-committed"},
+                        }}],
+                    })));
+                    nodes.push(json!({"id": node(slug), "kind": "flush", "effect": effect(slug)}));
+                    slug
+                }
+                Step::Send(slug, to) => {
+                    let required = format!("app/{entity}/port:send-{slug}");
+                    self.derived.ports.push(read(json!({
+                        "id": required,
+                        "kind": {"required": {"on": {"named": slug}, "effects": [effect(slug)]}},
+                    })));
+                    self.linked.wires.push(read(json!({
+                        "id": format!("{required}/wire:{slug}"),
+                        "from": required,
+                        "to": to,
+                        "match": "exact",
+                        "delivery": "at-least-once",
+                    })));
+                    nodes.push(json!({"id": node(slug), "kind": "send", "effect": effect(slug)}));
+                    slug
+                }
+                Step::Start(slug, to) => {
+                    let required = format!("app/{entity}/port:entry-task-{slug}");
+                    let starts = format!("app/unit:app/entry:task-{slug}");
+                    self.derived.ports.push(read(json!({
+                        "id": required,
+                        "kind": {"required": {"on": {"entry": starts}}},
+                    })));
+                    self.linked.wires.push(read(json!({
+                        "id": format!("{required}/wire:{slug}"),
+                        "from": required,
+                        "to": to,
+                        "match": "exact",
+                        "delivery": "at-least-once",
+                    })));
+                    nodes.push(json!({"id": node(slug), "kind": "send", "starts": starts}));
+                    slug
+                }
+            };
+            line.push(Some(node(slug)));
+        }
+        line.push(None);
+        let edges: Vec<_> = (line.windows(2))
+            .map(|pair| json!({"from": pair[0], "to": pair[1]}))
+            .collect();
+        self.derived.behaviors.push(read(
+            json!({"id": behavior, "port": provided, "nodes": nodes, "edges": edges}),
+        ));
+        self.derived.ports.push(read(
+            json!({"id": provided, "kind": {"provided": {"entry": entry}}}),
+        ));
+        for anchored in [&behavior, &provided] {
+            self.derived.anchors.push(read(json!({
+                "id": anchored, "path": format!("app/{entity}.py"), "lines": [1, 1], "quote": "def run():",
+            })));
+        }
+        self.facts.entries.push(read(json!({
+            "id": entry,
+            "kind": {"task": {"handler": {"module": format!("app.{entity}"), "name": "run"}}},
+            "site": format!("app/unit:app/site:{entity}-{port}"),
+            "source": "extractor",
+        })));
+        self
+    }
+
+    /// Adds the variable `var:<var>` of `job`, which the effects `tests`
+    /// test and whose machine, when there are `transitions`, makes each
+    /// `(from, to, effect)`, `from` being `none`, `any` or a state.
+    fn var(mut self, var: &str, tests: &[&str], transitions: &[(&str, &str, &str)]) -> System {
+        let variable = format!("{JOB}/var:{var}");
+        let field = format!("app/unit:app/field:app-models-job-{var}");
+        let tests: Vec<String> = (tests.iter())
+            .map(|slug| format!("app/unit:app/effect:{slug}"))
+            .collect();
+        self.facts.fields.push(read(json!({
+            "id": field,
+            "owner": {"module": "app.models", "name": "Job"},
+            "name": var,
+            "tests": tests,
+            "source": "extractor",
+        })));
+        self.derived
+            .state_vars
+            .push(read(json!({"id": variable, "field": field})));
+        self.derived.anchors.push(read(json!({
+            "id": variable, "path": "app/models.py", "lines": [1, 1], "quote": "class Job:",
+        })));
+        let transitions: BTreeSet<Transition> = (transitions.iter())
+            .map(|(from, to, effect)| Transition {
+                from: match *from {
+                    "none" => TransitionFrom::None,
+                    "any" => TransitionFrom::Any,
+                    from => TransitionFrom::Value(state(from)),
+                },
+                to: Some(state(to)),
+                by: id(&format!("app/unit:app/effect:{effect}")),
+            })
+            .collect();
+        if !transitions.is_empty() {
+            self.derived.machines.push(Machine {
+                id: id(&format!("{variable}/machine:{var}")),
+                transitions,
+            });
+        }
+        self
+    }
+
+    /// Adds the actor `app/actor:<actor>`, which drives the ports `drives`.
+    fn actor(mut self, actor: &str, drives: &[&str]) -> System {
+        self.linked.actors.push(read(json!({
+            "id": format!("app/actor:{actor}"),
+            "kind": {"actor": {"drives": drives}},
+        })));
+        self
+    }
+
+    fn ladder(&self) -> Ladder {
+        derive(&id("app"), &self.derived, &self.facts, &self.linked).expect("the ladder derives")
+    }
+}
+
+/// The classes of `ladder` at the level `kind`, by ID, each with the IDs of
+/// its children.
+fn on_level<'a>(ladder: &'a Ladder, kind: &str) -> BTreeMap<&'a str, Vec<&'a str>> {
+    let level = format!("/level:{kind}/");
+    (ladder.classes.iter())
+        .filter(|class| class.id.as_str().contains(&level))
+        .map(|class| {
+            let children = class.children.iter().map(Id::as_str).collect();
+            (class.id.as_str(), children)
+        })
+        .collect()
+}
+
+/// The client submits a job, which a worker claims and finishes, and an
+/// operator cancels it from any state. The worker leaves `PENDING` and
+/// `RUNNING`, so the outcomes are `DONE`, which only the operator leaves,
+/// and `CANCELLED`, which a write from any state to it does not leave.
+#[test]
+fn a_state_a_worker_leaves_is_no_rest_state() {
+    let ladder = system()
+        .port(
+            "api",
+            "submit",
+            &[
+                Step::Commit("add", &["status"]),
+                Step::Send("delay", "app/worker/port:run"),
+            ],
+        )
+        .port(
+            "worker",
+            "run",
+            &[
+                Step::Commit("claim", &["status"]),
+                Step::Commit("finish", &["status"]),
+            ],
+        )
+        .port("command", "cancel", &[Step::Commit("cancel", &["status"])])
+        .var(
+            "status",
+            &[],
+            &[
+                ("none", "PENDING", "api-submit-add"),
+                ("PENDING", "RUNNING", "worker-run-claim"),
+                ("RUNNING", "DONE", "worker-run-finish"),
+                ("any", "CANCELLED", "command-cancel-cancel"),
+            ],
+        )
+        .actor("client", &["app/api/port:submit"])
+        .actor("operator", &["app/command/port:cancel"])
+        .ladder();
+    assert_eq!(
+        on_level(&ladder, "outcome"),
+        BTreeMap::from([
+            (
+                "app/level:outcome/class:job-status-cancelled",
+                vec!["app/level:goal/class:operator-command-cancel"]
+            ),
+            (
+                "app/level:outcome/class:job-status-done",
+                vec!["app/level:goal/class:client-api-submit"]
+            ),
+        ])
+    );
+}
+
+/// A worker that archives a job from any state leaves `PENDING` and
+/// `DONE`, though the operator alone writes `DONE`: only `ARCHIVED` is an
+/// outcome.
+#[test]
+fn a_worker_s_write_from_any_state_leaves_every_other_state() {
+    let ladder = system()
+        .port("api", "submit", &[Step::Commit("add", &["status"])])
+        .port(
+            "command",
+            "approve",
+            &[
+                Step::Commit("approve", &["status"]),
+                Step::Send("delay", "app/worker/port:archive"),
+            ],
+        )
+        .port("worker", "archive", &[Step::Commit("archive", &["status"])])
+        .var(
+            "status",
+            &[],
+            &[
+                ("none", "PENDING", "api-submit-add"),
+                ("PENDING", "DONE", "command-approve-approve"),
+                ("any", "ARCHIVED", "worker-archive-archive"),
+            ],
+        )
+        .actor("client", &["app/api/port:submit"])
+        .actor("operator", &["app/command/port:approve"])
+        .ladder();
+    assert_eq!(
+        on_level(&ladder, "outcome"),
+        BTreeMap::from([(
+            "app/level:outcome/class:job-status-archived",
+            vec!["app/level:goal/class:operator-command-approve"]
+        )])
+    );
+}
+
+/// One schedule module starts two tasks, nightly and weekly: each
+/// schedule's goal holds only the task it starts, and each literal state
+/// its task writes is an outcome under that goal.
+#[test]
+fn a_schedule_s_goal_holds_only_the_task_it_starts() {
+    let ladder = system()
+        .port(
+            "beat",
+            "nightly",
+            &[Step::Start("tally", "app/worker/port:tally")],
+        )
+        .port(
+            "beat",
+            "weekly",
+            &[Step::Start("report", "app/worker/port:report")],
+        )
+        .port("worker", "tally", &[Step::Commit("count", &["status"])])
+        .port("worker", "report", &[Step::Commit("mail", &["status"])])
+        .var(
+            "status",
+            &[],
+            &[
+                ("none", "counted", "worker-tally-count"),
+                ("none", "mailed", "worker-report-mail"),
+            ],
+        )
+        .actor("clock", &["app/beat/port:nightly", "app/beat/port:weekly"])
+        .ladder();
+    assert_eq!(
+        on_level(&ladder, "goal"),
+        BTreeMap::from([
+            (
+                "app/level:goal/class:clock-beat-nightly",
+                vec![
+                    "app/level:activation/class:beat-nightly-none",
+                    "app/level:activation/class:worker-tally-count"
+                ]
+            ),
+            (
+                "app/level:goal/class:clock-beat-weekly",
+                vec![
+                    "app/level:activation/class:beat-weekly-none",
+                    "app/level:activation/class:worker-report-mail"
+                ]
+            ),
+        ])
+    );
+    assert_eq!(
+        on_level(&ladder, "outcome"),
+        BTreeMap::from([
+            (
+                "app/level:outcome/class:job-status-counted",
+                vec!["app/level:goal/class:clock-beat-nightly"]
+            ),
+            (
+                "app/level:outcome/class:job-status-mailed",
+                vec!["app/level:goal/class:clock-beat-weekly"]
+            ),
+        ])
+    );
+}
+
+/// Stage 5 makes only actors; an entity of another kind among them is a
+/// bug.
+#[test]
+#[should_panic(expected = "stage 5 makes only actors")]
+fn an_actor_of_another_kind_panics_naming_the_invariant() {
+    let mut system = system()
+        .port("api", "submit", &[Step::Commit("add", &["status"])])
+        .var("status", &[], &[("none", "PENDING", "api-submit-add")]);
+    system.linked.actors.push(read(json!({
+        "id": "app/actor:client",
+        "kind": "system",
+    })));
+    system.ladder();
+}
+
+/// The client's insert leaves `none` and nothing leaves `PENDING`: `none`
+/// is where a job starts, not where it ends, so `PENDING` is the one
+/// outcome.
+#[test]
+fn none_is_no_rest_state() {
+    let ladder = system()
+        .port("api", "submit", &[Step::Commit("add", &["status"])])
+        .var("status", &[], &[("none", "PENDING", "api-submit-add")])
+        .actor("client", &["app/api/port:submit"])
+        .ladder();
+    assert_eq!(
+        on_level(&ladder, "outcome"),
+        BTreeMap::from([(
+            "app/level:outcome/class:job-status-pending",
+            vec!["app/level:goal/class:client-api-submit"]
+        )])
+    );
+}
+
+/// The client's insert gives a job its status and its phase, and the
+/// operator closes the phase: outcomes for each variable, and the client's
+/// goal, which changes both, under an outcome of each.
+#[test]
+fn two_machines_give_outcomes_for_each_and_a_goal_changing_both_sits_under_both() {
+    let ladder = system()
+        .port(
+            "api",
+            "submit",
+            &[Step::Commit("add", &["phase", "status"])],
+        )
+        .port("command", "close", &[Step::Commit("close", &["phase"])])
+        .var(
+            "phase",
+            &[],
+            &[
+                ("none", "OPEN", "api-submit-add"),
+                ("OPEN", "CLOSED", "command-close-close"),
+            ],
+        )
+        .var("status", &[], &[("none", "PENDING", "api-submit-add")])
+        .actor("client", &["app/api/port:submit"])
+        .actor("operator", &["app/command/port:close"])
+        .ladder();
+    let client = "app/level:goal/class:client-api-submit";
+    assert_eq!(
+        on_level(&ladder, "outcome"),
+        BTreeMap::from([
+            (
+                "app/level:outcome/class:job-phase-closed",
+                vec!["app/level:goal/class:operator-command-close"]
+            ),
+            ("app/level:outcome/class:job-phase-open", vec![client]),
+            ("app/level:outcome/class:job-status-pending", vec![client]),
+        ])
+    );
+    let goal = (ladder.classes.iter())
+        .find(|class| class.id.as_str() == client)
+        .expect("the client has a goal");
+    let changed: BTreeSet<&str> = (goal.changes.iter())
+        .map(|change| change.var.as_str())
+        .collect();
+    assert_eq!(
+        changed,
+        BTreeSet::from(["app/db/store:job/var:phase", "app/db/store:job/var:status"])
+    );
+}
+
+/// The client's port writes the status, reading the owner, and a note no
+/// one reads; a worker that reads the count sends to the client's port. The
+/// owner and the count are in the status's cone, so only the note's move
+/// and the worker's move that writes nothing are support, in no class.
+#[test]
+fn a_move_outside_every_subject_s_cone_is_support() {
+    let ladder = system()
+        .port(
+            "api",
+            "submit",
+            &[
+                Step::Commit("add", &["status"]),
+                Step::Commit("log", &["note"]),
+                Step::Commit("own", &["owner"]),
+            ],
+        )
+        .port(
+            "worker",
+            "tally",
+            &[
+                Step::Commit("count", &["count"]),
+                Step::Commit("ping", &[]),
+                Step::Send("again", "app/api/port:submit"),
+            ],
+        )
+        .var("status", &[], &[("none", "PENDING", "api-submit-add")])
+        .var("owner", &["api-submit-add"], &[])
+        .var("note", &[], &[])
+        .var("count", &["worker-tally-again"], &[])
+        .actor("client", &["app/api/port:submit"])
+        .ladder();
+    let support: Vec<&BTreeSet<Id>> = (ladder.levels.iter())
+        .filter(|level| level.kind == LevelKind::Move)
+        .map(|level| &level.support)
+        .collect();
+    assert_eq!(
+        support,
+        [&BTreeSet::from([
+            id("app/api/beh:submit/move:log"),
+            id("app/worker/beh:tally/move:ping"),
+        ])]
+    );
+    assert_eq!(
+        on_level(&ladder, "activation"),
+        BTreeMap::from([
+            (
+                "app/level:activation/class:api-submit-add-own",
+                vec!["app/api/beh:submit/move:add", "app/api/beh:submit/move:own"]
+            ),
+            (
+                "app/level:activation/class:worker-tally-count",
+                vec!["app/worker/beh:tally/move:count"]
+            ),
+        ])
+    );
+}
+
+/// With no variable that has a machine, there is no subject: the build
+/// keeps the activation and move levels, sets no move apart as support,
+/// and says what goals and outcomes need.
+#[test]
+fn a_project_with_no_subject_builds_activation_and_move_levels() {
+    let ladder = system()
+        .port("api", "submit", &[Step::Commit("add", &["note"])])
+        .var("note", &["api-submit-add"], &[])
+        .actor("client", &["app/api/port:submit"])
+        .ladder();
+    let levels: Vec<(&str, &BTreeSet<Id>)> = (ladder.levels.iter())
+        .map(|level| (level.id.as_str(), &level.support))
+        .collect();
+    let none = BTreeSet::new();
+    assert_eq!(
+        levels,
+        [("app/level:activation", &none), ("app/level:move", &none)]
+    );
+    assert_eq!(
+        class_ids(&ladder),
+        BTreeSet::from(["app/level:activation/class:api-submit-add"])
+    );
+    let [warning] = ladder.warnings.as_slice() else {
+        panic!("one warning, not {:?}", ladder.warnings);
+    };
+    assert_eq!(
+        (warning.id.as_ref(), warning.code, warning.at.as_ref()),
+        (None, Code::LevelsNoSubject, None)
+    );
+    assert!(
+        warning
+            .message
+            .contains("goals and outcomes need a status field with an enum"),
+        "{}",
+        warning.message
+    );
+}
+
 fn reference<T: DeserializeOwned + Serialize + Ord>(name: &str) -> Vec<T> {
     let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs/model");
     let text = fs::read_to_string(model.join(name)).expect("the reference has the file");
@@ -259,6 +807,7 @@ fn reference<T: DeserializeOwned + Serialize + Ord>(name: &str) -> Vec<T> {
 fn report_jobs() -> Mechanical {
     Mechanical {
         ports: reference("port.jsonl"),
+        state_vars: reference("state_var.jsonl"),
         anchors: reference("anchors.jsonl"),
         ..mechanical(
             reference("behavior.jsonl"),
@@ -271,13 +820,122 @@ fn report_jobs() -> Mechanical {
 fn report_jobs_ladder() -> Ladder {
     let facts = Facts {
         entries: reference("entry.jsonl"),
+        fields: reference("field.jsonl"),
         ..Facts::default()
     };
+    let entities: Vec<Entity> = reference("entity.jsonl");
     let linked = Linked {
         wires: reference("wire.jsonl"),
-        actors: Vec::new(),
+        actors: (entities.into_iter())
+            .filter(|entity| matches!(entity.kind, EntityKind::Actor { .. }))
+            .collect(),
     };
     derive(&id("reports"), &report_jobs(), &facts, &linked).expect("report-jobs' ladder derives")
+}
+
+/// A transition of report-jobs' status from `from`, `none` or a state, to
+/// `to`.
+fn status(from: &str, to: &str) -> Change {
+    let written = |name: &str| {
+        Written::Member(Definition {
+            module: "app.models".to_owned(),
+            name: format!("ReportStatus.{name}"),
+        })
+    };
+    Change {
+        var: id("reports/db/store:report/var:status"),
+        from: if from == "none" {
+            TransitionFrom::None
+        } else {
+            TransitionFrom::Value(written(from))
+        },
+        to: Some(written(to)),
+    }
+}
+
+/// The client's request to create a report holds its activations and the
+/// worker's, through the wire of its send; asking for a report changes
+/// nothing.
+#[test]
+fn report_jobs_has_four_goals() {
+    let ladder = report_jobs_ladder();
+    let goals = on_level(&ladder, "goal");
+    assert_eq!(
+        goals.keys().copied().collect::<Vec<_>>(),
+        [
+            "reports/level:goal/class:client-api-create-report",
+            "reports/level:goal/class:client-api-get-report",
+            "reports/level:goal/class:clock-scheduler-requeue-stuck",
+            "reports/level:goal/class:operator-command-retry",
+        ]
+    );
+    let activations = on_level(&ladder, "activation");
+    let create: Vec<&str> = (activations.keys().copied())
+        .filter(|class| {
+            class.contains("class:api-create-report-")
+                || class.contains("class:worker-generate-report-")
+        })
+        .collect();
+    assert_eq!(create.len(), 5);
+    assert_eq!(
+        goals["reports/level:goal/class:client-api-create-report"],
+        create
+    );
+    let changes = |goal: &str| {
+        (ladder.classes.iter())
+            .find(|class| class.id.as_str() == goal)
+            .map(|class| class.changes.clone())
+            .expect("report-jobs has the goal")
+    };
+    assert_eq!(
+        changes("reports/level:goal/class:client-api-create-report"),
+        BTreeSet::from([
+            status("none", "PENDING"),
+            status("PENDING", "RUNNING"),
+            status("RUNNING", "DONE"),
+            status("RUNNING", "FAILED"),
+            status("RUNNING", "PENDING"),
+        ])
+    );
+    assert_eq!(
+        changes("reports/level:goal/class:client-api-get-report"),
+        BTreeSet::new()
+    );
+}
+
+/// `FAILED` is left only by the operator's retry and `DONE` never: both
+/// are outcomes, and every goal that runs the worker reaches both.
+#[test]
+fn report_jobs_has_the_outcomes_done_and_failed() {
+    let ladder = report_jobs_ladder();
+    let goals = vec![
+        "reports/level:goal/class:client-api-create-report",
+        "reports/level:goal/class:clock-scheduler-requeue-stuck",
+        "reports/level:goal/class:operator-command-retry",
+    ];
+    assert_eq!(
+        on_level(&ladder, "outcome"),
+        BTreeMap::from([
+            (
+                "reports/level:outcome/class:report-status-done",
+                goals.clone()
+            ),
+            ("reports/level:outcome/class:report-status-failed", goals),
+        ])
+    );
+}
+
+/// Every move of report-jobs writes the status, so none is support, and
+/// the status is a subject, so there is no warning.
+#[test]
+fn report_jobs_has_no_support() {
+    let ladder = report_jobs_ladder();
+    assert!(
+        ladder.levels.iter().all(|level| level.support.is_empty()),
+        "{:?}",
+        ladder.levels
+    );
+    assert_eq!(ladder.warnings, []);
 }
 
 /// `generate_report`'s summary has 12 cases, which differ by what changes

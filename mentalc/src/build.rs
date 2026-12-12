@@ -345,8 +345,8 @@ fn stage_two_files(sites: &Sites, packs: &[PackUse], facts: &Facts) -> ([String;
 
 /// Stages 3, 5 and 6 of the build of the system `system` that found
 /// `facts`, `sites` and `files`, each a path and its text: their records,
-/// with what the checks predict from stage 3's and the errors of stage 6,
-/// which then has no ladder.
+/// with what the checks predict from stage 3's, stage 6's warnings, and
+/// the errors of stage 6, which then has no ladder.
 fn stages_three_five_six(
     system: &Id,
     files: &[(String, String)],
@@ -360,9 +360,16 @@ fn stages_three_five_six(
         .collect();
     let mut diagnostics = check(&derived, facts, sites, &read);
     let linked = link_and_close(system, &derived, facts);
-    let ladder = derive(system, &derived, facts, &linked)
-        .map_err(|errors| diagnostics.extend(errors))
-        .ok();
+    let ladder = match derive(system, &derived, facts, &linked) {
+        Ok(mut ladder) => {
+            diagnostics.append(&mut ladder.warnings);
+            Some(ladder)
+        }
+        Err(errors) => {
+            diagnostics.extend(errors);
+            None
+        }
+    };
     (derived, linked, ladder, diagnostics)
 }
 

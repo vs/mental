@@ -9,7 +9,7 @@
 //! Exceptions). r9's builds by the user's `claude` spend tokens, so it
 //! also needs `RUN_LLM_TESTS`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::symlink;
@@ -19,8 +19,8 @@ use std::time::Instant;
 
 use insta_cmd::assert_cmd_snapshot;
 use mental_model::{
-    Code, Definition, Delivery, Diagnostic, Entity, EntityKind, Id, Match, Move, Outcome, PackUse,
-    Site, SiteKind, Verdict, Wire, jsonl,
+    Code, Definition, Delivery, Diagnostic, Entity, EntityKind, Id, Level, Match, Move, Outcome,
+    PackUse, Site, SiteKind, StepClass, Verdict, Wire, jsonl,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -229,7 +229,7 @@ fn r1_report_jobs_builds_to_its_reference() {
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
     warning[move-race] reports/worker/beh:generate-report/move:callee-s-commit-0: prediction: the move closing at src/app/tasks.py:32 in generate_report reads Report.status as PENDING and writes RUNNING with nothing in the store to stop another activation, and in between a second activation of generate_report can write RUNNING, and requeue_stuck can write PENDING; lock the rows it reads, or make its write conditional on Report.status
     warning[move-race] reports/worker/beh:requeue-stuck/move:callee-s-commit: prediction: the move closing at src/app/tasks.py:73 in requeue_stuck reads Report.status as PENDING or RUNNING and writes PENDING with nothing in the store to stop another activation, and in between a second activation of requeue_stuck can write PENDING, and generate_report can write DONE, FAILED, PENDING or RUNNING; lock the rows it reads, or make its write conditional on Report.status
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6; mechanical model: entities 5, stores 2, ports 16, state variables 2, machines 1, predicates 24, behaviors 6, moves 6, wires 4, actors 3, levels 2, step classes 10)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6; mechanical model: entities 5, stores 2, ports 16, state variables 2, machines 1, predicates 24, behaviors 6, moves 6, wires 4, actors 3, levels 4, step classes 16)
     stage 4: tasks 60, from the cache 0, calls 60, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
@@ -730,6 +730,56 @@ fn f11_report_jobs_answers_submitted_one_by_one_build_as_replay() {
         "{stdout}"
     );
     assert_eq!(all_but_the_ledger(&dir), all_but_the_ledger(&replayed));
+}
+
+/// R7: report-jobs builds the reference's four levels, and each class
+/// lists its `children` one level down: every outcome holds goals, every
+/// goal activation classes, and the activation classes hold every move,
+/// report-jobs having no support.
+#[test]
+fn r7_report_jobs_builds_its_levels() {
+    let Some(venv) = environment() else {
+        return;
+    };
+    let dir = report_jobs(|link| symlink(&venv, link).unwrap());
+    let output = mentalc(&dir).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    for name in ["level.jsonl", "step_class.jsonl"] {
+        assert_eq!(
+            written(&dir, &format!("model/{name}")),
+            reference(name),
+            "{name}"
+        );
+    }
+    let levels: Vec<Level> = jsonl::read(&written(&dir, "model/level.jsonl")).unwrap();
+    assert!(levels.iter().all(|level| level.support.is_empty()));
+    let classes: Vec<StepClass> = jsonl::read(&written(&dir, "model/step_class.jsonl")).unwrap();
+    let on = |kind: &str| -> Vec<&StepClass> {
+        let level = format!("reports/level:{kind}/");
+        (classes.iter())
+            .filter(|class| class.id.as_str().starts_with(&level))
+            .collect()
+    };
+    for (kind, below) in [("outcome", "goal"), ("goal", "activation")] {
+        let below: BTreeSet<&Id> = on(below).iter().map(|class| &class.id).collect();
+        for class in on(kind) {
+            assert!(!class.children.is_empty(), "{} has no children", class.id);
+            assert!(
+                class.children.iter().all(|child| below.contains(child)),
+                "{}",
+                class.id
+            );
+        }
+    }
+    let moves: BTreeSet<Id> = jsonl::read::<Move>(&written(&dir, "model/move.jsonl"))
+        .unwrap()
+        .into_iter()
+        .map(|step| step.id)
+        .collect();
+    let held: BTreeSet<Id> = (on("activation").into_iter())
+        .flat_map(|class| class.children.clone())
+        .collect();
+    assert_eq!(held, moves);
 }
 
 /// R9: two builds of report-jobs with the default backend, the user's

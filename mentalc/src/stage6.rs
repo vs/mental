@@ -1,15 +1,18 @@
 //! Stage 6: the ladder of levels (spec 11). An activation class is a
 //! provided port and the moves one path of its behavior closes, in
-//! [`activation_order`]; the move level's classes are stage 3's moves.
-//! Pure, like stage 5, whose records it reads.
+//! [`activation_order`]; a goal class is an actor and a port it drives; an
+//! outcome class is a subject and one of its rest states; the move level's
+//! classes are stage 3's moves, and its support those outside the cone of
+//! influence of every subject. Pure, like stage 5, whose records it reads.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_extract::{Facts, Mechanical, handler};
 use mental_model::{
-    Behavior, ClassOn, Code, Diagnostic, Id, Kind, Level, LevelKind, Location, Move, PortKind,
-    StepClass, activation_order, move_changes, slugify,
+    Behavior, ClassOn, Code, Diagnostic, EntityKind, Id, Kind, Level, LevelKind, Location, Move,
+    PortKind, PortOn, StandsFor, StepClass, TransitionFrom, Written, activation_order,
+    move_changes, slugify,
 };
 
 use crate::stage4::own_slug;
@@ -18,27 +21,32 @@ use crate::stage5::Linked;
 /// The most activation classes one port may have.
 const CAP: usize = 64;
 
-/// The levels and the step classes above the move level.
+/// The levels, the step classes above the move level, and the warning
+/// `levels-no-subject` when there is no subject.
 pub(crate) struct Ladder {
     pub(crate) levels: Vec<Level>,
     pub(crate) classes: Vec<StepClass>,
+    pub(crate) warnings: Vec<Diagnostic>,
 }
 
-/// The activation and move levels of the system `system` and the
-/// activation classes of each behavior of `derived`, or an error
-/// `levels-too-many-classes` for each port with more than 64 and
-/// `levels-class-id-taken` for each class whose ID another took.
+/// The ladder of the system `system`: the activation classes of each
+/// behavior of `derived` and, when a state variable has a machine, the
+/// goal and outcome classes and the move level's support; or an error
+/// `levels-too-many-classes` for each port with more than 64 activation
+/// classes and `levels-class-id-taken` for each class whose ID another
+/// took.
 ///
 /// # Panics
 ///
-/// When a move whose closing node a path reaches is in no activation
-/// class: every node of a behavior has a path to its way out, as extract
-/// keeps one, so every node a path reaches lies on a whole path.
+/// When a move whose closing node a path reaches is neither support nor in
+/// an activation class: every node of a behavior has a path to its way
+/// out, as extract keeps one, so every node a path reaches lies on a whole
+/// path.
 pub(crate) fn derive(
     system: &Id,
     derived: &Mechanical,
     facts: &Facts,
-    _linked: &Linked,
+    linked: &Linked,
 ) -> Result<Ladder, Vec<Diagnostic>> {
     let level = |kind: &str| {
         system.child(
@@ -47,14 +55,114 @@ pub(crate) fn derive(
         )
     };
     let activation = level("activation");
+    let subjects: BTreeSet<Id> = (derived.machines.iter())
+        .map(|machine| (machine.id.parent()).expect("a machine lies under its variable"))
+        .collect();
+    let sends = sends(derived, linked);
+    let support = if subjects.is_empty() {
+        BTreeSet::new()
+    } else {
+        support(&subjects, derived, facts, &sends)
+    };
     let closing: BTreeMap<&Id, &Move> = (derived.moves.iter())
+        .filter(|step| !support.contains(&step.id))
         .map(|step| (&step.closes, step))
         .collect();
+    let (made, mut errors, reached) = activations(&activation, derived, facts, &closing);
     let mut classes = Classes::default();
+    for (class, origin, at) in made {
+        errors.extend(classes.add(class, origin, &at).err());
+    }
+    let mut levels = vec![
+        Level {
+            id: activation,
+            kind: LevelKind::Activation,
+            charter: None,
+            support: BTreeSet::new(),
+        },
+        Level {
+            id: level("move"),
+            kind: LevelKind::Move,
+            charter: None,
+            support: support.iter().map(|&step| step.clone()).collect(),
+        },
+    ];
+    let mut warnings = Vec::new();
+    if subjects.is_empty() {
+        warnings.push(Diagnostic {
+            id: None,
+            code: Code::LevelsNoSubject,
+            at: None,
+            message: "no state variable has a lifecycle machine, so the model has no goal or \
+                      outcome level: goals and outcomes need a status field with an enum, such \
+                      as `status = Column(Enum(JobStatus))`, that the code tests and writes; add \
+                      one, or go on with the activation and move levels"
+                .to_owned(),
+        });
+    } else {
+        let activations: Vec<&StepClass> =
+            (classes.made.values()).map(|(class, _)| class).collect();
+        let goals = goals(&level("goal"), derived, linked, &sends, &activations);
+        let goal_classes: Vec<&StepClass> = goals.iter().map(|(class, ..)| class).collect();
+        let outcomes = outcomes(&level("outcome"), derived, linked, &goal_classes);
+        for (class, origin, at) in goals.into_iter().chain(outcomes) {
+            errors.extend(classes.add(class, origin, &at).err());
+        }
+        levels.extend([
+            Level {
+                id: level("goal"),
+                kind: LevelKind::Goal,
+                charter: None,
+                support: BTreeSet::new(),
+            },
+            Level {
+                id: level("outcome"),
+                kind: LevelKind::Outcome,
+                charter: None,
+                support: BTreeSet::new(),
+            },
+        ]);
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let classes: Vec<StepClass> = (classes.made.into_values())
+        .map(|(class, _)| class)
+        .collect();
+    let held: BTreeSet<&Id> = (classes.iter()).flat_map(|class| &class.children).collect();
+    assert!(
+        (derived.moves.iter())
+            .filter(|step| reached.contains(&step.closes))
+            .all(|step| held.contains(&step.id) || support.contains(&step.id)),
+        "coverage: every move whose closing node a path reaches is in an activation class or is \
+         support"
+    );
+    Ok(Ladder {
+        levels,
+        classes,
+        warnings,
+    })
+}
+
+/// A step class stage 6 makes, what a message calls it, and where its code
+/// stands.
+type Made = (StepClass, String, Location);
+
+/// The activation classes under `activation` of each behavior of
+/// `derived`, the error `levels-too-many-classes` for each port with more
+/// than [`CAP`], and the nodes the paths of the behaviors reach. `closing`
+/// gives the move each closing node closes.
+fn activations<'a>(
+    activation: &Id,
+    derived: &'a Mechanical,
+    facts: &Facts,
+    closing: &BTreeMap<&Id, &Move>,
+) -> (Vec<Made>, Vec<Diagnostic>, BTreeSet<&'a Id>) {
+    let mut made = Vec::new();
     let mut errors = Vec::new();
     let mut reached = BTreeSet::new();
     for behavior in &derived.behaviors {
-        let (sequences, nodes) = sequences(behavior, &closing);
+        let (sequences, nodes) = sequences(behavior, closing);
         reached.extend(nodes);
         let (at, runs) = runs(behavior, derived, facts);
         if sequences.len() > CAP {
@@ -99,37 +207,265 @@ pub(crate) fn derive(
                 "the activation class of the port {} of {runs} closing {closes}",
                 behavior.port
             );
-            errors.extend(classes.add(class, origin, &at).err());
+            made.push((class, origin, at.clone()));
         }
     }
-    if !errors.is_empty() {
-        return Err(errors);
+    (made, errors, reached)
+}
+
+/// The place of the record `id` of `derived`.
+///
+/// # Panics
+///
+/// If `id` has no anchor: stage 3 anchors each provided port and state
+/// variable.
+fn anchored(derived: &Mechanical, id: &Id) -> Location {
+    let anchor = (derived.anchors.iter())
+        .find(|anchor| &anchor.id == id)
+        .expect("stage 3 anchors each provided port and state variable");
+    Location {
+        path: anchor.path.clone(),
+        lines: anchor.lines,
     }
-    let classes: Vec<StepClass> = (classes.made.into_values())
-        .map(|(class, _)| class)
+}
+
+/// The provided ports each behavior of `derived` sends to, by the port it
+/// runs on: the ends of the wires of `linked` from the required ports of
+/// its entity that its nodes use, by an effect or by the entry point a
+/// schedule starts.
+fn sends<'a>(derived: &'a Mechanical, linked: &'a Linked) -> BTreeMap<&'a Id, BTreeSet<&'a Id>> {
+    let mut sends: BTreeMap<&Id, BTreeSet<&Id>> = BTreeMap::new();
+    for behavior in &derived.behaviors {
+        let entity = behavior.port.parent();
+        let sends_through = |kind: &PortKind| match kind {
+            PortKind::Required { on, effects } => {
+                (behavior.nodes.iter()).any(|node| match &node.stands_for {
+                    StandsFor::Effect(effect) => effects.contains(effect),
+                    StandsFor::Starts(entry) => matches!(on, PortOn::Entry(to) if to == entry),
+                    StandsFor::Site(_) | StandsFor::Obligation(_) => false,
+                })
+            }
+            PortKind::Provided { .. } => false,
+        };
+        let used: BTreeSet<&Id> = (derived.ports.iter())
+            .filter(|port| port.id.parent() == entity && sends_through(&port.kind))
+            .map(|port| &port.id)
+            .collect();
+        let to = (linked.wires.iter())
+            .filter(|wire| used.contains(&wire.from))
+            .map(|wire| &wire.to);
+        sends.entry(&behavior.port).or_default().extend(to);
+    }
+    sends
+}
+
+/// The moves of `derived` that write nothing in the cone of influence of
+/// `subjects`: the least set of state variables that holds each subject
+/// and each variable a behavior tests when it writes one of the set, or
+/// sends, through `sends`, to a behavior that does.
+fn support<'a>(
+    subjects: &BTreeSet<Id>,
+    derived: &'a Mechanical,
+    facts: &Facts,
+    sends: &BTreeMap<&Id, BTreeSet<&Id>>,
+) -> BTreeSet<&'a Id> {
+    let mut cone: BTreeSet<&Id> = subjects.iter().collect();
+    let mut influencing: BTreeSet<&Id> = BTreeSet::new();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for behavior in &derived.behaviors {
+            let writes = || {
+                (derived.moves.iter())
+                    .filter(|step| step.id.parent().as_ref() == Some(&behavior.id))
+                    .flat_map(|step| &step.writes)
+            };
+            let influences = writes().any(|var| cone.contains(var))
+                || sends[&behavior.port]
+                    .iter()
+                    .any(|port| influencing.contains(port));
+            if influences && influencing.insert(&behavior.port) {
+                cone.extend(tested(behavior, derived, facts));
+                grew = true;
+            }
+        }
+    }
+    (derived.moves.iter())
+        .filter(|step| !step.writes.iter().any(|var| cone.contains(var)))
+        .map(|step| &step.id)
+        .collect()
+}
+
+/// The state variables of `derived` whose fields `facts` says an effect or
+/// a condition of `behavior` tests.
+///
+/// # Panics
+///
+/// If a state variable's field is not in `facts`: stage 3 derives each
+/// from a field.
+fn tested<'a>(behavior: &Behavior, derived: &'a Mechanical, facts: &Facts) -> Vec<&'a Id> {
+    let stood: BTreeSet<&Id> = (behavior.nodes.iter())
+        .filter_map(|node| match &node.stands_for {
+            StandsFor::Effect(id) | StandsFor::Obligation(id) => Some(id),
+            StandsFor::Site(_) | StandsFor::Starts(_) => None,
+        })
         .collect();
-    let held: BTreeSet<&Id> = classes.iter().flat_map(|class| &class.children).collect();
-    assert!(
-        (derived.moves.iter())
-            .filter(|step| reached.contains(&step.closes))
-            .all(|step| held.contains(&step.id)),
-        "coverage: every move whose closing node a path reaches is in an activation class"
-    );
-    let levels = vec![
-        Level {
-            id: activation,
-            kind: LevelKind::Activation,
-            charter: None,
-            support: BTreeSet::new(),
-        },
-        Level {
-            id: level("move"),
-            kind: LevelKind::Move,
-            charter: None,
-            support: BTreeSet::new(),
-        },
-    ];
-    Ok(Ladder { levels, classes })
+    (derived.state_vars.iter())
+        .filter(|var| {
+            let field = (facts.fields.iter())
+                .find(|field| field.id == var.field)
+                .expect("stage 3 derives each state variable from a field");
+            field.tests.iter().any(|test| stood.contains(test))
+        })
+        .map(|var| &var.id)
+        .collect()
+}
+
+/// The goal classes under `goal`: one for each actor of `linked` and port
+/// it drives, holding the classes of `activations` of the ports that port
+/// reaches through `sends`, its own included, with the changes they may
+/// make.
+fn goals(
+    goal: &Id,
+    derived: &Mechanical,
+    linked: &Linked,
+    sends: &BTreeMap<&Id, BTreeSet<&Id>>,
+    activations: &[&StepClass],
+) -> Vec<Made> {
+    let mut goals = Vec::new();
+    for (actor, port) in drives(linked) {
+        let mut reached = BTreeSet::from([port]);
+        let mut todo = vec![port];
+        while let Some(at) = todo.pop() {
+            for &next in sends.get(at).into_iter().flatten() {
+                if reached.insert(next) {
+                    todo.push(next);
+                }
+            }
+        }
+        let held: Vec<&&StepClass> = (activations.iter())
+            .filter(
+                |class| matches!(&class.on, ClassOn::Activation { port } if reached.contains(port)),
+            )
+            .collect();
+        let entity = (port.parent()).expect("a port lies under its entity");
+        let slug = format!(
+            "{}-{}-{}",
+            own_slug(actor),
+            own_slug(&entity),
+            own_slug(port)
+        );
+        let class = StepClass {
+            id: goal.child(
+                Kind::StepClass,
+                &slugify(&slug).expect("slugs joined by `-` make a slug"),
+            ),
+            on: ClassOn::Goal {
+                actor: actor.clone(),
+                port: port.clone(),
+            },
+            children: held.iter().map(|class| class.id.clone()).collect(),
+            changes: (held.iter())
+                .flat_map(|class| class.changes.iter().cloned())
+                .collect(),
+            name: None,
+        };
+        let origin = format!("the goal class of the actor {actor} driving the port {port}");
+        goals.push((class, origin, anchored(derived, port)));
+    }
+    goals
+}
+
+/// The outcome classes under `outcome`: one for each subject of `derived`
+/// and rest state, a state its machine enters that only behaviors of ports
+/// an actor of `linked` drives leave, holding the classes of `goals` whose
+/// changes enter it, with their changes.
+fn outcomes(
+    outcome: &Id,
+    derived: &Mechanical,
+    linked: &Linked,
+    goals: &[&StepClass],
+) -> Vec<Made> {
+    let driven: BTreeSet<&Id> = drives(linked).map(|(_, port)| port).collect();
+    let mut outcomes = Vec::new();
+    for machine in &derived.machines {
+        let var = (machine.id.parent()).expect("a machine lies under its variable");
+        let states: BTreeSet<&Written> = (machine.transitions.iter())
+            .filter_map(|transition| transition.to.as_ref())
+            .collect();
+        for state in states {
+            let leaves = (machine.transitions.iter()).filter(|transition| {
+                transition.to.as_ref() != Some(state)
+                    && match &transition.from {
+                        TransitionFrom::Value(from) => from == state,
+                        TransitionFrom::Any => true,
+                        TransitionFrom::None => false,
+                    }
+            });
+            let rest = leaves
+                .flat_map(|transition| makers(derived, &transition.by))
+                .all(|port| driven.contains(port));
+            if !rest {
+                continue;
+            }
+            let held: Vec<&&StepClass> = (goals.iter())
+                .filter(|class| {
+                    (class.changes.iter())
+                        .any(|change| change.var == var && change.to.as_ref() == Some(state))
+                })
+                .collect();
+            let value = match state {
+                Written::Member(member) => {
+                    (member.name.rsplit('.').next()).expect("a split yields a part")
+                }
+                Written::Literal(literal) => literal,
+            };
+            let store = (var.parent()).expect("a variable lies under its store");
+            let slug = format!("{}-{}-{value}", own_slug(&store), own_slug(&var));
+            let class = StepClass {
+                id: outcome.child(
+                    Kind::StepClass,
+                    &slugify(&slug).expect("a store's slug starts the slug"),
+                ),
+                on: ClassOn::Outcome {
+                    var: var.clone(),
+                    state: state.clone(),
+                },
+                children: held.iter().map(|class| class.id.clone()).collect(),
+                changes: (held.iter())
+                    .flat_map(|class| class.changes.iter().cloned())
+                    .collect(),
+                name: None,
+            };
+            let origin = format!("the outcome class of the variable {var} in the state {value}");
+            outcomes.push((class, origin, anchored(derived, &var)));
+        }
+    }
+    outcomes
+}
+
+/// Each actor of `linked` with each port it drives.
+///
+/// # Panics
+///
+/// If an entity of `linked.actors` is no actor: stage 5 makes only actors.
+fn drives(linked: &Linked) -> impl Iterator<Item = (&Id, &Id)> {
+    (linked.actors.iter()).flat_map(|actor| {
+        let EntityKind::Actor { drives } = &actor.kind else {
+            panic!("stage 5 makes only actors");
+        };
+        drives.iter().map(|port| (&actor.id, port))
+    })
+}
+
+/// The ports whose behaviors in `derived` make the effect `effect`.
+fn makers<'a>(derived: &'a Mechanical, effect: &'a Id) -> impl Iterator<Item = &'a Id> {
+    (derived.behaviors.iter())
+        .filter(move |behavior| {
+            (behavior.nodes.iter())
+                .any(|node| matches!(&node.stands_for, StandsFor::Effect(made) if made == effect))
+        })
+        .map(|behavior| &behavior.port)
 }
 
 /// The step classes stage 6 made, by ID, each with what a message calls
