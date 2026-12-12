@@ -33,11 +33,11 @@ Two more kinds, **stage** (a subject moves to its next stage) and **exchange** (
 Each cut is generalized to a **step class**, identified by code names and stored as `step_class` under its level:
 
 - **Move:** its function and closing site, `reports/worker/beh:generate-report/move:callee-s-commit-0`.
-- **Activation:** its port and the moves one path of its behavior closes, `<entity>-<port>-<moves>` (`-none` when the path closes no move): `reports/level:activation/class:worker-generate-report-callee-s-commit-0-callee-s-commit-1`. It lists its moves in the order a path first closes them, except that the moves first closed inside one loop are listed in the order their closing nodes stand in the behavior, so paths that close the same moves on different turns of the loop are one class.
+- **Activation:** its port and the moves one path of its behavior closes, `<entity>-<port>-<moves>` (`-none` when the path closes no move): `reports/level:activation/class:worker-generate-report-callee-s-commit-0-callee-s-commit-1`. It lists its moves in the order a path first closes them, except that the moves first closed inside one loop are listed in the order their closing nodes stand in the behavior, so paths that close the same moves on different turns of the loop are one class (approved by the user on 2026-12-12).
 - **Goal:** an actor and a port it drives, `<actor>-<entity>-<port>`: `reports/level:goal/class:client-api-create-report`. It holds every activation class of that port and of the ports it reaches through wires, so both deliveries of one task sit in the client's goal.
 - **Outcome:** a subject's state variable and one of its rest states, `<store>-<variable>-<state>`: `reports/level:outcome/class:report-status-done`. It holds every goal class whose changes enter that state; a goal that changes two subjects sits under both.
 
-Each upper class lists the lower classes it is made of as its `children`, and its `changes` are the upper-state transitions (state variable, from, to) they may make: an activation's come from its moves' machine transitions, and a goal's or outcome's are the union of its children's. A lower class can be a child of several upper ones, as one move sits in several activation classes. That is the **step map**, stored in the model, so any run can be shown at any level with no extra data (F-Z8). An activation still open when a run ends can still become each class of its port that holds every move it closed and whose other moves close at nodes a path from where it stands reaches; a test of which classes start with the closed moves would miss a loop's class, which lists its moves in node order ([12.6](12-mentalvm.md#126-files)).
+Each upper class lists the lower classes it is made of as its `children`, and its `changes` are the upper-state transitions (state variable, from, to) they may make: an activation's come from its moves' machine transitions, and a goal's or outcome's are the union of its children's. A lower class can be a child of several upper ones, as one move sits in several activation classes. That is the **step map**, stored in the model, so any run can be shown at any level with no extra data (F-Z8). An activation still open when a run ends can still become each class of its port that holds every move it closed and whose other moves close at nodes a path from where it stands reaches; a test of which classes start with the closed moves would miss a loop's class, which lists its moves in node order ([12.6](12-mentalvm.md#126-files)) (approved by the user on 2026-12-12).
 
 A move that writes nothing in the **cone of influence** of the subjects, by a write or by a transition it makes, is **support**: listed as `support` on the move level and in no activation class. A move that makes a subject's transition is in the cone, as an insert whose status comes from a column default is. The cone is the least set of state variables that holds every subject and each variable a behavior tests when it writes one of the set, or sends, through wires, to a behavior that does. Support never drops a write that matters, as the cone over-approximates. With no subject there is no cone, and no move is support.
 
@@ -49,12 +49,12 @@ The LLM names step classes ("claim the report") and writes one sentence beginnin
 
 | Check | Rule | Run by |
 |---|---|---|
-| **Coverage** | every move a path from its port reaches is in an activation class or is support | `mentalc` |
+| **Coverage** | every move a path from its port reaches is in an activation class or is support (approved by the user on 2026-12-12) | `mentalc` |
 | **Barrier** | a name uses only its level's words: a goal never says "Redis" | `mentalc` |
 | **Name truth** | a name's nouns match the step's footprint | `mentalc` |
 | **Pair** | running the lower level and projecting upward gives exactly the upper steps the map names | `mentalvm check` |
 
-A failed pair check where another activation got in between is a race reported at the level where the reader thinks: "a report is delivered at most once" fails at the goal level, and the cause is found by zooming down.
+A failed pair check where another activation got in between is a race shown at the level where the reader thinks: replayed at the goal level, the race shows a report delivered twice under the client's request, the run check fails at the highest level that breaks, and the cause is found by zooming down (approved by the user on 2026-12-12).
 
 ## 11.5 Upper state
 
