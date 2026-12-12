@@ -13,15 +13,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mental_extract::Mechanical;
 use mental_model::{
-    Anchor, ClassOn, Code, Diagnostic, Id, Kind, Name, Predicate, StepClass, StepName, Summary,
-    Term,
+    Anchor, Charter, ClassOn, Code, Diagnostic, Id, Kind, Level, LevelKind, Name, Predicate,
+    StepClass, StepName, Summary, Term,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use answer::{
-    Given, NameAnswer, NamesAnswer, StepAnswer, StepNameAnswer, SummaryAnswer, TermAnswer,
-    VocabularyAnswer,
+    CharterAnswer, Given, NameAnswer, NamesAnswer, StepAnswer, StepNameAnswer, SummaryAnswer,
+    TermAnswer, VocabularyAnswer,
 };
 pub use checks::{Check, Failure};
 use checks::{
@@ -30,7 +30,10 @@ use checks::{
 };
 pub(crate) use checks::{barrier_words, own_slug};
 pub(crate) use task::template;
-use task::{Named, render_names, render_repair, render_steps, render_summary, render_vocabulary};
+use task::{
+    Named, render_charter, render_names, render_repair, render_steps, render_summary,
+    render_vocabulary,
+};
 pub use task::{Role, Task};
 
 use crate::cache::canonical;
@@ -42,16 +45,18 @@ const REPAIRS: usize = 3;
 const OPEN: &str = "accept and fail take a task of ready_tasks, while its unit is open";
 
 /// Stage 4 of one system as rounds of tasks (specification 9.3): the
-/// vocabulary alone, then every name and summary, and each step class's
-/// name once its children are named, each failed answer asked again as its
-/// unit's repair in the next round. It calls nothing: a driver
-/// asks each round's tasks, hands each answer to [`Stage4::accept`] and
-/// keeps the items it returns, and hands each cached answer to
-/// [`Stage4::recheck`].
+/// vocabulary alone, then every name and summary, each step class's name
+/// once its children are named, and each level's charter once its classes
+/// are, each failed answer asked again as its unit's repair in the next
+/// round. It calls nothing: a driver asks each round's tasks, hands each
+/// answer to [`Stage4::accept`] and keeps the items it returns, and hands
+/// each cached answer to [`Stage4::recheck`].
 #[derive(Clone)]
 pub struct Stage4 {
     system: Id,
     derived: Mechanical,
+    /// Stage 6's levels, without charters.
+    levels: Vec<Level>,
     /// Stage 6's step classes, unnamed.
     classes: Vec<StepClass>,
     /// The words a goal's or an outcome's name never says.
@@ -63,8 +68,8 @@ pub struct Stage4 {
     /// adds to them.
     kept: Vec<TermAnswer>,
     /// Each unit under the ID it is about: the system for the vocabulary, a
-    /// behavior for its summary, a step class for its step name, and a
-    /// record for its name.
+    /// behavior for its summary, a step class for its step name, a level
+    /// for its charter, and a record for its name.
     units: BTreeMap<Id, Unit>,
     /// Set with the names' units, once the vocabulary is accepted.
     phrases: Option<Phrases>,
@@ -98,6 +103,7 @@ enum Item {
     Summary(Summary),
     Name(Name),
     Step(StepName),
+    Charter(Charter),
 }
 
 /// A unit's item when its answer passed, or else what failed.
@@ -129,21 +135,23 @@ pub enum Asker {
 pub struct Finished {
     pub names: BTreeMap<Id, Name>,
     pub steps: BTreeMap<Id, StepName>,
+    pub charters: BTreeMap<Id, Charter>,
     pub summaries: BTreeMap<Id, Summary>,
     pub terms: Vec<(Term, Anchor)>,
     pub warnings: Vec<Diagnostic>,
 }
 
 impl Stage4 {
-    /// Stage 4 of `system`, whose stage 3 is `derived` and stage 6's step
-    /// classes `classes`, with `barrier`, the words a goal's or an
-    /// outcome's name never says, `files`, each a path and its text, and
-    /// its README. It asks nothing when `derived` has no record to name and
-    /// no behavior to summarize, as a vocabulary would then be the glossary
-    /// of nothing.
+    /// Stage 4 of `system`, whose stage 3 is `derived` and stage 6's levels
+    /// `levels` and step classes `classes`, with `barrier`, the words a
+    /// goal's or an outcome's name never says, `files`, each a path and its
+    /// text, and its README. It asks nothing when `derived` has no record
+    /// to name and no behavior to summarize, as a vocabulary would then be
+    /// the glossary of nothing.
     pub fn new(
         system: &Id,
         derived: &Mechanical,
+        levels: &[Level],
         classes: &[StepClass],
         barrier: &BTreeSet<String>,
         files: &[(String, String)],
@@ -157,6 +165,7 @@ impl Stage4 {
         Stage4 {
             system: system.clone(),
             derived: derived.clone(),
+            levels: levels.to_vec(),
             classes: classes.to_vec(),
             barrier: barrier.clone(),
             files: files.to_vec(),
@@ -250,6 +259,7 @@ impl Stage4 {
                 let given = read::<StepAnswer>(answer).map(|steps| steps.names);
                 self.accept_names(task, answer, given, Stage4::check_step)
             }
+            Some(Kind::Level) => self.accept_charter(subject, answer),
             Some(_) => {
                 let given = read::<NamesAnswer>(answer).map(|names| names.names);
                 self.accept_names(task, answer, given, Stage4::check_record_name)
@@ -323,9 +333,9 @@ impl Stage4 {
     ///
     /// # Errors
     ///
-    /// One `term-unchecked`, `summary-unchecked`, `step-unchecked` or
-    /// `name-unchecked` per unit that failed its last repair, naming how
-    /// `asker` asks it anew, with the warnings.
+    /// One `term-unchecked`, `summary-unchecked`, `step-unchecked`,
+    /// `charter-unchecked` or `name-unchecked` per unit that failed its last
+    /// repair, naming how `asker` asks it anew, with the warnings.
     ///
     /// # Panics
     ///
@@ -334,6 +344,7 @@ impl Stage4 {
         let mut finished = Finished {
             names: BTreeMap::new(),
             steps: BTreeMap::new(),
+            charters: BTreeMap::new(),
             summaries: BTreeMap::new(),
             terms: Vec::new(),
             warnings: self.warnings,
@@ -344,6 +355,7 @@ impl Stage4 {
                 None => Code::TermUnchecked,
                 Some(Kind::Behavior) => Code::SummaryUnchecked,
                 Some(Kind::StepClass) => Code::StepUnchecked,
+                Some(Kind::Level) => Code::CharterUnchecked,
                 Some(_) => Code::NameUnchecked,
             };
             match state {
@@ -356,6 +368,9 @@ impl Stage4 {
                 }
                 State::Accepted(Item::Step(step)) => {
                     finished.steps.insert(id, step);
+                }
+                State::Accepted(Item::Charter(charter)) => {
+                    finished.charters.insert(id, charter);
                 }
                 State::Unchecked(last) => {
                     let anew = match asker {
@@ -460,9 +475,9 @@ impl Stage4 {
     }
 
     /// Opens a unit for the name of each entity, port, state variable,
-    /// predicate and move, for the summary of each behavior, and for the
-    /// step name of each step class with no children, with `terms` as their
-    /// glossary.
+    /// predicate and move, for the summary of each behavior, for the step
+    /// name of each step class with no children, and for the charter of
+    /// each level with no classes, with `terms` as their glossary.
     fn open_named(&mut self, terms: &[(Term, Anchor)]) {
         let terms: Vec<Term> = terms.iter().map(|(term, _)| term.clone()).collect();
         let derived = &self.derived;
@@ -477,25 +492,32 @@ impl Stage4 {
         self.units.extend(names.chain(summaries));
         self.phrases = Some(Phrases::new(&terms, derived));
         self.glossary = terms;
-        self.open_steps();
+        self.open_ready();
     }
 
     /// Opens a unit for the step name of each step class not yet asked
-    /// whose children are all named; called once the names are asked.
-    fn open_steps(&mut self) {
-        let ready: Vec<Id> = (self.classes.iter())
+    /// whose children are all named, and for the charter of each level not
+    /// yet asked whose classes are all named; called once the names are
+    /// asked.
+    fn open_ready(&mut self) {
+        let named = |ids: Vec<&Id>| ids.into_iter().all(|id| self.name_of(id).is_some());
+        let steps: Vec<Id> = (self.classes.iter())
             .filter(|class| !self.units.contains_key(&class.id))
-            .filter(|class| {
-                class
-                    .children
-                    .iter()
-                    .all(|child| self.name_of(child).is_some())
-            })
+            .filter(|class| named(class.children.iter().collect()))
             .map(|class| class.id.clone())
             .collect();
-        for class in ready {
+        let charters: Vec<Id> = (self.levels.iter())
+            .filter(|level| !self.units.contains_key(&level.id))
+            .filter(|level| named(self.classes_on(level)))
+            .map(|level| level.id.clone())
+            .collect();
+        for class in steps {
             let task = self.step_task(std::slice::from_ref(&class));
             self.units.insert(class, Unit::new(task));
+        }
+        for level in charters {
+            let task = self.charter_task(&level);
+            self.units.insert(level, Unit::new(task));
         }
     }
 
@@ -513,7 +535,7 @@ impl Stage4 {
                 name: &step.text,
                 so_that: Some(&step.so_that),
             }),
-            State::Accepted(Item::Terms(_) | Item::Summary(_))
+            State::Accepted(Item::Terms(_) | Item::Summary(_) | Item::Charter(_))
             | State::Asking(_)
             | State::Unchecked(_) => None,
         }
@@ -537,6 +559,33 @@ impl Stage4 {
             .expect("a step unit is about a step class of stage 6")
     }
 
+    /// The IDs of `level`'s classes: stage 3's moves on the move level, and
+    /// the step classes under it on any other.
+    fn classes_on<'a>(&'a self, level: &Level) -> Vec<&'a Id> {
+        match level.kind {
+            LevelKind::Move => self.derived.moves.iter().map(|step| &step.id).collect(),
+            LevelKind::Outcome | LevelKind::Goal | LevelKind::Activation => (self.classes.iter())
+                .map(|class| &class.id)
+                .filter(|class| class.parent().as_ref() == Some(&level.id))
+                .collect(),
+        }
+    }
+
+    /// The task writing the charter of the level `id`, with its classes'
+    /// names.
+    fn charter_task(&self, id: &Id) -> Task {
+        let level = (self.levels.iter())
+            .find(|level| level.id == *id)
+            .expect("a charter unit is about a level of stage 6");
+        let named: Vec<Named> = (self.classes_on(level).into_iter())
+            .map(|class| {
+                (self.name_of(class))
+                    .expect("a charter is asked once its level's classes are named")
+            })
+            .collect();
+        render_charter(level, &named, &self.glossary)
+    }
+
     fn accept_summary(&mut self, subject: &Id, answer: &Value) -> Accepted {
         let behavior = (self.derived.behaviors.iter())
             .find(|behavior| behavior.id == *subject)
@@ -553,6 +602,16 @@ impl Stage4 {
             });
         let mut accepted = Accepted::default();
         let unit = self.units.get_mut(subject).expect(OPEN);
+        unit.settle(answer.clone(), checked, &mut accepted);
+        accepted
+    }
+
+    /// Checks `answer`, the charter of `level`, and settles its unit.
+    fn accept_charter(&mut self, level: &Id, answer: &Value) -> Accepted {
+        let checked = read::<CharterAnswer>(answer)
+            .and_then(|charter| check_charter(level, charter, canonical(answer).1));
+        let mut accepted = Accepted::default();
+        let unit = self.units.get_mut(level).expect(OPEN);
         unit.settle(answer.clone(), checked, &mut accepted);
         accepted
     }
@@ -613,7 +672,7 @@ impl Stage4 {
             let unit = self.units.get_mut(subject).expect(OPEN);
             unit.settle(json!({"names": own}), checked, &mut accepted);
         }
-        self.open_steps();
+        self.open_ready();
         accepted
     }
 
@@ -713,6 +772,39 @@ fn named(derived: &Mechanical) -> impl Iterator<Item = &Id> {
         .chain(derived.state_vars.iter().map(|record| &record.id))
         .chain(derived.predicates.iter().map(|record| &record.id))
         .chain(derived.moves.iter().map(|record| &record.id))
+}
+
+/// The charter `given` of `level`, whose answer's hash is `call`, when its
+/// readers and its question each hold an ASCII letter.
+fn check_charter(level: &Id, given: CharterAnswer, call: String) -> Verdict {
+    let parts = [
+        (
+            &given.readers,
+            "readers",
+            "say in words who reads the level",
+        ),
+        (
+            &given.question,
+            "question",
+            "ask in words what the level answers",
+        ),
+    ];
+    let failures: Vec<Failure> = (parts.into_iter())
+        .filter(|(text, ..)| !text.bytes().any(|byte| byte.is_ascii_alphabetic()))
+        .map(|(_, part, fix)| {
+            let message =
+                format_args!("`{level}`'s charter has no ASCII letter in its {part}; {fix}");
+            failure(Check::Names, None, message)
+        })
+        .collect();
+    if !failures.is_empty() {
+        return Err(failures);
+    }
+    Ok(Item::Charter(Charter {
+        readers: given.readers,
+        question: given.question,
+        call,
+    }))
 }
 
 /// `answer` read as `T`, or the schema failure that says why it does not.

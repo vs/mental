@@ -117,6 +117,10 @@ fn a_finished_stage_four_writes_the_reference_files() {
     let summaries = (derived.behaviors.iter_mut())
         .map(|b| (b.id.clone(), b.summary.take().unwrap()))
         .collect();
+    let mut levels: Vec<Level> = reference("level.jsonl");
+    let charters = (levels.iter_mut())
+        .map(|level| (level.id.clone(), level.charter.take().unwrap()))
+        .collect();
     let mut classes: Vec<StepClass> = reference("step_class.jsonl");
     let steps = (classes.iter_mut())
         .map(|class| (class.id.clone(), class.name.take().unwrap()))
@@ -129,6 +133,7 @@ fn a_finished_stage_four_writes_the_reference_files() {
         })
         .collect();
     let paths = STAGE_THREE.into_iter().chain([
+        "model/level.jsonl",
         "model/step_class.jsonl",
         "model/term.jsonl",
         "anchors.jsonl",
@@ -145,6 +150,7 @@ fn a_finished_stage_four_writes_the_reference_files() {
         stage_three: Some(StageThree {
             system: Id::parse("reports").unwrap(),
             derived,
+            levels,
             classes,
             barrier: BTreeSet::new(),
             files: Vec::new(),
@@ -166,14 +172,15 @@ fn a_finished_stage_four_writes_the_reference_files() {
         names,
         summaries,
         steps,
+        charters,
         terms,
         warnings: vec![warning.clone()],
     }));
-    for (path, text) in &built.files[..10] {
+    for (path, text) in &built.files[..11] {
         let name = path.trim_start_matches("model/");
         assert_eq!(text.as_deref(), Some(&*reference_text(name)), "{path}");
     }
     assert_eq!(built.diagnostics, std::slice::from_ref(&warning));
-    assert_eq!(built.files[11].1, Some(jsonl::write(&[warning])));
+    assert_eq!(built.files[12].1, Some(jsonl::write(&[warning])));
     assert_eq!(built.status(), Status::Success);
 }

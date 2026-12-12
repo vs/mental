@@ -109,6 +109,7 @@ fn a_role_is_written_as_its_word() {
         Role::Name,
         Role::Summarize,
         Role::Step,
+        Role::Charter,
         Role::Repair,
     ];
     for role in roles {

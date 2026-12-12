@@ -41,7 +41,7 @@ pub(crate) fn lines(text: &str) -> Result<Vec<Line>, String> {
         let line: Line = serde_json::from_str(text).map_err(|error| {
             format!(
                 "line {number} does not read ({error}); write each line as \
-                 {{\"role\":\"<vocabulary|name|summarize|step>\",\"subject\":[<IDs>],\"answer\":{{…}}}}"
+                 {{\"role\":\"<vocabulary|name|summarize|step|charter>\",\"subject\":[<IDs>],\"answer\":{{…}}}}"
             )
         })?;
         if line.role == Role::Repair {

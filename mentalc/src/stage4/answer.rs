@@ -82,6 +82,16 @@ pub(crate) struct StepNameAnswer {
     pub so_that: String,
 }
 
+/// What a level is for: who reads it, and the question it answers them.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CharterAnswer {
+    /// Who reads the level, in a few words.
+    pub readers: String,
+    /// The one question the level answers its readers, in one sentence.
+    pub question: String,
+}
+
 /// One subject's entry in an answer that names each subject its task
 /// lists.
 pub(crate) trait Given: Serialize {

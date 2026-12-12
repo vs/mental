@@ -2,9 +2,9 @@
 //! sites, the packs they reach and the facts; when stage 2 found none
 //! either, stage 3's records derived from them, what the checks predict
 //! from those, and stage 5's wires and actors; and when stage 3 found
-//! none, stage 4's names, summaries, step names and terms, all assembled
-//! into the model's files and the diagnostics. It reads and writes nothing and
-//! calls no LLM; `repo`, `store` and `rounds` do.
+//! none, stage 4's names, summaries, step names, charters and terms, all
+//! assembled into the model's files and the diagnostics. It reads and
+//! writes nothing and calls no LLM; `repo`, `store` and `rounds` do.
 
 use std::collections::BTreeSet;
 
@@ -12,7 +12,8 @@ use mental_extract::{
     BuildModel, Facts, Mechanical, PythonFile, RootCause, Sites, check, mechanical,
 };
 use mental_model::{
-    Anchor, Diagnostic, Entity, Id, PackUse, Resolution, Severity, StepClass, Tally, Term, jsonl,
+    Anchor, Diagnostic, Entity, Id, Level, PackUse, Resolution, Severity, StepClass, Tally, Term,
+    jsonl,
 };
 
 use crate::Status;
@@ -102,10 +103,12 @@ pub(crate) struct Derived {
 }
 
 /// Stage 3 of a build that found no error: what stage 4 names and
-/// summarizes, with stage 6's step classes, which it names.
+/// summarizes, with stage 6's levels, whose charters it writes, and step
+/// classes, which it names.
 pub(crate) struct StageThree {
     pub(crate) system: Id,
     pub(crate) derived: Mechanical,
+    pub(crate) levels: Vec<Level>,
     pub(crate) classes: Vec<StepClass>,
     /// The words a goal's or an outcome's name never says: the names of
     /// the systems and packages the build uses.
@@ -179,9 +182,13 @@ impl Built {
             return;
         };
         let three = (self.stage_three.as_mut()).expect("stage 4 follows a clean stage 3");
+        for level in &mut three.levels {
+            level.charter = named.charters.remove(&level.id);
+        }
         for class in &mut three.classes {
             class.name = named.steps.remove(&class.id);
         }
+        let levels = jsonl::write(&three.levels);
         let classes = jsonl::write(&three.classes);
         let derived = &mut three.derived;
         let mut name = |id: &Id| named.names.remove(id);
@@ -208,6 +215,7 @@ impl Built {
         for (path, text) in STAGE_THREE.into_iter().zip(texts) {
             self.set(path, text);
         }
+        self.set("model/level.jsonl", levels);
         self.set("model/step_class.jsonl", classes);
         let (terms, anchors): (Vec<Term>, Vec<Anchor>) = named.terms.into_iter().unzip();
         self.set("model/term.jsonl", jsonl::write(&terms));
@@ -280,6 +288,7 @@ pub(crate) fn build(
             (ladder.filter(|_| !failed(&diagnostics))).map(|ladder| StageThree {
                 system,
                 derived,
+                levels: ladder.levels,
                 classes: ladder.classes,
                 barrier,
                 files,

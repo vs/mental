@@ -1,6 +1,6 @@
 # 9. Stage 4: what the LLM adds
 
-**Status: Decided** for the task protocol, the backends, ledger and cache, and for the three tasks of milestone 4 (owner choice, 2026-12-09) and the step task of milestone 6 (owner choice, 2026-12-12).
+**Status: Decided** for the task protocol, the backends, ledger and cache, and for the three tasks of milestone 4 (owner choice, 2026-12-09) and the step and charter tasks of milestone 6 (owner choice, 2026-12-12).
 
 ## 9.1 Tasks
 
@@ -10,8 +10,9 @@
 | **name** | entities, ports, state variables, predicates or moves, with their anchors and the glossary | a display name for each | the phrases of terms and code names it says are in what the record reads, writes or decides (**name truth**, F-L4) |
 | **summarize** | one provided port's full behavior: its nodes and edges, the predicates its nodes decide, and the anchors of the behavior and those predicates, with the glossary | **summary cases**, each case a guarded path over existing predicates and nodes | coverage (every reached node appears), guard algebra (cases cover everything and do not overlap), **summary agreement** with the full graph |
 | **step** | goal, outcome or activation step classes ([11.3](11-levels.md#113-step-classes-and-the-step-map)), each with its children's IDs and the changes it may make; the name each child already has, with its "so that" sentence when the child is a class; and the glossary | a verb-first **name** and a **so that** sentence for each class | name truth over the class's footprint; the **barrier**: a goal's or an outcome's name and sentence say no system or package the project uses |
+| **charter** | one level's record ([11.2](11-levels.md#112-kinds-of-level-and-their-closing-rules)); its classes, each with its name, and its "so that" sentence when the class is a step class: the moves of the move level, the step classes of each other level; and the glossary | the level's **readers** and the one **question** it answers them | each has an ASCII letter |
 
-A step class is asked once each of its children has a name: an activation class after its moves, a goal after its activation classes, an outcome after its goals, so its task shows the names it is made of. An activation class with no children, which makes no move, is asked with the names. Moves keep the names the name task gives them and are not asked again.
+A step class is asked once each of its children has a name: an activation class after its moves, a goal after its activation classes, an outcome after its goals, so its task shows the names it is made of. An activation class with no children, which makes no move, is asked with the names. Moves keep the names the name task gives them and are not asked again. A level's charter is asked once each of its classes has a name, so its task shows them: the move level's after the names of its moves, each other level's after its step classes'. A level with no class, such as the activation level of a project whose entry points make no move, is asked with the names.
 
 A task shows an anchor without its line numbers, so code added above a behavior doesn't change its summary's key. A summary task doesn't yet get the summaries of the handlers it calls: report-jobs has no calls between handlers, and they come with the first fixture that has some.
 
@@ -40,7 +41,7 @@ A term and a name are checked on their own:
 | Check | Rule |
 |---|---|
 | Vocabulary | a term has an ASCII letter, and no two terms give the same slug; its quote, less one trailing newline, is whole lines of the file it names, and its anchor is the quote's first match there |
-| Names | a name has an ASCII letter; each phrase of a term or of a code name that the name says, and that some record's footprint holds, is held by the record's footprint; for a step class, the name, not its "so that" sentence |
+| Names | a name has an ASCII letter, as do a charter's readers and question; each phrase of a term or of a code name that the name says, and that some record's footprint holds, is held by the record's footprint; for a step class, the name, not its "so that" sentence |
 | Barrier | a goal's or an outcome's name and "so that" sentence say no barrier word: the code name of a system entity, such as `db`, or the name of a package a pack of the build covers, such as `celery` or `sqlalchemy`. An activation's may |
 
 A word is a `-`-separated part of a slug, and a phrase is the slug of a term or a code name. A name says a phrase when the phrase's words stand in a row in the name's slug, so the code name `updated-at` makes neither "at" nor "updated" a checked word on its own. A footprint holds a phrase when it has every word of it. A phrase no record's footprint holds can't be checked, so it passes: the term "queue" in "Queue a new report". Words match whole: there is no stemming, so "orders" does not match "order". The code names are those of the stores, the fields (by their state variables' slugs) and the ports. A provided port's code name is its own slug; a required port's is the store or configuration it reaches, the provided ports of the entry it starts, or the literal it names. A record's **footprint** is the words of its own ID and of what it touches:
@@ -69,6 +70,7 @@ A failed check produces a **repair** task naming exactly what failed. A call tha
 | `name-unchecked` | the record |
 | `summary-unchecked` | the behavior |
 | `step-unchecked` | the step class |
+| `charter-unchecked` | the level |
 
 A stage 4 is written whole or not at all: the build never writes a model with the LLM parts missing. Nothing is lost, since accepted answers stay in the cache.
 

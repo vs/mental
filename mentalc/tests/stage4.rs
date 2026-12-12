@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 
 use mental_extract::Mechanical;
 use mental_model::{
-    Anchor, ClassOn, Code, Entity, EntityKind, Id, Name, StepClass, StepName, Summary, Term, jsonl,
+    Anchor, Charter, ClassOn, Code, Entity, EntityKind, Id, Level, LevelKind, Name, StepClass,
+    StepName, Summary, Term, jsonl,
 };
 use mentalc::backend::{Attempt, Backend, BackendError, Outcome, Replay};
 use mentalc::cache::Cache;
@@ -24,8 +25,8 @@ use tempfile::TempDir;
 
 const GET_REPORT: &str = "reports/api/beh:get-report";
 /// Every task of report-jobs' stage 4, a repair not counted: the
-/// vocabulary, 53 names, 6 summaries and 16 step names.
-const TASKS: usize = 76;
+/// vocabulary, 53 names, 6 summaries, 16 step names and 4 charters.
+const TASKS: usize = 80;
 
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs")
@@ -110,6 +111,20 @@ fn classes(derived: &Mechanical) -> Vec<StepClass> {
     classes
 }
 
+/// report-jobs' levels as stage 6 gives them, without charters, but the
+/// goal and outcome levels when `derived` has no state variable.
+fn levels(derived: &Mechanical) -> Vec<Level> {
+    let mut levels: Vec<Level> = reference("level.jsonl");
+    levels.retain(|level| {
+        matches!(level.kind, LevelKind::Activation | LevelKind::Move)
+            || !derived.state_vars.is_empty()
+    });
+    for level in &mut levels {
+        level.charter = None;
+    }
+    levels
+}
+
 /// The words report-jobs' goal and outcome names never say: its
 /// database's, and the name of each package its packs cover.
 fn barrier() -> BTreeSet<String> {
@@ -136,6 +151,7 @@ fn stage(derived: &Mechanical) -> Stage4 {
     Stage4::new(
         &id("reports"),
         derived,
+        &levels(derived),
         &classes(derived),
         &barrier(),
         &files(),
@@ -308,6 +324,15 @@ fn reference_finished() -> Finished {
         .into_iter()
         .map(|class| (class.id, class.name.expect("the reference names it")))
         .collect();
+    let charters: BTreeMap<Id, Charter> = (reference::<Level>("level.jsonl"))
+        .into_iter()
+        .map(|level| {
+            (
+                level.id,
+                level.charter.expect("the reference gives it a charter"),
+            )
+        })
+        .collect();
     let anchors: BTreeMap<Id, Anchor> = (reference::<Anchor>("anchors.jsonl").into_iter())
         .map(|anchor| (anchor.id.clone(), anchor))
         .collect();
@@ -321,6 +346,7 @@ fn reference_finished() -> Finished {
         names,
         summaries,
         steps,
+        charters,
         terms,
         warnings: Vec::new(),
     }
@@ -331,6 +357,7 @@ fn assert_finished(ran: &Ran, expected: &Finished) {
     assert_eq!(finished.names, expected.names);
     assert_eq!(finished.summaries, expected.summaries);
     assert_eq!(finished.steps, expected.steps);
+    assert_eq!(finished.charters, expected.charters);
     assert_eq!(finished.terms, expected.terms);
     assert_eq!(finished.warnings, expected.warnings);
 }
@@ -593,6 +620,12 @@ fn the_ledger_has_a_line_per_call_and_every_call_field_names_an_answer_in_it() {
                 .map(|summary| summary.call.as_str()),
         )
         .chain(finished.steps.values().map(|step| step.call.as_str()))
+        .chain(
+            finished
+                .charters
+                .values()
+                .map(|charter| charter.call.as_str()),
+        )
         .chain(finished.terms.iter().map(|(term, _)| term.call.as_str()));
     for call in calls {
         assert!(
@@ -649,8 +682,9 @@ fn a_failed_cache_write_exits_2_and_a_rerun_asks_once_more() {
 }
 
 /// report-jobs' stage 3 cut down to the behavior of `GET /reports/{id}`
-/// and the one predicate it decides, so its stage 4 is three calls in two
-/// rounds: the vocabulary, then the predicate's name and the summary; with
+/// and the one predicate it decides, so its stage 4 is five calls in two
+/// rounds: the vocabulary, then the predicate's name, the summary and the
+/// charters of the activation and move levels, which hold no class; with
 /// no port, it has no step class.
 fn get_report_alone() -> Mechanical {
     let mut derived = derived();
@@ -777,7 +811,7 @@ fn r5_every_failed_call_is_repaired_or_reported() {
     let mut clean_backend = Scripted::right();
     let clean = build(clean_dir.path(), &derived, Some(&mut clean_backend)).unwrap();
     let expected = clean.outcome.as_ref().expect("every answer passes");
-    assert_eq!((clean.asked.calls, clean.asked.repairs), (3, 0));
+    assert_eq!((clean.asked.calls, clean.asked.repairs), (5, 0));
     for k in 1..=clean.asked.calls {
         let mental = TempDir::new().unwrap();
         let mut refused = Countdown::new(k, Failing::Attempt);
@@ -839,9 +873,9 @@ fn r5_every_failed_call_is_repaired_or_reported() {
 
 /// The calls of a build of report-jobs that packs its 53 names and its
 /// step names 25 to a call: the vocabulary, three packs of names, the 6
-/// summaries and a pack of step names in each of the four rounds that
-/// name step classes.
-const PACKED_CALLS: usize = 1 + 3 + 6 + 4;
+/// summaries, a pack of step names in each of the four rounds that name
+/// step classes, and the 4 charters.
+const PACKED_CALLS: usize = 1 + 3 + 6 + 4 + 4;
 
 /// Review Focus 3, end to end: a packed answer missing one name has only
 /// that name repaired; its neighbors are accepted, and cached, by the

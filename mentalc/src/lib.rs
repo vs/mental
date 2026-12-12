@@ -176,6 +176,7 @@ fn task(
         Stage4::new(
             &three.system,
             &three.derived,
+            &three.levels,
             &three.classes,
             &three.barrier,
             &three.files,
@@ -262,6 +263,7 @@ fn stage_four(
     let stage = Stage4::new(
         &three.system,
         &three.derived,
+        &three.levels,
         &three.classes,
         &three.barrier,
         &three.files,

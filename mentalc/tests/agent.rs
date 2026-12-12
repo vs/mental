@@ -54,17 +54,19 @@ fn install_click(dir: &TempDir) {
     fs::write(dist_info.join("RECORD"), record.join("\n")).expect("site-packages is writable");
 }
 
-/// The answers to [`importing_os`]'s three tasks, as replay lines.
-const ANSWERS: [&str; 3] = [
+/// The answers to [`importing_os`]'s five tasks, as replay lines.
+const ANSWERS: [&str; 5] = [
     r#"{"role":"vocabulary","subject":["reports"],"answer":{"terms":[]}}"#,
     r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
     r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
+    r#"{"role":"charter","subject":["reports/level:activation"],"answer":{"readers":"Developers","question":"How does each service handle one call?"}}"#,
+    r#"{"role":"charter","subject":["reports/level:move"],"answer":{"readers":"Developers chasing a concurrency problem","question":"Which changes to shared state can run at once?"}}"#,
 ];
 
 /// A copy of report-jobs with one file, which imports from the standard
-/// library and registers a command, so stage 4 asks the vocabulary and the
-/// names of its service and entry point; its `answers.jsonl` holds
-/// [`ANSWERS`].
+/// library and registers a command, so stage 4 asks the vocabulary, the
+/// names of its service and entry point and the charters of its activation
+/// and move levels; its `answers.jsonl` holds [`ANSWERS`].
 fn importing_os() -> TempDir {
     let dir = report_jobs();
     install_click(&dir);
@@ -309,7 +311,7 @@ fn submitting_the_reference_answers_one_by_one_then_building_matches_replay() {
     assert_eq!(built.status.code(), Some(0), "{stdout}");
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 3, from the cache 3, calls 0, repairs 0, tokens 0, cost $0.00\n"
+            "stage 4: tasks 5, from the cache 5, calls 0, repairs 0, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );
@@ -328,7 +330,7 @@ fn submitting_the_reference_answers_one_by_one_then_building_matches_replay() {
         .iter()
         .map(|line| line["backend"].clone())
         .collect();
-    assert_eq!(backends, ["agent"; 3]);
+    assert_eq!(backends, ["agent"; 5]);
 }
 
 #[test]
@@ -641,7 +643,7 @@ fn building_with_a_task_open_names_task_next() {
     let output = mentalc(&dir, &["build", "--llm", "agent"])
         .output()
         .unwrap();
-    assert_exit_2(&output, &["2 tasks of stage 4 are open"]);
+    assert_exit_2(&output, &["4 tasks of stage 4 are open"]);
 }
 
 /// A failed answer the ledger names, which is gone from `answers/`, stops

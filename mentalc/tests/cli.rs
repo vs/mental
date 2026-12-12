@@ -401,9 +401,17 @@ fn answers(dir: &TempDir, answers: &[&str]) {
 /// An empty vocabulary, which passes its checks: no term is required.
 const NO_TERMS: &str = r#"{"role":"vocabulary","subject":["reports"],"answer":{"terms":[]}}"#;
 
+/// The charters of the activation and move levels, which every model with
+/// an entry point has.
+const CHARTERS: [&str; 2] = [
+    r#"{"role":"charter","subject":["reports/level:activation"],"answer":{"readers":"Developers","question":"How does each service handle one call?"}}"#,
+    r#"{"role":"charter","subject":["reports/level:move"],"answer":{"readers":"Developers chasing a concurrency problem","question":"Which changes to shared state can run at once?"}}"#,
+];
+
 /// A copy of report-jobs with an environment and one file, which imports
 /// from the standard library and registers a command, so the unit has an
-/// entry point, and the answers that name its service and entry point.
+/// entry point, and the answers that name its service and entry point and
+/// write its levels' charters.
 fn importing_os() -> TempDir {
     let dir = report_jobs();
     sync(&dir);
@@ -413,14 +421,12 @@ fn importing_os() -> TempDir {
         "import os\nfrom click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run():\n    pass\n",
     )
     .expect("`src/` is writable");
-    answers(
-        &dir,
-        &[
-            NO_TERMS,
-            r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
-            r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
-        ],
-    );
+    let lines = [
+        NO_TERMS,
+        r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
+        r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
+    ];
+    answers(&dir, &[&lines[..], &CHARTERS[..]].concat());
     dir
 }
 
@@ -698,7 +704,7 @@ fn a_cached_answer_failing_on_changed_code_is_noted_and_asked_again() {
     );
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 3, from the cache 2, calls 1, repairs 0, tokens 0, cost $0.00\n"
+            "stage 4: tasks 5, from the cache 4, calls 1, repairs 0, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );
@@ -852,7 +858,7 @@ fn a_cached_build_needs_no_claude() {
     assert!(output.status.success(), "{stdout}{stderr}");
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 3, from the cache 3, calls 0, repairs 0, tokens 0, cost $0.00\n"
+            "stage 4: tasks 5, from the cache 5, calls 0, repairs 0, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );
@@ -906,14 +912,16 @@ fn claude_result(answer: &str) -> String {
 
 /// The default backend answers through `claude`, by the schema each call
 /// is held to: the vocabulary in one call, the unit's two names packed
-/// into another.
+/// into another, and each level's charter in one of its own.
 #[cfg(unix)]
 #[test]
 fn a_build_answers_through_claude_packing_the_names() {
     let dir = importing_os();
     let names = r#"{"names":[{"id":"reports/command","text":"Command"},{"id":"reports/command/port:run","text":"Run"}]}"#;
+    let charter = r#"{"readers":"Developers","question":"How does the command run?"}"#;
     let script = format!(
-        "cat >/dev/null\ncase \"$*\" in\n*'\"names\"'*) printf '%s' '{}' ;;\n*) printf '%s' '{}' ;;\nesac",
+        "cat >/dev/null\ncase \"$*\" in\n*'\"readers\"'*) printf '%s' '{}' ;;\n*'\"names\"'*) printf '%s' '{}' ;;\n*) printf '%s' '{}' ;;\nesac",
+        claude_result(charter),
         claude_result(names),
         claude_result(r#"{"terms":[]}"#)
     );
@@ -923,12 +931,13 @@ fn a_build_answers_through_claude_packing_the_names() {
     assert!(output.status.success(), "{stdout}{stderr}");
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 3, from the cache 0, calls 2, repairs 0, tokens 30, cost $1.00\n"
+            "stage 4: tasks 5, from the cache 0, calls 4, repairs 0, tokens 60, cost $2.00\n"
         ),
         "{stdout}"
     );
     assert!(written(&dir, "model/entity.jsonl").contains(r#""name":{"text":"Command""#));
     assert!(written(&dir, "model/port.jsonl").contains(r#""name":{"text":"Run""#));
+    assert!(written(&dir, "model/level.jsonl").contains(r#""charter":{"readers":"Developers""#));
 }
 
 /// A `claude` that is not signed in stops the build with exit 2 and the
@@ -1205,7 +1214,8 @@ const STORING_JOB_NAMES: [&str; 8] = [
 const STORING_JOB_SUMMARY: &str = r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[{"name":"job found","guard":"reports/command/pred:main-run-condition-job-is-not-none","reaches":["reports/command/beh:run/n:callee-s-get","reports/command/beh:run/n:condition-job-is-not-none","reports/command/beh:run/n:write-receiver-job-status","reports/command/beh:run/n:callee-s-commit"]},{"name":"no job","guard":"","reaches":["reports/command/beh:run/n:callee-s-get","reports/command/beh:run/n:condition-job-is-not-none","reports/command/beh:run/n:callee-s-commit"]}]}}"#;
 
 /// A copy of report-jobs whose command stores a job's status through
-/// `sqlalchemy`, with the answers that name and summarize its records.
+/// `sqlalchemy`, with the answers that name and summarize its records and
+/// write its levels' charters.
 fn storing_job() -> TempDir {
     let dir = report_jobs();
     sync(&dir);
@@ -1226,7 +1236,7 @@ fn storing_job() -> TempDir {
     )
     .expect("`src/` is writable");
     let lines = [NO_TERMS, STORING_JOB_SUMMARY];
-    answers(&dir, &[&lines[..], &STORING_JOB_NAMES[..]].concat());
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES, &CHARTERS].concat());
     dir
 }
 
@@ -1275,8 +1285,8 @@ fn a_stored_class_takes_the_databases_default_level() {
 
 /// [`storing_job`]'s status is a column with no enum, so no variable has a
 /// machine and the model has no subject: the build succeeds with the
-/// activation and move levels and warns that goals and outcomes need a
-/// status field with an enum.
+/// activation and move levels, each with its charter, and warns that
+/// goals and outcomes need a status field with an enum.
 #[test]
 fn a_build_with_no_subject_warns() {
     let dir = storing_job();
@@ -1295,8 +1305,13 @@ fn a_build_with_no_subject_warns() {
     assert_eq!(codes, [Code::LevelsNoSubject]);
     assert_eq!(
         written(&dir, "model/level.jsonl"),
-        "{\"id\":\"reports/level:activation\",\"kind\":\"activation\"}\n\
-         {\"id\":\"reports/level:move\",\"kind\":\"move\"}\n"
+        "{\"id\":\"reports/level:activation\",\"kind\":\"activation\",\"charter\":\
+         {\"readers\":\"Developers\",\"question\":\"How does each service handle one call?\",\
+         \"call\":\"22e4eb2e31c050cb3ab8fb15a912ca61a54dc7f161656675f08f9a6372c28502\"}}\n\
+         {\"id\":\"reports/level:move\",\"kind\":\"move\",\"charter\":\
+         {\"readers\":\"Developers chasing a concurrency problem\",\
+         \"question\":\"Which changes to shared state can run at once?\",\
+         \"call\":\"b1c4c6316cf8c0b121dadd28d0b2710d7a99b863cf0c39b35a7ee31d32cc446e\"}}\n"
     );
 }
 
@@ -1369,14 +1384,14 @@ fn a_move_in_a_handler_no_path_enters_builds() {
     .expect("`src/` is writable");
     let summary = r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[{"name":"run","guard":"","reaches":["reports/command/beh:run/n:callee-s-get"]}]}}"#;
     let lines = [NO_TERMS, summary];
-    answers(&dir, &[&lines[..], &STORING_JOB_NAMES[..]].concat());
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES, &CHARTERS].concat());
     assert_cmd_snapshot!(mentalc(&dir, &REPLAY), @"
     success: true
     exit_code: 0
     ----- stdout -----
     warning[levels-no-subject]: no state variable has a lifecycle machine, so the model has no goal or outcome level: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes; add one, or go on with the activation and move levels
     wrote .mental/ (build units: 1, pins: 40, sites: 17: resolved 3, external 14, unresolved 0; facts: entries 1, effects 3, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 1, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 0, behaviors 1, moves 1, wires 0, actors 1, levels 2, step classes 1)
-    stage 4: tasks 8, from the cache 0, calls 8, repairs 0, tokens 0, cost $0.00
+    stage 4: tasks 10, from the cache 0, calls 10, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
     ");
@@ -1403,7 +1418,7 @@ fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
     let wrong =
         r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[]}}"#;
     let lines = [NO_TERMS, wrong];
-    answers(&dir, &[&lines[..], &STORING_JOB_NAMES[..]].concat());
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES, &CHARTERS].concat());
     let output = mentalc(&dir, &REPLAY).output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(1), "{stdout}");
@@ -1415,7 +1430,7 @@ fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
     );
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 9, from the cache 0, calls 12, repairs 3, tokens 0, cost $0.00\n"
+            "stage 4: tasks 11, from the cache 0, calls 14, repairs 3, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );

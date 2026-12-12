@@ -46,7 +46,8 @@ pub enum Check {
     /// A term has an ID, and its quote stands in its file as whole lines.
     Vocabulary,
     /// A name's words that are terms or code names belong to what its
-    /// record touches.
+    /// record touches; a name, and a charter's readers and question, hold
+    /// an ASCII letter.
     Names,
     /// A goal's or an outcome's name and purpose say no system or package
     /// the project uses.

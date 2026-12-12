@@ -4,22 +4,24 @@ use mental_extract::Mechanical;
 use std::collections::BTreeMap;
 
 use mental_model::{
-    Anchor, Behavior, Code, Diagnostic, Id, Kind, Lines, Name, Predicate, StepClass, StepName,
-    Summary, Term, jsonl,
+    Anchor, Behavior, Charter, Code, Diagnostic, Id, Kind, Level, Lines, Name, Predicate,
+    StepClass, StepName, Summary, Term, jsonl,
 };
 use proptest::prelude::*;
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
-use super::answer::{NamesAnswer, StepAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
+use super::answer::{
+    CharterAnswer, NamesAnswer, StepAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer,
+};
 use super::checks::tests::{
     SOURCES, derived, id, reference_answers, reference_records, reference_terms,
 };
 use super::checks::{Check, Failure, check_summary};
 use super::schema::schema;
 use super::task::{
-    LOCK, Named, Role, Task, key, render_names, render_repair, render_steps, render_summary,
-    render_vocabulary, template,
+    LOCK, Named, Role, Task, key, render_charter, render_names, render_repair, render_steps,
+    render_summary, render_vocabulary, template,
 };
 use super::{Asker, Finished, Stage4};
 use crate::backend::Line;
@@ -29,12 +31,14 @@ const ANCHORS: &str = include_str!("../../../examples/report-jobs/model/anchors.
 const TERMS: &str = include_str!("../../../examples/report-jobs/model/term.jsonl");
 const README: &str = include_str!("../../../examples/report-jobs/README.md");
 const STEP_CLASSES: &str = include_str!("../../../examples/report-jobs/model/step_class.jsonl");
-const TEMPLATES: [(&str, &str); 6] = [
+const LEVELS: &str = include_str!("../../../examples/report-jobs/model/level.jsonl");
+const TEMPLATES: [(&str, &str); 7] = [
     ("system.md", include_str!("../../prompts/system.md")),
     ("vocabulary.md", include_str!("../../prompts/vocabulary.md")),
     ("name.md", include_str!("../../prompts/name.md")),
     ("summarize.md", include_str!("../../prompts/summarize.md")),
     ("step.md", include_str!("../../prompts/step.md")),
+    ("charter.md", include_str!("../../prompts/charter.md")),
     ("repair.md", include_str!("../../prompts/repair.md")),
 ];
 
@@ -65,6 +69,15 @@ fn classes() -> Vec<StepClass> {
         class.name = None;
     }
     classes
+}
+
+/// report-jobs' levels as stage 6 gives them, without charters.
+fn levels() -> Vec<Level> {
+    let mut levels: Vec<Level> = jsonl::read(LEVELS).unwrap();
+    for level in &mut levels {
+        level.charter = None;
+    }
+    levels
 }
 
 /// The words report-jobs' goal and outcome names never say: its
@@ -151,6 +164,7 @@ fn every_schema_requires_every_field_and_has_no_integer() {
         schema::<NamesAnswer>(),
         schema::<SummaryAnswer>(),
         schema::<StepAnswer>(),
+        schema::<CharterAnswer>(),
     ];
     for schema in &schemas {
         assert_restricted(schema);
@@ -333,6 +347,7 @@ fn each_role_is_logged_with_its_templates_lock_line() {
         Role::Name,
         Role::Summarize,
         Role::Step,
+        Role::Charter,
         Role::Repair,
     ];
     let lines: Vec<String> = roles.into_iter().map(locked).collect();
@@ -507,7 +522,7 @@ fn a_names_answer_reads_each_name() {
 }
 
 /// A right answer of each kind and the path of an object in it.
-const ANSWERS: [(&str, &str); 4] = [
+const ANSWERS: [(&str, &str); 5] = [
     (
         r#"{"cases":[{"name":"n","guard":"","reaches":[]}]}"#,
         "/cases/0",
@@ -521,10 +536,11 @@ const ANSWERS: [(&str, &str); 4] = [
         r#"{"names":[{"id":"i","text":"t","so_that":"s"}]}"#,
         "/names/0",
     ),
+    (r#"{"readers":"r","question":"q"}"#, ""),
 ];
-const FIELDS: [&str; 13] = [
+const FIELDS: [&str; 15] = [
     "cases", "name", "guard", "reaches", "terms", "term", "sense", "path", "quote", "names", "id",
-    "text", "so_that",
+    "text", "so_that", "readers", "question",
 ];
 
 /// Whether `answer` reads as the answer of its kind, the kind of
@@ -534,7 +550,8 @@ fn reads(kind: usize, answer: Value) -> bool {
         0 => serde_json::from_value::<SummaryAnswer>(answer).is_ok(),
         1 => serde_json::from_value::<VocabularyAnswer>(answer).is_ok(),
         2 => serde_json::from_value::<NamesAnswer>(answer).is_ok(),
-        _ => serde_json::from_value::<StepAnswer>(answer).is_ok(),
+        3 => serde_json::from_value::<StepAnswer>(answer).is_ok(),
+        _ => serde_json::from_value::<CharterAnswer>(answer).is_ok(),
     }
 }
 
@@ -547,7 +564,7 @@ fn json_value() -> impl Strategy<Value = Value> {
     ];
     leaf.prop_recursive(4, 32, 4, |inner| {
         let key =
-            "(cases|terms|names|name|guard|reaches|term|sense|path|quote|id|text|so_that|[a-z]{1,3})";
+            "(cases|terms|names|name|guard|reaches|term|sense|path|quote|id|text|so_that|readers|question|[a-z]{1,3})";
         prop_oneof![
             prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
             prop::collection::btree_map(key, inner, 0..4)
@@ -559,7 +576,7 @@ fn json_value() -> impl Strategy<Value = Value> {
 proptest! {
     #[test]
     fn any_json_reads_as_an_answer_or_fails_without_panicking(
-        kind in 0..4usize,
+        kind in 0..5usize,
         answer in json_value(),
     ) {
         reads(kind, answer);
@@ -567,7 +584,7 @@ proptest! {
 
     #[test]
     fn an_unknown_field_is_always_turned_down(
-        kind in 0..4usize,
+        kind in 0..5usize,
         field in "[a-z_]{1,8}",
         nested: bool,
     ) {
@@ -586,6 +603,7 @@ fn stage() -> Stage4 {
     Stage4::new(
         &id("reports"),
         &anchored(),
+        &levels(),
         &classes(),
         &barrier(),
         &files(),
@@ -737,8 +755,8 @@ fn the_second_round_holds_every_name_and_every_summary() {
 }
 
 /// Every round answered from `answers.jsonl` passes its checks the first
-/// time, and stage 4 gives the names, summaries and terms the reference
-/// holds, each term with its anchor.
+/// time, and stage 4 gives the names, summaries, step names, charters and
+/// terms the reference holds, each term with its anchor.
 #[test]
 fn r5_the_reference_answers_pass_and_give_the_reference_records() {
     let finished = finish_rightly(stage()).unwrap();
@@ -775,6 +793,15 @@ fn r5_the_reference_answers_pass_and_give_the_reference_records() {
         })
         .collect();
     assert_eq!(finished.steps, steps);
+    let charters: BTreeMap<Id, Charter> = (jsonl::read::<Level>(LEVELS).unwrap().into_iter())
+        .map(|level| {
+            let charter = level
+                .charter
+                .expect("the reference gives every level a charter");
+            (level.id, charter)
+        })
+        .collect();
+    assert_eq!(finished.charters, charters);
     let anchors: BTreeMap<Id, Anchor> = (jsonl::read::<Anchor>(ANCHORS).unwrap().into_iter())
         .map(|anchor| (anchor.id.clone(), anchor))
         .collect();
@@ -1177,14 +1204,14 @@ fn a_stage_with_nothing_to_name_or_summarize_asks_nothing() {
     derived.predicates.clear();
     derived.moves.clear();
     let barrier = BTreeSet::new();
-    let summarized = Stage4::new(&id("reports"), &derived, &[], &barrier, &files(), None);
+    let summarized = Stage4::new(&id("reports"), &derived, &[], &[], &barrier, &files(), None);
     assert_eq!(summarized.ready_tasks().len(), 1);
     derived.behaviors.clear();
-    let stage = Stage4::new(&id("reports"), &derived, &[], &barrier, &files(), None);
+    let stage = Stage4::new(&id("reports"), &derived, &[], &[], &barrier, &files(), None);
     assert_eq!(stage.ready_tasks(), []);
     let finished = stage.finish(Asker::Build).unwrap();
     assert!(finished.names.is_empty() && finished.summaries.is_empty());
-    assert!(finished.steps.is_empty());
+    assert!(finished.steps.is_empty() && finished.charters.is_empty());
     assert_eq!(finished.terms, []);
 }
 
@@ -1337,6 +1364,10 @@ const CREATE_REPORT_COMMIT: &str =
 const GET_REPORT_GOAL: &str = "reports/level:goal/class:client-api-get-report";
 const CREATE_REPORT_GOAL: &str = "reports/level:goal/class:client-api-create-report";
 const DONE: &str = "reports/level:outcome/class:report-status-done";
+const OUTCOME_LEVEL: &str = "reports/level:outcome";
+const GOAL_LEVEL: &str = "reports/level:goal";
+const ACTIVATION_LEVEL: &str = "reports/level:activation";
+const MOVE_LEVEL: &str = "reports/level:move";
 
 /// Stage 4 of report-jobs answered rightly, round by round, until the
 /// round that first asks about `subject`.
@@ -1410,10 +1441,12 @@ fn step_task_lists_a_class_with_its_children_s_names() {
 /// A class's unit opens in the round after its last child is named: the
 /// activations that close no move with the names, the others and the goal
 /// whose one activation closes none after their moves, the other goals
-/// after their activations, and the outcomes after their goals. Each unit
-/// is asked once, so a move named in the names round is never asked again.
+/// after their activations, and the outcomes after their goals. A level's
+/// charter opens in the round after its last class is named, the move
+/// level's after the names. Each unit is asked once, so a move named in
+/// the names round is never asked again.
 #[test]
-fn step_units_open_after_their_children_are_named() {
+fn step_and_charter_units_open_after_what_they_hold_is_named() {
     let mut stage = stage();
     let mut rounds: Vec<BTreeSet<String>> = Vec::new();
     let mut asked: Vec<Id> = Vec::new();
@@ -1422,8 +1455,8 @@ fn step_units_open_after_their_children_are_named() {
         if round.is_empty() {
             break;
         }
-        let steps = (round.iter()).filter(|task| task.role == Role::Step);
-        rounds.push(steps.map(|task| task.subject[0].to_string()).collect());
+        let above = (round.iter()).filter(|task| matches!(task.role, Role::Step | Role::Charter));
+        rounds.push(above.map(|task| task.subject[0].to_string()).collect());
         for task in &round {
             asked.extend(task.subject.iter().cloned());
             stage.accept(task, &right(task));
@@ -1459,18 +1492,24 @@ fn step_units_open_after_their_children_are_named() {
             activation(&format!("{generate}2")),
             activation("worker-requeue-stuck-callee-s-commit"),
             goal("client-api-get-report"),
+            MOVE_LEVEL.to_owned(),
         ]
         .into(),
         [
-            "client-api-create-report",
-            "clock-scheduler-requeue-stuck",
-            "operator-command-retry",
+            goal("client-api-create-report"),
+            goal("clock-scheduler-requeue-stuck"),
+            goal("operator-command-retry"),
+            ACTIVATION_LEVEL.to_owned(),
         ]
-        .map(goal)
         .into(),
-        [DONE, "reports/level:outcome/class:report-status-failed"]
-            .map(str::to_owned)
-            .into(),
+        [
+            DONE,
+            "reports/level:outcome/class:report-status-failed",
+            GOAL_LEVEL,
+        ]
+        .map(str::to_owned)
+        .into(),
+        [OUTCOME_LEVEL.to_owned()].into(),
     ];
     assert_eq!(rounds, expected);
 }
@@ -1653,4 +1692,130 @@ fn step_names_are_packed_apart_from_names() {
         ]
     );
     assert_eq!(stage.pack(vec![create.clone()], 2), [create]);
+}
+
+/// The charter answer giving `readers` and `question`.
+fn charter(readers: &str, question: &str) -> Value {
+    json!({"readers": readers, "question": question})
+}
+
+/// The goal level's charter task shows the level and each goal class with
+/// the name and purpose its answer gave; the move level's shows each move
+/// with its name.
+#[test]
+fn charter_task_renders_its_level_s_kind_and_classes() {
+    let stage = asking(GOAL_LEVEL);
+    let levels = levels();
+    let level = (levels.iter())
+        .find(|level| level.id.as_str() == GOAL_LEVEL)
+        .unwrap();
+    let reference: Vec<StepClass> = jsonl::read(STEP_CLASSES).unwrap();
+    let named: Vec<Named> = (reference.iter())
+        .filter(|class| class.id.parent().as_ref() == Some(&level.id))
+        .map(|class| {
+            let name = class.name.as_ref().unwrap();
+            Named {
+                id: &class.id,
+                name: &name.text,
+                so_that: Some(&name.so_that),
+            }
+        })
+        .collect();
+    assert_eq!(named.len(), 4);
+    let task = ready(&stage, GOAL_LEVEL);
+    assert_eq!(task, render_charter(level, &named, &reference_terms()));
+    assert_eq!(
+        (task.role, task.key.as_str()),
+        (Role::Charter, key(&["charter", GOAL_LEVEL]).as_str())
+    );
+    assert!(
+        task.slice
+            .contains(r#"{"id":"reports/level:goal","kind":"goal"}"#)
+    );
+    assert!(task.slice.contains(
+        r#"{"id":"reports/level:goal/class:client-api-get-report","name":"Check on a report","so_that":"So that the client knows whether its report is ready."}"#
+    ));
+    insta::assert_snapshot!(rendered(&task));
+    let stage = asking(MOVE_LEVEL);
+    let task = ready(&stage, MOVE_LEVEL);
+    assert!(
+        task.slice
+            .contains(r#"{"id":"reports/level:move","kind":"move"}"#)
+    );
+    for made in &anchored().moves {
+        let name = reference_name(made.id.as_str());
+        let line = format!(r#"{{"id":"{}","name":"{name}"}}"#, made.id);
+        assert!(task.slice.contains(&line), "{}", task.slice);
+    }
+}
+
+/// F10: a charter whose question has no letter fails the names check and
+/// is asked again as its repair, whose right answer gives the charter.
+#[test]
+fn charter_with_an_empty_question_is_repaired() {
+    let mut stage = asking(MOVE_LEVEL);
+    let task = ready(&stage, MOVE_LEVEL);
+    let empty = charter("Developers chasing a concurrency problem", "");
+    let accepted = stage.accept(&task, &empty);
+    assert_eq!(accepted.items, []);
+    assert_eq!(
+        messages(&accepted.failures),
+        [format!(
+            "names: `{MOVE_LEVEL}`'s charter has no ASCII letter in its question; ask in words \
+             what the level answers"
+        )]
+    );
+    assert_eq!(accepted.failures[0].check, Check::Names);
+    let repair = ready(&stage, MOVE_LEVEL);
+    let rendered = render_repair(&task, &empty, &accepted.failures);
+    assert_eq!(
+        repair,
+        Task {
+            tries: 1,
+            ..rendered
+        }
+    );
+    let right = right(&repair);
+    let accepted = stage.accept(&repair, &right);
+    assert_eq!(accepted.items, [(task.key, right.clone())]);
+    let finished = finish_rightly(stage).unwrap();
+    let expected = Charter {
+        readers: right["readers"].as_str().unwrap().to_owned(),
+        question: right["question"].as_str().unwrap().to_owned(),
+        call: canonical(&right).1,
+    };
+    assert_eq!(finished.charters[&id(MOVE_LEVEL)], expected);
+}
+
+/// F10: a charter whose readers and question both fail is unchecked after
+/// its last repair, each failure said.
+#[test]
+fn charter_unchecked_after_three_repairs() {
+    let mut stage = asking(MOVE_LEVEL);
+    let wrong = charter("", "?");
+    let mut last = Vec::new();
+    for _ in 0..4 {
+        last = messages(&stage.accept(&ready(&stage, MOVE_LEVEL), &wrong).failures);
+    }
+    assert_eq!(
+        last,
+        [
+            format!(
+                "names: `{MOVE_LEVEL}`'s charter has no ASCII letter in its readers; say in \
+                 words who reads the level"
+            ),
+            format!(
+                "names: `{MOVE_LEVEL}`'s charter has no ASCII letter in its question; ask in \
+                 words what the level answers"
+            ),
+        ]
+    );
+    assert_eq!(
+        finish_rightly(stage).unwrap_err(),
+        [unchecked(
+            MOVE_LEVEL,
+            Code::CharterUnchecked,
+            &last.join("; ")
+        )]
+    );
 }

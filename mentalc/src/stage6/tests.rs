@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use mental_extract::{Facts, Mechanical};
 use mental_model::{
-    Behavior, Change, ClassOn, Code, Definition, Diagnostic, Entity, EntityKind, Id, LevelKind,
-    Lines, Location, Machine, Move, StepClass, Transition, TransitionFrom, Written,
+    Behavior, Change, ClassOn, Code, Definition, Diagnostic, Entity, EntityKind, Id, Level,
+    LevelKind, Lines, Location, Machine, Move, StepClass, Transition, TransitionFrom, Written,
     activation_order, jsonl,
 };
 use proptest::collection::{btree_set, vec};
@@ -1008,13 +1008,16 @@ fn generate_report_s_cases_make_one_class_per_move_sequence() {
     assert_eq!((expected.len(), cases), (3, 12));
 }
 
-/// Every level and class of report-jobs is the reference's.
+/// Every level and class of report-jobs is the reference's, without the
+/// charters and names stage 4 gives them.
 #[test]
 fn report_jobs_derives_its_reference_ladder() {
     let ladder = report_jobs_ladder();
-    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs/model");
-    let text = |name: &str| fs::read_to_string(model.join(name)).expect("the reference has it");
-    assert_eq!(jsonl::write(&ladder.levels), text("level.jsonl"));
+    let mut levels: Vec<Level> = reference("level.jsonl");
+    for level in &mut levels {
+        level.charter = None;
+    }
+    assert_eq!(jsonl::write(&ladder.levels), jsonl::write(&levels));
     assert_eq!(ladder.classes, reference_classes());
 }
 
