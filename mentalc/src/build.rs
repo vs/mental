@@ -221,7 +221,7 @@ pub(crate) fn build(
         let derived = (!failed(diagnostics.iter().chain(gaps))).then(|| {
             let system = (model.units[0].id.parent()).expect("a build unit is under its system");
             let (derived, linked, ladder, predicted) =
-                stages_three_to_six(&system, &found.files, &found.facts, &found.sites);
+                stages_three_five_six(&system, &found.files, &found.facts, &found.sites);
             anchors.extend(derived.anchors.iter().cloned());
             diagnostics.extend(predicted);
             (system, derived, linked, ladder, found.files)
@@ -347,7 +347,7 @@ fn stage_two_files(sites: &Sites, packs: &[PackUse], facts: &Facts) -> ([String;
 /// `facts`, `sites` and `files`, each a path and its text: their records,
 /// with what the checks predict from stage 3's and the errors of stage 6,
 /// which then has no ladder.
-fn stages_three_to_six(
+fn stages_three_five_six(
     system: &Id,
     files: &[(String, String)],
     facts: &Facts,
