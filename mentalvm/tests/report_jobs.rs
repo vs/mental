@@ -428,7 +428,9 @@ fn r7_claim_race_shows_at_the_goal_level() {
         let breach = lines.next().unwrap_or_default();
         assert!(
             breach.starts_with("  step ")
-                && breach.contains(&format!(" fails the run check: {transition} is in no ")),
+                && breach.contains(&format!(
+                    " fails the run check: {transition} is in no outcome class "
+                )),
             "{folded}"
         );
         let moves: Vec<&str> = lines.filter(|line| line.starts_with("    move ")).collect();
@@ -447,13 +449,12 @@ fn r7_claim_race_shows_at_the_goal_level() {
                 line.contains(r#" callee-s-commit-0 "Claim a pending report as running": "#)
             })
             .collect();
-        let overwritten = (claims.iter()).position(|claim| claim.contains(" read->overwrite "));
-        let breaking =
-            (claims.iter()).position(|claim| claim.contains(&format!("; {transition} <- ")));
+        let breaking = (claims.iter())
+            .position(|claim| claim.contains(&format!("; {transition} <- ")))
+            .unwrap_or_else(|| panic!("no claim makes {transition}: {folded}"));
         assert!(
-            overwritten
-                .zip(breaking)
-                .is_some_and(|(one, other)| one != other),
+            (claims.iter().enumerate())
+                .any(|(at, claim)| at != breaking && claim.contains(" read->overwrite ")),
             "{folded}"
         );
     }
