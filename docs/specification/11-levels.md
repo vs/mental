@@ -41,7 +41,7 @@ Each upper class lists the lower classes it is made of as its `children`, and it
 
 A move that writes nothing in the **cone of influence** of the subjects, by a write or by a transition it makes, is **support**: listed as `support` on the move level and in no activation class. A move that makes a subject's transition is in the cone, as an insert whose status comes from a column default is. The cone is the least set of state variables that holds every subject and each variable a behavior tests when it writes one of the set, or sends, through wires, to a behavior that does. Support never drops a write that matters, as the cone over-approximates. With no subject there is no cone, and no move is support.
 
-Step classes are derived statically from behaviors and machines; `mentalc` does not run the model. Whether the static derivation matches cutting explored runs is experiment L7.
+Step classes are derived statically from behaviors and machines; `mentalc` does not run the model. Whether the static derivation matches cutting explored runs is experiment L7: on report-jobs, every cut instance falls in a static class, and only the operator's retry commit is unreached ([F-V1, F-V2](../findings.md#v-cut-runs-against-static-classes-experiment-l7)).
 
 ## 11.4 The LLM's part and the checks
 
