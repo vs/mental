@@ -29,8 +29,8 @@ Each task depends on the one before it, except Task 7, which needs only Tasks 1â
 - **Changes:** a transition is (state variable, from, to); a move's changes are its machines' transitions whose `by` effect one of its nodes stands for; an upper class's are the union of its children's.
 - **Cap:** 64 activation classes per port. 65 fails with `levels-too-many-classes`.
 - **Diagnostic codes:** `levels-too-many-classes`, `step-unchecked`, `charter-unchecked` and `group-unchecked` are errors; `levels-no-subject` is a warning. `REPAIRS = 3` as today.
-- **Exit codes** (as today): 0 clean or the map holds; 1 a violation, a run check or map check failure, or `bound exceeded`; 2 an input or usage error, a dangling ladder reference, or a level the model lacks.
-- **Errors:** every error names the file, line and field, and says how to proceed (`fail-fast`). `expect` only for an invariant, with a message naming it. Coverage (every move is in an activation class or is support) is an asserted invariant, not a diagnostic.
+- **Exit codes** (as today): 0 clean or the map holds; 1 a violation, a run check or map check failure, or `bound exceeded`; 2 an input or usage error, a dangling ladder reference, a move a path reaches that no class or support list names, or a level the model lacks.
+- **Errors:** every error names the file, line and field, and says how to proceed (`fail-fast`). `expect` only for an invariant, with a message naming it. Coverage (every move whose closing node a path from its behavior's start reaches is in an activation class or is support) is an asserted invariant, not a diagnostic.
 - **Crate graph:** `mentalvm` depends on `model` only; file and stdio access stay in `mentalvm/src/cli.rs` and `main.rs`. Stage 6 is pure.
 - **Test names:** a test that covers R7 starts with `r7_`; L7's starts with `l7_`. Unit tests sit in a `tests.rs` beside their module. Every changed line and branch is covered (CI needs 100% diff coverage).
 - **Snapshots:** updated with `cargo insta test --accept` or `cargo insta accept` (verified: `cargo insta --version` prints `cargo-insta 1.49.0`, pinned in `mise.toml`), never edited by hand.
@@ -226,10 +226,10 @@ None.
 - **Steps:**
   1. **Write the corpus level files by hand,** by stage 6's rules, for every corpus model.
   2. **Write the tests:**
-     - `load/tests.rs` (F13), one case each: a class child that dangles; an upper reference (port, actor, var) that dangles; a move no class or support list names. Each a `LoadError` naming `model/step_class.jsonl` or `model/level.jsonl`, the line, the field, and "run `mentalc build`". `cli.rs`: `search_on_a_dangling_ladder_exits_2_naming_the_file_and_the_fix`.
+     - `load/tests.rs` (F13), one case each: a class child that dangles; an upper reference (port, actor, var) that dangles; a move a path reaches that no class or support list names, each a `LoadError` naming `model/step_class.jsonl` or `model/level.jsonl`, the line, the field, and "run `mentalc build`"; and a move no path from its behavior's start reaches, in no class or support list, loads. `cli.rs`: `search_on_a_dangling_ladder_exits_2_naming_the_file_and_the_fix`.
      - `levels/tests.rs` (F14): `an_open_activation_is_tagged_with_the_classes_it_can_still_become` (Review Focus 2: closed only the claim, so its tag lists the classes whose sequence starts with the claim); `a_step_on_shared_nodes_joins_the_move_that_closes_next`; `a_step_on_shared_nodes_is_tagged_with_both_when_the_trace_ends_first`; `an_activation_whose_moves_start_no_class_is_not_shown`; `an_activation_joins_the_goal_at_the_root_of_its_sender_chain`; `a_model_with_no_goal_level_tags_only_activations_and_moves`.
      - Run `cargo test -p mental-mentalvm levels load`. Expected: fails to compile on the missing `levels` module.
-  3. **Write it:** `load` reads `model/level.jsonl` and `model/step_class.jsonl` (added to `FILES`), checks their references, builds `Ladder`; `project` as the spec's Design says (D21).
+  3. **Write it:** `load` reads `model/level.jsonl` and `model/step_class.jsonl` (added to `FILES`), checks their references, builds `Ladder`; its check that each move is named uses the same reachability as stage 6: a move whose closing node a path from its behavior's start reaches must be in a class or the support list, and any other move loads; `project` as the spec's Design says (D21).
   4. **Update the snapshots:** `cargo insta test --accept -p mental-mentalvm`, then read the corpus diff: every line gained its tags, and nothing else changed.
   5. **Verify:** `cargo test -p mental-mentalvm && cargo clippy -p mental-mentalvm --all-targets --no-deps -- -D warnings`. Expected: all pass.
   6. **Commit** by the commit skill.
