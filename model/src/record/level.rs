@@ -142,34 +142,37 @@ pub fn move_changes(
 /// its behavior.
 #[must_use]
 pub fn activation_order<'a>(behavior: &Behavior, mut closed: Vec<&'a Move>) -> Vec<&'a Move> {
-    let reaches = |from: &Id, to: &Id| {
-        let mut seen = BTreeSet::from([from]);
-        let mut stack = vec![from];
-        while let Some(at) = stack.pop() {
-            if at == to {
-                return true;
-            }
-            for edge in &behavior.edges {
-                if edge.from.as_ref() == Some(at)
-                    && let Some(next) = &edge.to
-                    && seen.insert(next)
-                {
-                    stack.push(next);
-                }
-            }
-        }
-        false
-    };
     let position = |step: &Move| {
         (behavior.nodes.iter())
             .position(|node| node.id == step.closes)
             .expect("a move closes at a node of its behavior")
     };
-    let one_loop = |earlier: &&Move, later: &&Move| reaches(&later.closes, &earlier.closes);
+    let one_loop = |earlier: &&Move, later: &&Move| {
+        reachable(behavior, Some(&later.closes)).contains(&earlier.closes)
+    };
     for run in closed.chunk_by_mut(one_loop) {
         run.sort_by_key(|step| position(step));
     }
     closed
+}
+
+/// The nodes of `behavior` a path from `from` reaches, `from` among them;
+/// from `None`, the nodes a path from the start reaches.
+#[must_use]
+pub fn reachable<'a>(behavior: &'a Behavior, from: Option<&'a Id>) -> BTreeSet<&'a Id> {
+    let mut reached: BTreeSet<&Id> = from.into_iter().collect();
+    let mut stack = vec![from];
+    while let Some(at) = stack.pop() {
+        for edge in &behavior.edges {
+            if edge.from.as_ref() == at
+                && let Some(next) = &edge.to
+                && reached.insert(next)
+            {
+                stack.push(Some(next));
+            }
+        }
+    }
+    reached
 }
 
 /// The name stage 4 gives a step class, verb first, with what the step

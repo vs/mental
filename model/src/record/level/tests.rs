@@ -237,29 +237,36 @@ fn status_of(name: &str) -> Written {
     })
 }
 
-/// The [`activation_order`] of the moves closing at `closed`, in that
-/// order, on the behavior whose nodes are `nodes`, each the flush of its
-/// own effect, joined by `edges`, where `""` stands for the way in or out.
-fn order(nodes: &[&str], edges: &[(&str, &str)], closed: &[&str]) -> Vec<String> {
-    let node = |slug: &str| format!("app/worker/beh:work/n:{slug}");
-    let end = |slug: &str| (!slug.is_empty()).then(|| node(slug));
-    let behavior: Behavior = serde_json::from_value(serde_json::json!({
+/// The behavior whose nodes are `nodes`, each the flush of its own effect,
+/// joined by `edges`, where `""` stands for the way in or out.
+fn work(nodes: &[&str], edges: &[(&str, &str)]) -> Behavior {
+    let end = |slug: &str| (!slug.is_empty()).then(|| work_node(slug));
+    serde_json::from_value(serde_json::json!({
         "id": "app/worker/beh:work",
         "port": "app/worker/port:work",
         "nodes": (nodes.iter()).map(|slug| serde_json::json!({
-            "id": node(slug), "kind": "flush", "effect": format!("app/unit:app/effect:{slug}"),
+            "id": work_node(slug), "kind": "flush", "effect": format!("app/unit:app/effect:{slug}"),
         })).collect::<Vec<_>>(),
         "edges": (edges.iter())
             .map(|(from, to)| serde_json::json!({"from": end(from), "to": end(to)}))
             .collect::<Vec<_>>(),
     }))
-    .expect("the test's behavior reads");
-    let moves: Vec<Move> = (closed.iter())
+    .expect("the test's behavior reads")
+}
+
+fn work_node(slug: &str) -> String {
+    format!("app/worker/beh:work/n:{slug}")
+}
+
+/// The moves of [`work`] closing at `closes`, in that order, each named
+/// after its node.
+fn moves(closes: &[&str]) -> Vec<Move> {
+    (closes.iter())
         .map(|slug| {
             serde_json::from_value(serde_json::json!({
                 "id": format!("app/worker/beh:work/move:{slug}"),
-                "closes": node(slug),
-                "nodes": [node(slug)],
+                "closes": work_node(slug),
+                "nodes": [work_node(slug)],
                 "verdict": "atomic",
                 "evidence": [{"isolation": {
                     "level": "read-committed",
@@ -268,8 +275,14 @@ fn order(nodes: &[&str], edges: &[(&str, &str)], closed: &[&str]) -> Vec<String>
             }))
             .expect("the test's move reads")
         })
-        .collect();
-    activation_order(&behavior, moves.iter().collect())
+        .collect()
+}
+
+/// The [`activation_order`] of the moves closing at `closed`, in that
+/// order, on the [`work`] behavior of `nodes` and `edges`.
+fn order(nodes: &[&str], edges: &[(&str, &str)], closed: &[&str]) -> Vec<String> {
+    let moves = moves(closed);
+    activation_order(&work(nodes, edges), moves.iter().collect())
         .iter()
         .map(|step| {
             step.id
@@ -349,4 +362,33 @@ fn activation_order_sorts_nested_loops_together() {
         &["before", "o", "i", "after"],
     );
     assert_eq!(order, ["before", "i", "o", "after"]);
+}
+
+/// From the start, a path reaches what the entering edge leads to; from a
+/// node, the node itself and what its edges lead to, and nothing behind it.
+#[test]
+fn reachable_takes_the_node_and_what_its_edges_lead_to() {
+    let behavior = work(
+        &["a", "b", "side"],
+        &[("", "a"), ("a", "b"), ("b", ""), ("side", "b")],
+    );
+    let reached = |from: Option<&str>| {
+        let from = from.map(|slug| id(&work_node(slug)));
+        let reached = reachable(&behavior, from.as_ref());
+        let mut slugs: Vec<String> = (reached.iter())
+            .map(|node| {
+                node.as_str()
+                    .rsplit(':')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect();
+        slugs.sort();
+        slugs
+    };
+
+    assert_eq!(reached(None), ["a", "b"]);
+    assert_eq!(reached(Some("b")), ["b"]);
+    assert_eq!(reached(Some("side")), ["b", "side"]);
 }

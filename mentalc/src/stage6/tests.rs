@@ -7,7 +7,7 @@ use mental_extract::{Facts, Mechanical};
 use mental_model::{
     Behavior, Change, ClassOn, Code, Definition, Diagnostic, Entity, EntityKind, Flow, Id, Level,
     LevelKind, Lines, Location, Machine, Move, Source, StepClass, Stored, Transition,
-    TransitionFrom, Written, activation_order, jsonl,
+    TransitionFrom, Written, activation_order, jsonl, reachable,
 };
 use proptest::collection::{btree_set, vec};
 use proptest::prelude::*;
@@ -1408,7 +1408,8 @@ fn graphs() -> impl Strategy<Value = (Vec<usize>, Vec<(usize, usize)>, BTreeSet<
 proptest! {
     /// The walk, which puts each sequence in activation order as it goes
     /// and merges the paths that meet with the same moves closed, finds
-    /// the classes of a walk that merges nothing, or stops at the cap.
+    /// the classes of a walk that merges nothing, or stops at the cap; and
+    /// [`reachable`] from the start finds the nodes that walk reaches.
     #[test]
     fn the_walk_finds_the_classes_of_a_walk_that_merges_nothing(
         (order, edges, closes) in graphs()
@@ -1425,14 +1426,14 @@ proptest! {
         let behavior = behavior(&slugs, &edges);
         let moves: Vec<Move> = closes.iter().map(|index| closing(&name(index))).collect();
         let closing: BTreeMap<&Id, &Move> = moves.iter().map(|step| (&step.closes, step)).collect();
-        let (found, reached) = sequences(&behavior, &closing);
+        let found = sequences(&behavior, &closing);
         let (expected, expected_reached) = raw_sequences(&behavior, &closing);
+        prop_assert_eq!(reachable(&behavior, None), expected_reached);
         if expected.len() > CAP {
             prop_assert_eq!(found.len(), CAP + 1);
             prop_assert!(found.is_subset(&expected));
         } else {
             prop_assert_eq!(found, expected);
-            prop_assert_eq!(reached, expected_reached);
         }
     }
 }

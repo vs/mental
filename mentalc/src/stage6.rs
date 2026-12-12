@@ -12,7 +12,7 @@ use mental_extract::{Facts, Mechanical, handler};
 use mental_model::{
     Behavior, ClassOn, Code, Diagnostic, Entity, EntityKind, Id, Kind, Level, LevelKind, Location,
     Move, PortKind, PortOn, StandsFor, StepClass, TransitionFrom, Written, activation_order,
-    move_changes, slugify,
+    move_changes, reachable, slugify,
 };
 use serde::Serialize;
 
@@ -266,8 +266,8 @@ fn activations<'a>(
     let mut errors = Vec::new();
     let mut reached = BTreeSet::new();
     for behavior in &derived.behaviors {
-        let (sequences, nodes) = sequences(behavior, closing);
-        reached.extend(nodes);
+        let sequences = sequences(behavior, closing);
+        reached.extend(reachable(behavior, None));
         let (at, runs) = runs(behavior, derived, facts);
         if sequences.len() > CAP {
             errors.push(Diagnostic {
@@ -652,13 +652,13 @@ fn runs(behavior: &Behavior, derived: &Mechanical, facts: &Facts) -> (Location, 
 }
 
 /// The sequences of moves the paths of `behavior` close, each in the
-/// [`activation_order`] of its first closes, and the nodes those paths
-/// reach; or, once more than [`CAP`] sequences are found, the first
-/// `CAP + 1` of them. `closing` gives the move each closing node closes.
-fn sequences<'a, 'b>(
-    behavior: &'b Behavior,
+/// [`activation_order`] of its first closes; or, once more than [`CAP`]
+/// sequences are found, the first `CAP + 1` of them. `closing` gives the
+/// move each closing node closes.
+fn sequences<'a>(
+    behavior: &Behavior,
     closing: &BTreeMap<&Id, &'a Move>,
-) -> (BTreeSet<Vec<&'a Move>>, BTreeSet<&'b Id>) {
+) -> BTreeSet<Vec<&'a Move>> {
     let mut next: BTreeMap<Option<&Id>, Vec<Option<&Id>>> = BTreeMap::new();
     for edge in &behavior.edges {
         next.entry(edge.from.as_ref())
@@ -673,7 +673,7 @@ fn sequences<'a, 'b>(
             let Some(node) = to else {
                 sequences.insert(closed.clone());
                 if sequences.len() > CAP {
-                    return (sequences, BTreeSet::new());
+                    return sequences;
                 }
                 continue;
             };
@@ -689,7 +689,7 @@ fn sequences<'a, 'b>(
             }
         }
     }
-    (sequences, seen.into_iter().map(|(node, _)| node).collect())
+    sequences
 }
 
 #[cfg(test)]
