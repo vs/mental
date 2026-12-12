@@ -351,8 +351,10 @@ fn checked(
     } = check(program, max_depth, max_configurations);
     let _ = writeln!(
         text,
-        "bounds: {}; an actor sends only when every goal is at rest",
-        flags(&bounds)
+        "bounds: --max-depth {} --max-configurations {}; fixed: one send per actor kind, one \
+         activation per port, no redelivery, no preemption, one turn and one retry, and an \
+         actor sends only when every goal is at rest",
+        bounds.max_depth, bounds.max_configurations
     );
     if let Some((breach, choices)) = breach {
         let replayed = replay(program, &choices, &bounds);

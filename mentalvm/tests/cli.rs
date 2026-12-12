@@ -163,7 +163,7 @@ fn check_on_a_correct_model_exits_0_with_its_bounds() {
     success: true
     exit_code: 0
     ----- stdout -----
-    bounds: --requests 1 --schedule-firings 1 --commands 1 --activations-per-port 1 --duplicates 0 --preemptions 0 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100; an actor sends only when every goal is at rest
+    bounds: --max-depth 10000 --max-configurations 1000000; fixed: one send per actor kind, one activation per port, no redelivery, no preemption, one turn and one retry, and an actor sends only when every goal is at rest
     the map check passes
 
     ----- stderr -----
@@ -182,7 +182,7 @@ fn check_lists_the_classes_no_run_reached() {
     success: true
     exit_code: 0
     ----- stdout -----
-    bounds: --requests 1 --schedule-firings 1 --commands 1 --activations-per-port 1 --duplicates 0 --preemptions 0 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100; an actor sends only when every goal is at rest
+    bounds: --max-depth 10000 --max-configurations 1000000; fixed: one send per actor kind, one activation per port, no redelivery, no preemption, one turn and one retry, and an actor sends only when every goal is at rest
     no run reached reports/level:outcome/class:report-status-done
     no run reached reports/level:outcome/class:report-status-failed
     no run reached reports/worker/beh:generate-report/move:callee-s-commit-0
@@ -221,7 +221,7 @@ fn check_on_a_class_missing_a_transition_exits_1_with_the_run_at_that_level() {
     success: false
     exit_code: 1
     ----- stdout -----
-    bounds: --requests 1 --schedule-firings 1 --commands 1 --activations-per-port 1 --duplicates 0 --preemptions 0 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100; an actor sends only when every goal is at rest
+    bounds: --max-depth 10000 --max-configurations 1000000; fixed: one send per actor kind, one activation per port, no redelivery, no preemption, one turn and one retry, and an actor sends only when every goal is at rest
     goal g1 client-api-create-report: deliveries: 1; status none->PENDING, status PENDING->RUNNING
       step 9 fails the run check: status PENDING->RUNNING is in no goal class it can belong to, such as client-api-create-report
       activation a1 api-create-report-callee-s-commit: deliveries: 1; status none->PENDING
@@ -282,7 +282,7 @@ fn check_reaching_a_hard_cap_says_bound_exceeded_and_exits_1() {
     success: false
     exit_code: 1
     ----- stdout -----
-    bounds: --requests 1 --schedule-firings 1 --commands 1 --activations-per-port 1 --duplicates 0 --preemptions 0 --turns 1 --retries 1 --max-depth 10000 --max-configurations 5 --max-rounds 100; an actor sends only when every goal is at rest
+    bounds: --max-depth 10000 --max-configurations 5; fixed: one send per actor kind, one activation per port, no redelivery, no preemption, one turn and one retry, and an actor sends only when every goal is at rest
     bound exceeded: configurations, at --max-configurations 5; raise it to search further
 
     ----- stderr -----
@@ -292,7 +292,7 @@ fn check_reaching_a_hard_cap_says_bound_exceeded_and_exits_1() {
     success: false
     exit_code: 1
     ----- stdout -----
-    bounds: --requests 1 --schedule-firings 1 --commands 1 --activations-per-port 1 --duplicates 0 --preemptions 0 --turns 1 --retries 1 --max-depth 3 --max-configurations 1000000 --max-rounds 100; an actor sends only when every goal is at rest
+    bounds: --max-depth 3 --max-configurations 1000000; fixed: one send per actor kind, one activation per port, no redelivery, no preemption, one turn and one retry, and an actor sends only when every goal is at rest
     bound exceeded: depth, at --max-depth 3; raise it to search further
 
     ----- stderr -----
