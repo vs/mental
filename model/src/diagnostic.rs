@@ -49,7 +49,9 @@ pub enum Code {
     /// no task of its library has a delivery.
     LateAckUnknown,
     /// Two step classes make one ID from their code names, as the moves
-    /// `a`, `b` and `a-b` do, so their records would merge.
+    /// `a`, `b` and `a-b` do, or two build units' components take one ID,
+    /// as `a`'s `app.models` beside `b`'s and `c`'s `a.app.models` do, so
+    /// their records would merge.
     LevelsClassIdTaken,
     /// No store has a state variable with a lifecycle machine, so the
     /// ladder has no goal or outcome level.
