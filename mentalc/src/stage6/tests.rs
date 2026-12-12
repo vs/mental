@@ -1127,6 +1127,49 @@ fn a_module_with_no_ascii_letter_takes_its_unit_s_slug() {
     );
 }
 
+/// Two build units with a module of one dotted name each get a component
+/// of their own, which adds its unit's slug, as two units' stores do; a
+/// module of one unit alone keeps its slug.
+#[test]
+fn two_units_with_a_module_of_one_name_get_a_component_each() {
+    let flow = |unit: &str, module: &str| Flow {
+        id: id(&format!("app/unit:{unit}/flow:f")),
+        within: Definition {
+            module: module.to_owned(),
+            name: "f".to_owned(),
+        },
+        steps: Vec::new(),
+        source: Source::Extractor,
+    };
+    let facts = Facts {
+        flows: vec![
+            flow("a", "app.models"),
+            flow("b", "app.models"),
+            flow("b", "app.api"),
+        ],
+        ..Facts::default()
+    };
+    let linked = Linked {
+        wires: Vec::new(),
+        actors: Vec::new(),
+    };
+    let derived = mechanical(Vec::new(), Vec::new(), Vec::new());
+    let ladder = derive(&id("app"), &derived, &facts, &linked).expect("the ladder derives");
+    let component = |slug: &str, unit: &str, module: &str| Component {
+        id: id(&format!("app/component:{slug}")),
+        unit: id(&format!("app/unit:{unit}")),
+        modules: [module.to_owned()].into(),
+    };
+    assert_eq!(
+        ladder.components,
+        [
+            component("a-app-models", "a", "app.models"),
+            component("app-api", "b", "app.api"),
+            component("b-app-models", "b", "app.models"),
+        ]
+    );
+}
+
 /// A behavior whose paths fork into `count` moves, each closing a path of
 /// its own: `count` classes.
 fn fan(count: usize) -> Mechanical {

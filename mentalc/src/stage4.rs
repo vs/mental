@@ -734,7 +734,7 @@ impl Stage4 {
                 continue;
             }
             let modules: BTreeSet<String> = boxed.modules.iter().cloned().collect();
-            let touched = component_footprint(id, &modules, &self.facts, &self.derived);
+            let touched = component_footprint(id, unit, &modules, &self.facts, &self.derived);
             failures.extend(check_name(id, &boxed.name, phrases, &touched).err());
             components.push(Entity {
                 id: id.clone(),

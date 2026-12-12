@@ -176,10 +176,9 @@ pub(crate) fn derive(
 /// The default split of `system`: a component for each module of `facts`
 /// that holds a flow or a stored class, under the build unit of its facts,
 /// its ID the module's slug, or its build unit's slug when the module's
-/// name has no ASCII letter, so modules whose names give one slug share it.
-// shortcut: two build units with a module of one slug share the component
-// of the first, as entity IDs carry no unit; key components by unit when a
-// project has two units.
+/// name has no ASCII letter, so modules of one unit whose names give one
+/// slug share it; when two units give one slug, each adds its unit's slug
+/// before it, as a store does.
 fn default_split(system: &Id, facts: &Facts) -> Vec<Component> {
     let held = (facts.flows.iter().map(|flow| (&flow.id, &flow.within))).chain(
         facts
@@ -187,20 +186,38 @@ fn default_split(system: &Id, facts: &Facts) -> Vec<Component> {
             .iter()
             .map(|stored| (&stored.id, &stored.class)),
     );
-    let mut split: BTreeMap<Id, (Id, BTreeSet<String>)> = BTreeMap::new();
+    let mut split: BTreeMap<(Id, Id), BTreeSet<String>> = BTreeMap::new();
     for (fact, definition) in held {
         let unit = (fact.parent()).expect("a flow or stored fact lies under its build unit");
         let module = &definition.module;
         let slug = (slugify(module))
             .or_else(|| slugify(&format!("{}.{module}", own_slug(&unit))))
             .expect("a build unit's slug is a slug");
-        let (_, modules) =
-            (split.entry(system.child(Kind::Component, &slug))).or_insert((unit, BTreeSet::new()));
-        modules.insert(definition.module.clone());
+        let id = system.child(Kind::Component, &slug);
+        split.entry((id, unit)).or_default().insert(module.clone());
     }
-    (split.into_iter())
-        .map(|(id, (unit, modules))| Component { id, unit, modules })
-        .collect()
+    let mut units: BTreeMap<&Id, usize> = BTreeMap::new();
+    for (id, _) in split.keys() {
+        *units.entry(id).or_default() += 1;
+    }
+    let mut components: Vec<Component> = (split.iter())
+        .map(|((id, unit), modules)| {
+            let id = if units[id] > 1 {
+                let slug = format!("{}.{}", own_slug(unit), own_slug(id));
+                let slug = slugify(&slug).expect("two slugs joined give a slug");
+                system.child(Kind::Component, &slug)
+            } else {
+                id.clone()
+            };
+            Component {
+                id,
+                unit: unit.clone(),
+                modules: modules.clone(),
+            }
+        })
+        .collect();
+    components.sort_by(|a, b| a.id.cmp(&b.id));
+    components
 }
 
 /// A step class stage 6 makes, what a message calls it, and where its code

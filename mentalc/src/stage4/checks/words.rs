@@ -276,31 +276,34 @@ pub(crate) fn class_footprint(
     touched
 }
 
-/// The words of what the component `component` of `modules` touches, with
-/// its own: what each effect, obligation and entry point of `facts` in one
-/// of its modules reaches, and each class stored in one of them, with its
-/// store and that store's state variables.
+/// The words of what the component `component` of `modules` of the build
+/// unit `unit` touches, with its own: what each effect, obligation and
+/// entry point of `facts` in one of its modules reaches, and each class
+/// stored in one of them, with its store and that store's state variables.
 pub(crate) fn component_footprint(
     component: &Id,
+    unit: &Id,
     modules: &BTreeSet<String>,
     facts: &Facts,
     derived: &Mechanical,
 ) -> BTreeSet<String> {
-    let inside = |definition: &Definition| modules.contains(&definition.module);
+    let inside = |fact: &Id, definition: &Definition| {
+        fact.parent().as_ref() == Some(unit) && modules.contains(&definition.module)
+    };
     let mut touched: BTreeSet<String> = words(component).collect();
     let effects = (facts.effects.iter())
-        .filter(|effect| inside(&effect.within))
+        .filter(|effect| inside(&effect.id, &effect.within))
         .map(|effect| &effect.id);
     let obligations = (facts.obligations.iter())
-        .filter(|obligation| inside(&obligation.within))
+        .filter(|obligation| inside(&obligation.id, &obligation.within))
         .map(|obligation| &obligation.id);
     let entries = (facts.entries.iter())
-        .filter(|entry| handler(&entry.kind).is_some_and(inside))
+        .filter(|entry| handler(&entry.kind).is_some_and(|run| inside(&entry.id, run)))
         .map(|entry| &entry.id);
     for fact in effects.chain(obligations).chain(entries) {
         touched.extend(reach_words(fact, derived));
     }
-    for stored in facts.stored.iter().filter(|stored| inside(&stored.class)) {
+    for stored in (facts.stored.iter()).filter(|stored| inside(&stored.id, &stored.class)) {
         touched.extend(words(&stored.id));
         let stores = derived
             .stores

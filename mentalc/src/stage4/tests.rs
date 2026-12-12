@@ -1972,11 +1972,15 @@ fn group_task_shows_the_default_split() {
 }
 
 /// A call between two modules of the split is an edge, shown once; a call
-/// within one module, or to or from a module outside the split, is none.
+/// within one module, to or from a module outside the split, or of
+/// another build unit, is none.
 #[test]
 fn group_task_shows_each_call_between_two_modules_once() {
     let call = |n: usize, from: &str, to: &str| Call {
-        id: id(&format!("reports/unit:reports/call:c{n}")),
+        id: id(&format!(
+            "reports/unit:{}/call:c{n}",
+            if n == 7 { "other" } else { "reports" }
+        )),
         from: Definition {
             module: from.to_owned(),
             name: "f".to_owned(),
@@ -1996,6 +2000,7 @@ fn group_task_shows_each_call_between_two_modules_once() {
             call(4, "app.api", "app.db"),
             call(5, "app.db", "app.api"),
             call(6, "app.tasks", "app.cli"),
+            call(7, "app.tasks", "app.models"),
         ],
         ..facts()
     };
@@ -2197,6 +2202,40 @@ fn each_build_unit_is_grouped_alone_and_a_shared_slug_stays_in_one_box() {
         ("Report and order tables", &["app.models"]),
     ]);
     assert_eq!(answer_group(&mut stage, &joined), Vec::<String>::new());
+}
+
+/// A box's name is held to the facts of its own build unit's modules: a
+/// module of another unit that shares its dotted name lends it no word.
+#[test]
+fn a_box_name_is_true_only_to_its_own_unit_s_modules() {
+    let other = "reports/component:other-app-cli";
+    let ladder = Ladder {
+        components: vec![Component {
+            id: id(other),
+            unit: id("reports/unit:other"),
+            modules: ["app.cli".to_owned()].into(),
+        }],
+        ..ladder()
+    };
+    let mut stage = Stage4::new(
+        &id("reports"),
+        &anchored(),
+        &facts(),
+        &ladder,
+        &barrier(),
+        &files(),
+        Some(README),
+    );
+    stage.accept(&stage.ready_tasks()[0], &vocabulary());
+    let task = ready(&stage, other);
+    let retry = group(&[("Retry command", &["app.cli"])]);
+    assert_eq!(
+        messages(&stage.accept(&task, &retry).failures),
+        [format!(
+            "names: the name `Retry command` of `{other}` says `retry`, which the record does \
+             not read, write or reach; name only what it touches"
+        )]
+    );
 }
 
 /// F11: after 3 repairs the group is unchecked, and the build fails with

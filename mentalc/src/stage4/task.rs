@@ -284,14 +284,16 @@ struct Edge<'a> {
 
 /// The task grouping `split`, the default components of one build unit,
 /// each one module or the modules that share its slug, into named
-/// components, with each call of `facts` between two of their modules
-/// once, and `terms` as the glossary. Its key holds only the split's IDs,
+/// components, with each call of `facts` in that unit between two of their
+/// modules once, and `terms` as the glossary. Its key holds only the split's IDs,
 /// so a group is kept while its unit's modules are.
 pub(crate) fn render_group(split: &[&Component], facts: &Facts, terms: &[Term]) -> Task {
     let modules: BTreeSet<&str> = (split.iter())
         .flat_map(|component| component.modules.iter().map(String::as_str))
         .collect();
+    let unit = Some(&split[0].unit);
     let edges: BTreeSet<Edge> = (facts.calls.iter())
+        .filter(|call| call.id.parent().as_ref() == unit)
         .map(|call| Edge {
             from: &call.from.module,
             to: &call.to.module,
