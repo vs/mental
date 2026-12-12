@@ -1,6 +1,8 @@
 use mental_model::Definition;
 
 use super::*;
+use crate::levels::{Tag, Tags};
+use crate::step::tests::Model;
 
 fn id(text: &str) -> Id {
     Id::parse(text).unwrap()
@@ -15,6 +17,7 @@ fn illegal_write_from_any_state_reads_as_any() {
         }),
         activation: None,
         node: None,
+        stands_at: None,
         events: vec![Event::Outcome(Outcome::IllegalWrite {
             var: id("t/db/store:job/var:status"),
             from: TransitionFrom::Any,
@@ -26,7 +29,7 @@ fn illegal_write_from_any_state_reads_as_any() {
         })],
     };
 
-    insta::assert_snapshot!(render(&[step]), @" 1 send: illegal write status any->DONE by set-status");
+    insta::assert_snapshot!(render(&Model::new().0, &[step]), @" 1 send: illegal write status any->DONE by set-status");
 }
 
 #[test]
@@ -58,10 +61,11 @@ fn each_outcome_reads_in_the_spec_s_words() {
             activation: None,
             node: None,
             events: vec![Event::Outcome(outcome)],
+            stands_at: None,
         })
         .collect();
 
-    insta::assert_snapshot!(render(&steps), @"
+    insta::assert_snapshot!(render(&Model::new().0, &steps), @"
     1 move: deadlock: a1, a2 wait
     2 move: zero-time cycle
     3 move: bound exceeded: depth
@@ -124,4 +128,47 @@ fn a_run_s_ending_names_its_outcome_and_how_to_go_further() {
     the run ends in bound exceeded: depth; raise --max-depth
     the run ends in deadlock
     ");
+}
+
+#[test]
+fn each_level_s_tag_reads_from_the_top_and_a_level_the_model_lacks_is_left_out() {
+    let classes = |slugs: &[&str]| -> BTreeSet<Id> {
+        (slugs.iter())
+            .map(|slug| id(&format!("t/level:outcome/class:{slug}")))
+            .collect()
+    };
+    let upper = Tags {
+        outcome: Some(Tag::Open(classes(&["done", "failed"]))),
+        goal: None,
+        activation: Some(Tag::NotShown),
+        moves: BTreeSet::new(),
+    };
+    let moved = Tags {
+        goal: Some(Tag::Class(id("t/level:goal/class:client-api-create"))),
+        moves: classes(&["one", "two"]),
+        ..upper.clone()
+    };
+
+    assert_eq!(
+        shown(&upper, false),
+        ["outcome done|failed", "activation not shown"]
+    );
+    assert_eq!(
+        shown(&upper, true),
+        [
+            "outcome done|failed",
+            "activation not shown",
+            "move not shown"
+        ]
+    );
+    assert_eq!(
+        shown(&moved, true),
+        [
+            "outcome done|failed",
+            "goal client-api-create",
+            "activation not shown",
+            "move one|two"
+        ]
+    );
+    assert_eq!(shown(&Tags::default(), false), Vec::<String>::new());
 }

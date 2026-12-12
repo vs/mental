@@ -4,6 +4,7 @@
 
 mod build;
 mod fact;
+mod level;
 mod llm;
 mod mechanical;
 mod pack;
@@ -14,6 +15,10 @@ pub use fact::{
     Call, Case, Comparison, Config, Effect, EffectKind, Entry, EntryKind, Field, Filter, Flow,
     Given, Handler, Insert, Obligation, ObligationKind, Operator, PackClass, PackUse, Rows, Runs,
     Setting, Step, Stored, StoredField, Test, Touched, Written,
+};
+pub use level::{
+    Change, Charter, ClassOn, Level, LevelKind, StepClass, StepName, activation_order, can_become,
+    move_changes, reachable,
 };
 pub use llm::Term;
 pub use mechanical::{

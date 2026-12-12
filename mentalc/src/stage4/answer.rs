@@ -62,3 +62,68 @@ pub(crate) struct NameAnswer {
     /// The name, in a few words.
     pub text: String,
 }
+
+/// The names of the step classes a task lists.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StepAnswer {
+    pub names: Vec<StepNameAnswer>,
+}
+
+/// One step class's name and what the step is for.
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StepNameAnswer {
+    /// The class's ID, exactly as listed.
+    pub id: String,
+    /// The step's name, verb first, in a few words.
+    pub text: String,
+    /// One sentence beginning "So that" that says what the step is for.
+    pub so_that: String,
+}
+
+/// What a level is for: who reads it, and the question it answers them.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CharterAnswer {
+    /// Who reads the level, in a few words.
+    pub readers: String,
+    /// The one question the level answers its readers, in one sentence.
+    pub question: String,
+}
+
+/// A build unit's modules grouped into named components.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GroupAnswer {
+    pub components: Vec<BoxAnswer>,
+}
+
+/// One component: the modules it holds, and its name.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BoxAnswer {
+    /// The component's display name, in a few words.
+    pub name: String,
+    /// The dotted names of the modules it holds, exactly as listed.
+    pub modules: Vec<String>,
+}
+
+/// One subject's entry in an answer that names each subject its task
+/// lists.
+pub(crate) trait Given: Serialize {
+    /// The ID the entry names, as the answer wrote it.
+    fn id(&self) -> &str;
+}
+
+impl Given for NameAnswer {
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl Given for StepNameAnswer {
+    fn id(&self) -> &str {
+        &self.id
+    }
+}

@@ -5,28 +5,37 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use mental_extract::Mechanical;
-use mental_model::{Behavior, Id, Kind, PortKind, Term};
+use mental_extract::{Facts, Mechanical};
+use mental_model::{Behavior, Id, Kind, Level, PortKind, StepClass, Term};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ledger::Template;
-use crate::stage4::answer::{NamesAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
+use crate::stage4::answer::{
+    CharterAnswer, GroupAnswer, NamesAnswer, StepAnswer, SummaryAnswer, TermAnswer,
+    VocabularyAnswer,
+};
 use crate::stage4::checks::{Failure, own_slug};
 use crate::stage4::schema::schema;
+use crate::stage6::Component;
 
 const SYSTEM: &str = include_str!("../../prompts/system.md");
 const VOCABULARY: &str = include_str!("../../prompts/vocabulary.md");
 const NAME: &str = include_str!("../../prompts/name.md");
 const SUMMARIZE: &str = include_str!("../../prompts/summarize.md");
+const STEP: &str = include_str!("../../prompts/step.md");
+const CHARTER: &str = include_str!("../../prompts/charter.md");
+const GROUP: &str = include_str!("../../prompts/group.md");
 const REPAIR: &str = include_str!("../../prompts/repair.md");
 /// Each template's version and hash, one `<template> <version> <blake3>`
 /// line each; a test holds every hash to its template.
 pub(crate) const LOCK: &str = include_str!("../../prompts.lock");
 
-/// Names and the vocabulary: short answers a small model gives well.
+/// Names, step names, charters and the vocabulary: short answers a small
+/// model gives well.
 const SMALL: (&str, &str) = ("claude-haiku-5-5", "low");
-/// Summaries and their repairs, which must split a graph's paths exactly.
+/// Summaries and groups, and their repairs, which must split a graph's
+/// paths, or a unit's modules, exactly.
 const STRONG: (&str, &str) = ("claude-sonnet-5-5", "medium");
 
 /// What a task asks for.
@@ -36,6 +45,9 @@ pub enum Role {
     Vocabulary,
     Name,
     Summarize,
+    Step,
+    Charter,
+    Group,
     /// Its unit's task again, with the failed answer and what failed.
     Repair,
 }
@@ -47,6 +59,9 @@ impl Role {
             Role::Vocabulary => "vocabulary",
             Role::Name => "name",
             Role::Summarize => "summarize",
+            Role::Step => "step",
+            Role::Charter => "charter",
+            Role::Group => "group",
             Role::Repair => "repair",
         }
     }
@@ -57,8 +72,9 @@ impl Role {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Task {
     pub role: Role,
-    /// The system for the vocabulary, the records for names, and the
-    /// behavior for a summary.
+    /// The system for the vocabulary, the records for names, the step
+    /// classes for step names, the level for its charter, the behavior for
+    /// a summary, and a build unit's first component for its group.
     pub subject: Vec<Id>,
     /// The system prompt, the role's template, the glossary and the
     /// answer schema.
@@ -66,8 +82,10 @@ pub struct Task {
     pub slice: String,
     pub schema: Value,
     /// The key of the unit's accepted answer (specification 9.4): for a
-    /// summary, its content without the model and effort; for names and
-    /// the vocabulary, the IDs they are about. A repair keeps its unit's.
+    /// summary, its content without the model and effort; for names, step
+    /// names, a charter and the vocabulary, the IDs they are about; for a
+    /// group, the IDs of its unit's default split. A repair keeps its
+    /// unit's.
     pub key: String,
     pub model: &'static str,
     pub effort: &'static str,
@@ -78,13 +96,17 @@ pub struct Task {
 
 impl Task {
     /// The role that first asks the task's unit, which a repair is about
-    /// too: the vocabulary of the system, the summary of a behavior, or
-    /// the name of any other record.
+    /// too: the vocabulary of the system, the summary of a behavior, the
+    /// step name of a step class, the charter of a level, the group of a
+    /// build unit's components, or the name of any other record.
     #[must_use]
     pub fn unit_role(&self) -> Role {
         match self.subject[0].kind() {
             None => Role::Vocabulary,
             Some(Kind::Behavior) => Role::Summarize,
+            Some(Kind::StepClass) => Role::Step,
+            Some(Kind::Level) => Role::Charter,
+            Some(Kind::Component) => Role::Group,
             Some(_) => Role::Name,
         }
     }
@@ -196,6 +218,105 @@ pub(crate) fn render_names(records: &[Id], derived: &Mechanical, terms: &[Term])
         key: key(&std::iter::once("name").chain(ids).collect::<Vec<_>>()),
         model: SMALL.0,
         effort: SMALL.1,
+        tries: 0,
+    }
+}
+
+/// A child of a step class as a step task shows it, or a class of a level
+/// as a charter task does: its ID and its name, with what it is for when it
+/// is a step class.
+#[derive(Serialize)]
+pub(crate) struct Named<'a> {
+    pub(crate) id: &'a Id,
+    pub(crate) name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) so_that: Option<&'a str>,
+}
+
+/// The task naming `classes`, step classes, from `children`, the named
+/// children of them all, with `terms` as the glossary. Its key holds only
+/// the classes' IDs, as a names task's does.
+pub(crate) fn render_steps(classes: &[&StepClass], children: &[Named], terms: &[Term]) -> Task {
+    let mut slice = section("classes", &lines(classes.iter().copied()));
+    slice.push_str(&section("children", &lines(children.iter())));
+    let ids = classes.iter().map(|class| class.id.as_str());
+    let schema = schema::<StepAnswer>();
+    Task {
+        role: Role::Step,
+        subject: classes.iter().map(|class| class.id.clone()).collect(),
+        prefix: prefix(STEP, Some(terms), &schema),
+        slice,
+        schema,
+        key: key(&std::iter::once("step").chain(ids).collect::<Vec<_>>()),
+        model: SMALL.0,
+        effort: SMALL.1,
+        tries: 0,
+    }
+}
+
+/// The task writing the charter of `level` from `classes`, its classes
+/// with their names, with `terms` as the glossary. Its key holds only the
+/// level's ID, so a charter is kept while its level exists.
+pub(crate) fn render_charter(level: &Level, classes: &[Named], terms: &[Term]) -> Task {
+    let mut slice = section("level", &json(level));
+    slice.push_str(&section("classes", &lines(classes.iter())));
+    let schema = schema::<CharterAnswer>();
+    Task {
+        role: Role::Charter,
+        subject: vec![level.id.clone()],
+        prefix: prefix(CHARTER, Some(terms), &schema),
+        slice,
+        schema,
+        key: key(&[Role::Charter.word(), level.id.as_str()]),
+        model: SMALL.0,
+        effort: SMALL.1,
+        tries: 0,
+    }
+}
+
+/// A call from a function of one module to a function of another, as a
+/// group task shows it.
+#[derive(Serialize, PartialEq, Eq, PartialOrd, Ord)]
+struct Edge<'a> {
+    from: &'a str,
+    to: &'a str,
+}
+
+/// The task grouping `split`, the default components of one build unit,
+/// each one module or the modules that share its slug, into named
+/// components, with each call of `facts` in that unit between two of their
+/// modules once, and `terms` as the glossary. Its key holds only the
+/// split's IDs, so a group is kept while its unit's modules are.
+pub(crate) fn render_group(split: &[&Component], facts: &Facts, terms: &[Term]) -> Task {
+    let modules: BTreeSet<&str> = (split.iter())
+        .flat_map(|component| component.modules.iter().map(String::as_str))
+        .collect();
+    let unit = Some(&split[0].unit);
+    let edges: BTreeSet<Edge> = (facts.calls.iter())
+        .filter(|call| call.id.parent().as_ref() == unit)
+        .map(|call| Edge {
+            from: &call.from.module,
+            to: &call.to.module,
+        })
+        .filter(|edge| {
+            edge.from != edge.to && modules.contains(edge.from) && modules.contains(edge.to)
+        })
+        .collect();
+    let mut slice = section("components", &lines(split.iter().copied()));
+    slice.push_str(&section("calls", &lines(edges.iter())));
+    let ids = split.iter().map(|component| component.id.as_str());
+    let schema = schema::<GroupAnswer>();
+    Task {
+        role: Role::Group,
+        subject: vec![split[0].id.clone()],
+        prefix: prefix(GROUP, Some(terms), &schema),
+        slice,
+        schema,
+        key: key(&std::iter::once(Role::Group.word())
+            .chain(ids)
+            .collect::<Vec<_>>()),
+        model: STRONG.0,
+        effort: STRONG.1,
         tries: 0,
     }
 }

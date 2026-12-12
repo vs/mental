@@ -29,16 +29,21 @@ fn every_code_has_a_stable_name_and_a_severity() {
     assert_eq!(
         lines.join("\n"),
         r#"Error {"code":"anchor-broken","message":"m"}
+Error {"code":"charter-unchecked","message":"m"}
 Warning {"code":"config-optional","message":"m"}
 Error {"code":"declaration-symbol-missing","message":"m"}
 Error {"code":"declaration-version","message":"m"}
 Error {"code":"entry-missing","message":"m"}
 Error {"code":"environment-missing","message":"m"}
+Error {"code":"group-unchecked","message":"m"}
 Warning {"code":"isolation-repeated","message":"m"}
 Error {"code":"isolation-unknown","message":"m"}
 Warning {"code":"isolation-unknown-unreached","message":"m"}
 Error {"code":"late-ack-repeated","message":"m"}
 Error {"code":"late-ack-unknown","message":"m"}
+Error {"code":"levels-class-id-taken","message":"m"}
+Warning {"code":"levels-no-subject","message":"m"}
+Error {"code":"levels-too-many-classes","message":"m"}
 Error {"code":"lock-ambiguous","message":"m"}
 Error {"code":"lock-invalid","message":"m"}
 Error {"code":"lock-missing","message":"m"}
@@ -57,6 +62,7 @@ Error {"code":"python-version-unknown","message":"m"}
 Error {"code":"reference-missing","message":"m"}
 Error {"code":"site-unresolved","message":"m"}
 Warning {"code":"state-stranded","message":"m"}
+Error {"code":"step-unchecked","message":"m"}
 Error {"code":"summary-unchecked","message":"m"}
 Warning {"code":"syntax-error","message":"m"}
 Warning {"code":"term-addition-unchecked","message":"m"}

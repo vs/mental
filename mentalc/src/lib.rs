@@ -20,6 +20,7 @@ pub mod rounds;
 mod source;
 pub mod stage4;
 mod stage5;
+mod stage6;
 mod store;
 
 use std::ffi::OsString;
@@ -43,6 +44,7 @@ use crate::stage4::{Asker, Stage4};
 use crate::store::{Found, Stores};
 
 pub use cli::{Cli, Command, TaskAction};
+pub use stage6::{Component, Ladder};
 
 /// How a command that ran ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +177,9 @@ fn task(
         Stage4::new(
             &three.system,
             &three.derived,
+            &three.facts,
+            &three.ladder,
+            &three.barrier,
             &three.files,
             readme.as_deref(),
         )
@@ -259,6 +264,9 @@ fn stage_four(
     let stage = Stage4::new(
         &three.system,
         &three.derived,
+        &three.facts,
+        &three.ladder,
+        &three.barrier,
         &three.files,
         readme.as_deref(),
     );

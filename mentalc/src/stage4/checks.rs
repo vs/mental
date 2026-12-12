@@ -1,7 +1,8 @@
 //! The checks an answer passes before stage 4 accepts it (specification
 //! 9.2): a summary's guards and each case's reaches are compared with the
 //! reach conditions of the behavior's nodes; a term's quote with its file,
-//! and a name's words with what its record touches.
+//! a name's words with what its record touches, and a goal's or an
+//! outcome's with the names of the systems and packages it never says.
 
 mod reach;
 #[cfg(test)]
@@ -12,12 +13,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use biodivine_lib_bdd::Bdd;
-use mental_model::{Behavior, Guard, Id, Kind, NodeKind, Predicate, SummaryCase, slugify};
+use mental_model::{
+    Behavior, Entity, EntityKind, Guard, Id, Kind, NodeKind, PackUse, Predicate, SummaryCase,
+    slugify,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::stage4::answer::{CaseAnswer, SummaryAnswer};
 use reach::Reach;
-pub(crate) use words::{Phrases, check_name, check_terms, holding, own_slug};
+pub(crate) use words::{
+    Phrases, check_barrier, check_name, check_terms, class_footprint, component_footprint,
+    footprint, holding, own_slug,
+};
 
 /// What an answer is checked for; a summary's checks in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,8 +47,12 @@ pub enum Check {
     /// A term has an ID, and its quote stands in its file as whole lines.
     Vocabulary,
     /// A name's words that are terms or code names belong to what its
-    /// record touches.
+    /// record touches; a name, and a charter's readers and question, hold
+    /// an ASCII letter.
     Names,
+    /// A goal's or an outcome's name and purpose say no system or package
+    /// the project uses.
+    Barrier,
     /// The answer reads as its task's answer schema.
     Schema,
 }
@@ -56,6 +67,7 @@ impl fmt::Display for Check {
             Check::Ids => "IDs",
             Check::Vocabulary => "vocabulary",
             Check::Names => "names",
+            Check::Barrier => "barrier",
             Check::Schema => "schema",
         })
     }
@@ -68,6 +80,18 @@ pub struct Failure {
     pub check: Check,
     pub case: Option<Id>,
     pub message: String,
+}
+
+/// The words a goal or an outcome never says: the own slug of each system
+/// of `entities` and the name of each package of `packs`, as slugs.
+pub(crate) fn barrier_words(entities: &[Entity], packs: &[PackUse]) -> BTreeSet<String> {
+    let systems = (entities.iter())
+        .filter(|entity| entity.kind == EntityKind::System)
+        .map(|system| own_slug(&system.id).to_owned());
+    let packages = (packs.iter())
+        .filter_map(|pack| slugify(&pack.package))
+        .map(|slug| slug.as_str().to_owned());
+    systems.chain(packages).collect()
 }
 
 pub(crate) fn failure(check: Check, case: Option<&Id>, message: fmt::Arguments) -> Failure {

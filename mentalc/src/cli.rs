@@ -155,7 +155,8 @@ pub(crate) fn print_text(
             let derived = built.derived.map_or(String::new(), |derived| {
                 format!(
                     "; mechanical model: entities {}, stores {}, ports {}, state variables {}, \
-                     machines {}, predicates {}, behaviors {}, moves {}, wires {}, actors {}",
+                     machines {}, predicates {}, behaviors {}, moves {}, wires {}, actors {}, \
+                     levels {}, step classes {}, components {}",
                     derived.entities,
                     derived.stores,
                     derived.ports,
@@ -165,7 +166,10 @@ pub(crate) fn print_text(
                     derived.behaviors,
                     derived.moves,
                     derived.wires,
-                    derived.actors
+                    derived.actors,
+                    derived.levels,
+                    derived.step_classes,
+                    derived.components,
                 )
             });
             let stage_four = asked.map_or(String::new(), |asked| {

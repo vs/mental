@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 
 /// The one format version of the whole model. A model in another version
 /// is not read: it is built again.
-pub const FORMAT_VERSION: u32 = 6;
+pub const FORMAT_VERSION: u32 = 7;
 
 /// The text of `model/format.json`, which names [`FORMAT_VERSION`].
 #[must_use]

@@ -4,19 +4,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
-use mental_model::{External, Id, TransitionFrom, Written};
+use mental_model::{External, Id, LevelKind, TransitionFrom, Written};
 
+use crate::levels::{LEVELS, Tag, Tags, project, word};
+use crate::load::Program;
 use crate::search::{OutcomeKind, Violation};
 use crate::step::{ActivationId, Answer, Cap, Choice, Env, Gap, MessageId, Outcome, RowId, Sched};
 
 /// One fired choice: the activation it stepped, the node that activation
-/// was at (`None` when it started), and what happened.
+/// was at (`None` when it started), what happened, and the node the
+/// activation stands at after it: the one it runs next, or the one the
+/// run halted at; `None` once it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     pub choice: Choice,
     pub activation: Option<ActivationId>,
     pub node: Option<Id>,
     pub events: Vec<Event>,
+    pub stands_at: Option<Id>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,9 +46,11 @@ pub enum Event {
         var: Option<Id>,
         to: Option<Written>,
     },
+    /// Each change of the row as its variable, from, to, and the write
+    /// effect that made it.
     Commit {
         row: RowId,
-        changes: Vec<(Id, TransitionFrom, Option<Written>)>,
+        changes: Vec<(Id, TransitionFrom, Option<Written>, Id)>,
     },
     /// The node raised instead of running.
     Raise(External),
@@ -91,14 +98,17 @@ pub enum Event {
     Outcome(Outcome),
 }
 
-/// The trace: one numbered line per step, with its kind, activation, entity,
-/// port and node, what it did, and its causes by step number: program order,
-/// send→receive, write→read, write→write and read→overwriting write.
-pub fn render(steps: &[Step]) -> String {
+/// The trace of `steps`, a run of `program`: one numbered line per step,
+/// with its kind, activation, entity, port and node, what it did, its
+/// causes by step number (program order, send→receive, write→read,
+/// write→write and read→overwriting write), and the class it belongs to
+/// at each level the model has.
+pub fn render(program: &Program, steps: &[Step]) -> String {
     let mut names = Names::default();
-    let mut causes = Causes::default();
     let mut out = String::new();
-    for (index, step) in steps.iter().enumerate() {
+    let tags = project(program, steps);
+    let causes = causes(steps);
+    for (((index, step), tags), because) in steps.iter().enumerate().zip(&tags).zip(&causes) {
         let number = index + 1;
         let mut line = format!("{number:>2} {}", names.choice(&step.choice));
         if let Some(activation) = &step.activation {
@@ -116,14 +126,60 @@ pub fn render(steps: &[Step]) -> String {
         if !did.is_empty() {
             let _ = write!(line, ": {}", did.join("; "));
         }
-        let because = causes.of(number, step);
         if !because.is_empty() {
-            let _ = write!(line, " <- {}", because.join(", "));
+            let _ = write!(line, " <- {}", cited(because));
+        }
+        let shown = shown(tags, program.ladder.kinds.contains(&LevelKind::Move));
+        if !shown.is_empty() {
+            let _ = write!(line, "  [{}]", shown.join("; "));
         }
         out.push_str(&line);
         out.push('\n');
     }
     out
+}
+
+/// Each level's part of a step's tags, from the top, leaving out the levels
+/// the model lacks: the move level when `moves` is false.
+fn shown(tags: &Tags, moves: bool) -> Vec<String> {
+    (LEVELS.into_iter())
+        .filter(|level| moves || *level != LevelKind::Move)
+        .filter_map(|level| {
+            Some(format!(
+                "{} {}",
+                word(level),
+                tagged(tags, level, &|_| None)?
+            ))
+        })
+        .collect()
+}
+
+/// The classes at `level` of a step with `tags`, as its tags show them: a
+/// class, or each move that holds the step, by its slug, with the name
+/// `name_of` gives it in quotes; the classes an open instance can still
+/// become by their slugs; several joined by `|`; and `not shown` where no
+/// class fits. `None` at an upper level the model lacks.
+pub(crate) fn tagged<'a>(
+    tags: &Tags,
+    level: LevelKind,
+    name_of: &dyn Fn(&Id) -> Option<&'a str>,
+) -> Option<String> {
+    let named = |id: &Id| match name_of(id) {
+        Some(name) => format!("{} \"{name}\"", slug(id)),
+        None => slug(id).to_owned(),
+    };
+    let tag = match level {
+        LevelKind::Outcome => &tags.outcome,
+        LevelKind::Goal => &tags.goal,
+        LevelKind::Activation => &tags.activation,
+        LevelKind::Move if tags.moves.is_empty() => return Some("not shown".to_owned()),
+        LevelKind::Move => return Some(tags.moves.iter().map(named).collect::<Vec<_>>().join("|")),
+    };
+    Some(match tag.as_ref()? {
+        Tag::Class(id) => named(id),
+        Tag::Open(ids) => ids.iter().map(slug).collect::<Vec<_>>().join("|"),
+        Tag::NotShown => "not shown".to_owned(),
+    })
 }
 
 /// The last segment of an ID, without its kind.
@@ -149,20 +205,20 @@ pub(crate) fn from(from: &TransitionFrom) -> &str {
 }
 
 /// Short names, `a1`, `m1`, `r1`, by first appearance.
-struct Short<T> {
+pub(crate) struct Short<T> {
     prefix: &'static str,
     names: BTreeMap<T, usize>,
 }
 
 impl<T: Ord + Clone> Short<T> {
-    fn new(prefix: &'static str) -> Short<T> {
+    pub(crate) fn new(prefix: &'static str) -> Short<T> {
         Short {
             prefix,
             names: BTreeMap::new(),
         }
     }
 
-    fn name(&mut self, key: &T) -> String {
+    pub(crate) fn name(&mut self, key: &T) -> String {
         let next = self.names.len() + 1;
         let number = *self.names.entry(key.clone()).or_insert(next);
         format!("{}{number}", self.prefix)
@@ -249,7 +305,7 @@ impl Names {
             ),
             Event::Write { .. } => "write untracked".to_owned(),
             Event::Commit { row, changes } => {
-                let changes = (changes.iter()).fold(String::new(), |mut out, (var, was, to)| {
+                let changes = (changes.iter()).fold(String::new(), |mut out, (var, was, to, _)| {
                     let _ = write!(out, " {} {}->{}", slug(var), from(was), value(to.as_ref()));
                     out
                 });
@@ -400,6 +456,26 @@ pub(crate) fn ending(outcome: Option<&Outcome>) -> String {
     }
 }
 
+/// A step's causes: each kind of cause with the number of the step that
+/// caused it.
+pub(crate) type Because = BTreeSet<(&'static str, usize)>;
+
+/// The causes of each of `steps`, in order.
+pub(crate) fn causes(steps: &[Step]) -> Vec<Because> {
+    let mut causes = Causes::default();
+    (steps.iter().enumerate())
+        .map(|(index, step)| causes.of(index + 1, step))
+        .collect()
+}
+
+/// `because` as the trace cites it: `write->read 3, order 5`.
+pub(crate) fn cited(because: &Because) -> String {
+    (because.iter())
+        .map(|(kind, step)| format!("{kind} {step}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// What each step's causes are found from: the steps before it.
 #[derive(Default)]
 struct Causes {
@@ -414,7 +490,7 @@ struct Causes {
 }
 
 impl Causes {
-    fn of(&mut self, number: usize, step: &Step) -> Vec<String> {
+    fn of(&mut self, number: usize, step: &Step) -> Because {
         let mut causes = BTreeSet::new();
         if let Some(activation) = &step.activation
             && let Some(last) = self.last.insert(activation.clone(), number)
@@ -456,9 +532,7 @@ impl Causes {
                 _ => {}
             }
         }
-        (causes.into_iter())
-            .map(|(kind, step)| format!("{kind} {step}"))
-            .collect()
+        causes
     }
 }
 

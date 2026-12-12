@@ -13,7 +13,7 @@ use mental_model::{
     Anchor, Behavior, Entity, Id, Machine, Move, Port, Predicate, Site, StateVar, Store,
 };
 
-pub(crate) use entities::handler;
+pub use entities::handler;
 
 use crate::python::Facts;
 

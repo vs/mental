@@ -8,7 +8,7 @@ explored 3 configurations and 3 transitions, at most 2 choices deep
 zero-time cycle: 2 choices, .mental/runs/zero-time-cycle--928b396b5d4da176.json
 
 $ mentalvm replay .mental/runs/zero-time-cycle--928b396b5d4da176.json
- 1 send a1 api poll: start m1 no row
- 2 data false a1 api poll loop: zero-time cycle <- order 1
+ 1 send a1 api poll: start m1 no row  [activation api-poll-none; move not shown]
+ 2 data false a1 api poll loop: zero-time cycle <- order 1  [activation api-poll-none; move not shown]
 2 of 2 choices matched
 the run ends in zero-time cycle

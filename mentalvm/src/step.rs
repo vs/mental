@@ -356,11 +356,18 @@ pub fn fire(program: &Program, config: &Config, choice: &Choice) -> Fired {
         firing.config.budgets.preemptions += 1;
     }
     let (activation, node, result) = firing.fire(choice);
+    let stands_at = match &result {
+        Ok(()) => (activation.as_ref())
+            .and_then(|id| firing.config.activations.get(id))
+            .map(|act| act.node.clone()),
+        Err(_) => node.clone(),
+    };
     let mut step = Step {
         choice: choice.clone(),
         activation,
         node,
         events: firing.events,
+        stands_at,
     };
     match result {
         Ok(()) => Fired::Next(firing.config, step),
@@ -471,6 +478,13 @@ fn filter<'a>(
     undecided.map_or(Ok(true), Err)
 }
 
+/// Whether a machine allows a write from `from`, by whether `holds` finds
+/// a transition from a state: its own, or any state when the row had a
+/// value.
+pub(crate) fn allows(from: &TransitionFrom, holds: impl Fn(&TransitionFrom) -> bool) -> bool {
+    holds(from) || (*from != TransitionFrom::None && holds(&TransitionFrom::Any))
+}
+
 fn truth(holds: bool) -> Written {
     Written::Literal(holds.to_string())
 }
@@ -516,6 +530,16 @@ fn edge(flow: &Flow, from: Option<&Id>, way: &Way) -> Result<Id, bool> {
 /// How a firing ends the run, boxed as `Outcome` is large beside `()`.
 type Halt = Box<Outcome>;
 
+impl Choice {
+    /// Whether firing it runs the schedule point its activation stands at:
+    /// a move or a lock's pick does; an answer or a data choice does not: it
+    /// readies the node for a later move, or resumes after a call that
+    /// already ran.
+    pub(crate) fn runs_its_node(&self) -> bool {
+        matches!(self, Choice::Sched(Sched::Move(_)) | Choice::Pick { .. })
+    }
+}
+
 /// A choice being fired.
 struct Firing<'a> {
     program: &'a Program,
@@ -534,7 +558,7 @@ impl Firing<'_> {
                 (
                     Some(id.clone()),
                     Some(node),
-                    self.advance(id, act, None, true),
+                    self.advance(id, act, None, choice.runs_its_node()),
                 )
             }
             Choice::Sched(Sched::Deliver(message)) => {
@@ -579,7 +603,7 @@ impl Firing<'_> {
                 (
                     Some(id.clone()),
                     Some(node),
-                    self.advance(id, act, leave, false),
+                    self.advance(id, act, leave, choice.runs_its_node()),
                 )
             }
             Choice::Data {
@@ -610,7 +634,7 @@ impl Firing<'_> {
                 (
                     Some(id.clone()),
                     Some(node),
-                    self.advance(id, act, None, false),
+                    self.advance(id, act, None, choice.runs_its_node()),
                 )
             }
         }
@@ -1068,15 +1092,13 @@ impl Firing<'_> {
                 let from = (committed.get(&var).cloned())
                     .map_or(TransitionFrom::None, TransitionFrom::Value);
                 let legal = self.program.legal.get(&var).is_none_or(|legal| {
-                    legal.contains(&(from.clone(), to.clone()))
-                        || (from != TransitionFrom::None
-                            && legal.contains(&(TransitionFrom::Any, to.clone())))
+                    allows(&from, |from| legal.contains(&(from.clone(), to.clone())))
                 });
                 if !legal {
                     return Err(Box::new(Outcome::IllegalWrite { var, from, to, by }));
                 }
                 set(committed, &var, to.as_ref());
-                changes.push((var, from, to));
+                changes.push((var, from, to, by));
             }
             self.events.push(Event::Commit { row, changes });
         }

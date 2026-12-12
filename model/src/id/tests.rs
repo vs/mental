@@ -98,7 +98,7 @@ fn a_segment_below_an_entity_needs_a_kind() {
 fn an_unknown_kind_is_rejected_with_the_known_ones() {
     assert_eq!(
         check("reports/table:report"),
-        "invalid ID `reports/table:report` at byte 8: `table` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, stored, flow, pack, rule, store, actor, port, wire, var, machine, pred, beh, n, move, case, term"
+        "invalid ID `reports/table:report` at byte 8: `table` is not a kind; the kinds are unit, pin, site, entry, effect, field, ob, call, config, setting, stored, flow, pack, rule, store, actor, port, wire, var, machine, pred, beh, n, move, case, term, level, class, component"
     );
 }
 
@@ -230,7 +230,10 @@ fn ids_are_built_from_slugs() {
             "reports/n:sqlalchemy",
             "reports/move:sqlalchemy",
             "reports/case:sqlalchemy",
-            "reports/term:sqlalchemy"
+            "reports/term:sqlalchemy",
+            "reports/level:sqlalchemy",
+            "reports/class:sqlalchemy",
+            "reports/component:sqlalchemy"
         ]
     );
 }
@@ -374,6 +377,34 @@ fn kind_of_wire_and_actor_ids() {
         Some(Kind::Wire)
     );
     assert_eq!(kind("reports/actor:client"), Some(Kind::Actor));
+}
+
+/// Stage 6's kinds: a level and a component lie under the system, a step
+/// class under its level.
+#[test]
+fn kind_of_level_class_and_component_ids() {
+    let cases = [
+        ("reports/level:goal", "reports", Kind::Level),
+        (
+            "reports/level:goal/class:client-api-create-report",
+            "reports/level:goal",
+            Kind::StepClass,
+        ),
+        (
+            "reports/level:outcome/class:report-status-done",
+            "reports/level:outcome",
+            Kind::StepClass,
+        ),
+        ("reports/component:app-models", "reports", Kind::Component),
+    ];
+    for (text, parent, kind) in cases {
+        assert_eq!(check(text), "ok", "{text}");
+        let id = Id::parse(text).unwrap();
+        let parent = Id::parse(parent).unwrap();
+        assert_eq!(id.kind(), Some(kind), "{text}");
+        assert_eq!(id.parent().as_ref(), Some(&parent), "{text}");
+        assert_eq!(parent.child(kind, &slugify(last_slug(&id)).unwrap()), id);
+    }
 }
 
 #[test]

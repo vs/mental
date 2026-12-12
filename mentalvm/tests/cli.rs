@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 use insta_cmd::assert_cmd_snapshot;
 use mentalvm::{
-    Bounds, Cli, OutcomeKind, RunFile, RunResult, Status, Violation, execute, to_json,
+    Bounds, Cli, OutcomeKind, RunFile, RunResult, Status, Violation, execute, from_json, to_json,
     witness_file_name,
 };
 use project::{mentalvm, project, ran};
@@ -91,7 +91,7 @@ fn deadlock() -> Violation {
 }
 
 #[test]
-fn help_names_the_three_commands_and_search_s_bounds() {
+fn help_names_the_four_commands_and_search_s_bounds() {
     let dir = TempDir::new().unwrap();
 
     assert_cmd_snapshot!(mentalvm(dir.path(), &["--help"]), @"
@@ -106,6 +106,7 @@ fn help_names_the_three_commands_and_search_s_bounds() {
       run     Follow a stored run, then the first choice the bounds offer each time, until the run ends; writes it to `.mental/runs/run.json`
       search  Search every ordering within the bounds for a violation; writes each violation's witness to `.mental/runs/`
       replay  Give each choice of a stored run its verdict on the current model
+      check   Check that each class holds every transition its steps make, in each run where an actor sends only when every goal is at rest; lists the classes no run reached
       help    Print this message or the help of the given subcommand(s)
 
     Options:
@@ -147,6 +148,152 @@ fn help_names_the_three_commands_and_search_s_bounds() {
               The minimizer's rounds over one witness [default: 100]
       -h, --help
               Print help
+
+    ----- stderr -----
+    ");
+}
+
+/// F17: the map check of a model whose classes hold every transition its
+/// runs make passes, and writes no run.
+#[test]
+fn check_on_a_correct_model_exits_0_with_its_bounds() {
+    let project = project("correct/claim-locked");
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["check"]), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    bounds: --max-depth 10000 --max-configurations 1000000; fixed: one send per actor kind, one activation per port, no redelivery, no preemption, one turn and one retry, and an actor sends only when every goal is at rest
+    the map check passes
+
+    ----- stderr -----
+    ");
+    assert!(!project.path().join(".mental/runs").exists());
+}
+
+/// F17: the model gap ends every run that would finish a report, so the map
+/// check lists the outcome classes and moves past it as unreached, and
+/// leaves the gap itself to `search`.
+#[test]
+fn check_lists_the_classes_no_run_reached() {
+    let project = project("bug/model-gap");
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["check"]), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    bounds: --max-depth 10000 --max-configurations 1000000; fixed: one send per actor kind, one activation per port, no redelivery, no preemption, one turn and one retry, and an actor sends only when every goal is at rest
+    no run reached reports/level:outcome/class:report-status-done
+    no run reached reports/level:outcome/class:report-status-failed
+    no run reached reports/worker/beh:generate-report/move:callee-s-commit-0
+    no run reached reports/worker/beh:generate-report/move:callee-s-commit-1
+    no run reached reports/worker/beh:generate-report/move:callee-s-commit-2
+    the map check passes
+
+    ----- stderr -----
+    ");
+}
+
+/// F17: the client's goal class no longer holds the worker's claim,
+/// `PENDING->RUNNING`, so the first run that claims a report breaks the
+/// map at the goal level, and shows at that level.
+#[test]
+fn check_on_a_class_missing_a_transition_exits_1_with_the_run_at_that_level() {
+    let project = project("correct/claim-locked");
+    let path = project.path().join(".mental/model/step_class.jsonl");
+    let claim = ",{\"var\":\"reports/db/store:report/var:status\",\"from\":{\"member\":\
+                 {\"module\":\"app.models\",\"name\":\"ReportStatus.PENDING\"}},\"to\":\
+                 {\"member\":{\"module\":\"app.models\",\"name\":\"ReportStatus.RUNNING\"}}}";
+    let text = fs::read_to_string(&path).unwrap();
+    let edited: Vec<String> = (text.lines())
+        .map(|line| {
+            if line.contains("\"id\":\"reports/level:goal/class:client-api-create-report\"") {
+                assert!(line.contains(claim), "{line}");
+                line.replacen(claim, "", 1)
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    fs::write(&path, edited.join("\n") + "\n").unwrap();
+
+    assert_cmd_snapshot!(mentalvm(project.path(), &["check"]), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    bounds: --max-depth 10000 --max-configurations 1000000; fixed: one send per actor kind, one activation per port, no redelivery, no preemption, one turn and one retry, and an actor sends only when every goal is at rest
+    goal g1 client-api-create-report: deliveries: 1; status none->PENDING, status PENDING->RUNNING
+      step 9 fails the run check: status PENDING->RUNNING is in no goal class it can belong to, such as client-api-create-report
+      activation a1 api-create-report-callee-s-commit: deliveries: 1; status none->PENDING
+        move a1.1 not shown: deliveries: 1
+        move a1.2 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
+        move a1.3 not shown: deliveries: 1 <- order 3
+      activation a2 worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2: deliveries: 1; status PENDING->RUNNING <- send->receive 4, write->read 3, write->write 3
+        move a2.1 not shown: deliveries: 1 <- send->receive 4
+        move a2.2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status PENDING->RUNNING <- order 5, write->read 3, write->write 3
+    the map check fails at the goal level: the classes `mentalc build` cut miss a transition this run makes; run `mentalc build` again, and if the check still fails, report it as a mentalc bug with the model
+
+    ----- stderr -----
+    "#);
+}
+
+/// `piece` cut from each place it stands in the model file `file` of
+/// `project`.
+fn cut(project: &Path, file: &str, piece: &str) {
+    let path = project.join(".mental/model").join(file);
+    let text = fs::read_to_string(&path).expect("the model file reads");
+    assert!(text.contains(piece), "{file} holds {piece}");
+    fs::write(&path, text.replace(piece, "")).expect("the model file can be written");
+}
+
+/// F17: with `RUNNING->DONE` gone from the machine and from every class, a
+/// finished report is an illegal write; the map check fails on its
+/// transition, which no class holds, and points at `mentalvm search`, not
+/// at `mentalc`.
+#[test]
+fn check_on_an_illegal_write_points_at_search() {
+    let project = project("correct/claim-locked");
+    let (running, done) = (
+        "{\"member\":{\"module\":\"app.models\",\"name\":\"ReportStatus.RUNNING\"}}",
+        "{\"member\":{\"module\":\"app.models\",\"name\":\"ReportStatus.DONE\"}}",
+    );
+    let by = "reports/unit:reports/effect:app-tasks-generate-report-write-receiver-report-status-2";
+    let status = "reports/db/store:report/var:status";
+    let transition = format!(",{{\"from\":{running},\"to\":{done},\"by\":\"{by}\"}}");
+    let change = format!(",{{\"var\":\"{status}\",\"from\":{running},\"to\":{done}}}");
+    cut(project.path(), "machine.jsonl", &transition);
+    cut(project.path(), "step_class.jsonl", &change);
+
+    let output = mentalvm(project.path(), &["check"]).output().unwrap();
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    insta::assert_snapshot!(stdout.lines().last().unwrap(), @"the map check fails at the outcome level: the run ends in an illegal write, a transition its machine allows nowhere; run `mentalvm search` for its minimized witness, then fix the write or the machine");
+}
+
+/// A hard cap that ends the map check is never reported as a pass.
+#[test]
+fn check_reaching_a_hard_cap_says_bound_exceeded_and_exits_1() {
+    let project = project("correct/claim-locked");
+
+    assert_cmd_snapshot!(
+        mentalvm(project.path(), &["check", "--max-configurations", "5"]),
+        @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    bounds: --max-depth 10000 --max-configurations 5; fixed: one send per actor kind, one activation per port, no redelivery, no preemption, one turn and one retry, and an actor sends only when every goal is at rest
+    bound exceeded: configurations, at --max-configurations 5; raise it to search further
+
+    ----- stderr -----
+    "
+    );
+    assert_cmd_snapshot!(mentalvm(project.path(), &["check", "--max-depth", "3"]), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    bounds: --max-depth 3 --max-configurations 1000000; fixed: one send per actor kind, one activation per port, no redelivery, no preemption, one turn and one retry, and an actor sends only when every goal is at rest
+    bound exceeded: depth, at --max-depth 3; raise it to search further
 
     ----- stderr -----
     ");
@@ -225,7 +372,7 @@ fn search_on_a_model_load_refuses_exits_2_naming_the_file_and_the_fix() {
     ----- stdout -----
 
     ----- stderr -----
-    error: .mental/model/format.json, line 1, field `version`: the model is in format version 5, and mentalvm reads version 6; run `mentalc build` to write the model again
+    error: .mental/model/format.json, line 1, field `version`: the model is in format version 5, and mentalvm reads version 7; run `mentalc build` to write the model again
     ");
     let unwired = edit(
         "model/wire.jsonl",
@@ -276,6 +423,44 @@ fn search_on_a_model_load_refuses_exits_2_naming_the_file_and_the_fix() {
 
     ----- stderr -----
     error: .mental/model/move.jsonl: the file is missing; run `mentalc build` to write the model again
+    ");
+}
+
+/// F13: a ladder whose class names a move the model lacks, or that leaves
+/// out a move a path reaches, refused with the file, the place and the fix.
+#[test]
+fn search_on_a_dangling_ladder_exits_2_naming_the_file_and_the_fix() {
+    let edit = |from: &str, to: &str| {
+        let project = project("bug/claim");
+        let path = project.path().join(".mental/model/step_class.jsonl");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{from}");
+        fs::write(&path, text.replacen(from, to, 1)).unwrap();
+        project
+    };
+    let commit = "\"children\":[\"reports/api/beh:create-report/move:callee-s-commit\"]";
+
+    let dangling = edit(
+        commit,
+        "\"children\":[\"reports/api/beh:create-report/move:gone\"]",
+    );
+    let left_out = edit(&format!(",{commit}"), "");
+
+    assert_cmd_snapshot!(mentalvm(dangling.path(), &["search"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/model/step_class.jsonl, line 1, field `children`: `reports/api/beh:create-report/move:gone` is not a move of the class's port in model/move.jsonl; run `mentalc build` to write the model again
+    ");
+    assert_cmd_snapshot!(mentalvm(left_out.path(), &["search"]), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/model/level.jsonl, line 3, field `support`: the move `reports/api/beh:create-report/move:callee-s-commit` closes at a node a path from its behavior's start reaches, and neither an activation class in model/step_class.jsonl nor the move level's support names it; run `mentalc build` to write the model again
     ");
 }
 
@@ -591,19 +776,19 @@ fn replay_or_run_of_a_witness_on_a_changed_model_says_so_and_exits_1() {
     success: false
     exit_code: 1
     ----- stdout -----
-    the model changed since .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json was written: its hash was d0f3457e647f80e3, it is 58299d401c183e38 now; the verdicts are on the current model
-     1 send a1 api create-report: start m1 no row
-     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
-     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
-     4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3
-     5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4
-     6 move a2 worker generate-report callee-s-get: lock r1; read report r1 status=PENDING <- order 5, write->read 3
-     7 redeliver m2: redeliver m2 as m3
-     8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6
-     9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8
-    10 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7
-    11 move a3 worker generate-report callee-s-get: waits for r1 locked by a2 <- order 10
-    12 move a2 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING; release r1 <- order 9, write->write 3
+    the model changed since .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json was written: its hash was 269981f4ecd499b4, it is f8d9f1ab0eacd1fd now; the verdicts are on the current model
+     1 send a1 api create-report: start m1 no row  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
+     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
+     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
+     4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
+     5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2; move not shown]
+     6 move a2 worker generate-report callee-s-get: lock r1; read report r1 status=PENDING <- order 5, write->read 3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+     7 redeliver m2: redeliver m2 as m3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation not shown; move not shown]
+     8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+     9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+    10 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2|worker-generate-report-none; move not shown]
+    11 move a3 worker generate-report callee-s-get: waits for r1 locked by a2 <- order 10  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2|worker-generate-report-none; move callee-s-commit-0]
+    12 move a2 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING; release r1 <- order 9, write->write 3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
     choice 12 infeasible
     choice 13 infeasible
     choice 14 infeasible
@@ -651,6 +836,84 @@ fn replay_of_a_file_that_is_missing_or_not_a_run_file_exits_2_naming_it() {
     ");
 }
 
+/// F15: a clean run of the claim folded to its moves, one line per move
+/// instance with the move's name, its activation and its counts.
+#[test]
+fn replay_level_prints_one_line_per_instance_with_its_name_and_counts() {
+    let project = project("bug/claim");
+    assert_eq!(ran(project.path(), &["run"]).status.code(), Some(0));
+
+    let args = ["replay", ".mental/runs/run.json", "--level", "move"];
+    assert_cmd_snapshot!(mentalvm(project.path(), &args), @r#"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    move a1.1 not shown: deliveries: 1
+    move a1.2 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
+    move a1.3 not shown: deliveries: 1 <- order 3
+    move a2.1 not shown: deliveries: 1 <- send->receive 4
+    move a2.2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status PENDING->RUNNING <- order 5, write->read 3, write->write 3
+    move a2.3 callee-s-commit-2 "Mark the report done": deliveries: 1; status RUNNING->DONE <- order 10, read->overwrite 13, write->write 10
+    move a3.1 not shown: deliveries: 1 <- send->receive 7
+    move a3.2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1 <- order 12, write->read 10
+    17 of 17 choices matched
+    the run ends normally: no choice is offered
+
+    ----- stderr -----
+    "#);
+}
+
+#[test]
+fn replay_level_the_model_lacks_exits_2_naming_the_levels_it_has() {
+    let project = project("bug/claim");
+    for file in ["level.jsonl", "step_class.jsonl"] {
+        let path = project.path().join(".mental/model").join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        let kept: Vec<&str> = (text.lines())
+            .filter(|line| {
+                !line.contains("\"id\":\"reports/level:goal")
+                    && !line.contains("\"id\":\"reports/level:outcome")
+            })
+            .collect();
+        fs::write(&path, kept.join("\n") + "\n").unwrap();
+    }
+    fs::write(project.path().join("run.json"), run_file(RunResult::Normal)).unwrap();
+
+    let args = ["replay", "run.json", "--level", "goal"];
+    assert_cmd_snapshot!(mentalvm(project.path(), &args), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/model/level.jsonl: the model has no goal level to fold to, only activation, move; pass `--level` with one of those: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes, as the warning `levels-no-subject` of `mentalc build` says
+    ");
+}
+
+/// Review Focus 4: a witness written before `mentalc build` wrote the
+/// levels, under the old model's hash, still replays on the rebuilt
+/// model, with the note that the model changed, and folds to the goal.
+#[test]
+fn replay_level_of_a_witness_from_before_the_rebuild_folds_it() {
+    let project = project("bug/claim");
+    let witness = searched(project.path()).remove(0);
+    let path = format!(".mental/runs/{witness}");
+    let file = project.path().join(&path);
+    let mut stored = from_json(&fs::read_to_string(&file).unwrap()).unwrap();
+    stored.model = "0123456789abcdef".to_owned();
+    fs::write(&file, to_json(&stored)).unwrap();
+
+    let output = ran(project.path(), &["replay", &path, "--level", "goal"]);
+
+    assert_eq!(output.status.code(), Some(1), "the run check fails");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let note = format!("the model changed since {path} was written: its hash was 0123456789abcdef");
+    assert!(stdout.starts_with(&note), "{stdout}");
+    let goal = "\ngoal g1 client-api-create-report: deliveries: 2; ";
+    assert!(stdout.contains(goal), "{stdout}");
+    assert!(stdout.contains("\n19 of 19 choices matched\n"), "{stdout}");
+}
+
 #[test]
 fn run_takes_the_first_offered_choice_each_time_and_writes_its_run_file() {
     let project = project("bug/claim");
@@ -659,23 +922,23 @@ fn run_takes_the_first_offered_choice_each_time_and_writes_its_run_file() {
     success: true
     exit_code: 0
     ----- stdout -----
-     1 send a1 api create-report: start m1 no row
-     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
-     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
-     4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3
-     5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4
-     6 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 5, write->read 3
-     7 redeliver m2: redeliver m2 as m3
-     8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6
-     9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8
-    10 move a2 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING <- order 9, write->write 3
-    11 move a2 worker generate-report callee-s3-put-object: call, waits <- order 10
-    12 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7
-    13 move a3 worker generate-report callee-s-get: read report r1 status=RUNNING <- order 12, write->read 10
-    14 return a2 worker generate-report callee-s3-put-object <- order 11
-    15 data false a3 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 true; end ack <- order 13
-    16 move a2 worker generate-report write-receiver-report-status-2: write r1 status=DONE <- order 14
-    17 move a2 worker generate-report callee-s-commit-2: commit r1 status RUNNING->DONE; end ack <- order 16, read->overwrite 13, write->write 10
+     1 send a1 api create-report: start m1 no row  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
+     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
+     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
+     4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
+     5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move not shown]
+     6 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 5, write->read 3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+     7 redeliver m2: redeliver m2 as m3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation not shown; move not shown]
+     8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+     9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+    10 move a2 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING <- order 9, write->write 3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+    11 move a2 worker generate-report callee-s3-put-object: call, waits <- order 10  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-2]
+    12 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-none; move not shown]
+    13 move a3 worker generate-report callee-s-get: read report r1 status=RUNNING <- order 12, write->read 10  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-none; move callee-s-commit-0]
+    14 return a2 worker generate-report callee-s3-put-object <- order 11  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-2]
+    15 data false a3 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 true; end ack <- order 13  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-none; move callee-s-commit-0]
+    16 move a2 worker generate-report write-receiver-report-status-2: write r1 status=DONE <- order 14  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-2]
+    17 move a2 worker generate-report callee-s-commit-2: commit r1 status RUNNING->DONE; end ack <- order 16, read->overwrite 13, write->write 10  [outcome report-status-done; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-2]
     the run ends normally: no choice is offered
     wrote .mental/runs/run.json
 
@@ -696,25 +959,25 @@ fn run_from_a_witness_ends_in_its_violation_and_exits_1() {
     success: false
     exit_code: 1
     ----- stdout -----
-     1 send a1 api create-report: start m1 no row
-     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
-     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
-     4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3
-     5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4
-     6 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 5, write->read 3
-     7 redeliver m2: redeliver m2 as m3
-     8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6
-     9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8
-    10 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7
-    11 move a3 worker generate-report callee-s-get: read report r1 status=PENDING <- order 10, write->read 3
-    12 data false a3 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 11
-    13 move a3 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 12
-    14 move a3 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING <- order 13, read->overwrite 6, write->write 3
-    15 move a3 worker generate-report callee-s3-put-object: call, waits <- order 14
-    16 return a3 worker generate-report callee-s3-put-object <- order 15
-    17 move a3 worker generate-report write-receiver-report-status-2: write r1 status=DONE <- order 16
-    18 move a3 worker generate-report callee-s-commit-2: commit r1 status RUNNING->DONE; end ack <- order 17, write->write 14
-    19 move a2 worker generate-report callee-s-commit-0: illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0 <- order 9
+     1 send a1 api create-report: start m1 no row  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
+     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
+     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
+     4 move a1 api create-report callee-generate-report-delay: send m2 to entry-task-app-tasks-generate-report r1; end <- order 3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
+     5 deliver m2 a2 worker generate-report: start m2 r1 <- send->receive 4  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2; move not shown]
+     6 move a2 worker generate-report callee-s-get: read report r1 status=PENDING <- order 5, write->read 3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+     7 redeliver m2: redeliver m2 as m3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation not shown; move not shown]
+     8 data false a2 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 6  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+     9 move a2 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 8  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+    10 deliver m3 a3 worker generate-report: start m3 r1 <- send->receive 7  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move not shown]
+    11 move a3 worker generate-report callee-s-get: read report r1 status=PENDING <- order 10, write->read 3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+    12 data false a3 worker generate-report condition-report-is-none: app-tasks-generate-report-condition-report-is-none false; app-tasks-generate-report-condition-report-status-reportstatus-pending-0 false <- order 11  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+    13 move a3 worker generate-report write-receiver-report-status-0: write r1 status=RUNNING <- order 12  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+    14 move a3 worker generate-report callee-s-commit-0: commit r1 status PENDING->RUNNING <- order 13, read->overwrite 6, write->write 3  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
+    15 move a3 worker generate-report callee-s3-put-object: call, waits <- order 14  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-2]
+    16 return a3 worker generate-report callee-s3-put-object <- order 15  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-2]
+    17 move a3 worker generate-report write-receiver-report-status-2: write r1 status=DONE <- order 16  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-2]
+    18 move a3 worker generate-report callee-s-commit-2: commit r1 status RUNNING->DONE; end ack <- order 17, write->write 14  [outcome report-status-done; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-2]
+    19 move a2 worker generate-report callee-s-commit-0: illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0 <- order 9  [outcome report-status-done; goal client-api-create-report; activation worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2; move callee-s-commit-0]
     19 of 19 choices matched
     the run ends in illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0
     wrote .mental/runs/run.json
@@ -744,10 +1007,10 @@ fn run_that_reaches_its_depth_cap_says_bound_exceeded_and_exits_1() {
     success: false
     exit_code: 1
     ----- stdout -----
-    the model changed since .mental/runs/capped.json was written: its hash was 0000000000000000, it is d0f3457e647f80e3 now; the verdicts are on the current model
-     1 send a1 api create-report: start m1 no row
-     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
-     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
+    the model changed since .mental/runs/capped.json was written: its hash was 0000000000000000, it is 269981f4ecd499b4 now; the verdicts are on the current model
+     1 send a1 api create-report: start m1 no row  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
+     2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
+     3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
     the run ends in bound exceeded: depth; raise --max-depth
     wrote .mental/runs/run.json
 

@@ -1,0 +1,105 @@
+---
+source: mentalc/src/stage4/tests.rs
+expression: rendered(&task)
+---
+role: step
+subject: reports/level:activation/class:api-create-report-callee-s-commit
+key: 3cb5807c3d02a709b8f1a121f52aa902ae95f372509c7951df3abe539f144104
+model: claude-haiku-5-5
+effort: low
+
+=== prefix ===
+# Your part in building a model
+
+You help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.
+
+- Answer only from what the task gives you. You cannot open files or run anything.
+- Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.
+- Answer with JSON that matches the answer schema, and nothing else.
+- Write short, plain English, in the project's own words where the glossary gives them.
+
+# Task: step names
+
+Name each step class the task lists. A step class is one kind of step the system takes, at one level of the model; its `children` are the steps of the level below that make it up, and the task shows the name each child already has, with what it is for when it is a class.
+
+- `id`: the class's ID, exactly as listed. Name every listed class once, and no other.
+- `text`: the step's name, verb first, in a few words, such as `Claim the report`. It must hold an ASCII letter. Name only what the step's children read, write or reach: a name that mentions a store, a field, a port or a glossary term none of them touches is turned down.
+- `so_that`: one sentence beginning `So that` that says what the step is for, such as `So that no other worker generates the report.`
+
+What each level's class is:
+
+- an outcome, `…/level:outcome/class:…`: a state a stored record comes to rest in, such as a report being done, with the goals that bring it there;
+- a goal, `…/level:goal/class:…`: what an actor, such as a client, an operator or a clock, wants when it calls a way into the system, with the activations that serve it;
+- an activation, `…/level:activation/class:…`: one way a call into a service runs, with the moves it makes in order; one with no children changes nothing.
+
+Name a goal or an outcome in the words of the people it serves: its name and its sentence never say the name of a system the project uses, such as its database, or of a library, such as `celery` or `sqlalchemy`; such an answer is turned down. An activation may say them.
+
+<glossary>
+- report: A request for a CSV of the orders between two dates, and the file built for it.
+- order: A sale, with the date it was created and its total, that reports list.
+- report status: Where a report is in its life: pending, running, done or failed.
+- pending: Waiting for a worker to build it.
+- running: Claimed by a worker that is building it.
+- done: Built and uploaded, with the URL of its file.
+- failed: Given up on after the upload failed on every retry.
+- idempotency key: The key a client sends so that asking twice creates one report.
+- date range: The start and end dates a report covers, at most 366 days apart.
+- queue: Where report tasks wait for a worker.
+- retry: Another try at building a report, by the worker or by an operator.
+- stuck: Running for more than 15 minutes since its last update.
+- requeue: To queue a report's task again.
+- bucket: The S3 bucket report files are uploaded to.
+- webhook: An address told when a report is done, if one is set.
+- s3: The object store report files are uploaded to.
+- csv: The format of a report's file: one row per order.
+- cutoff: The time before which a running report's last update makes it stuck.
+</glossary>
+
+<answer-schema>
+{
+  "additionalProperties": false,
+  "description": "The names of the step classes a task lists.",
+  "properties": {
+    "names": {
+      "items": {
+        "additionalProperties": false,
+        "description": "One step class's name and what the step is for.",
+        "properties": {
+          "id": {
+            "description": "The class's ID, exactly as listed.",
+            "type": "string"
+          },
+          "so_that": {
+            "description": "One sentence beginning \"So that\" that says what the step is for.",
+            "type": "string"
+          },
+          "text": {
+            "description": "The step's name, verb first, in a few words.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "so_that",
+          "text"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "names"
+  ],
+  "type": "object"
+}
+</answer-schema>
+
+=== slice ===
+<classes>
+{"id":"reports/level:activation/class:api-create-report-callee-s-commit","on":{"activation":{"port":"reports/api/port:create-report"}},"children":["reports/api/beh:create-report/move:callee-s-commit"],"changes":[{"var":"reports/db/store:report/var:status","from":"none","to":{"member":{"module":"app.models","name":"ReportStatus.PENDING"}}}]}
+</classes>
+
+<children>
+{"id":"reports/api/beh:create-report/move:callee-s-commit","name":"Store a new pending report"}
+</children>

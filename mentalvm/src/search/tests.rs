@@ -7,13 +7,14 @@ use super::*;
 use crate::load::{ActorKind, Decision, Does};
 use crate::minimize::reproduce;
 use crate::step::tests::{
-    ASK, CREATE, JOBS, Model, RUN, STATUS, asking, at, claim, claim_then_upload, condition,
+    ASK, CREATE, JOBS, Model, RUN, Run, STATUS, asking, at, claim, claim_then_upload, condition,
     crossing, guarded, id, insert, is, label, last, locking, member, node, pipeline, read, scan,
     send, short, sweep, upload, write,
 };
 use crate::step::{
     ActivationId, Fired, Gap, MessageId, Outcome, Sched, Sender, fire, initial, is_preemption,
 };
+use crate::trace::{Event, Step};
 
 /// A violation as a test reads it: its kind, then the last segment of
 /// each field it has.
@@ -64,7 +65,7 @@ fn assert_witnesses(program: &Program, report: &Report) {
         );
         let mut config = initial(program);
         for choice in witness {
-            assert!(offered(program, &report.bounds, &config).contains(choice));
+            assert!(offered(program, &report.bounds, &config, Mode::Search).contains(choice));
             if let Fired::Next(next, _) = fire(program, &config, choice) {
                 config = next;
             }
@@ -387,13 +388,156 @@ fn non_preempting_choice_is_tried_first() {
         ["move 0 preempts", "move 1", "send port:create"]
     );
     assert_eq!(
-        marked(offered(&program, &bounds, &config)),
+        marked(offered(&program, &bounds, &config, Mode::Search)),
         ["move 1", "move 0 preempts"]
     );
     assert_eq!(
-        marked(offered(&program, &with("preemptions", 0), &config)),
+        marked(offered(
+            &program,
+            &with("preemptions", 0),
+            &config,
+            Mode::Search
+        )),
         ["move 1"]
     );
+}
+
+/// The labels of what `offered` gives in `mode`, with two requests, once
+/// [`pipeline`]'s run has made the choices `chosen`.
+fn offered_after(chosen: &[&str], mode: Mode) -> Vec<String> {
+    let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
+    let mut run = Run::new(&program);
+    run.choose_all(chosen);
+    let offers = offered(&program, &with("requests", 2), &run.config, mode);
+    offers.iter().map(label).collect()
+}
+
+/// The client has sent; its request's activation runs.
+const CREATING: &[&str] = &["send port:create"];
+/// The request's activation has ended, its job's message queued.
+const QUEUED: &[&str] = &[
+    "send port:create",
+    "move port:create",
+    "move port:create",
+    "move port:create",
+];
+/// The job's message is delivered; its activation runs.
+const RUNNING: &[&str] = &[
+    "send port:create",
+    "move port:create",
+    "move port:create",
+    "move port:create",
+    "deliver n:send",
+];
+/// The job's activation has ended: the client's goal is at rest.
+const AT_REST: &[&str] = &[
+    "send port:create",
+    "move port:create",
+    "move port:create",
+    "move port:create",
+    "deliver n:send",
+    "move port:run",
+    "move port:run",
+    "move port:run",
+];
+
+/// F17: in check mode, no actor sends while an activation runs or a
+/// message waits.
+#[test]
+fn check_mode_offers_no_send_while_a_goal_is_live() {
+    let creating = offered_after(CREATING, Mode::Check);
+    let queued = offered_after(QUEUED, Mode::Check);
+    let running = offered_after(RUNNING, Mode::Check);
+
+    assert_eq!(creating, ["move port:create"]);
+    assert_eq!(queued, ["deliver n:send"]);
+    assert_eq!(running, ["move port:run"]);
+}
+
+/// F17: in check mode, an actor sends at the start and once every goal is
+/// at rest.
+#[test]
+fn check_mode_offers_a_send_when_every_goal_is_at_rest() {
+    let first = offered_after(&[], Mode::Check);
+    let second = offered_after(AT_REST, Mode::Check);
+
+    assert_eq!(first, ["send port:create"]);
+    assert_eq!(second, ["send port:create"]);
+}
+
+/// F17: the map check drops a turn past the bound before it checks the
+/// step: paging commits its job RUNNING only on the step that turns its
+/// loop again, so under one turn no run reaches the RUNNING outcome, and
+/// under two one does. The ladder gets that outcome's class and a behavior
+/// for paging's port, where the run check looks up a write's moves.
+#[test]
+fn check_mode_drops_a_turn_past_the_bound_before_it_checks_the_step() {
+    let mut program = paging();
+    let running: mental_model::StepClass = serde_json::from_value(serde_json::json!({
+        "id": "t/level:outcome/class:status-running",
+        "on": {"outcome": {"var": STATUS, "state": {"member": {"module": "app", "name": "Status.RUNNING"}}}},
+        "children": ["t/level:goal/class:client-create"],
+    }))
+    .unwrap();
+    let behavior = serde_json::from_value(serde_json::json!({
+        "id": "t/api/beh:create",
+        "port": CREATE,
+        "nodes": [{"id": at(CREATE, "add"), "kind": "flush", "effect": "t/unit:t/effect:add-job"}],
+        "edges": [{"from": null, "to": at(CREATE, "add")}, {"from": at(CREATE, "add"), "to": null}],
+    }))
+    .unwrap();
+    let class = running.id.clone();
+    program.ladder.classes.push(running);
+    (program.ladder.flows).insert(id(CREATE), (behavior, Vec::new()));
+
+    let reached = |turns| walk(&program, &with("turns", turns), Mode::Check).reached;
+
+    assert!(!reached(1).contains(&class));
+    assert!(reached(2).contains(&class));
+}
+
+/// F17: the sequential bounds let the client send once: at rest after its
+/// first request, it is offered nothing more.
+#[test]
+fn sequential_bounds_offer_one_request() {
+    let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
+    let mut run = Run::new(&program);
+    run.choose_all(AT_REST);
+
+    let offers = offered(
+        &program,
+        &Bounds::sequential(10, 10),
+        &run.config,
+        Mode::Check,
+    );
+
+    assert_eq!(offers, []);
+}
+
+/// Search sends whenever its bounds allow, a goal live or not.
+#[test]
+fn search_mode_offers_the_send_while_a_goal_is_live() {
+    let creating = offered_after(CREATING, Mode::Search);
+    let queued = offered_after(QUEUED, Mode::Search);
+
+    assert_eq!(creating, ["move port:create", "send port:create"]);
+    assert_eq!(queued, ["deliver n:send", "send port:create"]);
+}
+
+/// F17: the map check leaves violations to search: paging's model gap is
+/// search's, and a check-mode walk reports none. Paging's machine is taken
+/// out, as a test model has no ladder to run-check a transition against.
+#[test]
+fn check_mode_reports_no_violation() {
+    let mut program = paging();
+    program.legal.clear();
+    let bounds = with("turns", 1);
+
+    let searched = walk(&program, &bounds, Mode::Search).report;
+    let checked = walk(&program, &bounds, Mode::Check).report;
+
+    assert_eq!(found(&searched), ["ModelGap port:report"]);
+    assert_eq!(found(&checked), Vec::<String>::new());
 }
 
 /// `mark` inserts a job after setting every job RUNNING, so its second run
@@ -651,90 +795,129 @@ fn receiver<'a>(program: &'a Program, message: &MessageId) -> &'a Id {
 /// case past them is dropped to keep each property test within T19's 1 s.
 const FUEL: u32 = 5_000;
 
-/// Every violation a search with no visited set finds, trying every
-/// enabled choice the bounds allow on every path: V23's oracle. It keeps
-/// its own count of the bounds, apart from the configuration's budgets.
-/// `None` when it runs out of `fuel`.
-fn enumerate(
+/// Walks every path a search with no visited set walks, trying every
+/// enabled choice the bounds allow in `mode` on every path: V23's oracle.
+/// It keeps its own count of the bounds, apart from the configuration's
+/// budgets, and calls `visit` with the steps of each finished path: one
+/// whose last step ends the run, or one no choice within the bounds goes
+/// on from.
+/// `None` when it runs out of `fuel` fires.
+pub(crate) fn enumerate(
     program: &Program,
     bounds: &Bounds,
-    config: &Config,
-    before: &Spent,
-    fuel: &mut u32,
-    found: &mut BTreeSet<Violation>,
+    mode: Mode,
+    fuel: u32,
+    visit: &mut dyn FnMut(&[Step]),
 ) -> Option<()> {
-    let live = |port: &Id| {
-        (config.activations.keys())
-            .filter(|id| id.port == *port)
-            .count()
+    let mut paths = Paths {
+        program,
+        bounds,
+        mode,
+        fuel,
+        path: Vec::new(),
+        visit,
     };
-    for choice in enabled(program, config) {
-        let mut spent = before.clone();
-        if is_preemption(config, &choice) {
-            spent.preemptions += 1;
-        }
-        let within = match &choice {
-            Choice::Env(Env::Send { actor, port }) => {
-                let sends = spent.sends.entry(actor.clone()).or_default();
-                *sends += 1;
-                let bound = match program.actors[actor].0 {
-                    ActorKind::Client => bounds.requests,
-                    ActorKind::Operator => bounds.commands,
-                    ActorKind::Clock => bounds.schedule_firings,
-                };
-                *sends <= bound && live(port) < bounds.activations_per_port as usize
-            }
-            Choice::Env(Env::Redeliver(_)) => {
-                spent.duplicates += 1;
-                spent.duplicates <= bounds.duplicates
-            }
-            Choice::Sched(Sched::Deliver(message)) => {
-                let port = receiver(program, message);
-                let retries = match &message.from {
-                    Sender::Activation(sender) if sender.port == *port => {
-                        spent.retries.get(sender).copied().unwrap_or(0) + 1
-                    }
-                    _ => 0,
-                };
-                let started = ActivationId {
-                    port: port.clone(),
-                    message: message.clone(),
-                };
-                spent.retries.insert(started, retries);
-                retries <= bounds.retries && live(port) < bounds.activations_per_port as usize
-            }
-            _ => true,
+    paths.branch(&initial(program), &Spent::default())
+}
+
+/// What [`enumerate`] walks with: the steps of the current path, and the
+/// fires it may still spend.
+struct Paths<'a> {
+    program: &'a Program,
+    bounds: &'a Bounds,
+    mode: Mode,
+    fuel: u32,
+    path: Vec<Step>,
+    visit: &'a mut dyn FnMut(&[Step]),
+}
+
+impl Paths<'_> {
+    /// Walks every path on from `config`, where the path so far has spent
+    /// `before`.
+    fn branch(&mut self, config: &Config, before: &Spent) -> Option<()> {
+        let (program, bounds) = (self.program, self.bounds);
+        let live = |port: &Id| {
+            (config.activations.keys())
+                .filter(|id| id.port == *port)
+                .count()
         };
-        if !within || spent.preemptions > bounds.preemptions {
-            continue;
-        }
-        *fuel = fuel.checked_sub(1)?;
-        match fire(program, config, &choice) {
-            Fired::End(outcome, _) => {
-                found.insert(Violation::of(&outcome).unwrap());
+        let mut went_on = false;
+        for choice in enabled(program, config) {
+            let mut spent = before.clone();
+            if is_preemption(config, &choice) {
+                spent.preemptions += 1;
             }
-            Fired::Next(next, _) => {
-                if next.most_turns(program) <= bounds.turns {
-                    enumerate(program, bounds, &next, &spent, fuel, found)?;
+            let within = match &choice {
+                Choice::Env(Env::Send { actor, port }) => {
+                    let sends = spent.sends.entry(actor.clone()).or_default();
+                    *sends += 1;
+                    let bound = match program.actors[actor].0 {
+                        ActorKind::Client => bounds.requests,
+                        ActorKind::Operator => bounds.commands,
+                        ActorKind::Clock => bounds.schedule_firings,
+                    };
+                    *sends <= bound
+                        && live(port) < bounds.activations_per_port as usize
+                        && may_send(config, self.mode)
                 }
+                Choice::Env(Env::Redeliver(_)) => {
+                    spent.duplicates += 1;
+                    spent.duplicates <= bounds.duplicates
+                }
+                Choice::Sched(Sched::Deliver(message)) => {
+                    let port = receiver(program, message);
+                    let retries = match &message.from {
+                        Sender::Activation(sender) if sender.port == *port => {
+                            spent.retries.get(sender).copied().unwrap_or(0) + 1
+                        }
+                        _ => 0,
+                    };
+                    let started = ActivationId {
+                        port: port.clone(),
+                        message: message.clone(),
+                    };
+                    spent.retries.insert(started, retries);
+                    retries <= bounds.retries && live(port) < bounds.activations_per_port as usize
+                }
+                _ => true,
+            };
+            if !within || spent.preemptions > bounds.preemptions {
+                continue;
             }
+            self.fuel = self.fuel.checked_sub(1)?;
+            let (next, step) = match fire(program, config, &choice) {
+                Fired::End(_, step) => (None, step),
+                Fired::Next(next, step) => {
+                    if next.most_turns(program) > bounds.turns {
+                        continue;
+                    }
+                    (Some(next), step)
+                }
+            };
+            went_on = true;
+            self.path.push(step);
+            match next {
+                Some(next) => self.branch(&next, &spent)?,
+                None => (self.visit)(&self.path),
+            }
+            self.path.pop();
         }
+        if !went_on {
+            (self.visit)(&self.path);
+        }
+        Some(())
     }
-    Some(())
 }
 
 fn assert_as_the_oracle(program: &Program, bounds: &Bounds) -> Result<(), TestCaseError> {
     let mut oracle = BTreeSet::new();
-    let start = initial(program);
-    let mut fuel = FUEL;
-    let done = enumerate(
-        program,
-        bounds,
-        &start,
-        &Spent::default(),
-        &mut fuel,
-        &mut oracle,
-    );
+    let done = enumerate(program, bounds, Mode::Search, FUEL, &mut |steps| {
+        let end = steps.last().and_then(|step| step.events.last());
+        if let Some(Event::Outcome(outcome)) = end {
+            let violation = Violation::of(outcome).expect("search ends a run only in a violation");
+            oracle.insert(violation);
+        }
+    });
     prop_assume!(done.is_some(), "the oracle ran out of fuel");
     let report = explore(program, bounds);
 

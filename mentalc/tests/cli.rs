@@ -1,12 +1,13 @@
 //! `mentalc build` and `mentalc task` as a user runs them: the real binary on a copy of a
 //! project, with its exit code, its output and the files it writes.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 use insta_cmd::{SpawnExt, assert_cmd_snapshot};
-use mental_model::{Anchor, BuildUnit, Id, PackUse, jsonl};
+use mental_model::{Anchor, BuildUnit, Code, Diagnostic, Id, PackUse, jsonl};
 use tempfile::TempDir;
 
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/report-jobs");
@@ -50,7 +51,7 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
 }
 
 /// Every file a build with every stage writes.
-const FILES: [&str; 27] = [
+const FILES: [&str; 29] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
@@ -74,6 +75,8 @@ const FILES: [&str; 27] = [
     "model/behavior.jsonl",
     "model/move.jsonl",
     "model/wire.jsonl",
+    "model/level.jsonl",
+    "model/step_class.jsonl",
     "model/term.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
@@ -129,7 +132,7 @@ fn build_without_an_environment() {
         })
         .collect();
     assert_eq!(written(&dir, "anchors.jsonl"), jsonl::write(&build_anchors));
-    assert_eq!(written(&dir, "model/format.json"), "{\"version\":6}\n");
+    assert_eq!(written(&dir, "model/format.json"), "{\"version\":7}\n");
     assert_eq!(
         written(&dir, "diagnostics.jsonl"),
         "{\"id\":\"reports/unit:reports\",\"code\":\"environment-missing\",\"message\":\"the project has no environment (`.venv/pyvenv.cfg`); run `uv sync` to make it\"}\n"
@@ -159,7 +162,8 @@ fn build_with_an_environment_runs_every_stage() {
     success: true
     exit_code: 0
     ----- stdout -----
-    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0, wires 0, actors 0)
+    warning[levels-no-subject]: no state variable has a lifecycle machine, so the model has no goal or outcome level: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes; add one, or go on with the activation and move levels
+    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0, wires 0, actors 0, levels 2, step classes 0, components 0)
     stage 4: tasks 0, from the cache 0, calls 0, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
@@ -170,7 +174,12 @@ fn build_with_an_environment_runs_every_stage() {
     );
     assert_eq!(written(&dir, "model/site.jsonl"), "");
     assert_eq!(written(&dir, "model/term.jsonl"), "");
-    assert_eq!(written(&dir, "diagnostics.jsonl"), "");
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&written(&dir, "diagnostics.jsonl")).unwrap();
+    let codes: Vec<Code> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
+    assert_eq!(codes, [Code::LevelsNoSubject]);
     assert_eq!(
         written(&dir, "resolution.json"),
         "{\"all\":{\"resolved\":0,\"external\":0},\"kinds\":{}}\n"
@@ -186,7 +195,7 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let left: Vec<&str> = FILES[3..24]
+    let left: Vec<&str> = FILES[3..26]
         .iter()
         .copied()
         .chain(["resolution.json"])
@@ -392,9 +401,17 @@ fn answers(dir: &TempDir, answers: &[&str]) {
 /// An empty vocabulary, which passes its checks: no term is required.
 const NO_TERMS: &str = r#"{"role":"vocabulary","subject":["reports"],"answer":{"terms":[]}}"#;
 
+/// The charters of the activation and move levels, which every model with
+/// an entry point has.
+const CHARTERS: [&str; 2] = [
+    r#"{"role":"charter","subject":["reports/level:activation"],"answer":{"readers":"Developers","question":"How does each service handle one call?"}}"#,
+    r#"{"role":"charter","subject":["reports/level:move"],"answer":{"readers":"Developers chasing a concurrency problem","question":"Which changes to shared state can run at once?"}}"#,
+];
+
 /// A copy of report-jobs with an environment and one file, which imports
 /// from the standard library and registers a command, so the unit has an
-/// entry point, and the answers that name its service and entry point.
+/// entry point, and the answers that name its service and entry point and
+/// write its levels' charters.
 fn importing_os() -> TempDir {
     let dir = report_jobs();
     sync(&dir);
@@ -404,14 +421,12 @@ fn importing_os() -> TempDir {
         "import os\nfrom click.core import Group\n\ngrp = Group()\n\n\n@grp.command()\ndef run():\n    pass\n",
     )
     .expect("`src/` is writable");
-    answers(
-        &dir,
-        &[
-            NO_TERMS,
-            r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
-            r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
-        ],
-    );
+    let lines = [
+        NO_TERMS,
+        r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
+        r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
+    ];
+    answers(&dir, &[&lines[..], &CHARTERS[..]].concat());
     dir
 }
 
@@ -673,7 +688,13 @@ fn a_cached_answer_failing_on_changed_code_is_noted_and_asked_again() {
     let output = mentalc(&dir, &REPLAY).output().unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
-    let note = stdout.lines().next().unwrap();
+    let mut lines = stdout.lines();
+    let no_subject = lines.next().unwrap();
+    assert!(
+        no_subject.starts_with("warning[levels-no-subject]"),
+        "{stdout}"
+    );
+    let note = lines.next().unwrap();
     assert!(
         note.starts_with(
             "note: the cached answer to the vocabulary task about `reports` fails its checks \
@@ -683,7 +704,7 @@ fn a_cached_answer_failing_on_changed_code_is_noted_and_asked_again() {
     );
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 3, from the cache 2, calls 1, repairs 0, tokens 0, cost $0.00\n"
+            "stage 4: tasks 5, from the cache 4, calls 1, repairs 0, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );
@@ -735,7 +756,7 @@ fn a_gap_in_the_facts_stops_before_stage_three() {
         .collect();
     assert_eq!(
         left,
-        [&FILES[..14], &FILES[24..]].concat(),
+        [&FILES[..14], &FILES[26..]].concat(),
         "stage 2's files stay"
     );
 }
@@ -761,7 +782,7 @@ fn a_second_build_reads_each_pack_from_a_store() {
     assert!(
         stdlib.starts_with(
             "{\"id\":\"reports/unit:reports/pack:stdlib\",\"ecosystem\":\"python\",\
-             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":6,\"generator\":\""
+             \"package\":\"stdlib\",\"version\":\"3.12\",\"format\":7,\"generator\":\""
         ) && stdlib.ends_with("\"class\":\"modelled\",\"closed\":true,\"source\":\"extractor\"}"),
         "{stdlib}"
     );
@@ -837,7 +858,7 @@ fn a_cached_build_needs_no_claude() {
     assert!(output.status.success(), "{stdout}{stderr}");
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 3, from the cache 3, calls 0, repairs 0, tokens 0, cost $0.00\n"
+            "stage 4: tasks 5, from the cache 5, calls 0, repairs 0, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );
@@ -860,6 +881,107 @@ fn a_build_with_nothing_to_ask_needs_no_claude() {
         ),
         "{stdout}"
     );
+}
+
+/// A module whose name has no ASCII letter still gets a component, under
+/// its build unit's slug, and the project builds.
+#[test]
+fn a_module_with_no_ascii_letter_builds() {
+    let dir = report_jobs();
+    sync(&dir);
+    let code = "def f(x):\n    if x:\n        return 2\n    return 1\n";
+    fs::write(dir.path().join("src/模块.py"), code).unwrap();
+    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.contains(", components 1)"), "{stdout}");
+}
+
+/// A flow in a function no entry point runs makes a component but nothing
+/// to name, so stage 4 asks nothing and the build writes the default
+/// split, unnamed.
+#[test]
+fn a_component_with_nothing_to_ask_is_written_unnamed() {
+    let dir = report_jobs();
+    sync(&dir);
+    let code = "def f(x):\n    if x:\n        return 2\n    return 1\n";
+    fs::write(dir.path().join("src/helper.py"), code).unwrap();
+    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(", components 1)\nstage 4: tasks 0,"),
+        "{stdout}"
+    );
+    assert_eq!(
+        written(&dir, "model/entity.jsonl"),
+        "{\"id\":\"reports/component:helper\",\"kind\":{\"component\":{\"unit\":\"reports/unit:reports\",\"modules\":[\"helper\"]}}}\n"
+    );
+}
+
+/// A uv workspace in `root/` whose members `a`, `b` and `c` hold a flow
+/// in the modules `app.models`, `app.models` and `a.app.models`: `a`'s
+/// component adds its unit's slug, as `b`'s has `app.models` too, and so
+/// takes the ID of `c`'s, which the build reports rather than writing one
+/// ID for two units' boxes.
+#[test]
+fn two_units_components_of_one_id_fail_the_build() {
+    let dir = TempDir::new().expect("a temporary directory can be made");
+    let package = |name: &str| {
+        format!(
+            "[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\nsource = {{ editable = \"packages/{name}\" }}\n"
+        )
+    };
+    let lock = format!(
+        "version = 1\n\n{}\n{}\n{}",
+        package("a"),
+        package("b"),
+        package("c")
+    );
+    let code = "def f(x):\n    if x:\n        return 2\n    return 1\n";
+    let files = [
+        (
+            "pyproject.toml",
+            "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n",
+        ),
+        ("uv.lock", lock.as_str()),
+        (".python-version", "3.12\n"),
+        (
+            ".venv/pyvenv.cfg",
+            "home = /usr/local/bin\nversion_info = 3.12.8\n",
+        ),
+        ("packages/a/pyproject.toml", "[project]\nname = \"a\"\n"),
+        ("packages/a/app/models.py", code),
+        ("packages/b/pyproject.toml", "[project]\nname = \"b\"\n"),
+        ("packages/b/app/models.py", code),
+        ("packages/c/pyproject.toml", "[project]\nname = \"c\"\n"),
+        ("packages/c/a/app/models.py", code),
+    ];
+    for (name, text) in files {
+        let path = dir.path().join("root").join(name);
+        fs::create_dir_all(path.parent().expect("every file is in the root")).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    fs::create_dir_all(dir.path().join("root/.venv/lib/python3.12/site-packages")).unwrap();
+    let output = (mentalc(&dir, &["build"]).current_dir(dir.path().join("root")))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    let text = fs::read_to_string(dir.path().join("root/.mental/diagnostics.jsonl")).unwrap();
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&text).unwrap();
+    let taken = Diagnostic {
+        id: Some(Id::parse("root/component:a-app-models").unwrap()),
+        code: Code::LevelsClassIdTaken,
+        at: None,
+        message: "the components of root/unit:a (app.models) and root/unit:c (a.app.models) \
+                  take one ID, root/component:a-app-models; rename a module or raise an issue"
+            .to_owned(),
+    };
+    assert!(diagnostics.contains(&taken), "{text}");
 }
 
 /// `mentalc build` with `args` on a copy whose answers a fake `claude`
@@ -891,14 +1013,16 @@ fn claude_result(answer: &str) -> String {
 
 /// The default backend answers through `claude`, by the schema each call
 /// is held to: the vocabulary in one call, the unit's two names packed
-/// into another.
+/// into another, and each level's charter in one of its own.
 #[cfg(unix)]
 #[test]
 fn a_build_answers_through_claude_packing_the_names() {
     let dir = importing_os();
     let names = r#"{"names":[{"id":"reports/command","text":"Command"},{"id":"reports/command/port:run","text":"Run"}]}"#;
+    let charter = r#"{"readers":"Developers","question":"How does the command run?"}"#;
     let script = format!(
-        "cat >/dev/null\ncase \"$*\" in\n*'\"names\"'*) printf '%s' '{}' ;;\n*) printf '%s' '{}' ;;\nesac",
+        "cat >/dev/null\ncase \"$*\" in\n*'\"readers\"'*) printf '%s' '{}' ;;\n*'\"names\"'*) printf '%s' '{}' ;;\n*) printf '%s' '{}' ;;\nesac",
+        claude_result(charter),
         claude_result(names),
         claude_result(r#"{"terms":[]}"#)
     );
@@ -908,12 +1032,13 @@ fn a_build_answers_through_claude_packing_the_names() {
     assert!(output.status.success(), "{stdout}{stderr}");
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 3, from the cache 0, calls 2, repairs 0, tokens 30, cost $1.00\n"
+            "stage 4: tasks 5, from the cache 0, calls 4, repairs 0, tokens 60, cost $2.00\n"
         ),
         "{stdout}"
     );
     assert!(written(&dir, "model/entity.jsonl").contains(r#""name":{"text":"Command""#));
     assert!(written(&dir, "model/port.jsonl").contains(r#""name":{"text":"Run""#));
+    assert!(written(&dir, "model/level.jsonl").contains(r#""charter":{"readers":"Developers""#));
 }
 
 /// A `claude` that is not signed in stops the build with exit 2 and the
@@ -1101,12 +1226,20 @@ fn a_missing_module_in_a_script_warns_and_builds() {
     let output = mentalc(&dir, &REPLAY).output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let diagnostics = written(&dir, "diagnostics.jsonl");
+    let [no_subject, missing] = diagnostics.lines().collect::<Vec<_>>()[..] else {
+        panic!("two diagnostics, not {diagnostics}");
+    };
+    assert!(
+        no_subject.contains("\"code\":\"levels-no-subject\""),
+        "{no_subject}"
+    );
     assert_eq!(
-        written(&dir, "diagnostics.jsonl"),
+        missing,
         "{\"id\":\"reports/unit:reports/site:seed-import-faker\",\
          \"code\":\"module-missing-unreached\",\"message\":\"the import `faker` names a module \
          that is neither under a root nor in the environment; no entry point reaches it; run \
-         `uv sync`, or add the package that provides it with `uv add`\"}\n"
+         `uv sync`, or add the package that provides it with `uv add`\"}"
     );
 }
 
@@ -1164,14 +1297,19 @@ fn install_sqlalchemy(dir: &TempDir) {
     );
 }
 
-/// The names of [`storing_job`]'s records.
-const STORING_JOB_NAMES: [&str; 6] = [
+/// The names of [`storing_job`]'s records, of the component of its one
+/// module and of the activation classes of its command, which stores the
+/// job or, when its code changes, nothing.
+const STORING_JOB_NAMES: [&str; 9] = [
+    r#"{"role":"group","subject":["reports/component:main"],"answer":{"components":[{"name":"Main job command","modules":["main"]}]}}"#,
     r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
     r#"{"role":"name","subject":["reports/command/beh:run/move:callee-s-commit"],"answer":{"names":[{"id":"reports/command/beh:run/move:callee-s-commit","text":"Commit the job"}]}}"#,
     r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
     r#"{"role":"name","subject":["reports/command/port:store-job"],"answer":{"names":[{"id":"reports/command/port:store-job","text":"Job store"}]}}"#,
     r#"{"role":"name","subject":["reports/command/pred:main-run-condition-job-is-not-none"],"answer":{"names":[{"id":"reports/command/pred:main-run-condition-job-is-not-none","text":"Job found"}]}}"#,
     r#"{"role":"name","subject":["reports/db"],"answer":{"names":[{"id":"reports/db","text":"Database"}]}}"#,
+    r#"{"role":"step","subject":["reports/level:activation/class:command-run-callee-s-commit"],"answer":{"names":[{"id":"reports/level:activation/class:command-run-callee-s-commit","text":"Commit the job","so_that":"So that the job's status is kept."}]}}"#,
+    r#"{"role":"step","subject":["reports/level:activation/class:command-run-none"],"answer":{"names":[{"id":"reports/level:activation/class:command-run-none","text":"Run the command","so_that":"So that the command ends with nothing changed."}]}}"#,
 ];
 
 /// The summary of [`storing_job`]'s command, a case for a job found and
@@ -1179,7 +1317,8 @@ const STORING_JOB_NAMES: [&str; 6] = [
 const STORING_JOB_SUMMARY: &str = r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[{"name":"job found","guard":"reports/command/pred:main-run-condition-job-is-not-none","reaches":["reports/command/beh:run/n:callee-s-get","reports/command/beh:run/n:condition-job-is-not-none","reports/command/beh:run/n:write-receiver-job-status","reports/command/beh:run/n:callee-s-commit"]},{"name":"no job","guard":"","reaches":["reports/command/beh:run/n:callee-s-get","reports/command/beh:run/n:condition-job-is-not-none","reports/command/beh:run/n:callee-s-commit"]}]}}"#;
 
 /// A copy of report-jobs whose command stores a job's status through
-/// `sqlalchemy`, with the answers that name and summarize its records.
+/// `sqlalchemy`, with the answers that name and summarize its records and
+/// write its levels' charters.
 fn storing_job() -> TempDir {
     let dir = report_jobs();
     sync(&dir);
@@ -1200,7 +1339,7 @@ fn storing_job() -> TempDir {
     )
     .expect("`src/` is writable");
     let lines = [NO_TERMS, STORING_JOB_SUMMARY];
-    answers(&dir, &[&lines[..], &STORING_JOB_NAMES[..]].concat());
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES, &CHARTERS].concat());
     dir
 }
 
@@ -1247,38 +1386,164 @@ fn a_stored_class_takes_the_databases_default_level() {
     );
 }
 
+/// [`storing_job`]'s status is a column with no enum, so no variable has a
+/// machine and the model has no subject: the build succeeds with the
+/// activation and move levels, each with its charter, and warns that
+/// goals and outcomes need a status field with an enum.
+#[test]
+fn a_build_with_no_subject_warns() {
+    let dir = storing_job();
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    let warning = "warning[levels-no-subject]: no state variable has a lifecycle machine, so the \
+                   model has no goal or outcome level: goals and outcomes need a status field \
+                   with an enum";
+    assert!(stdout.starts_with(warning), "{stdout}");
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&written(&dir, "diagnostics.jsonl")).unwrap();
+    let codes: Vec<Code> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
+    assert_eq!(codes, [Code::LevelsNoSubject]);
+    assert_eq!(
+        written(&dir, "model/level.jsonl"),
+        "{\"id\":\"reports/level:activation\",\"kind\":\"activation\",\"charter\":\
+         {\"readers\":\"Developers\",\"question\":\"How does each service handle one call?\",\
+         \"call\":\"22e4eb2e31c050cb3ab8fb15a912ca61a54dc7f161656675f08f9a6372c28502\"}}\n\
+         {\"id\":\"reports/level:move\",\"kind\":\"move\",\"charter\":\
+         {\"readers\":\"Developers chasing a concurrency problem\",\
+         \"question\":\"Which changes to shared state can run at once?\",\
+         \"call\":\"b1c4c6316cf8c0b121dadd28d0b2710d7a99b863cf0c39b35a7ee31d32cc446e\"}}\n"
+    );
+}
+
+/// A command with seven commits, each of which a path may skip, has 128
+/// sequences of moves, over the cap of 64 activation classes: the build
+/// fails before stage 4, and an earlier build's levels and step classes
+/// go.
+#[test]
+fn a_port_over_the_class_cap_fails_the_build_and_writes_no_levels() {
+    let dir = storing_job();
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
+    assert!(written(&dir, "model/step_class.jsonl").contains("reports/command/port:run"));
+    let stores = (0..7).fold(String::new(), |mut stores, index| {
+        writeln!(
+            stores,
+            "    if flags[{index}]:\n        job.status = \"{index}\"\n        s.commit()"
+        )
+        .expect("a `String` takes any text");
+        stores
+    });
+    fs::write(
+        dir.path().join("src/main.py"),
+        "from click.core import Group\n\
+         from sqlalchemy.orm.decl_api import declarative_base\n\
+         from sqlalchemy.orm.session import Session\n\
+         from sqlalchemy.sql.schema import Column\n\n\
+         Base = declarative_base()\n\n\n\
+         class Job(Base):\n    __tablename__ = \"job\"\n    id = Column(primary_key=True)\n    \
+         status = Column()\n\n\n\
+         grp = Group()\n\n\n\
+         @grp.command()\ndef run(flags: list[bool]):\n    s = Session()\n    job: Job = s.get(Job, 1)\n"
+            .to_owned()
+            + &stores,
+    )
+    .expect("`src/` is writable");
+    assert_cmd_snapshot!(mentalc(&dir, &REPLAY), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    error[levels-too-many-classes] src/main.py:19: the port reports/command/port:run of `run` in src/main.py has at least 65 activation classes, more than the cap of 64, as its paths close that many sequences of moves; split the function or raise an issue
+    wrote .mental/ (build units: 1, pins: 40, sites: 27: resolved 9, external 18, unresolved 0; facts: entries 1, effects 15, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 7, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 7, behaviors 1, moves 7, wires 0, actors 1, levels 0, step classes 0, components 0)
+
+    ----- stderr -----
+    ");
+    for path in ["model/level.jsonl", "model/step_class.jsonl"] {
+        assert!(!dir.path().join(".mental").join(path).exists(), "{path}");
+    }
+}
+
+/// A handler that nothing in its `try` raises into is entered by no path,
+/// so the move closing in it is in no activation class, and the build goes
+/// on past stage 6.
+#[test]
+fn a_move_in_a_handler_no_path_enters_builds() {
+    let dir = storing_job();
+    fs::write(
+        dir.path().join("src/main.py"),
+        "from click.core import Group\n\
+         from sqlalchemy.orm.decl_api import declarative_base\n\
+         from sqlalchemy.orm.session import Session\n\
+         from sqlalchemy.sql.schema import Column\n\n\
+         Base = declarative_base()\n\n\n\
+         class Job(Base):\n    __tablename__ = \"job\"\n    id = Column(primary_key=True)\n    \
+         status = Column()\n\n\n\
+         grp = Group()\n\n\n\
+         @grp.command()\ndef run():\n    s = Session()\n    job: Job = s.get(Job, 1)\n    \
+         try:\n        x = int(\"1\")\n    except ValueError:\n        job.status = \"failed\"\n        \
+         s.commit()\n",
+    )
+    .expect("`src/` is writable");
+    let summary = r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[{"name":"run","guard":"","reaches":["reports/command/beh:run/n:callee-s-get"]}]}}"#;
+    let lines = [NO_TERMS, summary];
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES, &CHARTERS].concat());
+    assert_cmd_snapshot!(mentalc(&dir, &REPLAY), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    warning[levels-no-subject]: no state variable has a lifecycle machine, so the model has no goal or outcome level: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes; add one, or go on with the activation and move levels
+    wrote .mental/ (build units: 1, pins: 40, sites: 17: resolved 3, external 14, unresolved 0; facts: entries 1, effects 3, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 1, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 0, behaviors 1, moves 1, wires 0, actors 1, levels 2, step classes 1, components 1)
+    stage 4: tasks 11, from the cache 0, calls 11, repairs 0, tokens 0, cost $0.00
+
+    ----- stderr -----
+    ");
+    assert_eq!(
+        written(&dir, "model/step_class.jsonl"),
+        "{\"id\":\"reports/level:activation/class:command-run-none\",\
+         \"on\":{\"activation\":{\"port\":\"reports/command/port:run\"}},\
+         \"name\":{\"text\":\"Run the command\",\
+         \"so_that\":\"So that the command ends with nothing changed.\",\
+         \"call\":\"1ad550d1ad4e245fe42873ec6088d5f23b735c88e7d2082fc02265b972a9a1ae\"}}\n"
+    );
+}
+
 /// A summary that fails its checks four times fails the build: the stage
-/// 3 files are written bare, without the names the other answers gave, and
-/// an earlier build's terms go.
+/// 3 files and the step classes are written bare, without the names the
+/// other answers gave, and an earlier build's terms go.
 #[test]
 fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
     let dir = storing_job();
     assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
     assert!(written(&dir, "model/entity.jsonl").contains("\"name\""));
+    assert!(written(&dir, "model/step_class.jsonl").contains("\"name\""));
     fs::remove_dir_all(dir.path().join(".mental/cache")).unwrap();
     let wrong =
         r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[]}}"#;
     let lines = [NO_TERMS, wrong];
-    answers(&dir, &[&lines[..], &STORING_JOB_NAMES[..]].concat());
+    answers(&dir, &[&lines[..], &STORING_JOB_NAMES, &CHARTERS].concat());
     let output = mentalc(&dir, &REPLAY).output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert!(
-        stdout.starts_with("error[summary-unchecked] reports/command/beh:run: "),
+        (stdout.lines().nth(1)).is_some_and(
+            |line| line.starts_with("error[summary-unchecked] reports/command/beh:run: ")
+        ),
         "{stdout}"
     );
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 8, from the cache 0, calls 11, repairs 3, tokens 0, cost $0.00\n"
+            "stage 4: tasks 12, from the cache 0, calls 15, repairs 3, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );
-    let diagnostics = written(&dir, "diagnostics.jsonl");
-    let codes: Vec<&str> = (diagnostics.lines())
-        .map(|line| line.split('"').nth(7).unwrap())
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&written(&dir, "diagnostics.jsonl")).unwrap();
+    let codes: Vec<Code> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
         .collect();
-    assert_eq!(codes, ["summary-unchecked"]);
-    for path in &FILES[14..22] {
+    assert_eq!(codes, [Code::LevelsNoSubject, Code::SummaryUnchecked]);
+    for path in FILES[14..22].iter().chain(&FILES[24..25]) {
         let text = written(&dir, path);
         assert!(
             !text.contains("\"name\"") && !text.contains("\"summary\""),
@@ -1286,4 +1551,32 @@ fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
         );
     }
     assert!(!dir.path().join(".mental/model/term.jsonl").exists());
+}
+
+/// A group answer that leaves out the unit's one module fails its checks
+/// four times and fails the build with `group-unchecked`: `entity.jsonl`
+/// holds stage 6's default split, the module's own component, unnamed.
+#[test]
+fn a_group_failing_four_times_writes_the_default_split_unnamed() {
+    let dir = storing_job();
+    let wrong =
+        r#"{"role":"group","subject":["reports/component:main"],"answer":{"components":[]}}"#;
+    let lines = [NO_TERMS, STORING_JOB_SUMMARY, wrong];
+    answers(
+        &dir,
+        &[&lines[..], &STORING_JOB_NAMES[1..], &CHARTERS].concat(),
+    );
+    let output = mentalc(&dir, &REPLAY).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&written(&dir, "diagnostics.jsonl")).unwrap();
+    let codes: Vec<Code> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect();
+    assert_eq!(codes, [Code::LevelsNoSubject, Code::GroupUnchecked]);
+    let component = "{\"id\":\"reports/component:main\",\"kind\":{\"component\":\
+                     {\"unit\":\"reports/unit:reports\",\"modules\":[\"main\"]}}}\n";
+    assert!(written(&dir, "model/entity.jsonl").contains(component));
+    assert!(stdout.contains("components 1)"), "{stdout}");
 }

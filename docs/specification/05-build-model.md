@@ -19,7 +19,7 @@ A **uv workspace** is read as uv reads it (F-B3, owner choice 2026-11-23). The d
 
 A field whose input is missing is left out, and the missing input is a gap (5.3): with no `.venv`, the build unit has no `environment`. Both records have `source: extractor`; the provenance and checks of [7.1](07-model.md#71-shape) come with the first stage whose records can differ in them.
 
-"Component" stays the word for a box inside a service; a part built on its own is a **build unit**. The system and its build unit take the project's name.
+"Component" stays the word for a box of one build unit's modules that services use; a part built on its own is a **build unit**. The system and its build unit take the project's name.
 
 *In full-stack-fastapi-template:* the root lists one member, `backend/`, and has no `[project]`, so the system has one build unit, named after `backend/`'s project, with the lock and environment of the root.
 

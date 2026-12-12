@@ -38,8 +38,9 @@ pub struct Name {
     pub call: String,
 }
 
-/// A service the code runs as, an outside system that holds stores, or an
-/// actor that starts interactions from outside: one line of `entity.jsonl`.
+/// A service the code runs as, an outside system that holds stores, an
+/// actor that starts interactions from outside, or a component of a build
+/// unit's code: one line of `entity.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entity {
@@ -62,6 +63,14 @@ pub enum EntityKind {
     Actor {
         #[serde(deserialize_with = "non_empty")]
         drives: BTreeSet<Id>,
+    },
+    /// A box of a build unit's modules that services use, which stage 6
+    /// adds. `unit` holds the `unit` ID, and `modules` the dotted names of
+    /// its modules.
+    Component {
+        unit: Id,
+        #[serde(deserialize_with = "non_empty")]
+        modules: BTreeSet<String>,
     },
 }
 

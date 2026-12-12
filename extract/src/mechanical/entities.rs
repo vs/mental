@@ -119,7 +119,8 @@ fn service_word(kind: &EntryKind) -> &'static str {
 
 /// The function an entry point runs, which a schedule that starts another
 /// entry point with a message has none of.
-pub(crate) fn handler(kind: &EntryKind) -> Option<&Definition> {
+#[must_use]
+pub fn handler(kind: &EntryKind) -> Option<&Definition> {
     match kind {
         EntryKind::Route { handler, .. }
         | EntryKind::Task { handler, .. }

@@ -5,11 +5,11 @@
 use std::collections::BTreeSet;
 
 use mental_model::{
-    Anchor, Behavior, BuildUnit, Call, Config, EdgeWhen, Effect, Entity, EntityKind, Entry,
-    EntryKind, Evidence, External, Field, Flow, Guard, Id, IsolationFrom, IsolationLevel, Machine,
-    Move, Obligation, Package, Pin, Port, PortKind, PortOn, Predicate, PredicateFrom, Runs,
-    Setting, Site, StandsFor, StateVar, Step, Store, Stored, Term, Test, Touched, TransitionFrom,
-    Verdict, Wire, Written, jsonl,
+    Anchor, Behavior, BuildUnit, Call, ClassOn, Config, EdgeWhen, Effect, Entity, EntityKind,
+    Entry, EntryKind, Evidence, External, Field, Flow, Guard, Id, IsolationFrom, IsolationLevel,
+    Level, Machine, Move, Obligation, Package, Pin, Port, PortKind, PortOn, Predicate,
+    PredicateFrom, Runs, Setting, Site, StandsFor, StateVar, Step, StepClass, Store, Stored, Term,
+    Test, Touched, TransitionFrom, Verdict, Wire, Written, jsonl,
 };
 
 /// One example: its reference records and every file its anchors quote.
@@ -36,6 +36,8 @@ struct Reference {
     moves: &'static str,
     terms: &'static str,
     wires: &'static str,
+    levels: &'static str,
+    classes: &'static str,
     anchors: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
@@ -83,16 +85,20 @@ macro_rules! reference {
             moves: include_str!(concat!("../../examples/", $example, "/model/move.jsonl")),
             terms: "",
             wires: "",
+            levels: "",
+            classes: "",
             anchors: include_str!(concat!("../../examples/", $example, "/model/anchors.jsonl")),
             files: example_files!($example: $($path),+),
         }
     };
 }
 
-/// The one reference stages 4 and 5 are written for by hand.
+/// The one reference stages 4, 5 and 6 are written for by hand.
 const REPORT_JOBS: Reference = Reference {
     terms: include_str!("../../examples/report-jobs/model/term.jsonl"),
     wires: include_str!("../../examples/report-jobs/model/wire.jsonl"),
+    levels: include_str!("../../examples/report-jobs/model/level.jsonl"),
+    classes: include_str!("../../examples/report-jobs/model/step_class.jsonl"),
     ..reference!("report-jobs":
         "pyproject.toml",
         "uv.lock",
@@ -122,7 +128,7 @@ const REPORT_JOBS_JAVA: Reference = reference!("report-jobs-java":
 const REFERENCES: [Reference; 2] = [REPORT_JOBS, REPORT_JOBS_JAVA];
 
 /// The records of one reference past stage 1, read strictly: the facts of
-/// stage 2 and the records of stages 3, 4 and 5.
+/// stage 2 and the records of stages 3, 4, 5 and 6.
 struct Facts {
     entries: Vec<Entry>,
     effects: Vec<Effect>,
@@ -143,6 +149,8 @@ struct Facts {
     moves: Vec<Move>,
     terms: Vec<Term>,
     wires: Vec<Wire>,
+    levels: Vec<Level>,
+    classes: Vec<StepClass>,
 }
 
 impl Facts {
@@ -178,6 +186,9 @@ impl Facts {
             moves: jsonl::read(reference.moves).expect("the reference\'s moves are canonical"),
             terms: jsonl::read(reference.terms).expect("the reference\'s terms are canonical"),
             wires: jsonl::read(reference.wires).expect("the reference\'s wires are canonical"),
+            levels: jsonl::read(reference.levels).expect("the reference\'s levels are canonical"),
+            classes: jsonl::read(reference.classes)
+                .expect("the reference\'s step classes are canonical"),
         }
     }
 
@@ -280,17 +291,20 @@ impl Facts {
             named.push(&setting.site);
         }
         named.extend(self.stage_3_references());
+        named.extend(self.stage_6_references());
         named
     }
 
     /// Every ID a stage 3 record holds that names a record of the build
-    /// unit or of its stage 3, with what stage 5's wires join and the ports
-    /// its actors drive.
+    /// unit or of its stage 3, with what stage 5's wires join, the ports
+    /// its actors drive and the unit of each component.
     fn stage_3_references(&self) -> Vec<&Id> {
         let mut named: Vec<&Id> = Vec::new();
         for entity in &self.entities {
             match &entity.kind {
-                EntityKind::Service { unit } => named.push(unit),
+                EntityKind::Service { unit } | EntityKind::Component { unit, .. } => {
+                    named.push(unit);
+                }
                 EntityKind::Actor { drives } => named.extend(drives),
                 EntityKind::System => {}
             }
@@ -378,6 +392,25 @@ impl Facts {
                     | Evidence::Unique { .. } => {}
                 }
             }
+        }
+        named
+    }
+
+    /// Every ID a stage 6 record holds: what its step classes stand for,
+    /// hold and change, and the moves its move level sets apart.
+    fn stage_6_references(&self) -> Vec<&Id> {
+        let mut named: Vec<&Id> = Vec::new();
+        for class in &self.classes {
+            match &class.on {
+                ClassOn::Outcome { var, .. } => named.push(var),
+                ClassOn::Goal { actor, port } => named.extend([actor, port]),
+                ClassOn::Activation { port } => named.push(port),
+            }
+            named.extend(&class.children);
+            named.extend(class.changes.iter().map(|change| &change.var));
+        }
+        for level in &self.levels {
+            named.extend(&level.support);
         }
         named
     }
@@ -490,6 +523,7 @@ fn a_fact_names_only_records_of_its_reference() {
                 .map(|pin| pin.id),
         );
         known.extend(facts.nodes().cloned());
+        known.extend(facts.classes.iter().map(|class| class.id.clone()));
         for named in facts.references() {
             assert!(known.contains(named), "{named} is no record");
         }

@@ -7,7 +7,7 @@ use crate::load::load;
 use crate::load::tests::report_jobs;
 use crate::replay::fill;
 use crate::search::tests::{generated, part, small_bounds, tiny, tiny_models, transitions};
-use crate::search::{OutcomeKind, explore, offered};
+use crate::search::{Mode, OutcomeKind, explore, offered};
 use crate::step::tests::{DELIVERED, Run, STATUS, id, member, pipeline};
 use crate::step::{Cap, Fired, fire, initial, is_preemption};
 
@@ -229,7 +229,7 @@ fn walk(program: &Program, bounds: &Bounds, picks: &[Index]) -> (Vec<Choice>, Op
     let mut config = initial(program);
     let mut choices = Vec::new();
     for pick in picks {
-        let offers = offered(program, bounds, &config);
+        let offers = offered(program, bounds, &config, Mode::Search);
         if offers.is_empty() {
             break;
         }

@@ -50,9 +50,11 @@ A wire also carries a **channel**: how messages travel on it. A channel is order
 
 **Boundary entity.** An entity that sits on another entity's edge and stands in front of what is inside: a load balancer, gateway or proxy. It sits on the smallest entity that contains everything it fronts.
 
-**Facet.** One of two containment trees over the same instances. The *logical* facet says what a thing is part of (system → service → component). The *physical* facet says where it runs (host → container → process). **Allocation** links them: "the `api` service runs as the process in container `api`".
+**Facet.** One of two containment trees over the same instances. The *logical* facet says what a thing is part of (system → service, and the components a service uses). The *physical* facet says where it runs (host → container → process). **Allocation** links them: "the `api` service runs as the process in container `api`".
 
 **Actor.** An entity outside the code that starts interactions: a user, an operator, a clock. An actor's behavior is not compiled from code; it is a list of what the actor *may* do. *Decided for milestone 5:* an actor is an entity under the system that drives at least one provided port: `reports/actor:client` drives the routes, `reports/actor:operator` the commands and `reports/actor:clock` the schedules.
+
+**Component.** *Decided for milestone 6.* A box of a build unit's modules that services use, stored as an entity `{"component": {"unit": …, "modules": […]}}` under the system, as `reports/component:app-models`. A module shared by two services sits in one component that both use, so a component is not inside a service. Stage 6 splits a unit into one component per module that holds a flow or a stored class, and stage 4's group task merges them and names each.
 
 **External.** An entity outside the repository that the code calls: S3, a payment API. It is modeled by a pack when one exists, otherwise by a stub.
 
@@ -169,21 +171,23 @@ The summary must agree with the full graph; a check enforces it.
 
 **Level.** One reader's way of describing the system, with its own steps and its own words. One step at a level stands for several steps at the level below. Going up answers *why*; going down answers *how*. The kinds of level, from the top: *outcome*, *goal*, *activation*, *move*, *effect* (one read, write or send); *stage* and *exchange* are admitted only where they add something. Opening a service to see its components is not a change of level: it is space zoom.
 
-**Closing rule.** The rule that says when one step of a level ends, stated over things the model already has. *Example:* a goal closes when the actor's request is answered and the subject is at rest; an activation closes when it must wait.
+**Closing rule.** The rule that says when one step of a level ends, stated over things the model already has. *Example:* a goal closes when the actor's request is answered and the subject is at rest; an activation closes when its message is handled, and a wait inside it does not split it.
 
 **Move.** A group of nodes that makes one change to shared state; it closes at its *closing node*, the node that sends the write to the store: the flush for a pending write. *Example:* in `generate_report`, "read the row, test `PENDING`, write `RUNNING`, commit" is one move, the claim, `reports/worker/beh:generate-report/move:callee-s-commit-0`. A move is identified by its function and the order of its closing site in it.
 
 **Verdict of a move.** *Atomic:* its reads and write can be reordered into one block nothing else can enter. *Guarded:* the write is conditional on what was read, inside the store: a conditional update (`UPDATE … WHERE status = 'PENDING'`), a lock, a version column, a unique field, or a transaction at a level that suffices. *Non-atomic:* it reads, decides in the program, then writes unconditionally. Non-atomic moves are where races live.
 
-**Subject.** A thing with identity and a lifecycle that the system works on: a report, a job. Outcomes and goals are stated about subjects.
+**Subject.** A thing with identity and a lifecycle that the system works on: a report, a job. Outcomes and goals are stated about subjects. *Decided for milestone 6:* a subject is a state variable with a lifecycle machine, `reports/db/store:report/var:status`; a project with none builds no goal or outcome level and warns `levels-no-subject`.
 
-**Step class.** A kind of step at one level, identified by code names, so that any run can be shown at any level. *Example:* the goal "request a report" is the actor *client*, the port `POST /reports` and the change "a `PENDING` report exists".
+**Step class.** A kind of step at one level, identified by code names, so that any run can be shown at any level. A goal class is an actor and the provided port it drives, and holds the request with every activation it causes, down the wires; an outcome class is a subject's state variable and one of its rest states, the states other than `none` that only an actor's request leaves, such as `DONE`, which nothing leaves, and `FAILED`, which only the operator's retry leaves; an activation class is a provided port whose behavior runs. *Example:* the goal "request a report" is the actor *client* and the port `POST /reports`, holding the `create-report` and `generate-report` activations, and so both deliveries of one task. Stored as `step_class` under its level: `reports/level:goal/class:client-api-create-report`.
 
-**Step map.** The record of which lower step classes make up each upper step class. *Example:* the activation "generate the report" is made of the moves "claim", "upload" and "mark done".
+**Step map.** The record of which lower step classes make up each upper step class: each class's `children`, kept on the upper class because one move class can sit in several activation classes. *Example:* the activation "generate the report" is made of the moves "claim", "upload" and "mark done", in closing order.
 
-**Support step.** A lower step that nothing on the way to the outcome reads, such as a worker's heartbeat. Support steps are folded behind a count, never deleted.
+**Changes.** The upper-state transitions (state variable, from, to) a step class's lower steps may make: a move's come from its machine's transitions, and an upper class's are the union of its children's. *Example:* the goal "request a report" may make `none→PENDING`, `PENDING→RUNNING`, `RUNNING→DONE`, `RUNNING→FAILED` and `RUNNING→PENDING`; `DONE→RUNNING` is in no class's changes, so a run that makes it fails the run check.
 
-**Charter.** What a level is for: its readers, its question, what one step is, what it hides, and its neighbours above (*why*) and below (*how*).
+**Support step.** A lower step that nothing on the way to the outcome reads, such as a worker's heartbeat. *Decided for milestone 6:* the support steps are the moves outside the cone of influence of every outcome's subject, listed as `support` on the move level. Support steps are folded behind a count, never deleted.
+
+**Charter.** What a level is for: its readers, its question, what one step is, what it hides, and its neighbours above (*why*) and below (*how*). *Decided for milestone 6:* a level stores only its readers and question, which stage 4 writes; the rest follows from the level's kind.
 
 **Cut.** What a view shows of one run: a set of steps that covers the run once, high everywhere and opened where something is wrong. "The goal level" is the cut that takes every goal.
 
@@ -267,7 +271,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Build model.** A small model of how a project is built, made before anything else (like Maven's `pom.xml`): its build units, each with its source roots, Python version, pins and environment. *Example:* report-jobs has one build unit, named after its project, with a pin for each package in `uv.lock` other than the project itself. It is stage 1 of every build and is made by plain readers of build files.
 
-**Build unit.** One part of a project that is built on its own: a directory with a `pyproject.toml`. Each of its packages at an exact version is a **pin**: its pins are what `uv sync` installs for it, its dependencies and its **default groups** (`[tool.uv] default-groups`, else `dev`), with none of its own extras. Not to be confused with a *component*, which is a box inside a service.
+**Build unit.** One part of a project that is built on its own: a directory with a `pyproject.toml`. Each of its packages at an exact version is a **pin**: its pins are what `uv sync` installs for it, its dependencies and its **default groups** (`[tool.uv] default-groups`, else `dev`), with none of its own extras. Not to be confused with a *component*, which is a box of one build unit's modules.
 
 **Build-tool model.** *Later.* A pack for the build layer: a model of one build tool at one version (uv, pip), with its concepts and the rules that turn build files into a build model. Written by an LLM from the tool's documentation, and accepted only after it agrees with the real tool's own output on a corpus.
 
@@ -287,7 +291,7 @@ The summary must agree with the full graph; a check enforces it.
 
 **Step.** One thing happening in a run: one rule of the interpreter fires once. A step has a kind (deliver, receive, branch, read, write, send, reply, timeout and so on) and becomes one entry in the trace. A *node* is part of a behavior; a *step* is an event in a run.
 
-**Activation.** One execution of one behavior, started by one message. It runs until it must wait. Several activations exist at once; in a picture each is a **lane**.
+**Activation.** One execution of one behavior, started by one message. It runs until its message is handled; a wait inside it does not split it. Several activations exist at once; in a picture each is a **lane**.
 
 **Choice.** A point where more than one thing could happen next: which activation moves, whether a message is duplicated or lost, what an outside service answers, which class an unbound input belongs to.
 

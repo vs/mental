@@ -1,0 +1,90 @@
+---
+source: mentalc/src/stage4/tests.rs
+expression: rendered(&task)
+---
+role: charter
+subject: reports/level:goal
+key: a73f45e5f05f56bad495e440618fe2ddae5f489f027618837aa9ad3a59fbf89c
+model: claude-haiku-5-5
+effort: low
+
+=== prefix ===
+# Your part in building a model
+
+You help `mentalc` build a model of a software system from its code. Tools have already read the code: a task gives you records, IDs and lines of code taken from it, and you answer in words. Every answer is checked against those records before it is used, and an answer that fails comes back to you with what failed.
+
+- Answer only from what the task gives you. You cannot open files or run anything.
+- Every ID you write must appear in the task, written in full, exactly as given. Never invent, shorten or change an ID.
+- Answer with JSON that matches the answer schema, and nothing else.
+- Write short, plain English, in the project's own words where the glossary gives them.
+
+# Task: a level's charter
+
+Write the charter of the level the task shows: who reads the model at this level, and the one question it answers for them. The task shows the level's record and each of its classes, the kinds of step the level is made of, with the name each was given and what it is for when it is a step class.
+
+- `readers`: who reads the level, in a few words, such as `Product and support staff`. It must hold an ASCII letter.
+- `question`: the one question the level answers for its readers, in one sentence that ends with a question mark, such as `What does a client get done when it asks for a report?` It must hold an ASCII letter.
+
+What each kind of level is:
+
+- `outcome`: one step is a stored record's whole life, until it comes to rest in a state such as done or failed; read by managers;
+- `goal`: one step is what an actor, such as a client, an operator or a clock, gets done when it calls a way into the system; read by product and support;
+- `activation`: one step is one way a service handles one call or message, with the moves it makes in order; read by developers;
+- `move`: one step is one change to shared state; read by developers working on a concurrency problem.
+
+Ask the question in the words of the project's domain, as its classes' names say it.
+
+<glossary>
+- report: A request for a CSV of the orders between two dates, and the file built for it.
+- order: A sale, with the date it was created and its total, that reports list.
+- report status: Where a report is in its life: pending, running, done or failed.
+- pending: Waiting for a worker to build it.
+- running: Claimed by a worker that is building it.
+- done: Built and uploaded, with the URL of its file.
+- failed: Given up on after the upload failed on every retry.
+- idempotency key: The key a client sends so that asking twice creates one report.
+- date range: The start and end dates a report covers, at most 366 days apart.
+- queue: Where report tasks wait for a worker.
+- retry: Another try at building a report, by the worker or by an operator.
+- stuck: Running for more than 15 minutes since its last update.
+- requeue: To queue a report's task again.
+- bucket: The S3 bucket report files are uploaded to.
+- webhook: An address told when a report is done, if one is set.
+- s3: The object store report files are uploaded to.
+- csv: The format of a report's file: one row per order.
+- cutoff: The time before which a running report's last update makes it stuck.
+</glossary>
+
+<answer-schema>
+{
+  "additionalProperties": false,
+  "description": "What a level is for: who reads it, and the question it answers them.",
+  "properties": {
+    "question": {
+      "description": "The one question the level answers its readers, in one sentence.",
+      "type": "string"
+    },
+    "readers": {
+      "description": "Who reads the level, in a few words.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "question",
+    "readers"
+  ],
+  "type": "object"
+}
+</answer-schema>
+
+=== slice ===
+<level>
+{"id":"reports/level:goal","kind":"goal"}
+</level>
+
+<classes>
+{"id":"reports/level:goal/class:client-api-create-report","name":"Request a report","so_that":"So that the client gets the report for its dates."}
+{"id":"reports/level:goal/class:client-api-get-report","name":"Check on a report","so_that":"So that the client knows whether its report is ready."}
+{"id":"reports/level:goal/class:clock-scheduler-requeue-stuck","name":"Restart stuck reports","so_that":"So that no report stays running forever."}
+{"id":"reports/level:goal/class:operator-command-retry","name":"Retry a failed report","so_that":"So that a failed report gets another chance."}
+</classes>

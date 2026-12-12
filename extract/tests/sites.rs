@@ -918,7 +918,7 @@ fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
         };
         let entities: Vec<Entity> = jsonl::read(&reference("entity.jsonl")).unwrap();
         let stage_3_entities: Vec<Entity> = (entities.into_iter())
-            .filter(|r| !matches!(r.kind, EntityKind::Actor { .. }))
+            .filter(|r| matches!(r.kind, EntityKind::Service { .. } | EntityKind::System))
             .collect();
         assert_stage_3(&derived.entities, &jsonl::write(&stage_3_entities), |r| {
             r.name = None;

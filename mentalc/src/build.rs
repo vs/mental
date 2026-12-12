@@ -2,9 +2,12 @@
 //! sites, the packs they reach and the facts; when stage 2 found none
 //! either, stage 3's records derived from them, what the checks predict
 //! from those, and stage 5's wires and actors; and when stage 3 found
-//! none, stage 4's names, summaries and terms, all assembled into the
-//! model's files and the diagnostics. It reads and writes nothing and
-//! calls no LLM; `repo`, `store` and `rounds` do.
+//! none, stage 4's names, summaries, step names, charters, components and
+//! terms, all assembled into the model's files and the diagnostics. It
+//! reads and writes nothing and calls no LLM; `repo`, `store` and `rounds`
+//! do.
+
+use std::collections::BTreeSet;
 
 use mental_extract::{
     BuildModel, Facts, Mechanical, PythonFile, RootCause, Sites, check, mechanical,
@@ -14,8 +17,24 @@ use mental_model::{
 };
 
 use crate::Status;
-use crate::stage4::Finished;
+use crate::stage4::{Finished, barrier_words};
 use crate::stage5::{Linked, link_and_close};
+use crate::stage6::{Component, Ladder, derive};
+
+/// Stage 2's files, in the order `.mental/` lists them.
+const STAGE_TWO: [&str; 11] = [
+    "model/site.jsonl",
+    "model/pack.jsonl",
+    "model/entry.jsonl",
+    "model/call.jsonl",
+    "model/config.jsonl",
+    "model/setting.jsonl",
+    "model/effect.jsonl",
+    "model/field.jsonl",
+    "model/stored.jsonl",
+    "model/obligation.jsonl",
+    "model/flow.jsonl",
+];
 
 /// Stage 3's files, in the order `.mental/` lists them.
 const STAGE_THREE: [&str; 8] = [
@@ -27,6 +46,13 @@ const STAGE_THREE: [&str; 8] = [
     "model/predicate.jsonl",
     "model/behavior.jsonl",
     "model/move.jsonl",
+];
+
+/// The files of stages 5 and 6, in the order `.mental/` lists them.
+const STAGES_FIVE_AND_SIX: [&str; 3] = [
+    "model/wire.jsonl",
+    "model/level.jsonl",
+    "model/step_class.jsonl",
 ];
 
 /// What stage 2 found in every build unit.
@@ -71,13 +97,24 @@ pub(crate) struct Derived {
     /// Stage 5's, which runs with stage 3.
     pub(crate) wires: usize,
     pub(crate) actors: usize,
+    /// Stage 6's, which runs with stage 5; none when it failed.
+    pub(crate) levels: usize,
+    pub(crate) step_classes: usize,
+    pub(crate) components: usize,
 }
 
 /// Stage 3 of a build that found no error: what stage 4 names and
-/// summarizes.
+/// summarizes, with stage 2's facts and stage 6's ladder, whose levels'
+/// charters it writes, whose step classes it names, and whose default
+/// split it groups.
 pub(crate) struct StageThree {
     pub(crate) system: Id,
+    pub(crate) facts: Facts,
     pub(crate) derived: Mechanical,
+    pub(crate) ladder: Ladder,
+    /// The words a goal's or an outcome's name never says: the names of
+    /// the systems and packages the build uses.
+    pub(crate) barrier: BTreeSet<String>,
     /// Each Python file the build read, by its path, with its text.
     pub(crate) files: Vec<(String, String)>,
 }
@@ -86,8 +123,8 @@ pub(crate) struct Built {
     /// Each file of `.mental/`, by its path in it, with its text. A file
     /// with no text is removed: with no build unit that is every file, and
     /// a directory that is no project gets no `.mental/`; when stage 2, 3
-    /// or 4 did not run, its files. The packs in `.mental/packs/` are
-    /// `store`'s.
+    /// or 4 did not run, or stage 6 failed, its files. The packs in
+    /// `.mental/packs/` are `store`'s.
     pub(crate) files: Vec<(&'static str, Option<String>)>,
     pub(crate) units: usize,
     pub(crate) pins: usize,
@@ -95,7 +132,8 @@ pub(crate) struct Built {
     pub(crate) sites: Option<Tally>,
     /// How many facts of each kind stage 2 found, when it ran.
     pub(crate) facts: Option<Totals>,
-    /// How many records of each kind stages 3 and 5 derived, when they ran.
+    /// How many records of each kind stages 3, 5 and 6 derived, when they
+    /// ran.
     pub(crate) derived: Option<Derived>,
     /// Every diagnostic, in the order they are printed: sorted, then the
     /// gate's, largest effect first; `diagnostics.jsonl` holds them sorted.
@@ -120,9 +158,11 @@ impl Built {
         }
     }
 
-    /// Writes stage 4's records into stage 3's, with `term.jsonl` and the
-    /// terms' anchors, and adds its warnings; or else adds the diagnostic of
-    /// each unit no answer passed and leaves stage 3's records unnamed.
+    /// Writes stage 4's records into stage 3's and stage 6's, its components
+    /// in place of stage 6's default split, with `term.jsonl` and the terms'
+    /// anchors, and adds its warnings; or else adds the diagnostic of each
+    /// unit no answer passed and leaves stage 3's and stage 6's records
+    /// unnamed.
     ///
     /// # Panics
     ///
@@ -144,8 +184,16 @@ impl Built {
         let Some(mut named) = named else {
             return;
         };
-        let three = self.stage_three.as_mut();
-        let derived = &mut three.expect("stage 4 follows a clean stage 3").derived;
+        let three = (self.stage_three.as_mut()).expect("stage 4 follows a clean stage 3");
+        for level in &mut three.ladder.levels {
+            level.charter = named.charters.remove(&level.id);
+        }
+        for class in &mut three.ladder.classes {
+            class.name = named.steps.remove(&class.id);
+        }
+        let levels = jsonl::write(&three.ladder.levels);
+        let classes = jsonl::write(&three.ladder.classes);
+        let derived = &mut three.derived;
         let mut name = |id: &Id| named.names.remove(id);
         for record in &mut derived.entities {
             record.name = name(&record.id);
@@ -166,10 +214,12 @@ impl Built {
             behavior.summary = named.summaries.remove(&behavior.id);
         }
         let linked = self.linked.as_ref().expect("stage 5 runs with stage 3");
-        let texts = stage_three_files(derived, &linked.actors);
+        let texts = stage_three_files(derived, &linked.actors, &named.components);
         for (path, text) in STAGE_THREE.into_iter().zip(texts) {
             self.set(path, text);
         }
+        self.set("model/level.jsonl", levels);
+        self.set("model/step_class.jsonl", classes);
         let (terms, anchors): (Vec<Term>, Vec<Anchor>) = named.terms.into_iter().unzip();
         self.set("model/term.jsonl", jsonl::write(&terms));
         self.anchors.extend(anchors);
@@ -207,12 +257,14 @@ pub(crate) fn build(
         causes = found.causes;
         let gaps = causes.iter().map(|cause| &cause.diagnostic);
         let derived = (!failed(diagnostics.iter().chain(gaps))).then(|| {
-            let (derived, predicted) = stage_three(&found.files, &found.facts, &found.sites);
             let system = (model.units[0].id.parent()).expect("a build unit is under its system");
-            let linked = link_and_close(&system, &derived, &found.facts);
+            let (derived, linked, ladder, predicted) =
+                stages_three_five_six(&system, &found.files, &found.facts, &found.sites);
             anchors.extend(derived.anchors.iter().cloned());
             diagnostics.extend(predicted);
-            (system, derived, linked, found.files)
+            let barrier = barrier_words(&derived.entities, &found.packs);
+            let facts = found.facts.clone();
+            (system, facts, derived, linked, ladder, barrier, found.files)
         });
         let (files, totals) = stage_two_files(&found.sites, &found.packs, &found.facts);
         let resolution = Resolution::of(&found.sites.sites);
@@ -232,52 +284,32 @@ pub(crate) fn build(
         }
         None => (Default::default(), None, None, None),
     };
-    let (stage_three_texts, wires, totals, stage_three, linked) = match derived {
-        Some((system, derived, linked, files)) => (
-            stage_three_files(&derived, &linked.actors).map(Some),
-            Some(jsonl::write(&linked.wires)),
-            Some(totals_of(&derived, &linked)),
-            (!failed(&diagnostics)).then_some(StageThree {
+    let (stage_three_texts, linked_texts, totals, stage_three, linked) = match derived {
+        Some((system, facts, derived, linked, ladder, barrier, files)) => (
+            stage_three_files(&derived, &linked.actors, &split(ladder.as_ref())).map(Some),
+            stages_five_and_six_files(&linked, ladder.as_ref()),
+            Some(totals_of(&derived, &linked, ladder.as_ref())),
+            (ladder.filter(|_| !failed(&diagnostics))).map(|ladder| StageThree {
                 system,
+                facts,
                 derived,
+                ladder,
+                barrier,
                 files,
             }),
             Some(linked),
         ),
-        None => (Default::default(), None, None, None, None),
+        None => (Default::default(), Default::default(), None, None, None),
     };
-    let [
-        sites,
-        packs,
-        entries,
-        calls,
-        configs,
-        settings,
-        effects,
-        fields,
-        stored,
-        obligations,
-        flows,
-    ] = stage_two_files;
     let mut files = vec![
         file("model/format.json", jsonl::format_json()),
         file("model/build_unit.jsonl", jsonl::write(&model.units)),
         file("model/pin.jsonl", jsonl::write(&model.pins)),
-        ("model/site.jsonl", sites),
-        ("model/pack.jsonl", packs),
-        ("model/entry.jsonl", entries),
-        ("model/call.jsonl", calls),
-        ("model/config.jsonl", configs),
-        ("model/setting.jsonl", settings),
-        ("model/effect.jsonl", effects),
-        ("model/field.jsonl", fields),
-        ("model/stored.jsonl", stored),
-        ("model/obligation.jsonl", obligations),
-        ("model/flow.jsonl", flows),
     ];
+    files.extend(STAGE_TWO.into_iter().zip(stage_two_files));
     files.extend(STAGE_THREE.into_iter().zip(stage_three_texts));
+    files.extend(STAGES_FIVE_AND_SIX.into_iter().zip(linked_texts));
     files.extend([
-        ("model/wire.jsonl", wires),
         ("model/term.jsonl", None),
         file("anchors.jsonl", jsonl::write(&anchors)),
         file("diagnostics.jsonl", jsonl::write(&diagnostics)),
@@ -331,24 +363,38 @@ fn stage_two_files(sites: &Sites, packs: &[PackUse], facts: &Facts) -> ([String;
     (files, totals)
 }
 
-/// Stage 3 of the build that found `facts`, `sites` and `files`, each a
-/// path and its text, with what the checks predict from it.
-fn stage_three(
+/// Stages 3, 5 and 6 of the build of the system `system` that found
+/// `facts`, `sites` and `files`, each a path and its text: their records,
+/// with what the checks predict from stage 3's, stage 6's warnings, and
+/// the errors of stage 6, which then has no ladder.
+fn stages_three_five_six(
+    system: &Id,
     files: &[(String, String)],
     facts: &Facts,
     sites: &Sites,
-) -> (Mechanical, Vec<Diagnostic>) {
+) -> (Mechanical, Linked, Option<Ladder>, Vec<Diagnostic>) {
     let derived = mechanical(facts, &sites.sites);
     let read: Vec<PythonFile> = files
         .iter()
         .map(|(path, text)| PythonFile { path, text })
         .collect();
-    let predicted = check(&derived, facts, sites, &read);
-    (derived, predicted)
+    let mut diagnostics = check(&derived, facts, sites, &read);
+    let linked = link_and_close(system, &derived, facts);
+    let ladder = match derive(system, &derived, facts, &linked) {
+        Ok(mut ladder) => {
+            diagnostics.append(&mut ladder.warnings);
+            Some(ladder)
+        }
+        Err(errors) => {
+            diagnostics.extend(errors);
+            None
+        }
+    };
+    (derived, linked, ladder, diagnostics)
 }
 
-/// How many records of each kind `derived` and `linked` hold.
-fn totals_of(derived: &Mechanical, linked: &Linked) -> Derived {
+/// How many records of each kind `derived`, `linked` and `ladder` hold.
+fn totals_of(derived: &Mechanical, linked: &Linked, ladder: Option<&Ladder>) -> Derived {
     Derived {
         entities: derived.entities.len(),
         stores: derived.stores.len(),
@@ -360,14 +406,40 @@ fn totals_of(derived: &Mechanical, linked: &Linked) -> Derived {
         moves: derived.moves.len(),
         wires: linked.wires.len(),
         actors: linked.actors.len(),
+        levels: ladder.map_or(0, |ladder| ladder.levels.len()),
+        step_classes: ladder.map_or(0, |ladder| ladder.classes.len()),
+        components: ladder.map_or(0, |ladder| ladder.components.len()),
     }
 }
 
+/// Stage 6's default split, unnamed; none when it failed.
+fn split(ladder: Option<&Ladder>) -> Vec<Entity> {
+    ladder.map_or(Vec::new(), |ladder| {
+        ladder.components.iter().map(Component::entity).collect()
+    })
+}
+
+/// The text of each of [`STAGES_FIVE_AND_SIX`] for `linked` and `ladder`;
+/// none of stage 6's when it failed.
+fn stages_five_and_six_files(linked: &Linked, ladder: Option<&Ladder>) -> [Option<String>; 3] {
+    let [levels, classes] = ladder.map_or([None, None], |ladder| {
+        [
+            Some(jsonl::write(&ladder.levels)),
+            Some(jsonl::write(&ladder.classes)),
+        ]
+    });
+    [Some(jsonl::write(&linked.wires)), levels, classes]
+}
+
 /// The text of each of [`STAGE_THREE`] for `derived`, with stage 5's
-/// `actors` among its entities.
-fn stage_three_files(derived: &Mechanical, actors: &[Entity]) -> [String; 8] {
+/// `actors` and the `components` of stage 6 or 4 among its entities.
+fn stage_three_files(
+    derived: &Mechanical,
+    actors: &[Entity],
+    components: &[Entity],
+) -> [String; 8] {
     [
-        jsonl::write(&[&derived.entities[..], actors].concat()),
+        jsonl::write(&[&derived.entities[..], actors, components].concat()),
         jsonl::write(&derived.stores),
         jsonl::write(&derived.ports),
         jsonl::write(&derived.state_vars),

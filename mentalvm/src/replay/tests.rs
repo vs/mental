@@ -81,9 +81,14 @@ fn run_that_ends_normally_replays_to_all_matched() {
 fn race_witness_is_infeasible_against_a_locked_claim() {
     let (_, witness) = race();
 
-    let replayed = replay(&claim(), &witness, &Bounds::acceptance());
+    let program = claim();
 
-    let shown = [verdicts(&witness, &replayed), render(&replayed.steps)];
+    let replayed = replay(&program, &witness, &Bounds::acceptance());
+
+    let shown = [
+        verdicts(&witness, &replayed),
+        render(&program, &replayed.steps),
+    ];
     insta::assert_snapshot!(shown.join("\n"), @"
     send port:create: Matched
     move port:create: Matched

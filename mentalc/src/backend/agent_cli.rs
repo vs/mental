@@ -20,7 +20,7 @@ use super::{Attempt, Backend, BackendError, Outcome, RERUN};
 use crate::ledger::Tokens;
 use crate::stage4::Task;
 
-/// The names one call asks for (specification 9.3).
+/// The names, or step names, one call asks for (specification 9.3).
 const PACK: usize = 25;
 /// How long one `claude` process may run before it is killed.
 const LIMIT: Duration = Duration::from_mins(10);

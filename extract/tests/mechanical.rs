@@ -83,7 +83,7 @@ fn check_stage_3_of(example: &str, (pin, module, name): (&str, &str, &str)) {
     };
     let derived = mechanical(&facts, &records(&dir, "site.jsonl"));
     let stage_3_entities: Vec<Entity> = (records(&dir, "entity.jsonl").into_iter())
-        .filter(|r: &Entity| !matches!(r.kind, EntityKind::Actor { .. }))
+        .filter(|r: &Entity| matches!(r.kind, EntityKind::Service { .. } | EntityKind::System))
         .map(|r| Entity { name: None, ..r })
         .collect();
     assert_eq!(

@@ -3,6 +3,7 @@
 #![warn(clippy::panic)]
 
 mod cli;
+mod levels;
 mod load;
 mod minimize;
 mod replay;

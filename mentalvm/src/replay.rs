@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use mental_model::Written;
 
 use crate::load::Program;
-use crate::search::{Bounds, offered};
+use crate::search::{Bounds, Mode, offered};
 use crate::step::{
     ActivationId, Answer, Cap, Choice, Config, Env, Fired, Outcome, Sched, enabled, fire, initial,
 };
@@ -147,7 +147,7 @@ impl<'a> Walk<'a> {
         if self.outcome.is_some() {
             return None;
         }
-        let offers = offered(self.program, self.bounds, &self.config);
+        let offers = offered(self.program, self.bounds, &self.config, Mode::Search);
         if offers.is_empty() {
             self.outcome = Some(Outcome::Normal);
             return None;
