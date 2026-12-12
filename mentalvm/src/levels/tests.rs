@@ -1060,3 +1060,27 @@ fn fold_to_the_move_level_ends_a_run_only_where_its_closing_node_runs() {
 
     assert_eq!(folded, "move a1.1 a: deliveries: 1\n");
 }
+
+/// A lock's pick runs the node it was waiting at, so a pick at the closing
+/// node of a self-loop ends a turn's move instance as a move does.
+#[test]
+fn fold_to_the_move_level_ends_a_run_at_a_pick_of_its_closing_node() {
+    let nodes = ["a"];
+    let edges = [("", "a"), ("a", "a"), ("a", "")];
+    let program = work(&nodes, &edges, &nodes, &[&["a"]]);
+    let mut steps = through(&["a", "a"], None);
+    steps[0].choice = Choice::Pick {
+        row: RowId(StepId {
+            activation: work_activation(),
+            index: 0,
+        }),
+        activation: work_activation(),
+    };
+
+    let (folded, _) = fold(&program, &steps, LevelKind::Move).unwrap();
+
+    assert_eq!(
+        folded,
+        "move a1.1 a: deliveries: 1\nmove a1.2 a: deliveries: 1 <- order 1\n"
+    );
+}
