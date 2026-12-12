@@ -175,7 +175,8 @@ pub(crate) fn derive(
 
 /// The default split of `system`: a component for each module of `facts`
 /// that holds a flow or a stored class, under the build unit of its facts,
-/// its ID the module's slug, so modules whose names give one slug share it.
+/// its ID the module's slug, or its build unit's slug when the module's
+/// name has no ASCII letter, so modules whose names give one slug share it.
 // shortcut: two build units with a module of one slug share the component
 // of the first, as entity IDs carry no unit; key components by unit when a
 // project has two units.
@@ -188,9 +189,11 @@ fn default_split(system: &Id, facts: &Facts) -> Vec<Component> {
     );
     let mut split: BTreeMap<Id, (Id, BTreeSet<String>)> = BTreeMap::new();
     for (fact, definition) in held {
-        let slug = slugify(&definition.module)
-            .expect("a Python module's dotted name holds an ASCII letter or digit");
         let unit = (fact.parent()).expect("a flow or stored fact lies under its build unit");
+        let module = &definition.module;
+        let slug = (slugify(module))
+            .or_else(|| slugify(&format!("{}.{module}", own_slug(&unit))))
+            .expect("a build unit's slug is a slug");
         let (_, modules) =
             (split.entry(system.child(Kind::Component, &slug))).or_insert((unit, BTreeSet::new()));
         modules.insert(definition.module.clone());

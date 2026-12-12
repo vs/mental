@@ -883,6 +883,21 @@ fn a_build_with_nothing_to_ask_needs_no_claude() {
     );
 }
 
+/// A module whose name has no ASCII letter still gets a component, under
+/// its build unit's slug, and the project builds.
+#[test]
+fn a_module_with_no_ascii_letter_builds() {
+    let dir = report_jobs();
+    sync(&dir);
+    let code = "def f(x):\n    if x:\n        return 2\n    return 1\n";
+    fs::write(dir.path().join("src/模块.py"), code).unwrap();
+    let output = mentalc(&dir, &["build"]).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.contains(", components 1)"), "{stdout}");
+}
+
 /// `mentalc build` with `args` on a copy whose answers a fake `claude`
 /// running `script` gives, found on a `PATH` of its own besides the
 /// system's tools.

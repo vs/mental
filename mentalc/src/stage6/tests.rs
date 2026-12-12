@@ -1094,6 +1094,39 @@ fn modules_sharing_a_slug_share_a_component() {
     );
 }
 
+/// A module whose dotted name has no ASCII letter takes the slug of its
+/// name with its build unit's before it, as a store's third name does.
+#[test]
+fn a_module_with_no_ascii_letter_takes_its_unit_s_slug() {
+    let flow = Flow {
+        id: id("app/unit:app/flow:f"),
+        within: Definition {
+            module: "模块".to_owned(),
+            name: "f".to_owned(),
+        },
+        steps: Vec::new(),
+        source: Source::Extractor,
+    };
+    let facts = Facts {
+        flows: vec![flow],
+        ..Facts::default()
+    };
+    let linked = Linked {
+        wires: Vec::new(),
+        actors: Vec::new(),
+    };
+    let derived = mechanical(Vec::new(), Vec::new(), Vec::new());
+    let ladder = derive(&id("app"), &derived, &facts, &linked).expect("the ladder derives");
+    assert_eq!(
+        ladder.components,
+        [Component {
+            id: id("app/component:app"),
+            unit: id("app/unit:app"),
+            modules: ["模块".to_owned()].into(),
+        }]
+    );
+}
+
 /// A behavior whose paths fork into `count` moves, each closing a path of
 /// its own: `count` classes.
 fn fan(count: usize) -> Mechanical {
