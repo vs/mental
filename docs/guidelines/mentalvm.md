@@ -40,7 +40,8 @@ pub fn fire(m: &Model, c: &Config, ch: &Choice) -> Fired;      // never panics o
 pub enum Fired { Next(Config, Step), End(Outcome, Step) }
 pub fn run(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // then the first offered choice
 pub fn explore(m: &Model, b: &Binding, bounds: &Bounds) -> Report;
-pub fn check(m: &Program, max_depth: u32, max_configurations: u64) -> CheckReport; // explore's walk, sequential bounds
+pub(crate) fn check(m: &Program, max_depth: u32, max_configurations: u64)
+    -> CheckReport; // crate-internal: explore's walk, sequential bounds
 pub fn replay(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // a verdict per choice
 pub fn minimize(m: &Program, schedule: &[Choice], violation: &Violation, bounds: &Bounds)
     -> Result<Vec<Choice>, MinimizeError>; // a replayed fixpoint, or the best within the round cap

@@ -81,7 +81,7 @@ impl Bounds {
     /// retries. With [`Mode::Check`], an actor sends only when every goal
     /// is at rest.
     #[must_use]
-    pub fn sequential(max_depth: u32, max_configurations: u64) -> Bounds {
+    pub(crate) fn sequential(max_depth: u32, max_configurations: u64) -> Bounds {
         Bounds {
             requests: 1,
             schedule_firings: 1,

@@ -198,10 +198,10 @@ fn goals(ladder: &Ladder, steps: &[Step], tags: &mut [Tags]) {
 /// class, and the transition. Every level below it fails as well, as a
 /// class's changes are its children's.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Breach {
-    pub level: LevelKind,
-    pub class: Id,
-    pub change: Change,
+pub(crate) struct Breach {
+    pub(crate) level: LevelKind,
+    pub(crate) class: Id,
+    pub(crate) change: Change,
 }
 
 /// The run check of `step`, of a run of `program`: each transition it
@@ -303,11 +303,11 @@ pub(crate) fn reached<'a>(program: &'a Program, step: &Step) -> Vec<&'a Id> {
 /// goal and move classes no run reached, from the top level down; and the
 /// hard cap that ended it before it explored everything.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CheckReport {
-    pub bounds: Bounds,
-    pub breach: Option<(Breach, Vec<Choice>)>,
-    pub unreached: Vec<Id>,
-    pub exceeded: Option<Cap>,
+pub(crate) struct CheckReport {
+    pub(crate) bounds: Bounds,
+    pub(crate) breach: Option<(Breach, Vec<Choice>)>,
+    pub(crate) unreached: Vec<Id>,
+    pub(crate) exceeded: Option<Cap>,
 }
 
 /// The map check of `program`: search's explorer under
@@ -316,7 +316,7 @@ pub struct CheckReport {
 /// Activation classes are never listed as unreached: whether a run reached
 /// one depends on the whole activation, not one step.
 #[must_use]
-pub fn check(program: &Program, max_depth: u32, max_configurations: u64) -> CheckReport {
+pub(crate) fn check(program: &Program, max_depth: u32, max_configurations: u64) -> CheckReport {
     let bounds = Bounds::sequential(max_depth, max_configurations);
     let walked = walk(program, &bounds, Mode::Check);
     let ladder = &program.ladder;
