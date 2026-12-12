@@ -1,10 +1,10 @@
-use mental_model::{EdgeWhen, TransitionFrom, Written};
+use mental_model::{Change, EdgeWhen, TransitionFrom, Written};
 
 use crate::load::tests::report_jobs;
 use crate::load::{Decision, Does};
 use crate::load::{ModelFiles, load};
 use crate::step::tests::{JOBS, Model, Run, at, condition, id, node, send};
-use crate::step::{ActivationId, RowId, Sched, StepId};
+use crate::step::{ActivationId, Outcome, RowId, Sched, StepId};
 use crate::trace::render;
 
 use super::*;
@@ -241,6 +241,7 @@ fn work(nodes: &[&str], edges: &[(&str, &str)], closes: &[&str], classes: &[&[&s
         classes,
         flows: BTreeMap::from([(id(WORK), (behavior, moves))]),
         support: BTreeSet::new(),
+        move_changes: BTreeMap::new(),
     };
     program
 }
@@ -527,4 +528,250 @@ fn a_goal_instance_takes_its_own_actor_s_goal_and_the_outcome_its_commit_writes(
             (goal, Some(Tag::Class(done))),
         ]
     );
+}
+
+const STATUS: &str = "t/var:status";
+
+/// A change of `STATUS` from `from`, `none`, `any` or a state, to `to`.
+fn change(from: &str, to: &str) -> Change {
+    let from = match from {
+        "none" => TransitionFrom::None,
+        "any" => TransitionFrom::Any,
+        state => TransitionFrom::Value(Written::Literal(state.to_owned())),
+    };
+    Change {
+        var: id(STATUS),
+        from,
+        to: Some(Written::Literal(to.to_owned())),
+    }
+}
+
+/// The commit of `changes` to the row `index` of [`work_activation`].
+fn commit_to(index: u32, changes: Vec<Change>) -> Event {
+    Event::Commit {
+        row: RowId(StepId {
+            activation: work_activation(),
+            index,
+        }),
+        changes: (changes.into_iter())
+            .map(|change| (change.var, change.from, change.to))
+            .collect(),
+    }
+}
+
+/// `WORK` with a machine on `STATUS`, the nodes `a` and `b` and a move `a`
+/// that holds only `a`, its activation class, the client's goal and the
+/// outcome over it; at each level, from the outcome down to the move,
+/// the class holds the changes `held` lists for it.
+fn levelled(held: [Vec<Change>; 4]) -> Program {
+    let nodes = ["a", "b"];
+    let edges = [("", "a"), ("a", "b"), ("b", "")];
+    let mut program = work(&nodes, &edges, &["a"], &[&["a"]]);
+    (program.ladder.kinds).extend([LevelKind::Goal, LevelKind::Outcome]);
+    (program.ladder.classes).extend([
+        goal_class("client", "work"),
+        outcome_class("status", "client-work"),
+    ]);
+    let [outcome, goal, activation, step] = held;
+    for class in &mut program.ladder.classes {
+        let changes = match class.on {
+            ClassOn::Outcome { .. } => &outcome,
+            ClassOn::Goal { .. } => &goal,
+            ClassOn::Activation { .. } => &activation,
+        };
+        class.changes = changes.iter().cloned().collect();
+    }
+    let changes = step.into_iter().collect();
+    (program.ladder.move_changes).insert(id("t/worker/beh:work/move:a"), changes);
+    program.legal.insert(id(STATUS), BTreeSet::new());
+    program
+}
+
+/// The step of [`work_activation`] at `node` that does `events`.
+fn doing(node: &str, events: Vec<Event>) -> Step {
+    let mut step = through(&[node], None).remove(0);
+    step.events = events;
+    step
+}
+
+fn breach(level: LevelKind, class: &str, change: Change) -> Breach {
+    let class = id(&format!("t/level:{}/class:{class}", slug_of(level)));
+    Breach {
+        level,
+        class,
+        change,
+    }
+}
+
+fn slug_of(level: LevelKind) -> &'static str {
+    match level {
+        LevelKind::Outcome => "outcome",
+        LevelKind::Goal => "goal",
+        LevelKind::Activation => "activation",
+        LevelKind::Move => "move",
+    }
+}
+
+/// Review Focus 3: a requeue resets many rows in one commit step; each
+/// row's transition runs from that row's own state.
+#[test]
+fn run_check_checks_each_row_s_transition() {
+    let reset = change("running", "pending");
+    let program = levelled([(); 4].map(|()| vec![reset.clone()]));
+    let stale = change("done", "pending");
+
+    let two_resets = doing(
+        "a",
+        vec![commit_to(1, vec![reset.clone()]), commit_to(2, vec![reset])],
+    );
+    let reset_and_stale = doing(
+        "a",
+        vec![
+            commit_to(1, vec![change("running", "pending")]),
+            commit_to(2, vec![stale.clone()]),
+        ],
+    );
+
+    assert_eq!(run_check(&program, &two_resets), None);
+    assert_eq!(
+        run_check(&program, &reset_and_stale),
+        Some(breach(LevelKind::Outcome, "status-done", stale))
+    );
+}
+
+#[test]
+fn run_check_reports_the_highest_failing_level() {
+    let claim = change("pending", "running");
+    let reset = change("running", "pending");
+    let mut program = levelled([
+        vec![claim.clone(), reset.clone()],
+        vec![claim.clone()],
+        vec![claim.clone()],
+        vec![claim],
+    ]);
+    let stale = change("done", "running");
+    let illegal = Outcome::IllegalWrite {
+        var: id(STATUS),
+        from: stale.from.clone(),
+        to: stale.to.clone(),
+        by: id("t/unit:t/effect:a"),
+    };
+    let resets = doing("a", vec![commit_to(1, vec![reset.clone()])]);
+    let overwrites = doing("a", vec![Event::Outcome(illegal)]);
+
+    let only_the_outcome_holds = run_check(&program, &resets);
+    let none_holds = run_check(&program, &overwrites);
+    (program.ladder.kinds).retain(|kind| *kind > LevelKind::Goal);
+    let below_the_goal = run_check(&program, &resets);
+
+    assert_eq!(
+        only_the_outcome_holds,
+        Some(breach(LevelKind::Goal, "client-work", reset.clone()))
+    );
+    assert_eq!(
+        none_holds,
+        Some(breach(LevelKind::Outcome, "status-done", stale))
+    );
+    assert_eq!(
+        below_the_goal,
+        Some(breach(LevelKind::Activation, "a", reset))
+    );
+}
+
+/// A change from any state holds a commit from a state, never the insert
+/// of a new row; a variable with no machine is not checked; a node no
+/// move holds is checked from its goal up, and one a move holds without
+/// closing there, as the write-run rule makes, against that move; a
+/// redelivery commits nothing.
+#[test]
+fn run_check_passes_a_transition_its_classes_hold() {
+    let claim = change("pending", "running");
+    let program = levelled([(); 4].map(|()| vec![change("any", "running")]));
+    let untracked = Change {
+        var: id("t/var:path"),
+        ..change("none", "x")
+    };
+    let inserted = change("none", "running");
+    let redelivery = Step {
+        choice: Choice::Env(Env::Redeliver(work_activation().message)),
+        activation: None,
+        node: None,
+        events: Vec::new(),
+        stands_at: None,
+    };
+
+    let claims = doing("a", vec![commit_to(1, vec![claim.clone(), untracked])]);
+    let inserts = doing("a", vec![commit_to(1, vec![inserted.clone()])]);
+    let held_from_the_goal_up =
+        levelled([vec![claim.clone()], vec![claim.clone()], vec![], vec![]]);
+    let mut merged = levelled([vec![claim.clone()], vec![claim.clone()], vec![], vec![]]);
+    let (_, moves) = merged.ladder.flows.get_mut(&id(WORK)).unwrap();
+    moves[0].nodes.insert(id(&work_node("b")));
+    let claims_at_b = doing("b", vec![commit_to(1, vec![claim.clone()])]);
+    let claims_in_the_move = doing("a", vec![commit_to(1, vec![claim.clone()])]);
+
+    assert_eq!(run_check(&program, &claims), None);
+    assert_eq!(
+        run_check(&program, &inserts),
+        Some(breach(LevelKind::Outcome, "status-done", inserted))
+    );
+    assert_eq!(run_check(&held_from_the_goal_up, &claims_at_b), None);
+    assert_eq!(
+        run_check(&merged, &claims_at_b),
+        Some(breach(LevelKind::Activation, "a", claim.clone()))
+    );
+    assert_eq!(
+        run_check(&held_from_the_goal_up, &claims_in_the_move),
+        Some(breach(LevelKind::Activation, "a", claim))
+    );
+    assert_eq!(run_check(&program, &redelivery), None);
+}
+
+/// F15: report-jobs' task, delivered, redelivered and delivered again: two
+/// activations of one message in the client's goal, one in each
+/// activation.
+#[test]
+fn fold_counts_a_redelivered_message_twice() {
+    let program = load(&report_jobs()).unwrap();
+    let mut run = Run::new(&program);
+    run.choose_all(CREATE_THEN_CLAIM).choose_all(&[
+        "redeliver n:callee-generate-report-delay",
+        "deliver n:callee-generate-report-delay",
+    ]);
+
+    let fold = |level| fold(&program, &run.steps, level).unwrap();
+
+    insta::assert_snapshot!(fold(LevelKind::Outcome), @"outcome g1 report-status-done|report-status-failed: deliveries: 2; status none->PENDING, status PENDING->RUNNING");
+    insta::assert_snapshot!(fold(LevelKind::Goal), @r#"goal g1 client-api-create-report "Request a report": deliveries: 2; status none->PENDING, status PENDING->RUNNING"#);
+    insta::assert_snapshot!(fold(LevelKind::Activation), @r#"
+    activation a1 api-create-report-callee-s-commit "Create a pending report": deliveries: 1; status none->PENDING
+    activation a2 worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2: deliveries: 1; status PENDING->RUNNING <- send->receive 9, write->read 7, write->write 7
+    activation a3 worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2|worker-generate-report-none: deliveries: 1 <- send->receive 15
+    "#);
+}
+
+#[test]
+fn fold_to_a_level_the_model_lacks_says_to_rebuild() {
+    let nodes = ["a"];
+    let program = work(&nodes, &[("", "a"), ("a", "")], &nodes, &[&["a"]]);
+
+    let mut bare = work(&nodes, &[("", "a"), ("a", "")], &nodes, &[&["a"]]);
+    bare.ladder.kinds.clear();
+
+    let error = fold(&program, &through(&nodes, None), LevelKind::Goal).unwrap_err();
+    let none = fold(&bare, &through(&nodes, None), LevelKind::Move).unwrap_err();
+
+    insta::assert_snapshot!(error.to_string(), @"model/level.jsonl: the model has no goal level to fold to, only activation, move; run `mentalc build` to write the model again");
+    insta::assert_snapshot!(none.to_string(), @"model/level.jsonl: the model has no move level to fold to, nor any other; run `mentalc build` to write the model again");
+}
+
+#[test]
+fn fold_shows_an_instance_no_class_fits_as_not_shown() {
+    let nodes = ["a", "b"];
+    let edges = [("", "a"), ("a", "b"), ("a", ""), ("b", "")];
+    let only_both = work(&nodes, &edges, &nodes, &[&["a", "b"]]);
+
+    let folded = fold(&only_both, &through(&["a"], None), LevelKind::Activation).unwrap();
+
+    assert_eq!(folded, "activation a1 not shown: deliveries: 1\n");
 }

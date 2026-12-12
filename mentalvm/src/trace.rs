@@ -103,10 +103,10 @@ pub enum Event {
 /// at each level the model has.
 pub fn render(program: &Program, steps: &[Step]) -> String {
     let mut names = Names::default();
-    let mut causes = Causes::default();
     let mut out = String::new();
     let tags = project(program, steps);
-    for ((index, step), tags) in steps.iter().enumerate().zip(&tags) {
+    let causes = causes(steps);
+    for (((index, step), tags), because) in steps.iter().enumerate().zip(&tags).zip(&causes) {
         let number = index + 1;
         let mut line = format!("{number:>2} {}", names.choice(&step.choice));
         if let Some(activation) = &step.activation {
@@ -124,9 +124,8 @@ pub fn render(program: &Program, steps: &[Step]) -> String {
         if !did.is_empty() {
             let _ = write!(line, ": {}", did.join("; "));
         }
-        let because = causes.of(number, step);
         if !because.is_empty() {
-            let _ = write!(line, " <- {}", because.join(", "));
+            let _ = write!(line, " <- {}", cited(because));
         }
         let shown = shown(tags, program.ladder.kinds.contains(&LevelKind::Move));
         if !shown.is_empty() {
@@ -191,20 +190,20 @@ pub(crate) fn from(from: &TransitionFrom) -> &str {
 }
 
 /// Short names, `a1`, `m1`, `r1`, by first appearance.
-struct Short<T> {
+pub(crate) struct Short<T> {
     prefix: &'static str,
     names: BTreeMap<T, usize>,
 }
 
 impl<T: Ord + Clone> Short<T> {
-    fn new(prefix: &'static str) -> Short<T> {
+    pub(crate) fn new(prefix: &'static str) -> Short<T> {
         Short {
             prefix,
             names: BTreeMap::new(),
         }
     }
 
-    fn name(&mut self, key: &T) -> String {
+    pub(crate) fn name(&mut self, key: &T) -> String {
         let next = self.names.len() + 1;
         let number = *self.names.entry(key.clone()).or_insert(next);
         format!("{}{number}", self.prefix)
@@ -442,6 +441,26 @@ pub(crate) fn ending(outcome: Option<&Outcome>) -> String {
     }
 }
 
+/// A step's causes: each kind of cause with the number of the step that
+/// caused it.
+pub(crate) type Because = BTreeSet<(&'static str, usize)>;
+
+/// The causes of each of `steps`, in order.
+pub(crate) fn causes(steps: &[Step]) -> Vec<Because> {
+    let mut causes = Causes::default();
+    (steps.iter().enumerate())
+        .map(|(index, step)| causes.of(index + 1, step))
+        .collect()
+}
+
+/// `because` as the trace cites it: `write->read 3, order 5`.
+pub(crate) fn cited(because: &Because) -> String {
+    (because.iter())
+        .map(|(kind, step)| format!("{kind} {step}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// What each step's causes are found from: the steps before it.
 #[derive(Default)]
 struct Causes {
@@ -456,7 +475,7 @@ struct Causes {
 }
 
 impl Causes {
-    fn of(&mut self, number: usize, step: &Step) -> Vec<String> {
+    fn of(&mut self, number: usize, step: &Step) -> Because {
         let mut causes = BTreeSet::new();
         if let Some(activation) = &step.activation
             && let Some(last) = self.last.insert(activation.clone(), number)
@@ -498,9 +517,7 @@ impl Causes {
                 _ => {}
             }
         }
-        (causes.into_iter())
-            .map(|(kind, step)| format!("{kind} {step}"))
-            .collect()
+        causes
     }
 }
 

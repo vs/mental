@@ -2,14 +2,17 @@
 //! at each level each step of a trace belongs to.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::ops::Bound;
 
 use mental_model::{
-    Behavior, ClassOn, Id, LevelKind, Move, StepClass, activation_order, can_become,
+    Behavior, Change, ClassOn, Id, LevelKind, Move, StepClass, TransitionFrom, Written,
+    activation_order, can_become,
 };
 
-use crate::load::Program;
-use crate::step::{Choice, Env, MessageId, Sender};
-use crate::trace::{Event, Step};
+use crate::load::{LEVEL, LoadError, Program, REBUILD};
+use crate::step::{ActivationId, Choice, Env, MessageId, Outcome, Sender, allows};
+use crate::trace::{Because, Event, Short, Step, causes, cited, from, slug, value};
 
 /// The levels of a model, as [`project`] reads them.
 #[derive(Debug, Default)]
@@ -23,6 +26,8 @@ pub(crate) struct Ladder {
     /// The moves of the move level's support list, which no activation
     /// class holds.
     pub(crate) support: BTreeSet<Id>,
+    /// Each move's changes, by its ID.
+    pub(crate) move_changes: BTreeMap<Id, BTreeSet<Change>>,
 }
 
 /// The class a step belongs to at one level.
@@ -152,30 +157,17 @@ pub(crate) fn project(program: &Program, steps: &[Step]) -> Vec<Tags> {
 
 /// Tags each of `steps` with its goal instance's goal and outcome classes.
 fn goals(ladder: &Ladder, steps: &[Step], tags: &mut [Tags]) {
-    let mut reached: BTreeMap<(&Id, &Id, u32), Id> = BTreeMap::new();
+    let mut reached: BTreeMap<GoalInstance, Id> = BTreeMap::new();
     for (index, step) in steps.iter().enumerate() {
-        let message = match &step.choice {
-            Choice::Env(Env::Redeliver(message)) => message,
-            _ => {
-                &(step.activation.as_ref())
-                    .expect("a step other than a redelivery steps an activation")
-                    .message
-            }
-        };
-        let (actor, port, occurrence) = root(message);
-        let goal = (ladder.classes.iter()).find(|class| {
-            matches!(&class.on, ClassOn::Goal { actor: of, port: on } if of == actor && on == port)
-        });
+        let instance = root(message_of(step));
+        let goal = goal_of(ladder, instance);
         if ladder.kinds.contains(&LevelKind::Goal) {
             tags[index].goal = Some(goal.map_or(Tag::NotShown, |goal| Tag::Class(goal.id.clone())));
         }
         if !ladder.kinds.contains(&LevelKind::Outcome) {
             continue;
         }
-        let outcomes: Vec<&StepClass> = (ladder.classes.iter())
-            .filter(|class| goal.is_some_and(|goal| class.children.contains(&goal.id)))
-            .collect();
-        let instance = (actor, port, occurrence);
+        let outcomes = goal.map_or_else(Vec::new, |goal| outcomes_over(ladder, goal));
         let rest = (step.events.iter())
             .filter_map(|event| match event {
                 Event::Commit { changes, .. } => Some(changes),
@@ -200,13 +192,456 @@ fn goals(ladder: &Ladder, steps: &[Step], tags: &mut [Tags]) {
     }
 }
 
-/// The actor, the port it drives and the how-manyth such request it is, at
-/// the root of the `Sender` chain of `message`.
-fn root(message: &MessageId) -> (&Id, &Id, u32) {
+/// A step's breach of the run check: the highest level at which no class
+/// the step can belong to holds a transition it made, the first such
+/// class, and the transition. Every level below it fails as well, as a
+/// class's changes are its children's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Breach {
+    pub level: LevelKind,
+    pub class: Id,
+    pub change: Change,
+}
+
+/// The run check of `step`, of a run of `program`: each transition it
+/// makes, each row's from that row's committed state and an illegal write
+/// included, must be in the changes of some class it can belong to at each
+/// level the model has: its move, the one closing at its node or else the
+/// ones holding it; the activation classes of its port holding that move;
+/// the goal class of the actor and port at the root of its `Sender` chain;
+/// and the outcome classes over that goal. A level where no class fits is
+/// not checked. It reads only the step, so search can run it on each one.
+pub(crate) fn run_check(program: &Program, step: &Step) -> Option<Breach> {
+    let made = transitions(program, step);
+    if made.is_empty() {
+        return None;
+    }
+    let activation = (step.activation.as_ref()).expect("only an activation's step commits");
+    let node = (step.node.as_ref()).expect("an activation commits at a node, never as it starts");
+    let ladder = &program.ladder;
+    for &level in &ladder.kinds {
+        let holders = holders(ladder, level, activation, node);
+        let Some((class, _)) = holders.first() else {
+            continue;
+        };
+        let lacking = (made.iter()).find(|change| {
+            !(holders.iter()).any(|(_, changes)| {
+                allows(&change.from, |from| {
+                    changes.contains(&Change {
+                        from: from.clone(),
+                        ..(*change).clone()
+                    })
+                })
+            })
+        });
+        if let Some(change) = lacking {
+            return Some(Breach {
+                level,
+                class: (*class).clone(),
+                change: change.clone(),
+            });
+        }
+    }
+    None
+}
+
+/// The transitions of the state variables with a machine that `step`
+/// makes: its commits, and the write that ended the run as illegal.
+fn transitions(program: &Program, step: &Step) -> Vec<Change> {
+    let change = |var: &Id, from: &TransitionFrom, to: &Option<Written>| Change {
+        var: var.clone(),
+        from: from.clone(),
+        to: to.clone(),
+    };
+    (step.events.iter())
+        .flat_map(|event| match event {
+            Event::Commit { changes, .. } => (changes.iter())
+                .map(|(var, from, to)| change(var, from, to))
+                .collect(),
+            Event::Outcome(Outcome::IllegalWrite { var, from, to, .. }) => {
+                vec![change(var, from, to)]
+            }
+            _ => Vec::new(),
+        })
+        .filter(|change| program.legal.contains_key(&change.var))
+        .collect()
+}
+
+/// The classes at `level` a step of `activation` at `node` can belong to,
+/// with their changes.
+fn holders<'a>(
+    ladder: &'a Ladder,
+    level: LevelKind,
+    activation: &'a ActivationId,
+    node: &Id,
+) -> Vec<(&'a Id, &'a BTreeSet<Change>)> {
+    let of = |class: &'a StepClass| (&class.id, &class.changes);
+    match level {
+        LevelKind::Move => (moves_at(ladder, &activation.port, node).into_iter())
+            .map(|step| {
+                let changes = (ladder.move_changes.get(&step.id))
+                    .expect("load gives the ladder each move's changes");
+                (&step.id, changes)
+            })
+            .collect(),
+        LevelKind::Activation => {
+            let moves = moves_at(ladder, &activation.port, node);
+            (ladder.classes.iter())
+                .filter(|class| {
+                    matches!(&class.on, ClassOn::Activation { port } if *port == activation.port)
+                        && moves.iter().any(|step| class.children.contains(&step.id))
+                })
+                .map(of)
+                .collect()
+        }
+        LevelKind::Goal => (goal_of(ladder, root(&activation.message)).into_iter())
+            .map(of)
+            .collect(),
+        LevelKind::Outcome => (goal_of(ladder, root(&activation.message)).into_iter())
+            .flat_map(|goal| outcomes_over(ladder, goal))
+            .map(of)
+            .collect(),
+    }
+}
+
+/// The moves of `port` a step at `node` belongs to: the one closing there,
+/// or, at a node the write-run rule left inside a move, the ones holding it.
+fn moves_at<'a>(ladder: &'a Ladder, port: &Id, node: &Id) -> Vec<&'a Move> {
+    let (_, moves) = (ladder.flows.get(port))
+        .expect("load gives the ladder the behavior of each port an activation runs");
+    let closing: Vec<&Move> = (moves.iter()).filter(|step| step.closes == *node).collect();
+    if closing.is_empty() {
+        (moves.iter())
+            .filter(|step| step.nodes.contains(node))
+            .collect()
+    } else {
+        closing
+    }
+}
+
+/// `steps`, a run of `program`, folded to `level`: one line per instance
+/// at that level, in the order of its first step, with its classes (named
+/// where the model names them), its instance as the trace names it, its
+/// deliveries (the most activations one message started in it, a
+/// redelivered copy counted again), the transitions it made, and the
+/// causes of its steps from outside it. Each step of it that fails the
+/// run check adds a line saying where, and its lower instances follow,
+/// indented, down to the move.
+///
+/// # Errors
+///
+/// A level the model lacks, which `mentalc build` writes again.
+pub(crate) fn fold(
+    program: &Program,
+    steps: &[Step],
+    level: LevelKind,
+) -> Result<String, LoadError> {
+    let kinds = &program.ladder.kinds;
+    if !kinds.contains(&level) {
+        let has: Vec<&str> = kinds.iter().map(|kind| word(*kind)).collect();
+        return Err(LoadError {
+            file: LEVEL.to_owned(),
+            line: None,
+            field: None,
+            problem: format!(
+                "the model has no {} level to fold to, {}",
+                word(level),
+                if has.is_empty() {
+                    "nor any other".to_owned()
+                } else {
+                    format!("only {}", has.join(", "))
+                }
+            ),
+            fix: REBUILD.to_owned(),
+        });
+    }
+    let mut out = String::new();
+    let all: Vec<usize> = (0..steps.len()).collect();
+    Folding::new(program, steps).lines(level, &all, 0, &mut out);
+    Ok(out)
+}
+
+/// Every kind of level, from the top.
+pub(crate) const LEVELS: [LevelKind; 4] = [
+    LevelKind::Outcome,
+    LevelKind::Goal,
+    LevelKind::Activation,
+    LevelKind::Move,
+];
+
+/// A level's kind as `--level` and the trace's tags name it.
+pub(crate) fn word(kind: LevelKind) -> &'static str {
+    match kind {
+        LevelKind::Outcome => "outcome",
+        LevelKind::Goal => "goal",
+        LevelKind::Activation => "activation",
+        LevelKind::Move => "move",
+    }
+}
+
+/// What [`fold`] reads each step's instances and lines from.
+struct Folding<'a> {
+    program: &'a Program,
+    steps: &'a [Step],
+    tags: Vec<Tags>,
+    causes: Vec<Because>,
+    breaches: Vec<Option<Breach>>,
+    /// Each step's goal instance, `g1` by first appearance.
+    goals: Vec<String>,
+    /// Each step's activation, named as the trace names it, and the
+    /// how-manyth run of one move it is in that activation.
+    activations: Vec<Option<(String, usize)>>,
+}
+
+impl<'a> Folding<'a> {
+    fn new(program: &'a Program, steps: &'a [Step]) -> Folding<'a> {
+        let tags = project(program, steps);
+        let mut goals = Short::new("g");
+        let mut names = Short::new("a");
+        let mut runs: BTreeMap<&ActivationId, (usize, Option<&BTreeSet<Id>>)> = BTreeMap::new();
+        let mut activations = Vec::new();
+        for (step, tags) in steps.iter().zip(&tags) {
+            let Some(activation) = &step.activation else {
+                activations.push(None);
+                continue;
+            };
+            let (run, open) = runs.entry(activation).or_default();
+            if *open != Some(&tags.moves) {
+                *run += 1;
+            }
+            let (_, moves) = &program.ladder.flows[&activation.port];
+            let closes = tags.moves.len() == 1
+                && (moves.iter()).any(|held| {
+                    tags.moves.contains(&held.id) && step.node.as_ref() == Some(&held.closes)
+                });
+            *open = (!closes).then_some(&tags.moves);
+            activations.push(Some((names.name(activation), *run)));
+        }
+        Folding {
+            program,
+            steps,
+            causes: causes(steps),
+            breaches: steps.iter().map(|step| run_check(program, step)).collect(),
+            goals: (steps.iter())
+                .map(|step| goals.name(&root(message_of(step))))
+                .collect(),
+            tags,
+            activations,
+        }
+    }
+
+    /// The lines of the instances at `level` of the steps at `indices`,
+    /// indented by `depth`: under a top instance with steps that fail the
+    /// run check, where each fails, then every lower instance of its steps
+    /// down to the move.
+    fn lines(&self, level: LevelKind, indices: &[usize], depth: usize, out: &mut String) {
+        let mut instances: Vec<(String, Vec<usize>)> = Vec::new();
+        for &index in indices {
+            let Some(key) = self.key(level, index) else {
+                continue;
+            };
+            match instances.iter_mut().find(|(of, _)| *of == key) {
+                Some((_, members)) => members.push(index),
+                None => instances.push((key, vec![index])),
+            }
+        }
+        let indent = "  ".repeat(depth);
+        let lower = (self.program.ladder.kinds)
+            .range((Bound::Excluded(level), Bound::Unbounded))
+            .next();
+        for (_, members) in instances {
+            let _ = writeln!(out, "{indent}{}", self.line(level, &members));
+            let breaches: Vec<(usize, &Breach)> = (members.iter())
+                .filter_map(|&index| Some((index, self.breaches[index].as_ref()?)))
+                .collect();
+            if depth == 0 {
+                for (
+                    index,
+                    Breach {
+                        level,
+                        class,
+                        change,
+                    },
+                ) in &breaches
+                {
+                    let _ = writeln!(
+                        out,
+                        "  step {} fails the run check: {} {}->{} is in no {} class it can \
+                         belong to, such as {}",
+                        index + 1,
+                        slug(&change.var),
+                        from(&change.from),
+                        value(change.to.as_ref()),
+                        word(*level),
+                        slug(class),
+                    );
+                }
+            }
+            if let Some(&lower) = lower
+                && (depth > 0 || !breaches.is_empty())
+            {
+                self.lines(lower, &members, depth + 1, out);
+            }
+        }
+    }
+
+    /// The instance at `level` the step at `index` is in; none for a
+    /// redelivery below the goal level.
+    fn key(&self, level: LevelKind, index: usize) -> Option<String> {
+        match level {
+            LevelKind::Outcome | LevelKind::Goal => Some(self.goals[index].clone()),
+            LevelKind::Activation => Some(self.activations[index].as_ref()?.0.clone()),
+            LevelKind::Move => {
+                let (name, run) = self.activations[index].as_ref()?;
+                Some(format!("{name} {run}"))
+            }
+        }
+    }
+
+    /// The line of the instance at `level` of the steps at `members`.
+    fn line(&self, level: LevelKind, members: &[usize]) -> String {
+        let last = *members.last().expect("an instance has a step");
+        let label = match level {
+            LevelKind::Outcome | LevelKind::Goal => &self.goals[last],
+            LevelKind::Activation | LevelKind::Move => {
+                &(self.activations[last].as_ref())
+                    .expect("key gives an instance below the goal level only an activation's steps")
+                    .0
+            }
+        };
+        let mut line = format!(
+            "{} {label} {}: deliveries: {}",
+            word(level),
+            self.classes(level, last),
+            self.deliveries(members)
+        );
+        let made: Vec<String> = (members.iter())
+            .flat_map(|&index| transitions(self.program, &self.steps[index]))
+            .map(|change| {
+                format!(
+                    "{} {}->{}",
+                    slug(&change.var),
+                    from(&change.from),
+                    value(change.to.as_ref())
+                )
+            })
+            .collect();
+        if !made.is_empty() {
+            let _ = write!(line, "; {}", made.join(", "));
+        }
+        let outside: Because = (members.iter())
+            .flat_map(|&index| &self.causes[index])
+            .filter(|(_, number)| !members.contains(&(number - 1)))
+            .copied()
+            .collect();
+        if !outside.is_empty() {
+            let _ = write!(line, " <- {}", cited(&outside));
+        }
+        line
+    }
+
+    /// The classes at `level` of the instance whose last step is at
+    /// `last`, each with its name where the model gives one.
+    fn classes(&self, level: LevelKind, last: usize) -> String {
+        let tags = &self.tags[last];
+        let tag = match level {
+            LevelKind::Outcome => &tags.outcome,
+            LevelKind::Goal => &tags.goal,
+            LevelKind::Activation => &tags.activation,
+            LevelKind::Move if tags.moves.is_empty() => return "not shown".to_owned(),
+            LevelKind::Move => {
+                let activation = (self.steps[last].activation.as_ref())
+                    .expect("a step a move holds is of an activation");
+                let (_, moves) = &self.program.ladder.flows[&activation.port];
+                return (moves.iter())
+                    .filter(|held| tags.moves.contains(&held.id))
+                    .map(|held| named(&held.id, held.name.as_ref().map(|name| &name.text)))
+                    .collect::<Vec<_>>()
+                    .join("|");
+            }
+        };
+        match tag
+            .as_ref()
+            .expect("project tags each step at each level the model has")
+        {
+            Tag::Class(id) => {
+                let class = (self.program.ladder.classes.iter())
+                    .find(|class| class.id == *id)
+                    .expect("project tags a step with a class of the ladder");
+                named(id, class.name.as_ref().map(|name| &name.text))
+            }
+            Tag::Open(ids) => ids.iter().map(slug).collect::<Vec<_>>().join("|"),
+            Tag::NotShown => "not shown".to_owned(),
+        }
+    }
+
+    /// The most activations one message, its copies counted, started among
+    /// the steps at `members`.
+    fn deliveries(&self, members: &[usize]) -> usize {
+        let mut started: BTreeMap<(&Sender, &Id, u32), BTreeSet<&ActivationId>> = BTreeMap::new();
+        for activation in members
+            .iter()
+            .filter_map(|&index| self.steps[index].activation.as_ref())
+        {
+            let message = &activation.message;
+            (started
+                .entry((&message.from, &message.node, message.occurrence))
+                .or_default())
+            .insert(activation);
+        }
+        started
+            .values()
+            .map(BTreeSet::len)
+            .max()
+            .unwrap_or_default()
+    }
+}
+
+/// A class or a move as a fold names it: its slug, and its name quoted.
+fn named(id: &Id, name: Option<&String>) -> String {
+    match name {
+        Some(name) => format!("{} \"{name}\"", slug(id)),
+        None => slug(id).to_owned(),
+    }
+}
+
+/// A goal instance: the actor, the port it drives and the how-manyth such
+/// request it is.
+type GoalInstance<'a> = (&'a Id, &'a Id, u32);
+
+/// The goal instance at the root of the `Sender` chain of `message`.
+fn root(message: &MessageId) -> GoalInstance<'_> {
     match &message.from {
         Sender::Actor(actor) => (actor, &message.node, message.occurrence),
         Sender::Activation(activation) => root(&activation.message),
     }
+}
+
+/// The message that led to `step`: the one it redelivers, or the one its
+/// activation runs.
+fn message_of(step: &Step) -> &MessageId {
+    match &step.choice {
+        Choice::Env(Env::Redeliver(message)) => message,
+        _ => {
+            &(step.activation.as_ref())
+                .expect("a step other than a redelivery steps an activation")
+                .message
+        }
+    }
+}
+
+/// The goal class of `instance`'s actor and port.
+fn goal_of<'a>(ladder: &'a Ladder, (actor, port, _): GoalInstance) -> Option<&'a StepClass> {
+    (ladder.classes.iter()).find(|class| {
+        matches!(&class.on, ClassOn::Goal { actor: of, port: on } if of == actor && on == port)
+    })
+}
+
+/// The outcome classes over `goal`.
+fn outcomes_over<'a>(ladder: &'a Ladder, goal: &StepClass) -> Vec<&'a StepClass> {
+    (ladder.classes.iter())
+        .filter(|class| class.children.contains(&goal.id))
+        .collect()
 }
 
 #[cfg(test)]

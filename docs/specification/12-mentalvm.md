@@ -75,6 +75,30 @@ A line's tags close it, after two spaces, from the top level down: `[outcome …
 - **Goal:** an activation joins the goal of the actor's request at the root of the messages that led to it, classed by the actor and the port.
 - **Outcome:** a goal instance takes the outcome classes over its goal class until a commit writes the rest state of one, and that one from then on.
 
+The **run check** reads one step. Each transition the step makes of a state variable with a machine must be in the changes of a class the step can belong to, at each level the model has. Each row's transition runs from that row's own state, and the write an illegal write stopped counts. The classes are:
+
+- **Move:** the move closing at the step's node, or else the moves holding it.
+- **Activation:** the activation classes of its port that hold that move.
+- **Goal:** the goal at the root of its messages.
+- **Outcome:** the outcome classes over that goal.
+
+A level where no class fits is not checked. A failure names the highest level that fails, since every level below it fails too.
+
+`mentalvm replay <run.json> --level <kind>` prints the trace folded to that level, in place of the trace: one line per instance, in the order of its first step. Each line holds:
+
+- the level and the instance, named `g1`, `g2` by first appearance for a goal instance, and by the activation's name in the trace for an activation and its moves (a move instance is one run of the activation's steps with the same move tag, which ends at the move's closing node);
+- its classes, as the tags show them, each with the name the model gives it in quotes;
+- `deliveries:`, the most activations one message started in it, a redelivered copy counted again;
+- the transitions it made;
+- after `<-`, the causes of its steps from outside it.
+
+Under an instance with a step that fails the run check comes a line per failing step: `step N fails the run check:`, then the transition, its level and one of the classes it can belong to. Every lower instance of the instance's steps follows, indented, down to the move. The duplicate-claim witness folded to the goal level starts with the client's request: `goal g1 client-api-create-report: deliveries: 2;` and its four transitions, the last `status DONE->RUNNING`. The lines under it start:
+
+```text
+  step 19 fails the run check: status DONE->RUNNING is in no outcome class it can belong to, such as report-status-done
+  activation a1 api-create-report-callee-s-commit: deliveries: 1; status none->PENDING
+```
+
 `mentalvm` refuses a model whose levels do not hold together, with exit 2, naming the file, line and field: a class under no level of its kind, a class's subject or child that does not resolve, a level whose ID names another kind, support off the move level or naming no move, a goal's or outcome's children out of order, and a move a path from its behavior's start reaches that neither an activation class nor the support list names.
 
 ## 12.7 Commands
@@ -85,8 +109,8 @@ Each command runs in the project's root and reads the model `mentalc build` wrot
 |---|---|---|---|
 | `mentalvm run [<run.json>]` | follows the run file's schedule, or none, then the first choice its bounds offer; prints the trace and writes the run to `.mental/runs/run.json` | the run ends normally and every stored choice is `matched` | a violation, a bound exceeded, or a stored choice not `matched` |
 | `mentalvm search [bound flags]` | searches within the bounds, each flag defaulting to the acceptance bounds; prints the bounds it held and one line per violation, and writes each minimized witness to `.mental/runs/`, then removes the last search's witnesses that this one did not write again | none within these bounds | a violation or a bound exceeded |
-| `mentalvm replay <run.json>` | replays the run file's schedule on the current model; prints the trace and each choice that is `infeasible` or `diverged` | every choice `matched` | any other verdict |
+| `mentalvm replay <run.json> [--level <kind>]` | replays the run file's schedule on the current model. Prints the trace, or with `--level` (`outcome`, `goal`, `activation` or `move`) the trace folded to that level with the run check (12.6), then each choice that is `infeasible` or `diverged` | every choice `matched`, and with `--level` no step fails the run check | any other verdict, or a step that fails the run check |
 
-The bound flags are `--requests`, `--schedule-firings`, `--commands`, `--activations-per-port`, `--duplicates`, `--preemptions`, `--turns`, `--retries`, the hard caps `--max-depth` and `--max-configurations`, and the minimizer's `--max-rounds`; `mentalvm search --help` gives each one's default. A usage, model or file error exits 2 with what failed and how to proceed. Each run file is written whole, through a temporary file and a rename, and is read back first: a chain of messages deeper than a run file reads back (39 activations, each sent by the one before) is refused. One `mentalvm` writes `.mental/runs/` at a time, holding the lock on `.mental/runs/.lock` while it does; a second exits 2 with "another mentalvm is writing .mental/runs/; wait for it to finish, then run mentalvm again", and never waits. A search removes only regular files: a temporary file a killed search left, at its start, and the last search's witnesses, after it wrote its own, so a search killed partway leaves every witness of the last search or every witness of its own. A run file written for another model is still followed, with a note that the model changed and that the verdicts are on the current one. A witness that the minimizer's round cap stopped is reported as not minimal, with the flag to raise.
+The bound flags are `--requests`, `--schedule-firings`, `--commands`, `--activations-per-port`, `--duplicates`, `--preemptions`, `--turns`, `--retries`, the hard caps `--max-depth` and `--max-configurations`, and the minimizer's `--max-rounds`; `mentalvm search --help` gives each one's default. A usage, model or file error exits 2 with what failed and how to proceed, as does a `--level` the model lacks. Each run file is written whole, through a temporary file and a rename, and is read back first: a chain of messages deeper than a run file reads back (39 activations, each sent by the one before) is refused. One `mentalvm` writes `.mental/runs/` at a time, holding the lock on `.mental/runs/.lock` while it does; a second exits 2 with "another mentalvm is writing .mental/runs/; wait for it to finish, then run mentalvm again", and never waits. A search removes only regular files: a temporary file a killed search left, at its start, and the last search's witnesses, after it wrote its own, so a search killed partway leaves every witness of the last search or every witness of its own. A run file written for another model is still followed, with a note that the model changed and that the verdicts are on the current one. A witness that the minimizer's round cap stopped is reported as not minimal, with the flag to raise.
 
 Part of the [specification](../specification.md).

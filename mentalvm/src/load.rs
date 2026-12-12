@@ -11,7 +11,7 @@ use mental_model::{
     Evidence, External, Field, Id, IsolationFrom, IsolationLevel, Level, LevelKind, Machine, Move,
     NodeKind, Obligation, Operator, Port, PortKind, PortOn, Predicate, PredicateFrom, Rows,
     Setting, Severity, StandsFor, StateVar, StepClass, Store, Stored, Touched, TransitionFrom,
-    Wire, Written, reachable,
+    Wire, Written, move_changes, reachable,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -24,7 +24,7 @@ const BEHAVIOR: &str = "model/behavior.jsonl";
 const EFFECT: &str = "model/effect.jsonl";
 const ENTITY: &str = "model/entity.jsonl";
 const FIELD: &str = "model/field.jsonl";
-const LEVEL: &str = "model/level.jsonl";
+pub(crate) const LEVEL: &str = "model/level.jsonl";
 const MACHINE: &str = "model/machine.jsonl";
 const MOVE: &str = "model/move.jsonl";
 const OBLIGATION: &str = "model/obligation.jsonl";
@@ -59,7 +59,7 @@ pub const FILES: &[&str] = &[
     WIRE,
 ];
 
-const REBUILD: &str = "run `mentalc build` to write the model again";
+pub(crate) const REBUILD: &str = "run `mentalc build` to write the model again";
 
 /// The text of a build's files, by their path under `.mental/`, as named in
 /// [`FILES`].
@@ -556,11 +556,20 @@ impl Records {
                 return Err(refusal(LEVEL, move_level, field, problem));
             }
         }
+        let move_changes = (flows.values())
+            .flat_map(|(behavior, moves)| {
+                (moves.iter()).map(|step| {
+                    let changes = move_changes(&step.nodes, behavior, &self.machines);
+                    (step.id.clone(), changes)
+                })
+            })
+            .collect();
         Ok(Ladder {
             kinds,
             classes: self.step_classes.clone(),
             flows,
             support,
+            move_changes,
         })
     }
 

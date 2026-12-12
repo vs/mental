@@ -478,6 +478,13 @@ fn filter<'a>(
     undecided.map_or(Ok(true), Err)
 }
 
+/// Whether a machine allows a write from `from`, by whether `holds` finds
+/// a transition from a state: its own, or any state when the row had a
+/// value.
+pub(crate) fn allows(from: &TransitionFrom, holds: impl Fn(&TransitionFrom) -> bool) -> bool {
+    holds(from) || (*from != TransitionFrom::None && holds(&TransitionFrom::Any))
+}
+
 fn truth(holds: bool) -> Written {
     Written::Literal(holds.to_string())
 }
@@ -1075,9 +1082,7 @@ impl Firing<'_> {
                 let from = (committed.get(&var).cloned())
                     .map_or(TransitionFrom::None, TransitionFrom::Value);
                 let legal = self.program.legal.get(&var).is_none_or(|legal| {
-                    legal.contains(&(from.clone(), to.clone()))
-                        || (from != TransitionFrom::None
-                            && legal.contains(&(TransitionFrom::Any, to.clone())))
+                    allows(&from, |from| legal.contains(&(from.clone(), to.clone())))
                 });
                 if !legal {
                     return Err(Box::new(Outcome::IllegalWrite { var, from, to, by }));

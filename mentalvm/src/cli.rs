@@ -9,8 +9,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail};
+use clap::builder::{PossibleValuesParser, TypedValueParser as _};
 use clap::{Parser, Subcommand};
+use mental_model::LevelKind;
 
+use crate::levels::{LEVELS, fold, run_check, word};
 use crate::load::{FILES, ModelFiles, Program, load};
 use crate::replay::{Replayed, Verdict, replay, run};
 use crate::run::{RunFile, RunResult, from_json, model_hash, to_json, witness_file_name};
@@ -42,6 +45,13 @@ pub enum Command {
     Replay {
         /// A run file `mentalvm search` or `mentalvm run` wrote
         run: PathBuf,
+        /// Fold the trace to one line per instance at this level, and fail when a step makes a
+        /// transition no class it can belong to holds
+        #[arg(long, value_parser = PossibleValuesParser::new(LEVELS.map(word)).map(|text| {
+            (LEVELS.into_iter().find(|kind| word(*kind) == text))
+                .expect("clap passes only a level's word")
+        }))]
+        level: Option<LevelKind>,
     },
 }
 
@@ -89,12 +99,20 @@ pub fn execute(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Sta
             ran(&program, &model, dir, Some(stored), &mut text)?
         }
         Command::Search(bounds) => search(&program, &model, bounds, dir, &mut text)?,
-        Command::Replay { run: path } => {
+        Command::Replay { run: path, level } => {
             let stored = read_run(dir, path)?;
             changed(&model, path, &stored, &mut text);
             let replayed = replay(&program, &stored.schedule, &stored.bounds);
-            followed(&program, &replayed, &mut text);
-            if all_matched(&replayed) {
+            let (shown, checked) = match level {
+                None => (render(&program, &replayed.steps), true),
+                Some(level) => (
+                    fold(&program, &replayed.steps, *level)
+                        .map_err(|error| anyhow!(".mental/{error}"))?,
+                    (replayed.steps.iter()).all(|step| run_check(&program, step).is_none()),
+                ),
+            };
+            followed(&shown, &replayed, &mut text);
+            if all_matched(&replayed) && checked {
                 Status::Success
             } else {
                 Status::Failure
@@ -161,10 +179,10 @@ fn changed(model: &str, path: &Path, stored: &RunFile, text: &mut String) {
     }
 }
 
-/// The trace of `followed`, a run of `program`, each stored choice that
+/// `shown`, the trace of `followed` or its fold, each stored choice that
 /// did not match, and how the run ended.
-fn followed(program: &Program, followed: &Replayed, text: &mut String) {
-    text.push_str(&render(program, &followed.steps));
+fn followed(shown: &str, followed: &Replayed, text: &mut String) {
+    text.push_str(shown);
     let mut matched = 0;
     for (index, verdict) in followed.verdicts.iter().enumerate() {
         match verdict {
@@ -202,7 +220,7 @@ fn ran(
         |stored| (stored.bounds, stored.schedule),
     );
     let ran = run(program, &schedule, &bounds);
-    followed(program, &ran, text);
+    followed(&render(program, &ran.steps), &ran, text);
     let outcome =
         (ran.outcome.as_ref()).expect("a run goes on until it ends, so it has an outcome");
     let result = match outcome {

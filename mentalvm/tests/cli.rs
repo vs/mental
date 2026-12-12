@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 use insta_cmd::assert_cmd_snapshot;
 use mentalvm::{
-    Bounds, Cli, OutcomeKind, RunFile, RunResult, Status, Violation, execute, to_json,
+    Bounds, Cli, OutcomeKind, RunFile, RunResult, Status, Violation, execute, from_json, to_json,
     witness_file_name,
 };
 use project::{mentalvm, project, ran};
@@ -687,6 +687,84 @@ fn replay_of_a_file_that_is_missing_or_not_a_run_file_exits_2_naming_it() {
     ----- stderr -----
     error: .mental/runs/notes.json, line 1, column 10: invalid type: integer `1`, expected a string; write the run file again with `mentalvm search` or `mentalvm run`, or correct it where the message says
     ");
+}
+
+/// F15: a clean run of the claim folded to its moves, one line per move
+/// instance with the move's name, its activation and its counts.
+#[test]
+fn replay_level_prints_one_line_per_instance_with_its_name_and_counts() {
+    let project = project("bug/claim");
+    assert_eq!(ran(project.path(), &["run"]).status.code(), Some(0));
+
+    let args = ["replay", ".mental/runs/run.json", "--level", "move"];
+    assert_cmd_snapshot!(mentalvm(project.path(), &args), @r#"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    move a1 not shown: deliveries: 1
+    move a1 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
+    move a1 not shown: deliveries: 1 <- order 3
+    move a2 not shown: deliveries: 1 <- send->receive 4
+    move a2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status PENDING->RUNNING <- order 5, write->read 3, write->write 3
+    move a2 callee-s-commit-2 "Mark the report done": deliveries: 1; status RUNNING->DONE <- order 10, read->overwrite 13, write->write 10
+    move a3 not shown: deliveries: 1 <- send->receive 7
+    move a3 callee-s-commit-0 "Claim a pending report as running": deliveries: 1 <- order 12, write->read 10
+    17 of 17 choices matched
+    the run ends normally: no choice is offered
+
+    ----- stderr -----
+    "#);
+}
+
+#[test]
+fn replay_level_the_model_lacks_exits_2_saying_to_rebuild() {
+    let project = project("bug/claim");
+    for file in ["level.jsonl", "step_class.jsonl"] {
+        let path = project.path().join(".mental/model").join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        let kept: Vec<&str> = (text.lines())
+            .filter(|line| {
+                !line.contains("\"id\":\"reports/level:goal")
+                    && !line.contains("\"id\":\"reports/level:outcome")
+            })
+            .collect();
+        fs::write(&path, kept.join("\n") + "\n").unwrap();
+    }
+    fs::write(project.path().join("run.json"), run_file(RunResult::Normal)).unwrap();
+
+    let args = ["replay", "run.json", "--level", "goal"];
+    assert_cmd_snapshot!(mentalvm(project.path(), &args), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    error: .mental/model/level.jsonl: the model has no goal level to fold to, only activation, move; run `mentalc build` to write the model again
+    ");
+}
+
+/// Review Focus 4: a witness written before `mentalc build` wrote the
+/// levels, under the old model's hash, still replays on the rebuilt
+/// model, with the note that the model changed, and folds to the goal.
+#[test]
+fn replay_level_of_a_witness_from_before_the_rebuild_folds_it() {
+    let project = project("bug/claim");
+    let witness = searched(project.path()).remove(0);
+    let path = format!(".mental/runs/{witness}");
+    let file = project.path().join(&path);
+    let mut stored = from_json(&fs::read_to_string(&file).unwrap()).unwrap();
+    stored.model = "0123456789abcdef".to_owned();
+    fs::write(&file, to_json(&stored)).unwrap();
+
+    let output = ran(project.path(), &["replay", &path, "--level", "goal"]);
+
+    assert_eq!(output.status.code(), Some(1), "the run check fails");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let note = format!("the model changed since {path} was written: its hash was 0123456789abcdef");
+    assert!(stdout.starts_with(&note), "{stdout}");
+    let goal = "\ngoal g1 client-api-create-report: deliveries: 2; ";
+    assert!(stdout.contains(goal), "{stdout}");
+    assert!(stdout.contains("\n19 of 19 choices matched\n"), "{stdout}");
 }
 
 #[test]

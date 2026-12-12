@@ -115,3 +115,39 @@ fn the_claim_s_race_is_found_and_the_locked_claim_is_clean() {
     );
     assert_eq!((locked.violations, locked.exceeded), (Vec::new(), None));
 }
+
+/// F16: the claim witness folded to the client's goal: its task delivered
+/// twice, the transition `DONE->RUNNING` its changes do not hold, and below
+/// it the two claim moves, the second with the read of the first it
+/// overwrote. Of the three claim witnesses, this one writes `DONE->RUNNING`.
+#[test]
+fn the_claim_witness_fails_the_run_check_at_the_goal_level() {
+    let project = project::project("bug/claim");
+    assert_eq!(
+        project::ran(project.path(), &["search"]).status.code(),
+        Some(1)
+    );
+    let witness = ".mental/runs/illegal-write--status--done--running--app-tasks-generate-report-\
+                   write-receiver-report-status-0--394d23df7d1a913c.json";
+
+    let replayed = project::ran(project.path(), &["replay", witness, "--level", "goal"]);
+
+    assert_eq!(replayed.status.code(), Some(1), "the run check fails");
+    insta::assert_snapshot!(String::from_utf8(replayed.stdout).unwrap(), @r#"
+    goal g1 client-api-create-report: deliveries: 2; status none->PENDING, status PENDING->RUNNING, status RUNNING->DONE, status DONE->RUNNING
+      step 19 fails the run check: status DONE->RUNNING is in no outcome class it can belong to, such as report-status-done
+      activation a1 api-create-report-callee-s-commit: deliveries: 1; status none->PENDING
+        move a1 not shown: deliveries: 1
+        move a1 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
+        move a1 not shown: deliveries: 1 <- order 3
+      activation a2 worker-generate-report-callee-s-commit-0-callee-s-commit-1|worker-generate-report-callee-s-commit-0-callee-s-commit-2: deliveries: 1; status DONE->RUNNING <- send->receive 4, write->read 3
+        move a2 not shown: deliveries: 1 <- send->receive 4
+        move a2 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status DONE->RUNNING <- order 5, write->read 3
+      activation a3 worker-generate-report-callee-s-commit-0-callee-s-commit-2: deliveries: 1; status PENDING->RUNNING, status RUNNING->DONE <- read->overwrite 6, send->receive 7, write->read 3, write->write 3
+        move a3 not shown: deliveries: 1 <- send->receive 7
+        move a3 callee-s-commit-0 "Claim a pending report as running": deliveries: 1; status PENDING->RUNNING <- order 10, read->overwrite 6, write->read 3, write->write 3
+        move a3 callee-s-commit-2 "Mark the report done": deliveries: 1; status RUNNING->DONE <- order 14, write->write 14
+    19 of 19 choices matched
+    the run ends in illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0
+    "#);
+}
