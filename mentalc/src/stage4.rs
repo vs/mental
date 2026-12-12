@@ -481,11 +481,8 @@ impl Stage4 {
     }
 
     /// Opens a unit for the step name of each step class not yet asked
-    /// whose children are all named, once the names are asked.
+    /// whose children are all named; called once the names are asked.
     fn open_steps(&mut self) {
-        if self.phrases.is_none() {
-            return;
-        }
         let ready: Vec<Id> = (self.classes.iter())
             .filter(|class| !self.units.contains_key(&class.id))
             .filter(|class| {
