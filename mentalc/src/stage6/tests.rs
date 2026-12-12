@@ -176,6 +176,30 @@ fn a_loop_around_a_move_counts_it_once() {
     );
 }
 
+/// A loop that branches to one of four moves on each turn closes any
+/// subset of them, in any order of turns: one class per subset, its moves
+/// in the order the behavior lists their nodes, so 16 and not the 65
+/// orders of first closes.
+#[test]
+fn a_loop_branching_to_four_moves_builds() {
+    let mut edges = vec![("", "loop"), ("loop", "")];
+    for slug in ["a", "b", "c", "d"] {
+        edges.extend([("loop", slug), (slug, "loop")]);
+    }
+    let derived = mechanical(
+        vec![behavior(&["loop", "d", "c", "b", "a"], &edges)],
+        ["a", "b", "c", "d"].map(closing).into(),
+        Vec::new(),
+    );
+    let ladder = ladder(&derived);
+    assert_eq!(ladder.classes.len(), 16);
+    assert!(
+        class_ids(&ladder).contains("app/level:activation/class:worker-work-d-c-b-a"),
+        "{:?}",
+        class_ids(&ladder)
+    );
+}
+
 /// A handler nothing in its `try` raises into is entered by no edge: the
 /// move closing in it is on no path, so it is in no class, and no run can
 /// reach it either.

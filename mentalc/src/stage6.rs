@@ -1,14 +1,14 @@
 //! Stage 6: the ladder of levels (spec 11). An activation class is a
 //! provided port and the moves one path of its behavior closes, in
-//! closing order; the move level's classes are stage 3's moves. Pure, like
+//! [`activation_order`]; the move level's classes are stage 3's moves. Pure, like
 //! stage 5, whose records it reads.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_extract::Mechanical;
 use mental_model::{
-    Behavior, ClassOn, Code, Diagnostic, Id, Kind, Level, LevelKind, Move, StepClass, move_changes,
-    slugify,
+    Behavior, ClassOn, Code, Diagnostic, Id, Kind, Level, LevelKind, Move, StepClass,
+    activation_order, move_changes, slugify,
 };
 
 use crate::stage4::own_slug;
@@ -121,11 +121,10 @@ pub(crate) fn derive(
     Ok(Ladder { levels, classes })
 }
 
-/// The sequences of moves the paths of `behavior` close, each in closing
-/// order with a move a loop closes again kept at its first close, and the
-/// nodes those paths reach; or, once more than [`CAP`] sequences are found,
-/// the first `CAP + 1` of them. `closing` gives the move each closing node
-/// closes.
+/// The sequences of moves the paths of `behavior` close, each in the
+/// [`activation_order`] of its first closes, and the nodes those paths
+/// reach; or, once more than [`CAP`] sequences are found, the first
+/// `CAP + 1` of them. `closing` gives the move each closing node closes.
 fn sequences<'a, 'b>(
     behavior: &'b Behavior,
     closing: &BTreeMap<&Id, &'a Move>,
@@ -153,6 +152,7 @@ fn sequences<'a, 'b>(
                 && !closed.contains(&step)
             {
                 closed.push(step);
+                closed = activation_order(behavior, closed);
             }
             if seen.insert((node, closed.clone())) {
                 stack.push((Some(node), closed));

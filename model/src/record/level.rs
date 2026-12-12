@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Id;
 use crate::record::fact::Written;
-use crate::record::mechanical::{Behavior, Machine, StandsFor, TransitionFrom};
+use crate::record::mechanical::{Behavior, Machine, Move, StandsFor, TransitionFrom};
 
 /// One level of the ladder: one line of `level.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -124,6 +124,50 @@ pub fn move_changes(
                 })
         })
         .collect()
+}
+
+/// `closed`, the moves one path of `behavior` closes in the order it first
+/// closes them, in the order of its activation class: the moves first
+/// closed inside one loop (one strongly connected part of the behavior's
+/// graph) in the order the behavior lists their closing nodes, whichever
+/// turn closed them first, and the others in closing order. Paths that
+/// close the same moves of a loop on different turns are one class.
+///
+/// # Panics
+///
+/// If a move closes at no node of `behavior`: a move closes at a node of
+/// its behavior.
+#[must_use]
+pub fn activation_order<'a>(behavior: &Behavior, mut closed: Vec<&'a Move>) -> Vec<&'a Move> {
+    let reaches = |from: &Id, to: &Id| {
+        let mut seen = BTreeSet::from([from]);
+        let mut stack = vec![from];
+        while let Some(at) = stack.pop() {
+            if at == to {
+                return true;
+            }
+            for edge in &behavior.edges {
+                if edge.from.as_ref() == Some(at)
+                    && let Some(next) = &edge.to
+                    && seen.insert(next)
+                {
+                    stack.push(next);
+                }
+            }
+        }
+        false
+    };
+    let position = |step: &Move| {
+        (behavior.nodes.iter())
+            .position(|node| node.id == step.closes)
+            .expect("a move closes at a node of its behavior")
+    };
+    for run in
+        closed.chunk_by_mut(|a, b| reaches(&a.closes, &b.closes) && reaches(&b.closes, &a.closes))
+    {
+        run.sort_by_key(|step| position(step));
+    }
+    closed
 }
 
 /// The name stage 4 gives a step class, verb first, with what the step

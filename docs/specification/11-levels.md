@@ -30,7 +30,7 @@ Two more kinds, **stage** (a subject moves to its next stage) and **exchange** (
 
 ## 11.3 Step classes and the step map
 
-Each cut is generalized to a **step class**, identified by code names: a move by its function and closing site, an activation by its port and case, a goal by its actor, external port and the change it makes, an outcome by its subject and terminal state. Each lower step class names the upper one it belongs to, or is marked **support** (nothing on the way to the outcome reads what it wrote). That is the **step map**, stored in the model, so any run can be shown at any level with no extra data (F-Z8).
+Each cut is generalized to a **step class**, identified by code names: a move by its function and closing site, an activation by its port and the moves one path of its behavior closes, a goal by its actor, external port and the change it makes, an outcome by its subject and terminal state. An activation class lists its moves in the order a path first closes them, except that the moves first closed inside one loop are listed in the order their closing nodes stand in the behavior, so paths that close the same moves on different turns of the loop are one class. Each lower step class names the upper one it belongs to, or is marked **support** (nothing on the way to the outcome reads what it wrote). That is the **step map**, stored in the model, so any run can be shown at any level with no extra data (F-Z8).
 
 Step classes are derived statically from behaviors and machines; `mentalc` does not run the model. Whether the static derivation matches cutting explored runs is experiment L7.
 

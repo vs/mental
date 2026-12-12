@@ -236,3 +236,60 @@ fn status_of(name: &str) -> Written {
         name: format!("JobStatus.{name}"),
     })
 }
+
+/// The moves a path first closes inside one loop take the order of their
+/// closing nodes in the behavior, whichever turn of the loop closed them
+/// first; the moves outside it keep their closing order.
+#[test]
+fn activation_order_sorts_the_moves_of_one_loop_by_their_nodes() {
+    let node = |slug: &str| format!("app/worker/beh:work/n:{slug}");
+    let flush = |slug: &str| serde_json::json!({"id": node(slug), "kind": "flush", "effect": format!("app/unit:app/effect:{slug}")});
+    let edge = |from: &str, to: &str| {
+        let end = |slug: &str| (!slug.is_empty()).then(|| node(slug));
+        serde_json::json!({"from": end(from), "to": end(to)})
+    };
+    let nodes = ["after", "loop", "a", "b", "before"].map(flush);
+    let behavior: Behavior = serde_json::from_value(serde_json::json!({
+        "id": "app/worker/beh:work",
+        "port": "app/worker/port:work",
+        "nodes": nodes,
+        "edges": [
+            edge("", "before"), edge("before", "loop"),
+            edge("loop", "b"), edge("b", "loop"), edge("loop", "a"), edge("a", "loop"),
+            edge("loop", "after"), edge("after", ""),
+        ],
+    }))
+    .expect("the test's behavior reads");
+    let moves: Vec<Move> = ["before", "b", "a", "after"]
+        .map(|slug| {
+            serde_json::from_value(serde_json::json!({
+                "id": format!("app/worker/beh:work/move:{slug}"),
+                "closes": node(slug),
+                "nodes": [node(slug)],
+                "verdict": "atomic",
+                "evidence": [{"isolation": {
+                    "level": "read-committed",
+                    "from": {"default": "app/unit:app/rule:read-committed"},
+                }}],
+            }))
+            .expect("the test's move reads")
+        })
+        .into();
+    let slugs = |order: Vec<&Move>| -> Vec<String> {
+        order
+            .iter()
+            .map(|step| {
+                step.id
+                    .as_str()
+                    .rsplit(':')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect()
+    };
+    assert_eq!(
+        slugs(activation_order(&behavior, moves.iter().collect())),
+        ["before", "a", "b", "after"]
+    );
+}
