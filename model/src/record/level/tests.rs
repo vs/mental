@@ -237,30 +237,24 @@ fn status_of(name: &str) -> Written {
     })
 }
 
-/// The moves a path first closes inside one loop take the order of their
-/// closing nodes in the behavior, whichever turn of the loop closed them
-/// first; the moves outside it keep their closing order.
-#[test]
-fn activation_order_sorts_the_moves_of_one_loop_by_their_nodes() {
+/// The [`activation_order`] of the moves closing at `closed`, in that
+/// order, on the behavior whose nodes are `nodes`, each the flush of its
+/// own effect, joined by `edges`, where `""` stands for the way in or out.
+fn order(nodes: &[&str], edges: &[(&str, &str)], closed: &[&str]) -> Vec<String> {
     let node = |slug: &str| format!("app/worker/beh:work/n:{slug}");
-    let flush = |slug: &str| serde_json::json!({"id": node(slug), "kind": "flush", "effect": format!("app/unit:app/effect:{slug}")});
-    let edge = |from: &str, to: &str| {
-        let end = |slug: &str| (!slug.is_empty()).then(|| node(slug));
-        serde_json::json!({"from": end(from), "to": end(to)})
-    };
-    let nodes = ["after", "loop", "a", "b", "before"].map(flush);
+    let end = |slug: &str| (!slug.is_empty()).then(|| node(slug));
     let behavior: Behavior = serde_json::from_value(serde_json::json!({
         "id": "app/worker/beh:work",
         "port": "app/worker/port:work",
-        "nodes": nodes,
-        "edges": [
-            edge("", "before"), edge("before", "loop"),
-            edge("loop", "b"), edge("b", "loop"), edge("loop", "a"), edge("a", "loop"),
-            edge("loop", "after"), edge("after", ""),
-        ],
+        "nodes": (nodes.iter()).map(|slug| serde_json::json!({
+            "id": node(slug), "kind": "flush", "effect": format!("app/unit:app/effect:{slug}"),
+        })).collect::<Vec<_>>(),
+        "edges": (edges.iter())
+            .map(|(from, to)| serde_json::json!({"from": end(from), "to": end(to)}))
+            .collect::<Vec<_>>(),
     }))
     .expect("the test's behavior reads");
-    let moves: Vec<Move> = ["before", "b", "a", "after"]
+    let moves: Vec<Move> = (closed.iter())
         .map(|slug| {
             serde_json::from_value(serde_json::json!({
                 "id": format!("app/worker/beh:work/move:{slug}"),
@@ -274,22 +268,85 @@ fn activation_order_sorts_the_moves_of_one_loop_by_their_nodes() {
             }))
             .expect("the test's move reads")
         })
-        .into();
-    let slugs = |order: Vec<&Move>| -> Vec<String> {
-        order
-            .iter()
-            .map(|step| {
-                step.id
-                    .as_str()
-                    .rsplit(':')
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned()
-            })
-            .collect()
-    };
-    assert_eq!(
-        slugs(activation_order(&behavior, moves.iter().collect())),
-        ["before", "a", "b", "after"]
+        .collect();
+    activation_order(&behavior, moves.iter().collect())
+        .iter()
+        .map(|step| {
+            step.id
+                .as_str()
+                .rsplit(':')
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The moves a path first closes inside one loop take the order of their
+/// closing nodes in the behavior, whichever turn of the loop closed them
+/// first; the moves outside it keep their closing order.
+#[test]
+fn activation_order_sorts_the_moves_of_one_loop_by_their_nodes() {
+    let order = order(
+        &["after", "loop", "a", "b", "before"],
+        &[
+            ("", "before"),
+            ("before", "loop"),
+            ("loop", "b"),
+            ("b", "loop"),
+            ("loop", "a"),
+            ("a", "loop"),
+            ("loop", "after"),
+            ("after", ""),
+        ],
+        &["before", "b", "a", "after"],
     );
+    assert_eq!(order, ["before", "a", "b", "after"]);
+}
+
+/// The moves of two loops one after the other are sorted each within its
+/// own loop, and the first loop's stay before the second's, though the
+/// behavior lists the second loop's nodes first.
+#[test]
+fn activation_order_keeps_two_loops_apart_in_closing_order() {
+    let order = order(
+        &["a2", "b2", "loop2", "a1", "b1", "loop1"],
+        &[
+            ("", "loop1"),
+            ("loop1", "a1"),
+            ("a1", "loop1"),
+            ("loop1", "b1"),
+            ("b1", "loop1"),
+            ("loop1", "loop2"),
+            ("loop2", "a2"),
+            ("a2", "loop2"),
+            ("loop2", "b2"),
+            ("b2", "loop2"),
+            ("loop2", ""),
+        ],
+        &["b1", "a1", "b2", "a2"],
+    );
+    assert_eq!(order, ["a1", "b1", "a2", "b2"]);
+}
+
+/// A loop inside a loop is one loop to the order: the moves of the inner
+/// and the outer loop are sorted together by their closing nodes.
+#[test]
+fn activation_order_sorts_nested_loops_together() {
+    let order = order(
+        &["after", "inner", "i", "o", "outer", "before"],
+        &[
+            ("", "before"),
+            ("before", "outer"),
+            ("outer", "inner"),
+            ("inner", "i"),
+            ("i", "inner"),
+            ("inner", "o"),
+            ("o", "outer"),
+            ("outer", "after"),
+            ("after", ""),
+        ],
+        &["before", "o", "i", "after"],
+    );
+    assert_eq!(order, ["before", "i", "o", "after"]);
 }

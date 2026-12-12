@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -6,13 +6,15 @@ use std::time::{Duration, Instant};
 use mental_extract::{Facts, Mechanical};
 use mental_model::{
     Behavior, Change, ClassOn, Code, Definition, Diagnostic, Id, Lines, Location, Machine, Move,
-    StepClass, Transition, TransitionFrom, Written, jsonl,
+    StepClass, Transition, TransitionFrom, Written, activation_order, jsonl,
 };
+use proptest::collection::{btree_set, vec};
+use proptest::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use super::{Ladder, derive};
+use super::{CAP, Ladder, derive, sequences};
 use crate::stage5::Linked;
 
 const BEHAVIOR: &str = "app/worker/beh:work";
@@ -467,4 +469,83 @@ fn two_classes_with_one_id_fail() {
             .to_owned(),
     };
     assert_eq!(errors, [taken]);
+}
+
+/// Every first-close sequence of the paths of `behavior`, each put in
+/// [`activation_order`] only once its path is out, and the nodes those
+/// paths reach: a walk that tells its states apart by the raw order of the
+/// moves closed so far, so it merges no two turn orders of a loop.
+fn raw_sequences<'a, 'b>(
+    behavior: &'b Behavior,
+    closing: &BTreeMap<&Id, &'a Move>,
+) -> (BTreeSet<Vec<&'a Move>>, BTreeSet<&'b Id>) {
+    let mut found = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut todo: Vec<(Option<&Id>, Vec<&Move>)> = vec![(None, Vec::new())];
+    while let Some((at, closed)) = todo.pop() {
+        for edge in (behavior.edges.iter()).filter(|edge| edge.from.as_ref() == at) {
+            let mut closed = closed.clone();
+            let Some(node) = &edge.to else {
+                found.insert(closed);
+                continue;
+            };
+            if let Some(&step) = closing.get(node)
+                && !closed.contains(&step)
+            {
+                closed.push(step);
+            }
+            if seen.insert((node, closed.clone())) {
+                todo.push((Some(node), closed));
+            }
+        }
+    }
+    let found = (found.into_iter())
+        .map(|raw| activation_order(behavior, raw))
+        .collect();
+    (found, seen.into_iter().map(|(node, _)| node).collect())
+}
+
+/// A behavior of 2 to 10 nodes `n1`, `n2`, ..., listed in the order
+/// given, with up to 30 edges, where 0 is the way in or out, and up to 5
+/// of its nodes closing a move.
+fn graphs() -> impl Strategy<Value = (Vec<usize>, Vec<(usize, usize)>, BTreeSet<usize>)> {
+    (2..=10_usize).prop_flat_map(|count| {
+        (
+            Just((1..=count).collect::<Vec<_>>()).prop_shuffle(),
+            vec((0..=count, 0..=count), 1..=3 * count),
+            btree_set(1..=count, 0..=count.min(5)),
+        )
+    })
+}
+
+proptest! {
+    /// The walk, which puts each sequence in activation order as it goes
+    /// and merges the paths that meet with the same moves closed, finds
+    /// the classes of a walk that merges nothing, or stops at the cap.
+    #[test]
+    fn the_walk_finds_the_classes_of_a_walk_that_merges_nothing(
+        (order, edges, closes) in graphs()
+    ) {
+        let name = |index: &usize| if *index == 0 { String::new() } else { format!("n{index}") };
+        let slugs: Vec<String> = order.iter().map(name).collect();
+        let slugs: Vec<&str> = slugs.iter().map(String::as_str).collect();
+        let edges: Vec<(String, String)> = (edges.iter())
+            .map(|(from, to)| (name(from), name(to)))
+            .collect();
+        let edges: Vec<(&str, &str)> = (edges.iter())
+            .map(|(from, to)| (from.as_str(), to.as_str()))
+            .collect();
+        let behavior = behavior(&slugs, &edges);
+        let moves: Vec<Move> = closes.iter().map(|index| closing(&name(index))).collect();
+        let closing: BTreeMap<&Id, &Move> = moves.iter().map(|step| (&step.closes, step)).collect();
+        let (found, reached) = sequences(&behavior, &closing);
+        let (expected, expected_reached) = raw_sequences(&behavior, &closing);
+        if expected.len() > CAP {
+            prop_assert_eq!(found.len(), CAP + 1);
+            prop_assert!(found.is_subset(&expected));
+        } else {
+            prop_assert_eq!(found, expected);
+            prop_assert_eq!(reached, expected_reached);
+        }
+    }
 }
