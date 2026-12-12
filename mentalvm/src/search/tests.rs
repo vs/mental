@@ -464,6 +464,37 @@ fn check_mode_offers_a_send_when_every_goal_is_at_rest() {
     assert_eq!(second, ["send port:create"]);
 }
 
+/// F17: the map check drops a turn past the bound before it checks the
+/// step: paging commits its job RUNNING only on the step that turns its
+/// loop again, so under one turn no run reaches the RUNNING outcome, and
+/// under two one does. The ladder gets that outcome's class and a behavior
+/// for paging's port, where the run check looks up a write's moves.
+#[test]
+fn check_mode_drops_a_turn_past_the_bound_before_it_checks_the_step() {
+    let mut program = paging();
+    let running: mental_model::StepClass = serde_json::from_value(serde_json::json!({
+        "id": "t/level:outcome/class:status-running",
+        "on": {"outcome": {"var": STATUS, "state": {"member": {"module": "app", "name": "Status.RUNNING"}}}},
+        "children": ["t/level:goal/class:client-create"],
+    }))
+    .unwrap();
+    let behavior = serde_json::from_value(serde_json::json!({
+        "id": "t/api/beh:create",
+        "port": CREATE,
+        "nodes": [{"id": at(CREATE, "add"), "kind": "flush", "effect": "t/unit:t/effect:add-job"}],
+        "edges": [{"from": null, "to": at(CREATE, "add")}, {"from": at(CREATE, "add"), "to": null}],
+    }))
+    .unwrap();
+    let class = running.id.clone();
+    program.ladder.classes.push(running);
+    (program.ladder.flows).insert(id(CREATE), (behavior, Vec::new()));
+
+    let reached = |turns| walk(&program, &with("turns", turns), Mode::Check).reached;
+
+    assert!(!reached(1).contains(&class));
+    assert!(reached(2).contains(&class));
+}
+
 /// F17: the sequential bounds let the client send once: at rest after its
 /// first request, it is offered nothing more.
 #[test]
