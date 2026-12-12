@@ -230,7 +230,7 @@ fn r1_report_jobs_builds_to_its_reference() {
     warning[move-race] reports/worker/beh:generate-report/move:callee-s-commit-0: prediction: the move closing at src/app/tasks.py:32 in generate_report reads Report.status as PENDING and writes RUNNING with nothing in the store to stop another activation, and in between a second activation of generate_report can write RUNNING, and requeue_stuck can write PENDING; lock the rows it reads, or make its write conditional on Report.status
     warning[move-race] reports/worker/beh:requeue-stuck/move:callee-s-commit: prediction: the move closing at src/app/tasks.py:73 in requeue_stuck reads Report.status as PENDING or RUNNING and writes PENDING with nothing in the store to stop another activation, and in between a second activation of requeue_stuck can write PENDING, and generate_report can write DONE, FAILED, PENDING or RUNNING; lock the rows it reads, or make its write conditional on Report.status
     wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6; mechanical model: entities 5, stores 2, ports 16, state variables 2, machines 1, predicates 24, behaviors 6, moves 6, wires 4, actors 3, levels 4, step classes 16)
-    stage 4: tasks 60, from the cache 0, calls 60, repairs 0, tokens 0, cost $0.00
+    stage 4: tasks 76, from the cache 0, calls 76, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
     ");
@@ -473,6 +473,14 @@ const SERIALIZATION_NAMES: [(&str, &str); 6] = [
     ),
 ];
 
+/// The step name of the activation class `SERIALIZABLE` adds: the claim
+/// that ends with the serialization error.
+const SERIALIZATION_STEP: (&str, &str, &str) = (
+    "reports/level:activation/class:worker-generate-report-callee-s-commit-0",
+    "Claim the report",
+    "So that no other worker generates the report.",
+);
+
 /// Goal 4 of milestone 3: under `SERIALIZABLE` the claim's move and
 /// `retry`'s are guarded and the duplicate claim is no longer predicted,
 /// `requeue_stuck`'s stays non-atomic, and every move can fail with the
@@ -497,6 +505,10 @@ fn r4_serializable_guards_the_claim_and_asks_each_move_for_the_error() {
         let line = json!({"role": "name", "subject": [id], "answer": names});
         answers += &(line.to_string() + "\n");
     }
+    let (class, text, so_that) = SERIALIZATION_STEP;
+    let names = json!({"names": [{"id": class, "text": text, "so_that": so_that}]});
+    let line = json!({"role": "step", "subject": [class], "answer": names});
+    answers += &(line.to_string() + "\n");
     fs::write(dir.path().join("answers.jsonl"), answers).unwrap();
     assert_eq!(mentalc(&dir).status().unwrap().code(), Some(1));
     let verdicts = verdicts(&dir);
@@ -571,7 +583,7 @@ fn r5_report_jobs_summaries_pass_their_checks() {
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 60, from the cache 0, calls 60, repairs 0, tokens 0, cost $0.00\n"
+            "stage 4: tasks 76, from the cache 0, calls 76, repairs 0, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );
@@ -725,7 +737,7 @@ fn f11_report_jobs_answers_submitted_one_by_one_build_as_replay() {
     assert_eq!(built.status.code(), Some(0), "{stdout}");
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 60, from the cache 60, calls 0, repairs 0, tokens 0, cost $0.00\n"
+            "stage 4: tasks 76, from the cache 76, calls 0, repairs 0, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );

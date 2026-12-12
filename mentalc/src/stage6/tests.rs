@@ -836,6 +836,16 @@ fn reference<T: DeserializeOwned + Serialize + Ord>(name: &str) -> Vec<T> {
     jsonl::read(&text).expect("the reference's files are canonical")
 }
 
+/// report-jobs' step classes as its reference holds them, without the
+/// names stage 4 gives them.
+fn reference_classes() -> Vec<StepClass> {
+    let mut classes: Vec<StepClass> = reference("step_class.jsonl");
+    for class in &mut classes {
+        class.name = None;
+    }
+    classes
+}
+
 /// report-jobs' stage 3 records, as its reference holds them.
 fn report_jobs() -> Mechanical {
     Mechanical {
@@ -983,7 +993,7 @@ fn generate_report_s_cases_make_one_class_per_move_sequence() {
             .collect()
     };
     let derived = on_port(report_jobs_ladder().classes);
-    let expected = on_port(reference("step_class.jsonl"));
+    let expected = on_port(reference_classes());
     assert_eq!(jsonl::write(&derived), jsonl::write(&expected));
     let behaviors: Vec<Behavior> = reference("behavior.jsonl");
     let generate = (behaviors.iter())
@@ -1005,7 +1015,7 @@ fn report_jobs_derives_its_reference_ladder() {
     let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs/model");
     let text = |name: &str| fs::read_to_string(model.join(name)).expect("the reference has it");
     assert_eq!(jsonl::write(&ladder.levels), text("level.jsonl"));
-    assert_eq!(jsonl::write(&ladder.classes), text("step_class.jsonl"));
+    assert_eq!(ladder.classes, reference_classes());
 }
 
 /// A behavior whose paths fork into `count` moves, each closing a path of

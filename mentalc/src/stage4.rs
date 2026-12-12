@@ -12,17 +12,26 @@ mod tests;
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_extract::Mechanical;
-use mental_model::{Anchor, Code, Diagnostic, Id, Kind, Name, Predicate, Summary, Term};
+use mental_model::{
+    Anchor, ClassOn, Code, Diagnostic, Id, Kind, Name, Predicate, StepClass, StepName, Summary,
+    Term,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use answer::{NameAnswer, NamesAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
-pub(crate) use checks::own_slug;
+use answer::{
+    Given, NameAnswer, NamesAnswer, StepAnswer, StepNameAnswer, SummaryAnswer, TermAnswer,
+    VocabularyAnswer,
+};
 pub use checks::{Check, Failure};
-use checks::{Phrases, check_name, check_summary, check_terms, failure, holding};
+use checks::{
+    Phrases, check_barrier, check_name, check_summary, check_terms, class_footprint, failure,
+    footprint, holding,
+};
+pub(crate) use checks::{barrier_words, own_slug};
 pub(crate) use task::template;
+use task::{Named, render_names, render_repair, render_steps, render_summary, render_vocabulary};
 pub use task::{Role, Task};
-use task::{render_names, render_repair, render_summary, render_vocabulary};
 
 use crate::cache::canonical;
 
@@ -33,8 +42,9 @@ const REPAIRS: usize = 3;
 const OPEN: &str = "accept and fail take a task of ready_tasks, while its unit is open";
 
 /// Stage 4 of one system as rounds of tasks (specification 9.3): the
-/// vocabulary alone, then every name and summary, each failed answer asked
-/// again as its unit's repair in the next round. It calls nothing: a driver
+/// vocabulary alone, then every name and summary, and each step class's
+/// name once its children are named, each failed answer asked again as its
+/// unit's repair in the next round. It calls nothing: a driver
 /// asks each round's tasks, hands each answer to [`Stage4::accept`] and
 /// keeps the items it returns, and hands each cached answer to
 /// [`Stage4::recheck`].
@@ -42,6 +52,10 @@ const OPEN: &str = "accept and fail take a task of ready_tasks, while its unit i
 pub struct Stage4 {
     system: Id,
     derived: Mechanical,
+    /// Stage 6's step classes, unnamed.
+    classes: Vec<StepClass>,
+    /// The words a goal's or an outcome's name never says.
+    barrier: BTreeSet<String>,
     files: Vec<(String, String)>,
     readme: Option<String>,
     /// The terms of a cached vocabulary that failed its recheck whose
@@ -49,7 +63,8 @@ pub struct Stage4 {
     /// adds to them.
     kept: Vec<TermAnswer>,
     /// Each unit under the ID it is about: the system for the vocabulary, a
-    /// behavior for its summary, and a record for its name.
+    /// behavior for its summary, a step class for its step name, and a
+    /// record for its name.
     units: BTreeMap<Id, Unit>,
     /// Set with the names' units, once the vocabulary is accepted.
     phrases: Option<Phrases>,
@@ -82,11 +97,15 @@ enum Item {
     Terms(Vec<(Term, Anchor)>),
     Summary(Summary),
     Name(Name),
+    Step(StepName),
 }
+
+/// A unit's item when its answer passed, or else what failed.
+type Verdict = Result<Item, Vec<Failure>>;
 
 /// What [`Stage4::accept`] took from an answer: each item that passed,
 /// under its cache key with its own part of the answer, and every failure.
-/// A packed names answer can do both.
+/// A packed names or step names answer can do both.
 #[derive(Default)]
 pub struct Accepted {
     pub items: Vec<(String, Value)>,
@@ -109,19 +128,24 @@ pub enum Asker {
 #[derive(Debug)]
 pub struct Finished {
     pub names: BTreeMap<Id, Name>,
+    pub steps: BTreeMap<Id, StepName>,
     pub summaries: BTreeMap<Id, Summary>,
     pub terms: Vec<(Term, Anchor)>,
     pub warnings: Vec<Diagnostic>,
 }
 
 impl Stage4 {
-    /// Stage 4 of `system`, whose stage 3 is `derived`, with `files`, each
-    /// a path and its text, and its README. It asks nothing when `derived`
-    /// has no record to name and no behavior to summarize, as a vocabulary
-    /// would then be the glossary of nothing.
+    /// Stage 4 of `system`, whose stage 3 is `derived` and stage 6's step
+    /// classes `classes`, with `barrier`, the words a goal's or an
+    /// outcome's name never says, `files`, each a path and its text, and
+    /// its README. It asks nothing when `derived` has no record to name and
+    /// no behavior to summarize, as a vocabulary would then be the glossary
+    /// of nothing.
     pub fn new(
         system: &Id,
         derived: &Mechanical,
+        classes: &[StepClass],
+        barrier: &BTreeSet<String>,
         files: &[(String, String)],
         readme: Option<&str>,
     ) -> Stage4 {
@@ -133,6 +157,8 @@ impl Stage4 {
         Stage4 {
             system: system.clone(),
             derived: derived.clone(),
+            classes: classes.to_vec(),
+            barrier: barrier.clone(),
             files: files.to_vec(),
             readme: readme.map(str::to_owned),
             kept: Vec::new(),
@@ -156,37 +182,44 @@ impl Stage4 {
             .collect()
     }
 
-    /// `open`, tasks of [`Stage4::ready_tasks`], with the names first asked
-    /// packed `size` to a task, each pack where its first name was, so a
-    /// backend can ask them in one call. A repair stays alone, rendered
-    /// from its own unit.
+    /// `open`, tasks of [`Stage4::ready_tasks`], with the names and the
+    /// step names first asked packed `size` to a task, each role apart,
+    /// each pack where its first task was, so a backend can ask them in one
+    /// call. A repair stays alone, rendered from its own unit.
     ///
     /// # Panics
     ///
     /// When `size` is 0.
     #[must_use]
     pub fn pack(&self, open: Vec<Task>, size: usize) -> Vec<Task> {
-        let names: Vec<Id> = (open.iter())
-            .filter(|task| task.role == Role::Name)
-            .flat_map(|task| task.subject.clone())
-            .collect();
-        let mut packs = (names.chunks(size))
-            .map(|records| render_names(records, &self.derived, &self.glossary));
-        let mut placed = 0;
+        let pack = |role: Role, render: &dyn Fn(&[Id]) -> Task| {
+            let subjects: Vec<Id> = (open.iter())
+                .filter(|task| task.role == role)
+                .flat_map(|task| task.subject.clone())
+                .collect();
+            let tasks: Vec<Task> = subjects.chunks(size).map(render).collect();
+            (role, (0_usize, tasks.into_iter()))
+        };
+        let mut packs = BTreeMap::from([
+            pack(Role::Name, &|ids| {
+                render_names(ids, &self.derived, &self.glossary)
+            }),
+            pack(Role::Step, &|ids| self.step_task(ids)),
+        ]);
         (open.into_iter())
             .filter_map(|task| {
-                if task.role != Role::Name {
+                let Some((placed, tasks)) = packs.get_mut(&task.role) else {
                     return Some(task);
-                }
-                let starts_a_pack = placed % size == 0;
-                placed += 1;
-                if starts_a_pack { packs.next() } else { None }
+                };
+                let starts_a_pack = *placed % size == 0;
+                *placed += 1;
+                if starts_a_pack { tasks.next() } else { None }
             })
             .collect()
     }
 
     /// The key of each unit `task` asks about: its own, or one per name of
-    /// a packed names task.
+    /// a packed names or step names task.
     ///
     /// # Panics
     ///
@@ -200,8 +233,8 @@ impl Stage4 {
 
     /// Checks `answer`, the answer to `task`, and settles each unit it is
     /// about: one that passes is accepted, and one that fails is asked its
-    /// repair, or is unchecked after its last. A names answer is split per
-    /// record first, so each name passes or fails alone.
+    /// repair, or is unchecked after its last. A names or step names answer
+    /// is split per subject first, so each name passes or fails alone.
     ///
     /// # Panics
     ///
@@ -213,7 +246,14 @@ impl Stage4 {
         match subject.kind() {
             None => self.accept_vocabulary(answer),
             Some(Kind::Behavior) => self.accept_summary(subject, answer),
-            Some(_) => self.accept_names(task, answer),
+            Some(Kind::StepClass) => {
+                let given = read::<StepAnswer>(answer).map(|steps| steps.names);
+                self.accept_names(task, answer, given, Stage4::check_step)
+            }
+            Some(_) => {
+                let given = read::<NamesAnswer>(answer).map(|names| names.names);
+                self.accept_names(task, answer, given, Stage4::check_record_name)
+            }
         }
     }
 
@@ -283,9 +323,9 @@ impl Stage4 {
     ///
     /// # Errors
     ///
-    /// One `term-unchecked`, `summary-unchecked` or `name-unchecked` per
-    /// unit that failed its last repair, naming how `asker` asks it anew,
-    /// with the warnings.
+    /// One `term-unchecked`, `summary-unchecked`, `step-unchecked` or
+    /// `name-unchecked` per unit that failed its last repair, naming how
+    /// `asker` asks it anew, with the warnings.
     ///
     /// # Panics
     ///
@@ -293,6 +333,7 @@ impl Stage4 {
     pub fn finish(self, asker: Asker) -> Result<Finished, Vec<Diagnostic>> {
         let mut finished = Finished {
             names: BTreeMap::new(),
+            steps: BTreeMap::new(),
             summaries: BTreeMap::new(),
             terms: Vec::new(),
             warnings: self.warnings,
@@ -302,6 +343,7 @@ impl Stage4 {
             let code = match id.kind() {
                 None => Code::TermUnchecked,
                 Some(Kind::Behavior) => Code::SummaryUnchecked,
+                Some(Kind::StepClass) => Code::StepUnchecked,
                 Some(_) => Code::NameUnchecked,
             };
             match state {
@@ -311,6 +353,9 @@ impl Stage4 {
                 }
                 State::Accepted(Item::Name(name)) => {
                     finished.names.insert(id, name);
+                }
+                State::Accepted(Item::Step(step)) => {
+                    finished.steps.insert(id, step);
                 }
                 State::Unchecked(last) => {
                     let anew = match asker {
@@ -415,8 +460,9 @@ impl Stage4 {
     }
 
     /// Opens a unit for the name of each entity, port, state variable,
-    /// predicate and move, and for the summary of each behavior, with
-    /// `terms` as their glossary.
+    /// predicate and move, for the summary of each behavior, and for the
+    /// step name of each step class with no children, with `terms` as their
+    /// glossary.
     fn open_named(&mut self, terms: &[(Term, Anchor)]) {
         let terms: Vec<Term> = terms.iter().map(|(term, _)| term.clone()).collect();
         let derived = &self.derived;
@@ -431,6 +477,67 @@ impl Stage4 {
         self.units.extend(names.chain(summaries));
         self.phrases = Some(Phrases::new(&terms, derived));
         self.glossary = terms;
+        self.open_steps();
+    }
+
+    /// Opens a unit for the step name of each step class not yet asked
+    /// whose children are all named, once the names are asked.
+    fn open_steps(&mut self) {
+        if self.phrases.is_none() {
+            return;
+        }
+        let ready: Vec<Id> = (self.classes.iter())
+            .filter(|class| !self.units.contains_key(&class.id))
+            .filter(|class| {
+                class
+                    .children
+                    .iter()
+                    .all(|child| self.name_of(child).is_some())
+            })
+            .map(|class| class.id.clone())
+            .collect();
+        for class in ready {
+            let task = self.step_task(std::slice::from_ref(&class));
+            self.units.insert(class, Unit::new(task));
+        }
+    }
+
+    /// The name `id`'s unit was given, with what it is for when it is a
+    /// step class; none before it is accepted.
+    fn name_of<'a>(&'a self, id: &'a Id) -> Option<Named<'a>> {
+        match &self.units.get(id)?.state {
+            State::Accepted(Item::Name(name)) => Some(Named {
+                id,
+                name: &name.text,
+                so_that: None,
+            }),
+            State::Accepted(Item::Step(step)) => Some(Named {
+                id,
+                name: &step.text,
+                so_that: Some(&step.so_that),
+            }),
+            State::Accepted(Item::Terms(_) | Item::Summary(_))
+            | State::Asking(_)
+            | State::Unchecked(_) => None,
+        }
+    }
+
+    /// The task naming the step classes `ids`, with their children's names.
+    fn step_task(&self, ids: &[Id]) -> Task {
+        let classes: Vec<&StepClass> = (ids.iter()).map(|id| self.class(id)).collect();
+        let children: BTreeSet<&Id> = classes.iter().flat_map(|class| &class.children).collect();
+        let named: Vec<Named> = (children.into_iter())
+            .map(|child| {
+                (self.name_of(child)).expect("a step is asked once its children are named")
+            })
+            .collect();
+        render_steps(&classes, &named, &self.glossary)
+    }
+
+    fn class(&self, id: &Id) -> &StepClass {
+        (self.classes.iter())
+            .find(|class| class.id == *id)
+            .expect("a step unit is about a step class of stage 6")
     }
 
     fn accept_summary(&mut self, subject: &Id, answer: &Value) -> Accepted {
@@ -453,62 +560,97 @@ impl Stage4 {
         accepted
     }
 
-    /// Splits `answer`, the names of the records `task` lists, per record:
-    /// each record's own answer holds the names given for it alone.
-    fn accept_names(&mut self, task: &Task, answer: &Value) -> Accepted {
+    /// Splits `given`, read from `answer`, the names of the records or
+    /// step classes `task` lists, per subject: each subject's own answer
+    /// holds the names given for it alone, which `check` turns into its item
+    /// with the hash of that own answer.
+    fn accept_names<G: Given>(
+        &mut self,
+        task: &Task,
+        answer: &Value,
+        given: Result<Vec<G>, Vec<Failure>>,
+        check: fn(&Stage4, &Id, &G, String) -> Verdict,
+    ) -> Accepted {
         let mut accepted = Accepted::default();
-        let names = match read::<NamesAnswer>(answer) {
-            Ok(names) => names,
+        let given = match given {
+            Ok(given) => given,
             Err(failed) => {
-                for record in &task.subject {
-                    let unit = self.units.get_mut(record).expect(OPEN);
+                for subject in &task.subject {
+                    let unit = self.units.get_mut(subject).expect(OPEN);
                     unit.repair(answer, &failed);
                 }
                 accepted.failures = failed;
                 return accepted;
             }
         };
-        let listed = |given: &&NameAnswer| task.subject.iter().any(|r| r.as_str() == given.id);
-        let extra = names.names.iter().filter(|given| !listed(given));
-        accepted.failures.extend(extra.map(|given| {
+        let listed = |one: &&G| task.subject.iter().any(|s| s.as_str() == one.id());
+        let extra = given.iter().filter(|one| !listed(one));
+        accepted.failures.extend(extra.map(|one| {
             let message = format_args!(
                 "the answer names `{}`, which the task does not list; name only the records it \
                  lists",
-                given.id
+                one.id()
             );
             failure(Check::Ids, None, message)
         }));
-        let phrases = (self.phrases.as_ref()).expect("names are asked once the vocabulary is");
-        for record in &task.subject {
-            let given: Vec<&NameAnswer> = (names.names.iter())
-                .filter(|given| given.id == record.as_str())
+        for subject in &task.subject {
+            let own: Vec<&G> = (given.iter())
+                .filter(|one| one.id() == subject.as_str())
                 .collect();
-            let own = json!({"names": given});
-            let checked = match given[..] {
-                [one] => check_name(record, &one.text, phrases, &self.derived)
-                    .map(|()| {
-                        let (text, call) = (one.text.clone(), canonical(&own).1);
-                        Item::Name(Name { text, call })
-                    })
-                    .map_err(|failed| vec![failed]),
+            let checked = match own[..] {
+                [one] => check(self, subject, one, canonical(&json!({"names": own})).1),
                 [] => {
                     let message = format_args!(
-                        "the answer has no name for `{record}`; name every record the task lists"
+                        "the answer has no name for `{subject}`; name every record the task lists"
                     );
                     Err(vec![failure(Check::Ids, None, message)])
                 }
                 _ => {
                     let message = format_args!(
-                        "the answer names `{record}` {} times; name each record once",
-                        given.len()
+                        "the answer names `{subject}` {} times; name each record once",
+                        own.len()
                     );
                     Err(vec![failure(Check::Ids, None, message)])
                 }
             };
-            let unit = self.units.get_mut(record).expect(OPEN);
-            unit.settle(own, checked, &mut accepted);
+            let unit = self.units.get_mut(subject).expect(OPEN);
+            unit.settle(json!({"names": own}), checked, &mut accepted);
         }
+        self.open_steps();
         accepted
+    }
+
+    /// The name `given` of `record`, whose own answer's hash is `call`,
+    /// when it names only what the record touches.
+    fn check_record_name(&self, record: &Id, given: &NameAnswer, call: String) -> Verdict {
+        let phrases = (self.phrases.as_ref()).expect("names are asked once the vocabulary is");
+        let touched = footprint(record, &self.derived);
+        check_name(record, &given.text, phrases, &touched).map_err(|failed| vec![failed])?;
+        let text = given.text.clone();
+        Ok(Item::Name(Name { text, call }))
+    }
+
+    /// The step name `given` of `class`, whose own answer's hash is
+    /// `call`, when it names only what the class's children touch, and,
+    /// for a goal or an outcome, says no word of the barrier.
+    fn check_step(&self, class: &Id, given: &StepNameAnswer, call: String) -> Verdict {
+        let phrases = (self.phrases.as_ref()).expect("step names are asked once the names are");
+        let touched = class_footprint(class, &self.classes, &self.derived);
+        let mut failures: Vec<Failure> = (check_name(class, &given.text, phrases, &touched).err())
+            .into_iter()
+            .collect();
+        if !matches!(self.class(class).on, ClassOn::Activation { .. }) {
+            let texts = [given.text.as_str(), given.so_that.as_str()];
+            failures.extend(check_barrier(class, texts, &self.barrier).err());
+        }
+        if !failures.is_empty() {
+            return Err(failures);
+        }
+        Ok(Item::Step(StepName {
+            text: given.text.clone(),
+            so_that: given.so_that.clone(),
+            call,
+        }))
     }
 }
 
@@ -531,7 +673,7 @@ impl Unit {
     /// Accepts the item `checked` holds, and adds it to `accepted` under
     /// the unit's key with `own`, the unit's own answer; else repairs the
     /// unit and adds the failures.
-    fn settle(&mut self, own: Value, checked: Result<Item, Vec<Failure>>, accepted: &mut Accepted) {
+    fn settle(&mut self, own: Value, checked: Verdict, accepted: &mut Accepted) {
         match checked {
             Ok(item) => {
                 self.state = State::Accepted(item);

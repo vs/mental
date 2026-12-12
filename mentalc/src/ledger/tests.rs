@@ -104,7 +104,14 @@ fn append_writes_one_whole_line() {
 
 #[test]
 fn a_role_is_written_as_its_word() {
-    for role in [Role::Vocabulary, Role::Name, Role::Summarize, Role::Repair] {
+    let roles = [
+        Role::Vocabulary,
+        Role::Name,
+        Role::Summarize,
+        Role::Step,
+        Role::Repair,
+    ];
+    for role in roles {
         let written = serde_json::to_string(&role).unwrap();
         assert_eq!(written, format!("\"{}\"", role.word()));
     }

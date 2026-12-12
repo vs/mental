@@ -4,20 +4,22 @@ use mental_extract::Mechanical;
 use std::collections::BTreeMap;
 
 use mental_model::{
-    Anchor, Behavior, Code, Diagnostic, Id, Lines, Name, Predicate, Summary, Term, jsonl,
+    Anchor, Behavior, Code, Diagnostic, Id, Kind, Lines, Name, Predicate, StepClass, StepName,
+    Summary, Term, jsonl,
 };
 use proptest::prelude::*;
 use schemars::JsonSchema;
 use serde_json::{Value, json};
 
-use super::answer::{NamesAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
+use super::answer::{NamesAnswer, StepAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
 use super::checks::tests::{
     SOURCES, derived, id, reference_answers, reference_records, reference_terms,
 };
 use super::checks::{Check, Failure, check_summary};
 use super::schema::schema;
 use super::task::{
-    LOCK, Role, Task, key, render_names, render_repair, render_summary, render_vocabulary, template,
+    LOCK, Named, Role, Task, key, render_names, render_repair, render_steps, render_summary,
+    render_vocabulary, template,
 };
 use super::{Asker, Finished, Stage4};
 use crate::backend::Line;
@@ -26,11 +28,13 @@ use crate::cache::canonical;
 const ANCHORS: &str = include_str!("../../../examples/report-jobs/model/anchors.jsonl");
 const TERMS: &str = include_str!("../../../examples/report-jobs/model/term.jsonl");
 const README: &str = include_str!("../../../examples/report-jobs/README.md");
-const TEMPLATES: [(&str, &str); 5] = [
+const STEP_CLASSES: &str = include_str!("../../../examples/report-jobs/model/step_class.jsonl");
+const TEMPLATES: [(&str, &str); 6] = [
     ("system.md", include_str!("../../prompts/system.md")),
     ("vocabulary.md", include_str!("../../prompts/vocabulary.md")),
     ("name.md", include_str!("../../prompts/name.md")),
     ("summarize.md", include_str!("../../prompts/summarize.md")),
+    ("step.md", include_str!("../../prompts/step.md")),
     ("repair.md", include_str!("../../prompts/repair.md")),
 ];
 
@@ -52,6 +56,35 @@ fn anchored() -> Mechanical {
         .filter(|anchor| records.contains(&anchor.id))
         .collect();
     derived
+}
+
+/// report-jobs' step classes as stage 6 gives them, unnamed.
+fn classes() -> Vec<StepClass> {
+    let mut classes: Vec<StepClass> = jsonl::read(STEP_CLASSES).unwrap();
+    for class in &mut classes {
+        class.name = None;
+    }
+    classes
+}
+
+/// The words report-jobs' goal and outcome names never say: its
+/// database's, and the name of each package its packs cover.
+fn barrier() -> BTreeSet<String> {
+    let words = [
+        "boto3",
+        "botocore",
+        "celery",
+        "click",
+        "db",
+        "fastapi",
+        "kombu",
+        "postgres",
+        "pydantic",
+        "requests",
+        "sqlalchemy",
+        "stdlib",
+    ];
+    words.map(str::to_owned).into()
 }
 
 /// report-jobs' sources, by path.
@@ -117,6 +150,7 @@ fn every_schema_requires_every_field_and_has_no_integer() {
         schema::<VocabularyAnswer>(),
         schema::<NamesAnswer>(),
         schema::<SummaryAnswer>(),
+        schema::<StepAnswer>(),
     ];
     for schema in &schemas {
         assert_restricted(schema);
@@ -294,7 +328,13 @@ fn each_role_is_logged_with_its_templates_lock_line() {
         let template = template(role);
         format!("{} {} {}", template.name, template.version, template.hash)
     };
-    let roles = [Role::Vocabulary, Role::Name, Role::Summarize, Role::Repair];
+    let roles = [
+        Role::Vocabulary,
+        Role::Name,
+        Role::Summarize,
+        Role::Step,
+        Role::Repair,
+    ];
     let lines: Vec<String> = roles.into_iter().map(locked).collect();
     assert_eq!(lines, LOCK.lines().skip(1).collect::<Vec<_>>());
 }
@@ -467,7 +507,7 @@ fn a_names_answer_reads_each_name() {
 }
 
 /// A right answer of each kind and the path of an object in it.
-const ANSWERS: [(&str, &str); 3] = [
+const ANSWERS: [(&str, &str); 4] = [
     (
         r#"{"cases":[{"name":"n","guard":"","reaches":[]}]}"#,
         "/cases/0",
@@ -477,10 +517,14 @@ const ANSWERS: [(&str, &str); 3] = [
         "/terms/0",
     ),
     (r#"{"names":[{"id":"i","text":"t"}]}"#, "/names/0"),
+    (
+        r#"{"names":[{"id":"i","text":"t","so_that":"s"}]}"#,
+        "/names/0",
+    ),
 ];
-const FIELDS: [&str; 12] = [
+const FIELDS: [&str; 13] = [
     "cases", "name", "guard", "reaches", "terms", "term", "sense", "path", "quote", "names", "id",
-    "text",
+    "text", "so_that",
 ];
 
 /// Whether `answer` reads as the answer of its kind, the kind of
@@ -489,7 +533,8 @@ fn reads(kind: usize, answer: Value) -> bool {
     match kind {
         0 => serde_json::from_value::<SummaryAnswer>(answer).is_ok(),
         1 => serde_json::from_value::<VocabularyAnswer>(answer).is_ok(),
-        _ => serde_json::from_value::<NamesAnswer>(answer).is_ok(),
+        2 => serde_json::from_value::<NamesAnswer>(answer).is_ok(),
+        _ => serde_json::from_value::<StepAnswer>(answer).is_ok(),
     }
 }
 
@@ -501,7 +546,8 @@ fn json_value() -> impl Strategy<Value = Value> {
         "[a-z ]{0,6}".prop_map(Value::from),
     ];
     leaf.prop_recursive(4, 32, 4, |inner| {
-        let key = "(cases|terms|names|name|guard|reaches|term|sense|path|quote|id|text|[a-z]{1,3})";
+        let key =
+            "(cases|terms|names|name|guard|reaches|term|sense|path|quote|id|text|so_that|[a-z]{1,3})";
         prop_oneof![
             prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
             prop::collection::btree_map(key, inner, 0..4)
@@ -513,7 +559,7 @@ fn json_value() -> impl Strategy<Value = Value> {
 proptest! {
     #[test]
     fn any_json_reads_as_an_answer_or_fails_without_panicking(
-        kind in 0..3usize,
+        kind in 0..4usize,
         answer in json_value(),
     ) {
         reads(kind, answer);
@@ -521,7 +567,7 @@ proptest! {
 
     #[test]
     fn an_unknown_field_is_always_turned_down(
-        kind in 0..3usize,
+        kind in 0..4usize,
         field in "[a-z_]{1,8}",
         nested: bool,
     ) {
@@ -537,7 +583,14 @@ proptest! {
 
 /// Stage 4 of report-jobs before any answer.
 fn stage() -> Stage4 {
-    Stage4::new(&id("reports"), &anchored(), &files(), Some(README))
+    Stage4::new(
+        &id("reports"),
+        &anchored(),
+        &classes(),
+        &barrier(),
+        &files(),
+        Some(README),
+    )
 }
 
 /// The line of `answers.jsonl` about `subject`.
@@ -673,9 +726,13 @@ fn the_second_round_holds_every_name_and_every_summary() {
     let named = records.map(|record| render_names(std::slice::from_ref(record), &derived, &terms));
     let summarized = (derived.behaviors.iter())
         .map(|behavior: &Behavior| render_summary(behavior, &derived, &terms));
-    let mut expected: Vec<Task> = named.chain(summarized).collect();
+    let classes = classes();
+    let childless = (classes.iter())
+        .filter(|class| class.children.is_empty())
+        .map(|class| render_steps(&[class], &[], &terms));
+    let mut expected: Vec<Task> = named.chain(summarized).chain(childless).collect();
     expected.sort_by(|a, b| a.subject.cmp(&b.subject));
-    assert_eq!(expected.len(), 53 + 6);
+    assert_eq!(expected.len(), 53 + 6 + 5);
     assert_eq!(stage.ready_tasks(), expected);
 }
 
@@ -708,6 +765,16 @@ fn r5_the_reference_answers_pass_and_give_the_reference_records() {
         })
         .collect();
     assert_eq!(finished.summaries, summaries);
+    let steps: BTreeMap<Id, StepName> = (jsonl::read::<StepClass>(STEP_CLASSES).unwrap())
+        .into_iter()
+        .map(|class| {
+            (
+                class.id,
+                class.name.expect("the reference names every class"),
+            )
+        })
+        .collect();
+    assert_eq!(finished.steps, steps);
     let anchors: BTreeMap<Id, Anchor> = (jsonl::read::<Anchor>(ANCHORS).unwrap().into_iter())
         .map(|anchor| (anchor.id.clone(), anchor))
         .collect();
@@ -744,7 +811,7 @@ fn a_failed_answer_becomes_a_repair_naming_the_check_and_assignment() {
     for failure in &accepted.failures {
         assert!(repair.slice.contains(&failure.message));
     }
-    assert_eq!(stage.ready_tasks().len(), 53 + 6);
+    assert_eq!(stage.ready_tasks().len(), 53 + 6 + 5);
 }
 
 #[test]
@@ -780,7 +847,7 @@ fn four_failures_give_summary_unchecked() {
     let last = fail_get_report(&mut stage, 4);
     let asked = stage.ready_tasks();
     assert!(!asked.iter().any(|task| task.subject == [id(GET_REPORT)]));
-    assert_eq!(asked.len(), 53 + 5);
+    assert_eq!(asked.len(), 53 + 5 + 5);
     let last = messages(&last).join("; ");
     assert_eq!(
         finish_rightly(stage).unwrap_err(),
@@ -1109,13 +1176,15 @@ fn a_stage_with_nothing_to_name_or_summarize_asks_nothing() {
     derived.state_vars.clear();
     derived.predicates.clear();
     derived.moves.clear();
-    let summarized = Stage4::new(&id("reports"), &derived, &files(), None);
+    let barrier = BTreeSet::new();
+    let summarized = Stage4::new(&id("reports"), &derived, &[], &barrier, &files(), None);
     assert_eq!(summarized.ready_tasks().len(), 1);
     derived.behaviors.clear();
-    let stage = Stage4::new(&id("reports"), &derived, &files(), None);
+    let stage = Stage4::new(&id("reports"), &derived, &[], &barrier, &files(), None);
     assert_eq!(stage.ready_tasks(), []);
     let finished = stage.finish(Asker::Build).unwrap();
     assert!(finished.names.is_empty() && finished.summaries.is_empty());
+    assert!(finished.steps.is_empty());
     assert_eq!(finished.terms, []);
 }
 
@@ -1174,7 +1243,10 @@ fn four_failing_additions_settle_the_vocabulary_on_its_kept_terms() {
     let own = kept_answer(&kept);
     assert_eq!(last.items, [(task.key.clone(), own.clone())]);
     let roles: BTreeSet<Role> = stage.ready_tasks().iter().map(|task| task.role).collect();
-    assert_eq!(roles, BTreeSet::from([Role::Name, Role::Summarize]));
+    assert_eq!(
+        roles,
+        BTreeSet::from([Role::Name, Role::Summarize, Role::Step])
+    );
     let finished = finish_rightly(stage).unwrap();
     let call = canonical(&own).1;
     assert_eq!(finished.terms.len(), kept.len());
@@ -1256,4 +1328,329 @@ fn a_term_with_a_kept_terms_id_and_other_words_fails_the_vocabulary_check() {
             term = kept[0].term
         )]
     );
+}
+
+const GET_REPORT_NONE: &str = "reports/level:activation/class:api-get-report-none";
+const CREATE_REPORT_NONE: &str = "reports/level:activation/class:api-create-report-none";
+const CREATE_REPORT_COMMIT: &str =
+    "reports/level:activation/class:api-create-report-callee-s-commit";
+const GET_REPORT_GOAL: &str = "reports/level:goal/class:client-api-get-report";
+const CREATE_REPORT_GOAL: &str = "reports/level:goal/class:client-api-create-report";
+const DONE: &str = "reports/level:outcome/class:report-status-done";
+
+/// Stage 4 of report-jobs answered rightly, round by round, until the
+/// round that first asks about `subject`.
+fn asking(subject: &str) -> Stage4 {
+    let mut stage = stage();
+    loop {
+        let round = stage.ready_tasks();
+        assert!(!round.is_empty(), "no round asks about {subject}");
+        if round.iter().any(|task| task.subject == [id(subject)]) {
+            return stage;
+        }
+        for task in &round {
+            let accepted = stage.accept(task, &right(task));
+            assert_eq!(messages(&accepted.failures), Vec::<String>::new());
+        }
+    }
+}
+
+/// The step names answer giving `class` the name `text`, for `so_that`.
+fn step(class: &str, text: &str, so_that: &str) -> Value {
+    json!({"names": [{"id": class, "text": text, "so_that": so_that}]})
+}
+
+/// The step task about `class`, when it is ready, answered with `answer`:
+/// the failures.
+fn answer_step(stage: &mut Stage4, class: &str, answer: &Value) -> Vec<Failure> {
+    stage.accept(&ready(stage, class), answer).failures
+}
+
+/// A goal's task shows each of its activation classes with the name and
+/// purpose its answer gave; an activation's shows each move with its name.
+#[test]
+fn step_task_lists_a_class_with_its_children_s_names() {
+    let stage = asking(CREATE_REPORT_GOAL);
+    let classes = classes();
+    let class = |id: &str| classes.iter().find(|c| c.id.as_str() == id).unwrap();
+    let goal = class(CREATE_REPORT_GOAL);
+    let answers: Vec<(Id, StepAnswer)> = (reference_answers().into_iter())
+        .filter(|line| line.role == Role::Step)
+        .map(|line| {
+            (
+                line.subject[0].clone(),
+                serde_json::from_value(line.answer).unwrap(),
+            )
+        })
+        .collect();
+    let named: Vec<Named> = (goal.children.iter())
+        .map(|child| {
+            let (_, answer) = answers.iter().find(|(id, _)| id == child).unwrap();
+            Named {
+                id: child,
+                name: &answer.names[0].text,
+                so_that: Some(&answer.names[0].so_that),
+            }
+        })
+        .collect();
+    let task = ready(&stage, CREATE_REPORT_GOAL);
+    assert_eq!(task, render_steps(&[goal], &named, &reference_terms()));
+    assert!(task.slice.contains(
+        r#"{"id":"reports/level:activation/class:api-create-report-none","name":"Create no new report","so_that":"So that a repeated or wrong request leaves the reports as they are."}"#
+    ));
+    let stage = asking(CREATE_REPORT_COMMIT);
+    let task = ready(&stage, CREATE_REPORT_COMMIT);
+    let made = "reports/api/beh:create-report/move:callee-s-commit";
+    let name = reference_name(made);
+    let child = format!(r#"{{"id":"{made}","name":"{name}"}}"#);
+    assert!(task.slice.contains(&child), "{}", task.slice);
+    insta::assert_snapshot!(rendered(&task));
+}
+
+/// A class's unit opens in the round after its last child is named: the
+/// activations that close no move with the names, the others and the goal
+/// whose one activation closes none after their moves, the other goals
+/// after their activations, and the outcomes after their goals. Each unit
+/// is asked once, so a move named in the names round is never asked again.
+#[test]
+fn step_units_open_after_their_children_are_named() {
+    let mut stage = stage();
+    let mut rounds: Vec<BTreeSet<String>> = Vec::new();
+    let mut asked: Vec<Id> = Vec::new();
+    loop {
+        let round = stage.ready_tasks();
+        if round.is_empty() {
+            break;
+        }
+        let steps = (round.iter()).filter(|task| task.role == Role::Step);
+        rounds.push(steps.map(|task| task.subject[0].to_string()).collect());
+        for task in &round {
+            asked.extend(task.subject.iter().cloned());
+            stage.accept(task, &right(task));
+        }
+    }
+    let once: BTreeSet<&Id> = asked.iter().collect();
+    assert_eq!(once.len(), asked.len());
+    assert_eq!(
+        asked
+            .iter()
+            .filter(|id| id.kind() == Some(Kind::Move))
+            .count(),
+        anchored().moves.len()
+    );
+    let activation = |slug: &str| format!("reports/level:activation/class:{slug}");
+    let goal = |slug: &str| format!("reports/level:goal/class:{slug}");
+    let generate = "worker-generate-report-callee-s-commit-0-callee-s-commit-";
+    let expected: Vec<BTreeSet<String>> = vec![
+        BTreeSet::new(),
+        [
+            "api-create-report-none",
+            "api-get-report-none",
+            "command-retry-none",
+            "scheduler-requeue-stuck-none",
+            "worker-generate-report-none",
+        ]
+        .map(activation)
+        .into(),
+        [
+            activation("api-create-report-callee-s-commit"),
+            activation("command-retry-callee-s-commit"),
+            activation(&format!("{generate}1")),
+            activation(&format!("{generate}2")),
+            activation("worker-requeue-stuck-callee-s-commit"),
+            goal("client-api-get-report"),
+        ]
+        .into(),
+        [
+            "client-api-create-report",
+            "clock-scheduler-requeue-stuck",
+            "operator-command-retry",
+        ]
+        .map(goal)
+        .into(),
+        [DONE, "reports/level:outcome/class:report-status-failed"]
+            .map(str::to_owned)
+            .into(),
+    ];
+    assert_eq!(rounds, expected);
+}
+
+/// A class whose child has no name yet asks nothing, even when its other
+/// children are named: a failed move name holds its activation back.
+#[test]
+fn a_step_unit_waits_while_a_child_s_name_is_repaired() {
+    let mut stage = named_stage();
+    let made = "reports/api/beh:create-report/move:callee-s-commit";
+    for task in stage.ready_tasks() {
+        let answer = if task.subject == [id(made)] {
+            names(&[])
+        } else {
+            right(&task)
+        };
+        stage.accept(&task, &answer);
+    }
+    let asked: Vec<Id> = stage
+        .ready_tasks()
+        .into_iter()
+        .flat_map(|t| t.subject)
+        .collect();
+    assert!(asked.contains(&id(made)));
+    assert!(!asked.contains(&id(CREATE_REPORT_COMMIT)));
+    assert!(asked.contains(&id(GET_REPORT_GOAL)));
+}
+
+/// A name says only what its class's children touch: "pending" is the
+/// value the create-report commit writes, so the activation that makes it
+/// may say it and the one that makes no move may not.
+#[test]
+fn a_step_name_saying_a_guarded_phrase_outside_its_children_s_footprints_is_repaired() {
+    let mut stage = named_stage();
+    let text = "Create a pending report";
+    let so_that = "So that a worker can generate the report.";
+    let failures = answer_step(
+        &mut stage,
+        CREATE_REPORT_NONE,
+        &step(CREATE_REPORT_NONE, text, so_that),
+    );
+    assert_eq!(
+        messages(&failures),
+        [format!(
+            "names: the name `{text}` of `{CREATE_REPORT_NONE}` says `pending`, which the record \
+             does not read, write or reach; name only what it touches"
+        )]
+    );
+    assert_eq!(failures[0].check, Check::Names);
+    assert_eq!(ready(&stage, CREATE_REPORT_NONE).role, Role::Repair);
+}
+
+#[test]
+fn a_step_name_saying_a_guarded_phrase_its_children_touch_passes() {
+    let mut stage = asking(CREATE_REPORT_COMMIT);
+    let text = "Create a pending report";
+    let so_that = "So that a worker can generate the report.";
+    let answer = step(CREATE_REPORT_COMMIT, text, so_that);
+    assert_eq!(
+        messages(&answer_step(&mut stage, CREATE_REPORT_COMMIT, &answer)),
+        Vec::<String>::new()
+    );
+    let finished = finish_rightly(stage).unwrap();
+    let expected = StepName {
+        text: text.to_owned(),
+        so_that: so_that.to_owned(),
+        call: canonical(&answer).1,
+    };
+    assert_eq!(finished.steps[&id(CREATE_REPORT_COMMIT)], expected);
+}
+
+/// A goal's name is checked for both, and each failing check is said.
+#[test]
+fn a_goal_name_saying_a_barrier_word_is_repaired() {
+    let mut stage = asking(GET_REPORT_GOAL);
+    let text = "Read a pending report from the db";
+    let answer = step(GET_REPORT_GOAL, text, "So that the client knows.");
+    let failures = answer_step(&mut stage, GET_REPORT_GOAL, &answer);
+    let checks: Vec<Check> = failures.iter().map(|failure| failure.check).collect();
+    assert_eq!(checks, [Check::Names, Check::Barrier]);
+    assert_eq!(
+        failures[1].message,
+        format!(
+            "barrier: the name or purpose of `{GET_REPORT_GOAL}` says `db`, the name of a system \
+             or a package the project uses, which a goal or an outcome never says; name the step \
+             in the words of the people it serves"
+        )
+    );
+    assert_eq!(ready(&stage, GET_REPORT_GOAL).role, Role::Repair);
+}
+
+/// The barrier holds for the purpose too.
+#[test]
+fn an_outcome_name_saying_celery_is_repaired() {
+    let mut stage = asking(DONE);
+    let answer = step(
+        DONE,
+        "Deliver a report",
+        "So that Celery and SQLAlchemy finish the job.",
+    );
+    let failures = answer_step(&mut stage, DONE, &answer);
+    assert_eq!(
+        messages(&failures),
+        [format!(
+            "barrier: the name or purpose of `{DONE}` says `celery`, `sqlalchemy`, the name of a \
+             system or a package the project uses, which a goal or an outcome never says; name \
+             the step in the words of the people it serves"
+        )]
+    );
+    assert_eq!(failures[0].check, Check::Barrier);
+    assert_eq!(ready(&stage, DONE).role, Role::Repair);
+}
+
+#[test]
+fn an_activation_name_may_say_a_barrier_word() {
+    let mut stage = named_stage();
+    let answer = step(
+        GET_REPORT_NONE,
+        "Read a report from the db",
+        "So that celery is idle.",
+    );
+    assert_eq!(
+        messages(&answer_step(&mut stage, GET_REPORT_NONE, &answer)),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn step_unchecked_after_three_repairs() {
+    let mut stage = named_stage();
+    let wrong = step(GET_REPORT_NONE, "123", "So that.");
+    let mut last = Vec::new();
+    for _ in 0..4 {
+        last = messages(&answer_step(&mut stage, GET_REPORT_NONE, &wrong));
+    }
+    assert_eq!(
+        last,
+        [format!(
+            "names: the name `123` of `{GET_REPORT_NONE}` has no ASCII letter; name the record in \
+             words"
+        )]
+    );
+    assert_eq!(
+        finish_rightly(stage).unwrap_err(),
+        [unchecked(
+            GET_REPORT_NONE,
+            Code::StepUnchecked,
+            &last.join("; ")
+        )]
+    );
+}
+
+/// Step names are packed among themselves, apart from the names, each
+/// pack where its first task was.
+#[test]
+fn step_names_are_packed_apart_from_names() {
+    let stage = named_stage();
+    let (database, status) = (ready(&stage, DATABASE), ready(&stage, STATUS));
+    let (create, get) = (
+        ready(&stage, CREATE_REPORT_NONE),
+        ready(&stage, GET_REPORT_NONE),
+    );
+    let round = [create.clone(), database, get, status];
+    let classes = classes();
+    let class = |id: &str| classes.iter().find(|c| c.id.as_str() == id).unwrap();
+    let both = render_steps(
+        &[class(CREATE_REPORT_NONE), class(GET_REPORT_NONE)],
+        &[],
+        &reference_terms(),
+    );
+    assert_eq!(
+        stage.pack(round.to_vec(), 2),
+        [both.clone(), packed(&[DATABASE, STATUS])]
+    );
+    assert_eq!(
+        stage.units(&both),
+        [
+            key(&["step", CREATE_REPORT_NONE]),
+            key(&["step", GET_REPORT_NONE])
+        ]
+    );
+    assert_eq!(stage.pack(vec![create.clone()], 2), [create]);
 }

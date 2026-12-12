@@ -10,7 +10,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use mental_extract::Mechanical;
-use mental_model::{Anchor, Code, Entity, EntityKind, Id, Name, Summary, Term, jsonl};
+use mental_model::{
+    Anchor, ClassOn, Code, Entity, EntityKind, Id, Name, StepClass, StepName, Summary, Term, jsonl,
+};
 use mentalc::backend::{Attempt, Backend, BackendError, Outcome, Replay};
 use mentalc::cache::Cache;
 use mentalc::ledger::{KnownBy, Ledger, Line, Tokens};
@@ -22,8 +24,8 @@ use tempfile::TempDir;
 
 const GET_REPORT: &str = "reports/api/beh:get-report";
 /// Every task of report-jobs' stage 4, a repair not counted: the
-/// vocabulary, 53 names and 6 summaries.
-const TASKS: usize = 60;
+/// vocabulary, 53 names, 6 summaries and 16 step names.
+const TASKS: usize = 76;
 
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs")
@@ -92,10 +94,53 @@ fn files() -> Vec<(String, String)> {
         .to_vec()
 }
 
+/// report-jobs' step classes as stage 6 gives them, unnamed, but those
+/// on a port or a variable `derived` lacks.
+fn classes(derived: &Mechanical) -> Vec<StepClass> {
+    let has_port = |port: &Id| derived.ports.iter().any(|r| r.id == *port);
+    let has_var = |var: &Id| derived.state_vars.iter().any(|r| r.id == *var);
+    let mut classes: Vec<StepClass> = reference("step_class.jsonl");
+    classes.retain(|class| match &class.on {
+        ClassOn::Outcome { var, .. } => has_var(var),
+        ClassOn::Goal { port, .. } | ClassOn::Activation { port } => has_port(port),
+    });
+    for class in &mut classes {
+        class.name = None;
+    }
+    classes
+}
+
+/// The words report-jobs' goal and outcome names never say: its
+/// database's, and the name of each package its packs cover.
+fn barrier() -> BTreeSet<String> {
+    let words = [
+        "boto3",
+        "botocore",
+        "celery",
+        "click",
+        "db",
+        "fastapi",
+        "kombu",
+        "postgres",
+        "pydantic",
+        "requests",
+        "sqlalchemy",
+        "stdlib",
+    ];
+    words.map(str::to_owned).into()
+}
+
 /// Stage 4 of report-jobs with `derived` as its stage 3.
 fn stage(derived: &Mechanical) -> Stage4 {
     let readme = fs::read_to_string(example().join("README.md")).expect("report-jobs has one");
-    Stage4::new(&id("reports"), derived, &files(), Some(&readme))
+    Stage4::new(
+        &id("reports"),
+        derived,
+        &classes(derived),
+        &barrier(),
+        &files(),
+        Some(&readme),
+    )
 }
 
 #[derive(Deserialize)]
@@ -118,7 +163,8 @@ fn reference_answers() -> BTreeMap<(Role, Vec<Id>), Value> {
 
 /// A backend that answers each task from `answers.jsonl`, but gives
 /// `wrong` the first `times` it is asked about `failing`, asks `pack`
-/// names a call and changes the first names answer by `first`, and keeps
+/// names or step names a call and changes the first names answer by
+/// `first`, and keeps
 /// the role and subject of each task it is asked. It says which LLM
 /// answered.
 struct Scripted {
@@ -177,14 +223,14 @@ impl Backend for Scripted {
                     Outcome::Answered(answer) => Outcome::Answered(answer.clone()),
                     Outcome::Failed(reason) => Outcome::Failed(reason.clone()),
                 }
-            } else if task.role == Role::Name {
+            } else if matches!(task.role, Role::Name | Role::Step) {
                 let mut names: Vec<Value> = (task.subject.iter())
                     .flat_map(|record| {
-                        let line = &self.answers[&(Role::Name, vec![record.clone()])];
+                        let line = &self.answers[&(task.role, vec![record.clone()])];
                         line["names"].as_array().expect("a names line").clone()
                     })
                     .collect();
-                if let Some(change) = self.first.take() {
+                if let Some(change) = self.first.take_if(|_| task.role == Role::Name) {
                     change(&mut names);
                 }
                 Outcome::Answered(json!({"names": names}))
@@ -258,6 +304,10 @@ fn reference_finished() -> Finished {
         .into_iter()
         .map(|b| (b.id, b.summary.expect("the reference summarizes it")))
         .collect();
+    let steps: BTreeMap<Id, StepName> = (reference::<StepClass>("step_class.jsonl"))
+        .into_iter()
+        .map(|class| (class.id, class.name.expect("the reference names it")))
+        .collect();
     let anchors: BTreeMap<Id, Anchor> = (reference::<Anchor>("anchors.jsonl").into_iter())
         .map(|anchor| (anchor.id.clone(), anchor))
         .collect();
@@ -270,6 +320,7 @@ fn reference_finished() -> Finished {
     Finished {
         names,
         summaries,
+        steps,
         terms,
         warnings: Vec::new(),
     }
@@ -279,6 +330,7 @@ fn assert_finished(ran: &Ran, expected: &Finished) {
     let finished = ran.outcome.as_ref().expect("every answer passes");
     assert_eq!(finished.names, expected.names);
     assert_eq!(finished.summaries, expected.summaries);
+    assert_eq!(finished.steps, expected.steps);
     assert_eq!(finished.terms, expected.terms);
     assert_eq!(finished.warnings, expected.warnings);
 }
@@ -540,6 +592,7 @@ fn the_ledger_has_a_line_per_call_and_every_call_field_names_an_answer_in_it() {
                 .values()
                 .map(|summary| summary.call.as_str()),
         )
+        .chain(finished.steps.values().map(|step| step.call.as_str()))
         .chain(finished.terms.iter().map(|(term, _)| term.call.as_str()));
     for call in calls {
         assert!(
@@ -597,7 +650,8 @@ fn a_failed_cache_write_exits_2_and_a_rerun_asks_once_more() {
 
 /// report-jobs' stage 3 cut down to the behavior of `GET /reports/{id}`
 /// and the one predicate it decides, so its stage 4 is three calls in two
-/// rounds: the vocabulary, then the predicate's name and the summary.
+/// rounds: the vocabulary, then the predicate's name and the summary; with
+/// no port, it has no step class.
 fn get_report_alone() -> Mechanical {
     let mut derived = derived();
     derived.entities.clear();
@@ -783,13 +837,17 @@ fn r5_every_failed_call_is_repaired_or_reported() {
     }
 }
 
-/// The calls of a build of report-jobs that packs its 53 names 25 to a
-/// call: the vocabulary, three packs and the 6 summaries.
-const PACKED_CALLS: usize = 1 + 3 + 6;
+/// The calls of a build of report-jobs that packs its 53 names and its
+/// step names 25 to a call: the vocabulary, three packs of names, the 6
+/// summaries and a pack of step names in each of the four rounds that
+/// name step classes.
+const PACKED_CALLS: usize = 1 + 3 + 6 + 4;
 
 /// Review Focus 3, end to end: a packed answer missing one name has only
 /// that name repaired; its neighbors are accepted, and cached, by the
-/// packed call, whose one ledger line lists every unit it asked.
+/// packed call, whose one ledger line lists every unit it asked. The name
+/// missing is a move's, so the step classes above the move wait a round
+/// for its repair, which takes one more call of step names.
 #[test]
 fn a_packed_call_missing_a_name_repairs_only_that_name() {
     let mental = TempDir::new().unwrap();
@@ -799,11 +857,15 @@ fn a_packed_call_missing_a_name_repairs_only_that_name() {
     let ran = build(mental.path(), &derived(), Some(&mut backend)).unwrap();
     assert_finished(&ran, &reference_finished());
     assert_eq!(ran.asked.tasks, TASKS);
-    assert_eq!((ran.asked.calls, ran.asked.repairs), (PACKED_CALLS + 1, 1));
+    assert_eq!((ran.asked.calls, ran.asked.repairs), (PACKED_CALLS + 2, 1));
     let lines = ledger(mental.path());
     assert_eq!(lines.len(), ran.asked.calls);
     let pack = &backend.asked[1].1;
     let missing = pack[1].clone();
+    assert_eq!(
+        missing,
+        id("reports/api/beh:create-report/move:callee-s-commit")
+    );
     assert_eq!(pack.len(), 25);
     let first = &lines[1];
     assert_eq!((first.role, &first.records), (Role::Name, pack));
@@ -820,7 +882,9 @@ fn a_packed_call_missing_a_name_repairs_only_that_name() {
         .filter(|(role, _)| *role == Role::Repair)
         .collect();
     assert_eq!(repairs, [&(Role::Repair, vec![missing])]);
-    let repair = lines.last().expect("the repair is the last call");
+    let repair = (lines.iter())
+        .find(|line| line.role == Role::Repair)
+        .expect("the repair has a line");
     assert_eq!(repair.units, [first.units[1].clone()]);
 }
 

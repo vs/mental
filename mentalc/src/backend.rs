@@ -32,7 +32,8 @@ pub trait Backend {
     fn name(&self) -> &'static str;
 
     /// How many names it asks in one call, at least 1: the driver packs a
-    /// round's names into tasks of that many.
+    /// round's names, and apart from them its step names, into tasks of
+    /// that many.
     fn pack(&self) -> usize {
         1
     }

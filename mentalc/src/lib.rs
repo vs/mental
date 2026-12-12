@@ -176,6 +176,8 @@ fn task(
         Stage4::new(
             &three.system,
             &three.derived,
+            &three.classes,
+            &three.barrier,
             &three.files,
             readme.as_deref(),
         )
@@ -260,6 +262,8 @@ fn stage_four(
     let stage = Stage4::new(
         &three.system,
         &three.derived,
+        &three.classes,
+        &three.barrier,
         &three.files,
         readme.as_deref(),
     );

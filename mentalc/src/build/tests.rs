@@ -109,28 +109,17 @@ fn a_finished_stage_four_writes_the_reference_files() {
     let mut take = |id: &Id, name: &mut Option<Name>| {
         names.insert(id.clone(), name.take().unwrap());
     };
-    derived
-        .entities
-        .iter_mut()
-        .for_each(|r| take(&r.id, &mut r.name));
-    derived
-        .ports
-        .iter_mut()
-        .for_each(|r| take(&r.id, &mut r.name));
-    derived
-        .state_vars
-        .iter_mut()
-        .for_each(|r| take(&r.id, &mut r.name));
-    derived
-        .predicates
-        .iter_mut()
-        .for_each(|r| take(&r.id, &mut r.name));
-    derived
-        .moves
-        .iter_mut()
-        .for_each(|r| take(&r.id, &mut r.name));
+    (derived.entities.iter_mut()).for_each(|r| take(&r.id, &mut r.name));
+    (derived.ports.iter_mut()).for_each(|r| take(&r.id, &mut r.name));
+    (derived.state_vars.iter_mut()).for_each(|r| take(&r.id, &mut r.name));
+    (derived.predicates.iter_mut()).for_each(|r| take(&r.id, &mut r.name));
+    (derived.moves.iter_mut()).for_each(|r| take(&r.id, &mut r.name));
     let summaries = (derived.behaviors.iter_mut())
         .map(|b| (b.id.clone(), b.summary.take().unwrap()))
+        .collect();
+    let mut classes: Vec<StepClass> = reference("step_class.jsonl");
+    let steps = (classes.iter_mut())
+        .map(|class| (class.id.clone(), class.name.take().unwrap()))
         .collect();
     let anchors: Vec<Anchor> = reference("anchors.jsonl");
     let terms = (reference::<Term>("term.jsonl").into_iter())
@@ -139,10 +128,12 @@ fn a_finished_stage_four_writes_the_reference_files() {
             (term, anchor.clone())
         })
         .collect();
-    let paths =
-        STAGE_THREE
-            .into_iter()
-            .chain(["model/term.jsonl", "anchors.jsonl", "diagnostics.jsonl"]);
+    let paths = STAGE_THREE.into_iter().chain([
+        "model/step_class.jsonl",
+        "model/term.jsonl",
+        "anchors.jsonl",
+        "diagnostics.jsonl",
+    ]);
     let mut built = Built {
         files: paths.map(|path| (path, None)).collect(),
         units: 1,
@@ -154,6 +145,8 @@ fn a_finished_stage_four_writes_the_reference_files() {
         stage_three: Some(StageThree {
             system: Id::parse("reports").unwrap(),
             derived,
+            classes,
+            barrier: BTreeSet::new(),
             files: Vec::new(),
         }),
         linked: Some(Linked {
@@ -172,14 +165,15 @@ fn a_finished_stage_four_writes_the_reference_files() {
     built.finish(Ok(Finished {
         names,
         summaries,
+        steps,
         terms,
         warnings: vec![warning.clone()],
     }));
-    for (path, text) in &built.files[..9] {
+    for (path, text) in &built.files[..10] {
         let name = path.trim_start_matches("model/");
         assert_eq!(text.as_deref(), Some(&*reference_text(name)), "{path}");
     }
     assert_eq!(built.diagnostics, std::slice::from_ref(&warning));
-    assert_eq!(built.files[10].1, Some(jsonl::write(&[warning])));
+    assert_eq!(built.files[11].1, Some(jsonl::write(&[warning])));
     assert_eq!(built.status(), Status::Success);
 }

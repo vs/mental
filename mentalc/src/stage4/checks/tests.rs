@@ -4,14 +4,16 @@ use biodivine_lib_bdd::BddValuation;
 use mental_extract::Mechanical;
 use mental_model::{
     Anchor, Behavior, Edge, EdgeWhen, Entity, EntityKind, External, Guard, Id, Lines, Node,
-    NodeKind, Package, Port, PortKind, PortOn, Predicate, PredicateFrom, StandsFor, SummaryCase,
-    Term, Transition, TransitionFrom, jsonl,
+    NodeKind, PackClass, PackUse, Package, Port, PortKind, PortOn, Predicate, PredicateFrom,
+    Source, StandsFor, SummaryCase, Term, Transition, TransitionFrom, jsonl,
 };
 use proptest::prelude::*;
 use serde::de::DeserializeOwned;
 
 use super::reach::{Leaving, Reach};
-use super::{Check, Failure, Phrases, check_name, check_summary, check_terms};
+use super::{
+    Check, Failure, Phrases, barrier_words, check_name, check_summary, check_terms, footprint,
+};
 use crate::backend::{Line, lines};
 use crate::stage4::answer::{CaseAnswer, NamesAnswer, SummaryAnswer, TermAnswer, VocabularyAnswer};
 use crate::stage4::task::Role;
@@ -1285,7 +1287,9 @@ fn check_name_of(
     terms: &[Term],
     derived: &Mechanical,
 ) -> Result<(), String> {
-    check_name(&id(record), text, &Phrases::new(terms, derived), derived).map_err(|failure| {
+    let record = id(record);
+    let touched = footprint(&record, derived);
+    check_name(&record, text, &Phrases::new(terms, derived), &touched).map_err(|failure| {
         assert_eq!((failure.check, failure.case), (Check::Names, None));
         failure.message
     })
@@ -1620,4 +1624,33 @@ fn a_name_may_say_the_value_its_record_writes() {
         .transitions
         .insert(archive("app-cli-retry-write-receiver-report-status"));
     assert_eq!(check_name_of(record, text, &[archived], &derived), Ok(()));
+}
+
+/// The barrier holds each system's own slug, `db` alone of report-jobs'
+/// entities, as its services are no systems, and each package a pack
+/// covers as a slug, the standard library's included.
+#[test]
+fn barrier_words_take_systems_and_pack_covered_packages() {
+    let pack = |package: &str| PackUse {
+        id: id("reports/unit:reports/pack:p"),
+        pin: None,
+        ecosystem: "python".to_owned(),
+        package: package.to_owned(),
+        version: None,
+        format: 7,
+        generator: "g".to_owned(),
+        digest: "d".to_owned(),
+        class: PackClass::Modelled,
+        closed: false,
+        source: Source::Extractor,
+    };
+    let packs = [
+        pack("celery"),
+        pack("SQLAlchemy"),
+        pack("python-dateutil"),
+        pack("stdlib"),
+    ];
+    let words = barrier_words(&derived().entities, &packs);
+    let expected = ["celery", "db", "python-dateutil", "sqlalchemy", "stdlib"];
+    assert_eq!(words, expected.map(str::to_owned).into());
 }

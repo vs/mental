@@ -2,21 +2,38 @@
 //! sites, the packs they reach and the facts; when stage 2 found none
 //! either, stage 3's records derived from them, what the checks predict
 //! from those, and stage 5's wires and actors; and when stage 3 found
-//! none, stage 4's names, summaries and terms, all assembled into the
-//! model's files and the diagnostics. It reads and writes nothing and
+//! none, stage 4's names, summaries, step names and terms, all assembled
+//! into the model's files and the diagnostics. It reads and writes nothing and
 //! calls no LLM; `repo`, `store` and `rounds` do.
+
+use std::collections::BTreeSet;
 
 use mental_extract::{
     BuildModel, Facts, Mechanical, PythonFile, RootCause, Sites, check, mechanical,
 };
 use mental_model::{
-    Anchor, Diagnostic, Entity, Id, PackUse, Resolution, Severity, Tally, Term, jsonl,
+    Anchor, Diagnostic, Entity, Id, PackUse, Resolution, Severity, StepClass, Tally, Term, jsonl,
 };
 
 use crate::Status;
-use crate::stage4::Finished;
+use crate::stage4::{Finished, barrier_words};
 use crate::stage5::{Linked, link_and_close};
 use crate::stage6::{Ladder, derive};
+
+/// Stage 2's files, in the order `.mental/` lists them.
+const STAGE_TWO: [&str; 11] = [
+    "model/site.jsonl",
+    "model/pack.jsonl",
+    "model/entry.jsonl",
+    "model/call.jsonl",
+    "model/config.jsonl",
+    "model/setting.jsonl",
+    "model/effect.jsonl",
+    "model/field.jsonl",
+    "model/stored.jsonl",
+    "model/obligation.jsonl",
+    "model/flow.jsonl",
+];
 
 /// Stage 3's files, in the order `.mental/` lists them.
 const STAGE_THREE: [&str; 8] = [
@@ -85,10 +102,14 @@ pub(crate) struct Derived {
 }
 
 /// Stage 3 of a build that found no error: what stage 4 names and
-/// summarizes.
+/// summarizes, with stage 6's step classes, which it names.
 pub(crate) struct StageThree {
     pub(crate) system: Id,
     pub(crate) derived: Mechanical,
+    pub(crate) classes: Vec<StepClass>,
+    /// The words a goal's or an outcome's name never says: the names of
+    /// the systems and packages the build uses.
+    pub(crate) barrier: BTreeSet<String>,
     /// Each Python file the build read, by its path, with its text.
     pub(crate) files: Vec<(String, String)>,
 }
@@ -132,9 +153,10 @@ impl Built {
         }
     }
 
-    /// Writes stage 4's records into stage 3's, with `term.jsonl` and the
-    /// terms' anchors, and adds its warnings; or else adds the diagnostic of
-    /// each unit no answer passed and leaves stage 3's records unnamed.
+    /// Writes stage 4's records into stage 3's and stage 6's, with
+    /// `term.jsonl` and the terms' anchors, and adds its warnings; or else
+    /// adds the diagnostic of each unit no answer passed and leaves stage
+    /// 3's and stage 6's records unnamed.
     ///
     /// # Panics
     ///
@@ -156,8 +178,12 @@ impl Built {
         let Some(mut named) = named else {
             return;
         };
-        let three = self.stage_three.as_mut();
-        let derived = &mut three.expect("stage 4 follows a clean stage 3").derived;
+        let three = (self.stage_three.as_mut()).expect("stage 4 follows a clean stage 3");
+        for class in &mut three.classes {
+            class.name = named.steps.remove(&class.id);
+        }
+        let classes = jsonl::write(&three.classes);
+        let derived = &mut three.derived;
         let mut name = |id: &Id| named.names.remove(id);
         for record in &mut derived.entities {
             record.name = name(&record.id);
@@ -182,6 +208,7 @@ impl Built {
         for (path, text) in STAGE_THREE.into_iter().zip(texts) {
             self.set(path, text);
         }
+        self.set("model/step_class.jsonl", classes);
         let (terms, anchors): (Vec<Term>, Vec<Anchor>) = named.terms.into_iter().unzip();
         self.set("model/term.jsonl", jsonl::write(&terms));
         self.anchors.extend(anchors);
@@ -224,7 +251,8 @@ pub(crate) fn build(
                 stages_three_five_six(&system, &found.files, &found.facts, &found.sites);
             anchors.extend(derived.anchors.iter().cloned());
             diagnostics.extend(predicted);
-            (system, derived, linked, ladder, found.files)
+            let barrier = barrier_words(&derived.entities, &found.packs);
+            (system, derived, linked, ladder, barrier, found.files)
         });
         let (files, totals) = stage_two_files(&found.sites, &found.packs, &found.facts);
         let resolution = Resolution::of(&found.sites.sites);
@@ -245,48 +273,27 @@ pub(crate) fn build(
         None => (Default::default(), None, None, None),
     };
     let (stage_three_texts, linked_texts, totals, stage_three, linked) = match derived {
-        Some((system, derived, linked, ladder, files)) => (
+        Some((system, derived, linked, ladder, barrier, files)) => (
             stage_three_files(&derived, &linked.actors).map(Some),
             stages_five_and_six_files(&linked, ladder.as_ref()),
             Some(totals_of(&derived, &linked, ladder.as_ref())),
-            (!failed(&diagnostics)).then_some(StageThree {
+            (ladder.filter(|_| !failed(&diagnostics))).map(|ladder| StageThree {
                 system,
                 derived,
+                classes: ladder.classes,
+                barrier,
                 files,
             }),
             Some(linked),
         ),
         None => (Default::default(), Default::default(), None, None, None),
     };
-    let [
-        sites,
-        packs,
-        entries,
-        calls,
-        configs,
-        settings,
-        effects,
-        fields,
-        stored,
-        obligations,
-        flows,
-    ] = stage_two_files;
     let mut files = vec![
         file("model/format.json", jsonl::format_json()),
         file("model/build_unit.jsonl", jsonl::write(&model.units)),
         file("model/pin.jsonl", jsonl::write(&model.pins)),
-        ("model/site.jsonl", sites),
-        ("model/pack.jsonl", packs),
-        ("model/entry.jsonl", entries),
-        ("model/call.jsonl", calls),
-        ("model/config.jsonl", configs),
-        ("model/setting.jsonl", settings),
-        ("model/effect.jsonl", effects),
-        ("model/field.jsonl", fields),
-        ("model/stored.jsonl", stored),
-        ("model/obligation.jsonl", obligations),
-        ("model/flow.jsonl", flows),
     ];
+    files.extend(STAGE_TWO.into_iter().zip(stage_two_files));
     files.extend(STAGE_THREE.into_iter().zip(stage_three_texts));
     files.extend(STAGES_FIVE_AND_SIX.into_iter().zip(linked_texts));
     files.extend([

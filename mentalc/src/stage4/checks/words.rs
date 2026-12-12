@@ -1,13 +1,14 @@
 //! The checks of a term and a name (specification 9.2): a term's quote
-//! stands in its file, and a name mentions, by whole phrases, only what its
-//! record touches.
+//! stands in its file, a name mentions, by whole phrases, only what its
+//! record touches, and a goal's or an outcome's never names a system or a
+//! package.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_extract::Mechanical;
 use mental_model::{
-    Anchor, AnchorStatus, Id, Kind, Lines, Node, Port, PortKind, PortOn, StandsFor, Term, Written,
-    slugify,
+    Anchor, AnchorStatus, Id, Kind, Lines, Node, Port, PortKind, PortOn, StandsFor, StepClass,
+    Term, Written, slugify,
 };
 
 use super::{Check, Failure, failure};
@@ -156,13 +157,14 @@ impl Phrases {
     }
 }
 
-/// Checks `text`, the name of `record` in `derived`: each of `phrases` the
-/// name says, its words in a row, must be held by the record's footprint.
+/// Checks `text`, the name of `record`, whose footprint is `footprint`:
+/// each of `phrases` the name says, its words in a row, must be held by
+/// the footprint.
 pub(crate) fn check_name(
     record: &Id,
     text: &str,
     phrases: &Phrases,
-    derived: &Mechanical,
+    footprint: &BTreeSet<String>,
 ) -> Result<(), Failure> {
     let Some(slug) = slugify(text) else {
         let message = format_args!(
@@ -171,13 +173,12 @@ pub(crate) fn check_name(
         return Err(failure(Check::Names, None, message));
     };
     let said = format!("-{}-", slug.as_str());
-    let footprint = footprint(record, derived);
     // shortcut: phrases match by whole words, so a plural is not its singular
     // ("orders" is not "order"); add stemming when a measured build flags a
     // right name for it.
     let stray: Vec<String> = (phrases.0.iter())
         .filter(|phrase| said.contains(&format!("-{phrase}-")))
-        .filter(|phrase| !holds(&footprint, phrase))
+        .filter(|phrase| !holds(footprint, phrase))
         .map(|phrase| format!("`{}`", phrase.replace('-', " ")))
         .collect();
     if stray.is_empty() {
@@ -189,6 +190,34 @@ pub(crate) fn check_name(
         stray.join(", ")
     );
     Err(failure(Check::Names, None, message))
+}
+
+/// Checks `texts`, the name and purpose of the goal or outcome class
+/// `class`: none may say a word of `barrier`, the names of the systems and
+/// packages the project uses, by its whole words.
+pub(crate) fn check_barrier(
+    class: &Id,
+    texts: [&str; 2],
+    barrier: &BTreeSet<String>,
+) -> Result<(), Failure> {
+    let said: Vec<String> = (texts.iter())
+        .filter_map(|text| slugify(text))
+        .map(|slug| format!("-{}-", slug.as_str()))
+        .collect();
+    let stray: Vec<String> = (barrier.iter())
+        .filter(|word| said.iter().any(|said| said.contains(&format!("-{word}-"))))
+        .map(|word| format!("`{}`", word.replace('-', " ")))
+        .collect();
+    if stray.is_empty() {
+        return Ok(());
+    }
+    let message = format_args!(
+        "the name or purpose of `{class}` says {}, the name of a system or a package the project uses, \
+         which a goal or an outcome never says; name the step in the words of the people it \
+         serves",
+        stray.join(", ")
+    );
+    Err(failure(Check::Barrier, None, message))
 }
 
 /// Whether `footprint` holds every word of `phrase`, a slug.
@@ -223,6 +252,28 @@ pub(crate) fn footprint(record: &Id, derived: &Mechanical) -> BTreeSet<String> {
     let touching = nodes.filter(|node| node.decides.contains(record) || moved.contains(&node.id));
     footprint.extend(touching.flat_map(|node| node_words(node, derived)));
     footprint
+}
+
+/// The words of what the step class `class` of `classes` touches, with its
+/// own: the footprints of its children, each a move of `derived` or a
+/// class of the level below.
+pub(crate) fn class_footprint(
+    class: &Id,
+    classes: &[StepClass],
+    derived: &Mechanical,
+) -> BTreeSet<String> {
+    let mut touched: BTreeSet<String> = words(class).collect();
+    let children = (classes.iter())
+        .filter(|step| step.id == *class)
+        .flat_map(|step| &step.children);
+    for child in children {
+        touched.extend(if child.kind() == Some(Kind::StepClass) {
+            class_footprint(child, classes, derived)
+        } else {
+            footprint(child, derived)
+        });
+    }
+    touched
 }
 
 /// A port's own words and its [`port_words`], with what its behavior's

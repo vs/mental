@@ -1187,14 +1187,17 @@ fn install_sqlalchemy(dir: &TempDir) {
     );
 }
 
-/// The names of [`storing_job`]'s records.
-const STORING_JOB_NAMES: [&str; 6] = [
+/// The names of [`storing_job`]'s records and of the activation classes
+/// of its command, which stores the job or, when its code changes, nothing.
+const STORING_JOB_NAMES: [&str; 8] = [
     r#"{"role":"name","subject":["reports/command"],"answer":{"names":[{"id":"reports/command","text":"Command"}]}}"#,
     r#"{"role":"name","subject":["reports/command/beh:run/move:callee-s-commit"],"answer":{"names":[{"id":"reports/command/beh:run/move:callee-s-commit","text":"Commit the job"}]}}"#,
     r#"{"role":"name","subject":["reports/command/port:run"],"answer":{"names":[{"id":"reports/command/port:run","text":"Run"}]}}"#,
     r#"{"role":"name","subject":["reports/command/port:store-job"],"answer":{"names":[{"id":"reports/command/port:store-job","text":"Job store"}]}}"#,
     r#"{"role":"name","subject":["reports/command/pred:main-run-condition-job-is-not-none"],"answer":{"names":[{"id":"reports/command/pred:main-run-condition-job-is-not-none","text":"Job found"}]}}"#,
     r#"{"role":"name","subject":["reports/db"],"answer":{"names":[{"id":"reports/db","text":"Database"}]}}"#,
+    r#"{"role":"step","subject":["reports/level:activation/class:command-run-callee-s-commit"],"answer":{"names":[{"id":"reports/level:activation/class:command-run-callee-s-commit","text":"Commit the job","so_that":"So that the job's status is kept."}]}}"#,
+    r#"{"role":"step","subject":["reports/level:activation/class:command-run-none"],"answer":{"names":[{"id":"reports/level:activation/class:command-run-none","text":"Run the command","so_that":"So that the command ends with nothing changed."}]}}"#,
 ];
 
 /// The summary of [`storing_job`]'s command, a case for a job found and
@@ -1373,25 +1376,29 @@ fn a_move_in_a_handler_no_path_enters_builds() {
     ----- stdout -----
     warning[levels-no-subject]: no state variable has a lifecycle machine, so the model has no goal or outcome level: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes; add one, or go on with the activation and move levels
     wrote .mental/ (build units: 1, pins: 40, sites: 17: resolved 3, external 14, unresolved 0; facts: entries 1, effects 3, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 1, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 0, behaviors 1, moves 1, wires 0, actors 1, levels 2, step classes 1)
-    stage 4: tasks 7, from the cache 0, calls 7, repairs 0, tokens 0, cost $0.00
+    stage 4: tasks 8, from the cache 0, calls 8, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
     ");
     assert_eq!(
         written(&dir, "model/step_class.jsonl"),
         "{\"id\":\"reports/level:activation/class:command-run-none\",\
-         \"on\":{\"activation\":{\"port\":\"reports/command/port:run\"}}}\n"
+         \"on\":{\"activation\":{\"port\":\"reports/command/port:run\"}},\
+         \"name\":{\"text\":\"Run the command\",\
+         \"so_that\":\"So that the command ends with nothing changed.\",\
+         \"call\":\"1ad550d1ad4e245fe42873ec6088d5f23b735c88e7d2082fc02265b972a9a1ae\"}}\n"
     );
 }
 
 /// A summary that fails its checks four times fails the build: the stage
-/// 3 files are written bare, without the names the other answers gave, and
-/// an earlier build's terms go.
+/// 3 files and the step classes are written bare, without the names the
+/// other answers gave, and an earlier build's terms go.
 #[test]
 fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
     let dir = storing_job();
     assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
     assert!(written(&dir, "model/entity.jsonl").contains("\"name\""));
+    assert!(written(&dir, "model/step_class.jsonl").contains("\"name\""));
     fs::remove_dir_all(dir.path().join(".mental/cache")).unwrap();
     let wrong =
         r#"{"role":"summarize","subject":["reports/command/beh:run"],"answer":{"cases":[]}}"#;
@@ -1408,7 +1415,7 @@ fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
     );
     assert!(
         stdout.ends_with(
-            "stage 4: tasks 8, from the cache 0, calls 11, repairs 3, tokens 0, cost $0.00\n"
+            "stage 4: tasks 9, from the cache 0, calls 12, repairs 3, tokens 0, cost $0.00\n"
         ),
         "{stdout}"
     );
@@ -1418,7 +1425,7 @@ fn a_summary_failing_four_times_writes_stage_three_bare_and_no_terms() {
         .map(|diagnostic| diagnostic.code)
         .collect();
     assert_eq!(codes, [Code::LevelsNoSubject, Code::SummaryUnchecked]);
-    for path in &FILES[14..22] {
+    for path in FILES[14..22].iter().chain(&FILES[24..25]) {
         let text = written(&dir, path);
         assert!(
             !text.contains("\"name\"") && !text.contains("\"summary\""),
