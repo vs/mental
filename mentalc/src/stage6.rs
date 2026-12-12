@@ -61,8 +61,8 @@ impl Component {
 /// behavior of `derived` and, when a state variable has a machine, the
 /// goal and outcome classes and the move level's support; or an error
 /// `levels-too-many-classes` for each port with more than 64 activation
-/// classes and `levels-class-id-taken` for each class whose ID another
-/// took.
+/// classes and `levels-class-id-taken` for each class or component
+/// whose ID another took.
 ///
 /// # Panics
 ///
@@ -151,6 +151,8 @@ pub(crate) fn derive(
             },
         ]);
     }
+    let (components, taken) = default_split(system, facts);
+    errors.extend(taken);
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -168,25 +170,26 @@ pub(crate) fn derive(
     Ok(Ladder {
         levels,
         classes,
-        components: default_split(system, facts),
+        components,
         warnings,
     })
 }
 
 /// The default split of `system`: a component for each module of `facts`
-/// that holds a flow or a stored class, under the build unit of its facts,
-/// its ID the module's slug, or its build unit's slug when the module's
-/// name has no ASCII letter, so modules of one unit whose names give one
-/// slug share it; when two units give one slug, each adds its unit's slug
-/// before it, as a store does.
-fn default_split(system: &Id, facts: &Facts) -> Vec<Component> {
+/// that holds a flow or a stored class, under the build unit of its facts.
+/// Its ID is the module's slug, or the slug of the unit's slug before the
+/// module's name when that name has no ASCII letter; when another unit
+/// gives that slug too, the unit's slug goes before it. Components of one
+/// unit that take one ID merge, and an ID two units' components take is
+/// the error `levels-class-id-taken`.
+fn default_split(system: &Id, facts: &Facts) -> (Vec<Component>, Vec<Diagnostic>) {
     let held = (facts.flows.iter().map(|flow| (&flow.id, &flow.within))).chain(
         facts
             .stored
             .iter()
             .map(|stored| (&stored.id, &stored.class)),
     );
-    let mut split: BTreeMap<(Id, Id), BTreeSet<String>> = BTreeMap::new();
+    let mut by_slug: BTreeMap<(Id, Id), BTreeSet<String>> = BTreeMap::new();
     for (fact, definition) in held {
         let unit = (fact.parent()).expect("a flow or stored fact lies under its build unit");
         let module = &definition.module;
@@ -194,30 +197,55 @@ fn default_split(system: &Id, facts: &Facts) -> Vec<Component> {
             .or_else(|| slugify(&format!("{}.{module}", own_slug(&unit))))
             .expect("a build unit's slug is a slug");
         let id = system.child(Kind::Component, &slug);
-        split.entry((id, unit)).or_default().insert(module.clone());
+        by_slug
+            .entry((id, unit))
+            .or_default()
+            .insert(module.clone());
     }
     let mut units: BTreeMap<&Id, usize> = BTreeMap::new();
-    for (id, _) in split.keys() {
+    for (id, _) in by_slug.keys() {
         *units.entry(id).or_default() += 1;
     }
-    let mut components: Vec<Component> = (split.iter())
-        .map(|((id, unit), modules)| {
-            let id = if units[id] > 1 {
-                let slug = format!("{}.{}", own_slug(unit), own_slug(id));
-                let slug = slugify(&slug).expect("two slugs joined give a slug");
-                system.child(Kind::Component, &slug)
-            } else {
-                id.clone()
-            };
-            Component {
+    let mut split: BTreeMap<Id, BTreeMap<&Id, BTreeSet<String>>> = BTreeMap::new();
+    for ((id, unit), modules) in &by_slug {
+        let id = if units[id] > 1 {
+            let slug = format!("{}.{}", own_slug(unit), own_slug(id));
+            let slug = slugify(&slug).expect("two slugs joined give a slug");
+            system.child(Kind::Component, &slug)
+        } else {
+            id.clone()
+        };
+        let merged = split.entry(id).or_default().entry(unit).or_default();
+        merged.extend(modules.iter().cloned());
+    }
+    let (mut components, mut taken) = (Vec::new(), Vec::new());
+    for (id, units) in split {
+        if units.len() > 1 {
+            let each: Vec<String> = (units.iter())
+                .map(|(unit, modules)| {
+                    let modules: Vec<&str> = modules.iter().map(String::as_str).collect();
+                    format!("{unit} ({})", modules.join(", "))
+                })
+                .collect();
+            taken.push(Diagnostic {
+                message: format!(
+                    "the components of {} take one ID, {id}; rename a module or raise an issue",
+                    each.join(" and ")
+                ),
+                id: Some(id),
+                code: Code::LevelsClassIdTaken,
+                at: None,
+            });
+        } else {
+            let (unit, modules) = (units.into_iter().next()).expect("a split ID has a unit");
+            components.push(Component {
                 id,
                 unit: unit.clone(),
-                modules: modules.clone(),
-            }
-        })
-        .collect();
-    components.sort_by(|a, b| a.id.cmp(&b.id));
-    components
+                modules,
+            });
+        }
+    }
+    (components, taken)
 }
 
 /// A step class stage 6 makes, what a message calls it, and where its code

@@ -921,6 +921,69 @@ fn a_component_with_nothing_to_ask_is_written_unnamed() {
     );
 }
 
+/// A uv workspace in `root/` whose members `a`, `b` and `c` hold a flow
+/// in the modules `app.models`, `app.models` and `a.app.models`: `a`'s
+/// component adds its unit's slug, as `b`'s has `app.models` too, and so
+/// takes the ID of `c`'s, which the build reports rather than writing one
+/// ID for two units' boxes.
+#[test]
+fn two_units_components_of_one_id_fail_the_build() {
+    let dir = TempDir::new().expect("a temporary directory can be made");
+    let package = |name: &str| {
+        format!(
+            "[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\nsource = {{ editable = \"packages/{name}\" }}\n"
+        )
+    };
+    let lock = format!(
+        "version = 1\n\n{}\n{}\n{}",
+        package("a"),
+        package("b"),
+        package("c")
+    );
+    let code = "def f(x):\n    if x:\n        return 2\n    return 1\n";
+    let files = [
+        (
+            "pyproject.toml",
+            "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n",
+        ),
+        ("uv.lock", lock.as_str()),
+        (".python-version", "3.12\n"),
+        (
+            ".venv/pyvenv.cfg",
+            "home = /usr/local/bin\nversion_info = 3.12.8\n",
+        ),
+        ("packages/a/pyproject.toml", "[project]\nname = \"a\"\n"),
+        ("packages/a/app/models.py", code),
+        ("packages/b/pyproject.toml", "[project]\nname = \"b\"\n"),
+        ("packages/b/app/models.py", code),
+        ("packages/c/pyproject.toml", "[project]\nname = \"c\"\n"),
+        ("packages/c/a/app/models.py", code),
+    ];
+    for (name, text) in files {
+        let path = dir.path().join("root").join(name);
+        fs::create_dir_all(path.parent().expect("every file is in the root")).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    fs::create_dir_all(dir.path().join("root/.venv/lib/python3.12/site-packages")).unwrap();
+    let output = (mentalc(&dir, &["build"]).current_dir(dir.path().join("root")))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    let text = fs::read_to_string(dir.path().join("root/.mental/diagnostics.jsonl")).unwrap();
+    let diagnostics: Vec<Diagnostic> = jsonl::read(&text).unwrap();
+    let taken = Diagnostic {
+        id: Some(Id::parse("root/component:a-app-models").unwrap()),
+        code: Code::LevelsClassIdTaken,
+        at: None,
+        message: "the components of root/unit:a (app.models) and root/unit:c (a.app.models) \
+                  take one ID, root/component:a-app-models; rename a module or raise an issue"
+            .to_owned(),
+    };
+    assert!(diagnostics.contains(&taken), "{text}");
+}
+
 /// `mentalc build` with `args` on a copy whose answers a fake `claude`
 /// running `script` gives, found on a `PATH` of its own besides the
 /// system's tools.

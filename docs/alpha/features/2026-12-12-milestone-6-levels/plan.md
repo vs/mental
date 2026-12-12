@@ -25,7 +25,7 @@ Each task depends on the one before it, except Task 7, which needs only Tasks 1â
     - outcome `<store slug>-<var slug>-<state slug>`, such as `reports/level:outcome/class:report-status-done`;
     - goal `<actor slug>-<entity slug>-<port slug>`, such as `reports/level:goal/class:client-api-create-report`;
     - activation `<entity slug>-<port slug>-<move own slugs in closing order, joined by ->`, or `â€¦-none` for a path that closes no move;
-  - a component is `<system>/component:<slug of its first module, sorted>`, such as `reports/component:app-models`, or of its build unit's slug before the module's name when that name has no ASCII letter; when two build units give one slug, each adds its unit's slug before it, as a store does.
+  - a component is `<system>/component:<slug of its first module, sorted>`, such as `reports/component:app-models`, or of its build unit's slug before the module's name when that name has no ASCII letter; when two build units give one slug, each adds its unit's slug before it. Components of one unit that then take one ID merge; an ID two units' components take fails with `levels-class-id-taken`.
 - **Changes:** a transition is (state variable, from, to); a move's changes are its machines' transitions whose `by` effect one of its nodes stands for; an upper class's are the union of its children's.
 - **Cap:** 64 activation classes per port. 65 fails with `levels-too-many-classes`.
 - **Diagnostic codes:** `levels-too-many-classes`, `step-unchecked`, `charter-unchecked` and `group-unchecked` are errors; `levels-no-subject` is a warning. `REPAIRS = 3` as today.

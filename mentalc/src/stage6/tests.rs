@@ -1095,44 +1095,24 @@ fn modules_sharing_a_slug_share_a_component() {
 }
 
 /// A module whose dotted name has no ASCII letter takes the slug of its
-/// name with its build unit's before it, as a store's third name does.
+/// name with its build unit's slug before it, which keeps the name's
+/// digits: `模块` and `模块2` of the unit `app` make `app` and `app-2`.
 #[test]
 fn a_module_with_no_ascii_letter_takes_its_unit_s_slug() {
-    let flow = Flow {
-        id: id("app/unit:app/flow:f"),
-        within: Definition {
-            module: "模块".to_owned(),
-            name: "f".to_owned(),
-        },
-        steps: Vec::new(),
-        source: Source::Extractor,
-    };
-    let facts = Facts {
-        flows: vec![flow],
-        ..Facts::default()
-    };
-    let linked = Linked {
-        wires: Vec::new(),
-        actors: Vec::new(),
-    };
-    let derived = mechanical(Vec::new(), Vec::new(), Vec::new());
-    let ladder = derive(&id("app"), &derived, &facts, &linked).expect("the ladder derives");
+    let ladder = ladder_of(&[("app", "模块"), ("app", "模块2")]).expect("the ladder derives");
     assert_eq!(
         ladder.components,
-        [Component {
-            id: id("app/component:app"),
-            unit: id("app/unit:app"),
-            modules: ["模块".to_owned()].into(),
-        }]
+        [
+            component("app", "app", &["模块"]),
+            component("app-2", "app", &["模块2"]),
+        ]
     );
 }
 
-/// Two build units with a module of one dotted name each get a component
-/// of their own, which adds its unit's slug, as two units' stores do; a
-/// module of one unit alone keeps its slug.
-#[test]
-fn two_units_with_a_module_of_one_name_get_a_component_each() {
-    let flow = |unit: &str, module: &str| Flow {
+/// The ladder of the system `app` whose only facts are a flow `f` in each
+/// `(unit, module)` of `flows`.
+fn ladder_of(flows: &[(&str, &str)]) -> Result<Ladder, Vec<Diagnostic>> {
+    let flow = |&(unit, module): &(&str, &str)| Flow {
         id: id(&format!("app/unit:{unit}/flow:f")),
         within: Definition {
             module: module.to_owned(),
@@ -1142,11 +1122,7 @@ fn two_units_with_a_module_of_one_name_get_a_component_each() {
         source: Source::Extractor,
     };
     let facts = Facts {
-        flows: vec![
-            flow("a", "app.models"),
-            flow("b", "app.models"),
-            flow("b", "app.api"),
-        ],
+        flows: flows.iter().map(flow).collect(),
         ..Facts::default()
     };
     let linked = Linked {
@@ -1154,20 +1130,78 @@ fn two_units_with_a_module_of_one_name_get_a_component_each() {
         actors: Vec::new(),
     };
     let derived = mechanical(Vec::new(), Vec::new(), Vec::new());
-    let ladder = derive(&id("app"), &derived, &facts, &linked).expect("the ladder derives");
-    let component = |slug: &str, unit: &str, module: &str| Component {
+    derive(&id("app"), &derived, &facts, &linked)
+}
+
+/// The component `app/component:<slug>` of the build unit `app/unit:<unit>`
+/// and `modules`.
+fn component(slug: &str, unit: &str, modules: &[&str]) -> Component {
+    Component {
         id: id(&format!("app/component:{slug}")),
         unit: id(&format!("app/unit:{unit}")),
-        modules: [module.to_owned()].into(),
-    };
+        modules: modules.iter().map(|&module| module.to_owned()).collect(),
+    }
+}
+
+/// Two build units with a module of one dotted name each get a component
+/// of their own, which adds its unit's slug, as two units' stores do; a
+/// module of one unit alone keeps its slug.
+#[test]
+fn two_units_with_a_module_of_one_name_get_a_component_each() {
+    let flows = [("a", "app.models"), ("b", "app.models"), ("b", "app.api")];
+    let ladder = ladder_of(&flows).expect("the ladder derives");
     assert_eq!(
         ladder.components,
         [
-            component("a-app-models", "a", "app.models"),
-            component("app-api", "b", "app.api"),
-            component("b-app-models", "b", "app.models"),
+            component("a-app-models", "a", &["app.models"]),
+            component("app-api", "b", &["app.api"]),
+            component("b-app-models", "b", &["app.models"]),
         ]
     );
+}
+
+/// A component whose ID adds its unit's slug merges with the component of
+/// its unit that already has that ID, as modules whose names give one slug
+/// share it.
+#[test]
+fn a_unit_s_slug_making_its_own_component_s_id_merges_them() {
+    let flows = [
+        ("a", "app.models"),
+        ("a", "a.app.models"),
+        ("b", "app.models"),
+    ];
+    let ladder = ladder_of(&flows).expect("the ladder derives");
+    assert_eq!(
+        ladder.components,
+        [
+            component("a-app-models", "a", &["a.app.models", "app.models"]),
+            component("b-app-models", "b", &["app.models"]),
+        ]
+    );
+}
+
+/// A component whose ID adds its unit's slug and makes another unit's ID
+/// is the error `levels-class-id-taken`, naming both units and their
+/// modules, rather than one ID for two units' boxes.
+#[test]
+fn a_unit_s_slug_making_another_unit_s_component_s_id_is_taken() {
+    let flows = [
+        ("a", "app.models"),
+        ("b", "app.models"),
+        ("c", "a.app.models"),
+    ];
+    let Err(errors) = ladder_of(&flows) else {
+        panic!("two units' components take one ID");
+    };
+    let taken = Diagnostic {
+        id: Some(id("app/component:a-app-models")),
+        code: Code::LevelsClassIdTaken,
+        at: None,
+        message: "the components of app/unit:a (app.models) and app/unit:c (a.app.models) take \
+                  one ID, app/component:a-app-models; rename a module or raise an issue"
+            .to_owned(),
+    };
+    assert_eq!(errors, [taken]);
 }
 
 /// A behavior whose paths fork into `count` moves, each closing a path of
