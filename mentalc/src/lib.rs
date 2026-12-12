@@ -20,6 +20,7 @@ pub mod rounds;
 mod source;
 pub mod stage4;
 mod stage5;
+mod stage6;
 mod store;
 
 use std::ffi::OsString;

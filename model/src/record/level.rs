@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Id;
 use crate::record::fact::Written;
-use crate::record::mechanical::TransitionFrom;
+use crate::record::mechanical::{Behavior, Machine, StandsFor, TransitionFrom};
 
 /// One level of the ladder: one line of `level.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -89,6 +89,41 @@ pub struct Change {
     /// Left out when the write's value is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<Written>,
+}
+
+/// The changes of a move whose nodes are `nodes`, of `behavior`: the
+/// transitions of `machines` whose `by` effect one of those nodes stands
+/// for.
+///
+/// # Panics
+///
+/// If a machine's ID has no parent: a machine lies under its state
+/// variable.
+#[must_use]
+pub fn move_changes(
+    nodes: &BTreeSet<Id>,
+    behavior: &Behavior,
+    machines: &[Machine],
+) -> BTreeSet<Change> {
+    let effects: BTreeSet<&Id> = (behavior.nodes.iter())
+        .filter(|node| nodes.contains(&node.id))
+        .filter_map(|node| match &node.stands_for {
+            StandsFor::Effect(effect) => Some(effect),
+            StandsFor::Site(_) | StandsFor::Obligation(_) | StandsFor::Starts(_) => None,
+        })
+        .collect();
+    (machines.iter())
+        .flat_map(|machine| {
+            let var = (machine.id.parent()).expect("a machine lies under its state variable");
+            (machine.transitions.iter())
+                .filter(|transition| effects.contains(&transition.by))
+                .map(move |transition| Change {
+                    var: var.clone(),
+                    from: transition.from.clone(),
+                    to: transition.to.clone(),
+                })
+        })
+        .collect()
 }
 
 /// The name stage 4 gives a step class, verb first, with what the step

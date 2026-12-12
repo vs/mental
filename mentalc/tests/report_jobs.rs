@@ -229,7 +229,7 @@ fn r1_report_jobs_builds_to_its_reference() {
     warning[config-optional] reports/unit:reports/config:webhook-url: every read of `WEBHOOK_URL` has a default, so the model carries both the case where it is set and the case where it is not; nothing needs fixing
     warning[move-race] reports/worker/beh:generate-report/move:callee-s-commit-0: prediction: the move closing at src/app/tasks.py:32 in generate_report reads Report.status as PENDING and writes RUNNING with nothing in the store to stop another activation, and in between a second activation of generate_report can write RUNNING, and requeue_stuck can write PENDING; lock the rows it reads, or make its write conditional on Report.status
     warning[move-race] reports/worker/beh:requeue-stuck/move:callee-s-commit: prediction: the move closing at src/app/tasks.py:73 in requeue_stuck reads Report.status as PENDING or RUNNING and writes PENDING with nothing in the store to stop another activation, and in between a second activation of requeue_stuck can write PENDING, and generate_report can write DONE, FAILED, PENDING or RUNNING; lock the rows it reads, or make its write conditional on Report.status
-    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6; mechanical model: entities 5, stores 2, ports 16, state variables 2, machines 1, predicates 24, behaviors 6, moves 6, wires 4, actors 3)
+    wrote .mental/ (build units: 1, pins: 40, sites: 140: resolved 28, external 105, unresolved 7; facts: entries 6, effects 27, fields 2, calls 0, configs 4, settings 2, stored 2, obligations 28, flows 6; mechanical model: entities 5, stores 2, ports 16, state variables 2, machines 1, predicates 24, behaviors 6, moves 6, wires 4, actors 3, levels 2, step classes 10)
     stage 4: tasks 60, from the cache 0, calls 60, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
@@ -251,6 +251,8 @@ fn r1_report_jobs_builds_to_its_reference() {
         "store.jsonl",
         "machine.jsonl",
         "wire.jsonl",
+        "level.jsonl",
+        "step_class.jsonl",
     ] {
         assert_eq!(
             written(&dir, &format!("model/{name}")),
@@ -366,6 +368,8 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
         "model/behavior.jsonl",
         "model/move.jsonl",
         "model/wire.jsonl",
+        "model/level.jsonl",
+        "model/step_class.jsonl",
         "model/term.jsonl",
         "anchors.jsonl",
         "diagnostics.jsonl",

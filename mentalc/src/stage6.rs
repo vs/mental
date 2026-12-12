@@ -1,0 +1,156 @@
+//! Stage 6: the ladder of levels (spec 11). An activation class is a
+//! provided port and the moves one path of its behavior closes, in
+//! closing order; the move level's classes are stage 3's moves. Pure, like
+//! stage 5, whose records it reads.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use mental_extract::Mechanical;
+use mental_model::{
+    Behavior, ClassOn, Code, Diagnostic, Id, Kind, Level, LevelKind, Move, StepClass, move_changes,
+    slugify,
+};
+
+use crate::stage4::own_slug;
+use crate::stage5::Linked;
+
+/// The most activation classes one port may have.
+const CAP: usize = 64;
+
+/// The levels and the step classes above the move level.
+pub(crate) struct Ladder {
+    pub(crate) levels: Vec<Level>,
+    pub(crate) classes: Vec<StepClass>,
+}
+
+/// The activation and move levels of the system `system` and the
+/// activation classes of each behavior of `derived`, or an error
+/// `levels-too-many-classes` for each port with more than 64.
+///
+/// # Panics
+///
+/// When a move is in no activation class: every node of a behavior has a
+/// path to its way out, as extract keeps one, so every move lies on a
+/// path.
+pub(crate) fn derive(
+    system: &Id,
+    derived: &Mechanical,
+    _linked: &Linked,
+) -> Result<Ladder, Vec<Diagnostic>> {
+    let level = |kind: &str| {
+        system.child(
+            Kind::Level,
+            &slugify(kind).expect("a level's kind is a slug"),
+        )
+    };
+    let activation = level("activation");
+    let closing: BTreeMap<&Id, &Move> = (derived.moves.iter())
+        .map(|step| (&step.closes, step))
+        .collect();
+    let mut classes = Vec::new();
+    let mut errors = Vec::new();
+    for behavior in &derived.behaviors {
+        let sequences = sequences(behavior, &closing);
+        if sequences.len() > CAP {
+            errors.push(Diagnostic {
+                id: Some(behavior.port.clone()),
+                code: Code::LevelsTooManyClasses,
+                at: None,
+                message: format!(
+                    "its behavior has {} activation classes, one per sequence of moves its \
+                     paths close, over the cap of {CAP}; split the function or raise an issue",
+                    sequences.len()
+                ),
+            });
+            continue;
+        }
+        let entity = (behavior.port.parent()).expect("a port lies under its entity");
+        let entity = own_slug(&entity);
+        let port = own_slug(&behavior.port);
+        for sequence in sequences {
+            let moves: Vec<String> = (sequence.iter())
+                .map(|step| own_slug(&step.id).to_owned())
+                .collect();
+            let moves = if moves.is_empty() {
+                "none".to_owned()
+            } else {
+                moves.join("-")
+            };
+            let slug = slugify(&format!("{entity}-{port}-{moves}"))
+                .expect("slugs joined by `-` make a slug");
+            classes.push(StepClass {
+                id: activation.child(Kind::StepClass, &slug),
+                on: ClassOn::Activation {
+                    port: behavior.port.clone(),
+                },
+                children: sequence.iter().map(|step| step.id.clone()).collect(),
+                changes: (sequence.iter())
+                    .flat_map(|step| move_changes(&step.nodes, behavior, &derived.machines))
+                    .collect(),
+                name: None,
+            });
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let held: BTreeSet<&Id> = classes.iter().flat_map(|class| &class.children).collect();
+    assert!(
+        derived.moves.iter().all(|step| held.contains(&step.id)),
+        "coverage: every move is in an activation class"
+    );
+    let levels = vec![
+        Level {
+            id: activation,
+            kind: LevelKind::Activation,
+            charter: None,
+            support: BTreeSet::new(),
+        },
+        Level {
+            id: level("move"),
+            kind: LevelKind::Move,
+            charter: None,
+            support: BTreeSet::new(),
+        },
+    ];
+    Ok(Ladder { levels, classes })
+}
+
+/// The sequences of moves the paths of `behavior` close, each in closing
+/// order with a move a loop closes again kept at its first close.
+/// `closing` gives the move each closing node closes.
+fn sequences<'a>(
+    behavior: &Behavior,
+    closing: &BTreeMap<&Id, &'a Move>,
+) -> BTreeSet<Vec<&'a Move>> {
+    let mut next: BTreeMap<Option<&Id>, Vec<Option<&Id>>> = BTreeMap::new();
+    for edge in &behavior.edges {
+        next.entry(edge.from.as_ref())
+            .or_default()
+            .push(edge.to.as_ref());
+    }
+    let mut sequences = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut stack: Vec<(Option<&Id>, Vec<&Move>)> = vec![(None, Vec::new())];
+    while let Some((at, closed)) = stack.pop() {
+        for &to in next.get(&at).into_iter().flatten() {
+            let Some(node) = to else {
+                sequences.insert(closed.clone());
+                continue;
+            };
+            let mut closed = closed.clone();
+            if let Some(&step) = closing.get(node)
+                && !closed.contains(&step)
+            {
+                closed.push(step);
+            }
+            if seen.insert((node, closed.clone())) {
+                stack.push((Some(node), closed));
+            }
+        }
+    }
+    sequences
+}
+
+#[cfg(test)]
+mod tests;

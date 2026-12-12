@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use serde::de::DeserializeOwned;
 
 use super::*;
-use crate::{Definition, jsonl};
+use crate::{Definition, Transition, jsonl};
 
 const CALL: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
 
@@ -157,4 +157,82 @@ fn step_class_round_trips() {
             "\n",
         ),
     );
+}
+
+/// A move's changes are the transitions, of every machine, that the write
+/// or insert of one of its nodes makes; a node that stands for no effect,
+/// or a node outside the move, adds none.
+#[test]
+fn move_changes_takes_the_transitions_its_effects_make() {
+    let behavior: Behavior = serde_json::from_value(serde_json::json!({
+        "id": "app/worker/beh:work",
+        "port": "app/worker/port:work",
+        "nodes": [
+            {"id": "app/worker/beh:work/n:condition-a", "kind": "condition", "obligation": "app/unit:app/ob:condition-a"},
+            {"id": "app/worker/beh:work/n:write-a", "kind": "write", "effect": "app/unit:app/effect:write-a"},
+            {"id": "app/worker/beh:work/n:write-b", "kind": "write", "effect": "app/unit:app/effect:write-b"},
+            {"id": "app/worker/beh:work/n:callee-commit", "kind": "flush", "effect": "app/unit:app/effect:callee-commit"},
+        ],
+        "edges": [{"to": "app/worker/beh:work/n:condition-a"}],
+    }))
+    .expect("the test's behavior reads");
+    let status = id("app/db/store:job/var:status");
+    let owner = id("app/db/store:job/var:owner");
+    let transition = |from, to, by: &str| Transition {
+        from,
+        to,
+        by: id(by),
+    };
+    let machines = [
+        Machine {
+            id: id("app/db/store:job/var:status/machine:status"),
+            transitions: BTreeSet::from([
+                transition(
+                    TransitionFrom::None,
+                    Some(status_of("PENDING")),
+                    "app/unit:app/effect:write-a",
+                ),
+                transition(
+                    TransitionFrom::Value(status_of("PENDING")),
+                    Some(status_of("DONE")),
+                    "app/unit:app/effect:write-b",
+                ),
+            ]),
+        },
+        Machine {
+            id: id("app/db/store:job/var:owner/machine:owner"),
+            transitions: BTreeSet::from([transition(
+                TransitionFrom::Any,
+                None,
+                "app/unit:app/effect:write-a",
+            )]),
+        },
+    ];
+    let nodes = BTreeSet::from([
+        id("app/worker/beh:work/n:condition-a"),
+        id("app/worker/beh:work/n:write-a"),
+        id("app/worker/beh:work/n:callee-commit"),
+    ]);
+    assert_eq!(
+        move_changes(&nodes, &behavior, &machines),
+        BTreeSet::from([
+            Change {
+                var: status,
+                from: TransitionFrom::None,
+                to: Some(status_of("PENDING")),
+            },
+            Change {
+                var: owner,
+                from: TransitionFrom::Any,
+                to: None,
+            },
+        ])
+    );
+}
+
+fn status_of(name: &str) -> Written {
+    Written::Member(Definition {
+        module: "app.models".to_owned(),
+        name: format!("JobStatus.{name}"),
+    })
 }

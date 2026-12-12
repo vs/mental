@@ -1,6 +1,7 @@
 //! `mentalc build` and `mentalc task` as a user runs them: the real binary on a copy of a
 //! project, with its exit code, its output and the files it writes.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -50,7 +51,7 @@ fn install(dir: &TempDir, dist: &str, files: &[(&str, &str)]) {
 }
 
 /// Every file a build with every stage writes.
-const FILES: [&str; 27] = [
+const FILES: [&str; 29] = [
     "model/format.json",
     "model/build_unit.jsonl",
     "model/pin.jsonl",
@@ -74,6 +75,8 @@ const FILES: [&str; 27] = [
     "model/behavior.jsonl",
     "model/move.jsonl",
     "model/wire.jsonl",
+    "model/level.jsonl",
+    "model/step_class.jsonl",
     "model/term.jsonl",
     "anchors.jsonl",
     "diagnostics.jsonl",
@@ -159,7 +162,7 @@ fn build_with_an_environment_runs_every_stage() {
     success: true
     exit_code: 0
     ----- stdout -----
-    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0, wires 0, actors 0)
+    wrote .mental/ (build units: 1, pins: 40, sites: 0: resolved 0, external 0, unresolved 0; facts: entries 0, effects 0, fields 0, calls 0, configs 0, settings 0, stored 0, obligations 0, flows 0; mechanical model: entities 0, stores 0, ports 0, state variables 0, machines 0, predicates 0, behaviors 0, moves 0, wires 0, actors 0, levels 2, step classes 0)
     stage 4: tasks 0, from the cache 0, calls 0, repairs 0, tokens 0, cost $0.00
 
     ----- stderr -----
@@ -186,7 +189,7 @@ fn a_gap_in_the_build_model_stops_before_the_sites() {
     assert!(mentalc(&dir, &["build"]).status().unwrap().success());
     fs::remove_dir_all(dir.path().join(".venv")).unwrap();
     assert_eq!(mentalc(&dir, &["build"]).status().unwrap().code(), Some(1));
-    let left: Vec<&str> = FILES[3..24]
+    let left: Vec<&str> = FILES[3..26]
         .iter()
         .copied()
         .chain(["resolution.json"])
@@ -735,7 +738,7 @@ fn a_gap_in_the_facts_stops_before_stage_three() {
         .collect();
     assert_eq!(
         left,
-        [&FILES[..14], &FILES[24..]].concat(),
+        [&FILES[..14], &FILES[26..]].concat(),
         "stage 2's files stay"
     );
 }
@@ -1245,6 +1248,52 @@ fn a_stored_class_takes_the_databases_default_level() {
          \"name\":{\"text\":\"Commit the job\",\
          \"call\":\"5302bdfb020473693fdb479f340e0200ac9ba15d3dc69e30813e158030f91d49\"}}\n"
     );
+}
+
+/// A command with seven commits, each of which a path may skip, has 128
+/// sequences of moves, over the cap of 64 activation classes: the build
+/// fails before stage 4, and an earlier build's levels and step classes
+/// go.
+#[test]
+fn a_port_over_the_class_cap_fails_the_build_and_writes_no_levels() {
+    let dir = storing_job();
+    assert!(mentalc(&dir, &REPLAY).status().unwrap().success());
+    assert!(written(&dir, "model/step_class.jsonl").contains("reports/command/port:run"));
+    let stores = (0..7).fold(String::new(), |mut stores, index| {
+        writeln!(
+            stores,
+            "    if flags[{index}]:\n        job.status = \"{index}\"\n        s.commit()"
+        )
+        .expect("a `String` takes any text");
+        stores
+    });
+    fs::write(
+        dir.path().join("src/main.py"),
+        "from click.core import Group\n\
+         from sqlalchemy.orm.decl_api import declarative_base\n\
+         from sqlalchemy.orm.session import Session\n\
+         from sqlalchemy.sql.schema import Column\n\n\
+         Base = declarative_base()\n\n\n\
+         class Job(Base):\n    __tablename__ = \"job\"\n    id = Column(primary_key=True)\n    \
+         status = Column()\n\n\n\
+         grp = Group()\n\n\n\
+         @grp.command()\ndef run(flags: list[bool]):\n    s = Session()\n    job: Job = s.get(Job, 1)\n"
+            .to_owned()
+            + &stores,
+    )
+    .expect("`src/` is writable");
+    assert_cmd_snapshot!(mentalc(&dir, &REPLAY), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    error[levels-too-many-classes] reports/command/port:run: its behavior has 128 activation classes, one per sequence of moves its paths close, over the cap of 64; split the function or raise an issue
+    wrote .mental/ (build units: 1, pins: 40, sites: 27: resolved 9, external 18, unresolved 0; facts: entries 1, effects 15, fields 0, calls 0, configs 0, settings 0, stored 1, obligations 7, flows 1; mechanical model: entities 2, stores 1, ports 2, state variables 0, machines 0, predicates 7, behaviors 1, moves 7, wires 0, actors 1, levels 0, step classes 0)
+
+    ----- stderr -----
+    ");
+    for path in ["model/level.jsonl", "model/step_class.jsonl"] {
+        assert!(!dir.path().join(".mental").join(path).exists(), "{path}");
+    }
 }
 
 /// A summary that fails its checks four times fails the build: the stage

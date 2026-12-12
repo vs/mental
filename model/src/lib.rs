@@ -25,6 +25,6 @@ pub use record::{
     Rule, RuleKind, Runs, Selector, SelectorError, Setting, SettingValue, Site, SiteKind, Slot,
     Source, StandsFor, StateVar, Step, StepClass, StepName, Store, Stored, StoredField, Summary,
     SummaryCase, Symbol, Term, Test, Touched, Transition, TransitionFrom, Unit, Verdict, VersionBy,
-    When, Wire, Written,
+    When, Wire, Written, move_changes,
 };
 pub use report::{Resolution, Tally};

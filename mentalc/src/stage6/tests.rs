@@ -1,0 +1,286 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use mental_extract::Mechanical;
+use mental_model::{
+    Behavior, Change, ClassOn, Code, Definition, Id, Machine, Move, StepClass, Transition,
+    TransitionFrom, Written, jsonl,
+};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
+
+use super::{Ladder, derive};
+use crate::stage5::Linked;
+
+const BEHAVIOR: &str = "app/worker/beh:work";
+const PORT: &str = "app/worker/port:work";
+const LEVEL: &str = "app/level:activation/class:worker-work";
+
+fn id(text: &str) -> Id {
+    Id::parse(text).expect("the test's IDs are valid")
+}
+
+fn node(slug: &str) -> String {
+    format!("{BEHAVIOR}/n:{slug}")
+}
+
+fn effect(slug: &str) -> String {
+    format!("app/unit:app/effect:{slug}")
+}
+
+/// The behavior of [`PORT`] whose nodes are `slugs`, each the flush of its
+/// own effect, joined by `edges`, where `""` stands for the way in or out.
+fn behavior(slugs: &[&str], edges: &[(&str, &str)]) -> Behavior {
+    let nodes: Vec<_> = (slugs.iter())
+        .map(|slug| json!({"id": node(slug), "kind": "flush", "effect": effect(slug)}))
+        .collect();
+    let end = |slug: &str| (!slug.is_empty()).then(|| node(slug));
+    let edges: Vec<_> = (edges.iter())
+        .map(|(from, to)| json!({"from": end(from), "to": end(to)}))
+        .collect();
+    serde_json::from_value(json!({"id": BEHAVIOR, "port": PORT, "nodes": nodes, "edges": edges}))
+        .expect("the test's behavior reads")
+}
+
+/// The move that closes at the node `slug` and holds only it.
+fn closing(slug: &str) -> Move {
+    serde_json::from_value(json!({
+        "id": format!("{BEHAVIOR}/move:{slug}"),
+        "closes": node(slug),
+        "nodes": [node(slug)],
+        "verdict": "atomic",
+        "evidence": [{"isolation": {
+            "level": "read-committed",
+            "from": {"default": "app/unit:app/rule:read-committed"},
+        }}],
+    }))
+    .expect("the test's move reads")
+}
+
+fn mechanical(behaviors: Vec<Behavior>, moves: Vec<Move>, machines: Vec<Machine>) -> Mechanical {
+    Mechanical {
+        entities: Vec::new(),
+        stores: Vec::new(),
+        ports: Vec::new(),
+        state_vars: Vec::new(),
+        machines,
+        predicates: Vec::new(),
+        behaviors,
+        moves,
+        anchors: Vec::new(),
+    }
+}
+
+fn ladder(derived: &Mechanical) -> Ladder {
+    let linked = Linked {
+        wires: Vec::new(),
+        actors: Vec::new(),
+    };
+    derive(&id("app"), derived, &linked).expect("the ladder derives")
+}
+
+fn class_ids(ladder: &Ladder) -> BTreeSet<&str> {
+    ladder
+        .classes
+        .iter()
+        .map(|class| class.id.as_str())
+        .collect()
+}
+
+fn pending() -> Written {
+    Written::Member(Definition {
+        module: "app.models".to_owned(),
+        name: "JobStatus.PENDING".to_owned(),
+    })
+}
+
+/// One path closes `a`, one `a` then `b`, and one nothing: three classes,
+/// each with its moves in closing order and the changes they make, under
+/// the activation level, beside the move level.
+#[test]
+fn paths_closing_a_then_a_b_then_none_make_three_classes() {
+    let derived = mechanical(
+        vec![behavior(
+            &["fork", "a", "b"],
+            &[
+                ("", "fork"),
+                ("fork", ""),
+                ("fork", "a"),
+                ("a", ""),
+                ("a", "b"),
+                ("b", ""),
+            ],
+        )],
+        vec![closing("a"), closing("b")],
+        vec![Machine {
+            id: id("app/db/store:job/var:status/machine:status"),
+            transitions: BTreeSet::from([Transition {
+                from: TransitionFrom::None,
+                to: Some(pending()),
+                by: id(&effect("a")),
+            }]),
+        }],
+    );
+    let ladder = ladder(&derived);
+    let levels: Vec<&str> = ladder
+        .levels
+        .iter()
+        .map(|level| level.id.as_str())
+        .collect();
+    assert_eq!(levels, ["app/level:activation", "app/level:move"]);
+    let inserted = BTreeSet::from([Change {
+        var: id("app/db/store:job/var:status"),
+        from: TransitionFrom::None,
+        to: Some(pending()),
+    }]);
+    let class = |slug: &str, moves: &[&str], changes: &BTreeSet<Change>| StepClass {
+        id: id(&format!("{LEVEL}-{slug}")),
+        on: ClassOn::Activation { port: id(PORT) },
+        children: (moves.iter())
+            .map(|slug| id(&format!("{BEHAVIOR}/move:{slug}")))
+            .collect(),
+        changes: changes.clone(),
+        name: None,
+    };
+    assert_eq!(
+        jsonl::write(&ladder.classes),
+        jsonl::write(&[
+            class("a", &["a"], &inserted),
+            class("a-b", &["a", "b"], &inserted),
+            class("none", &[], &BTreeSet::new()),
+        ])
+    );
+}
+
+/// A loop that closes `a` on every turn closes it once per class: the
+/// path that turns twice is the class of the path that turns once.
+#[test]
+fn a_loop_around_a_move_counts_it_once() {
+    let derived = mechanical(
+        vec![behavior(
+            &["loop", "a"],
+            &[("", "loop"), ("loop", "a"), ("a", "loop"), ("loop", "")],
+        )],
+        vec![closing("a")],
+        Vec::new(),
+    );
+    assert_eq!(
+        class_ids(&ladder(&derived)),
+        BTreeSet::from([
+            "app/level:activation/class:worker-work-a",
+            "app/level:activation/class:worker-work-none",
+        ])
+    );
+}
+
+fn reference<T: DeserializeOwned + Serialize + Ord>(name: &str) -> Vec<T> {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs/model");
+    let text = fs::read_to_string(model.join(name)).expect("the reference has the file");
+    jsonl::read(&text).expect("the reference's files are canonical")
+}
+
+/// report-jobs' stage 3 records, as its reference holds them.
+fn report_jobs() -> Mechanical {
+    mechanical(
+        reference("behavior.jsonl"),
+        reference("move.jsonl"),
+        reference("machine.jsonl"),
+    )
+}
+
+fn report_jobs_ladder() -> Ladder {
+    let linked = Linked {
+        wires: reference("wire.jsonl"),
+        actors: Vec::new(),
+    };
+    derive(&id("reports"), &report_jobs(), &linked).expect("report-jobs' ladder derives")
+}
+
+/// `generate_report`'s summary has 12 cases, which differ by what changes
+/// no state; its classes are its sequences of moves, as the reference
+/// writes them.
+#[test]
+fn generate_report_s_cases_make_one_class_per_move_sequence() {
+    let port = id("reports/worker/port:generate-report");
+    let on_port = |classes: Vec<StepClass>| -> Vec<StepClass> {
+        (classes.into_iter())
+            .filter(|class| class.on == ClassOn::Activation { port: port.clone() })
+            .collect()
+    };
+    let derived = on_port(report_jobs_ladder().classes);
+    let expected = on_port(reference("step_class.jsonl"));
+    assert_eq!(jsonl::write(&derived), jsonl::write(&expected));
+    let behaviors: Vec<Behavior> = reference("behavior.jsonl");
+    let generate = (behaviors.iter())
+        .find(|behavior| behavior.port == port)
+        .expect("report-jobs has generate_report");
+    let cases = generate
+        .summary
+        .as_ref()
+        .expect("the reference is named")
+        .cases
+        .len();
+    assert_eq!((expected.len(), cases), (3, 12));
+}
+
+/// Every level and class of report-jobs is the reference's.
+#[test]
+fn report_jobs_derives_its_reference_ladder() {
+    let ladder = report_jobs_ladder();
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/report-jobs/model");
+    let text = |name: &str| fs::read_to_string(model.join(name)).expect("the reference has it");
+    assert_eq!(jsonl::write(&ladder.levels), text("level.jsonl"));
+    assert_eq!(jsonl::write(&ladder.classes), text("step_class.jsonl"));
+}
+
+/// A behavior whose paths fork into `count` moves, each closing a path of
+/// its own: `count` classes.
+fn fan(count: usize) -> Mechanical {
+    let moves: Vec<String> = (0..count).map(|index| format!("m{index}")).collect();
+    let mut slugs: Vec<&str> = vec!["fork"];
+    slugs.extend(moves.iter().map(String::as_str));
+    let mut edges: Vec<(&str, &str)> = vec![("", "fork")];
+    for slug in &moves {
+        edges.extend([("fork", slug.as_str()), (slug.as_str(), "")]);
+    }
+    mechanical(
+        vec![behavior(&slugs, &edges)],
+        moves.iter().map(|slug| closing(slug)).collect(),
+        Vec::new(),
+    )
+}
+
+#[test]
+fn a_port_with_63_or_64_classes_builds() {
+    for count in [63, 64] {
+        assert_eq!(ladder(&fan(count)).classes.len(), count);
+    }
+}
+
+#[test]
+fn a_port_with_65_classes_fails() {
+    let linked = Linked {
+        wires: Vec::new(),
+        actors: Vec::new(),
+    };
+    let Err(errors) = derive(&id("app"), &fan(65), &linked) else {
+        panic!("65 classes are over the cap");
+    };
+    let [error] = errors.as_slice() else {
+        panic!("one error per port over the cap, not {errors:?}");
+    };
+    assert_eq!(
+        (error.id.as_ref(), error.code),
+        (Some(&id(PORT)), Code::LevelsTooManyClasses)
+    );
+    assert!(
+        error.message.contains("65")
+            && error
+                .message
+                .contains("split the function or raise an issue"),
+        "{}",
+        error.message
+    );
+}
