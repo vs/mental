@@ -56,7 +56,9 @@ pub struct StepClass {
     pub on: ClassOn,
     /// The step map: the classes of the level below that make up this
     /// one, `move` IDs in closing order for an activation, and sorted
-    /// `step_class` IDs otherwise.
+    /// `step_class` IDs otherwise; an activation that closes no move has
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Id>,
     /// The upper-state transitions its lower steps may make.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

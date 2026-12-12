@@ -147,7 +147,7 @@ fn step_class_round_trips() {
     round_trip(
         &records,
         concat!(
-            r#"{"id":"reports/level:activation/class:api-get-report-none","on":{"activation":{"port":"reports/api/port:get-report"}},"children":[]}"#,
+            r#"{"id":"reports/level:activation/class:api-get-report-none","on":{"activation":{"port":"reports/api/port:get-report"}}}"#,
             "\n",
             r#"{"id":"reports/level:activation/class:worker-generate-report-callee-s-commit-0-callee-s-commit-2","on":{"activation":{"port":"reports/worker/port:generate-report"}},"children":["reports/worker/beh:generate-report/move:callee-s-commit-0","reports/worker/beh:generate-report/move:callee-s-commit-2"]}"#,
             "\n",
