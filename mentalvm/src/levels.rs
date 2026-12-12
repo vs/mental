@@ -220,9 +220,12 @@ pub(crate) fn run_check(program: &Program, step: &Step) -> Option<Breach> {
     }
     let activation = (step.activation.as_ref()).expect("only an activation's step commits");
     let ladder = &program.ladder;
+    let made: Vec<(Change, Vec<&Move>)> = (made.into_iter())
+        .map(|(change, by)| (change, moves_of(ladder, &activation.port, by)))
+        .collect();
     for &level in &ladder.kinds {
-        for (change, by) in &made {
-            let holders = holders(ladder, level, activation, by);
+        for (change, moves) in &made {
+            let holders = holders(ladder, level, activation, moves);
             let Some((class, _)) = holders.first() else {
                 continue;
             };
@@ -269,33 +272,31 @@ fn transitions<'a>(program: &Program, step: &'a Step) -> Vec<(Change, &'a Id)> {
         .collect()
 }
 
-/// The classes at `level` a transition of `activation` that the write
-/// effect `by` made can belong to, with their changes.
+/// The classes at `level` a transition of `activation` can belong to, with
+/// their changes, where `moves` are the moves holding the write that made
+/// it.
 fn holders<'a>(
     ladder: &'a Ladder,
     level: LevelKind,
     activation: &'a ActivationId,
-    by: &Id,
+    moves: &[&'a Move],
 ) -> Vec<(&'a Id, &'a BTreeSet<Change>)> {
     let of = |class: &'a StepClass| (&class.id, &class.changes);
     match level {
-        LevelKind::Move => (moves_of(ladder, &activation.port, by).into_iter())
+        LevelKind::Move => (moves.iter())
             .map(|step| {
                 let changes = (ladder.move_changes.get(&step.id))
                     .expect("load gives the ladder each move's changes");
                 (&step.id, changes)
             })
             .collect(),
-        LevelKind::Activation => {
-            let moves = moves_of(ladder, &activation.port, by);
-            (ladder.classes.iter())
-                .filter(|class| {
-                    matches!(&class.on, ClassOn::Activation { port } if *port == activation.port)
-                        && moves.iter().any(|step| class.children.contains(&step.id))
-                })
-                .map(of)
-                .collect()
-        }
+        LevelKind::Activation => (ladder.classes.iter())
+            .filter(|class| {
+                matches!(&class.on, ClassOn::Activation { port } if *port == activation.port)
+                    && moves.iter().any(|step| class.children.contains(&step.id))
+            })
+            .map(of)
+            .collect(),
         LevelKind::Goal => (goal_of(ladder, root(&activation.message)).into_iter())
             .map(of)
             .collect(),
