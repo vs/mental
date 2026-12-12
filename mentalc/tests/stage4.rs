@@ -177,13 +177,15 @@ fn barrier() -> BTreeSet<String> {
 /// default split.
 fn stage(derived: &Mechanical) -> Stage4 {
     let readme = fs::read_to_string(example().join("README.md")).expect("report-jobs has one");
-    let split = (components().into_iter()).filter_map(|r| match r.kind {
-        EntityKind::Component { unit, modules } => Some(Component {
+    let split = (components().into_iter()).map(|r| {
+        let EntityKind::Component { unit, modules } = r.kind else {
+            panic!("components() holds only components");
+        };
+        Component {
             id: r.id,
             unit,
             modules,
-        }),
-        _ => None,
+        }
     });
     let ladder = Ladder {
         levels: levels(derived),
