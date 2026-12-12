@@ -1,6 +1,9 @@
 //! R6 on report-jobs (F13): `mentalvm search` finds the claim race and the
 //! lost update, the claim fix leaves only the lost update, and both fixes
-//! leave none, within the acceptance bounds. Each test copies report-jobs,
+//! leave none, within the acceptance bounds. R7 on report-jobs (F16): each
+//! claim witness, replayed at the goal level, shows the client's request
+//! delivered twice and fails the run check, with the claim's cause at the
+//! move level, while the map check passes. Each test copies report-jobs,
 //! fixes the copy's code, builds it with the `mentalc` binary beside this
 //! test's own and searches it. The copies link report-jobs' environment,
 //! which `uv sync` makes, so these tests run when `RUN_SLOW_TESTS` is set
@@ -381,4 +384,71 @@ fn r6_both_fixes_are_clean() {
                   --activations-per-port 2 --duplicates 1 --preemptions 1 --turns 1 --retries 1 ";
     assert!(stdout.starts_with(bounds), "{stdout}");
     assert!(stdout.ends_with("\nnone within these bounds\n"), "{stdout}");
+}
+
+#[test]
+fn r7_claim_race_shows_at_the_goal_level() {
+    let Some(venv) = environment() else {
+        return;
+    };
+    let _turn = SEARCHING.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = built(&venv, &[], |_| ());
+    let stdout = searched(&dir, 1);
+    let claims: Vec<(&str, &str)> = (violations(&stdout).into_iter())
+        .filter(|(violation, _)| violation.ends_with("-status-0"))
+        .collect();
+    assert_eq!(claims.len(), 3, "{stdout}");
+
+    for (violation, witness) in claims {
+        let replayed = mentalvm(dir.path(), &["replay", witness, "--level", "goal"]);
+
+        assert_eq!(replayed.status.code(), Some(1), "{replayed:?}");
+        let folded = String::from_utf8(replayed.stdout).unwrap();
+        let transition = (violation.strip_prefix("illegal write "))
+            .and_then(|rest| rest.split_once(" by "))
+            .map(|(transition, _)| transition)
+            .expect("an illegal write names its transition");
+        assert!(
+            [
+                "status DONE->RUNNING",
+                "status RUNNING->RUNNING",
+                "status FAILED->RUNNING"
+            ]
+            .contains(&transition),
+            "{violation}"
+        );
+        let mut lines = folded.lines();
+        let goal = lines.next().unwrap_or_default();
+        assert!(
+            goal.starts_with(
+                r#"goal g1 client-api-create-report "Request a report": deliveries: 2; "#
+            ) && goal.ends_with(&format!(", {transition}")),
+            "{folded}"
+        );
+        let breach = lines.next().unwrap_or_default();
+        assert!(
+            breach.starts_with("  step ")
+                && breach.contains(&format!(" fails the run check: {transition} is in no ")),
+            "{folded}"
+        );
+        let claims: Vec<&str> = lines
+            .filter(|line| {
+                line.starts_with("    move ")
+                    && line.contains(r#" callee-s-commit-0 "Claim a pending report as running": "#)
+            })
+            .collect();
+        let overwritten = (claims.iter()).position(|claim| claim.contains(" read->overwrite "));
+        let breaking =
+            (claims.iter()).position(|claim| claim.contains(&format!("; {transition} <- ")));
+        assert!(
+            overwritten
+                .zip(breaking)
+                .is_some_and(|(one, other)| one != other),
+            "{folded}"
+        );
+    }
+    let checked = mentalvm(dir.path(), &["check"]);
+    let stdout = String::from_utf8(checked.stdout).unwrap();
+    assert_eq!(checked.status.code(), Some(0), "{stdout}");
+    assert!(stdout.ends_with("\nthe map check passes\n"), "{stdout}");
 }
