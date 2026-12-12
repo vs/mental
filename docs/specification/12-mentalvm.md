@@ -68,6 +68,15 @@ Every result states its extent: the bounds it held within, and the assumptions i
 
 A **run file** is small JSON: the model's hash, the binding, the bounds, the schedule and the result, all by full ID. The trace is recomputed from it. A **trace** is one step per line: its kind, activation, instance, node, the state it reads and writes as classes, the steps that caused it, and per upper level the step class it belongs to. The causes are typed: program order (`order`), `send->receive`, `write->read`, `write->write` and a read to the write that overwrites it (`read->overwrite`). Causes make the trace a partial order (F-Z7).
 
+A line's tags close it, after two spaces, from the top level down: `[outcome …; goal …; activation …; move …]`. A class shows as its slug, several classes are joined by `|`, `not shown` stands where no class fits, and a level the model lacks is left out. In report-jobs, the first commit of a report ends with `[outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]`; a model with no goal or outcome level ends its start step with `[activation api-poll-none; move not shown]`.
+
+- **Move:** a step joins the move of its activation that closes next among the moves whose nodes hold it, or all of them when the trace ends first. A step at a node no move holds, as an activation's start, is `not shown`.
+- **Activation:** an ended activation takes the class whose moves are the ones it closed, support left out, in the class's order. One still open when the trace ends takes every class of its port that holds each move it closed and whose other moves close at nodes a path from its current node reaches. Holding is the test, not a class whose moves start with the ones closed: in a loop, a class lists its moves in the order their nodes stand, which need not be the order this activation closed them. A redelivery belongs to no activation and is `not shown`.
+- **Goal:** an activation joins the goal of the actor's request at the root of the messages that led to it, classed by the actor and the port.
+- **Outcome:** a goal instance takes the outcome classes over its goal class until a commit writes the rest state of one, and that one from then on.
+
+`mentalvm` refuses a model whose levels do not hold together, with exit 2, naming the file, line and field: a class's subject or child that does not resolve, a level whose ID names another kind, support off the move level, a goal's or outcome's children out of order, and a move a path from its behavior's start reaches that neither an activation class nor the support list names.
+
 ## 12.7 Commands
 
 Each command runs in the project's root and reads the model `mentalc build` wrote to `.mental/model/`.

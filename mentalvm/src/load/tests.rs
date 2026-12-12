@@ -25,6 +25,10 @@ const REPORT_JOBS: &[(&str, &str)] = &[
         include_str!("../../../examples/report-jobs/model/field.jsonl"),
     ),
     (
+        LEVEL,
+        include_str!("../../../examples/report-jobs/model/level.jsonl"),
+    ),
+    (
         MACHINE,
         include_str!("../../../examples/report-jobs/model/machine.jsonl"),
     ),
@@ -51,6 +55,10 @@ const REPORT_JOBS: &[(&str, &str)] = &[
     (
         STATE_VAR,
         include_str!("../../../examples/report-jobs/model/state_var.jsonl"),
+    ),
+    (
+        STEP_CLASS,
+        include_str!("../../../examples/report-jobs/model/step_class.jsonl"),
     ),
     (
         STORE,
@@ -462,6 +470,162 @@ fn replace_on(files: &mut ModelFiles, file: &str, marker: &str, from: &str, to: 
     lines[at] = lines[at].replacen(from, to, 1);
     *text = lines.join("\n") + "\n";
     at + 1
+}
+
+/// A reference of the ladder replaced to resolve to nothing: the file, the
+/// text replaced, its replacement and the field the refusal names.
+const DANGLING_RUNGS: &[(&str, &str, &str, &str)] = &[
+    (
+        STEP_CLASS,
+        "\"children\":[\"reports/api/beh:create-report/move:callee-s-commit\"]",
+        "\"children\":[\"reports/api/beh:create-report/move:gone\"]",
+        "children",
+    ),
+    (
+        STEP_CLASS,
+        "\"children\":[\"reports/level:activation/class:api-get-report-none\"]",
+        "\"children\":[\"reports/level:activation/class:gone\"]",
+        "children",
+    ),
+    (
+        STEP_CLASS,
+        "\"activation\":{\"port\":\"reports/api/port:get-report\"}",
+        "\"activation\":{\"port\":\"reports/api/port:gone\"}",
+        "on.activation.port",
+    ),
+    (
+        STEP_CLASS,
+        "\"actor\":\"reports/actor:operator\"",
+        "\"actor\":\"reports/actor:gone\"",
+        "on.goal.actor",
+    ),
+    (
+        STEP_CLASS,
+        "\"actor\":\"reports/actor:operator\",\"port\":\"reports/command/port:retry\"",
+        "\"actor\":\"reports/actor:operator\",\"port\":\"reports/api/port:get-report\"",
+        "on.goal.port",
+    ),
+    (
+        STEP_CLASS,
+        "\"var\":\"reports/db/store:report/var:status\",\"state\":{\"member\":{\"module\":\"app.models\",\"name\":\"ReportStatus.FAILED\"}}",
+        "\"var\":\"reports/db/store:report/var:gone\",\"state\":{\"member\":{\"module\":\"app.models\",\"name\":\"ReportStatus.FAILED\"}}",
+        "on.outcome.var",
+    ),
+    (
+        MOVE,
+        "\"id\":\"reports/api/beh:create-report/move:callee-s-commit\"",
+        "\"id\":\"reports/api/beh:gone/move:callee-s-commit\"",
+        "id",
+    ),
+    (
+        MOVE,
+        "\"closes\":\"reports/api/beh:create-report/n:callee-s-commit\"",
+        "\"closes\":\"reports/api/beh:create-report/n:gone\"",
+        "closes",
+    ),
+];
+
+#[test]
+fn load_refuses_each_dangling_reference_of_the_ladder() {
+    for &(file, from, to, field) in DANGLING_RUNGS {
+        let mut files = report_jobs();
+        let line = replace(&mut files, file, from, to);
+
+        let error = refusal(&files);
+
+        assert_rebuild(&error, file, Some(line), Some(field));
+        assert!(error.problem.contains("is not"), "{error}");
+    }
+}
+
+#[test]
+fn load_refuses_a_reached_move_no_class_or_support_names() {
+    let mut files = report_jobs();
+    let child = ",\"children\":[\"reports/api/beh:create-report/move:callee-s-commit\"]";
+    replace(&mut files, STEP_CLASS, child, "");
+
+    let error = refusal(&files);
+
+    let move_level = line_of(&files, LEVEL, "\"id\":\"reports/level:move\"");
+    assert_rebuild(&error, LEVEL, Some(move_level), Some("support"));
+    assert!(
+        error
+            .problem
+            .contains("`reports/api/beh:create-report/move:callee-s-commit`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn load_accepts_a_move_no_path_reaches_that_nothing_names() {
+    let mut files = report_jobs();
+    let flush = "\"to\":\"reports/worker/beh:requeue-stuck/n:callee-s-commit\",\"when\":\"done\"";
+    let past = "\"to\":\"reports/worker/beh:requeue-stuck/n:loop-for-report-in-stuck-1\",\"when\":\"done\"";
+    replace(&mut files, BEHAVIOR, flush, past);
+    let child = ",\"children\":[\"reports/worker/beh:requeue-stuck/move:callee-s-commit\"]";
+    replace(&mut files, STEP_CLASS, child, "");
+
+    load(&files).unwrap();
+}
+
+#[test]
+fn load_refuses_support_off_the_move_level() {
+    let mut files = report_jobs();
+    let call = "1c6b188c772bcc85ea4852da24f7335d052254e12cdf91bc56c72e400b3d4cf8\"}}";
+    let support = "1c6b188c772bcc85ea4852da24f7335d052254e12cdf91bc56c72e400b3d4cf8\"},\
+                   \"support\":[\"reports/api/beh:create-report/move:callee-s-commit\"]}";
+    let line = replace(&mut files, LEVEL, call, support);
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, LEVEL, Some(line), Some("support"));
+    assert!(error.problem.contains("only the move level"), "{error}");
+}
+
+#[test]
+fn load_refuses_a_level_whose_id_names_another_kind() {
+    let mut files = report_jobs();
+    let level = "\"id\":\"reports/level:activation\",\"kind\":\"activation\"";
+    let other = "\"id\":\"reports/level:activation\",\"kind\":\"goal\"";
+    let line = replace(&mut files, LEVEL, level, other);
+
+    let error = refusal(&files);
+
+    assert_rebuild(&error, LEVEL, Some(line), Some("kind"));
+    assert!(error.problem.contains("has the kind `goal`"), "{error}");
+}
+
+#[test]
+fn load_refuses_goal_or_outcome_children_out_of_order_or_twice() {
+    let goal = "reports/level:goal/class:client-api-create-report";
+    let clock = "reports/level:goal/class:clock-scheduler-requeue-stuck";
+    let none = "reports/level:activation/class:api-get-report-none";
+    let cases = [
+        (
+            "\"id\":\"reports/level:goal/class:client-api-get-report\"",
+            format!("[\"{none}\"]"),
+            format!("[\"{none}\",\"{none}\"]"),
+        ),
+        (
+            "\"id\":\"reports/level:outcome/class:report-status-done\"",
+            format!("[\"{goal}\",\"{clock}\""),
+            format!("[\"{clock}\",\"{goal}\""),
+        ),
+    ];
+    for (marker, from, to) in cases {
+        let mut files = report_jobs();
+        let line = replace_on(&mut files, STEP_CLASS, marker, &from, &to);
+
+        let error = refusal(&files);
+
+        assert_rebuild(&error, STEP_CLASS, Some(line), Some("children"));
+        assert!(
+            error
+                .problem
+                .contains("out of order or list one class twice"),
+            "{error}"
+        );
+    }
 }
 
 /// Every node of every behavior `files` load to.

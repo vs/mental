@@ -392,3 +392,36 @@ fn reachable_takes_the_node_and_what_its_edges_lead_to() {
     assert_eq!(reached(Some("b")), ["b"]);
     assert_eq!(reached(Some("side")), ["b", "side"]);
 }
+
+/// An open activation can become a class that holds every move it closed
+/// and whose other moves close ahead of it: in a loop, a move the class
+/// lists first can still close on a later turn.
+#[test]
+fn can_become_holds_the_closed_moves_and_reaches_the_others() {
+    let behavior = work(
+        &["loop", "a", "b", "after"],
+        &[
+            ("", "loop"),
+            ("loop", "a"),
+            ("a", "loop"),
+            ("loop", "b"),
+            ("b", "loop"),
+            ("loop", "after"),
+            ("after", ""),
+        ],
+    );
+    let all = moves(&["a", "b", "after"]);
+    let [a, b, after] = [&all[0], &all[1], &all[2]];
+    let at = |slug: &str| id(&work_node(slug));
+    let can = |at: Option<&Id>, closed: &[&Move], class: &[&Move]| {
+        can_become(&behavior, at, closed, class)
+    };
+
+    assert!(can(None, &[], &[]));
+    assert!(can(None, &[], &[a, b, after]));
+    assert!(can(Some(&at("b")), &[b], &[a, b]));
+    assert!(can(Some(&at("b")), &[b], &[a, b, after]));
+    assert!(!can(Some(&at("b")), &[b], &[a]));
+    assert!(!can(Some(&at("after")), &[after], &[a, after]));
+    assert!(can(Some(&at("after")), &[a, after], &[a, after]));
+}

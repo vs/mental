@@ -4,8 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
-use mental_model::{External, Id, TransitionFrom, Written};
+use mental_model::{External, Id, LevelKind, TransitionFrom, Written};
 
+use crate::levels::{Tag, Tags, project};
+use crate::load::Program;
 use crate::search::{OutcomeKind, Violation};
 use crate::step::{ActivationId, Answer, Cap, Choice, Env, Gap, MessageId, Outcome, RowId, Sched};
 
@@ -91,14 +93,17 @@ pub enum Event {
     Outcome(Outcome),
 }
 
-/// The trace: one numbered line per step, with its kind, activation, entity,
-/// port and node, what it did, and its causes by step number: program order,
-/// send→receive, write→read, write→write and read→overwriting write.
-pub fn render(steps: &[Step]) -> String {
+/// The trace of `steps`, a run of `program`: one numbered line per step,
+/// with its kind, activation, entity, port and node, what it did, its
+/// causes by step number (program order, send→receive, write→read,
+/// write→write and read→overwriting write), and the class it belongs to
+/// at each level the model has.
+pub fn render(program: &Program, steps: &[Step]) -> String {
     let mut names = Names::default();
     let mut causes = Causes::default();
     let mut out = String::new();
-    for (index, step) in steps.iter().enumerate() {
+    let tags = project(program, steps);
+    for ((index, step), tags) in steps.iter().enumerate().zip(&tags) {
         let number = index + 1;
         let mut line = format!("{number:>2} {}", names.choice(&step.choice));
         if let Some(activation) = &step.activation {
@@ -120,10 +125,44 @@ pub fn render(steps: &[Step]) -> String {
         if !because.is_empty() {
             let _ = write!(line, " <- {}", because.join(", "));
         }
+        let shown = shown(tags, program.ladder.kinds.contains(&LevelKind::Move));
+        if !shown.is_empty() {
+            let _ = write!(line, "  [{}]", shown.join("; "));
+        }
         out.push_str(&line);
         out.push('\n');
     }
     out
+}
+
+/// Each level's part of a step's tags, from the top, leaving out the levels
+/// the model lacks: the move level when `moves` is false.
+fn shown(tags: &Tags, moves: bool) -> Vec<String> {
+    let joined = |ids: &BTreeSet<Id>| ids.iter().map(slug).collect::<Vec<_>>().join("|");
+    let upper = [
+        ("outcome", &tags.outcome),
+        ("goal", &tags.goal),
+        ("activation", &tags.activation),
+    ];
+    let mut shown: Vec<String> = (upper.into_iter())
+        .filter_map(|(level, tag)| {
+            let text = match tag.as_ref()? {
+                Tag::Class(class) => slug(class).to_owned(),
+                Tag::Open(classes) => joined(classes),
+                Tag::NotShown => "not shown".to_owned(),
+            };
+            Some(format!("{level} {text}"))
+        })
+        .collect();
+    if moves {
+        let text = if tags.moves.is_empty() {
+            "not shown".to_owned()
+        } else {
+            joined(&tags.moves)
+        };
+        shown.push(format!("move {text}"));
+    }
+    shown
 }
 
 /// The last segment of an ID, without its kind.

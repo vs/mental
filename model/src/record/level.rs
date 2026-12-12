@@ -175,6 +175,20 @@ pub fn reachable<'a>(behavior: &'a Behavior, from: Option<&'a Id>) -> BTreeSet<&
     reached
 }
 
+/// Whether an open activation of `behavior` that has closed the moves
+/// `closed` and stands at `at` (`None`: before its first node) can still
+/// become one of the activation class whose moves are `class`: the class
+/// holds every move it closed, and each of the class's other moves closes
+/// at a node `at` reaches, in whatever turn of a loop.
+#[must_use]
+pub fn can_become(behavior: &Behavior, at: Option<&Id>, closed: &[&Move], class: &[&Move]) -> bool {
+    let ahead = reachable(behavior, at);
+    closed.iter().all(|step| class.contains(step))
+        && (class.iter())
+            .filter(|step| !closed.contains(step))
+            .all(|step| ahead.contains(&step.closes))
+}
+
 /// The name stage 4 gives a step class, verb first, with what the step
 /// is for.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

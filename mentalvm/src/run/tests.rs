@@ -256,7 +256,7 @@ fn fnv1a_gives_the_published_answers() {
 
 #[test]
 fn model_hash_of_a_known_model_stays_put() {
-    insta::assert_snapshot!(model_hash(&empty_model()), @"426c7f0635153d75");
+    insta::assert_snapshot!(model_hash(&empty_model()), @"2e8fe49e808e6ea7");
 }
 
 #[test]

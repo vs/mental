@@ -17,7 +17,7 @@ pub use fact::{
     Setting, Step, Stored, StoredField, Test, Touched, Written,
 };
 pub use level::{
-    Change, Charter, ClassOn, Level, LevelKind, StepClass, StepName, activation_order,
+    Change, Charter, ClassOn, Level, LevelKind, StepClass, StepName, activation_order, can_become,
     move_changes, reachable,
 };
 pub use llm::Term;

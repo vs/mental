@@ -7,13 +7,16 @@ use std::fmt;
 
 use mental_model::jsonl::{self, FORMAT_VERSION, FormatError, ReadReason};
 use mental_model::{
-    Behavior, Comparison, Definition, Diagnostic, EdgeWhen, Effect, Entity, EntityKind, Evidence,
-    External, Field, Id, IsolationFrom, IsolationLevel, Machine, Move, NodeKind, Obligation,
-    Operator, Port, PortKind, PortOn, Predicate, PredicateFrom, Rows, Setting, Severity, StandsFor,
-    StateVar, Store, Stored, Touched, TransitionFrom, Wire, Written,
+    Behavior, ClassOn, Comparison, Definition, Diagnostic, EdgeWhen, Effect, Entity, EntityKind,
+    Evidence, External, Field, Id, IsolationFrom, IsolationLevel, Level, LevelKind, Machine, Move,
+    NodeKind, Obligation, Operator, Port, PortKind, PortOn, Predicate, PredicateFrom, Rows,
+    Setting, Severity, StandsFor, StateVar, StepClass, Store, Stored, Touched, TransitionFrom,
+    Wire, Written, reachable,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use crate::levels::Ladder;
 
 const DIAGNOSTICS: &str = "diagnostics.jsonl";
 const FORMAT: &str = "model/format.json";
@@ -21,6 +24,7 @@ const BEHAVIOR: &str = "model/behavior.jsonl";
 const EFFECT: &str = "model/effect.jsonl";
 const ENTITY: &str = "model/entity.jsonl";
 const FIELD: &str = "model/field.jsonl";
+const LEVEL: &str = "model/level.jsonl";
 const MACHINE: &str = "model/machine.jsonl";
 const MOVE: &str = "model/move.jsonl";
 const OBLIGATION: &str = "model/obligation.jsonl";
@@ -28,6 +32,7 @@ const PORT: &str = "model/port.jsonl";
 const PREDICATE: &str = "model/predicate.jsonl";
 const SETTING: &str = "model/setting.jsonl";
 const STATE_VAR: &str = "model/state_var.jsonl";
+const STEP_CLASS: &str = "model/step_class.jsonl";
 const STORE: &str = "model/store.jsonl";
 const STORED: &str = "model/stored.jsonl";
 const WIRE: &str = "model/wire.jsonl";
@@ -40,6 +45,7 @@ pub const FILES: &[&str] = &[
     EFFECT,
     ENTITY,
     FIELD,
+    LEVEL,
     MACHINE,
     MOVE,
     OBLIGATION,
@@ -47,6 +53,7 @@ pub const FILES: &[&str] = &[
     PREDICATE,
     SETTING,
     STATE_VAR,
+    STEP_CLASS,
     STORE,
     STORED,
     WIRE,
@@ -59,8 +66,8 @@ const REBUILD: &str = "run `mentalc build` to write the model again";
 pub struct ModelFiles(pub BTreeMap<String, String>);
 
 /// A model [`load`] checked, indexed as the step reads it: every reference
-/// the step follows resolves to one target, the build reported no error,
-/// and every transaction runs at READ COMMITTED.
+/// the step or the trace's tags follow resolves to one target, the build
+/// reported no error, and every transaction runs at READ COMMITTED.
 #[derive(Debug)]
 pub struct Program {
     /// Each provided port's behavior, by the port.
@@ -72,6 +79,8 @@ pub struct Program {
     /// The `(from, to)` pairs each state variable's machine allows, by the
     /// variable; a variable with no machine takes any write.
     pub(crate) legal: BTreeMap<Id, BTreeSet<(TransitionFrom, Option<Written>)>>,
+    /// The levels the trace tags each step with.
+    pub(crate) ladder: Ladder,
 }
 
 /// Who an actor stands for, which says what bound its sends count against.
@@ -221,8 +230,9 @@ impl std::error::Error for LoadError {}
 /// # Errors
 ///
 /// A missing or unreadable file, a format other than this build's, an
-/// error the build reported, a reference that does not resolve, or an
-/// isolation level other than READ COMMITTED.
+/// error the build reported, a reference that does not resolve, an
+/// isolation level other than READ COMMITTED, or a ladder that does not
+/// hold together, as one that leaves out a move a path reaches.
 pub fn load(files: &ModelFiles) -> Result<Program, LoadError> {
     refuse_build_errors(&read(files, DIAGNOSTICS)?)?;
     check_format(text(files, FORMAT)?)?;
@@ -231,6 +241,7 @@ pub fn load(files: &ModelFiles) -> Result<Program, LoadError> {
         effects: read(files, EFFECT)?,
         entities: read(files, ENTITY)?,
         fields: read(files, FIELD)?,
+        levels: read(files, LEVEL)?,
         machines: read(files, MACHINE)?,
         moves: read(files, MOVE)?,
         obligations: read(files, OBLIGATION)?,
@@ -238,6 +249,7 @@ pub fn load(files: &ModelFiles) -> Result<Program, LoadError> {
         predicates: read(files, PREDICATE)?,
         settings: read(files, SETTING)?,
         state_vars: read(files, STATE_VAR)?,
+        step_classes: read(files, STEP_CLASS)?,
         stores: read(files, STORE)?,
         stored: read(files, STORED)?,
         wires: read(files, WIRE)?,
@@ -256,6 +268,7 @@ struct Records {
     effects: Vec<Effect>,
     entities: Vec<Entity>,
     fields: Vec<Field>,
+    levels: Vec<Level>,
     machines: Vec<Machine>,
     moves: Vec<Move>,
     obligations: Vec<Obligation>,
@@ -263,6 +276,7 @@ struct Records {
     predicates: Vec<Predicate>,
     settings: Vec<Setting>,
     state_vars: Vec<StateVar>,
+    step_classes: Vec<StepClass>,
     stores: Vec<Store>,
     stored: Vec<Stored>,
     wires: Vec<Wire>,
@@ -512,8 +526,181 @@ impl Records {
         Ok(())
     }
 
-    /// Indexes the checked records as the step reads them, refusing what it
-    /// cannot follow to exactly one target.
+    /// The ladder, refusing a reference it holds that does not resolve, a
+    /// level whose ID names another kind, support off the move level, a
+    /// goal's or outcome's children out of order, and a move a path from
+    /// its behavior's start reaches that neither an activation class nor
+    /// the support list names.
+    fn ladder(&self) -> Result<Ladder, LoadError> {
+        let flows = self.flows()?;
+        let (kinds, support) = self.levels()?;
+        let named = self.check_classes(&flows)?;
+        for (behavior, moves) in flows.values() {
+            let reached = reachable(behavior, None);
+            let left_out = (moves.iter()).find(|step| {
+                reached.contains(&step.closes)
+                    && !named.contains(&step.id)
+                    && !support.contains(&step.id)
+            });
+            if let Some(step) = left_out {
+                let problem = format!(
+                    "the move `{}` closes at a node a path from its behavior's start reaches, \
+                     and neither an activation class in model/step_class.jsonl nor the move \
+                     level's support names it",
+                    step.id
+                );
+                let move_level = (numbered(&self.levels))
+                    .find(|(_, level)| level.kind == LevelKind::Move)
+                    .map(|(line, _)| line);
+                let field = Some("support".to_owned());
+                return Err(refusal(LEVEL, move_level, field, problem));
+            }
+        }
+        Ok(Ladder {
+            kinds,
+            classes: self.step_classes.clone(),
+            flows,
+            support,
+        })
+    }
+
+    /// Each provided port's behavior and its moves, refusing a move under
+    /// no behavior or closing at no node of its own.
+    fn flows(&self) -> Result<BTreeMap<Id, (Behavior, Vec<Move>)>, LoadError> {
+        let mut flows: BTreeMap<Id, (Behavior, Vec<Move>)> = (self.behaviors.iter())
+            .map(|behavior| (behavior.port.clone(), (behavior.clone(), Vec::new())))
+            .collect();
+        let ports: BTreeMap<&Id, &Id> = (self.behaviors.iter())
+            .map(|behavior| (&behavior.id, &behavior.port))
+            .collect();
+        for (line, step) in numbered(&self.moves) {
+            let port = step
+                .id
+                .parent()
+                .and_then(|behavior| ports.get(&behavior).copied());
+            let Some(port) = port else {
+                let what = "under a behavior in model/behavior.jsonl";
+                return Err(dangling(&step.id, (MOVE, line, "id"), what));
+            };
+            let (behavior, moves) = flows
+                .get_mut(port)
+                .expect("each behavior's port has a flow");
+            let found = behavior.nodes.iter().any(|node| node.id == step.closes);
+            let at = (MOVE, line, "closes");
+            require(found, &step.closes, at, "a node of its behavior")?;
+            moves.push(step.clone());
+        }
+        Ok(flows)
+    }
+
+    /// The kinds of the levels and the move level's support, refusing a
+    /// level whose ID names another kind and support off the move level.
+    fn levels(&self) -> Result<(BTreeSet<LevelKind>, BTreeSet<Id>), LoadError> {
+        let mut kinds = BTreeSet::new();
+        let mut support = BTreeSet::new();
+        for (line, level) in numbered(&self.levels) {
+            let word = serde_json::to_value(level.kind).expect("a level's kind is written");
+            let word = word
+                .as_str()
+                .expect("a level's kind is written as its name");
+            let named = (level.id.as_str().rsplit_once('/'))
+                .and_then(|(_, own)| own.strip_prefix("level:"));
+            if named != Some(word) {
+                let problem = format!("the level `{}` has the kind `{word}`", level.id);
+                return Err(refusal(LEVEL, Some(line), Some("kind".to_owned()), problem));
+            }
+            if level.kind != LevelKind::Move && !level.support.is_empty() {
+                let problem = format!(
+                    "the {word} level `{}` lists support, which only the move level has",
+                    level.id
+                );
+                return Err(refusal(
+                    LEVEL,
+                    Some(line),
+                    Some("support".to_owned()),
+                    problem,
+                ));
+            }
+            kinds.insert(level.kind);
+            support.extend(level.support.iter().cloned());
+        }
+        Ok((kinds, support))
+    }
+
+    /// The moves the activation classes name, refusing a class whose
+    /// subject or child does not resolve, and a goal's or outcome's
+    /// children out of order.
+    fn check_classes<'a>(
+        &'a self,
+        flows: &'a BTreeMap<Id, (Behavior, Vec<Move>)>,
+    ) -> Result<BTreeSet<&'a Id>, LoadError> {
+        let actors: BTreeMap<&Id, &BTreeSet<Id>> = (self.entities.iter())
+            .filter_map(|entity| match &entity.kind {
+                EntityKind::Actor { drives } => Some((&entity.id, drives)),
+                _ => None,
+            })
+            .collect();
+        let vars: BTreeSet<&Id> = self.state_vars.iter().map(|var| &var.id).collect();
+        let of_kind = |kind: fn(&ClassOn) -> bool| -> BTreeSet<&Id> {
+            (self.step_classes.iter())
+                .filter(|class| kind(&class.on))
+                .map(|class| &class.id)
+                .collect()
+        };
+        let activations = of_kind(|on| matches!(on, ClassOn::Activation { .. }));
+        let goals = of_kind(|on| matches!(on, ClassOn::Goal { .. }));
+        let mut named: BTreeSet<&Id> = BTreeSet::new();
+        for (line, class) in numbered(&self.step_classes) {
+            let at = |field: &str| (STEP_CLASS, line, field.to_owned());
+            let (children, what): (BTreeSet<&Id>, _) = match &class.on {
+                ClassOn::Activation { port } => {
+                    let Some((_, moves)) = flows.get(port) else {
+                        let what = "a port with a behavior in model/behavior.jsonl";
+                        return Err(dangling(port, at("on.activation.port"), what));
+                    };
+                    named.extend(&class.children);
+                    let moves = moves.iter().map(|step| &step.id).collect();
+                    (moves, "a move of the class's port in model/move.jsonl")
+                }
+                ClassOn::Goal { actor, port } => {
+                    let Some(drives) = actors.get(actor) else {
+                        let what = "an actor in model/entity.jsonl";
+                        return Err(dangling(actor, at("on.goal.actor"), what));
+                    };
+                    let what = "a port the actor drives in model/entity.jsonl";
+                    require(drives.contains(port), port, at("on.goal.port"), what)?;
+                    let what = "an activation class in model/step_class.jsonl";
+                    (activations.clone(), what)
+                }
+                ClassOn::Outcome { var, .. } => {
+                    let what = "a state variable in model/state_var.jsonl";
+                    resolve(&vars, var, at("on.outcome.var"), what)?;
+                    (goals.clone(), "a goal class in model/step_class.jsonl")
+                }
+            };
+            for child in &class.children {
+                resolve(&children, child, at("children"), what)?;
+            }
+            let in_closing_order = matches!(class.on, ClassOn::Activation { .. });
+            if !in_closing_order && !class.children.is_sorted_by(|one, next| one < next) {
+                let problem = format!(
+                    "the children of `{}` are out of order or list one class twice, and \
+                     `mentalc` writes them sorted",
+                    class.id
+                );
+                return Err(refusal(
+                    STEP_CLASS,
+                    Some(line),
+                    Some("children".to_owned()),
+                    problem,
+                ));
+            }
+        }
+        Ok(named)
+    }
+
+    /// Indexes the checked records as the step and the ladder read them,
+    /// refusing what they cannot follow to exactly one target.
     fn program(&self) -> Result<Program, LoadError> {
         let index = Index::of(self);
         let mut flows = BTreeMap::new();
@@ -573,6 +760,7 @@ impl Records {
             wires,
             actors,
             legal,
+            ladder: self.ladder()?,
         })
     }
 }

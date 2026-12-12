@@ -8,9 +8,9 @@ explored 4 configurations and 4 transitions, at most 4 choices deep
 model gap: a send through entry-task-app-tasks-generate-report has no wire: 4 choices, .mental/runs/model-gap--entry-task-app-tasks-generate-report--79aaf63b5942fbc4.json
 
 $ mentalvm replay .mental/runs/model-gap--entry-task-app-tasks-generate-report--79aaf63b5942fbc4.json
- 1 send a1 api create-report: start m1 no row
- 2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1
- 3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2
- 4 move a1 api create-report callee-generate-report-delay: model gap: m2 to entry-task-app-tasks-generate-report has no wire <- order 3
+ 1 send a1 api create-report: start m1 no row  [outcome not shown; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
+ 2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1  [outcome not shown; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
+ 3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2  [outcome not shown; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
+ 4 move a1 api create-report callee-generate-report-delay: model gap: m2 to entry-task-app-tasks-generate-report has no wire <- order 3  [outcome not shown; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
 4 of 4 choices matched
 the run ends in model gap: a send through entry-task-app-tasks-generate-report has no wire

@@ -1,0 +1,4 @@
+{"id":"reports/level:activation","kind":"activation"}
+{"id":"reports/level:goal","kind":"goal"}
+{"id":"reports/level:move","kind":"move"}
+{"id":"reports/level:outcome","kind":"outcome"}

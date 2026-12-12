@@ -93,7 +93,7 @@ pub fn execute(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Sta
             let stored = read_run(dir, path)?;
             changed(&model, path, &stored, &mut text);
             let replayed = replay(&program, &stored.schedule, &stored.bounds);
-            followed(&replayed, &mut text);
+            followed(&program, &replayed, &mut text);
             if all_matched(&replayed) {
                 Status::Success
             } else {
@@ -161,10 +161,10 @@ fn changed(model: &str, path: &Path, stored: &RunFile, text: &mut String) {
     }
 }
 
-/// The trace of `followed`, each stored choice that did not match, and how
-/// the run ended.
-fn followed(followed: &Replayed, text: &mut String) {
-    text.push_str(&render(&followed.steps));
+/// The trace of `followed`, a run of `program`, each stored choice that
+/// did not match, and how the run ended.
+fn followed(program: &Program, followed: &Replayed, text: &mut String) {
+    text.push_str(&render(program, &followed.steps));
     let mut matched = 0;
     for (index, verdict) in followed.verdicts.iter().enumerate() {
         match verdict {
@@ -202,7 +202,7 @@ fn ran(
         |stored| (stored.bounds, stored.schedule),
     );
     let ran = run(program, &schedule, &bounds);
-    followed(&ran, text);
+    followed(program, &ran, text);
     let outcome =
         (ran.outcome.as_ref()).expect("a run goes on until it ends, so it has an outcome");
     let result = match outcome {
