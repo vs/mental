@@ -532,8 +532,9 @@ type Halt = Box<Outcome>;
 
 impl Choice {
     /// Whether firing it runs the schedule point its activation stands at:
-    /// a move or a lock's pick does; an answer or a data choice only readies
-    /// the node for a later move.
+    /// a move or a lock's pick does; an answer or a data choice does not: it
+    /// readies the node for a later move, or resumes after a call that
+    /// already ran.
     pub(crate) fn runs_its_node(&self) -> bool {
         matches!(self, Choice::Sched(Sched::Move(_)) | Choice::Pick { .. })
     }
