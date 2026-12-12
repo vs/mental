@@ -512,6 +512,26 @@ const DANGLING_RUNGS: &[(&str, &str, &str, &str)] = &[
         "on.outcome.var",
     ),
     (
+        STEP_CLASS,
+        "\"id\":\"reports/level:outcome/class:report-status-failed\"",
+        "\"id\":\"reports/level:outcomes/class:report-status-failed\"",
+        "id",
+    ),
+    (
+        STEP_CLASS,
+        "\"on\":{\"activation\":{\"port\":\"reports/scheduler/port:requeue-stuck\"}}",
+        "\"on\":{\"goal\":{\"actor\":\"reports/actor:clock\",\
+         \"port\":\"reports/scheduler/port:requeue-stuck\"}}",
+        "id",
+    ),
+    (
+        LEVEL,
+        "3a7a95c8a757e01ecdfabff94f93422aaa76ac81adae4bfec8c7ab21d8bf356d\"}}",
+        "3a7a95c8a757e01ecdfabff94f93422aaa76ac81adae4bfec8c7ab21d8bf356d\"},\
+         \"support\":[\"reports/api/beh:create-report/move:gone\"]}",
+        "support",
+    ),
+    (
         MOVE,
         "\"id\":\"reports/api/beh:create-report/move:callee-s-commit\"",
         "\"id\":\"reports/api/beh:gone/move:callee-s-commit\"",

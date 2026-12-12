@@ -527,10 +527,10 @@ impl Records {
     }
 
     /// The ladder, refusing a reference it holds that does not resolve, a
-    /// level whose ID names another kind, support off the move level, a
-    /// goal's or outcome's children out of order, and a move a path from
-    /// its behavior's start reaches that neither an activation class nor
-    /// the support list names.
+    /// class under no level of its kind, a level whose ID names another
+    /// kind, support off the move level, a goal's or outcome's children out
+    /// of order, and a move a path from its behavior's start reaches that
+    /// neither an activation class nor the support list names.
     fn ladder(&self) -> Result<Ladder, LoadError> {
         let flows = self.flows()?;
         let (kinds, support) = self.levels()?;
@@ -594,8 +594,10 @@ impl Records {
     }
 
     /// The kinds of the levels and the move level's support, refusing a
-    /// level whose ID names another kind and support off the move level.
+    /// level whose ID names another kind, support off the move level, and
+    /// support that names no move.
     fn levels(&self) -> Result<(BTreeSet<LevelKind>, BTreeSet<Id>), LoadError> {
+        let moves: BTreeSet<&Id> = self.moves.iter().map(|step| &step.id).collect();
         let mut kinds = BTreeSet::new();
         let mut support = BTreeSet::new();
         for (line, level) in numbered(&self.levels) {
@@ -621,15 +623,19 @@ impl Records {
                     problem,
                 ));
             }
+            for entry in &level.support {
+                let at = (LEVEL, line, "support");
+                resolve(&moves, entry, at, "a move in model/move.jsonl")?;
+            }
             kinds.insert(level.kind);
             support.extend(level.support.iter().cloned());
         }
         Ok((kinds, support))
     }
 
-    /// The moves the activation classes name, refusing a class whose
-    /// subject or child does not resolve, and a goal's or outcome's
-    /// children out of order.
+    /// The moves the activation classes name, refusing a class under no
+    /// level of its kind, a class whose subject or child does not resolve,
+    /// and a goal's or outcome's children out of order.
     fn check_classes<'a>(
         &'a self,
         flows: &'a BTreeMap<Id, (Behavior, Vec<Move>)>,
@@ -641,6 +647,9 @@ impl Records {
             })
             .collect();
         let vars: BTreeSet<&Id> = self.state_vars.iter().map(|var| &var.id).collect();
+        let levels: BTreeMap<&Id, LevelKind> = (self.levels.iter())
+            .map(|level| (&level.id, level.kind))
+            .collect();
         let of_kind = |kind: fn(&ClassOn) -> bool| -> BTreeSet<&Id> {
             (self.step_classes.iter())
                 .filter(|class| kind(&class.on))
@@ -652,6 +661,14 @@ impl Records {
         let mut named: BTreeSet<&Id> = BTreeSet::new();
         for (line, class) in numbered(&self.step_classes) {
             let at = |field: &str| (STEP_CLASS, line, field.to_owned());
+            let kind = match class.on {
+                ClassOn::Activation { .. } => LevelKind::Activation,
+                ClassOn::Goal { .. } => LevelKind::Goal,
+                ClassOn::Outcome { .. } => LevelKind::Outcome,
+            };
+            let found = (class.id.parent()).is_some_and(|level| levels.get(&level) == Some(&kind));
+            let what = "a class under a level of its kind in model/level.jsonl";
+            require(found, &class.id, at("id"), what)?;
             let (children, what): (BTreeSet<&Id>, _) = match &class.on {
                 ClassOn::Activation { port } => {
                     let Some((_, moves)) = flows.get(port) else {

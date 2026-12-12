@@ -75,7 +75,7 @@ A line's tags close it, after two spaces, from the top level down: `[outcome …
 - **Goal:** an activation joins the goal of the actor's request at the root of the messages that led to it, classed by the actor and the port.
 - **Outcome:** a goal instance takes the outcome classes over its goal class until a commit writes the rest state of one, and that one from then on.
 
-`mentalvm` refuses a model whose levels do not hold together, with exit 2, naming the file, line and field: a class's subject or child that does not resolve, a level whose ID names another kind, support off the move level, a goal's or outcome's children out of order, and a move a path from its behavior's start reaches that neither an activation class nor the support list names.
+`mentalvm` refuses a model whose levels do not hold together, with exit 2, naming the file, line and field: a class under no level of its kind, a class's subject or child that does not resolve, a level whose ID names another kind, support off the move level or naming no move, a goal's or outcome's children out of order, and a move a path from its behavior's start reaches that neither an activation class nor the support list names.
 
 ## 12.7 Commands
 
