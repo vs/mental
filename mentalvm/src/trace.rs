@@ -6,7 +6,7 @@ use std::fmt::{self, Write as _};
 
 use mental_model::{External, Id, LevelKind, TransitionFrom, Written};
 
-use crate::levels::{Tag, Tags, project};
+use crate::levels::{LEVELS, Tag, Tags, project, word};
 use crate::load::Program;
 use crate::search::{OutcomeKind, Violation};
 use crate::step::{ActivationId, Answer, Cap, Choice, Env, Gap, MessageId, Outcome, RowId, Sched};
@@ -142,31 +142,44 @@ pub fn render(program: &Program, steps: &[Step]) -> String {
 /// Each level's part of a step's tags, from the top, leaving out the levels
 /// the model lacks: the move level when `moves` is false.
 fn shown(tags: &Tags, moves: bool) -> Vec<String> {
-    let joined = |ids: &BTreeSet<Id>| ids.iter().map(slug).collect::<Vec<_>>().join("|");
-    let upper = [
-        ("outcome", &tags.outcome),
-        ("goal", &tags.goal),
-        ("activation", &tags.activation),
-    ];
-    let mut shown: Vec<String> = (upper.into_iter())
-        .filter_map(|(level, tag)| {
-            let text = match tag.as_ref()? {
-                Tag::Class(class) => slug(class).to_owned(),
-                Tag::Open(classes) => joined(classes),
-                Tag::NotShown => "not shown".to_owned(),
-            };
-            Some(format!("{level} {text}"))
+    (LEVELS.into_iter())
+        .filter(|level| moves || *level != LevelKind::Move)
+        .filter_map(|level| {
+            Some(format!(
+                "{} {}",
+                word(level),
+                tagged(tags, level, &|_| None)?
+            ))
         })
-        .collect();
-    if moves {
-        let text = if tags.moves.is_empty() {
-            "not shown".to_owned()
-        } else {
-            joined(&tags.moves)
-        };
-        shown.push(format!("move {text}"));
-    }
-    shown
+        .collect()
+}
+
+/// The classes at `level` of a step with `tags`, as its tags show them: a
+/// class, or each move that holds the step, by its slug, with the name
+/// `name_of` gives it in quotes; the classes an open instance can still
+/// become by their slugs; several joined by `|`; and `not shown` where no
+/// class fits. `None` at an upper level the model lacks.
+pub(crate) fn tagged<'a>(
+    tags: &Tags,
+    level: LevelKind,
+    name_of: &dyn Fn(&Id) -> Option<&'a str>,
+) -> Option<String> {
+    let named = |id: &Id| match name_of(id) {
+        Some(name) => format!("{} \"{name}\"", slug(id)),
+        None => slug(id).to_owned(),
+    };
+    let tag = match level {
+        LevelKind::Outcome => &tags.outcome,
+        LevelKind::Goal => &tags.goal,
+        LevelKind::Activation => &tags.activation,
+        LevelKind::Move if tags.moves.is_empty() => return Some("not shown".to_owned()),
+        LevelKind::Move => return Some(tags.moves.iter().map(named).collect::<Vec<_>>().join("|")),
+    };
+    Some(match tag.as_ref()? {
+        Tag::Class(id) => named(id),
+        Tag::Open(ids) => ids.iter().map(slug).collect::<Vec<_>>().join("|"),
+        Tag::NotShown => "not shown".to_owned(),
+    })
 }
 
 /// The last segment of an ID, without its kind.

@@ -13,7 +13,7 @@ use mental_model::{
 use crate::load::{LEVEL, LoadError, Program, REBUILD};
 use crate::search::{Bounds, Mode, walk};
 use crate::step::{ActivationId, Cap, Choice, Env, MessageId, Outcome, Sender, allows};
-use crate::trace::{Because, Event, Short, Step, causes, cited, from, slug, value};
+use crate::trace::{Because, Event, Short, Step, causes, cited, from, slug, tagged, value};
 
 /// The levels of a model, as [`project`] reads them.
 #[derive(Debug, Default)]
@@ -646,36 +646,23 @@ impl<'a> Folding<'a> {
     /// The classes at `level` of the instance whose last step is at
     /// `last`, each with its name where the model gives one.
     fn classes(&self, level: LevelKind, last: usize) -> String {
-        let tags = &self.tags[last];
-        let tag = match level {
-            LevelKind::Outcome => &tags.outcome,
-            LevelKind::Goal => &tags.goal,
-            LevelKind::Activation => &tags.activation,
-            LevelKind::Move if tags.moves.is_empty() => return "not shown".to_owned(),
-            LevelKind::Move => {
+        let ladder = &self.program.ladder;
+        let name_of = |id: &Id| {
+            if level == LevelKind::Move {
                 let activation = (self.steps[last].activation.as_ref())
                     .expect("a step a move holds is of an activation");
-                let (_, moves) = &self.program.ladder.flows[&activation.port];
-                return (moves.iter())
-                    .filter(|held| tags.moves.contains(&held.id))
-                    .map(|held| named(&held.id, held.name.as_ref().map(|name| &name.text)))
-                    .collect::<Vec<_>>()
-                    .join("|");
+                let (_, moves) = &ladder.flows[&activation.port];
+                let held = (moves.iter().find(|held| held.id == *id))
+                    .expect("project tags a step with the moves of its port");
+                held.name.as_ref().map(|name| name.text.as_str())
+            } else {
+                let class = (ladder.classes.iter().find(|class| class.id == *id))
+                    .expect("project tags a step with a class of the ladder");
+                class.name.as_ref().map(|name| name.text.as_str())
             }
         };
-        match tag
-            .as_ref()
+        tagged(&self.tags[last], level, &name_of)
             .expect("project tags each step at each level the model has")
-        {
-            Tag::Class(id) => {
-                let class = (self.program.ladder.classes.iter())
-                    .find(|class| class.id == *id)
-                    .expect("project tags a step with a class of the ladder");
-                named(id, class.name.as_ref().map(|name| &name.text))
-            }
-            Tag::Open(ids) => ids.iter().map(slug).collect::<Vec<_>>().join("|"),
-            Tag::NotShown => "not shown".to_owned(),
-        }
     }
 
     /// The most activations one message, its copies counted, started among
@@ -697,14 +684,6 @@ impl<'a> Folding<'a> {
             .map(BTreeSet::len)
             .max()
             .unwrap_or_default()
-    }
-}
-
-/// A class or a move as a fold names it: its slug, and its name quoted.
-fn named(id: &Id, name: Option<&String>) -> String {
-    match name {
-        Some(name) => format!("{} \"{name}\"", slug(id)),
-        None => slug(id).to_owned(),
     }
 }
 
