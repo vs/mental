@@ -212,8 +212,8 @@ fn replayed((program, opened): (Program, Opened)) -> Run {
     fold(&program, vec![open]).unwrap().run.unwrap()
 }
 
-/// `state` at `position` of `run`, a run of the claim corpus model, from
-/// `focus`, or its error's text.
+/// `state` at `position` of `run`, a run of the claim corpus model, its
+/// store resolved from `focus`, or its error's text.
 fn state_at(
     run: &Run,
     position: usize,
@@ -222,7 +222,11 @@ fn state_at(
 ) -> Result<State, String> {
     let index = Index::read(&records("bug/claim"), None).unwrap();
     let focus = focus.map(id);
-    state(run, position, &index, focus.as_ref(), args).map_err(|error| error.to_string())
+    let store = (args.store.as_deref())
+        .map(|text| resolve_store(&index, focus.as_ref(), text))
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    state(run, position, store.as_ref(), args).map_err(|error| error.to_string())
 }
 
 fn names(listed: &Page<ActivationView>) -> Vec<&str> {
@@ -296,8 +300,8 @@ fn state_store_narrows_to_one_store() {
     let run = replayed(claim());
     let report = id("reports/db/store:report");
 
-    let all = shown(two_stores(&run), None, &StateArgs::default()).unwrap();
-    let narrowed = shown(two_stores(&run), Some(&report), &StateArgs::default()).unwrap();
+    let all = shown(two_stores(&run), 14, None, &StateArgs::default()).unwrap();
+    let narrowed = shown(two_stores(&run), 14, Some(&report), &StateArgs::default()).unwrap();
     let from_focus = StateArgs {
         store: Some("store:report".to_owned()),
         ..StateArgs::default()
@@ -347,8 +351,7 @@ fn state_at_19_shows_the_view_after_18_and_the_illegal_write() {
 #[test]
 fn state_at_the_deadlock_shows_the_locks_and_who_waits() {
     let run = replayed(witness("bug/deadlock"));
-    let index = Index::read(&records("bug/deadlock"), None).unwrap();
-    let at = |position| state(&run, position, &index, None, &StateArgs::default()).unwrap();
+    let at = |position| state(&run, position, None, &StateArgs::default()).unwrap();
 
     assert_eq!(
         at(21).to_string(),
@@ -407,11 +410,11 @@ fn state_activation_narrows_to_one_and_refuses_a_name_not_live() {
     assert_eq!(stores(&a3.shown.rows), ["reports/db/store:report"]);
     assert_eq!(
         state_at(&run, 14, None, &named("a9")).unwrap_err(),
-        "no live activation is named a9; name one that is: a2, a3"
+        "no live activation is named a9 at step 14; name one that is: a2, a3"
     );
     assert_eq!(
         state_at(&run, 0, None, &named("a1")).unwrap_err(),
-        "no live activation is named a1, as none is live; show the state without \
+        "no live activation is named a1 at step 0, as none is live; show the state without \
          `--activation`"
     );
 }
@@ -450,7 +453,8 @@ fn state_store_refuses_an_id_that_names_no_store() {
 /// F12: the rows and the activations page apart, each to the limit with a
 /// cursor of its own; each hint repeats the narrowing, the limit and the
 /// other list's cursor, so that following it lists the same state's next
-/// page; a cursor past its list is refused.
+/// page; a cursor past its list is refused, naming its flag, and a limit
+/// of 0 too.
 #[test]
 fn state_pages_rows_and_activations_each_with_its_cursor() {
     let run = replayed(claim());
@@ -469,8 +473,8 @@ fn state_pages_rows_and_activations_each_with_its_cursor() {
 
     let first = state_at(&run, 14, None, &store).unwrap();
     let next = state_at(&run, 14, None, &paged(None, None, Some("1"))).unwrap();
-    let rows = shown(two_stores(&run), None, &paged(Some("a3"), None, None)).unwrap();
-    let both = shown(two_stores(&run), None, &paged(None, None, Some("1"))).unwrap();
+    let rows = shown(two_stores(&run), 14, None, &paged(Some("a3"), None, None)).unwrap();
+    let both = shown(two_stores(&run), 14, None, &paged(None, None, Some("1"))).unwrap();
 
     assert_eq!(names(&first.shown.activations), ["a2"]);
     assert!(
@@ -498,6 +502,20 @@ fn state_pages_rows_and_activations_each_with_its_cursor() {
     );
     assert_eq!(
         state_at(&run, 14, None, &paged(None, Some("1"), None)).unwrap_err(),
-        "the cursor `1` is not where a listing stopped: list again without it"
+        "`--rows-cursor 1` is not where the rows' listing stopped: list again without it"
+    );
+    assert_eq!(
+        state_at(&run, 14, None, &paged(None, None, Some("2"))).unwrap_err(),
+        "`--activations-cursor 2` is not where the activations' listing stopped: list again \
+         without it"
+    );
+    let nothing = StateArgs {
+        limit: Some(0),
+        ..StateArgs::default()
+    };
+    assert_eq!(
+        state_at(&run, 14, None, &nothing).unwrap_err(),
+        "the limit is 0, which lists nothing: list again without it, or with a limit of 1 or \
+         more"
     );
 }

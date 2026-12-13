@@ -130,7 +130,7 @@ pub(crate) enum Command {
 pub(crate) struct StateArgs {
     /// List only this store's rows: a path or an ID, as `cd` takes it.
     #[arg(long)]
-    store: Option<String>,
+    pub(crate) store: Option<String>,
     /// List only this activation, named as `state` names it, such as `a2`.
     #[arg(long)]
     activation: Option<String>,
@@ -377,33 +377,60 @@ pub(crate) fn page<T>(
     })
 }
 
+/// The store `text` names on `index` from `focus`, for `state --store`.
+///
+/// # Errors
+///
+/// An ID the model lacks, its root, or an ID that is no store.
+pub(crate) fn resolve_store(index: &Index, focus: Option<&Id>, text: &str) -> Result<Id, IdError> {
+    let is_store = |id: &Id| {
+        index
+            .record(id)
+            .is_some_and(|record| record.kind == "store")
+    };
+    typed(index, focus, text, "`--store` needs a store", &is_store)
+}
+
 /// A `state` that cannot be shown as asked.
 #[derive(Debug)]
 pub(crate) enum StateError {
-    Store(IdError),
-    /// A name no live activation has, and the names of those live.
+    /// A name no live activation has after the step `after`, and the names
+    /// of those live.
     Activation {
         name: String,
+        after: usize,
         live: Vec<String>,
     },
-    Page(CommandError),
+    /// A bad limit, or a bad cursor of the list `what` names, `rows` or
+    /// `activations`.
+    Page {
+        what: &'static str,
+        error: CommandError,
+    },
 }
 
 impl fmt::Display for StateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            StateError::Store(error) => error.fmt(f),
-            StateError::Activation { name, live } if live.is_empty() => write!(
+            StateError::Activation { name, after, live } if live.is_empty() => write!(
                 f,
-                "no live activation is named {name}, as none is live; show the state without \
-                 `--activation`"
+                "no live activation is named {name} at step {after}, as none is live; show the \
+                 state without `--activation`"
             ),
-            StateError::Activation { name, live } => write!(
+            StateError::Activation { name, after, live } => write!(
                 f,
-                "no live activation is named {name}; name one that is: {}",
+                "no live activation is named {name} at step {after}; name one that is: {}",
                 live.join(", ")
             ),
-            StateError::Page(error) => error.fmt(f),
+            StateError::Page {
+                what,
+                error: CommandError::Cursor(cursor),
+            } => write!(
+                f,
+                "`--{what}-cursor {cursor}` is not where the {what}' listing stopped: list again \
+                 without it"
+            ),
+            StateError::Page { error, .. } => error.fmt(f),
         }
     }
 }
@@ -521,29 +548,18 @@ pub(crate) struct StoreRow {
     values: BTreeMap<Id, String>,
 }
 
-/// What `run` holds at `position`, narrowed as `args` asks, its store
-/// resolved on `index` from `focus`.
+/// What `run` holds at `position`, narrowed to `store`, as
+/// `resolve_store` read `args`' store, and as the rest of `args` asks.
 ///
 /// # Errors
 ///
-/// A store the model lacks, its root or an ID that is no store; a name no
-/// live activation has; or a bad limit or cursor.
+/// A name no live activation has; or a bad limit or cursor.
 pub(crate) fn state(
     run: &Run,
     position: usize,
-    index: &Index,
-    focus: Option<&Id>,
+    store: Option<&Id>,
     args: &StateArgs,
 ) -> Result<State, StateError> {
-    let is_store = |id: &Id| {
-        index
-            .record(id)
-            .is_some_and(|record| record.kind == "store")
-    };
-    let store = (args.store.as_deref())
-        .map(|text| typed(index, focus, text, "`--store` needs a store", &is_store))
-        .transpose()
-        .map_err(StateError::Store)?;
     let (after, ended) = match run.configs.get(position) {
         Some(_) => (position, None),
         None => (position - 1, Some(ending(Some(&run.outcome)))),
@@ -554,13 +570,19 @@ pub(crate) fn state(
         length: run.steps.len(),
         after,
         ended,
-        shown: shown(viewed, store.as_ref(), args)?,
+        shown: shown(viewed, after, store, args)?,
     })
 }
 
-/// `viewed`'s rows of `store`, or of every store, and its activations, or
-/// the one `args` names, each paged as `args` asks; its messages and locks.
-fn shown(viewed: View, store: Option<&Id>, args: &StateArgs) -> Result<Shown, StateError> {
+/// `viewed`, the view after the step `after`: its rows of `store`, or of
+/// every store, and its activations, or the one `args` names, each paged
+/// as `args` asks; its messages and locks.
+fn shown(
+    viewed: View,
+    after: usize,
+    store: Option<&Id>,
+    args: &StateArgs,
+) -> Result<Shown, StateError> {
     let View {
         stores,
         activations,
@@ -585,6 +607,7 @@ fn shown(viewed: View, store: Option<&Id>, args: &StateArgs) -> Result<Shown, St
             if named.is_empty() {
                 return Err(StateError::Activation {
                     name: name.clone(),
+                    after,
                     live: others
                         .into_iter()
                         .map(|activation| activation.name)
@@ -594,9 +617,11 @@ fn shown(viewed: View, store: Option<&Id>, args: &StateArgs) -> Result<Shown, St
             named
         }
     };
-    let rows = page(rows, args.limit, args.rows_cursor.as_deref()).map_err(StateError::Page)?;
+    let paged = |what, error| StateError::Page { what, error };
+    let rows = page(rows, args.limit, args.rows_cursor.as_deref())
+        .map_err(|error| paged("rows", error))?;
     let activations = page(activations, args.limit, args.activations_cursor.as_deref())
-        .map_err(StateError::Page)?;
+        .map_err(|error| paged("activations", error))?;
     let mut again = String::from("state");
     if let Some(store) = store {
         let _ = write!(again, " --store /{store}");

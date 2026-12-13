@@ -18,7 +18,7 @@ use mental_model::jsonl::{FORMAT_VERSION, FormatError, read_format};
 use mentalvm::{Program, from_json, load, model_hash, read_model};
 use serde::Serialize;
 
-use crate::command::{Command, Page, condition, page, state};
+use crate::command::{Command, Page, StateArgs, condition, page, resolve_store, state};
 use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
 use crate::session::{Moved, Place, Session, fold, set_up};
@@ -166,16 +166,7 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
         }
         Command::Continue => moving(dir, by, cli.json, Action::Continue {})?,
         Command::BackContinue => moving(dir, by, cli.json, Action::BackContinue {})?,
-        Command::State(args) => {
-            let (program, hash) = model(dir)?;
-            let index = read_index(dir)?;
-            let _lock = locked(dir)?;
-            let session = current(dir, &program, &hash, read_journal(dir)?)?;
-            let run = (session.run.as_ref()).expect("the action checked that a run is open");
-            let focus = session.setup.focus.as_ref();
-            let state = state(run, session.position, &index, focus, args)?;
-            (printed(cli.json, &state), Status::Success)
-        }
+        Command::State(args) => show_state(dir, cli.json, args)?,
     };
     match out.write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
@@ -264,6 +255,24 @@ fn ls(
         listing(&listed, under.as_ref(), limit)
     };
     Ok((text, Status::Success))
+}
+
+/// Shows the state at the position, as `args` asks; only a `--store`
+/// reads the model's index, to resolve it from the focus.
+fn show_state(dir: &Path, json: bool, args: &StateArgs) -> anyhow::Result<(String, Status)> {
+    let (program, hash) = model(dir)?;
+    let _lock = locked(dir)?;
+    let session = current(dir, &program, &hash, read_journal(dir)?)?;
+    let run = (session.run.as_ref()).expect("the action checked that a run is open");
+    let store = match &args.store {
+        Some(text) => {
+            let focus = session.setup.focus.as_ref();
+            Some(resolve_store(&read_index(dir)?, focus, text)?)
+        }
+        None => None,
+    };
+    let state = state(run, session.position, store.as_ref(), args)?;
+    Ok((printed(json, &state), Status::Success))
 }
 
 /// Shows the record of `id`, or of the focus.

@@ -713,7 +713,8 @@ fn each_move_is_journaled_and_shows_where_it_landed() {
 /// F9, F12: `state` shows the state at the position, its store resolved
 /// from the focus, and its hint, followed as printed, lists the next page;
 /// as JSON with `--json`. It journals nothing, and refuses a store that is
-/// no store.
+/// no store. At the step that ended the run it shows the state after the
+/// step before.
 #[test]
 fn state_shows_the_position_and_journals_nothing() {
     let (dir, witness) = claim();
@@ -765,6 +766,39 @@ fn state_shows_the_position_and_journals_nothing() {
         "{refused}"
     );
     assert_eq!(journal(dir.path()), before);
+
+    assert_eq!(exited(&ran(dir.path(), &["goto", "19"])).0, Some(1));
+    let ended = stdout(&ran(dir.path(), &["state"])).to_owned();
+
+    assert!(
+        ended.starts_with("state after step 18 of 19; step 19 ended the run, "),
+        "{ended}"
+    );
+}
+
+/// F18: `state` reads the model's index only for `--store`: with an
+/// unreadable `.mental/anchors.jsonl`, no session still says so, a plain
+/// `state` shows the state, and `--store` names the file.
+#[test]
+fn state_reads_the_index_only_for_a_store() {
+    let (dir, witness) = claim();
+    fs::create_dir(dir.path().join(".mental/anchors.jsonl")).expect("`.mental/` is writable");
+
+    let none = stderr(&ran(dir.path(), &["state"])).to_owned();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let plain = stdout(&ran(dir.path(), &["state"])).to_owned();
+    let store = stderr(&ran(
+        dir.path(),
+        &["state", "--store", "reports/db/store:report"],
+    ))
+    .to_owned();
+
+    assert!(none.starts_with("error: no session: "), "{none}");
+    assert!(plain.starts_with("state after step 0 of 19\n"), "{plain}");
+    assert!(
+        store.starts_with("error: cannot read .mental/anchors.jsonl; "),
+        "{store}"
+    );
 }
 
 /// F10: `cd` journals the ID it resolved, only when the focus changes, and
