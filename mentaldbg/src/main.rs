@@ -1,8 +1,8 @@
-//! `mentaldbg`: parses the arguments, runs the action, or serves them over
-//! MCP, a task tool's `mentalc` for at most 15 min, in the current
-//! directory, exits 1 when a move lands on the step that ends the run in a
-//! violation or a `continue` no breakpoint stopped, and reports a failure
-//! of the tool itself with exit code 2.
+//! `mentaldbg`: parses the arguments, runs the action, serves them over
+//! MCP, a task tool's `mentalc` for at most 15 min, or with none runs the
+//! terminal, in the current directory; exits 1 when a move lands on the
+//! step that ends the run in a violation or a `continue` no breakpoint
+//! stopped, and reports a failure of the tool itself with exit code 2.
 
 use std::io;
 use std::process::ExitCode;
@@ -25,7 +25,7 @@ fn main() -> ExitCode {
                 By::Person,
                 TASK_LIMIT,
                 &mut io::stdin().lock(),
-                &mut io::stdout().lock(),
+                &mut io::stdout(),
             )
         });
     match ran {

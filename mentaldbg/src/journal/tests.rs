@@ -298,6 +298,54 @@ fn a_condition_prints_as_break_takes_it() {
     }
 }
 
+/// F15: an action prints as it is typed at the terminal, as the terminal
+/// shows another process's entry; a fork's and a note's step left out.
+#[test]
+fn an_action_prints_as_it_is_typed() {
+    let opened = Opened {
+        name: ".mental/runs/w.json".to_owned(),
+        model: "hash".to_owned(),
+        bounds: Bounds::acceptance(),
+        schedule: Vec::new(),
+    };
+    let rows = [
+        (Action::Open(opened.clone()), "open .mental/runs/w.json"),
+        (Action::Level(Level::Activation), "level activation"),
+        (Action::Next {}, "next"),
+        (Action::Step {}, "step"),
+        (Action::Finish {}, "finish"),
+        (Action::BackNext {}, "back-next"),
+        (Action::BackStep {}, "back-step"),
+        (Action::BackFinish {}, "back-finish"),
+        (Action::Goto { step: 13 }, "goto 13"),
+        (Action::Cd { id: None }, "cd /"),
+        (
+            Action::Cd {
+                id: Some(Id::parse("reports/api").unwrap()),
+            },
+            "cd /reports/api",
+        ),
+        (Action::Break(Condition::Violation), "break violation"),
+        (Action::Delete { number: 2 }, "delete 2"),
+        (Action::Continue {}, "continue"),
+        (Action::BackContinue {}, "back-continue"),
+        (Action::Choose { k: 3, step: 11 }, "choose 3"),
+        (Action::Flip { step: 11 }, "flip"),
+        (Action::Run(opened), "run"),
+        (
+            Action::Note {
+                step: 11,
+                text: "the fork".to_owned(),
+            },
+            "note the fork",
+        ),
+    ];
+
+    for (action, typed) in rows {
+        assert_eq!(action.to_string(), typed);
+    }
+}
+
 #[test]
 fn no_text_is_no_entries() {
     assert_eq!(parse(b""), Ok(vec![]));

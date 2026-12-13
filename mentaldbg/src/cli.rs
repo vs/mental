@@ -1,15 +1,18 @@
 //! The command line: `mentaldbg <action>`, in a project's root, on the
-//! session's journal `.mental/session.jsonl`. The file-system, process and
-//! output edge: each action reads the model, then holds the lock
-//! `.mental/session.lock` while it reads the journal, computes and appends;
-//! a task tool runs `mentalc`.
+//! session's journal `.mental/session.jsonl`, or `mentaldbg` alone, the
+//! terminal. The file-system, process and output edge: each action reads
+//! the model, then holds the lock `.mental/session.lock` while it reads the
+//! journal, computes and appends; a task tool runs `mentalc`; the terminal
+//! polls the journal without the lock.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::process::{self, Output, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -40,14 +43,18 @@ const WAIT: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_millis(20);
 /// How often a running `mentalc` is checked on.
 const POLL: Duration = Duration::from_millis(20);
+/// How often the terminal reads the journal for the entries another
+/// process appended.
+const WATCH: Duration = Duration::from_millis(200);
 
 /// Steps a run of the model `mentalc build` wrote, on one journaled session
 /// per project.
 #[derive(Debug, Parser)]
 #[command(name = "mentaldbg", version)]
 pub struct Cli {
+    /// With none, the terminal.
     #[command(subcommand)]
-    invocation: Invocation,
+    invocation: Option<Invocation>,
     /// Print the result as JSON
     #[arg(long, global = true)]
     json: bool,
@@ -66,6 +73,16 @@ enum Invocation {
         #[arg(long, hide = true, value_parser = clap::value_parser!(u64).range(1..=86_400_000))]
         task_timeout_ms: Option<u64>,
     },
+}
+
+/// Type an action, as `mentaldbg <action>` takes it, or `quit`.
+#[derive(Debug, Parser)]
+#[command(name = "mentaldbg", no_binary_name = true)]
+pub(crate) enum Typed {
+    #[command(flatten)]
+    Action(Command),
+    /// End the terminal.
+    Quit,
 }
 
 /// How an action that ran ends.
@@ -92,7 +109,10 @@ impl Status {
 /// writing what it prints to `out`; a reader that quits early is no
 /// failure. `mcp` serves the actions on the messages `input` holds, each
 /// call taken by the agent, to its end, and kills a task tool's `mentalc`
-/// past `task_limit`, unless `--task-timeout-ms` gives another limit.
+/// past `task_limit`, unless `--task-timeout-ms` gives another limit. With
+/// no action, the terminal runs each line `input` holds as an action taken
+/// by `by`, until `quit` or its end, and prints the entries another process
+/// appends to the journal meanwhile.
 ///
 /// # Errors
 ///
@@ -110,9 +130,10 @@ impl Status {
 /// too deep for the journal to read back; a `save` to a path that exists or
 /// cannot be written, or of a run too deep for a run file to read back; a
 /// listing's bad limit or cursor; output that cannot be written; or, for
-/// `mcp`, `--json` or input that cannot be read. Over MCP each of the
-/// action's errors is the call's `isError` result instead, and the server
-/// goes on.
+/// `mcp` and the terminal, `--json` or input that cannot be read. Over MCP
+/// each of the action's errors is the call's `isError` result instead, and
+/// the server goes on; at the terminal it is printed, and the terminal goes
+/// on.
 ///
 /// # Panics
 ///
@@ -124,15 +145,23 @@ pub fn execute(
     by: By,
     task_limit: Duration,
     input: &mut dyn BufRead,
-    out: &mut dyn Write,
+    out: &mut (dyn Write + Send),
 ) -> anyhow::Result<Status> {
     let command = match &cli.invocation {
-        Invocation::Action(command) => command,
-        Invocation::Mcp { .. } if cli.json => bail!(
+        Some(Invocation::Action(command)) => command,
+        None if cli.json => bail!(
+            "--json prints one action's result as JSON, and the terminal prints text: give the \
+             action, as `mentaldbg where --json`, or run `mentaldbg` alone for the terminal"
+        ),
+        None => {
+            terminal(dir, by, input, out)?;
+            return Ok(Status::Success);
+        }
+        Some(Invocation::Mcp { .. }) if cli.json => bail!(
             "`mcp` speaks JSON-RPC, one message a line, and has no --json: run `mentaldbg mcp` \
              without it"
         ),
-        Invocation::Mcp { task_timeout_ms } => {
+        Some(Invocation::Mcp { task_timeout_ms }) => {
             let task_limit = task_timeout_ms.map_or(task_limit, Duration::from_millis);
             serve(dir, task_limit, input, out)?;
             return Ok(Status::Success);
@@ -154,6 +183,9 @@ pub fn execute(
 struct Printed {
     text: String,
     json: String,
+    /// The seq of the entry the action appended to the journal, which the
+    /// terminal that took it does not print again as it lands.
+    journaled: Option<u64>,
 }
 
 fn printed(shown: &(impl Serialize + fmt::Display)) -> Printed {
@@ -164,6 +196,15 @@ fn printed(shown: &(impl Serialize + fmt::Display)) -> Printed {
              choices, a search, a saved file, a note or a page of notes serialize: they hold \
              text, numbers, IDs and maps keyed by IDs",
         ),
+        journaled: None,
+    }
+}
+
+/// What an action that appended the entry `seq` prints.
+fn journaled(shown: &(impl Serialize + fmt::Display), seq: u64) -> Printed {
+    Printed {
+        journaled: Some(seq),
+        ..printed(shown)
     }
 }
 
@@ -184,6 +225,7 @@ fn ran(command: &Command, dir: &Path, by: By) -> anyhow::Result<(Printed, Status
             let printed = Printed {
                 text: history(&listed, *since, *limit),
                 json: serde_json::to_string(&listed).expect("a page of entries serializes"),
+                journaled: None,
             };
             (printed, Status::Success)
         }
@@ -208,7 +250,10 @@ fn ran(command: &Command, dir: &Path, by: By) -> anyhow::Result<(Printed, Status
             let mut session = current(dir, &program, &hash, entries)?;
             session.apply(&program, &entry)?;
             append(dir, &entry)?;
-            (printed(&place(&session, &program)), Status::Success)
+            (
+                journaled(&place(&session, &program), entry.seq),
+                Status::Success,
+            )
         }
         Command::Next => moving(dir, by, |_| Action::Next {})?,
         Command::Step => moving(dir, by, |_| Action::Step {})?,
@@ -230,8 +275,9 @@ fn ran(command: &Command, dir: &Path, by: By) -> anyhow::Result<(Printed, Status
             let _lock = locked(dir)?;
             let entries = read_journal(dir)?;
             let deleted = set_up(&entries).deleting(*number)?;
-            append(dir, &next(&entries, by, Action::Delete { number: *number }))?;
-            (printed(&deleted), Status::Success)
+            let entry = next(&entries, by, Action::Delete { number: *number });
+            append(dir, &entry)?;
+            (journaled(&deleted, entry.seq), Status::Success)
         }
         Command::Continue => moving(dir, by, |_| Action::Continue {})?,
         Command::BackContinue => moving(dir, by, |_| Action::BackContinue {})?,
@@ -266,6 +312,212 @@ fn wrote(out: &mut dyn Write, text: &str) -> anyhow::Result<bool> {
             Ok(true)
         }
     }
+}
+
+/// Runs the terminal in the project at `dir`: a prompt, then each line
+/// `input` holds run as an action taken by `by`, what it prints written to
+/// `out`, until `quit`, the end of `input` or a reader that quits.
+/// Meanwhile a thread reads the journal every [`WATCH`] and prints each
+/// entry another process appended.
+fn terminal(
+    dir: &Path,
+    by: By,
+    input: &mut dyn BufRead,
+    out: &mut (dyn Write + Send),
+) -> anyhow::Result<()> {
+    let screen = Mutex::new(Screen {
+        out,
+        seen: journal_now(dir).map_or(0, |entries| entries.len()),
+        own: BTreeSet::new(),
+        waiting: false,
+        failed: None,
+        ended: None,
+    });
+    let (stop, stopped) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        let screen = &screen;
+        scope.spawn(move || {
+            while stopped.recv_timeout(WATCH) == Err(RecvTimeoutError::Timeout) {
+                polled(dir, &mut shared(screen));
+            }
+        });
+        let ended = prompting(dir, by, input, screen);
+        drop(stop);
+        ended
+    })
+}
+
+/// The terminal's output, which its loop and its poller share, so each
+/// writes whole lines and the poller's never fall inside an action's.
+struct Screen<'a> {
+    out: &'a mut (dyn Write + Send),
+    /// How many of the journal's entries the terminal printed or took.
+    seen: usize,
+    /// The seqs of the entries this terminal appended that the poller has
+    /// not read yet, which it does not print.
+    own: BTreeSet<u64>,
+    /// Whether the loop waits for a line, its prompt ending the output.
+    waiting: bool,
+    /// The poller's last error, printed once until the journal reads again.
+    failed: Option<String>,
+    /// How the output ended, when it did: `Ok` when its reader quit, else
+    /// the error writing to it.
+    ended: Option<anyhow::Result<()>>,
+}
+
+impl Screen<'_> {
+    /// Writes `text` until the output ends; after, nothing is written.
+    fn show(&mut self, text: &str) {
+        if self.ended.is_none() {
+            self.ended = match wrote(self.out, text) {
+                Ok(true) => None,
+                Ok(false) => Some(Ok(())),
+                Err(error) => Some(Err(error)),
+            };
+        }
+    }
+
+    /// How the terminal ends, once its output did.
+    fn end(&mut self) -> Option<anyhow::Result<()>> {
+        self.ended.as_ref()?;
+        self.ended.replace(Ok(()))
+    }
+
+    /// A line for each of `entries`, the journal's, past those seen that
+    /// another process appended: `<by>: <action>`, then ` -> step <n>`
+    /// when a run is open after it. A journal cut short, as when a line is
+    /// deleted to go on, is followed from its new end.
+    fn landed(&mut self, dir: &Path, entries: &[Entry]) -> String {
+        let from = self.seen.min(entries.len());
+        self.seen = entries.len();
+        let others: Vec<usize> = (from..entries.len())
+            .filter(|&at| !self.own.remove(&entries[at].seq))
+            .collect();
+        if others.is_empty() {
+            return String::new();
+        }
+        let program = model(dir).ok().map(|(program, _)| program);
+        let mut text = String::new();
+        for at in others {
+            let Entry { by, action, .. } = &entries[at];
+            let _ = write!(text, "{by}: {action}");
+            if let Some(step) = step_after(program.as_ref(), &entries[..=at]) {
+                let _ = write!(text, " -> step {step}");
+            }
+            text.push('\n');
+        }
+        text
+    }
+}
+
+/// The terminal's screen, held by its loop or its poller.
+fn shared<'s, 'a>(screen: &'s Mutex<Screen<'a>>) -> MutexGuard<'s, Screen<'a>> {
+    (screen.lock()).expect("the terminal's loop and poller do not panic while they hold its screen")
+}
+
+/// Prompts, then runs the line `input` holds as an action taken by `by`,
+/// holding the screen while it runs, so the poller knows the entry it
+/// appends as the terminal's own; until `quit`, the end of `input` or of
+/// the output.
+fn prompting(
+    dir: &Path,
+    by: By,
+    input: &mut dyn BufRead,
+    screen: &Mutex<Screen>,
+) -> anyhow::Result<()> {
+    let mut line = Vec::new();
+    loop {
+        {
+            let mut screen = shared(screen);
+            screen.waiting = true;
+            screen.show(&prompt(dir));
+            if let Some(ended) = screen.end() {
+                return ended;
+            }
+        }
+        line.clear();
+        let read =
+            (input.read_until(b'\n', &mut line)).context("cannot read the next line from stdin")?;
+        if read == 0 {
+            return Ok(());
+        }
+        let text = String::from_utf8_lossy(&line);
+        let words: Vec<&str> = text.split_whitespace().collect();
+        if words.is_empty() {
+            continue;
+        }
+        let mut screen = shared(screen);
+        screen.waiting = false;
+        let shown = match Typed::try_parse_from(words) {
+            Ok(Typed::Quit) => return Ok(()),
+            Ok(Typed::Action(command)) => match ran(&command, dir, by) {
+                Ok((printed, _)) => {
+                    screen.own.extend(printed.journaled);
+                    printed.text
+                }
+                Err(error) => format!("error: {error:#}\n"),
+            },
+            Err(error) => error.to_string(),
+        };
+        screen.show(&shown);
+    }
+}
+
+/// Prints, on `screen`, the entries another process appended to the
+/// journal since the last poll, or the error reading it, once; while the
+/// loop waits, after ending its prompt's line, and prompts again.
+fn polled(dir: &Path, screen: &mut Screen) {
+    let text = match journal_now(dir) {
+        Ok(entries) => {
+            screen.failed = None;
+            screen.landed(dir, &entries)
+        }
+        Err(error) => {
+            let error = format!("error: {error:#}\n");
+            if screen.failed.as_ref() == Some(&error) {
+                return;
+            }
+            screen.failed = Some(error.clone());
+            error
+        }
+    };
+    if text.is_empty() {
+        return;
+    }
+    if screen.waiting {
+        screen.show(&format!("\n{text}{}", prompt(dir)));
+    } else {
+        screen.show(&text);
+    }
+}
+
+/// The position after the last of `entries` on `program`, when a run is
+/// open then.
+fn step_after(program: Option<&Program>, entries: &[Entry]) -> Option<usize> {
+    let session = fold(program?, entries.to_vec()).ok()?;
+    session.run.is_some().then_some(session.position)
+}
+
+/// The terminal's prompt, `<run> <level> <position>/<length> <focus>> `,
+/// or `mentaldbg> ` while no run's place can be shown, as with no model,
+/// no run open or the model changed since its `open`, which the next
+/// action's error says.
+fn prompt(dir: &Path) -> String {
+    let at = || -> anyhow::Result<String> {
+        let (program, hash) = model(dir)?;
+        let session = current(dir, &program, &hash, journal_now(dir)?)?;
+        let run = (session.run.as_ref()).expect("`current` checked that a run is open");
+        let length = run.steps.len();
+        let focus = path(session.setup.focus.as_ref());
+        let Session {
+            position, level, ..
+        } = session;
+        Ok(format!(
+            "{} {level} {position}/{length} {focus}> ",
+            run.name
+        ))
+    };
+    at().unwrap_or_else(|_| "mentaldbg> ".to_owned())
 }
 
 /// Answers each message `input` holds, a line each, on `out`, running each
@@ -447,7 +699,12 @@ fn moving(
             }
         }
     };
-    Ok((printed(&moved), status))
+    let journaled = matches!(moved, Moved::To(_)).then_some(entry.seq);
+    let printed = Printed {
+        journaled,
+        ..printed(&moved)
+    };
+    Ok((printed, status))
 }
 
 /// Starts the run that `action`, an `open` or a `run` by `by`, opens after
@@ -464,7 +721,10 @@ fn started(
     entries.push(entry.clone());
     let session = fold(program, entries)?;
     append(dir, &entry)?;
-    Ok((printed(&place(&session, program)), Status::Success))
+    Ok((
+        journaled(&place(&session, program), entry.seq),
+        Status::Success,
+    ))
 }
 
 /// Searches from the position, holding no lock while it searches, and
@@ -641,11 +901,17 @@ fn cd(dir: &Path, by: By, id: Option<&str>) -> anyhow::Result<(Printed, Status)>
         Some(text) => navigation.index.resolve(focus.as_ref(), text)?,
         None => None,
     };
+    let mut journaled = None;
     if to != *focus {
         let entry = next(&navigation.entries, by, Action::Cd { id: to.clone() });
         append(dir, &entry)?;
+        journaled = Some(entry.seq);
     }
-    Ok((printed(&Focus { focus: to }), Status::Success))
+    let printed = Printed {
+        journaled,
+        ..printed(&Focus { focus: to })
+    };
+    Ok((printed, Status::Success))
 }
 
 /// Sets a breakpoint on the condition `text` gives, its IDs resolved from
@@ -655,9 +921,10 @@ fn set_break(dir: &Path, by: By, text: &str) -> anyhow::Result<(Printed, Status)
     let condition = condition(text, &navigation.index, navigation.focus.as_ref())?;
     let entry = next(&navigation.entries, by, Action::Break(condition));
     append(dir, &entry)?;
+    let seq = entry.seq;
     navigation.entries.push(entry);
     let breaks = set_up(&navigation.entries).listed();
-    Ok((printed(&breaks), Status::Success))
+    Ok((journaled(&breaks, seq), Status::Success))
 }
 
 /// Lists, a page at a time, the IDs directly under `id`, or under the
@@ -674,6 +941,7 @@ fn ls(
     let printed = Printed {
         text: listing(&listed, under.as_ref(), limit),
         json: serde_json::to_string(&listed).expect("a page of IDs serializes"),
+        journaled: None,
     };
     Ok((printed, Status::Success))
 }
@@ -763,8 +1031,9 @@ fn note(dir: &Path, by: By, text: String) -> anyhow::Result<(Printed, Status)> {
     let entries = read_journal(dir)?;
     let session = current(dir, &program, &hash, entries.clone())?;
     let noted = session.note(by, text);
-    append(dir, &next(&entries, by, noted.action()))?;
-    Ok((printed(&noted), Status::Success))
+    let entry = next(&entries, by, noted.action());
+    append(dir, &entry)?;
+    Ok((journaled(&noted, entry.seq), Status::Success))
 }
 
 /// Lists, a page at a time, the notes of the run open; the journal alone
@@ -1053,16 +1322,28 @@ fn path(id: Option<&Id>) -> String {
 /// The journal's entries; none before the first action that changes the
 /// session writes it.
 fn read_journal(dir: &Path) -> anyhow::Result<Vec<Entry>> {
-    let bytes = match fs::read(dir.join(JOURNAL)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => {
-            return Err(error).with_context(|| {
-                format!("cannot read {JOURNAL}; check that it is a file you may read")
-            });
-        }
-    };
-    Ok(parse(&bytes)?)
+    Ok(parse(&journal_bytes(dir)?)?)
+}
+
+/// The journal's complete lines, read without the lock: a last line with
+/// no newline yet, which another process may be writing, waits for the
+/// next read.
+fn journal_now(dir: &Path) -> anyhow::Result<Vec<Entry>> {
+    let bytes = journal_bytes(dir)?;
+    let complete = (bytes.iter().rposition(|&byte| byte == b'\n')).map_or(0, |last| last + 1);
+    Ok(parse(&bytes[..complete])?)
+}
+
+/// The journal's text; none before the first action that changes the
+/// session writes it.
+fn journal_bytes(dir: &Path) -> anyhow::Result<Vec<u8>> {
+    match fs::read(dir.join(JOURNAL)) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error).with_context(|| {
+            format!("cannot read {JOURNAL}; check that it is a file you may read")
+        }),
+    }
 }
 
 /// One ID a line, then where to go on: the hint names the listing by its

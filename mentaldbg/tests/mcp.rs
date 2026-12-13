@@ -252,7 +252,7 @@ impl Read for Unreadable {
 }
 
 /// `mentaldbg mcp` in a fresh folder, reading `input` and writing to `out`.
-fn serving(input: &mut dyn io::BufRead, out: &mut dyn Write) -> anyhow::Result<Status> {
+fn serving(input: &mut dyn io::BufRead, out: &mut (dyn Write + Send)) -> anyhow::Result<Status> {
     let dir = tempfile::TempDir::new().expect("a temporary directory can be made");
     let cli = Cli::try_parse_from(["mentaldbg", "mcp"]).expect("`mcp` parses");
     execute(&cli, dir.path(), By::Person, Duration::ZERO, input, out)

@@ -94,6 +94,34 @@ impl Action {
     }
 }
 
+/// As it is typed at the terminal; a fork's and a note's step, which the
+/// position gives, left out.
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Action::Open(opened) => write!(f, "open {}", opened.name),
+            Action::Level(level) => write!(f, "level {level}"),
+            Action::Next {} => f.write_str("next"),
+            Action::Step {} => f.write_str("step"),
+            Action::Finish {} => f.write_str("finish"),
+            Action::BackNext {} => f.write_str("back-next"),
+            Action::BackStep {} => f.write_str("back-step"),
+            Action::BackFinish {} => f.write_str("back-finish"),
+            Action::Goto { step } => write!(f, "goto {step}"),
+            Action::Cd { id: None } => f.write_str("cd /"),
+            Action::Cd { id: Some(id) } => write!(f, "cd /{id}"),
+            Action::Break(condition) => write!(f, "break {condition}"),
+            Action::Delete { number } => write!(f, "delete {number}"),
+            Action::Continue {} => f.write_str("continue"),
+            Action::BackContinue {} => f.write_str("back-continue"),
+            Action::Choose { k, .. } => write!(f, "choose {k}"),
+            Action::Flip { .. } => f.write_str("flip"),
+            Action::Run(_) => f.write_str("run"),
+            Action::Note { text, .. } => write!(f, "note {text}"),
+        }
+    }
+}
+
 /// What a breakpoint stops on, its IDs resolved whole when it was set.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
