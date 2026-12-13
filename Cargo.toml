@@ -15,33 +15,37 @@ publish = false
 # The model's records and diagnostics derive their JSON form (model); the
 # build readers derive how `pyproject.toml` and `uv.lock` read (extract);
 # stage 4's answers derive how an LLM answer reads (mentalc); the bound of
-# the generic JSONL reader `load` reads each model file with (mentalvm).
+# the generic JSONL reader `load` reads each model file with (mentalvm); the
+# session journal's entries (mentaldbg).
 serde = { version = "1.0.229", features = ["derive"] }
 # Reads and writes the model's JSONL files (model); names a diagnostic's code
 # in the text `mentalc` prints and holds stage 4's answer schemas (mentalc);
-# names a build error's code when the model is refused (mentalvm).
+# names a build error's code when the model is refused (mentalvm); reads and
+# writes the session journal and prints results as JSON (mentaldbg).
 serde_json = "1.0.157"
 # Property tests of the parsers, the build readers and the JSONL round trip;
 # without its default features, which fork a process per case (model and
-# extract, dev); random model files give a refusal (mentalvm, dev).
+# extract, dev); random model files give a refusal (mentalvm, dev); the
+# journal's round trip and reader (mentaldbg, dev).
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # Snapshots of written output, such as the frozen JSONL format and stage 4's
 # rendered tasks; without its default terminal colors (model and mentalc, dev).
 insta = { version = "1.49.0", default-features = false }
 # The command line, derived from typed structs; without its default terminal
-# colors (mentalc, mentalvm).
+# colors (mentalc, mentalvm, mentaldbg).
 clap = { version = "4.6.8", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 # Adds what failed and how to fix it to each error the binary reports
-# (mentalc, mentalvm).
+# (mentalc, mentalvm, mentaldbg).
 anyhow = "1.0.104"
 # Runs the built `mentalc` or `mentalvm` and snapshots its exit code, stdout
 # and stderr (mentalc, mentalvm, dev).
 insta-cmd = "0.7.0"
 # Temporary project directories for the CLI and file-system tests (mentalc,
-# mentalvm, dev).
+# mentalvm, mentaldbg, dev).
 tempfile = "3.27.0"
 # Reads `pyproject.toml` and `uv.lock`, with the byte spans that anchor each
-# record; without its default writer, which nothing here uses (extract).
+# record; without its default writer, which nothing here uses (extract);
+# reads each member's `Cargo.toml` for the crate graph test (mentaldbg, dev).
 toml = { version = "1.2.1", default-features = false, features = ["std", "serde", "parse"] }
 # The one hash of the workspace (G7): the generator hash of a pack, over its
 # declaration and the version of `mentalc` (mentalc).

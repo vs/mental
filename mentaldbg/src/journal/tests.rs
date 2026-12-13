@@ -1,0 +1,171 @@
+use mental_model::Id;
+use mentalvm::{ActivationId, Bounds, Choice, Env, MessageId, Sched, Sender};
+use proptest::prelude::*;
+use proptest::sample::select;
+
+use super::*;
+
+fn ids() -> impl Strategy<Value = Id> {
+    ("[a-z][a-z0-9]{0,3}", "[a-z][a-z0-9]{0,5}").prop_map(|(entity, slug)| {
+        Id::parse(&format!("t/{entity}/port:{slug}")).expect("the pattern makes an ID")
+    })
+}
+
+fn message() -> impl Strategy<Value = MessageId> {
+    (ids(), ids(), any::<u32>(), any::<u32>()).prop_map(|(actor, node, occurrence, copy)| {
+        MessageId {
+            from: Sender::Actor(actor),
+            node,
+            occurrence,
+            copy,
+        }
+    })
+}
+
+/// A few of a schedule's choices: `mentalvm`'s run-file tests round-trip
+/// every form of `Choice`, so these show only that the journal carries
+/// them unchanged.
+fn choice() -> impl Strategy<Value = Choice> {
+    prop_oneof![
+        (ids(), ids()).prop_map(|(actor, port)| Choice::Env(Env::Send { actor, port })),
+        message().prop_map(|message| Choice::Sched(Sched::Deliver(message))),
+        (ids(), message()).prop_map(|(port, message)| {
+            Choice::Sched(Sched::Move(ActivationId { port, message }))
+        }),
+    ]
+}
+
+fn opened() -> impl Strategy<Value = Opened> {
+    let bounds = (any::<u32>(), any::<u64>()).prop_map(|(requests, max_configurations)| Bounds {
+        requests,
+        max_configurations,
+        ..Bounds::acceptance()
+    });
+    let schedule = proptest::collection::vec(choice(), 0..4);
+    (any::<String>(), "[0-9a-f]{64}", bounds, schedule).prop_map(
+        |(name, model, bounds, schedule)| Opened {
+            name,
+            model,
+            bounds,
+            schedule,
+        },
+    )
+}
+
+fn action() -> impl Strategy<Value = Action> {
+    let level = select(vec![
+        Level::Outcome,
+        Level::Goal,
+        Level::Activation,
+        Level::Move,
+        Level::Effect,
+    ]);
+    prop_oneof![
+        opened().prop_map(Action::Open),
+        level.prop_map(Action::Level)
+    ]
+}
+
+fn entry() -> impl Strategy<Value = Entry> {
+    let by = select(vec![By::Person, By::Agent]);
+    (any::<u64>(), by, action()).prop_map(|(seq, by, action)| Entry { seq, by, action })
+}
+
+/// Bytes a journal may hold: any, any text, and lines of JSON.
+fn journal_bytes() -> impl Strategy<Value = Vec<u8>> {
+    prop_oneof![
+        any::<Vec<u8>>(),
+        any::<String>().prop_map(String::into_bytes),
+        proptest::collection::vec(
+            prop_oneof![
+                entry().prop_map(|entry| line(&entry)),
+                "[{}\":, a-z0-9\\[\\]\n]{0,40}",
+            ],
+            0..4
+        )
+        .prop_map(|lines| lines.concat().into_bytes()),
+    ]
+}
+
+proptest! {
+    /// F3
+    #[test]
+    fn every_action_round_trips(entry in entry()) {
+        let text = line(&entry);
+
+        prop_assert!(text.ends_with('\n') && text.matches('\n').count() == 1, "{text}");
+        prop_assert_eq!(parse(text.as_bytes()), Ok(vec![entry]));
+    }
+
+    /// F3
+    #[test]
+    fn any_text_parses_or_fails_with_a_position(bytes in journal_bytes()) {
+        if let Err(error) = parse(&bytes) {
+            let lines = bytes.split_inclusive(|&byte| byte == b'\n').count();
+            prop_assert!((1..=lines).contains(&error.line), "{error:?}");
+            prop_assert!(error.column >= 1, "{error:?}");
+        }
+    }
+}
+
+const GOOD: &str = "{\"seq\":1,\"by\":\"person\",\"action\":{\"level\":\"goal\"}}\n";
+
+/// F3
+#[test]
+fn a_bad_line_names_its_line_and_column() {
+    let error = parse(format!("{GOOD}{{\"seq\": 2,\n").as_bytes()).unwrap_err();
+
+    assert_eq!((error.line, error.column), (2, 10));
+    assert_eq!(
+        error.to_string(),
+        "line 2, column 10 of .mental/session.jsonl: EOF while parsing a value; \
+         mentaldbg leaves the journal as it is: to go on, delete line 2 of \
+         .mental/session.jsonl"
+    );
+}
+
+/// F3
+#[test]
+fn a_torn_last_line_is_an_error() {
+    let error = parse(format!("{GOOD}{{\"seq\":2,\"by\":\"per").as_bytes()).unwrap_err();
+
+    assert_eq!((error.line, error.column), (2, 19));
+    assert!(
+        error
+            .to_string()
+            .ends_with("delete line 2 of .mental/session.jsonl")
+    );
+}
+
+#[test]
+fn a_last_line_that_parses_but_has_no_newline_is_torn() {
+    let error = parse(GOOD.trim_end().as_bytes()).unwrap_err();
+
+    assert_eq!((error.line, error.column), (1, GOOD.len()));
+    assert_eq!(
+        error.problem,
+        "the line does not end with a newline, as when an append was cut short"
+    );
+}
+
+#[test]
+fn an_empty_line_is_an_error_at_its_first_column() {
+    let error = parse(format!("{GOOD}\n{GOOD}").as_bytes()).unwrap_err();
+
+    assert_eq!((error.line, error.column), (2, 1));
+}
+
+#[test]
+fn an_unknown_field_is_an_error() {
+    let text = "{\"seq\":1,\"by\":\"agent\",\"action\":{\"level\":\"goal\"},\"at\":0}\n";
+
+    assert_eq!(
+        parse(text.as_bytes()).unwrap_err().problem,
+        "unknown field `at`, expected one of `seq`, `by`, `action`"
+    );
+}
+
+#[test]
+fn no_text_is_no_entries() {
+    assert_eq!(parse(b""), Ok(vec![]));
+}

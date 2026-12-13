@@ -1,0 +1,139 @@
+//! The session's journal, `.mental/session.jsonl`: one entry a line, each
+//! an action that changed the session, who took it, and its place in the
+//! order. Pure: the edge reads and appends the file.
+
+use std::fmt;
+
+use mentalvm::{Bounds, Choice};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Entry {
+    pub(crate) seq: u64,
+    pub(crate) by: By,
+    pub(crate) action: Action,
+}
+
+/// Who took an action: a person at the terminal or the one-shot command,
+/// or an agent through MCP.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum By {
+    Person,
+    Agent,
+}
+
+impl fmt::Display for By {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            By::Person => "person",
+            By::Agent => "agent",
+        })
+    }
+}
+
+/// An action that changes the session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Action {
+    Open(Opened),
+    Level(Level),
+}
+
+/// A run opened, held inline so the session does not depend on its file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Opened {
+    pub(crate) name: String,
+    /// The hash of the model the run was made on.
+    pub(crate) model: String,
+    pub(crate) bounds: Bounds,
+    pub(crate) schedule: Vec<Choice>,
+}
+
+/// The level the run is shown and moved at, from the top down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Level {
+    Outcome,
+    Goal,
+    Activation,
+    Move,
+    Effect,
+}
+
+/// A journal line that does not parse; the file is left as it is.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct JournalError {
+    /// From 1.
+    pub(crate) line: usize,
+    /// In bytes, from 1.
+    pub(crate) column: usize,
+    pub(crate) problem: String,
+}
+
+impl fmt::Display for JournalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let JournalError {
+            line,
+            column,
+            problem,
+        } = self;
+        write!(
+            f,
+            "line {line}, column {column} of .mental/session.jsonl: {problem}; mentaldbg \
+             leaves the journal as it is: to go on, delete line {line} of \
+             .mental/session.jsonl"
+        )
+    }
+}
+
+impl std::error::Error for JournalError {}
+
+/// The entries of the journal's bytes.
+///
+/// # Errors
+///
+/// The first line that is not an entry, or that does not end with a
+/// newline, as the last line of an append cut short does not.
+pub(crate) fn parse(journal: &[u8]) -> Result<Vec<Entry>, JournalError> {
+    (journal.split_inclusive(|&byte| byte == b'\n').zip(1..))
+        .map(|(text, line)| {
+            let Some(json) = text.strip_suffix(b"\n") else {
+                return Err(JournalError {
+                    line,
+                    column: text.len() + 1,
+                    problem: "the line does not end with a newline, as when an append was cut \
+                              short"
+                        .to_owned(),
+                });
+            };
+            serde_json::from_slice(json).map_err(|error| {
+                let message = error.to_string();
+                let position = format!(" at line {} column {}", error.line(), error.column());
+                JournalError {
+                    line,
+                    column: error.column().max(1),
+                    problem: (message.strip_suffix(&position))
+                        .unwrap_or(&message)
+                        .to_owned(),
+                }
+            })
+        })
+        .collect()
+}
+
+/// The journal line of `entry`, with its newline.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the journaled actions that append it come next")
+)]
+pub(crate) fn line(entry: &Entry) -> String {
+    let json = serde_json::to_string(entry)
+        .expect("an entry serializes: it holds strings, numbers, IDs and lists, and no map");
+    json + "\n"
+}
+
+#[cfg(test)]
+mod tests;

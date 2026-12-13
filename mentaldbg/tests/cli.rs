@@ -1,0 +1,164 @@
+//! The `mentaldbg` binary as a user runs it in a project's root: its
+//! actions, exit codes and output, and the session's journal
+//! `.mental/session.jsonl`.
+
+mod project;
+
+use std::fs;
+use std::io::{self, Write};
+use std::process::Output;
+
+use clap::Parser;
+use mentaldbg::{Cli, execute};
+use project::{project, ran};
+
+const JOURNAL: &str = ".mental/session.jsonl";
+
+/// Three entries, the second an agent's.
+const GOOD: &str = "\
+{\"seq\":1,\"by\":\"person\",\"action\":{\"level\":\"goal\"}}
+{\"seq\":2,\"by\":\"agent\",\"action\":{\"level\":\"move\"}}
+{\"seq\":3,\"by\":\"person\",\"action\":{\"level\":\"effect\"}}
+";
+
+/// The claim corpus model's project with `journal` as its session.
+fn session(journal: &str) -> tempfile::TempDir {
+    let dir = project("bug/claim");
+    fs::write(dir.path().join(JOURNAL), journal).expect("`.mental/` is writable");
+    dir
+}
+
+fn stdout(output: &Output) -> &str {
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    str::from_utf8(&output.stdout).expect("mentaldbg prints UTF-8")
+}
+
+fn stderr(output: &Output) -> &str {
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    str::from_utf8(&output.stderr).expect("mentaldbg prints UTF-8")
+}
+
+/// F3
+#[test]
+fn history_refuses_a_bad_journal_and_leaves_it() {
+    let journal = format!("{}\n{{\"seq\": 2,\n", GOOD.lines().next().unwrap());
+    let dir = session(&journal);
+
+    let error = stderr(&ran(dir.path(), &["history"])).to_owned();
+
+    assert!(
+        error.starts_with("error: line 2, column 10 of .mental/session.jsonl"),
+        "{error}"
+    );
+    assert!(
+        error.ends_with("delete line 2 of .mental/session.jsonl\n"),
+        "{error}"
+    );
+    let left = fs::read(dir.path().join(JOURNAL)).expect("the journal is still there");
+    assert_eq!(left, journal.as_bytes());
+}
+
+/// F3
+#[test]
+fn history_since_lists_the_entries_after_it() {
+    let dir = session(GOOD);
+
+    assert_eq!(
+        stdout(&ran(dir.path(), &["history", "--since", "1"])),
+        "2 agent {\"level\":\"move\"}\n3 person {\"level\":\"effect\"}\n"
+    );
+    assert_eq!(stdout(&ran(dir.path(), &["history"])).lines().count(), 3);
+}
+
+#[test]
+fn history_of_no_session_lists_nothing() {
+    let dir = project("bug/claim");
+
+    assert_eq!(stdout(&ran(dir.path(), &["history"])), "");
+}
+
+#[test]
+fn history_says_where_the_next_page_starts() {
+    let dir = session(GOOD);
+
+    assert_eq!(
+        stdout(&ran(dir.path(), &["history", "--limit", "2"])),
+        "1 person {\"level\":\"goal\"}\n2 agent {\"level\":\"move\"}\n\
+         more entries remain: list them with --cursor 2\n"
+    );
+    assert_eq!(
+        stdout(&ran(dir.path(), &["history", "--cursor", "2"])),
+        "3 person {\"level\":\"effect\"}\n"
+    );
+}
+
+#[test]
+fn history_as_json_is_a_page_of_entries() {
+    let dir = session(GOOD);
+
+    assert_eq!(
+        stdout(&ran(
+            dir.path(),
+            &["history", "--since", "1", "--limit", "1", "--json"]
+        )),
+        "{\"items\":[{\"seq\":2,\"by\":\"agent\",\"action\":{\"level\":\"move\"}}],\"cursor\":\"1\"}\n"
+    );
+}
+
+#[test]
+fn history_refuses_a_limit_of_0() {
+    let dir = session(GOOD);
+
+    assert_eq!(
+        stderr(&ran(dir.path(), &["history", "--limit", "0"])),
+        "error: the limit is 0, which lists nothing: list again without it, or with a limit of \
+         1 or more\n"
+    );
+}
+
+#[test]
+fn a_journal_that_cannot_be_read_is_an_error() {
+    let dir = project("bug/claim");
+    fs::create_dir(dir.path().join(JOURNAL)).expect("`.mental/` is writable");
+
+    let error = stderr(&ran(dir.path(), &["history"])).to_owned();
+
+    assert!(
+        error.starts_with(
+            "error: cannot read .mental/session.jsonl; check that it is a file you may read: "
+        ),
+        "{error}"
+    );
+}
+
+struct Closed(io::ErrorKind);
+
+impl Write for Closed {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(self.0.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `mentaldbg history` of three entries, printing to an output that fails
+/// every write with `kind`.
+fn history_printing_to(kind: io::ErrorKind) -> anyhow::Result<()> {
+    let dir = session(GOOD);
+    let cli = Cli::try_parse_from(["mentaldbg", "history"]).expect("`history` parses");
+    execute(&cli, dir.path(), &mut Closed(kind))
+}
+
+#[test]
+fn a_reader_that_quits_is_no_failure() {
+    history_printing_to(io::ErrorKind::BrokenPipe).unwrap();
+}
+
+#[test]
+fn output_that_cannot_be_written_fails_the_tool() {
+    let error = history_printing_to(io::ErrorKind::StorageFull).unwrap_err();
+
+    assert_eq!(error.to_string(), "cannot write the output");
+}
