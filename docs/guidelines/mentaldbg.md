@@ -21,6 +21,7 @@ mentaldbg/
     mcp.rs          JSON-RPC 2.0, a line in, a reply out; pure
     cli.rs          the journal, the session lock, the terminal, `mentalc` spawned, stdout   [edge: fs, process, stdio]
     main.rs         thin CLI: the current directory, the error, the exit code                [edge: stdio]
+    fixture.rs      the unit tests' corpus models and the claim witness; compiled only for tests
   tests/            cli.rs, crate_graph.rs, setup.rs, project/ (a temporary project of `mentalvm`'s corpus)
 ```
 
