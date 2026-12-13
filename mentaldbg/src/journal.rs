@@ -7,6 +7,7 @@ use std::fmt;
 use clap::ValueEnum;
 use mental_model::Id;
 use mentalvm::{Bounds, Choice};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,7 +142,7 @@ pub(crate) struct Opened {
 }
 
 /// The level the run is shown and moved at, from the top down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Level {
     Outcome,

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use clap::Parser;
 use mental_model::Id;
 use mentalvm::{Program, RowView, view};
 use proptest::prelude::*;
@@ -627,5 +628,112 @@ proptest! {
                 prop_assert_eq!(again, Ok(set.clone()), "{} from {:?}", shown, from);
             }
         }
+    }
+}
+
+/// F14: each action is defined once: its command-line form parses and,
+/// with `--json`, runs on the claim witness and prints one JSON object, and
+/// `tools/list` lists it by the same name with its arguments and `project`
+/// as the input schema's properties; `task_next` and `task_submit` are no
+/// actions.
+#[test]
+fn every_action_parses_runs_and_is_listed() {
+    let dir = crate::fixture::project("bug/claim");
+    let (_, opened) = claim();
+    let entry = Entry {
+        seq: 1,
+        by: By::Person,
+        action: Action::Open(opened),
+    };
+    std::fs::write(
+        dir.path().join(".mental/session.jsonl"),
+        crate::journal::line(&entry),
+    )
+    .unwrap();
+    let record = (claim_ids().into_iter())
+        .find(|id| claim_index().record(id).is_some())
+        .map(|id| format!("/{id}"))
+        .unwrap();
+    let actions: Vec<Vec<&str>> = vec![
+        vec!["where"],
+        vec!["level", "move"],
+        vec!["next"],
+        vec!["step"],
+        vec!["finish"],
+        vec!["back-next"],
+        vec!["back-step"],
+        vec!["back-finish"],
+        vec!["goto", "13"],
+        vec!["cd"],
+        vec!["ls"],
+        vec!["show", &record],
+        vec!["break", "violation"],
+        vec!["breaks"],
+        vec!["continue"],
+        vec!["back-continue"],
+        vec!["delete", "1"],
+        vec!["state"],
+        vec!["goto", "11"],
+        vec!["choices"],
+        vec!["flip"],
+        vec!["choose", "1"],
+        vec!["note", "the", "claim"],
+        vec!["notes"],
+        vec!["save", "forked.json"],
+        vec!["run"],
+        vec!["search"],
+        vec!["open", "forked.json"],
+        vec!["history"],
+    ];
+
+    for action in &actions {
+        let cli =
+            crate::cli::Cli::try_parse_from(["mentaldbg"].iter().chain(action).chain(&["--json"]))
+                .unwrap_or_else(|error| unreachable!("{action:?} parses: {error}"));
+        let mut out = Vec::new();
+        crate::cli::execute(
+            &cli,
+            dir.path(),
+            By::Person,
+            &mut std::io::empty(),
+            &mut out,
+        )
+        .unwrap_or_else(|error| unreachable!("{action:?} runs: {error:#}"));
+        let printed: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert!(printed.is_object(), "{action:?} prints {printed}");
+    }
+
+    let line = Command::augment_subcommands(clap::Command::new("mentaldbg"));
+    let names: BTreeSet<&str> = line
+        .get_subcommands()
+        .map(clap::Command::get_name)
+        .collect();
+    let ran: BTreeSet<&str> = actions.iter().map(|action| action[0]).collect();
+    assert_eq!(ran, names, "the test runs every action");
+    assert!(!names.contains("task_next") && !names.contains("task_submit"));
+    let tools = crate::mcp::tools();
+    assert_eq!(tools.len(), names.len());
+    for tool in &tools {
+        let action = (line.find_subcommand(&tool.name))
+            .unwrap_or_else(|| unreachable!("{} is an action", tool.name));
+        let mut arguments: BTreeSet<&str> = action
+            .get_arguments()
+            .map(|argument| argument.get_id().as_str())
+            .collect();
+        arguments.insert("project");
+        let properties: BTreeSet<&str> = tool.input_schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(properties, arguments, "{}", tool.name);
+        let described = tool.description.split_whitespace().collect::<Vec<_>>();
+        assert_eq!(
+            described.join(" "),
+            format!("{}.", action.get_about().unwrap()),
+            "{}",
+            tool.name
+        );
     }
 }

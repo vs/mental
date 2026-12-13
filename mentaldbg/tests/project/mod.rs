@@ -3,9 +3,10 @@
 //! witnesses `mentalvm search` writes for it.
 
 use std::fs;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use mentalvm::{Bounds, explore, load, model_hash, read_model, witnesses};
@@ -40,29 +41,52 @@ pub fn ran(dir: &Path, args: &[&str]) -> Output {
         .expect("the built mentaldbg runs")
 }
 
-/// `mentaldbg` run with `args` in `dir` to its end, killed past `limit`.
-pub fn ran_within(dir: &Path, args: &[&str], limit: Duration) -> Output {
+/// `mentaldbg` run with `args` in `dir` to its end, `input` its stdin,
+/// killed past `limit`.
+pub fn ran_within(dir: &Path, args: &[&str], input: &str, limit: Duration) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_mentaldbg"))
         .args(args)
         .current_dir(dir)
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("the built mentaldbg runs");
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let input = input.to_owned();
+    let writer = thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let stdout = read_on_a_thread(child.stdout.take().expect("stdout is piped"));
+    let stderr = read_on_a_thread(child.stderr.take().expect("stderr is piped"));
     let deadline = Instant::now() + limit;
-    while child
-        .try_wait()
-        .expect("the child can be waited on")
-        .is_none()
-    {
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the child can be waited on") {
+            break status;
+        }
         if Instant::now() > deadline {
             child.kill().expect("a running child can be killed");
             child.wait().expect("a killed child is reaped");
             panic!("mentaldbg {args:?} ran past {limit:?}");
         }
         thread::sleep(Duration::from_millis(10));
+    };
+    writer
+        .join()
+        .expect("the writer thread ends")
+        .expect("mentaldbg reads its stdin to the end");
+    Output {
+        status,
+        stdout: stdout.join().expect("the stdout thread ends"),
+        stderr: stderr.join().expect("the stderr thread ends"),
     }
-    child.wait_with_output().expect("the child's output reads")
+}
+
+fn read_on_a_thread(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes)
+            .expect("the child's output reads");
+        bytes
+    })
 }
 
 /// Writes to `dir`'s `.mental/runs/` the witnesses `mentalvm search` writes

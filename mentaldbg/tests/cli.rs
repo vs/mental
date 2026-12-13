@@ -222,7 +222,13 @@ impl Write for Closed {
 fn history_printing_to(kind: io::ErrorKind) -> anyhow::Result<Status> {
     let dir = session(GOOD);
     let cli = Cli::try_parse_from(["mentaldbg", "history"]).expect("`history` parses");
-    execute(&cli, dir.path(), By::Person, &mut Closed(kind))
+    execute(
+        &cli,
+        dir.path(),
+        By::Person,
+        &mut io::empty(),
+        &mut Closed(kind),
+    )
 }
 
 #[test]
@@ -547,7 +553,8 @@ fn the_lock_held_past_its_wait_is_an_error() {
 
     let outputs = thread::scope(|scope| {
         let waiting = ["where", "choices", "search", "flip"].map(|action| {
-            let output = scope.spawn(move || ran_within(path, &[action], Duration::from_secs(7)));
+            let output =
+                scope.spawn(move || ran_within(path, &[action], "", Duration::from_secs(7)));
             (action, output)
         });
         waiting.map(|(action, output)| (action, output.join().expect("the action ran")))
@@ -603,7 +610,7 @@ fn two_processes_appending_at_once_get_distinct_seqs() {
             scope.spawn(move || {
                 for _ in 0..20 {
                     let left = deadline.saturating_duration_since(Instant::now());
-                    stdout(&ran_within(dir, &["level", level], left));
+                    stdout(&ran_within(dir, &["level", level], "", left));
                 }
             });
         }
@@ -1637,7 +1644,8 @@ fn note_pins_a_note_and_notes_lists_them() {
     let cli = Cli::try_parse_from(["mentaldbg", "note", " the second  claim", "--json"])
         .expect("`note` parses");
     let mut by_agent = Vec::new();
-    let status = execute(&cli, dir.path(), By::Agent, &mut by_agent).expect("an agent's note");
+    let status = execute(&cli, dir.path(), By::Agent, &mut io::empty(), &mut by_agent)
+        .expect("an agent's note");
     let before = journal(dir.path());
     let listed = stdout(&ran(dir.path(), &["notes"])).to_owned();
     let first = stdout(&ran(dir.path(), &["notes", "--limit", "1"])).to_owned();

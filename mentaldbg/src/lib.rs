@@ -9,6 +9,7 @@ mod command;
 mod fixture;
 mod index;
 mod journal;
+mod mcp;
 mod session;
 
 pub use cli::{Cli, Status, execute};

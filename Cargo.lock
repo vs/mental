@@ -1087,6 +1087,7 @@ dependencies = [
  "mental-mentalvm",
  "mental-model",
  "proptest",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",

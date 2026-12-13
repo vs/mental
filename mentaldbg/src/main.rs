@@ -1,5 +1,5 @@
-//! `mentaldbg`: parses the arguments, runs the action in the current
-//! directory, exits 1 when a move lands on the step that ends the run in a
+//! `mentaldbg`: parses the arguments, runs the action, or serves them over
+//! MCP, in the current directory, exits 1 when a move lands on the step that ends the run in a
 //! violation, and reports a failure of the tool itself with exit code 2.
 
 use std::io;
@@ -13,7 +13,13 @@ fn main() -> ExitCode {
     let ran = std::env::current_dir()
         .context("cannot read the current directory")
         .and_then(|dir| {
-            mentaldbg::execute(&Cli::parse(), &dir, By::Person, &mut io::stdout().lock())
+            mentaldbg::execute(
+                &Cli::parse(),
+                &dir,
+                By::Person,
+                &mut io::stdin().lock(),
+                &mut io::stdout().lock(),
+            )
         });
     match ran {
         Ok(status) => ExitCode::from(status.code()),

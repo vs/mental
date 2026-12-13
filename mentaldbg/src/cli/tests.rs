@@ -41,8 +41,7 @@ fn an_action_during_a_search_refuses_its_open() {
     let journaled = journal(&dir);
     let witness = found.opened(1, hash).unwrap();
 
-    let error =
-        started_unless_moved(dir.path(), By::Person, false, &program, read, witness).unwrap_err();
+    let error = started_unless_moved(dir.path(), By::Person, &program, read, witness).unwrap_err();
 
     assert_eq!(
         error.to_string(),
@@ -64,8 +63,7 @@ fn a_search_s_open_takes_the_lock_again() {
     let journaled = journal(&dir);
     let witness = found.opened(1, hash).unwrap();
 
-    let error =
-        started_unless_moved(dir.path(), By::Person, false, &program, read, witness).unwrap_err();
+    let error = started_unless_moved(dir.path(), By::Person, &program, read, witness).unwrap_err();
 
     assert_eq!(
         error.to_string(),

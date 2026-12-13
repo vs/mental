@@ -6,13 +6,13 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::fs::{self, File, TryLockError};
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use mental_model::Id;
 use mental_model::jsonl::{FORMAT_VERSION, FormatError, read_format};
 use mentalvm::{Program, RunFile, from_json, load, model_hash, read_model, to_json};
@@ -21,6 +21,7 @@ use serde::Serialize;
 use crate::command::{Command, Page, StateArgs, condition, page, resolve_store, state};
 use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
+use crate::mcp::{self, Call, ToolResult};
 use crate::session::{
     Found, Moved, Noted, Offer, Place, Session, Witness, fold, fresh, last_opened, notes,
     opened_after_search, set_up,
@@ -41,10 +42,20 @@ const RETRY: Duration = Duration::from_millis(20);
 #[command(name = "mentaldbg", version)]
 pub struct Cli {
     #[command(subcommand)]
-    command: Command,
+    invocation: Invocation,
     /// Print the result as JSON
     #[arg(long, global = true)]
     json: bool,
+}
+
+/// An action, or the server that serves them.
+#[derive(Debug, Subcommand)]
+enum Invocation {
+    #[command(flatten)]
+    Action(Command),
+    /// Serve the actions to a coding agent over MCP, one JSON-RPC message a
+    /// line on stdin and stdout, each call taken by the agent.
+    Mcp,
 }
 
 /// How an action that ran ends.
@@ -69,7 +80,8 @@ impl Status {
 
 /// Runs the action `cli` names in the project at `dir`, taken by `by`,
 /// writing what it prints to `out`; a reader that quits early is no
-/// failure.
+/// failure. `mcp` serves the actions on the messages `input` holds, each
+/// call taken by the agent, to its end.
 ///
 /// # Errors
 ///
@@ -86,14 +98,61 @@ impl Status {
 /// journal changed during the search; an `open` or `search --open` of a run
 /// too deep for the journal to read back; a `save` to a path that exists or
 /// cannot be written, or of a run too deep for a run file to read back; a
-/// listing's bad limit or cursor; or output that cannot be written.
+/// listing's bad limit or cursor; output that cannot be written; or, for
+/// `mcp`, input that cannot be read. Over MCP each of the action's errors
+/// is the call's `isError` result instead, and the server goes on.
 ///
 /// # Panics
 ///
 /// When an entry or a place does not serialize, or an action that checked
 /// that a run is open finds none: a bug.
-pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Result<Status> {
-    let (text, status) = match &cli.command {
+pub fn execute(
+    cli: &Cli,
+    dir: &Path,
+    by: By,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> anyhow::Result<Status> {
+    let command = match &cli.invocation {
+        Invocation::Action(command) => command,
+        Invocation::Mcp => {
+            serve(dir, input, out)?;
+            return Ok(Status::Success);
+        }
+    };
+    let (printed, status) = ran(command, dir, by)?;
+    let text = if cli.json {
+        printed.json + "\n"
+    } else {
+        printed.text
+    };
+    wrote(out, &text)?;
+    Ok(status)
+}
+
+/// What an action prints: its text, and its JSON, one object, which
+/// `--json` prints and an MCP call returns as its `structuredContent`.
+#[derive(Debug)]
+struct Printed {
+    text: String,
+    json: String,
+}
+
+fn printed(shown: &(impl Serialize + fmt::Display)) -> Printed {
+    Printed {
+        text: shown.to_string(),
+        json: serde_json::to_string(shown).expect(
+            "a place, a move, a focus, a record, the breakpoints, a deleted one, a state, \
+             choices, a search, a saved file, a note or a page of notes serialize: they hold \
+             text, numbers, IDs and maps keyed by IDs",
+        ),
+    }
+}
+
+/// Runs `command` in the project at `dir`, taken by `by`, for the command
+/// line and an MCP call alike.
+fn ran(command: &Command, dir: &Path, by: By) -> anyhow::Result<(Printed, Status)> {
+    Ok(match command {
         Command::History {
             since,
             limit,
@@ -104,28 +163,24 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
                 .filter(|entry| since.is_none_or(|since| entry.seq > since))
                 .collect();
             let listed = page(after, *limit, cursor.as_deref())?;
-            let text = if cli.json {
-                serde_json::to_string(&listed).expect("a page of entries serializes") + "\n"
-            } else {
-                history(&listed, *since, *limit)
+            let printed = Printed {
+                text: history(&listed, *since, *limit),
+                json: serde_json::to_string(&listed).expect("a page of entries serializes"),
             };
-            (text, Status::Success)
+            (printed, Status::Success)
         }
         Command::Open { path } => {
             let (program, hash) = model(dir)?;
             let opened = read_run(dir, path, hash)?;
             let _lock = locked(dir)?;
             let entries = read_journal(dir)?;
-            started(dir, &program, entries, by, cli.json, Action::Open(opened))?
+            started(dir, &program, entries, by, Action::Open(opened))?
         }
         Command::Where => {
             let (program, hash) = model(dir)?;
             let _lock = locked(dir)?;
             let session = current(dir, &program, &hash, read_journal(dir)?)?;
-            (
-                printed(cli.json, &place(&session, &program)),
-                Status::Success,
-            )
+            (printed(&place(&session, &program)), Status::Success)
         }
         Command::Level { level } => {
             let (program, hash) = model(dir)?;
@@ -135,62 +190,93 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
             let mut session = current(dir, &program, &hash, entries)?;
             session.apply(&program, &entry)?;
             append(dir, &entry)?;
-            (
-                printed(cli.json, &place(&session, &program)),
-                Status::Success,
-            )
+            (printed(&place(&session, &program)), Status::Success)
         }
-        Command::Next => moving(dir, by, cli.json, |_| Action::Next {})?,
-        Command::Step => moving(dir, by, cli.json, |_| Action::Step {})?,
-        Command::Finish => moving(dir, by, cli.json, |_| Action::Finish {})?,
-        Command::BackNext => moving(dir, by, cli.json, |_| Action::BackNext {})?,
-        Command::BackStep => moving(dir, by, cli.json, |_| Action::BackStep {})?,
-        Command::BackFinish => moving(dir, by, cli.json, |_| Action::BackFinish {})?,
-        Command::Goto { step } => moving(dir, by, cli.json, |_| Action::Goto { step: *step })?,
-        Command::Cd { id } => cd(dir, by, cli.json, id.as_deref())?,
-        Command::Ls { id, limit, cursor } => {
-            ls(dir, cli.json, id.as_deref(), *limit, cursor.as_deref())?
-        }
-        Command::Show { id } => show(dir, cli.json, id.as_deref())?,
-        Command::Break { condition } => set_break(dir, by, cli.json, &condition.join(" "))?,
+        Command::Next => moving(dir, by, |_| Action::Next {})?,
+        Command::Step => moving(dir, by, |_| Action::Step {})?,
+        Command::Finish => moving(dir, by, |_| Action::Finish {})?,
+        Command::BackNext => moving(dir, by, |_| Action::BackNext {})?,
+        Command::BackStep => moving(dir, by, |_| Action::BackStep {})?,
+        Command::BackFinish => moving(dir, by, |_| Action::BackFinish {})?,
+        Command::Goto { step } => moving(dir, by, |_| Action::Goto { step: *step })?,
+        Command::Cd { id } => cd(dir, by, id.as_deref())?,
+        Command::Ls { id, limit, cursor } => ls(dir, id.as_deref(), *limit, cursor.as_deref())?,
+        Command::Show { id } => show(dir, id.as_deref())?,
+        Command::Break { condition } => set_break(dir, by, &condition.join(" "))?,
         Command::Breaks => {
             let _lock = locked(dir)?;
             let breaks = set_up(&read_journal(dir)?).listed();
-            (printed(cli.json, &breaks), Status::Success)
+            (printed(&breaks), Status::Success)
         }
         Command::Delete { number } => {
             let _lock = locked(dir)?;
             let entries = read_journal(dir)?;
             let deleted = set_up(&entries).deleting(*number)?;
             append(dir, &next(&entries, by, Action::Delete { number: *number }))?;
-            (printed(cli.json, &deleted), Status::Success)
+            (printed(&deleted), Status::Success)
         }
-        Command::Continue => moving(dir, by, cli.json, |_| Action::Continue {})?,
-        Command::BackContinue => moving(dir, by, cli.json, |_| Action::BackContinue {})?,
-        Command::State(args) => show_state(dir, cli.json, args)?,
-        Command::Choices { limit, cursor } => choices(dir, cli.json, *limit, cursor.as_deref())?,
-        Command::Choose { k } => moving(dir, by, cli.json, |step| Action::Choose { k: *k, step })?,
-        Command::Flip => moving(dir, by, cli.json, |step| Action::Flip { step })?,
+        Command::Continue => moving(dir, by, |_| Action::Continue {})?,
+        Command::BackContinue => moving(dir, by, |_| Action::BackContinue {})?,
+        Command::State(args) => show_state(dir, args)?,
+        Command::Choices { limit, cursor } => choices(dir, *limit, cursor.as_deref())?,
+        Command::Choose { k } => moving(dir, by, |step| Action::Choose { k: *k, step })?,
+        Command::Flip => moving(dir, by, |step| Action::Flip { step })?,
         Command::Run => {
             let (program, hash) = model(dir)?;
             let _lock = locked(dir)?;
             let entries = read_journal(dir)?;
-            started(dir, &program, entries, by, cli.json, fresh(hash))?
+            started(dir, &program, entries, by, fresh(hash))?
         }
         Command::Search {
             open,
             limit,
             cursor,
-        } => search(dir, by, cli.json, *open, *limit, cursor.as_deref())?,
-        Command::Save { path } => save(dir, cli.json, path)?,
-        Command::Note { text } => note(dir, by, cli.json, text.join(" "))?,
-        Command::Notes { limit, cursor } => list_notes(dir, cli.json, *limit, cursor.as_deref())?,
-    };
-    match out.write_all(text.as_bytes()) {
-        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
-            Err(error).context("cannot write the output")
+        } => search(dir, by, *open, *limit, cursor.as_deref())?,
+        Command::Save { path } => save(dir, path)?,
+        Command::Note { text } => note(dir, by, text.join(" "))?,
+        Command::Notes { limit, cursor } => list_notes(dir, *limit, cursor.as_deref())?,
+    })
+}
+
+/// Writes `text` to `out`, saying whether the reader took it: one that
+/// quit early is no failure, so nothing more is written.
+fn wrote(out: &mut dyn Write, text: &str) -> anyhow::Result<bool> {
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        written => {
+            written.context("cannot write the output")?;
+            Ok(true)
         }
-        Ok(()) | Err(_) => Ok(status),
+    }
+}
+
+/// Answers each message `input` holds, a line each, on `out`, running each
+/// call in its project, from `dir`, by the agent, until `input` ends or
+/// the reader quits.
+fn serve(dir: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> anyhow::Result<()> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = (input.read_until(b'\n', &mut line))
+            .context("cannot read the next message from stdin")?;
+        if read == 0 {
+            return Ok(());
+        }
+        let mut call = |call: Call| answered(dir, &call);
+        if let Some(reply) = mcp::reply(&line, &mut call)
+            && !wrote(out, &(reply + "\n"))?
+        {
+            return Ok(());
+        }
+    }
+}
+
+/// The result of `call`, run in its project, from `dir`, by the agent.
+fn answered(dir: &Path, call: &Call) -> ToolResult {
+    let project = dir.join(call.project.as_deref().unwrap_or(Path::new("")));
+    match ran(&call.command, &project, By::Agent) {
+        Ok((printed, status)) => ToolResult::ran(printed.text, &printed.json, status.code()),
+        Err(error) => ToolResult::failed(format!("{error:#}")),
     }
 }
 
@@ -202,9 +288,8 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
 fn moving(
     dir: &Path,
     by: By,
-    json: bool,
     action: impl FnOnce(usize) -> Action,
-) -> anyhow::Result<(String, Status)> {
+) -> anyhow::Result<(Printed, Status)> {
     let (program, hash) = model(dir)?;
     let _lock = locked(dir)?;
     let entries = read_journal(dir)?;
@@ -223,7 +308,7 @@ fn moving(
             }
         }
     };
-    Ok((printed(json, &moved), status))
+    Ok((printed(&moved), status))
 }
 
 /// Starts the run that `action`, an `open` or a `run` by `by`, opens after
@@ -234,14 +319,13 @@ fn started(
     program: &Program,
     mut entries: Vec<Entry>,
     by: By,
-    json: bool,
     action: Action,
-) -> anyhow::Result<(String, Status)> {
+) -> anyhow::Result<(Printed, Status)> {
     let entry = next(&entries, by, action);
     entries.push(entry.clone());
     let session = fold(program, entries)?;
     append(dir, &entry)?;
-    Ok((printed(json, &place(&session, program)), Status::Success))
+    Ok((printed(&place(&session, program)), Status::Success))
 }
 
 /// Searches from the position, holding no lock while it searches, and
@@ -251,15 +335,14 @@ fn started(
 fn search(
     dir: &Path,
     by: By,
-    json: bool,
     open: Option<usize>,
     limit: Option<usize>,
     cursor: Option<&str>,
-) -> anyhow::Result<(String, Status)> {
+) -> anyhow::Result<(Printed, Status)> {
     let (program, hash, read, mut found) = searched_now(dir)?;
     if let Some(k) = open {
         let witness = found.opened(k, hash)?;
-        return started_unless_moved(dir, by, json, &program, read, witness);
+        return started_unless_moved(dir, by, &program, read, witness);
     }
     let listed = page(std::mem::take(&mut found.witnesses), limit, cursor)?;
     let mut again = String::from("search");
@@ -273,7 +356,7 @@ fn search(
         }),
         listed,
     };
-    Ok((printed(json, &searched), Status::Success))
+    Ok((printed(&searched), Status::Success))
 }
 
 /// The model and its hash, how many entries the journal held when it was
@@ -295,15 +378,14 @@ fn searched_now(dir: &Path) -> anyhow::Result<(Program, String, usize, Found)> {
 fn started_unless_moved(
     dir: &Path,
     by: By,
-    json: bool,
     program: &Program,
     read: usize,
     witness: Opened,
-) -> anyhow::Result<(String, Status)> {
+) -> anyhow::Result<(Printed, Status)> {
     let _lock = locked(dir)?;
     let entries = read_journal(dir)?;
     let action = opened_after_search(read, &entries, witness)?;
-    started(dir, program, entries, by, json, action)
+    started(dir, program, entries, by, action)
 }
 
 /// What `search` shows: how much it explored, then a page of the
@@ -347,7 +429,7 @@ impl fmt::Display for Searched {
 
 /// Writes the run as a run file to `path`, from `dir`, which must not
 /// exist: `save` never overwrites a file.
-fn save(dir: &Path, json: bool, path: &Path) -> anyhow::Result<(String, Status)> {
+fn save(dir: &Path, path: &Path) -> anyhow::Result<(Printed, Status)> {
     let (program, hash) = model(dir)?;
     let session = {
         let _lock = locked(dir)?;
@@ -367,7 +449,7 @@ fn save(dir: &Path, json: bool, path: &Path) -> anyhow::Result<(String, Status)>
             format!("cannot write the run file {name}; save to a path in a folder you may write")
         })?,
     }
-    Ok((printed(json, &Wrote { wrote: name }), Status::Success))
+    Ok((printed(&Wrote { wrote: name }), Status::Success))
 }
 
 /// The JSON of `run`, when it reads back: a run whose chain of messages is
@@ -413,7 +495,7 @@ fn model(dir: &Path) -> anyhow::Result<(Program, String)> {
 
 /// Goes to `id` from the focus, or with none to the model's root, and
 /// journals it when the focus changes.
-fn cd(dir: &Path, by: By, json: bool, id: Option<&str>) -> anyhow::Result<(String, Status)> {
+fn cd(dir: &Path, by: By, id: Option<&str>) -> anyhow::Result<(Printed, Status)> {
     let navigation = Navigation::read(dir)?;
     let focus = &navigation.focus;
     let to = match id {
@@ -424,44 +506,42 @@ fn cd(dir: &Path, by: By, json: bool, id: Option<&str>) -> anyhow::Result<(Strin
         let entry = next(&navigation.entries, by, Action::Cd { id: to.clone() });
         append(dir, &entry)?;
     }
-    Ok((printed(json, &Focus { focus: to }), Status::Success))
+    Ok((printed(&Focus { focus: to }), Status::Success))
 }
 
 /// Sets a breakpoint on the condition `text` gives, its IDs resolved from
 /// the focus, and lists the breakpoints.
-fn set_break(dir: &Path, by: By, json: bool, text: &str) -> anyhow::Result<(String, Status)> {
+fn set_break(dir: &Path, by: By, text: &str) -> anyhow::Result<(Printed, Status)> {
     let mut navigation = Navigation::read(dir)?;
     let condition = condition(text, &navigation.index, navigation.focus.as_ref())?;
     let entry = next(&navigation.entries, by, Action::Break(condition));
     append(dir, &entry)?;
     navigation.entries.push(entry);
     let breaks = set_up(&navigation.entries).listed();
-    Ok((printed(json, &breaks), Status::Success))
+    Ok((printed(&breaks), Status::Success))
 }
 
 /// Lists, a page at a time, the IDs directly under `id`, or under the
 /// focus.
 fn ls(
     dir: &Path,
-    json: bool,
     id: Option<&str>,
     limit: Option<usize>,
     cursor: Option<&str>,
-) -> anyhow::Result<(String, Status)> {
+) -> anyhow::Result<(Printed, Status)> {
     let navigation = Navigation::read(dir)?;
     let under = navigation.at(id)?;
     let listed = page(navigation.index.children(under.as_ref()), limit, cursor)?;
-    let text = if json {
-        serde_json::to_string(&listed).expect("a page of IDs serializes") + "\n"
-    } else {
-        listing(&listed, under.as_ref(), limit)
+    let printed = Printed {
+        text: listing(&listed, under.as_ref(), limit),
+        json: serde_json::to_string(&listed).expect("a page of IDs serializes"),
     };
-    Ok((text, Status::Success))
+    Ok((printed, Status::Success))
 }
 
 /// Shows the state at the position, as `args` asks; only a `--store`
 /// reads the model's index, to resolve it from the focus.
-fn show_state(dir: &Path, json: bool, args: &StateArgs) -> anyhow::Result<(String, Status)> {
+fn show_state(dir: &Path, args: &StateArgs) -> anyhow::Result<(Printed, Status)> {
     let (program, hash) = model(dir)?;
     let _lock = locked(dir)?;
     let session = current(dir, &program, &hash, read_journal(dir)?)?;
@@ -474,16 +554,15 @@ fn show_state(dir: &Path, json: bool, args: &StateArgs) -> anyhow::Result<(Strin
         None => None,
     };
     let state = state(run, session.position, store.as_ref(), args)?;
-    Ok((printed(json, &state), Status::Success))
+    Ok((printed(&state), Status::Success))
 }
 
 /// Lists, a page at a time, the choices for the step after the position.
 fn choices(
     dir: &Path,
-    json: bool,
     limit: Option<usize>,
     cursor: Option<&str>,
-) -> anyhow::Result<(String, Status)> {
+) -> anyhow::Result<(Printed, Status)> {
     let (program, hash) = model(dir)?;
     let _lock = locked(dir)?;
     let session = current(dir, &program, &hash, read_journal(dir)?)?;
@@ -500,7 +579,7 @@ fn choices(
             .map(|cursor| format!("more choices remain: list them with {again} --cursor {cursor}")),
         listed,
     };
-    Ok((printed(json, &choices), Status::Success))
+    Ok((printed(&choices), Status::Success))
 }
 
 /// What `choices` shows: a page of the choices for the step after the
@@ -539,24 +618,23 @@ impl fmt::Display for Choices {
 }
 
 /// Pins the note `text` by `by` to the position, journals it and shows it.
-fn note(dir: &Path, by: By, json: bool, text: String) -> anyhow::Result<(String, Status)> {
+fn note(dir: &Path, by: By, text: String) -> anyhow::Result<(Printed, Status)> {
     let (program, hash) = model(dir)?;
     let _lock = locked(dir)?;
     let entries = read_journal(dir)?;
     let session = current(dir, &program, &hash, entries.clone())?;
     let noted = session.note(by, text);
     append(dir, &next(&entries, by, noted.action()))?;
-    Ok((printed(json, &noted), Status::Success))
+    Ok((printed(&noted), Status::Success))
 }
 
 /// Lists, a page at a time, the notes of the run open; the journal alone
 /// gives them, so they list when the model changed since its `open`.
 fn list_notes(
     dir: &Path,
-    json: bool,
     limit: Option<usize>,
     cursor: Option<&str>,
-) -> anyhow::Result<(String, Status)> {
+) -> anyhow::Result<(Printed, Status)> {
     let _lock = locked(dir)?;
     let all = notes(&read_journal(dir)?).ok_or_else(|| no_session(dir))?;
     let listed = page(all, limit, cursor)?;
@@ -569,7 +647,7 @@ fn list_notes(
             .map(|cursor| format!("more notes remain: list them with {again} --cursor {cursor}")),
         listed,
     };
-    Ok((printed(json, &notes), Status::Success))
+    Ok((printed(&notes), Status::Success))
 }
 
 /// What `notes` shows: a page of the notes of the run open.
@@ -599,7 +677,7 @@ impl fmt::Display for Notes {
 }
 
 /// Shows the record of `id`, or of the focus.
-fn show(dir: &Path, json: bool, id: Option<&str>) -> anyhow::Result<(String, Status)> {
+fn show(dir: &Path, id: Option<&str>) -> anyhow::Result<(Printed, Status)> {
     let navigation = Navigation::read(dir)?;
     let shown = navigation.at(id)?;
     let Some(record) = (shown.as_ref()).and_then(|shown| navigation.index.record(shown)) else {
@@ -609,7 +687,7 @@ fn show(dir: &Path, json: bool, id: Option<&str>) -> anyhow::Result<(String, Sta
              `mentaldbg ls {path}`"
         );
     };
-    Ok((printed(json, record), Status::Success))
+    Ok((printed(record), Status::Success))
 }
 
 /// What `cd`, `ls`, `show` and `break` read: the model's index, then,
@@ -831,16 +909,6 @@ impl fmt::Display for Focus {
 /// `id` as a path from the model's root, which any focus takes alike.
 fn path(id: Option<&Id>) -> String {
     id.map_or_else(|| "/".to_owned(), |id| format!("/{id}"))
-}
-
-fn printed(json: bool, shown: &(impl Serialize + fmt::Display)) -> String {
-    if json {
-        serde_json::to_string(shown)
-            .expect("a place, a move, a focus, a record, the breakpoints, a deleted one, a state, choices, a search, a saved file, a note or a page of notes serialize: they hold text, numbers, IDs and maps keyed by IDs")
-            + "\n"
-    } else {
-        shown.to_string()
-    }
 }
 
 /// The journal's entries; none before the first action that changes the

@@ -54,7 +54,8 @@ blake3 = "1.8.9"
 # that stage 4's summary checks compare guards with (mentalc).
 biodivine-lib-bdd = "0.6.3"
 # Derives the JSON Schema of stage 4's answer types, the shape each LLM
-# answer is constrained to (mentalc).
+# answer is constrained to (mentalc), and each action's input schema that
+# the MCP tools list (mentaldbg).
 schemars = "1.2.3"
 # Blocking HTTP with timeouts, for the `api` backend's calls to the
 # Anthropic API; only `rustls`, TLS in Rust with ring and the webpki roots,

@@ -8,13 +8,17 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use mental_model::Id;
 use mentalvm::{ActivationView, ChannelView, LockView, RowView, View, ending, view};
+use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::index::{Index, IndexError};
 use crate::journal::{Condition, Level};
 use crate::session::Run;
 
-#[derive(Debug, Subcommand)]
+/// Each action, as the command line parses it and as MCP lists it: a tool
+/// of the action's name, its arguments the input schema's properties.
+#[derive(Debug, Subcommand, JsonSchema)]
+#[schemars(tag = "tool", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum Command {
     /// Open a run file, such as a witness `mentalvm search` wrote to
     /// `.mental/runs/`, at step 0 at the model's top level.
@@ -186,7 +190,8 @@ pub(crate) enum Command {
 }
 
 /// What `state` lists, and from where.
-#[derive(Debug, Default, Args)]
+#[derive(Debug, Default, Args, JsonSchema)]
+#[schemars(deny_unknown_fields)]
 pub(crate) struct StateArgs {
     /// List only this store's rows: a path or an ID, as `cd` takes it.
     #[arg(long)]
