@@ -175,8 +175,9 @@ fn text_that_is_no_id_is_unknown() {
 }
 
 /// F10: from a focus, an unknown ID that reads as a whole ID is named as
-/// typed, with the IDs nearest it, when the whole reading matches more of
-/// it than the path from the focus; else the path from the focus is.
+/// typed, with the IDs nearest it, when the whole reading matches further
+/// than the path from the focus matches past the focus; else, a tie
+/// included, the path from the focus is.
 #[test]
 fn an_unknown_id_from_a_focus_is_named_by_the_reading_nearer_it() {
     let index = claim();
@@ -190,12 +191,25 @@ fn an_unknown_id_from_a_focus_is_named_by_the_reading_nearer_it() {
     let (whole, near_whole) = unknown("reports/worker/beh:generate-reprt");
     let (relative, near_relative) = unknown("beh:generate-reprt");
     let (system, near_system) = unknown("beh");
+    let (neither, near_neither) = unknown("zzz");
+    let (one_letter, near_one_letter) = unknown("rx");
 
     assert_eq!(typo, "reports/wrk");
     assert!(near_typo.contains(&worker), "{near_typo:?}");
     assert_eq!(whole, "reports/worker/beh:generate-reprt");
     assert_eq!(relative, "reports/worker/beh:generate-reprt");
     assert_eq!(system, "reports/worker/beh");
+    assert_eq!(neither, "reports/worker/zzz");
+    assert!(
+        (near_neither.iter()).all(|near| near.parent() == Some(worker.clone())
+            || near.as_str().starts_with("reports/worker/beh:")),
+        "{near_neither:?}"
+    );
+    assert_eq!(
+        (one_letter, near_one_letter.first()),
+        ("rx".to_owned(), Some(&id("reports"))),
+        "`rx` shares `r` with `reports`, the path from the focus nothing past it"
+    );
     assert_eq!(
         near_system.first(),
         Some(&id("reports/worker/beh:generate-report")),
@@ -299,6 +313,9 @@ fn resolve_is_relative_to_the_focus() {
     assert_eq!(from_store("/reports/api"), Some(id("reports/api")));
     assert_eq!(from_store("../../api/"), Some(id("reports/api")));
     assert_eq!(from_store("reports/worker"), Some(id("reports/worker")));
+    assert!(
+        matches!(index.resolve(Some(&store), "../../zzz"), Err(IndexError::Unknown { id, .. }) if id == "reports/zzz")
+    );
 }
 
 /// F10, F18: a line of a model file that is no record names its file and
@@ -360,7 +377,8 @@ fn a_record_serializes_what_it_shows() {
 
     assert_eq!(
         serde_json::to_string(record).unwrap(),
-        "{\"id\":\"t/api/port:get\",\"kind\":\"provided\",\"name\":{\"text\":\"Get a report\"}}"
+        "{\"id\":\"t/api/port:get\",\"kind\":\"provided\",\"name\":{\"text\":\"Get a report\",\
+         \"call\":\"c\"}}"
     );
 }
 

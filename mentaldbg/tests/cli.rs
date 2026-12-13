@@ -946,7 +946,8 @@ fn a_model_file_that_cannot_be_read_names_it() {
 }
 
 /// F18: navigating checks `.mental/model/format.json` first: a model in
-/// another format, or none, says to build again.
+/// an older format, or none, says to build again; one in a newer format,
+/// to build `mentaldbg` from `mentalc`'s checkout.
 #[test]
 fn navigating_a_model_of_another_format_says_to_build_it() {
     let dir = project("bug/claim");
@@ -956,6 +957,8 @@ fn navigating_a_model_of_another_format_says_to_build_it() {
     let not_a_format = stderr(&ran(dir.path(), &["ls"])).to_owned();
     fs::write(&format, "{\"version\":6}\n").expect("writable");
     let older = stderr(&ran(dir.path(), &["cd", "reports"])).to_owned();
+    fs::write(&format, "{\"version\":999}\n").expect("writable");
+    let newer = stderr(&ran(dir.path(), &["ls"])).to_owned();
     fs::remove_file(&format).expect("removable");
     let none = stderr(&ran(dir.path(), &["show"])).to_owned();
 
@@ -967,6 +970,21 @@ fn navigating_a_model_of_another_format_says_to_build_it() {
     assert!(
         older.starts_with("error: the model is in format version 6 and this build reads "),
         "{older}"
+    );
+    assert!(
+        older.ends_with("; run `mentalc build` to write the model again\n"),
+        "{older}"
+    );
+    assert!(
+        newer.starts_with("error: the model is in format version 999 and this build reads "),
+        "{newer}"
+    );
+    assert!(
+        newer.ends_with(
+            "; build `mentaldbg` from the same checkout as `mentalc`, which wrote the newer \
+             format\n"
+        ),
+        "{newer}"
     );
     assert!(
         none.starts_with("error: there is no model in .mental/model/; run `mentalc build` "),

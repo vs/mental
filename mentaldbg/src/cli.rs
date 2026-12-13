@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, bail};
 use clap::Parser;
 use mental_model::Id;
-use mental_model::jsonl::read_format;
+use mental_model::jsonl::{FORMAT_VERSION, FormatError, read_format};
 use mentalvm::{Program, from_json, load, model_hash, read_model};
 use serde::Serialize;
 
@@ -279,7 +279,15 @@ impl Navigation {
 fn read_index(dir: &Path) -> anyhow::Result<Index> {
     let missing = "there is no model in .mental/model/; run `mentalc build` in the project's \
                    root, then run mentaldbg there";
-    read_format(&fs::read_to_string(dir.join(MODEL).join("format.json")).context(missing)?)?;
+    let format = fs::read_to_string(dir.join(MODEL).join("format.json")).context(missing)?;
+    read_format(&format).map_err(|error| match error {
+        FormatError::Version { found } if found > FORMAT_VERSION => anyhow!(
+            "the model is in format version {found} and this build reads version \
+             {FORMAT_VERSION}; build `mentaldbg` from the same checkout as `mentalc`, which \
+             wrote the newer format"
+        ),
+        error => anyhow!(error),
+    })?;
     let mut model = BTreeMap::new();
     for file in fs::read_dir(dir.join(MODEL)).context(missing)? {
         let file = file.context(missing)?;

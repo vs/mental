@@ -75,11 +75,12 @@ enum Named {
     Code(String),
 }
 
-/// A name stage 4 gives, as far as the index reads it: its text, and not
-/// the rest a kind's name holds, as a step class's "so that".
+/// A name stage 4 gives, as far as the index reads it: its text and its
+/// call, and not the rest a kind's name holds, as a step class's "so that".
 #[derive(Debug, Serialize, Deserialize)]
 struct Given {
     text: String,
+    call: String,
 }
 
 impl fmt::Display for Named {
@@ -236,10 +237,10 @@ impl Index {
     ///
     /// # Errors
     ///
-    /// An ID the model lacks, with the IDs nearest it: of the path from the
-    /// focus, or of the text as typed when that reads as an ID and the IDs
-    /// nearest it share as much of it or more than the path's share of what
-    /// was typed.
+    /// An ID the model lacks, with the IDs nearest it: of the text as typed
+    /// when that reads as an ID whose nearest IDs share further into it than
+    /// those of the path from the focus share past the focus; else of the
+    /// path from the focus.
     pub(crate) fn resolve(&self, focus: Option<&Id>, text: &str) -> Result<Option<Id>, IndexError> {
         let (from, path) = match text.strip_prefix('/') {
             Some(path) => (None, path),
@@ -247,11 +248,9 @@ impl Index {
         };
         let mut segments: Vec<&str> =
             from.map_or_else(Vec::new, |from| from.as_str().split('/').collect());
-        let mut from_focus = segments.len();
         for segment in path.split('/').filter(|segment| !segment.is_empty()) {
             if segment == ".." {
                 segments.pop();
-                from_focus = from_focus.min(segments.len());
             } else {
                 segments.push(segment);
             }
@@ -265,13 +264,10 @@ impl Index {
             return Ok(Some(id));
         }
         let (shared, nearest) = self.nearest(&reached);
-        let focus_part = match from_focus {
-            0 => 0,
-            kept => segments[..kept].join("/").len() + 1,
-        };
-        if Id::parse(text).is_ok() && text != reached {
+        if let (Some(from), Ok(_)) = (from, Id::parse(text)) {
+            let past_focus = shared.saturating_sub(from.as_str().len() + "/".len());
             let (whole_shared, whole_nearest) = self.nearest(text);
-            if whole_shared >= shared.saturating_sub(focus_part) {
+            if whole_shared > past_focus {
                 return Err(IndexError::Unknown {
                     id: text.to_owned(),
                     nearest: whole_nearest,
