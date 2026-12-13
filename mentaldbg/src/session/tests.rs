@@ -4,7 +4,7 @@ use mental_model::Written;
 use mentalvm::{Cap, Choice, Outcome, initial, offered, render, run};
 
 use super::*;
-use crate::fixture::{claim, model, witness};
+use crate::fixture::{claim, claim_without_moves, model, witness};
 use crate::journal::{Action, By, Entry, Level, Opened};
 
 fn entry(seq: u64, action: Action) -> Entry {
@@ -22,6 +22,23 @@ fn opened_at(position: usize, level: Level) -> (Program, Session) {
     session.position = position;
     session.level = level;
     (program, session)
+}
+
+/// The claim model and its witness's first 7 steps, a run the depth cap
+/// ends after them: its moves complete at 1, 3, 4, 5 and 6, and none at
+/// its end, 7.
+fn capped_at_7() -> (Program, Opened) {
+    let (program, opened) = claim();
+    let capped = Opened {
+        name: "capped".to_owned(),
+        bounds: Bounds {
+            max_depth: 7,
+            ..opened.bounds.clone()
+        },
+        schedule: opened.schedule[..7].to_vec(),
+        ..opened
+    };
+    (program, capped)
 }
 
 fn name(session: &Session) -> &str {
@@ -126,17 +143,24 @@ fn a_step_that_ends_the_run_leaves_no_configuration_after_it() {
     }
 }
 
-/// F4: an `open` on a session that has moved starts at 0 at the top.
+/// F4: an `open` of another run on a session that has moved starts at 0
+/// at the top, and moves go by the new run's instances.
 #[test]
 fn open_after_moving_starts_at_0_at_the_top() {
     let (program, mut session) = opened_at(5, Level::Move);
-    let (_, opened) = claim();
+    let (_, capped) = capped_at_7();
 
     session
-        .apply(&program, &entry(2, Action::Open(opened)))
+        .apply(&program, &entry(2, Action::Open(capped)))
         .unwrap();
 
     assert_eq!((session.position, session.level), (0, Level::Outcome));
+    let run = session.run.as_ref().unwrap();
+    assert_eq!((run.name.as_str(), run.steps.len()), ("capped", 7));
+    assert_eq!(
+        land(&program, run, 0, Level::Outcome, &NEXT).unwrap(),
+        (7, Level::Outcome)
+    );
 }
 
 /// F4: only the entries from the last `open` count, so a session whose
@@ -496,7 +520,9 @@ fn each_verb_lands_where_the_table_says() {
 /// completions of others one level up that interleave with it: a2's
 /// activation and its move a2.2 complete at 19, after a3's at 18 and 10;
 /// where the holding instance completes at the position, `finish` goes to
-/// the next completion one level up.
+/// the next completion one level up, even when that is not the next
+/// step: the one-step moves a1.1 and a3.1 complete at 1 and 10, and the
+/// next moves at 3 and 14.
 #[test]
 fn finish_follows_the_holding_instance_past_others() {
     use Level::{Activation as A, Effect as E, Move as M};
@@ -504,6 +530,8 @@ fn finish_follows_the_holding_instance_past_others() {
         (M, 6, FINISH, (19, A)),
         (E, 6, FINISH, (19, M)),
         (E, 4, FINISH, (5, M)),
+        (E, 1, FINISH, (3, M)),
+        (E, 10, FINISH, (14, M)),
     ];
 
     assert_eq!(misses(claim(), &rows), Vec::<String>::new());
@@ -529,6 +557,34 @@ fn a_level_the_model_lacks_is_skipped() {
         misses(witness("bug/zero-time-cycle"), &rows),
         Vec::<String>::new()
     );
+}
+
+/// F5: a level the model lacks between two it has is skipped both ways:
+/// with no move level, `step` and `back-step` go from activation to
+/// effect, and `finish` and `back-finish` from effect to activation, a3
+/// holding steps 10 to 18.
+#[test]
+fn a_level_the_model_lacks_between_two_is_skipped() {
+    use Level::{Activation as A, Effect as E};
+    let rows = [
+        (A, 7, STEP, (8, E)),
+        (A, 13, BACK_STEP, (12, E)),
+        (E, 13, FINISH, (18, A)),
+        (E, 13, BACK_FINISH, (9, A)),
+    ];
+
+    assert_eq!(misses(claim_without_moves(), &rows), Vec::<String>::new());
+}
+
+/// F5: with no completion after the position at the level, `next` and
+/// `finish` go to the run's end: the depth cap ends the run at 7, where no
+/// move completes.
+#[test]
+fn with_no_completion_after_a_move_goes_to_the_end() {
+    use Level::{Effect as E, Move as M};
+    let rows = [(M, 6, NEXT, (7, M)), (E, 6, FINISH, (7, M))];
+
+    assert_eq!(misses(capped_at_7(), &rows), Vec::<String>::new());
 }
 
 /// F5: `goto` goes to any step from 0 to the run's end, at the same level.

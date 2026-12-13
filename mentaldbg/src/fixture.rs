@@ -15,13 +15,20 @@ const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../mentalvm/tests/cor
 
 /// The corpus model `model`, such as `bug/claim`, and its hash.
 pub(crate) fn model(model: &str) -> (Program, String) {
+    model_keeping(model, |_| true)
+}
+
+/// The corpus model `model` with only the lines of its files `keep` takes,
+/// and its hash.
+fn model_keeping(model: &str, keep: impl Fn(&str) -> bool) -> (Program, String) {
     let folder = Path::new(CORPUS).join(model);
     let files = ModelFiles(
         (FILES.iter())
             .map(|&file| {
                 let text = fs::read_to_string(folder.join(file))
                     .expect("a corpus model has each model file");
-                (file.to_owned(), text)
+                let kept = (text.split_inclusive('\n')).filter(|line| keep(line));
+                (file.to_owned(), kept.collect())
             })
             .collect(),
     );
@@ -45,6 +52,15 @@ pub(crate) fn claim() -> (Program, Opened) {
                 &Some(status("RUNNING")),
             )
     })
+}
+
+/// The claim model with no move level, a ladder of outcome, goal,
+/// activation and effect, and the run `open` of its `DONE->RUNNING`
+/// witness, which replays on it as on the claim model.
+pub(crate) fn claim_without_moves() -> (Program, Opened) {
+    let (_, opened) = claim();
+    let (program, model) = model_keeping("bug/claim", |line| !line.contains("/level:move"));
+    (program, Opened { model, ..opened })
 }
 
 /// The corpus model `model`, such as `bug/deadlock`, and the run `open` of
