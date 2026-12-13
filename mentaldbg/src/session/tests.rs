@@ -795,9 +795,11 @@ fn status_is_done() -> Condition {
     }
 }
 
+const COMMIT_0: &str = "reports/worker/beh:generate-report/move:callee-s-commit-0";
+
 fn commit_0() -> Condition {
     Condition::Node {
-        id: Id::parse("reports/worker/beh:generate-report/move:callee-s-commit-0").unwrap(),
+        id: Id::parse(COMMIT_0).unwrap(),
     }
 }
 
@@ -837,6 +839,39 @@ fn back_continue_stops_where_a_breakpoint_last_held() {
     assert_eq!(
         continued(&[transition("PENDING", "RUNNING")], 19, BACK_CONTINUE),
         (14, true)
+    );
+    assert_eq!(continued(&[commit_0()], 19, BACK_CONTINUE), (14, true));
+}
+
+/// F6: `back-continue` stops at step 1 when a breakpoint holds there. No
+/// condition holds at a run's step 1, the client's send, which runs no
+/// node and is of no move class; so the run's move instance at step 1 is
+/// given the commit move's class.
+#[test]
+fn back_continue_stops_at_step_1() {
+    let (program, opened) = claim();
+    let session = fold(&program, vec![entry(1, Action::Open(opened))]).unwrap();
+    let mut run = session.run.unwrap();
+    let moves = (run.ladder.iter_mut())
+        .find(|rung| rung.level == Level::Move)
+        .unwrap();
+    moves.holders[0]
+        .as_mut()
+        .unwrap()
+        .classes
+        .insert(Id::parse(COMMIT_0).unwrap());
+
+    assert_eq!(
+        land(
+            &program,
+            &run,
+            6,
+            Level::Move,
+            &[commit_0()],
+            &BACK_CONTINUE
+        )
+        .unwrap(),
+        (1, Level::Move)
     );
 }
 
@@ -881,9 +916,17 @@ fn each_form_holds_at_its_steps_only() {
         from: from.to_owned(),
         to: to.to_owned(),
     };
-    let rows: [(Condition, Vec<usize>); 10] = [
+    let rows: [(Condition, Vec<usize>); 12] = [
         (status_is_done(), vec![18]),
+        (
+            Condition::Var {
+                var: status.clone(),
+                value: "PENDING".to_owned(),
+            },
+            vec![3],
+        ),
         (transition("PENDING", "RUNNING"), vec![14]),
+        (transition("PENDING", "DONE"), vec![]),
         (transition("DONE", "RUNNING"), vec![19]),
         (named(&status, "DONE", "RUNNING"), vec![19]),
         (named(&updated, "DONE", "RUNNING"), vec![]),
