@@ -36,6 +36,7 @@ These parts of the specification stay open until you settle them. Until then the
 | extract | Turns build files and Python source into the build model and facts (sites and outcomes from ty, call graph, obligations, effects, state variables, entry points), with no I/O of its own (ty reads the roots and the environment) and no LLM. | model |
 | mentalc | Owns the build: reads the repository at its one I/O edge, runs the six stages, asks LLM backends for judgment, checks every answer and writes .mental/ with its cache and ledger. | model, extract |
 | mentalvm | Runs the built model: loads .mental/model/ once at its boundary, steps it with a pure step function, and runs it concretely, searches every ordering within stated bounds, replays a stored run and minimizes a witness; reads only files in the model format and writes only .mental/runs/. | model |
+| mentaldbg | Steps a run for a person in the terminal and an agent through MCP, on one journaled session per project: reads .mental/ and writes only .mental/session.jsonl, .mental/session.lock and the run files save names. | model, mentalvm |
 
 ## Contracts
 
@@ -51,6 +52,7 @@ Every error a user sees says what went wrong and how to fix it.
 | extract | exceptions | Typed exceptions whose message says how to fix the problem. |
 | mentalc | message-and-exit-code | A message on stderr and a non-zero exit code. |
 | mentalvm | message-and-exit-code | A message on stderr and a non-zero exit code. |
+| mentaldbg | message-and-exit-code | A message on stderr and a non-zero exit code. |
 
 Categories:
 

@@ -71,6 +71,10 @@ run = ["cargo fetch --target host-tuple", "cargo fmt --check", "cargo clippy --a
 dir = "mentalvm"
 run = ["cargo fetch --target host-tuple", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
 
+[tasks."check:component:mentaldbg"]
+dir = "mentaldbg"
+run = ["cargo fetch --target host-tuple", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
+
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
 depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:review-dates"]
@@ -81,7 +85,7 @@ depends = ["check:vulns", "check:links-online", "check:review-dates"]
 
 [tasks.check]
 description = "Run the pull-request checks and every component's checks"
-depends = ["ci", "check:component:model", "check:component:extract", "check:component:mentalc", "check:component:mentalvm"]
+depends = ["ci", "check:component:model", "check:component:extract", "check:component:mentalc", "check:component:mentalvm", "check:component:mentaldbg"]
 
 [tasks."coverage:diff:model"]
 dir = "model"
@@ -99,6 +103,10 @@ run = ["cargo +nightly-2026-11-10 llvm-cov --branch --cobertura --output-path co
 dir = "mentalvm"
 run = ["cargo +nightly-2026-11-10 llvm-cov --branch --cobertura --output-path coverage.xml", "diff-cover coverage.xml --fail-under=100 --branch-coverage"]
 
+[tasks."coverage:diff:mentaldbg"]
+dir = "mentaldbg"
+run = ["cargo +nightly-2026-11-10 llvm-cov --branch --cobertura --output-path coverage.xml", "diff-cover coverage.xml --fail-under=100 --branch-coverage"]
+
 [tasks."coverage:diff"]
 description = "Check the changed lines' coverage against origin/main"
-depends = ["coverage:diff:model", "coverage:diff:extract", "coverage:diff:mentalc", "coverage:diff:mentalvm"]
+depends = ["coverage:diff:model", "coverage:diff:extract", "coverage:diff:mentalc", "coverage:diff:mentalvm", "coverage:diff:mentaldbg"]

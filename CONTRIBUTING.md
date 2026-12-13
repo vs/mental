@@ -20,6 +20,7 @@ Then set up each component:
 - `extract`: `cd extract && cargo fetch --target host-tuple`
 - `mentalc`: `cd mentalc && cargo fetch --target host-tuple`
 - `mentalvm`: `cd mentalvm && cargo fetch --target host-tuple`
+- `mentaldbg`: `cd mentaldbg && cargo fetch --target host-tuple`
 
 ## Components
 
@@ -31,6 +32,7 @@ Layout: monorepo.
 | extract | extract | library | rust | nontrivial_logic |
 | mentalc | mentalc | cli | rust | network_calls, nontrivial_logic |
 | mentalvm | mentalvm | cli | rust | nontrivial_logic |
+| mentaldbg | mentaldbg | cli | rust | nontrivial_logic |
 
 Components communicate with each other; keep their contract explicit.
 
@@ -64,7 +66,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | review-dates | Suppressions past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
-`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, against origin/main: it runs the coverage of each component the gate covers (`model`, `extract`, `mentalc`, `mentalvm`), then diff-cover on the changed lines. diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.
+`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, against origin/main: it runs the coverage of each component the gate covers (`model`, `extract`, `mentalc`, `mentalvm`, `mentaldbg`), then diff-cover on the changed lines. diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.
 
 ## Commit convention
 
@@ -83,6 +85,7 @@ Conventional commits: `type(scope): description`.
 | extract | unit, contract |
 | mentalc | unit, integration, end-to-end, contract |
 | mentalvm | unit, integration, end-to-end, contract |
+| mentaldbg | unit, integration, end-to-end, contract |
 
 Unit tests sit in a `tests.rs` beside the module they test (`#[cfg(test)] mod tests;`), and behavior through the public API in `<crate>/tests/*.rs`, one file per level or area ([T1](docs/guidelines/testing.md#t1-where-tests-live)); Cargo finds no test in a deeper folder of `tests/`.
 
@@ -115,6 +118,8 @@ alpha's docs (the specification, the principles, the dependency log) live in `do
 | `mentalc/Cargo.toml` | `docs/guidelines/mentalc.md` |
 | `mentalvm/Cargo.toml` | `docs/guidelines/mentalvm.md` |
 | `mentalc/src/build.rs`, `mentalc/src/repo.rs`, `extract/src/python/sites.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
+| `mentaldbg/Cargo.toml` | `docs/guidelines/mentaldbg.md` |
+| `mentaldbg/src/cli.rs`, `mentaldbg/src/command.rs`, `mentaldbg/src/mcp.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 
 The Stop hook blocks a change to these paths that leaves the docs untouched.
 
@@ -136,6 +141,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | extract | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | mentalc | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | mentalvm | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| mentaldbg | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 
 ### Artifacts and hosting
 
@@ -145,6 +151,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | extract | none | - |
 | mentalc | binary | - |
 | mentalvm | binary | - |
+| mentaldbg | binary | - |
 
 ### Environments
 

@@ -26,3 +26,4 @@ model/**/coverage.xml
 extract/**/coverage.xml
 mentalc/**/coverage.xml
 mentalvm/**/coverage.xml
+mentaldbg/**/coverage.xml

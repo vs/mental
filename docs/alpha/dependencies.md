@@ -32,6 +32,11 @@ Log every dependency added, with the reason.
 | cargo-llvm-cov | mentalvm | Coverage of the lines and branches a pull request changes, run on the dated nightly the kit pins (a kit release moves the date, and `alpha update` brings it in) | 2026-12-10 |
 | cargo-machete | mentalvm | Unused dependencies | 2026-12-10 |
 | cargo-insta | mentalvm | Runs and reviews the snapshot tests of the insta crate (`cargo insta test`, `cargo insta review`), at the version the lock holds | 2026-12-10 |
+| rustfmt | mentaldbg | Formatting (a toolchain component) | 2026-12-13 |
+| clippy | mentaldbg | Linting, with the pedantic group (a toolchain component) | 2026-12-13 |
+| cargo-llvm-cov | mentaldbg | Coverage of the lines and branches a pull request changes, run on the dated nightly the kit pins (a kit release moves the date, and `alpha update` brings it in) | 2026-12-13 |
+| cargo-machete | mentaldbg | Unused dependencies | 2026-12-13 |
+| cargo-insta | mentaldbg | Runs and reviews the snapshot tests of the insta crate (`cargo insta test`, `cargo insta review`), at the version the lock holds | 2026-12-13 |
 | serde | model | Derives the JSON form of the model's records and diagnostics ([model allowlist](../guidelines/model.md#dependency-allowlist)) | 2026-11-19 |
 | serde_json | model | Reads and writes the model's canonical JSONL files | 2026-11-19 |
 | proptest | model (dev) | Property tests of the ID parser, slugs and the JSONL round trip ([T8](../guidelines/testing.md#t8-property-tests-are-reproducible)); without default features, so no process is forked per case | 2026-11-19 |
