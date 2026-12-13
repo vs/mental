@@ -62,6 +62,14 @@ pub(crate) enum Action {
     },
     Continue {},
     BackContinue {},
+    /// The choice of this number, from 1, as `choices` lists them, fired
+    /// for the step after the position.
+    Choose {
+        k: usize,
+    },
+    /// The first choice for the step after the position other than the
+    /// run's own, fired.
+    Flip {},
 }
 
 /// What a breakpoint stops on, its IDs resolved whole when it was set.

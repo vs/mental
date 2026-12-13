@@ -8,12 +8,12 @@ use std::fmt;
 use clap::ValueEnum;
 use mental_model::{Id, LevelKind};
 use mentalvm::{
-    Bounds, Config, Instance, LoadError, Outcome, Program, Step, Verdict, instance_line, instances,
-    levels, offered, render, run, transitions, view,
+    Bounds, Choice, Config, Fired, Instance, LoadError, Outcome, Program, Step, Verdict, ending,
+    fire, instance_line, instances, levels, offered, render, run, transitions, view,
 };
 use serde::Serialize;
 
-use crate::journal::{Action, Condition, Entry, Level, Opened};
+use crate::journal::{Action, Condition, Entry, Level};
 
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -38,7 +38,7 @@ pub(crate) struct Run {
     /// the depth cap.
     pub(crate) outcome: Outcome,
     /// The levels the model has, from the top, then the effect level. Found
-    /// once per `open`, as each move and breakpoint reads them.
+    /// once per `open` or fork, as each move and breakpoint reads them.
     ladder: Vec<Rung>,
 }
 
@@ -52,6 +52,103 @@ impl Run {
                 self.outcome,
                 Outcome::Normal | Outcome::BoundExceeded { .. }
             )
+    }
+
+    /// The choices the bounds offer for the step after `position`, as
+    /// `choices` lists them, each with the trace line firing it prints.
+    ///
+    /// # Errors
+    ///
+    /// `position` at the run's end, where nothing is offered: after a
+    /// violation no configuration follows, after a normal end nothing is
+    /// enabled, and the depth cap allows no further step.
+    fn offers(&self, program: &Program, position: usize) -> Result<Vec<Offer>, SessionError> {
+        if position == self.steps.len() {
+            return Err(SessionError::Ended {
+                position,
+                ending: ending(Some(&self.outcome)),
+            });
+        }
+        let config = &self.configs[position];
+        let own = &self.steps[position].choice;
+        let offers = (1..).zip(offered(program, &self.bounds, config));
+        Ok(offers
+            .map(|(number, choice)| {
+                let (Fired::Next(_, step) | Fired::End(_, step)) = fire(program, config, &choice);
+                let fired = [&self.steps[..position], &[step]].concat();
+                let trace = render(program, &fired);
+                Offer {
+                    number,
+                    own: choice == *own,
+                    line: (trace.lines().last())
+                        .expect("the trace has a line a step")
+                        .to_owned(),
+                    choice,
+                }
+            })
+            .collect())
+    }
+
+    /// The offer of number `k`, from 1, for the step after `position`.
+    ///
+    /// # Errors
+    ///
+    /// The run's end, or a number no offer has, with the offers.
+    fn chosen(&self, program: &Program, position: usize, k: usize) -> Result<Offer, SessionError> {
+        let mut offers = self.offers(program, position)?;
+        if k == 0 || k > offers.len() {
+            return Err(SessionError::NoChoice {
+                k,
+                step: position + 1,
+                offers,
+            });
+        }
+        Ok(offers.swap_remove(k - 1))
+    }
+
+    /// The first offer for the step after `position` other than the run's
+    /// own.
+    ///
+    /// # Errors
+    ///
+    /// The run's end, or only the run's own choice offered.
+    fn flipped(&self, program: &Program, position: usize) -> Result<Offer, SessionError> {
+        (self.offers(program, position)?.into_iter())
+            .find(|offer| !offer.own)
+            .ok_or(SessionError::OnlyOwn { step: position + 1 })
+    }
+
+    /// The run that fires `choice` after the run's first `position` steps,
+    /// then goes on as `mentalvm run` goes on, with the run's bounds; named
+    /// for the fork.
+    fn fork(&self, program: &Program, position: usize, choice: Choice) -> Run {
+        let schedule: Vec<Choice> = (self.steps[..position].iter())
+            .map(|step| step.choice.clone())
+            .chain([choice])
+            .collect();
+        let name = format!("{} forked at {position}", self.name);
+        replayed(program, name, &self.bounds, &schedule).expect(
+            "the run's own choices, then one the bounds offer after them, replay as matched",
+        )
+    }
+}
+
+/// A choice for the step after the position, as `choices` lists it.
+#[derive(Debug, Serialize)]
+pub(crate) struct Offer {
+    /// From 1, in the order the bounds offer them.
+    number: usize,
+    choice: Choice,
+    /// The trace line firing it prints.
+    line: String,
+    /// Whether the run fires it.
+    own: bool,
+}
+
+impl fmt::Display for Offer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let own = if self.own { " (the run's)" } else { "" };
+        write!(f, "{}{own}: {}", self.number, self.line)
     }
 }
 
@@ -134,6 +231,17 @@ pub(crate) enum SessionError {
     Past { step: usize, length: usize },
     /// A `delete` of a number no breakpoint has.
     NoBreak { number: usize, breaks: Breaks },
+    /// `choices`, `choose` or `flip` at the run's end, `position`, which
+    /// ends as `ending` says.
+    Ended { position: usize, ending: String },
+    /// A `choose` of a number no choice for `step` has.
+    NoChoice {
+        k: usize,
+        step: usize,
+        offers: Vec<Offer>,
+    },
+    /// A `flip` where the bounds offer only the run's own choice for `step`.
+    OnlyOwn { step: usize },
 }
 
 impl fmt::Display for SessionError {
@@ -174,6 +282,24 @@ impl fmt::Display for SessionError {
                 }
                 f.write_str("; delete one by its number")
             }
+            SessionError::Ended { position, ending } => write!(
+                f,
+                "nothing is offered after step {position}, where the run ends: {ending}; go back \
+                 first, as with `mentaldbg back-next` or `mentaldbg goto <step>`"
+            ),
+            SessionError::NoChoice { k, step, offers } => {
+                write!(f, "there is no choice {k} for step {step}: ")?;
+                for (index, offer) in offers.iter().enumerate() {
+                    let separator = if index == 0 { "" } else { "; " };
+                    write!(f, "{separator}{offer}")?;
+                }
+                f.write_str("; choose one by its number")
+            }
+            SessionError::OnlyOwn { step } => write!(
+                f,
+                "no choice but the run's own is offered for step {step}: go to another step to \
+                 flip at; `mentaldbg choices` lists a step's choices"
+            ),
         }
     }
 }
@@ -324,15 +450,35 @@ pub(crate) fn fold(program: &Program, entries: Vec<Entry>) -> Result<Session, Se
 
 impl Session {
     /// Takes the action of `entry`. An action before the first `open`,
-    /// which only a hand-edited journal holds, changes nothing.
+    /// which only a hand-edited journal holds, changes nothing. A `choose`
+    /// or `flip` forks the run: the run it starts replaces it.
     ///
     /// # Errors
     ///
     /// An `open` of a run whose choices do not all replay as matched, a
-    /// level the model lacks, or a `goto` past the run's end.
+    /// level the model lacks, a `goto` past the run's end, or a `choose` or
+    /// `flip` the choices offered refuse.
     pub(crate) fn apply(&mut self, program: &Program, entry: &Entry) -> Result<(), SessionError> {
-        if let Action::Open(opened) = &entry.action {
-            self.run = Some(replayed(program, opened)?);
+        let position = self.position;
+        let started = match (&entry.action, &self.run) {
+            (Action::Open(opened), _) => Some(replayed(
+                program,
+                opened.name.clone(),
+                &opened.bounds,
+                &opened.schedule,
+            )?),
+            (Action::Choose { k }, Some(run)) => {
+                let offer = run.chosen(program, position, *k)?;
+                Some(run.fork(program, position, offer.choice))
+            }
+            (Action::Flip {}, Some(run)) => {
+                let offer = run.flipped(program, position)?;
+                Some(run.fork(program, position, offer.choice))
+            }
+            _ => None,
+        };
+        if let Some(run) = started {
+            self.run = Some(run);
         }
         if let Some(run) = &self.run {
             (self.position, self.level) = land(
@@ -348,13 +494,15 @@ impl Session {
         Ok(())
     }
 
-    /// Takes the move of `entry` on a session with a run open, as `apply`
-    /// does, and says where it landed; a move that changes neither the
-    /// position nor the level is `Moved::Already`, which is not journaled.
+    /// Takes the move, `choose` or `flip` of `entry` on a session with a run
+    /// open, as `apply` does, and says where it landed; a move that changes
+    /// neither the position nor the level is `Moved::Already`, which is not
+    /// journaled.
     ///
     /// # Errors
     ///
-    /// A `goto` past the run's end.
+    /// A `goto` past the run's end, or a `choose` or `flip` the choices
+    /// offered refuse.
     ///
     /// # Panics
     ///
@@ -375,6 +523,21 @@ impl Session {
         } else {
             Moved::To(place)
         })
+    }
+
+    /// The choices the bounds offer for the step after the position.
+    ///
+    /// # Errors
+    ///
+    /// The position at the run's end.
+    ///
+    /// # Panics
+    ///
+    /// When no run is open: the edge checks that one is first.
+    pub(crate) fn offers(&self, program: &Program) -> Result<Vec<Offer>, SessionError> {
+        (self.run.as_ref())
+            .expect("choices are listed on an open run")
+            .offers(program, self.position)
     }
 
     /// Whether the position is the step that ends the run in a violation.
@@ -549,6 +712,7 @@ pub(crate) fn land(
             let stop = (1..position).rfind(|&step| breaks_at(program, run, breaks, step));
             (stop.unwrap_or(0), level)
         }
+        Action::Choose { .. } | Action::Flip {} => (position + 1, level),
         Action::Cd { .. } | Action::Break(_) | Action::Delete { .. } => (position, level),
     })
 }
@@ -590,12 +754,18 @@ fn holds(program: &Program, run: &Run, condition: &Condition, step: usize) -> bo
     }
 }
 
-/// `opened`'s schedule replayed on `program`, as `mentalvm run` follows it.
-fn replayed(program: &Program, opened: &Opened) -> Result<Run, SessionError> {
-    let replayed = run(program, &opened.schedule, &opened.bounds);
+/// The run `name` of `schedule` replayed on `program` within `bounds`, as
+/// `mentalvm run` follows it.
+fn replayed(
+    program: &Program,
+    name: String,
+    bounds: &Bounds,
+    schedule: &[Choice],
+) -> Result<Run, SessionError> {
+    let replayed = run(program, schedule, bounds);
     if (replayed.verdicts.iter()).any(|verdict| *verdict != Verdict::Matched) {
         return Err(SessionError::Unmatched {
-            name: opened.name.clone(),
+            name,
             verdicts: replayed.verdicts,
         });
     }
@@ -618,8 +788,8 @@ fn replayed(program: &Program, opened: &Opened) -> Result<Run, SessionError> {
         })
         .collect();
     Ok(Run {
-        name: opened.name.clone(),
-        bounds: opened.bounds.clone(),
+        name,
+        bounds: bounds.clone(),
         steps,
         configs: replayed.configs,
         outcome: (replayed.outcome)

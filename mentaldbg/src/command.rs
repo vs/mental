@@ -109,6 +109,26 @@ pub(crate) enum Command {
     /// that ended the run, what it held after the step before, and how it
     /// ended.
     State(StateArgs),
+    /// List the choices for the step after the position, numbered from 1,
+    /// each with the trace line firing it prints, the run's own marked.
+    Choices {
+        /// The most choices to list [default: 50].
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Go on where the last listing stopped.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// Fork the run: fire the choice of this number for the step after the
+    /// position, go on with the first choice offered, as `mentalvm run`
+    /// does, and go to the step it fired.
+    Choose {
+        /// Its number, as `choices` lists it.
+        k: usize,
+    },
+    /// Fork the run, as `choose` does, at the first choice other than the
+    /// run's own.
+    Flip,
     /// List the session's journal: each action that changed the session,
     /// in order, and who took it.
     History {

@@ -25,7 +25,7 @@ mentaldbg/
   tests/            cli.rs, crate_graph.rs, setup.rs, project/ (a temporary project of `mentalvm`'s corpus)
 ```
 
-The layout follows the feature spec's "Where the code goes". So far `journal.rs`, `session.rs`, `index.rs`, `command.rs`, `cli.rs` and `main.rs` exist, with the actions `history`, `open`, `where`, `level`, the moves (`next`, `step`, `finish`, their `back-` forms and `goto`), navigation (`cd`, `ls`, `show`), breakpoints (`break`, `breaks`, `delete`, `continue`, `back-continue`) and `state`, and `fixture.rs`, the unit tests' corpus models; the other modules come with the actions that need them.
+The layout follows the feature spec's "Where the code goes". So far `journal.rs`, `session.rs`, `index.rs`, `command.rs`, `cli.rs` and `main.rs` exist, with the actions `history`, `open`, `where`, `level`, the moves (`next`, `step`, `finish`, their `back-` forms and `goto`), navigation (`cd`, `ls`, `show`), breakpoints (`break`, `breaks`, `delete`, `continue`, `back-continue`), `state` and flipping (`choices`, `choose`, `flip`), and `fixture.rs`, the unit tests' corpus models; the other modules come with the actions that need them.
 
 ## Dependency allowlist
 

@@ -49,8 +49,8 @@ pub struct Cli {
 pub enum Status {
     /// Done: exit code 0.
     Success,
-    /// A move landed on the step that ends the run in a violation, or a
-    /// `continue` found no breakpoint ahead: exit code 1.
+    /// A move, `choose` or `flip` landed on the step that ends the run in a
+    /// violation, or a `continue` found no breakpoint ahead: exit code 1.
     Failure,
 }
 
@@ -77,8 +77,10 @@ impl Status {
 /// `goto` past the run's end; an ID the model lacks, or `show` of one with
 /// no record; a break condition of no form; a `delete` of a number no
 /// breakpoint has; a `state` of an ID that is no store, or of a name no
-/// live activation has; a listing's bad limit or cursor; or output that
-/// cannot be written.
+/// live activation has; `choices`, `choose` or `flip` at the run's end, a
+/// `choose` of a number no choice has, or a `flip` with only the run's own
+/// choice offered; a listing's bad limit or cursor; or output that cannot
+/// be written.
 ///
 /// # Panics
 ///
@@ -167,6 +169,9 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
         Command::Continue => moving(dir, by, cli.json, Action::Continue {})?,
         Command::BackContinue => moving(dir, by, cli.json, Action::BackContinue {})?,
         Command::State(args) => show_state(dir, cli.json, args)?,
+        Command::Choices { limit, cursor } => choices(dir, cli.json, *limit, cursor.as_deref())?,
+        Command::Choose { k } => moving(dir, by, cli.json, Action::Choose { k: *k })?,
+        Command::Flip => moving(dir, by, cli.json, Action::Flip {})?,
     };
     match out.write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
@@ -176,10 +181,10 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
     }
 }
 
-/// Takes the move `action` by `by` and shows where it landed, journaling
-/// it only when it changes the position or the level; a landing on the
-/// step that ends the run in a violation fails, as does a `continue` that
-/// lands where no breakpoint holds.
+/// Takes the move, `choose` or `flip` `action` by `by` and shows where it
+/// landed, journaling it only when it changes the position or the level; a
+/// landing on the step that ends the run in a violation fails, as does a
+/// `continue` that lands where no breakpoint holds.
 fn moving(dir: &Path, by: By, json: bool, action: Action) -> anyhow::Result<(String, Status)> {
     let (program, hash) = model(dir)?;
     let _lock = locked(dir)?;
@@ -273,6 +278,45 @@ fn show_state(dir: &Path, json: bool, args: &StateArgs) -> anyhow::Result<(Strin
     };
     let state = state(run, session.position, store.as_ref(), args)?;
     Ok((printed(json, &state), Status::Success))
+}
+
+/// Lists, a page at a time, the choices for the step after the position.
+fn choices(
+    dir: &Path,
+    json: bool,
+    limit: Option<usize>,
+    cursor: Option<&str>,
+) -> anyhow::Result<(String, Status)> {
+    let (program, hash) = model(dir)?;
+    let _lock = locked(dir)?;
+    let session = current(dir, &program, &hash, read_journal(dir)?)?;
+    let listed = page(session.offers(&program)?, limit, cursor)?;
+    let text = if json {
+        serde_json::to_string(&listed).expect("a page of choices serializes") + "\n"
+    } else {
+        let run = (session.run.as_ref()).expect("the action checked that a run is open");
+        let position = session.position;
+        let mut text = format!(
+            "choices for step {}, after step {position} of {}:\n",
+            position + 1,
+            run.steps.len()
+        );
+        for offer in &listed.items {
+            let _ = writeln!(text, "{offer}");
+        }
+        let mut again = String::from("choices");
+        if let Some(limit) = limit {
+            let _ = write!(again, " --limit {limit}");
+        }
+        if let Some(cursor) = &listed.cursor {
+            let _ = writeln!(
+                text,
+                "more choices remain: list them with {again} --cursor {cursor}"
+            );
+        }
+        text
+    };
+    Ok((text, Status::Success))
 }
 
 /// Shows the record of `id`, or of the focus.

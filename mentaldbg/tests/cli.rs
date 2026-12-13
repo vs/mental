@@ -344,14 +344,14 @@ fn history_outside_a_project_says_where_to_run() {
     );
 }
 
-/// F18: no session: `where` and `state` say to `open` a run, naming each
-/// witness in `.mental/runs/`.
+/// F18: no session: `where`, `state`, `choices` and `flip` say to `open`
+/// a run, naming each witness in `.mental/runs/`.
 #[test]
 fn where_with_no_session_names_open_and_the_witnesses() {
     let dir = project("bug/claim");
     let witnesses = searched(dir.path(), "bug/claim");
 
-    for action in ["where", "state"] {
+    for action in ["where", "state", "choices", "flip"] {
         assert_eq!(
             stderr(&ran(dir.path(), &[action])),
             format!(
@@ -468,9 +468,9 @@ fn level_the_model_lacks_is_refused_and_not_journaled() {
     assert_eq!(journal(dir.path()), before);
 }
 
-/// F18: the model changed since `open`: `where`, `level`, the moves and
-/// `state` say to `open` again and journal nothing, while `history` and
-/// `open` work.
+/// F18: the model changed since `open`: `where`, `level`, the moves,
+/// `state`, `choices`, `choose` and `flip` say to `open` again and journal
+/// nothing, while `history` and `open` work.
 #[test]
 fn a_model_changed_since_open_says_to_open_again() {
     let (dir, witness) = claim();
@@ -485,6 +485,9 @@ fn a_model_changed_since_open_says_to_open_again() {
         &["next"],
         &["goto", "3"],
         &["state"],
+        &["choices"],
+        &["choose", "1"],
+        &["flip"],
     ] {
         let error = stderr(&ran(dir.path(), action)).to_owned();
         assert!(
@@ -504,7 +507,8 @@ fn a_model_changed_since_open_says_to_open_again() {
 }
 
 /// F18: the lock held past its wait: an error saying another `mentaldbg`
-/// holds it, within 7 s.
+/// holds it, within 7 s, for an action that only reads the session, as
+/// `where` and `choices`, and one that appends, as `flip`.
 #[test]
 fn the_lock_held_past_its_wait_is_an_error() {
     let (dir, witness) = claim();
@@ -512,12 +516,15 @@ fn the_lock_held_past_its_wait_is_an_error() {
     let lock = File::create(dir.path().join(".mental/session.lock")).expect("writable");
     lock.lock().expect("no one else holds the lock");
 
-    let error = stderr(&ran_within(dir.path(), &["where"], Duration::from_secs(7))).to_owned();
+    for action in ["where", "choices", "flip"] {
+        let error = stderr(&ran_within(dir.path(), &[action], Duration::from_secs(7))).to_owned();
 
-    assert!(
-        error == "error: another mentaldbg holds .mental/session.lock; wait for it, or end it\n",
-        "{error}"
-    );
+        assert!(
+            error
+                == "error: another mentaldbg holds .mental/session.lock; wait for it, or end it\n",
+            "{action}: {error}"
+        );
+    }
 }
 
 /// F18: a journal that cannot be appended to is an error, and the session
@@ -1295,5 +1302,86 @@ fn breakpoints_work_over_an_open_and_a_changed_model() {
     assert!(
         stderr(&ran(dir.path(), &["back-continue"])).starts_with("error: the model changed since "),
         "`back-continue` still needs the model the run was opened on"
+    );
+}
+
+/// F7, F12: `choices` lists the choices offered for the next step,
+/// numbered, the run's own marked, and journals nothing; a refused `choose`
+/// journals nothing; `flip` forks the run, lands after the step it fires,
+/// shows where as `where` does, and is journaled.
+#[test]
+fn choices_lists_and_choose_and_flip_fork_the_run() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    stdout(&ran(dir.path(), &["goto", "11"]));
+    let before = journal(dir.path());
+
+    let listed = stdout(&ran(dir.path(), &["choices"])).to_owned();
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines.len(), 3, "{listed}");
+    assert_eq!(lines[0], "choices for step 12, after step 11 of 19:");
+    assert!(lines[1].starts_with("1 (the run's): 12 "), "{listed}");
+    assert!(lines[2].starts_with("2: 12 "), "{listed}");
+    let paged = stdout(&ran(dir.path(), &["choices", "--limit", "1"])).to_owned();
+    assert_eq!(
+        paged,
+        format!(
+            "{}\n{}\nmore choices remain: list them with choices --limit 1 --cursor 1\n",
+            lines[0], lines[1]
+        )
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&ran(dir.path(), &["choices", "--json"])))
+            .expect("`choices --json` prints JSON");
+    assert_eq!(json["items"][0]["number"], 1);
+    assert_eq!(json["items"][0]["own"], true);
+    assert_eq!(json["items"][1]["own"], false);
+    assert_eq!(
+        json["items"][1]["line"].as_str(),
+        lines[2].strip_prefix("2: ")
+    );
+    let error = stderr(&ran(dir.path(), &["choose", "3"])).to_owned();
+    assert!(
+        error.starts_with("error: there is no choice 3 for step 12: 1 (the run's): 12 "),
+        "{error}"
+    );
+    assert_eq!(journal(dir.path()), before);
+
+    let flipped = stdout(&ran(dir.path(), &["flip"])).to_owned();
+
+    assert!(
+        flipped.starts_with(&format!("{witness} forked at 11: step 12 of ")),
+        "{flipped}"
+    );
+    assert_eq!(flipped, stdout(&ran(dir.path(), &["where"])));
+    let history = stdout(&ran(dir.path(), &["history", "--since", "2"])).to_owned();
+    assert_eq!(history, "3 person {\"flip\":{}}\n");
+}
+
+/// F7, exit codes: a `choose` that fires the step that ends the run in a
+/// violation exits 1, as a move landing there does, and is journaled;
+/// `choices` there says to go back first.
+#[test]
+fn choosing_the_violation_exits_1() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    stdout(&ran(dir.path(), &["goto", "18"]));
+
+    let (code, landed) = exited(&ran(dir.path(), &["choose", "1"]));
+
+    assert_eq!(code, Some(1), "{landed}");
+    assert!(
+        landed.starts_with(&format!("{witness} forked at 18: step 19 of 19 ")),
+        "{landed}"
+    );
+    assert!(
+        journal(dir.path()).ends_with("\"action\":{\"choose\":{\"k\":1}}}\n"),
+        "{}",
+        journal(dir.path())
+    );
+    let error = stderr(&ran(dir.path(), &["choices"])).to_owned();
+    assert!(
+        error.starts_with("error: nothing is offered after step 19, where the run ends: "),
+        "{error}"
     );
 }

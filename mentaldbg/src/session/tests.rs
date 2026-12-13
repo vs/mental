@@ -697,16 +697,18 @@ fn a_verb_that_changes_only_the_level_lands() {
     assert_eq!(moved, Moved::To(place));
 }
 
-/// F5: a move journaled before any `open`, which only a hand-edited
-/// journal holds, changes nothing.
+/// F5, F7: a move, `choose` or `flip` journaled before any `open`, which
+/// only a hand-edited journal holds, changes nothing.
 #[test]
 fn a_move_before_any_open_changes_nothing() {
     let (program, _) = claim();
 
-    let session = fold(&program, vec![entry(1, NEXT)]).unwrap();
+    for action in [NEXT, Action::Choose { k: 1 }, Action::Flip {}] {
+        let session = fold(&program, vec![entry(1, action)]).unwrap();
 
-    assert!(session.run.is_none());
-    assert_eq!((session.position, session.level), (0, Level::Outcome));
+        assert!(session.run.is_none());
+        assert_eq!((session.position, session.level), (0, Level::Outcome));
+    }
 }
 
 /// F5: only the step that ends the run in a violation is one: not the
@@ -1014,4 +1016,277 @@ fn delete_removes_one_by_its_number() {
         set_up(&[]).numbered(1).unwrap_err().to_string(),
         "there is no breakpoint 1: none is set; set one with `mentaldbg break <condition>`"
     );
+}
+
+const FLIP: Action = Action::Flip {};
+
+/// The session the claim witness's `open`, then `actions`, give.
+fn after(actions: impl IntoIterator<Item = Action>) -> Result<(Program, Session), SessionError> {
+    let (program, opened) = claim();
+    let actions = [Action::Open(opened)].into_iter().chain(actions);
+    let entries = (1..).zip(actions).map(|(seq, action)| entry(seq, action));
+    let session = fold(&program, entries.collect())?;
+    Ok((program, session))
+}
+
+/// The claim witness's first `position` choices.
+fn witness_prefix(position: usize) -> Vec<Choice> {
+    let (program, opened) = claim();
+    let ran = run(&program, &opened.schedule, &opened.bounds);
+    (ran.steps[..position].iter())
+        .map(|step| step.choice.clone())
+        .collect()
+}
+
+/// F7: at 11 the bounds offer two choices for step 12, numbered from 1:
+/// a3's decision that the report is none, false as the witness made it,
+/// marked as the run's, or true. Each shows the trace line firing it would
+/// print: the run's own its step 12.
+#[test]
+fn choices_marks_the_run_s_own() {
+    let (program, session) = after([Action::Goto { step: 11 }]).unwrap();
+    let run = session.run.as_ref().unwrap();
+
+    let offers = session.offers(&program).unwrap();
+
+    assert_eq!(
+        (offers.iter().map(|offer| offer.number)).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    let own: Vec<&Offer> = (offers.iter()).filter(|offer| offer.own).collect();
+    assert_eq!(own.len(), 1, "{offers:?}");
+    assert_eq!(own[0].choice, run.steps[11].choice);
+    let Choice::Data {
+        predicate, value, ..
+    } = &own[0].choice
+    else {
+        unreachable!("the witness decides a predicate at step 12");
+    };
+    assert!(
+        (predicate.as_ref()).is_some_and(|id| id.as_str().ends_with("condition-report-is-none")),
+        "{predicate:?}"
+    );
+    assert_eq!(value, &Written::Literal("false".to_owned()));
+    let trace = render(&program, &run.steps[..12]);
+    assert_eq!(own[0].line, trace.lines().last().unwrap());
+    let other = (offers.iter()).find(|offer| !offer.own).unwrap();
+    assert!(other.line.starts_with("12 "), "{}", other.line);
+    assert_ne!(other.line, own[0].line);
+}
+
+/// F7: `choose` of the other choice at 11 fires it as step 12 and lands
+/// there, at the same level; the run goes on with the first choice
+/// offered, as `mentalvm run` goes on, and is named for the fork.
+#[test]
+fn choose_another_fires_it_and_lands_after_it() {
+    let (program, at_11) = after([Action::Level(Level::Move), Action::Goto { step: 11 }]).unwrap();
+    let other = (at_11.offers(&program).unwrap().into_iter())
+        .find(|offer| !offer.own)
+        .unwrap();
+
+    let (_, session) = after([
+        Action::Level(Level::Move),
+        Action::Goto { step: 11 },
+        Action::Choose { k: other.number },
+    ])
+    .unwrap();
+
+    assert_eq!((session.position, session.level), (12, Level::Move));
+    let run = session.run.as_ref().unwrap();
+    assert_eq!(run.steps[11].choice, other.choice);
+    let schedule = [witness_prefix(11), vec![other.choice]].concat();
+    let ran = run_of(&program, &schedule);
+    assert_eq!(run.steps, ran.steps);
+    assert_eq!(run.configs, ran.configs);
+    assert_eq!(Some(&run.outcome), ran.outcome.as_ref());
+    assert_eq!(run.name, format!("{} forked at 11", name(&at_11)));
+}
+
+/// `mentalvm`'s run of `schedule` within the claim witness's bounds.
+fn run_of(program: &Program, schedule: &[Choice]) -> mentalvm::Replayed {
+    let (_, opened) = claim();
+    run(program, schedule, &opened.bounds)
+}
+
+/// F7: `flip` forks as `choose` of the first choice offered other than
+/// the run's own; a fork's moves go by the forked run's instances.
+#[test]
+fn flip_takes_the_first_other_choice() {
+    let (program, at_11) = after([Action::Goto { step: 11 }]).unwrap();
+    let first_other = (at_11.offers(&program).unwrap().into_iter())
+        .find(|offer| !offer.own)
+        .unwrap();
+
+    let (_, flipped) = after([Action::Goto { step: 11 }, FLIP]).unwrap();
+    let (_, chosen) = after([
+        Action::Goto { step: 11 },
+        Action::Choose {
+            k: first_other.number,
+        },
+    ])
+    .unwrap();
+
+    let (flipped, chosen) = (flipped.run.unwrap(), chosen.run.unwrap());
+    assert_eq!(flipped.steps[11].choice, first_other.choice);
+    assert_eq!((flipped.name, flipped.steps), (chosen.name, chosen.steps));
+    assert_eq!(flipped.ladder.len(), chosen.ladder.len());
+}
+
+/// F7: the breakpoints and the focus carry over a fork.
+#[test]
+fn breaks_and_focus_carry_over_a_fork() {
+    let db = Id::parse("reports/db").unwrap();
+
+    let (program, session) = after([
+        Action::Cd {
+            id: Some(db.clone()),
+        },
+        Action::Break(Condition::Violation),
+        Action::Goto { step: 11 },
+        FLIP,
+    ])
+    .unwrap();
+
+    assert_eq!(session.setup.focus, Some(db));
+    assert_eq!(session.setup.breaks, [Condition::Violation]);
+    assert!(
+        session
+            .run
+            .as_ref()
+            .unwrap()
+            .name
+            .ends_with(" forked at 11")
+    );
+    assert!(!session.at_break(&program));
+}
+
+/// F7: a fork of a fork is named for both.
+#[test]
+fn a_fork_of_a_fork_names_both() {
+    let (_, session) = after([
+        Action::Goto { step: 11 },
+        FLIP,
+        Action::Goto { step: 3 },
+        Action::Choose { k: 1 },
+    ])
+    .unwrap();
+
+    let run = session.run.unwrap();
+    assert!(
+        run.name.ends_with(" forked at 11 forked at 3"),
+        "{}",
+        run.name
+    );
+    assert_eq!(session.position, 4);
+}
+
+/// F7: `choose` of a number no choice has, 0 or past the list, is refused
+/// with the choices offered, numbered, the run's own marked.
+#[test]
+fn choose_past_the_list_lists_them() {
+    let (program, at_11) = after([Action::Goto { step: 11 }]).unwrap();
+    let offers = at_11.offers(&program).unwrap();
+    let listed: Vec<String> = (offers.iter())
+        .map(|offer| {
+            let own = if offer.own { " (the run's)" } else { "" };
+            format!("{}{own}: {}", offer.number, offer.line)
+        })
+        .collect();
+
+    for k in [0, 3] {
+        let error = after([Action::Goto { step: 11 }, Action::Choose { k }])
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(
+            error,
+            format!(
+                "there is no choice {k} for step 12: {}; choose one by its number",
+                listed.join("; ")
+            )
+        );
+    }
+}
+
+/// F7: at 12 the bounds offer only the run's own choice, so `flip` has
+/// none to take and says so; `choose 1` takes the run's own, a fork that
+/// fires the same step 13, then goes on with the first choice offered,
+/// where the witness need not.
+#[test]
+fn flip_with_only_the_run_s_choice_says_so() {
+    let error = after([Action::Goto { step: 12 }, FLIP])
+        .unwrap_err()
+        .to_string();
+
+    assert_eq!(
+        error,
+        "no choice but the run's own is offered for step 13: go to another step to flip at; \
+         `mentaldbg choices` lists a step's choices"
+    );
+    let (program, at_12) = after([Action::Goto { step: 12 }]).unwrap();
+    let (_, same) = after([Action::Goto { step: 12 }, Action::Choose { k: 1 }]).unwrap();
+    assert_eq!(same.position, 13);
+    assert_eq!(
+        same.run.unwrap().steps[..13],
+        at_12.run.as_ref().unwrap().steps[..13]
+    );
+    assert_eq!(at_12.offers(&program).unwrap().len(), 1);
+}
+
+/// F7: at the run's end nothing is offered: `choices`, `choose` and
+/// `flip` say how the run ended and to go back first. At the violation
+/// that ends the claim witness, at 19, no configuration follows; at the
+/// depth cap, which ends a run at 7, one does and choices are enabled
+/// there, but the bounds allow no step 8.
+#[test]
+fn choices_at_the_end_says_to_go_back() {
+    let (program, at_19) = after([Action::Goto { step: 19 }]).unwrap();
+    let said = at_19.offers(&program).unwrap_err().to_string();
+    assert!(
+        said.starts_with(
+            "nothing is offered after step 19, where the run ends: the run ends in illegal write"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("; go back first, as with `mentaldbg back-next` or `mentaldbg goto <step>`"),
+        "{said}"
+    );
+    for action in [Action::Choose { k: 1 }, FLIP] {
+        let error = after([Action::Goto { step: 19 }, action])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, said);
+    }
+
+    let (program, capped) = capped_at_7();
+    let mut session = fold(&program, vec![entry(1, Action::Open(capped))]).unwrap();
+    session.position = 7;
+    let run = session.run.as_ref().unwrap();
+    assert_ne!(offered(&program, &run.bounds, &run.configs[7]), []);
+    assert_eq!(
+        session.offers(&program).unwrap_err().to_string(),
+        "nothing is offered after step 7, where the run ends: the run ends in bound exceeded: \
+         depth; raise --max-depth; go back first, as with `mentaldbg back-next` or `mentaldbg goto \
+         <step>`"
+    );
+}
+
+/// F7: the step a fork fires may end the run in a violation, which the
+/// session then stands at.
+#[test]
+fn a_fork_may_land_on_a_violation() {
+    let (program, at_18) = after([Action::Goto { step: 18 }]).unwrap();
+    let offers = at_18.offers(&program).unwrap();
+
+    let (_, session) = after([
+        Action::Goto { step: 18 },
+        Action::Choose {
+            k: offers.iter().find(|offer| offer.own).unwrap().number,
+        },
+    ])
+    .unwrap();
+
+    assert_eq!(session.position, 19);
+    assert!(session.at_violation());
 }
