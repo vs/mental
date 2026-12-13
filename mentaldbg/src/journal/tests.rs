@@ -90,8 +90,8 @@ fn action() -> impl Strategy<Value = Action> {
         any::<usize>().prop_map(|number| Action::Delete { number }),
         Just(Action::Continue {}),
         Just(Action::BackContinue {}),
-        any::<usize>().prop_map(|k| Action::Choose { k }),
-        Just(Action::Flip {}),
+        (any::<usize>(), any::<usize>()).prop_map(|(k, step)| Action::Choose { k, step }),
+        any::<usize>().prop_map(|step| Action::Flip { step }),
         (any::<usize>(), any::<String>()).prop_map(|(step, text)| Action::Note { step, text }),
     ]
 }

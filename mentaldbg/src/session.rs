@@ -14,7 +14,7 @@ use mentalvm::{
 };
 use serde::Serialize;
 
-use crate::journal::{Action, By, Condition, Entry, Level, Opened};
+use crate::journal::{Action, By, Condition, Entry, JournalError, Level, Opened};
 
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -400,6 +400,9 @@ pub(crate) enum SessionError {
     /// A `search --open` whose journal held `read` entries when the search
     /// began and `now` when it was done.
     Changed { read: usize, now: usize },
+    /// A journal line the session cannot take, as a `choose` or `flip`
+    /// journaled at a step other than the position.
+    Journal(JournalError),
 }
 
 impl fmt::Display for SessionError {
@@ -468,6 +471,7 @@ impl fmt::Display for SessionError {
                 "the journal changed during the search: it held {read} entries when the search \
                  began and holds {now} now, so the session may have moved; search again"
             ),
+            SessionError::Journal(error) => write!(f, "{error}"),
         }
     }
 }
@@ -618,23 +622,36 @@ impl fmt::Display for Noted {
     }
 }
 
-/// The notes of the run `entries` last open, in the order they were taken;
-/// a later `open` or `run` starts them over, as they belong to their run.
-/// A fold of the journal alone, which needs no model, so it holds when the
-/// model changed since the last `open`. `None` when no run was opened.
+/// The index of the last `open` or `run` in `entries`, and the run it
+/// opened.
+pub(crate) fn last_opened(entries: &[Entry]) -> Option<(usize, &Opened)> {
+    (entries.iter().enumerate().rev())
+        .find_map(|(index, entry)| entry.action.opened().map(|opened| (index, opened)))
+}
+
+/// The notes of the run `entries` last open, in the order they were taken.
+/// They belong to their run: a later `open` or `run` starts them over, and
+/// a fork keeps only those at steps up to the one it forks at, which both
+/// runs share. A fold of the journal alone, which needs no model, so it
+/// holds when the model changed since the last `open`. `None` when no run
+/// was opened.
 pub(crate) fn notes(entries: &[Entry]) -> Option<Vec<Noted>> {
-    let last_open = (entries.iter()).rposition(|entry| entry.action.opened().is_some())?;
-    let noted = entries[last_open..]
-        .iter()
-        .filter_map(|entry| match &entry.action {
-            Action::Note { step, text } => Some(Noted {
+    let (last_open, _) = last_opened(entries)?;
+    let mut noted = Vec::new();
+    for entry in &entries[last_open..] {
+        match &entry.action {
+            Action::Note { step, text } => noted.push(Noted {
                 step: *step,
                 by: entry.by,
                 text: text.clone(),
             }),
-            _ => None,
-        });
-    Some(noted.collect())
+            Action::Choose { step, .. } | Action::Flip { step } => {
+                noted.retain(|note| note.step <= *step);
+            }
+            _ => {}
+        }
+    }
+    Some(noted)
 }
 
 /// The session `entries` give on `program`. An `open` or a `run` starts
@@ -643,18 +660,36 @@ pub(crate) fn notes(entries: &[Entry]) -> Option<Vec<Noted>> {
 ///
 /// # Errors
 ///
-/// An entry from the last `open` on that `apply` refuses.
+/// An entry from the last `open` on that `apply` refuses, or a `choose`
+/// or `flip` journaled at a step other than the position, which only a
+/// journal edited by hand holds, as a journal error naming its line:
+/// `entries` are the journal's lines, in order.
 pub(crate) fn fold(program: &Program, entries: Vec<Entry>) -> Result<Session, SessionError> {
-    let last_open = (entries.iter())
-        .rposition(|entry| entry.action.opened().is_some())
-        .unwrap_or(0);
+    let last_open = last_opened(&entries).map_or(0, |(index, _)| index);
     let mut session = Session {
         run: None,
         position: 0,
         level: top(program),
         setup: set_up(&entries[..last_open]),
     };
-    for entry in entries.into_iter().skip(last_open) {
+    for (line, entry) in (1..).zip(entries).skip(last_open) {
+        let fork = match entry.action {
+            Action::Choose { step, .. } => Some(("choose", step)),
+            Action::Flip { step } => Some(("flip", step)),
+            _ => None,
+        };
+        if let Some((name, step)) = fork
+            && step != session.position
+        {
+            return Err(SessionError::Journal(JournalError {
+                line,
+                column: 1,
+                problem: format!(
+                    "the {name} forks the run at step {step}, where the session is at step {}",
+                    session.position
+                ),
+            }));
+        }
         session.apply(program, &entry)?;
     }
     Ok(session)
@@ -679,11 +714,11 @@ impl Session {
                 &opened.bounds,
                 &opened.schedule,
             )?),
-            (Action::Choose { k }, Some(run)) => {
+            (Action::Choose { k, .. }, Some(run)) => {
                 let offer = run.chosen(program, position, *k)?;
                 Some(run.fork(program, position, offer.choice))
             }
-            (Action::Flip {}, Some(run)) => {
+            (Action::Flip { .. }, Some(run)) => {
                 let offer = run.flipped(program, position)?;
                 Some(run.fork(program, position, offer.choice))
             }
@@ -965,7 +1000,7 @@ pub(crate) fn land(
             let stop = (1..position).rfind(|&step| breaks_at(program, run, breaks, step));
             (stop.unwrap_or(0), level)
         }
-        Action::Choose { .. } | Action::Flip {} => (position + 1, level),
+        Action::Choose { .. } | Action::Flip { .. } => (position + 1, level),
         Action::Cd { .. } | Action::Break(_) | Action::Delete { .. } | Action::Note { .. } => {
             (position, level)
         }

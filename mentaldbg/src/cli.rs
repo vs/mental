@@ -22,8 +22,8 @@ use crate::command::{Command, Page, StateArgs, condition, page, resolve_store, s
 use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
 use crate::session::{
-    Found, Moved, Noted, Offer, Place, Session, Witness, fold, fresh, notes, opened_after_search,
-    set_up,
+    Found, Moved, Noted, Offer, Place, Session, Witness, fold, fresh, last_opened, notes,
+    opened_after_search, set_up,
 };
 
 const MODEL: &str = ".mental/model";
@@ -140,13 +140,13 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
                 Status::Success,
             )
         }
-        Command::Next => moving(dir, by, cli.json, Action::Next {})?,
-        Command::Step => moving(dir, by, cli.json, Action::Step {})?,
-        Command::Finish => moving(dir, by, cli.json, Action::Finish {})?,
-        Command::BackNext => moving(dir, by, cli.json, Action::BackNext {})?,
-        Command::BackStep => moving(dir, by, cli.json, Action::BackStep {})?,
-        Command::BackFinish => moving(dir, by, cli.json, Action::BackFinish {})?,
-        Command::Goto { step } => moving(dir, by, cli.json, Action::Goto { step: *step })?,
+        Command::Next => moving(dir, by, cli.json, |_| Action::Next {})?,
+        Command::Step => moving(dir, by, cli.json, |_| Action::Step {})?,
+        Command::Finish => moving(dir, by, cli.json, |_| Action::Finish {})?,
+        Command::BackNext => moving(dir, by, cli.json, |_| Action::BackNext {})?,
+        Command::BackStep => moving(dir, by, cli.json, |_| Action::BackStep {})?,
+        Command::BackFinish => moving(dir, by, cli.json, |_| Action::BackFinish {})?,
+        Command::Goto { step } => moving(dir, by, cli.json, |_| Action::Goto { step: *step })?,
         Command::Cd { id } => cd(dir, by, cli.json, id.as_deref())?,
         Command::Ls { id, limit, cursor } => {
             ls(dir, cli.json, id.as_deref(), *limit, cursor.as_deref())?
@@ -165,12 +165,12 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
             append(dir, &next(&entries, by, Action::Delete { number: *number }))?;
             (printed(cli.json, &deleted), Status::Success)
         }
-        Command::Continue => moving(dir, by, cli.json, Action::Continue {})?,
-        Command::BackContinue => moving(dir, by, cli.json, Action::BackContinue {})?,
+        Command::Continue => moving(dir, by, cli.json, |_| Action::Continue {})?,
+        Command::BackContinue => moving(dir, by, cli.json, |_| Action::BackContinue {})?,
         Command::State(args) => show_state(dir, cli.json, args)?,
         Command::Choices { limit, cursor } => choices(dir, cli.json, *limit, cursor.as_deref())?,
-        Command::Choose { k } => moving(dir, by, cli.json, Action::Choose { k: *k })?,
-        Command::Flip => moving(dir, by, cli.json, Action::Flip {})?,
+        Command::Choose { k } => moving(dir, by, cli.json, |step| Action::Choose { k: *k, step })?,
+        Command::Flip => moving(dir, by, cli.json, |step| Action::Flip { step })?,
         Command::Run => {
             let (program, hash) = model(dir)?;
             let _lock = locked(dir)?;
@@ -194,16 +194,21 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
     }
 }
 
-/// Takes the move, `choose` or `flip` `action` by `by` and shows where it
-/// landed, journaling it only when it changes the position or the level; a
+/// Takes the move, `choose` or `flip` that `action` makes of the position
+/// by `by` and shows where it landed, journaling it only when it changes the position or the level; a
 /// landing on the step that ends the run in a violation fails, as does a
 /// `continue` that lands where no breakpoint holds.
-fn moving(dir: &Path, by: By, json: bool, action: Action) -> anyhow::Result<(String, Status)> {
+fn moving(
+    dir: &Path,
+    by: By,
+    json: bool,
+    action: impl FnOnce(usize) -> Action,
+) -> anyhow::Result<(String, Status)> {
     let (program, hash) = model(dir)?;
     let _lock = locked(dir)?;
     let entries = read_journal(dir)?;
-    let entry = next(&entries, by, action);
-    let mut session = current(dir, &program, &hash, entries)?;
+    let mut session = current(dir, &program, &hash, entries.clone())?;
+    let entry = next(&entries, by, action(session.position));
     let moved = session.moved(&program, &entry)?;
     let status = match moved {
         Moved::Already { .. } => Status::Success,
@@ -763,8 +768,7 @@ fn current(
     model: &str,
     entries: Vec<Entry>,
 ) -> anyhow::Result<Session> {
-    let last_open = (entries.iter().rev()).find_map(|entry| entry.action.opened());
-    if let Some(opened) = last_open
+    if let Some((_, opened)) = last_opened(&entries)
         && opened.model != model
     {
         bail!(

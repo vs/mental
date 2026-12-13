@@ -63,13 +63,16 @@ pub(crate) enum Action {
     Continue {},
     BackContinue {},
     /// The choice of this number, from 1, as `choices` lists them, fired
-    /// for the step after the position.
+    /// for the step after `step`, the position it was taken at.
     Choose {
         k: usize,
+        step: usize,
     },
-    /// The first choice for the step after the position other than the
-    /// run's own, fired.
-    Flip {},
+    /// The first choice for the step after `step`, the position it was
+    /// taken at, other than the run's own, fired.
+    Flip {
+        step: usize,
+    },
     /// A fresh run, `mentalvm run` of no schedule within the acceptance
     /// bounds, held as `open` holds its run.
     Run(Opened),

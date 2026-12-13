@@ -487,6 +487,7 @@ fn a_model_changed_since_open_says_to_open_again() {
     let (dir, witness) = claim();
     stdout(&ran(dir.path(), &["open", &witness]));
     stdout(&ran(dir.path(), &["level", "move"]));
+    stdout(&ran(dir.path(), &["note", "before", "the", "rebuild"]));
     let levels = dir.path().join(".mental/model/level.jsonl");
     let text = fs::read_to_string(&levels).expect("reads");
     let kept: String = (text.split_inclusive('\n'))
@@ -521,8 +522,11 @@ fn a_model_changed_since_open_says_to_open_again() {
             "{error}"
         );
     }
-    assert_eq!(stdout(&ran(dir.path(), &["history"])).lines().count(), 2);
-    assert_eq!(stdout(&ran(dir.path(), &["notes"])), "no notes\n");
+    assert_eq!(stdout(&ran(dir.path(), &["history"])).lines().count(), 3);
+    assert_eq!(
+        stdout(&ran(dir.path(), &["notes"])),
+        "step 0, by person: before the rebuild\n"
+    );
     stdout(&ran(dir.path(), &["run"]));
     stdout(&ran(dir.path(), &["where"]));
     stdout(&ran(dir.path(), &["open", &witness]));
@@ -1402,7 +1406,7 @@ fn choices_lists_and_choose_and_flip_fork_the_run() {
     );
     assert_eq!(flipped, stdout(&ran(dir.path(), &["where"])));
     let history = stdout(&ran(dir.path(), &["history", "--since", "2"])).to_owned();
-    assert_eq!(history, "3 person {\"flip\":{}}\n");
+    assert_eq!(history, "3 person {\"flip\":{\"step\":11}}\n");
 }
 
 /// F7, exit codes: a `choose` that fires the step that ends the run in a
@@ -1422,7 +1426,7 @@ fn choosing_the_violation_exits_1() {
         "{landed}"
     );
     assert!(
-        journal(dir.path()).ends_with("\"action\":{\"choose\":{\"k\":1}}}\n"),
+        journal(dir.path()).ends_with("\"action\":{\"choose\":{\"k\":1,\"step\":18}}}\n"),
         "{}",
         journal(dir.path())
     );
@@ -1630,7 +1634,7 @@ fn note_pins_a_note_and_notes_lists_them() {
 
     let pinned = stdout(&ran(dir.path(), &["note", "starts", "PENDING"])).to_owned();
     stdout(&ran(dir.path(), &["goto", "14"]));
-    let cli = Cli::try_parse_from(["mentaldbg", "note", "the second  claim", "--json"])
+    let cli = Cli::try_parse_from(["mentaldbg", "note", " the second  claim", "--json"])
         .expect("`note` parses");
     let mut by_agent = Vec::new();
     let status = execute(&cli, dir.path(), By::Agent, &mut by_agent).expect("an agent's note");
@@ -1648,25 +1652,25 @@ fn note_pins_a_note_and_notes_lists_them() {
     assert_eq!(status, Status::Success);
     assert_eq!(
         String::from_utf8(by_agent).expect("UTF-8"),
-        "{\"step\":14,\"by\":\"agent\",\"text\":\"the second  claim\"}\n"
+        "{\"step\":14,\"by\":\"agent\",\"text\":\" the second  claim\"}\n"
     );
     assert_eq!(
         before.lines().last(),
         Some(
             "{\"seq\":4,\"by\":\"agent\",\"action\":{\"note\":{\"step\":14,\"text\":\
-             \"the second  claim\"}}}"
+             \" the second  claim\"}}}"
         )
     );
     assert_eq!(
         listed,
-        "step 0, by person: starts PENDING\nstep 14, by agent: the second  claim\n"
+        "step 0, by person: starts PENDING\nstep 14, by agent:  the second  claim\n"
     );
     assert_eq!(
         first,
         "step 0, by person: starts PENDING\n\
          more notes remain: list them with notes --limit 1 --cursor 1\n"
     );
-    assert_eq!(second, "step 14, by agent: the second  claim\n");
+    assert_eq!(second, "step 14, by agent:  the second  claim\n");
     assert_eq!(
         json,
         "{\"items\":[{\"step\":0,\"by\":\"person\",\"text\":\"starts PENDING\"}],\
@@ -1706,6 +1710,31 @@ fn notes_belong_to_their_run() {
     }
 }
 
+/// F4, F7, F11: a fork keeps only the notes at the steps both runs share:
+/// of a note at 0 and one at 19 of the witness, a `flip` at 11 keeps the
+/// one at 0, and journals the step it forks at.
+#[test]
+fn a_fork_keeps_the_notes_up_to_its_step() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    stdout(&ran(dir.path(), &["note", "at", "the", "start"]));
+    assert_eq!(exited(&ran(dir.path(), &["goto", "19"])).0, Some(1));
+    stdout(&ran(dir.path(), &["note", "the", "illegal", "write"]));
+    stdout(&ran(dir.path(), &["goto", "11"]));
+
+    stdout(&ran(dir.path(), &["flip"]));
+
+    assert_eq!(
+        stdout(&ran(dir.path(), &["notes"])),
+        "step 0, by person: at the start\n"
+    );
+    assert!(
+        journal(dir.path()).ends_with("\"action\":{\"flip\":{\"step\":11}}}\n"),
+        "{}",
+        journal(dir.path())
+    );
+}
+
 /// F3, F11: `history --since 3` lists the entries after the third, a note
 /// among them.
 #[test]
@@ -1734,6 +1763,8 @@ fn a_note_of_no_text_is_refused() {
 
     let none = stderr(&ran(dir.path(), &["note"])).to_owned();
     let blank = stderr(&ran(dir.path(), &["note", "  ", ""])).to_owned();
+    let forged = stderr(&ran(dir.path(), &["note", "x\nstep 99, by agent: forged"])).to_owned();
+    let escape = stderr(&ran(dir.path(), &["note", "\u{1b}[31mred"])).to_owned();
 
     assert!(
         none.starts_with(
@@ -1749,5 +1780,14 @@ fn a_note_of_no_text_is_refused() {
         ),
         "{blank}"
     );
+    for refused in [forged, escape] {
+        assert!(
+            refused.contains(
+                "a note's words hold no control character, such as a newline: give the note on \
+                 one line, without control characters"
+            ),
+            "{refused}"
+        );
+    }
     assert_eq!(journal(dir.path()), before);
 }

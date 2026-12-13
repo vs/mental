@@ -703,7 +703,7 @@ fn a_verb_that_changes_only_the_level_lands() {
 fn a_move_before_any_open_changes_nothing() {
     let (program, _) = claim();
 
-    for action in [NEXT, Action::Choose { k: 1 }, Action::Flip {}] {
+    for action in [NEXT, choose(1, 0), flip(0)] {
         let session = fold(&program, vec![entry(1, action)]).unwrap();
 
         assert!(session.run.is_none());
@@ -1018,7 +1018,15 @@ fn delete_removes_one_by_its_number() {
     );
 }
 
-const FLIP: Action = Action::Flip {};
+/// A `flip` journaled at `step`.
+fn flip(step: usize) -> Action {
+    Action::Flip { step }
+}
+
+/// A `choose` of `k` journaled at `step`.
+fn choose(k: usize, step: usize) -> Action {
+    Action::Choose { k, step }
+}
 
 /// The session the claim witness's `open`, then `actions`, give.
 fn after(actions: impl IntoIterator<Item = Action>) -> Result<(Program, Session), SessionError> {
@@ -1087,7 +1095,7 @@ fn choose_another_fires_it_and_lands_after_it() {
     let (_, session) = after([
         Action::Level(Level::Move),
         Action::Goto { step: 11 },
-        Action::Choose { k: other.number },
+        choose(other.number, 11),
     ])
     .unwrap();
 
@@ -1118,14 +1126,8 @@ fn flip_takes_the_first_other_choice() {
         .collect();
     assert!(others.len() >= 2, "{others:?}");
 
-    let (_, flipped) = after([Action::Goto { step: 7 }, FLIP]).unwrap();
-    let (_, chosen) = after([
-        Action::Goto { step: 7 },
-        Action::Choose {
-            k: others[0].number,
-        },
-    ])
-    .unwrap();
+    let (_, flipped) = after([Action::Goto { step: 7 }, flip(7)]).unwrap();
+    let (_, chosen) = after([Action::Goto { step: 7 }, choose(others[0].number, 7)]).unwrap();
 
     let (flipped, chosen) = (flipped.run.unwrap(), chosen.run.unwrap());
     assert_eq!(flipped.steps[7].choice, others[0].choice);
@@ -1137,7 +1139,7 @@ fn flip_takes_the_first_other_choice() {
 /// lands on an `open` of the fork's schedule.
 #[test]
 fn a_fork_moves_by_its_own_instances() {
-    let (program, flipped) = after([Action::Goto { step: 11 }, FLIP]).unwrap();
+    let (program, flipped) = after([Action::Goto { step: 11 }, flip(11)]).unwrap();
     let forked = flipped.run.unwrap();
     let (_, opened) = claim();
     let schedule = (forked.steps.iter()).map(|step| step.choice.clone());
@@ -1186,7 +1188,7 @@ fn breaks_and_focus_carry_over_a_fork() {
         },
         Action::Break(Condition::Violation),
         Action::Goto { step: 11 },
-        FLIP,
+        flip(11),
     ])
     .unwrap();
 
@@ -1208,9 +1210,9 @@ fn breaks_and_focus_carry_over_a_fork() {
 fn a_fork_of_a_fork_names_both() {
     let (_, session) = after([
         Action::Goto { step: 11 },
-        FLIP,
+        flip(11),
         Action::Goto { step: 3 },
-        Action::Choose { k: 1 },
+        choose(1, 3),
     ])
     .unwrap();
 
@@ -1237,7 +1239,7 @@ fn choose_past_the_list_lists_them() {
         .collect();
 
     for k in [0, 3] {
-        let error = after([Action::Goto { step: 11 }, Action::Choose { k }])
+        let error = after([Action::Goto { step: 11 }, choose(k, 11)])
             .unwrap_err()
             .to_string();
 
@@ -1258,7 +1260,7 @@ fn choose_past_the_list_lists_them() {
 /// where the witness need not.
 #[test]
 fn flip_with_only_the_run_s_choice_says_so() {
-    let error = after([Action::Goto { step: 12 }, FLIP])
+    let error = after([Action::Goto { step: 12 }, flip(12)])
         .unwrap_err()
         .to_string();
 
@@ -1268,7 +1270,7 @@ fn flip_with_only_the_run_s_choice_says_so() {
          `mentaldbg choices` lists a step's choices"
     );
     let (program, at_12) = after([Action::Goto { step: 12 }]).unwrap();
-    let (_, same) = after([Action::Goto { step: 12 }, Action::Choose { k: 1 }]).unwrap();
+    let (_, same) = after([Action::Goto { step: 12 }, choose(1, 12)]).unwrap();
     assert_eq!(same.position, 13);
     assert_eq!(
         same.run.unwrap().steps[..13],
@@ -1296,7 +1298,7 @@ fn choices_at_the_end_says_to_go_back() {
         said.ends_with("; go back first, as with `mentaldbg back-next` or `mentaldbg goto <step>`"),
         "{said}"
     );
-    for action in [Action::Choose { k: 1 }, FLIP] {
+    for action in [choose(1, 19), flip(19)] {
         let error = after([Action::Goto { step: 19 }, action])
             .unwrap_err()
             .to_string();
@@ -1325,9 +1327,7 @@ fn a_fork_may_land_on_a_violation() {
 
     let (_, session) = after([
         Action::Goto { step: 18 },
-        Action::Choose {
-            k: offers.iter().find(|offer| offer.own).unwrap().number,
-        },
+        choose(offers.iter().find(|offer| offer.own).unwrap().number, 18),
     ])
     .unwrap();
 
@@ -1663,26 +1663,69 @@ fn notes_lists_each_with_its_step_and_by() {
 }
 
 /// F4: the notes belong to their run: an `open` or a `run` after them
-/// starts them over, while a fork keeps them; before any `open` there is no
-/// run to list the notes of.
+/// starts them over; a fork keeps only those at steps up to the one it
+/// forks at, the steps both runs share, fork by fork; before any `open`
+/// there is no run to list the notes of.
 #[test]
 fn notes_start_over_at_an_open_or_a_run() {
     let (_, opened) = claim();
     let noted = [
         entry(1, Action::Open(opened.clone())),
         entry(2, note(0, "first")),
+        entry(3, Action::Goto { step: 5 }),
+        entry(4, note(5, "fifth")),
+        entry(5, Action::Goto { step: 14 }),
+        entry(6, note(14, "fourteenth")),
     ];
+    let steps = |entries: &[Entry]| -> Vec<usize> {
+        (notes(entries).unwrap().iter())
+            .map(|noted| noted.step)
+            .collect()
+    };
 
     for opener in [Action::Open(opened), fresh("hash".to_owned())] {
-        let entries = [noted.clone().as_slice(), &[entry(3, opener)]].concat();
+        let entries = [noted.clone().as_slice(), &[entry(7, opener)]].concat();
         assert_eq!(notes(&entries).unwrap(), []);
     }
     let forked = [
         noted.as_slice(),
-        &[entry(3, Action::Goto { step: 11 }), entry(4, FLIP)],
+        &[entry(7, Action::Goto { step: 11 }), entry(8, flip(11))],
     ]
     .concat();
-    assert_eq!(notes(&forked).unwrap().len(), 1);
+    assert_eq!(steps(&forked), [0, 5]);
+    let again = [
+        forked.as_slice(),
+        &[entry(9, Action::Goto { step: 3 }), entry(10, choose(1, 3))],
+    ]
+    .concat();
+    assert_eq!(steps(&again), [0]);
+    let at_its_step = [
+        noted.as_slice(),
+        &[entry(7, Action::Goto { step: 5 }), entry(8, flip(5))],
+    ]
+    .concat();
+    assert_eq!(steps(&at_its_step), [0, 5]);
     assert_eq!(notes(&[]), None);
     assert_eq!(notes(&[entry(1, note(0, "hand-edited"))]), None);
+}
+
+/// F3, F7: a `choose` or `flip` journaled at a step other than the
+/// position, which only a hand-edited journal holds, is refused as a
+/// journal line, with its line and the advice to delete it.
+#[test]
+fn a_fork_journaled_off_the_position_is_refused() {
+    for (fork, name) in [(flip(12), "flip"), (choose(1, 12), "choose")] {
+        let error = after([Action::Goto { step: 11 }, fork])
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(
+            error,
+            format!(
+                "line 3, column 1 of .mental/session.jsonl: the {name} forks the run at step \
+                 12, where the session is at step 11; mentaldbg leaves the journal as it is: to \
+                 go on, delete line 3 of .mental/session.jsonl"
+            )
+        );
+    }
 }

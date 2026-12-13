@@ -206,12 +206,20 @@ pub(crate) struct StateArgs {
 }
 
 /// A word of a note, refused when it holds only spaces, so no note is
-/// blank.
+/// blank, or a control character, such as a newline or an escape, so
+/// `notes` prints each note as one line of plain text.
 fn word(text: &str) -> Result<String, String> {
     if text.trim().is_empty() {
         return Err(
             "a note's words hold text, not only spaces: give its text after `note`, \
              as `mentaldbg note the claim is read twice`"
+                .to_owned(),
+        );
+    }
+    if text.chars().any(char::is_control) {
+        return Err(
+            "a note's words hold no control character, such as a newline: give the note on \
+             one line, without control characters"
                 .to_owned(),
         );
     }
