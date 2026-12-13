@@ -200,11 +200,22 @@ fn save_writes_under_the_call_s_project() {
     assert!(!outer.join(&saved).exists());
 }
 
-struct Closed(io::ErrorKind);
+/// An output that fails every write with `kind`, counting the writes.
+struct Closed {
+    kind: io::ErrorKind,
+    writes: usize,
+}
+
+impl Closed {
+    fn new(kind: io::ErrorKind) -> Closed {
+        Closed { kind, writes: 0 }
+    }
+}
 
 impl Write for Closed {
     fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-        Err(self.0.into())
+        self.writes += 1;
+        Err(self.kind.into())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -228,14 +239,36 @@ fn serving(input: &mut dyn io::BufRead, out: &mut dyn Write) -> anyhow::Result<S
 }
 
 /// F16: a client that quits before its reply is written ends the server
-/// with no error, as a reader that quits ends an action.
+/// with no error, as a reader that quits ends an action, and the server
+/// answers none of the lines after it.
 #[test]
 fn a_client_that_quits_ends_the_server() {
-    let ping = format!("{}\n{}\n", request(1, "ping"), request(2, "ping"));
+    let pings: String = (1..=3).map(|id| request(id, "ping") + "\n").collect();
+    let mut out = Closed::new(io::ErrorKind::BrokenPipe);
 
-    let status = serving(&mut ping.as_bytes(), &mut Closed(io::ErrorKind::BrokenPipe));
+    let status = serving(&mut pings.as_bytes(), &mut out);
 
     assert_eq!(status.unwrap(), Status::Success);
+    assert_eq!(out.writes, 1);
+}
+
+/// F16, F18: `mcp` speaks JSON-RPC, so `--json` is refused before it
+/// reads a line, saying to run it without.
+#[test]
+fn mcp_refuses_json() {
+    let dir = tempfile::TempDir::new().expect("a temporary directory can be made");
+    let cli = Cli::try_parse_from(["mentaldbg", "mcp", "--json"]).expect("`--json` is global");
+    let ping = request(1, "ping") + "\n";
+    let mut out = Vec::new();
+
+    let error = execute(&cli, dir.path(), By::Person, &mut ping.as_bytes(), &mut out);
+
+    assert_eq!(
+        error.unwrap_err().to_string(),
+        "`mcp` speaks JSON-RPC, one message a line, and has no --json: run `mentaldbg mcp` \
+         without it"
+    );
+    assert_eq!(out, b"");
 }
 
 /// F16: a reply that cannot be written for another reason is the
@@ -246,7 +279,7 @@ fn a_reply_that_cannot_be_written_is_an_error() {
 
     let error = serving(
         &mut ping.as_bytes(),
-        &mut Closed(io::ErrorKind::StorageFull),
+        &mut Closed::new(io::ErrorKind::StorageFull),
     );
 
     assert_eq!(error.unwrap_err().to_string(), "cannot write the output");

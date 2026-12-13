@@ -99,8 +99,9 @@ impl Status {
 /// too deep for the journal to read back; a `save` to a path that exists or
 /// cannot be written, or of a run too deep for a run file to read back; a
 /// listing's bad limit or cursor; output that cannot be written; or, for
-/// `mcp`, input that cannot be read. Over MCP each of the action's errors
-/// is the call's `isError` result instead, and the server goes on.
+/// `mcp`, `--json` or input that cannot be read. Over MCP each of the
+/// action's errors is the call's `isError` result instead, and the server
+/// goes on.
 ///
 /// # Panics
 ///
@@ -115,6 +116,10 @@ pub fn execute(
 ) -> anyhow::Result<Status> {
     let command = match &cli.invocation {
         Invocation::Action(command) => command,
+        Invocation::Mcp if cli.json => bail!(
+            "`mcp` speaks JSON-RPC, one message a line, and has no --json: run `mentaldbg mcp` \
+             without it"
+        ),
         Invocation::Mcp => {
             serve(dir, input, out)?;
             return Ok(Status::Success);

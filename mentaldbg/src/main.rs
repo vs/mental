@@ -1,6 +1,7 @@
 //! `mentaldbg`: parses the arguments, runs the action, or serves them over
-//! MCP, in the current directory, exits 1 when a move lands on the step that ends the run in a
-//! violation, and reports a failure of the tool itself with exit code 2.
+//! MCP, in the current directory, exits 1 when a move lands on the step
+//! that ends the run in a violation or a `continue` no breakpoint stopped,
+//! and reports a failure of the tool itself with exit code 2.
 
 use std::io;
 use std::process::ExitCode;

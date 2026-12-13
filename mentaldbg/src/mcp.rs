@@ -109,12 +109,9 @@ pub(crate) fn tools() -> Vec<Tool> {
                                     directory."
                 }),
             );
-            let required = (input.get_mut("required").and_then(Value::as_array_mut))
-                .expect("a variant's tag is required");
-            required.retain(|property| property != "tool");
-            if required.is_empty() {
-                input.remove("required");
-            }
+            (input.get_mut("required").and_then(Value::as_array_mut))
+                .expect("a variant's tag is required")
+                .retain(|property| property != "tool");
             Tool {
                 name,
                 description,
@@ -124,11 +121,11 @@ pub(crate) fn tools() -> Vec<Tool> {
         .collect()
 }
 
-/// A JSON-RPC request or notification, as far as the server reads it.
+/// A JSON-RPC request or notification, as far as the server reads it; its
+/// ID is read apart, since a notification has none and a request's must not
+/// be `null`.
 #[derive(Deserialize)]
 struct Request {
-    #[serde(default)]
-    id: Option<Value>,
     method: String,
     #[serde(default)]
     params: Option<Value>,
@@ -161,7 +158,7 @@ pub(crate) fn reply(line: &[u8], call: &mut dyn FnMut(Call) -> ToolResult) -> Op
         .cloned()
         .unwrap_or(Value::Null);
     let request = match Request::deserialize(&message) {
-        Ok(Request { id: None, .. }) => return None,
+        Ok(_) if message.get("id").is_none() => return None,
         Ok(request) if answerable != Value::Null => request,
         Ok(_) | Err(_) => {
             return Some(answer(

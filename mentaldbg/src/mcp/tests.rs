@@ -96,6 +96,10 @@ fn json_that_is_no_request_is_minus_32600() {
         (r#"{"jsonrpc":"2.0","id":4}"#, json!(4)),
         (r#"{"jsonrpc":"2.0","id":4,"method":5}"#, json!(4)),
         (r#"{"jsonrpc":"2.0","id":[4],"method":"ping"}"#, Value::Null),
+        (
+            r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
+            Value::Null,
+        ),
     ] {
         let reply = replied(line);
 
@@ -231,7 +235,8 @@ fn a_call_runs_the_action_in_its_project() {
 
 /// F14: each kind of argument goes to the action as its command-line form:
 /// a flag, a positional of several words as an array or one string, a
-/// property given `null` as not given, and no arguments as none.
+/// positional that reads as a flag as a positional still, a property given
+/// `null` as not given, and no arguments as none.
 #[test]
 fn arguments_take_the_command_line_s_forms() {
     let mut calls = Vec::new();
@@ -243,7 +248,9 @@ fn arguments_take_the_command_line_s_forms() {
         ("break", json!({"condition": ["status", "DONE->RUNNING"]})),
         ("note", json!({"text": "the claim is read twice"})),
         ("search", json!({"cursor": "-1"})),
-        ("cd", json!({})),
+        ("cd", json!({"project": null})),
+        ("ls", json!({"id": "--limit=3"})),
+        ("note", json!({"text": ["--by", "person"]})),
     ] {
         replied_recording(&called(name, &arguments), &mut calls).unwrap();
     }
@@ -251,8 +258,8 @@ fn arguments_take_the_command_line_s_forms() {
         json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "where"}});
     replied_recording(&without_arguments.to_string(), &mut calls).unwrap();
 
-    let [state, condition, note, search, cd, at] = calls.as_slice() else {
-        unreachable!("six calls: {calls:?}");
+    let [state, condition, note, search, cd, ls, flag_note, at] = calls.as_slice() else {
+        unreachable!("eight calls: {calls:?}");
     };
     let Command::State(state) = &state.command else {
         unreachable!("{state:?}");
@@ -272,6 +279,14 @@ fn arguments_take_the_command_line_s_forms() {
         matches!(&search.command, Command::Search { open: None, limit: None, cursor: Some(cursor) } if cursor == "-1")
     );
     assert!(matches!(&cd.command, Command::Cd { id: None }));
+    assert!(
+        matches!(&ls.command, Command::Ls { id: Some(id), limit: None, cursor: None } if id == "--limit=3"),
+        "{ls:?}"
+    );
+    assert!(
+        matches!(&flag_note.command, Command::Note { text } if text == &["--by", "person"]),
+        "{flag_note:?}"
+    );
     assert!(matches!(&at.command, Command::Where));
     assert!(calls.iter().all(|call| call.project.is_none()));
 }
