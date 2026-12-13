@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use clap::ValueEnum;
 use mentalvm::{Bounds, Choice};
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +20,7 @@ pub(crate) struct Entry {
 /// or an agent through MCP.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum By {
+pub enum By {
     Person,
     Agent,
 }
@@ -53,7 +54,7 @@ pub(crate) struct Opened {
 }
 
 /// The level the run is shown and moved at, from the top down.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Level {
     Outcome,
@@ -61,6 +62,13 @@ pub(crate) enum Level {
     Activation,
     Move,
     Effect,
+}
+
+impl fmt::Display for Level {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = (self.to_possible_value()).expect("every level is a value of `level <kind>`");
+        f.write_str(value.get_name())
+    }
 }
 
 /// A journal line that does not parse; the file is left as it is.
@@ -125,10 +133,6 @@ pub(crate) fn parse(journal: &[u8]) -> Result<Vec<Entry>, JournalError> {
 }
 
 /// The journal line of `entry`, with its newline.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the journaled actions that append it come next")
-)]
 pub(crate) fn line(entry: &Entry) -> String {
     let json = serde_json::to_string(entry)
         .expect("an entry serializes: it holds strings, numbers, IDs and lists, and no map");

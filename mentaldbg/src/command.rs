@@ -2,12 +2,29 @@
 //! Pure.
 
 use std::fmt;
+use std::path::PathBuf;
 
 use clap::Subcommand;
 use serde::Serialize;
 
+use crate::journal::Level;
+
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Open a run file, such as a witness `mentalvm search` wrote to
+    /// `.mental/runs/`, at step 0 at the model's top level.
+    Open {
+        /// The run file's path, from the project's root.
+        path: PathBuf,
+    },
+    /// Show where the session stands: the step, and the line of the
+    /// instance holding it at the level.
+    Where,
+    /// Show the run at another level.
+    Level {
+        /// The level; `effect` is one trace step.
+        level: Level,
+    },
     /// List the session's journal: each action that changed the session,
     /// in order, and who took it.
     History {

@@ -347,7 +347,11 @@ The summary must agree with the full graph; a check enforces it.
 
 ## Showing
 
-**Session.** One loaded model with its runs, breakpoints and focus, held by `mentaldbg`. The viewer, the coding agent and the terminal all attach to the same session.
+**Session.** A project's one shared debugging state in `mentaldbg`: the open run, the position on it and the level, computed from the journal on each action and never stored. The person in the terminal and the coding agent act on the same session and read each other's actions in its history.
+
+**Journal.** The session's history, `.mental/session.jsonl`: one entry a line, each with its `seq`, who acted (`person` or `agent`) and the action that changed the session, such as `open` or `level`. Actions that only show, such as `where` or `history`, are not journaled.
+
+**Position.** The step of the open run a session stands at, from 0, before anything has fired, to the run's length. *Example:* "step 19 of 19" on the duplicate-claim witness is the illegal write `DONE->RUNNING`.
 
 **Focus.** What is currently selected in a session: an entity, a step, a field. The focus is what the agent receives as context.
 

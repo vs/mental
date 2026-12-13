@@ -4,13 +4,16 @@
 
 mod project;
 
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::Output;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
-use mentaldbg::{Cli, execute};
-use project::{project, ran};
+use mentaldbg::{By, Cli, execute};
+use project::{project, ran, ran_within, searched};
 
 const JOURNAL: &str = ".mental/session.jsonl";
 
@@ -219,7 +222,7 @@ impl Write for Closed {
 fn history_printing_to(kind: io::ErrorKind) -> anyhow::Result<()> {
     let dir = session(GOOD);
     let cli = Cli::try_parse_from(["mentaldbg", "history"]).expect("`history` parses");
-    execute(&cli, dir.path(), &mut Closed(kind))
+    execute(&cli, dir.path(), By::Person, &mut Closed(kind))
 }
 
 #[test]
@@ -232,4 +235,340 @@ fn output_that_cannot_be_written_fails_the_tool() {
     let error = history_printing_to(io::ErrorKind::StorageFull).unwrap_err();
 
     assert_eq!(error.to_string(), "cannot write the output");
+}
+
+/// The claim model's project with its witnesses in `.mental/runs/`, and the
+/// path of its `DONE->RUNNING` witness.
+fn claim() -> (tempfile::TempDir, String) {
+    let dir = project("bug/claim");
+    let witness = (searched(dir.path(), "bug/claim").into_iter())
+        .find(|path| path.contains("--done--running--"))
+        .expect("the claim's search finds the write DONE->RUNNING");
+    (dir, witness)
+}
+
+fn journal(dir: &Path) -> String {
+    fs::read_to_string(dir.join(JOURNAL)).expect("the journal reads")
+}
+
+/// F4, F8: `open` journals the run and shows step 0; `where` shows the
+/// same, as JSON with `--json`.
+#[test]
+fn open_journals_the_run_and_where_shows_step_0() {
+    let (dir, witness) = claim();
+
+    let opened = stdout(&ran(dir.path(), &["open", &witness])).to_owned();
+
+    let head = format!("{witness}: step 0 of 19 at the outcome level\nnothing has fired; ");
+    assert!(opened.starts_with(&head), "{opened}");
+    assert_eq!(stdout(&ran(dir.path(), &["where"])), opened);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&ran(dir.path(), &["where", "--json"])))
+            .expect("`where --json` prints JSON");
+    assert_eq!(json["run"], witness.as_str());
+    assert_eq!(
+        (json["position"].as_u64(), json["length"].as_u64()),
+        (Some(0), Some(19))
+    );
+    assert_eq!(json["level"], "outcome");
+    let entries = journal(dir.path());
+    assert_eq!(entries.lines().count(), 1, "{entries}");
+    assert!(
+        entries.starts_with("{\"seq\":1,\"by\":\"person\",\"action\":{\"open\":{"),
+        "{entries}"
+    );
+}
+
+/// F4: a later `open` keeps the entries before it in `history`.
+#[test]
+fn a_later_open_keeps_the_entries_before_it() {
+    let (dir, witness) = claim();
+
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let moved = stdout(&ran(dir.path(), &["level", "move"])).to_owned();
+    stdout(&ran(dir.path(), &["open", &witness]));
+
+    assert!(
+        moved.contains("step 0 of 19 at the move level\n"),
+        "{moved}"
+    );
+    let listed = stdout(&ran(dir.path(), &["history"])).to_owned();
+    let seqs: Vec<&str> = listed.lines().map(|line| &line[..2]).collect();
+    assert_eq!(seqs, ["1 ", "2 ", "3 "], "{listed}");
+    assert!(
+        stdout(&ran(dir.path(), &["where"])).contains("at the outcome level"),
+        "a later open starts at the top"
+    );
+}
+
+/// F18: no `.mental/model/`: `mentalvm`'s load error, with its fix.
+#[test]
+fn an_action_without_a_model_gives_mentalvm_s_error() {
+    let dir = tempfile::TempDir::new().expect("a temporary directory can be made");
+
+    assert_eq!(
+        stderr(&ran(dir.path(), &["where"])),
+        "error: there is no model in .mental/model/; run `mentalc build` in the project's root, \
+         then run mentalvm there\n"
+    );
+}
+
+#[test]
+fn a_model_that_does_not_load_gives_mentalvm_s_error() {
+    let dir = project("bug/claim");
+    fs::write(dir.path().join(".mental/model/entity.jsonl"), "{\n").expect("writable");
+
+    let error = stderr(&ran(dir.path(), &["where"])).to_owned();
+
+    assert!(
+        error.starts_with("error: .mental/model/entity.jsonl, line 1"),
+        "{error}"
+    );
+}
+
+#[test]
+fn history_outside_a_project_says_where_to_run() {
+    let dir = tempfile::TempDir::new().expect("a temporary directory can be made");
+
+    let error = stderr(&ran(dir.path(), &["history"])).to_owned();
+
+    assert!(
+        error.starts_with(
+            "error: cannot open .mental/session.lock; run mentaldbg in a project's root, where \
+             `mentalc build` wrote .mental/: "
+        ),
+        "{error}"
+    );
+}
+
+/// F18: no session: `where` says to `open` a run, naming each witness in
+/// `.mental/runs/`.
+#[test]
+fn where_with_no_session_names_open_and_the_witnesses() {
+    let dir = project("bug/claim");
+    let witnesses = searched(dir.path(), "bug/claim");
+
+    assert_eq!(
+        stderr(&ran(dir.path(), &["where"])),
+        format!(
+            "error: no session: no run is open; open one with `mentaldbg open <run file>`: {}\n",
+            witnesses.join(", ")
+        )
+    );
+}
+
+/// F18: with no run files either, the error says that `mentalvm search`
+/// writes them; the refused `level` journals nothing.
+#[test]
+fn level_with_no_session_and_no_runs_says_to_search() {
+    let dir = project("bug/claim");
+
+    assert_eq!(
+        stderr(&ran(dir.path(), &["level", "goal"])),
+        "error: no session: no run is open; `mentalvm search` writes a run file to \
+         .mental/runs/ for each violation it finds: open one with `mentaldbg open <run file>`\n"
+    );
+    assert!(!dir.path().join(JOURNAL).exists());
+}
+
+/// F18: a run that does not replay as it was made: `open` refuses it,
+/// saying how to see where it parts, and journals nothing; the session's
+/// unit tests check each verdict's text.
+#[test]
+fn open_of_a_run_that_does_not_replay_is_refused() {
+    let (dir, witness) = claim();
+    let mut run: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.path().join(&witness)).expect("reads"))
+            .expect("a run file is JSON");
+    run["schedule"]
+        .as_array_mut()
+        .expect("a schedule")
+        .remove(0);
+    fs::write(dir.path().join("edited.json"), run.to_string()).expect("writable");
+
+    let error = stderr(&ran(dir.path(), &["open", "edited.json"])).to_owned();
+
+    assert!(
+        error.starts_with("error: the run edited.json does not replay on this model: choice 1 "),
+        "{error}"
+    );
+    assert!(
+        error.ends_with("see where this one parts with `mentalvm run edited.json`\n"),
+        "{error}"
+    );
+    assert!(!dir.path().join(JOURNAL).exists());
+}
+
+#[test]
+fn open_of_a_missing_run_file_says_what_to_give() {
+    let dir = project("bug/claim");
+
+    let error = stderr(&ran(dir.path(), &["open", "nowhere.json"])).to_owned();
+
+    assert!(
+        error.starts_with(
+            "error: cannot read the run file nowhere.json; give the path of a run file \
+             `mentalvm search` or `mentalvm run` wrote: "
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn open_of_a_file_that_is_not_a_run_names_it() {
+    let dir = project("bug/claim");
+    fs::write(dir.path().join("other.json"), "{}").expect("writable");
+
+    let error = stderr(&ran(dir.path(), &["open", "other.json"])).to_owned();
+
+    assert!(error.starts_with("error: other.json, "), "{error}");
+}
+
+/// F8: a level the model lacks is refused, naming the levels it has, and
+/// journals nothing.
+#[test]
+fn level_the_model_lacks_is_refused_and_not_journaled() {
+    let dir = project("bug/zero-time-cycle");
+    let witnesses = searched(dir.path(), "bug/zero-time-cycle");
+    stdout(&ran(dir.path(), &["open", &witnesses[0]]));
+    let before = journal(dir.path());
+
+    let error = stderr(&ran(dir.path(), &["level", "goal"])).to_owned();
+
+    assert!(
+        error.starts_with(
+            "error: .mental/model/level.jsonl: the model has no goal level to fold to, only \
+             activation, move; "
+        ),
+        "{error}"
+    );
+    assert_eq!(journal(dir.path()), before);
+}
+
+/// F18: the model changed since `open`: `where` and `level` say to `open`
+/// again and journal nothing, while `history` and `open` work.
+#[test]
+fn a_model_changed_since_open_says_to_open_again() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let entity = dir.path().join(".mental/model/entity.jsonl");
+    let text = fs::read_to_string(&entity).expect("reads");
+    fs::write(&entity, text.replace("Report API", "Report service")).expect("writable");
+
+    for action in [&["where"][..], &["level", "goal"]] {
+        let error = stderr(&ran(dir.path(), action)).to_owned();
+        assert!(
+            error.starts_with(&format!(
+                "error: the model changed since {witness} was opened: "
+            )),
+            "{error}"
+        );
+        assert!(
+            error.contains("open a run again with `mentaldbg open <run file>`"),
+            "{error}"
+        );
+    }
+    assert_eq!(stdout(&ran(dir.path(), &["history"])).lines().count(), 1);
+    stdout(&ran(dir.path(), &["open", &witness]));
+    stdout(&ran(dir.path(), &["where"]));
+}
+
+/// F18: the lock held past its wait: an error saying another `mentaldbg`
+/// holds it, within 7 s.
+#[test]
+fn the_lock_held_past_its_wait_is_an_error() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let lock = File::create(dir.path().join(".mental/session.lock")).expect("writable");
+    lock.lock().expect("no one else holds the lock");
+
+    let error = stderr(&ran_within(dir.path(), &["where"], Duration::from_secs(7))).to_owned();
+
+    assert!(
+        error.starts_with(
+            "error: another mentaldbg holds .mental/session.lock; wait for it, or end it"
+        ),
+        "{error}"
+    );
+}
+
+/// F18: a journal that cannot be appended to is an error, and the session
+/// stays as it was.
+#[test]
+fn a_journal_that_cannot_be_appended_to_is_an_error() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let path = dir.path().join(JOURNAL);
+    let mut permissions = fs::metadata(&path)
+        .expect("the journal is there")
+        .permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).expect("the journal's mode can be set");
+
+    let error = stderr(&ran(dir.path(), &["level", "goal"])).to_owned();
+
+    assert!(
+        error.starts_with(
+            "error: cannot append to .mental/session.jsonl; check that it is a file you may \
+             write: "
+        ),
+        "{error}"
+    );
+    assert_eq!(journal(dir.path()).lines().count(), 1);
+}
+
+/// Review focus 1: two sides acting at once both land whole, each with its
+/// own `seq`, in the order they took the lock.
+#[test]
+fn two_processes_appending_at_once_get_distinct_seqs() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let deadline = Instant::now() + Duration::from_secs(60);
+
+    thread::scope(|scope| {
+        for level in ["move", "goal"] {
+            let dir = dir.path();
+            scope.spawn(move || {
+                for _ in 0..20 {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    stdout(&ran_within(dir, &["level", level], left));
+                }
+            });
+        }
+    });
+
+    let entries = journal(dir.path());
+    let seqs: Vec<u64> = (entries.lines())
+        .map(|line| {
+            let entry: serde_json::Value = serde_json::from_str(line).expect("each line parses");
+            entry["seq"].as_u64().expect("each entry has its seq")
+        })
+        .collect();
+    assert_eq!(seqs, (1..=41).collect::<Vec<u64>>());
+}
+
+/// Review focus 2: a torn last line is refused, naming it, and the journal's
+/// bytes are left as they were.
+#[test]
+fn a_torn_last_line_is_refused_and_left_as_it_was() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let path = dir.path().join(JOURNAL);
+    let mut journal = fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .expect("appendable");
+    journal.write_all(b"{\"seq\": 9").expect("appendable");
+    let torn = fs::read(&path).expect("reads");
+
+    let error = stderr(&ran(dir.path(), &["where"])).to_owned();
+
+    assert!(
+        error.starts_with(
+            "error: line 2, column 10 of .mental/session.jsonl: the line does not end with a \
+             newline"
+        ),
+        "{error}"
+    );
+    assert_eq!(fs::read(&path).expect("reads"), torn);
 }

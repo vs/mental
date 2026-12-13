@@ -5,6 +5,10 @@
 
 mod cli;
 mod command;
+#[cfg(test)]
+mod fixture;
 mod journal;
+mod session;
 
 pub use cli::{Cli, execute};
+pub use journal::By;

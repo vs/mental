@@ -6,12 +6,14 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::Parser;
-use mentaldbg::Cli;
+use mentaldbg::{By, Cli};
 
 fn main() -> ExitCode {
     let ran = std::env::current_dir()
         .context("cannot read the current directory")
-        .and_then(|dir| mentaldbg::execute(&Cli::parse(), &dir, &mut io::stdout().lock()));
+        .and_then(|dir| {
+            mentaldbg::execute(&Cli::parse(), &dir, By::Person, &mut io::stdout().lock())
+        });
     match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

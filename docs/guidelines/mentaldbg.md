@@ -13,7 +13,7 @@
 ```text
 mentaldbg/
   src/
-    lib.rs          the public API: `Cli` and `execute`, for main.rs and the tests
+    lib.rs          the public API: `Cli`, `execute` and `By`, for main.rs and the tests
     journal.rs      Entry, By, Action: the journal's text, parsed and written; pure
     session.rs      the state, folded from the entries; the verbs, breakpoints, choose and flip; pure
     command.rs      each action defined once, its result and its text; the listings' paging; pure
@@ -24,13 +24,13 @@ mentaldbg/
   tests/            cli.rs, crate_graph.rs, setup.rs, project/ (a temporary project of `mentalvm`'s corpus)
 ```
 
-The layout follows the feature spec's "Where the code goes". So far `journal.rs`, `command.rs`, `cli.rs` and `main.rs` exist, with the one action `history`; the other modules come with the actions that need them.
+The layout follows the feature spec's "Where the code goes". So far `journal.rs`, `session.rs`, `command.rs`, `cli.rs` and `main.rs` exist, with the actions `history`, `open`, `where` and `level`, and `fixture.rs`, the unit tests' corpus models; the other modules come with the actions that need them.
 
 ## Dependency allowlist
 
 | Kind | Crates |
 |---|---|
-| workspace | `mentalvm` (load, replay, step, levels and search, as a library); `model` (its IDs and level kinds; a dev-dependency until the session reads them) |
+| workspace | `mentalvm` (load, replay, step, levels and search, as a library); `model` (its IDs and level kinds) |
 | normal | `serde`, `serde_json` (the journal's entries, the results as JSON, MCP's messages); `schemars` (each action's input schema for MCP, added with the MCP server) |
 | normal, used by the binary | `clap` (derive: each action's arguments), `anyhow` (what failed and how to fix it) |
 | dev | `proptest` (the journal reader on any bytes, every entry's round trip), `tempfile` (temporary projects), `toml` (the crate graph test reads each member's `Cargo.toml`) |

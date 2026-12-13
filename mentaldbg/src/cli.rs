@@ -1,19 +1,29 @@
-//! The command line: `mentaldbg history`, in a project's root, on the
+//! The command line: `mentaldbg <action>`, in a project's root, on the
 //! session's journal `.mental/session.jsonl`. The file-system and output
-//! edge.
+//! edge: each action reads the model, then holds the lock
+//! `.mental/session.lock` while it reads the journal, computes and appends.
 
 use std::fmt::Write as _;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use anyhow::Context;
+use anyhow::{Context, anyhow, bail};
 use clap::Parser;
+use mentalvm::{Program, from_json, load, model_hash, read_model};
 
 use crate::command::{Command, Page, page};
-use crate::journal::{Entry, parse};
+use crate::journal::{Action, By, Entry, Opened, line, parse};
+use crate::session::{Place, Session, fold};
 
 const JOURNAL: &str = ".mental/session.jsonl";
+const LOCK: &str = ".mental/session.lock";
+const RUNS: &str = ".mental/runs";
+/// How long an action waits for another `mentaldbg` to release the lock.
+const WAIT: Duration = Duration::from_secs(5);
+const RETRY: Duration = Duration::from_millis(20);
 
 /// Steps a run of the model `mentalc build` wrote, on one journaled session
 /// per project.
@@ -27,24 +37,30 @@ pub struct Cli {
     json: bool,
 }
 
-/// Runs the action `cli` names in the project at `dir`, writing what it
-/// prints to `out`; a reader that quits early is no failure.
+/// Runs the action `cli` names in the project at `dir`, taken by `by`,
+/// writing what it prints to `out`; a reader that quits early is no
+/// failure.
 ///
 /// # Errors
 ///
-/// A journal that cannot be read or does not parse, a listing's bad limit
-/// or cursor, or output that cannot be written.
+/// A model that cannot be read or loaded; a run file that cannot be read,
+/// or that does not replay on the model; the lock held past its wait; a
+/// journal that cannot be read, does not parse or cannot be appended to; no
+/// session, or a model changed since its `open`; a level the model lacks; a
+/// listing's bad limit or cursor; or output that cannot be written.
 ///
 /// # Panics
 ///
-/// When an entry does not serialize: a bug, as an entry holds no map.
-pub fn execute(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<()> {
+/// When an entry or a place does not serialize, or an action that checked
+/// that a run is open finds none: a bug.
+pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Result<()> {
     let text = match &cli.command {
         Command::History {
             since,
             limit,
             cursor,
         } => {
+            let _lock = locked(dir)?;
             let after = (read_journal(dir)?.into_iter())
                 .filter(|entry| since.is_none_or(|since| entry.seq > since))
                 .collect();
@@ -55,12 +71,173 @@ pub fn execute(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<()>
                 history(&listed, *since, *limit)
             }
         }
+        Command::Open { path } => {
+            let (program, hash) = model(dir)?;
+            let opened = read_run(dir, path, hash)?;
+            let _lock = locked(dir)?;
+            let mut entries = read_journal(dir)?;
+            let entry = next(&entries, by, Action::Open(opened));
+            entries.push(entry.clone());
+            let session = fold(&program, entries)?;
+            append(dir, &entry)?;
+            printed(cli.json, &place(&session, &program))
+        }
+        Command::Where => {
+            let (program, hash) = model(dir)?;
+            let _lock = locked(dir)?;
+            let session = current(dir, &program, &hash, read_journal(dir)?)?;
+            printed(cli.json, &place(&session, &program))
+        }
+        Command::Level { level } => {
+            let (program, hash) = model(dir)?;
+            let _lock = locked(dir)?;
+            let entries = read_journal(dir)?;
+            let entry = next(&entries, by, Action::Level(*level));
+            let mut session = current(dir, &program, &hash, entries)?;
+            session.apply(&program, entry.clone())?;
+            append(dir, &entry)?;
+            printed(cli.json, &place(&session, &program))
+        }
     };
     match out.write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
             Err(error).context("cannot write the output")
         }
         Ok(()) | Err(_) => Ok(()),
+    }
+}
+
+/// The model `mentalc build` wrote to `dir`, loaded, and its hash.
+fn model(dir: &Path) -> anyhow::Result<(Program, String)> {
+    let files = read_model(dir)?;
+    let program = load(&files).map_err(|error| anyhow!(".mental/{error}"))?;
+    Ok((program, model_hash(&files)))
+}
+
+/// The run file at `path`, from `dir`, opened on the model of hash
+/// `model`.
+fn read_run(dir: &Path, path: &Path, model: String) -> anyhow::Result<Opened> {
+    let name = path.display().to_string();
+    let text = fs::read_to_string(dir.join(path)).with_context(|| {
+        format!(
+            "cannot read the run file {name}; give the path of a run file `mentalvm search` or \
+             `mentalvm run` wrote"
+        )
+    })?;
+    let run = from_json(&text).map_err(|error| anyhow!("{name}, {error}"))?;
+    Ok(Opened {
+        name,
+        model,
+        bounds: run.bounds,
+        schedule: run.schedule,
+    })
+}
+
+/// Holds the session's lock, waiting for another `mentaldbg` to release it
+/// for at most [`WAIT`]; dropping the file releases it.
+fn locked(dir: &Path) -> anyhow::Result<File> {
+    let file = (File::options().create(true).write(true).truncate(false))
+        .open(dir.join(LOCK))
+        .with_context(|| {
+            format!(
+                "cannot open {LOCK}; run mentaldbg in a project's root, where `mentalc build` \
+                 wrote .mental/"
+            )
+        })?;
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => thread::sleep(RETRY),
+            Err(error) => {
+                return Err(io::Error::from(error)).with_context(|| {
+                    format!("another mentaldbg holds {LOCK}; wait for it, or end it")
+                });
+            }
+        }
+    }
+}
+
+/// The entry of `action` by `by` after `entries`.
+fn next(entries: &[Entry], by: By, action: Action) -> Entry {
+    Entry {
+        seq: entries.last().map_or(1, |last| last.seq + 1),
+        by,
+        action,
+    }
+}
+
+/// Appends `entry` to the journal in one write, so an action cut short
+/// leaves at most a torn last line, which the next read refuses.
+fn append(dir: &Path, entry: &Entry) -> anyhow::Result<()> {
+    (File::options().create(true).append(true))
+        .open(dir.join(JOURNAL))
+        .and_then(|mut journal| journal.write_all(line(entry).as_bytes()))
+        .with_context(|| {
+            format!("cannot append to {JOURNAL}; check that it is a file you may write")
+        })
+}
+
+/// The session of `entries` on `program`, of hash `model`, refused when no
+/// run is open or the model changed since its `open`.
+fn current(
+    dir: &Path,
+    program: &Program,
+    model: &str,
+    entries: Vec<Entry>,
+) -> anyhow::Result<Session> {
+    let last_open = (entries.iter().rev()).find_map(|entry| match &entry.action {
+        Action::Open(opened) => Some(opened),
+        Action::Level(_) => None,
+    });
+    if let Some(opened) = last_open
+        && opened.model != model
+    {
+        bail!(
+            "the model changed since {} was opened: its hash was {}, it is {model} now; open \
+             a run again with `mentaldbg open <run file>`, such as one `mentalvm search` \
+             writes on this model",
+            opened.name,
+            opened.model
+        );
+    }
+    let session = fold(program, entries)?;
+    if session.run.is_none() {
+        return Err(no_session(dir));
+    }
+    Ok(session)
+}
+
+/// No run is open: says to open one, naming the run files in
+/// `.mental/runs/`.
+fn no_session(dir: &Path) -> anyhow::Error {
+    let mut runs: Vec<String> = (fs::read_dir(dir.join(RUNS)).into_iter().flatten().flatten())
+        .map(|run| format!("{RUNS}/{}", run.file_name().display()))
+        .collect();
+    runs.sort();
+    if runs.is_empty() {
+        anyhow!(
+            "no session: no run is open; `mentalvm search` writes a run file to {RUNS}/ for each \
+             violation it finds: open one with `mentaldbg open <run file>`"
+        )
+    } else {
+        anyhow!(
+            "no session: no run is open; open one with `mentaldbg open <run file>`: {}",
+            runs.join(", ")
+        )
+    }
+}
+
+/// Where `session`, which has a run, stands.
+fn place(session: &Session, program: &Program) -> Place {
+    (session.whereabouts(program)).expect("the action checked that a run is open")
+}
+
+fn printed(json: bool, place: &Place) -> String {
+    if json {
+        serde_json::to_string(place).expect("a place serializes: it holds text and numbers") + "\n"
+    } else {
+        place.to_string()
     }
 }
 
