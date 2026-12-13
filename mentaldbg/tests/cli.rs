@@ -1112,8 +1112,15 @@ fn break_breaks_and_delete_keep_the_breakpoints() {
         )
     );
     assert_eq!(unchanged, before);
-    assert_eq!(deleted, "1 DONE->RUNNING\n");
-    assert_eq!(none, "{\"breaks\":[]}\n");
+    assert_eq!(
+        deleted,
+        format!("deleted 1 {status} = DONE\n1 DONE->RUNNING\n")
+    );
+    assert_eq!(
+        none,
+        "{\"deleted\":{\"number\":1,\"condition\":{\"transition\":{\"from\":\"DONE\",\
+         \"to\":\"RUNNING\"}}},\"breaks\":[]}\n"
+    );
     assert_eq!(stdout(&ran(dir.path(), &["breaks"])), "no breakpoints\n");
     let journaled: Vec<String> = journal(dir.path())
         .lines()
@@ -1187,8 +1194,8 @@ fn breakpoints_work_over_an_open_and_a_changed_model() {
     let listed = stdout(&ran(dir.path(), &["breaks"])).to_owned();
 
     assert_eq!(set, "1 violation\n2 PENDING->RUNNING\n");
-    assert_eq!(deleted, "1 PENDING->RUNNING\n");
-    assert_eq!(listed, deleted);
+    assert_eq!(deleted, "deleted 1 violation\n1 PENDING->RUNNING\n");
+    assert_eq!(listed, "1 PENDING->RUNNING\n");
     assert!(
         stderr(&ran(dir.path(), &["back-continue"])).starts_with("error: the model changed since "),
         "`back-continue` still needs the model the run was opened on"

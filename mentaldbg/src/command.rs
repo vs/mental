@@ -90,7 +90,7 @@ pub(crate) enum Command {
     },
     /// List the breakpoints, numbered from 1.
     Breaks,
-    /// Remove a breakpoint.
+    /// Remove a breakpoint, saying which, and list the rest.
     Delete {
         /// Its number, as `breaks` lists it.
         number: usize,

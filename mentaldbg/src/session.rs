@@ -182,7 +182,7 @@ impl std::error::Error for SessionError {}
 
 /// What carries over an `open`: a fold of the whole journal, which needs
 /// no model, so it holds when the model changed since the last `open`.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Setup {
     /// Where the last `cd` went; `None`, the model's root.
     pub(crate) focus: Option<Id>,
@@ -219,6 +219,22 @@ impl Setup {
             })
     }
 
+    /// What `delete` of `number` shows: the breakpoint it removes, and
+    /// those left.
+    ///
+    /// # Errors
+    ///
+    /// A number no breakpoint has, with the breakpoints there are.
+    pub(crate) fn deleting(&self, number: usize) -> Result<Deleted, SessionError> {
+        let condition = self.numbered(number)?.clone();
+        let mut left = self.clone();
+        left.take(&Action::Delete { number });
+        Ok(Deleted {
+            deleted: Numbered { number, condition },
+            left: left.listed(),
+        })
+    }
+
     /// The breakpoints, as `breaks` lists them.
     pub(crate) fn listed(&self) -> Breaks {
         Breaks {
@@ -252,6 +268,23 @@ pub(crate) struct Breaks {
 struct Numbered {
     number: usize,
     condition: Condition,
+}
+
+/// What `delete` shows: the breakpoint it removed, by the number it had,
+/// and those left.
+#[derive(Debug, Serialize)]
+pub(crate) struct Deleted {
+    deleted: Numbered,
+    #[serde(flatten)]
+    left: Breaks,
+}
+
+impl fmt::Display for Deleted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Numbered { number, condition } = &self.deleted;
+        writeln!(f, "deleted {number} {condition}")?;
+        self.left.fmt(f)
+    }
 }
 
 impl fmt::Display for Breaks {

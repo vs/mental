@@ -21,7 +21,7 @@ use serde::Serialize;
 use crate::command::{Command, Page, condition, page};
 use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
-use crate::session::{Breaks, Moved, Place, Session, fold, set_up};
+use crate::session::{Moved, Place, Session, fold, set_up};
 
 const MODEL: &str = ".mental/model";
 const ANCHORS: &str = ".mental/anchors.jsonl";
@@ -158,12 +158,10 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
         }
         Command::Delete { number } => {
             let _lock = locked(dir)?;
-            let mut entries = read_journal(dir)?;
-            set_up(&entries).numbered(*number)?;
-            let entry = next(&entries, by, Action::Delete { number: *number });
-            append(dir, &entry)?;
-            entries.push(entry);
-            (printed(cli.json, &listed(&entries)), Status::Success)
+            let entries = read_journal(dir)?;
+            let deleted = set_up(&entries).deleting(*number)?;
+            append(dir, &next(&entries, by, Action::Delete { number: *number }))?;
+            (printed(cli.json, &deleted), Status::Success)
         }
         Command::Continue => moving(dir, by, cli.json, Action::Continue {})?,
         Command::BackContinue => moving(dir, by, cli.json, Action::BackContinue {})?,
@@ -233,12 +231,8 @@ fn set_break(dir: &Path, by: By, json: bool, text: &str) -> anyhow::Result<(Stri
     let entry = next(&navigation.entries, by, Action::Break(condition));
     append(dir, &entry)?;
     navigation.entries.push(entry);
-    Ok((printed(json, &listed(&navigation.entries)), Status::Success))
-}
-
-/// The breakpoints `entries`, the whole journal, give.
-fn listed(entries: &[Entry]) -> Breaks {
-    set_up(entries).listed()
+    let breaks = set_up(&navigation.entries).listed();
+    Ok((printed(json, &breaks), Status::Success))
 }
 
 /// Lists, a page at a time, the IDs directly under `id`, or under the
@@ -494,7 +488,7 @@ fn path(id: Option<&Id>) -> String {
 fn printed(json: bool, shown: &(impl Serialize + fmt::Display)) -> String {
     if json {
         serde_json::to_string(shown)
-            .expect("a place, a move, a focus, a record or the breakpoints serialize: they hold text, numbers and IDs, and no map")
+            .expect("a place, a move, a focus, a record, the breakpoints or a deleted one serialize: they hold text, numbers and IDs, and no map")
             + "\n"
     } else {
         shown.to_string()

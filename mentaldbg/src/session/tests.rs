@@ -977,6 +977,26 @@ fn breaks_numbers_them_from_1() {
     assert_eq!(set_up(&[]).listed().to_string(), "no breakpoints\n");
 }
 
+/// F6: `delete` says which breakpoint it removed, then lists the rest; a
+/// number none has is refused with the list.
+#[test]
+fn delete_names_the_one_it_removes() {
+    let set = set_up(&[
+        entry(1, Action::Break(transition("DONE", "RUNNING"))),
+        entry(2, Action::Break(Condition::Violation)),
+    ]);
+
+    assert_eq!(
+        set.deleting(1).unwrap().to_string(),
+        "deleted 1 DONE->RUNNING\n1 violation\n"
+    );
+    assert_eq!(
+        set.deleting(2).unwrap().to_string(),
+        "deleted 2 violation\n1 DONE->RUNNING\n"
+    );
+    assert!(set.deleting(3).is_err());
+}
+
 /// F6: `delete 1` removes the first breakpoint, so the second is 1 after
 /// it; `delete` of a number no breakpoint has is refused with the list, and
 /// one past the last too; a journal that holds one anyway, by hand, drops
