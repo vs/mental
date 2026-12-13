@@ -157,11 +157,27 @@ fn an_empty_line_is_an_error_at_its_first_column() {
 
 #[test]
 fn an_unknown_field_is_an_error() {
-    let text = "{\"seq\":1,\"by\":\"agent\",\"action\":{\"level\":\"goal\"},\"at\":0}\n";
+    let entry = "{\"seq\":1,\"by\":\"agent\",\"action\":{\"level\":\"goal\"},\"at\":0}\n";
+    let open = line(&Entry {
+        seq: 1,
+        by: By::Person,
+        action: Action::Open(Opened {
+            name: "claim".to_owned(),
+            model: "0".repeat(64),
+            bounds: Bounds::acceptance(),
+            schedule: vec![],
+        }),
+    })
+    .replace("\"schedule\":[]", "\"schedule\":[],\"at\":0");
 
     assert_eq!(
-        parse(text.as_bytes()).unwrap_err().problem,
+        parse(entry.as_bytes()).unwrap_err().problem,
         "unknown field `at`, expected one of `seq`, `by`, `action`"
+    );
+    assert!(open.contains("\"at\":0"), "{open}");
+    assert_eq!(
+        parse(open.as_bytes()).unwrap_err().problem,
+        "unknown field `at`, expected one of `name`, `model`, `bounds`, `schedule`"
     );
 }
 

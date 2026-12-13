@@ -161,6 +161,20 @@ fn history_as_json_is_a_page_of_entries() {
     );
 }
 
+/// F12: a listing that ends on its page gives no cursor.
+#[test]
+fn history_as_json_of_a_short_journal_has_no_cursor() {
+    let dir = session(GOOD);
+
+    assert_eq!(
+        stdout(&ran(dir.path(), &["history", "--json"])),
+        format!(
+            "{{\"items\":[{}]}}\n",
+            GOOD.lines().collect::<Vec<_>>().join(",")
+        )
+    );
+}
+
 #[test]
 fn history_refuses_a_limit_of_0() {
     let dir = session(GOOD);
