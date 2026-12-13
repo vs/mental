@@ -196,7 +196,7 @@ The helper is the only place that knows the API. When the API changes, one helpe
 
 | Test | Checks | Rule |
 |---|---|---|
-| `crate_graph` | workspace dependency edges; only `extract` uses `ruff_*` and `ty_*` | [G1](README.md#g1-fixed-crate-graph), [X2](extract.md#x2-no-ruff-or-ty-type-escapes) |
+| `crate_graph` | only `extract` uses `ruff_*` and `ty_*` | [X2](extract.md#x2-no-ruff-or-ty-type-escapes) |
 | `no_foreign_reexports` | no `pub use` of another crate's items | [G2](README.md#g2-small-public-surface) |
 | `traits_have_two_impls` | every trait has two non-test impls, `Backend` excepted | [G3](README.md#g3-functions-over-frameworks) |
 | `edges_are_listed` | `#[expect(clippy::disallowed_methods ...)]` only in listed edge files | [G4](README.md#g4-io-and-ambient-inputs-only-at-named-edges) |

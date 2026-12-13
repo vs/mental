@@ -77,7 +77,7 @@ Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixt
 
 #### G1. Fixed crate graph
 
-- **Rule:** the workspace has exactly the edges `model <- extract <- mentalc`, `model <- mentalc`, `model <- mentalvm <- mentaldbg` and `model <- mentaldbg`, in `[dependencies]` and `[dev-dependencies]`; `model` depends on no workspace crate, `mentalc` and `mentalvm` exchange only files in the model format, and `mentaldbg` never depends on `mentalc`.
+- **Rule:** the workspace has exactly the edges `model <- extract <- mentalc`, `model <- mentalc`, `model <- mentalvm <- mentaldbg` and `model <- mentaldbg`, in `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]`, and the root's `[workspace.dependencies]` names no `path`, which a member's `.workspace = true` would hide; `model` depends on no workspace crate, `mentalc` and `mentalvm` exchange only files in the model format, and `mentaldbg` never depends on `mentalc`.
 - **Why:** each tool can be built, tested and replaced alone (spec 3).
 - **Source:** [rust-analyzer style.md, "scale of changes"][ra-style-scale]; spec 3.
 - **Enforced by:** `mentaldbg/tests/crate_graph.rs`, parsing each member's `Cargo.toml`.
