@@ -84,11 +84,67 @@ fn history_says_where_the_next_page_starts() {
     assert_eq!(
         stdout(&ran(dir.path(), &["history", "--limit", "2"])),
         "1 person {\"level\":\"goal\"}\n2 agent {\"level\":\"move\"}\n\
-         more entries remain: list them with --cursor 2\n"
+         more entries remain: list them with --limit 2 --cursor 2\n"
     );
     assert_eq!(
         stdout(&ran(dir.path(), &["history", "--cursor", "2"])),
         "3 person {\"level\":\"effect\"}\n"
+    );
+}
+
+/// F12: the hint after a `--since` page, followed exactly as printed, lists
+/// the next page of the same filtered listing.
+#[test]
+fn a_since_pages_hint_lists_its_next_page() {
+    let dir = session(&format!(
+        "{GOOD}{{\"seq\":4,\"by\":\"agent\",\"action\":{{\"level\":\"outcome\"}}}}\n"
+    ));
+
+    let first = stdout(&ran(
+        dir.path(),
+        &["history", "--since", "2", "--limit", "1"],
+    ))
+    .to_owned();
+    let (listed, hint) = first.split_once('\n').expect("a page and its hint");
+    let next = (hint.strip_prefix("more entries remain: list them with "))
+        .and_then(|hint| hint.strip_suffix('\n'))
+        .expect("the hint names the next listing's arguments");
+    let args: Vec<&str> = ["history"].into_iter().chain(next.split(' ')).collect();
+
+    assert_eq!(listed, "3 person {\"level\":\"effect\"}");
+    assert_eq!(
+        stdout(&ran(dir.path(), &args)),
+        "4 agent {\"level\":\"outcome\"}\n"
+    );
+}
+
+/// F12: with no `--limit`, a page holds 50 entries and its hint names none.
+#[test]
+fn history_pages_at_50_by_default() {
+    let journal: Vec<String> = (1..=52)
+        .map(|seq| {
+            format!("{{\"seq\":{seq},\"by\":\"person\",\"action\":{{\"level\":\"goal\"}}}}\n")
+        })
+        .collect();
+    let dir = session(&journal.concat());
+
+    let first = stdout(&ran(dir.path(), &["history", "--since", "1"])).to_owned();
+
+    assert_eq!(first.lines().count(), 51);
+    assert!(first.starts_with("2 person "), "{first}");
+    assert!(
+        first.ends_with(
+            "51 person {\"level\":\"goal\"}\n\
+             more entries remain: list them with --since 1 --cursor 50\n"
+        ),
+        "{first}"
+    );
+    assert_eq!(
+        stdout(&ran(
+            dir.path(),
+            &["history", "--since", "1", "--cursor", "50"]
+        )),
+        "52 person {\"level\":\"goal\"}\n"
     );
 }
 

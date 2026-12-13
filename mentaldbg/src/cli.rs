@@ -52,7 +52,7 @@ pub fn execute(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<()>
             if cli.json {
                 serde_json::to_string(&listed).expect("a page of entries serializes") + "\n"
             } else {
-                history(&listed)
+                history(&listed, *since, *limit)
             }
         }
     };
@@ -79,18 +79,24 @@ fn read_journal(dir: &Path) -> anyhow::Result<Vec<Entry>> {
     Ok(parse(&bytes)?)
 }
 
-/// One line an entry, `<seq> <by> <action as JSON>`, then where to go on.
-fn history(listed: &Page<Entry>) -> String {
+/// One line an entry, `<seq> <by> <action as JSON>`, then where to go on:
+/// the cursor indexes the listing after `since`, so the hint repeats it, and
+/// `limit` when given.
+fn history(listed: &Page<Entry>, since: Option<u64>, limit: Option<usize>) -> String {
     let mut text = String::new();
     for entry in &listed.items {
         let action = serde_json::to_string(&entry.action).expect("an action serializes");
         let _ = writeln!(text, "{} {} {action}", entry.seq, entry.by);
     }
     if let Some(cursor) = &listed.cursor {
-        let _ = writeln!(
-            text,
-            "more entries remain: list them with --cursor {cursor}"
-        );
+        text.push_str("more entries remain: list them with");
+        if let Some(since) = since {
+            let _ = write!(text, " --since {since}");
+        }
+        if let Some(limit) = limit {
+            let _ = write!(text, " --limit {limit}");
+        }
+        let _ = writeln!(text, " --cursor {cursor}");
     }
     text
 }

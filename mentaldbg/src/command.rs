@@ -17,7 +17,8 @@ pub(crate) enum Command {
         /// The most entries to list [default: 50].
         #[arg(long)]
         limit: Option<usize>,
-        /// Go on where the last listing stopped.
+        /// Go on where the last listing stopped; give it with that
+        /// listing's `--since`, as a cursor counts the entries after it.
         #[arg(long)]
         cursor: Option<String>,
     },
