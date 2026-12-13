@@ -562,9 +562,9 @@ fn has(program: &Program, level: LevelKind) -> Result<(), LoadError> {
         } else {
             (
                 format!("only {}", has.join(", ")),
-                "pass `--level` with one of those: goals and outcomes need a status field with \
-                 an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and \
-                 writes, as the warning `levels-no-subject` of `mentalc build` says"
+                "fold to one of those: goals and outcomes need a status field with an enum, \
+                 such as `status = Column(Enum(JobStatus))`, that the code tests and writes, as \
+                 the warning `levels-no-subject` of `mentalc build` says"
                     .to_owned(),
             )
         };

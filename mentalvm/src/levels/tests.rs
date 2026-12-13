@@ -988,7 +988,7 @@ fn fold_to_a_level_the_model_lacks_names_the_levels_it_has() {
     let error = fold(&program, &through(&nodes, None), LevelKind::Goal).unwrap_err();
     let none = fold(&bare, &through(&nodes, None), LevelKind::Move).unwrap_err();
 
-    insta::assert_snapshot!(error.to_string(), @"model/level.jsonl: the model has no goal level to fold to, only activation, move; pass `--level` with one of those: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes, as the warning `levels-no-subject` of `mentalc build` says");
+    insta::assert_snapshot!(error.to_string(), @"model/level.jsonl: the model has no goal level to fold to, only activation, move; fold to one of those: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes, as the warning `levels-no-subject` of `mentalc build` says");
     insta::assert_snapshot!(none.to_string(), @"model/level.jsonl: the model has no move level to fold to, nor any other; run `mentalc build` to write the model again");
 }
 
