@@ -5,6 +5,7 @@
 use std::fmt;
 
 use clap::ValueEnum;
+use mental_model::Id;
 use mentalvm::{Bounds, Choice};
 use serde::{Deserialize, Serialize};
 
@@ -47,7 +48,13 @@ pub(crate) enum Action {
     BackNext {},
     BackStep {},
     BackFinish {},
-    Goto { step: usize },
+    Goto {
+        step: usize,
+    },
+    /// The focus `cd` went to; `None`, the model's root.
+    Cd {
+        id: Option<Id>,
+    },
 }
 
 /// A run opened, held inline so the session does not depend on its file.

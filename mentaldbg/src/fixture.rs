@@ -1,6 +1,7 @@
 //! Models of `mentalvm`'s corpus and their witnesses, the claim model's
 //! `DONE->RUNNING` one first, for the unit tests.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -34,6 +35,26 @@ fn model_keeping(model: &str, keep: impl Fn(&str) -> bool) -> (Program, String) 
     );
     let program = load(&files).expect("a corpus model loads");
     (program, model_hash(&files))
+}
+
+/// Every file of the corpus model `model`'s `model/` folder that holds
+/// records, by its name there, as `mentaldbg` reads `.mental/model/`.
+pub(crate) fn records(model: &str) -> BTreeMap<String, String> {
+    let folder = Path::new(CORPUS).join(model).join("model");
+    (fs::read_dir(folder).expect("a corpus model has `model/`"))
+        .map(|file| {
+            let file = file.expect("the corpus folder reads");
+            let name = file
+                .file_name()
+                .into_string()
+                .expect("a corpus name is UTF-8");
+            (
+                name,
+                fs::read_to_string(file.path()).expect("a model file reads"),
+            )
+        })
+        .filter(|(name, _)| Path::new(name).extension() == Some("jsonl".as_ref()))
+        .collect()
 }
 
 /// The claim model and the run `open` of its `DONE->RUNNING` witness

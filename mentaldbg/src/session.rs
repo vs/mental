@@ -1,11 +1,12 @@
-//! The session: the run, the position and the level, a fold of the
-//! journal's entries, never stored. Pure.
+//! The session: the run, the position and the level, and the setup that
+//! carries over an `open`, folds of the journal's entries, never stored.
+//! Pure.
 
 use std::collections::HashSet;
 use std::fmt;
 
 use clap::ValueEnum;
-use mental_model::LevelKind;
+use mental_model::{Id, LevelKind};
 use mentalvm::{
     Bounds, Config, LoadError, Outcome, Program, Step, Verdict, instance_line, instances, levels,
     offered, render, run,
@@ -145,6 +146,25 @@ impl fmt::Display for SessionError {
 }
 
 impl std::error::Error for SessionError {}
+
+/// What carries over an `open`: a fold of the whole journal, which needs
+/// no model, so it holds when the model changed since the last `open`.
+#[derive(Debug, Default)]
+pub(crate) struct Setup {
+    /// Where the last `cd` went; `None`, the model's root.
+    pub(crate) focus: Option<Id>,
+}
+
+/// The setup `entries`, the whole journal, give.
+pub(crate) fn set_up(entries: &[Entry]) -> Setup {
+    let mut setup = Setup::default();
+    for entry in entries {
+        if let Action::Cd { id } = &entry.action {
+            setup.focus.clone_from(id);
+        }
+    }
+    setup
+}
 
 /// The session `entries` give on `program`. An `open` starts the run, the
 /// position and the level over, so only the entries from the last one
@@ -373,6 +393,7 @@ pub(crate) fn land(
             });
         }
         Action::Goto { step } => (*step, level),
+        Action::Cd { .. } => (position, level),
     })
 }
 

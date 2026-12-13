@@ -51,6 +51,31 @@ pub(crate) enum Command {
         /// The step, from 0, where nothing has fired, to the run's length.
         step: usize,
     },
+    /// Go to an ID of the model, which `ls` and `show` start from.
+    Cd {
+        /// A path from the focus: its segments, `..` up one, and with a
+        /// leading `/` from the model's root; or an ID whole. With none, the
+        /// model's root.
+        id: Option<String>,
+    },
+    /// List the IDs directly under an ID; under the model's root, its
+    /// systems.
+    Ls {
+        /// A path or an ID, as `cd` takes it; with none, the focus.
+        id: Option<String>,
+        /// The most IDs to list [default: 50].
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Go on where the last listing stopped.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// Show a record: its kind, and its name, summary and source anchor when
+    /// the model has them.
+    Show {
+        /// A path or an ID, as `cd` takes it; with none, the focus.
+        id: Option<String>,
+    },
     /// List the session's journal: each action that changed the session,
     /// in order, and who took it.
     History {

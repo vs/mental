@@ -7,6 +7,7 @@ mod cli;
 mod command;
 #[cfg(test)]
 mod fixture;
+mod index;
 mod journal;
 mod session;
 

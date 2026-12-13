@@ -3,6 +3,7 @@
 //! edge: each action reads the model, then holds the lock
 //! `.mental/session.lock` while it reads the journal, computes and appends.
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
@@ -12,13 +13,17 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
 use clap::Parser;
+use mental_model::Id;
 use mentalvm::{Program, from_json, load, model_hash, read_model};
 use serde::Serialize;
 
 use crate::command::{Command, Page, page};
+use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
-use crate::session::{Moved, Place, Session, fold};
+use crate::session::{Moved, Place, Session, fold, set_up};
 
+const MODEL: &str = ".mental/model";
+const ANCHORS: &str = ".mental/anchors.jsonl";
 const JOURNAL: &str = ".mental/session.jsonl";
 const LOCK: &str = ".mental/session.lock";
 const RUNS: &str = ".mental/runs";
@@ -68,8 +73,9 @@ impl Status {
 /// or that does not replay on the model; the lock held past its wait; a
 /// journal that cannot be read, does not parse or cannot be appended to; no
 /// session, or a model changed since its `open`; a level the model lacks; a
-/// `goto` past the run's end; a listing's bad limit or cursor; or output
-/// that cannot be written.
+/// `goto` past the run's end; an ID the model lacks, or `show` of one with
+/// no record; a listing's bad limit or cursor; or output that cannot be
+/// written.
 ///
 /// # Panics
 ///
@@ -137,6 +143,11 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
         Command::BackStep => moving(dir, by, cli.json, Action::BackStep {})?,
         Command::BackFinish => moving(dir, by, cli.json, Action::BackFinish {})?,
         Command::Goto { step } => moving(dir, by, cli.json, Action::Goto { step: *step })?,
+        Command::Cd { id } => cd(dir, by, cli.json, id.as_deref())?,
+        Command::Ls { id, limit, cursor } => {
+            ls(dir, cli.json, id.as_deref(), *limit, cursor.as_deref())?
+        }
+        Command::Show { id } => show(dir, cli.json, id.as_deref())?,
     };
     match out.write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
@@ -175,6 +186,118 @@ fn model(dir: &Path) -> anyhow::Result<(Program, String)> {
     let files = read_model(dir)?;
     let program = load(&files).map_err(|error| anyhow!(".mental/{error}"))?;
     Ok((program, model_hash(&files)))
+}
+
+/// Goes to `id` from the focus, or with none to the model's root, and
+/// journals it when the focus changes.
+fn cd(dir: &Path, by: By, json: bool, id: Option<&str>) -> anyhow::Result<(String, Status)> {
+    let navigation = Navigation::read(dir)?;
+    let focus = &navigation.focus;
+    let to = match id {
+        Some(text) => navigation.index.resolve(focus.as_ref(), text)?,
+        None => None,
+    };
+    if to != *focus {
+        let entry = next(&navigation.entries, by, Action::Cd { id: to.clone() });
+        append(dir, &entry)?;
+    }
+    Ok((printed(json, &Focus { focus: to }), Status::Success))
+}
+
+/// Lists, a page at a time, the IDs directly under `id`, or under the
+/// focus.
+fn ls(
+    dir: &Path,
+    json: bool,
+    id: Option<&str>,
+    limit: Option<usize>,
+    cursor: Option<&str>,
+) -> anyhow::Result<(String, Status)> {
+    let navigation = Navigation::read(dir)?;
+    let under = navigation.at(id)?;
+    let listed = page(navigation.index.children(under.as_ref()), limit, cursor)?;
+    let text = if json {
+        serde_json::to_string(&listed).expect("a page of IDs serializes") + "\n"
+    } else {
+        listing(&listed, under.as_ref(), limit)
+    };
+    Ok((text, Status::Success))
+}
+
+/// Shows the record of `id`, or of the focus.
+fn show(dir: &Path, json: bool, id: Option<&str>) -> anyhow::Result<(String, Status)> {
+    let navigation = Navigation::read(dir)?;
+    let shown = navigation.at(id)?;
+    let Some(record) = (shown.as_ref()).and_then(|shown| navigation.index.record(shown)) else {
+        let path = path(shown.as_ref());
+        bail!(
+            "{path} has no record of its own, only the IDs under it: list them with \
+             `mentaldbg ls {path}`"
+        );
+    };
+    Ok((printed(json, record), Status::Success))
+}
+
+/// What `cd`, `ls` and `show` read: the model's index, then, under the
+/// lock it holds, the journal's entries and the focus they give. They need
+/// no run, nor the model a run was opened on.
+struct Navigation {
+    index: Index,
+    entries: Vec<Entry>,
+    focus: Option<Id>,
+    _lock: File,
+}
+
+impl Navigation {
+    fn read(dir: &Path) -> anyhow::Result<Navigation> {
+        let index = read_index(dir)?;
+        let lock = locked(dir)?;
+        let entries = read_journal(dir)?;
+        let focus = set_up(&entries).focus;
+        Ok(Navigation {
+            index,
+            entries,
+            focus,
+            _lock: lock,
+        })
+    }
+
+    /// The ID `id` names from the focus; with none, the focus.
+    fn at(&self, id: Option<&str>) -> Result<Option<Id>, IndexError> {
+        match id {
+            Some(text) => self.index.resolve(self.focus.as_ref(), text),
+            None => Ok(self.focus.clone()),
+        }
+    }
+}
+
+/// The index of the model `mentalc build` wrote to `dir`: every file of
+/// `.mental/model/` that holds records, and `.mental/anchors.jsonl` when
+/// there is one.
+fn read_index(dir: &Path) -> anyhow::Result<Index> {
+    let missing = "there is no model in .mental/model/; run `mentalc build` in the project's \
+                   root, then run mentaldbg there";
+    let mut model = BTreeMap::new();
+    for file in fs::read_dir(dir.join(MODEL)).context(missing)? {
+        let file = file.context(missing)?;
+        let name = file.file_name().to_string_lossy().into_owned();
+        if Path::new(&name).extension() == Some("jsonl".as_ref()) {
+            let text = fs::read_to_string(file.path()).with_context(|| {
+                format!("cannot read {MODEL}/{name}; run `mentalc build` to write it again")
+            })?;
+            model.insert(name, text);
+        }
+    }
+    let anchors = match fs::read_to_string(dir.join(ANCHORS)) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!("cannot read {ANCHORS}; run `mentalc build` to write it again")
+            });
+        }
+    };
+    Ok(Index::read(&model, anchors.as_deref())?)
 }
 
 /// The run file at `path`, from `dir`, opened on the model of hash
@@ -304,10 +427,27 @@ fn place(session: &Session, program: &Program) -> Place {
     (session.whereabouts(program)).expect("the action checked that a run is open")
 }
 
+/// The focus after a `cd`.
+#[derive(Serialize)]
+struct Focus {
+    focus: Option<Id>,
+}
+
+impl fmt::Display for Focus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "at {}", path(self.focus.as_ref()))
+    }
+}
+
+/// `id` as a path from the model's root, which any focus takes alike.
+fn path(id: Option<&Id>) -> String {
+    id.map_or_else(|| "/".to_owned(), |id| format!("/{id}"))
+}
+
 fn printed(json: bool, shown: &(impl Serialize + fmt::Display)) -> String {
     if json {
         serde_json::to_string(shown)
-            .expect("a place or a move serializes: it holds text and numbers")
+            .expect("a place, a move, a focus or a record serializes: it holds text, numbers and IDs, and no map")
             + "\n"
     } else {
         shown.to_string()
@@ -327,6 +467,24 @@ fn read_journal(dir: &Path) -> anyhow::Result<Vec<Entry>> {
         }
     };
     Ok(parse(&bytes)?)
+}
+
+/// One ID a line, then where to go on: the hint names the listing by its
+/// path from the root, `under`, as the focus may change, and `limit` when
+/// given.
+fn listing(listed: &Page<&Id>, under: Option<&Id>, limit: Option<usize>) -> String {
+    let mut text = String::new();
+    for id in &listed.items {
+        let _ = writeln!(text, "{id}");
+    }
+    if let Some(cursor) = &listed.cursor {
+        let _ = write!(text, "more IDs remain: list them with ls {}", path(under));
+        if let Some(limit) = limit {
+            let _ = write!(text, " --limit {limit}");
+        }
+        let _ = writeln!(text, " --cursor {cursor}");
+    }
+    text
 }
 
 /// One line an entry, `<seq> <by> <action as JSON>`, then where to go on:

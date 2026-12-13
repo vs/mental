@@ -70,6 +70,7 @@ fn action() -> impl Strategy<Value = Action> {
         Just(Action::BackStep {}),
         Just(Action::BackFinish {}),
         any::<usize>().prop_map(|step| Action::Goto { step }),
+        proptest::option::of(ids()).prop_map(|id| Action::Cd { id }),
     ]
 }
 

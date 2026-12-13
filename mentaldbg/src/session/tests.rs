@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use mental_model::Written;
+use mental_model::{Id, Written};
 use mentalvm::{Cap, Choice, Outcome, initial, offered, render, run};
 
 use super::*;
@@ -201,6 +201,40 @@ fn a_later_open_starts_the_run_position_and_level_over() {
 
     assert_eq!(name(&session), "again");
     assert_eq!((session.position, session.level), (0, Level::Outcome));
+}
+
+/// F4: the focus is where the last `cd` of the whole journal went, before
+/// an `open` or after it, and a `cd` moves nothing in the run.
+#[test]
+fn breaks_and_focus_carry_over_a_new_open() {
+    let (program, opened) = claim();
+    let db = Id::parse("reports/db").unwrap();
+    let cd = |id: &Id| Action::Cd {
+        id: Some(id.clone()),
+    };
+    let entries = vec![
+        entry(1, cd(&Id::parse("reports/api").unwrap())),
+        entry(2, Action::Open(opened.clone())),
+        entry(3, Action::Goto { step: 4 }),
+        entry(4, cd(&db)),
+        entry(5, Action::Open(opened)),
+        entry(6, Action::Level(Level::Goal)),
+    ];
+
+    assert_eq!(
+        set_up(&entries[..1]).focus,
+        Some(Id::parse("reports/api").unwrap())
+    );
+    assert_eq!(
+        set_up(&entries[..3]).focus,
+        Some(Id::parse("reports/api").unwrap())
+    );
+    assert_eq!(set_up(&entries).focus, Some(db));
+    assert_eq!(set_up(&[]).focus, None);
+    let moved = fold(&program, entries[..4].to_vec()).unwrap();
+    assert_eq!((moved.position, moved.level), (4, Level::Outcome));
+    let root = entry(7, Action::Cd { id: None });
+    assert_eq!(set_up(&[entries[3].clone(), root]).focus, None);
 }
 
 /// F8: `level` changes only the level, to any level the model has, the

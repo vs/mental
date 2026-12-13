@@ -704,3 +704,226 @@ fn each_move_is_journaled_and_shows_where_it_landed() {
         .collect();
     assert_eq!(listed.lines().collect::<Vec<_>>(), expected);
 }
+
+/// F10: `cd` journals the ID it resolved, only when the focus changes, and
+/// `ls` and `show` start from it; `cd` alone goes to the model's root.
+#[test]
+fn cd_journals_the_focus_and_ls_and_show_start_from_it() {
+    let dir = project("bug/claim");
+
+    let went = stdout(&ran(dir.path(), &["cd", "reports/worker"])).to_owned();
+    let again = stdout(&ran(dir.path(), &["cd", "/reports/worker", "--json"])).to_owned();
+    let listed = stdout(&ran(dir.path(), &["ls"])).to_owned();
+    let shown = stdout(&ran(dir.path(), &["show", "port:generate-report"])).to_owned();
+    let root = stdout(&ran(dir.path(), &["cd"])).to_owned();
+
+    assert_eq!(went, "at /reports/worker\n");
+    assert_eq!(again, "{\"focus\":\"reports/worker\"}\n");
+    assert_eq!(listed.lines().count(), 7, "{listed}");
+    assert!(
+        listed.contains("reports/worker/beh:generate-report\n"),
+        "{listed}"
+    );
+    assert!(
+        shown.starts_with("reports/worker/port:generate-report\nkind: provided\n"),
+        "{shown}"
+    );
+    assert_eq!(root, "at /\n");
+    assert_eq!(
+        journal(dir.path()),
+        "{\"seq\":1,\"by\":\"person\",\"action\":{\"cd\":{\"id\":\"reports/worker\"}}}\n\
+         {\"seq\":2,\"by\":\"person\",\"action\":{\"cd\":{\"id\":null}}}\n"
+    );
+    assert_eq!(stdout(&ran(dir.path(), &["ls"])), "reports\n");
+}
+
+/// F10: a `cd` to an ID the model lacks is refused with the IDs nearest it,
+/// and journals nothing.
+#[test]
+fn a_refused_cd_journals_nothing() {
+    let dir = project("bug/claim");
+
+    let error = stderr(&ran(dir.path(), &["cd", "reports/wrk"])).to_owned();
+
+    assert!(
+        error.starts_with("error: the model has no ID reports/wrk; the nearest: reports/worker, "),
+        "{error}"
+    );
+    assert!(
+        error.ends_with("; run `mentaldbg ls` to list the IDs under the focus\n"),
+        "{error}"
+    );
+    assert!(!dir.path().join(JOURNAL).exists());
+}
+
+/// F10, F12: `ls` pages its IDs, and its hint, followed as printed, lists
+/// the next page; as JSON, a page of IDs.
+#[test]
+fn ls_pages_and_its_hint_lists_the_next_page() {
+    let dir = project("bug/claim");
+
+    let first = stdout(&ran(dir.path(), &["ls", "reports/worker", "--limit", "5"])).to_owned();
+    let (listed, hint) = first
+        .rsplit_once("more IDs remain: list them with ")
+        .unwrap();
+    let args: Vec<&str> = hint.trim_end().split(' ').collect();
+    let rest = stdout(&ran(dir.path(), &args)).to_owned();
+
+    assert_eq!(listed.lines().count(), 5, "{first}");
+    assert_eq!(
+        args,
+        ["ls", "/reports/worker", "--limit", "5", "--cursor", "5"]
+    );
+    assert_eq!(rest.lines().count(), 2, "{rest}");
+    assert_eq!(
+        stdout(&ran(dir.path(), &["ls", "--json"])),
+        "{\"items\":[\"reports\"]}\n"
+    );
+}
+
+/// F12: with no `--limit`, `ls` lists 50 IDs and its hint names none.
+#[test]
+fn ls_pages_at_50_by_default() {
+    let dir = project("bug/claim");
+    let ports: Vec<String> = (1..=51)
+        .map(|port| format!("{{\"id\":\"reports/api/port:p{port}\"}}\n"))
+        .collect();
+    fs::write(dir.path().join(".mental/model/extra.jsonl"), ports.concat()).expect("writable");
+
+    let listed = stdout(&ran(dir.path(), &["ls", "reports/api"])).to_owned();
+
+    assert_eq!(listed.lines().count(), 51, "{listed}");
+    assert!(
+        listed.ends_with("more IDs remain: list them with ls /reports/api --cursor 50\n"),
+        "{listed}"
+    );
+}
+
+/// F10: `show` prints a record's kind and name, its anchor from
+/// `.mental/anchors.jsonl`, and as JSON the same; an ID with no record of
+/// its own, as the system or the root, says to `ls` it.
+#[test]
+fn show_prints_the_record_and_refuses_an_id_without_one() {
+    let dir = project("bug/claim");
+    fs::write(
+        dir.path().join(".mental/anchors.jsonl"),
+        "{\"id\":\"reports/api\",\"path\":\"src/app/api.py\",\"lines\":[3,9],\"quote\":\"app\"}\n",
+    )
+    .expect("`.mental/` is writable");
+
+    let shown = stdout(&ran(dir.path(), &["show", "reports/api"])).to_owned();
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&ran(dir.path(), &["show", "reports/api", "--json"])))
+            .expect("`show --json` prints JSON");
+
+    assert_eq!(
+        shown,
+        "reports/api\nkind: service\nname: Report API\nanchor: src/app/api.py:3-9\n"
+    );
+    assert_eq!(
+        (
+            &json["kind"],
+            &json["name"]["text"],
+            &json["anchor"]["lines"]
+        ),
+        (
+            &serde_json::json!("service"),
+            &serde_json::json!("Report API"),
+            &serde_json::json!([3, 9])
+        )
+    );
+    assert_eq!(
+        stderr(&ran(dir.path(), &["show", "reports"])),
+        "error: /reports has no record of its own, only the IDs under it: list them with \
+         `mentaldbg ls /reports`\n"
+    );
+    assert_eq!(
+        stderr(&ran(dir.path(), &["show"])),
+        "error: / has no record of its own, only the IDs under it: list them with \
+         `mentaldbg ls /`\n"
+    );
+}
+
+/// F4, F18: the focus carries over an `open`, and `cd`, `ls` and `show`
+/// work when the model changed since it.
+#[test]
+fn navigating_works_over_an_open_and_a_changed_model() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["cd", "reports/db"]));
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let entity = dir.path().join(".mental/model/entity.jsonl");
+    let text = fs::read_to_string(&entity).expect("reads");
+    fs::write(&entity, text.replace("Report API", "Report service")).expect("writable");
+
+    let listed = stdout(&ran(dir.path(), &["ls"])).to_owned();
+    let went = stdout(&ran(dir.path(), &["cd", "../api"])).to_owned();
+    let shown = stdout(&ran(dir.path(), &["show"])).to_owned();
+
+    assert_eq!(listed, "reports/db/store:report\n");
+    assert_eq!(went, "at /reports/api\n");
+    assert!(shown.contains("name: Report service\n"), "{shown}");
+    assert!(
+        stderr(&ran(dir.path(), &["where"])).starts_with("error: the model changed since "),
+        "`where` still needs the model the run was opened on"
+    );
+}
+
+/// F18: navigating with no `.mental/model/` says to build it.
+#[test]
+fn navigating_without_a_model_says_to_build_it() {
+    let dir = tempfile::TempDir::new().expect("a temporary directory can be made");
+
+    let error = stderr(&ran(dir.path(), &["ls"])).to_owned();
+
+    assert!(
+        error.starts_with(
+            "error: there is no model in .mental/model/; run `mentalc build` in the project's \
+             root, then run mentaldbg there: "
+        ),
+        "{error}"
+    );
+}
+
+/// F18: a model file or `.mental/anchors.jsonl` that cannot be read names
+/// it and says to build again; a file of `.mental/model/` that holds no
+/// records, as `format.json`, is not read.
+#[test]
+fn a_model_file_that_cannot_be_read_names_it() {
+    for (file, named) in [
+        (
+            ".mental/model/extra.jsonl",
+            "error: cannot read .mental/model/extra.jsonl; ",
+        ),
+        (
+            ".mental/anchors.jsonl",
+            "error: cannot read .mental/anchors.jsonl; ",
+        ),
+    ] {
+        let dir = project("bug/claim");
+        fs::create_dir(dir.path().join(file)).expect("`.mental/` is writable");
+
+        let error = stderr(&ran(dir.path(), &["ls"])).to_owned();
+
+        assert!(
+            error.starts_with(&format!("{named}run `mentalc build` to write it again: ")),
+            "{error}"
+        );
+    }
+    let dir = project("bug/claim");
+    fs::write(dir.path().join(".mental/model/format.json"), "not JSON").expect("writable");
+    assert_eq!(stdout(&ran(dir.path(), &["ls"])), "reports\n");
+}
+
+/// F10: a line of a model file that is no record names its file and line.
+#[test]
+fn a_model_line_that_is_no_record_names_it() {
+    let dir = project("bug/claim");
+    fs::write(dir.path().join(".mental/model/extra.jsonl"), "{}\n").expect("writable");
+
+    let error = stderr(&ran(dir.path(), &["ls"])).to_owned();
+
+    assert!(
+        error.starts_with("error: line 1 of .mental/model/extra.jsonl: missing field `id`"),
+        "{error}"
+    );
+}
