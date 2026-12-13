@@ -351,9 +351,17 @@ fn where_with_no_session_names_open_and_the_witnesses() {
     let dir = project("bug/claim");
     let witnesses = searched(dir.path(), "bug/claim");
 
-    for action in ["where", "state", "choices", "flip", "search"] {
+    for action in [
+        &["where"][..],
+        &["state"],
+        &["choices"],
+        &["flip"],
+        &["search"],
+        &["note", "x"],
+        &["notes"],
+    ] {
         assert_eq!(
-            stderr(&ran(dir.path(), &[action])),
+            stderr(&ran(dir.path(), action)),
             format!(
                 "error: no session: no run is open; open one with `mentaldbg open <run file>`: \
                  {}\n",
@@ -499,6 +507,7 @@ fn a_model_changed_since_open_says_to_open_again() {
         &["search"],
         &["search", "--open", "1"],
         &["save", "run.json"],
+        &["note", "x"],
     ] {
         let error = stderr(&ran(dir.path(), action)).to_owned();
         assert!(
@@ -513,6 +522,7 @@ fn a_model_changed_since_open_says_to_open_again() {
         );
     }
     assert_eq!(stdout(&ran(dir.path(), &["history"])).lines().count(), 2);
+    assert_eq!(stdout(&ran(dir.path(), &["notes"])), "no notes\n");
     stdout(&ran(dir.path(), &["run"]));
     stdout(&ran(dir.path(), &["where"]));
     stdout(&ran(dir.path(), &["open", &witness]));
@@ -1606,4 +1616,138 @@ fn save_that_cannot_write_says_so() {
         ),
         "{error}"
     );
+}
+
+/// F11, F12: `note` pins its words, joined by one space, to the position,
+/// shows the note and journals it with its step and who took it; `notes`
+/// lists each with its step and `by`, a page at a time with a hint naming
+/// `--limit` and `--cursor`, as one JSON object with `--json`, and journals
+/// nothing.
+#[test]
+fn note_pins_a_note_and_notes_lists_them() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+
+    let pinned = stdout(&ran(dir.path(), &["note", "starts", "PENDING"])).to_owned();
+    stdout(&ran(dir.path(), &["goto", "14"]));
+    let cli = Cli::try_parse_from(["mentaldbg", "note", "the second  claim", "--json"])
+        .expect("`note` parses");
+    let mut by_agent = Vec::new();
+    let status = execute(&cli, dir.path(), By::Agent, &mut by_agent).expect("an agent's note");
+    let before = journal(dir.path());
+    let listed = stdout(&ran(dir.path(), &["notes"])).to_owned();
+    let first = stdout(&ran(dir.path(), &["notes", "--limit", "1"])).to_owned();
+    let second = stdout(&ran(
+        dir.path(),
+        &["notes", "--limit", "1", "--cursor", "1"],
+    ))
+    .to_owned();
+    let json = stdout(&ran(dir.path(), &["notes", "--json", "--limit", "1"])).to_owned();
+
+    assert_eq!(pinned, "step 0, by person: starts PENDING\n");
+    assert_eq!(status, Status::Success);
+    assert_eq!(
+        String::from_utf8(by_agent).expect("UTF-8"),
+        "{\"step\":14,\"by\":\"agent\",\"text\":\"the second  claim\"}\n"
+    );
+    assert_eq!(
+        before.lines().last(),
+        Some(
+            "{\"seq\":4,\"by\":\"agent\",\"action\":{\"note\":{\"step\":14,\"text\":\
+             \"the second  claim\"}}}"
+        )
+    );
+    assert_eq!(
+        listed,
+        "step 0, by person: starts PENDING\nstep 14, by agent: the second  claim\n"
+    );
+    assert_eq!(
+        first,
+        "step 0, by person: starts PENDING\n\
+         more notes remain: list them with notes --limit 1 --cursor 1\n"
+    );
+    assert_eq!(second, "step 14, by agent: the second  claim\n");
+    assert_eq!(
+        json,
+        "{\"items\":[{\"step\":0,\"by\":\"person\",\"text\":\"starts PENDING\"}],\
+         \"cursor\":\"1\"}\n"
+    );
+    assert_eq!(journal(dir.path()), before);
+}
+
+/// F4, F11: the notes belong to their run: after a later `open`, `run` or
+/// `search --open`, `notes` lists none, while `history` still holds each.
+#[test]
+fn notes_belong_to_their_run() {
+    let (dir, witness) = claim();
+
+    for opener in [
+        &["open", &witness][..],
+        &["run"],
+        &["search", "--open", "1"],
+    ] {
+        stdout(&ran(dir.path(), &["open", &witness]));
+        stdout(&ran(dir.path(), &["note", "one"]));
+        stdout(&ran(dir.path(), &["goto", "3"]));
+        stdout(&ran(dir.path(), &["note", "two"]));
+
+        stdout(&ran(dir.path(), opener));
+
+        assert_eq!(stdout(&ran(dir.path(), &["notes"])), "no notes\n");
+        let history = stdout(&ran(dir.path(), &["history"])).to_owned();
+        assert!(
+            history.contains(" person {\"note\":{\"step\":0,\"text\":\"one\"}}\n"),
+            "{history}"
+        );
+        assert!(
+            history.contains(" person {\"note\":{\"step\":3,\"text\":\"two\"}}\n"),
+            "{history}"
+        );
+    }
+}
+
+/// F3, F11: `history --since 3` lists the entries after the third, a note
+/// among them.
+#[test]
+fn history_since_3_lists_the_entries_after_the_third() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    stdout(&ran(dir.path(), &["note", "starts", "PENDING"]));
+    stdout(&ran(dir.path(), &["goto", "14"]));
+    stdout(&ran(dir.path(), &["note", "the", "second", "claim"]));
+    stdout(&ran(dir.path(), &["level", "goal"]));
+
+    assert_eq!(
+        stdout(&ran(dir.path(), &["history", "--since", "3"])),
+        "4 person {\"note\":{\"step\":14,\"text\":\"the second claim\"}}\n\
+         5 person {\"level\":\"goal\"}\n"
+    );
+}
+
+/// F11, exit codes: a `note` of no words, or of words that hold only
+/// spaces, is refused with a usage message, exits 2 and journals nothing.
+#[test]
+fn a_note_of_no_text_is_refused() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let before = journal(dir.path());
+
+    let none = stderr(&ran(dir.path(), &["note"])).to_owned();
+    let blank = stderr(&ran(dir.path(), &["note", "  ", ""])).to_owned();
+
+    assert!(
+        none.starts_with(
+            "error: the following required arguments were not provided:\n  <TEXT>...\n"
+        ),
+        "{none}"
+    );
+    assert!(none.contains("Usage: mentaldbg note <TEXT>..."), "{none}");
+    assert!(
+        blank.starts_with(
+            "error: invalid value '  ' for '<TEXT>...': a note's words hold text, not only \
+             spaces: give its text after `note`, as `mentaldbg note the claim is read twice`\n"
+        ),
+        "{blank}"
+    );
+    assert_eq!(journal(dir.path()), before);
 }

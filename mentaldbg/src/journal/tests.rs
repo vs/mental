@@ -92,6 +92,7 @@ fn action() -> impl Strategy<Value = Action> {
         Just(Action::BackContinue {}),
         any::<usize>().prop_map(|k| Action::Choose { k }),
         Just(Action::Flip {}),
+        (any::<usize>(), any::<String>()).prop_map(|(step, text)| Action::Note { step, text }),
     ]
 }
 

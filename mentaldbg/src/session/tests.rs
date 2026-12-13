@@ -1618,3 +1618,71 @@ fn a_saved_run_holds_its_schedule_and_how_it_ended() {
         RunResult::Normal
     );
 }
+
+fn note(step: usize, text: &str) -> Action {
+    Action::Note {
+        step,
+        text: text.to_owned(),
+    }
+}
+
+/// F11: a note pins its text to the position, by whoever took it, and
+/// moves nothing; `notes` lists each with its step and `by`: one at 0 by a
+/// person and one at 14 by an agent.
+#[test]
+fn notes_lists_each_with_its_step_and_by() {
+    let (program, at_14) = after([Action::Goto { step: 14 }]).unwrap();
+    let (_, opened) = claim();
+
+    let pinned = at_14.note(By::Agent, "a3 reads the second claim".to_owned());
+    let entries = vec![
+        entry(1, Action::Open(opened)),
+        entry(2, note(0, "starts PENDING")),
+        entry(3, Action::Goto { step: 14 }),
+        Entry {
+            seq: 4,
+            by: By::Agent,
+            action: pinned.action(),
+        },
+    ];
+
+    assert_eq!(pinned.action(), note(14, "a3 reads the second claim"));
+    assert_eq!(
+        notes(&entries).unwrap(),
+        [
+            Noted {
+                step: 0,
+                by: By::Person,
+                text: "starts PENDING".to_owned(),
+            },
+            pinned,
+        ]
+    );
+    let noted = fold(&program, entries).unwrap();
+    assert_eq!((noted.position, noted.level), (14, Level::Outcome));
+}
+
+/// F4: the notes belong to their run: an `open` or a `run` after them
+/// starts them over, while a fork keeps them; before any `open` there is no
+/// run to list the notes of.
+#[test]
+fn notes_start_over_at_an_open_or_a_run() {
+    let (_, opened) = claim();
+    let noted = [
+        entry(1, Action::Open(opened.clone())),
+        entry(2, note(0, "first")),
+    ];
+
+    for opener in [Action::Open(opened), fresh("hash".to_owned())] {
+        let entries = [noted.clone().as_slice(), &[entry(3, opener)]].concat();
+        assert_eq!(notes(&entries).unwrap(), []);
+    }
+    let forked = [
+        noted.as_slice(),
+        &[entry(3, Action::Goto { step: 11 }), entry(4, FLIP)],
+    ]
+    .concat();
+    assert_eq!(notes(&forked).unwrap().len(), 1);
+    assert_eq!(notes(&[]), None);
+    assert_eq!(notes(&[entry(1, note(0, "hand-edited"))]), None);
+}

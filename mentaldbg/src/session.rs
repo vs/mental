@@ -1,6 +1,6 @@
-//! The session: the run, the position and the level, and the setup that
-//! carries over an `open`, the breakpoints and the focus, folds of the
-//! journal's entries, never stored. Pure.
+//! The session: the run, the position and the level, the notes taken on
+//! the run, and the setup that carries over an `open`, the breakpoints and
+//! the focus, folds of the journal's entries, never stored. Pure.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
@@ -14,7 +14,7 @@ use mentalvm::{
 };
 use serde::Serialize;
 
-use crate::journal::{Action, Condition, Entry, Level, Opened};
+use crate::journal::{Action, By, Condition, Entry, Level, Opened};
 
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -593,6 +593,50 @@ impl fmt::Display for Breaks {
     }
 }
 
+/// A note, pinned to a step of the run it was taken on, and who took it.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Noted {
+    step: usize,
+    by: By,
+    text: String,
+}
+
+impl Noted {
+    /// The action that journals the note.
+    pub(crate) fn action(&self) -> Action {
+        Action::Note {
+            step: self.step,
+            text: self.text.clone(),
+        }
+    }
+}
+
+impl fmt::Display for Noted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Noted { step, by, text } = self;
+        writeln!(f, "step {step}, by {by}: {text}")
+    }
+}
+
+/// The notes of the run `entries` last open, in the order they were taken;
+/// a later `open` or `run` starts them over, as they belong to their run.
+/// A fold of the journal alone, which needs no model, so it holds when the
+/// model changed since the last `open`. `None` when no run was opened.
+pub(crate) fn notes(entries: &[Entry]) -> Option<Vec<Noted>> {
+    let last_open = (entries.iter()).rposition(|entry| entry.action.opened().is_some())?;
+    let noted = entries[last_open..]
+        .iter()
+        .filter_map(|entry| match &entry.action {
+            Action::Note { step, text } => Some(Noted {
+                step: *step,
+                by: entry.by,
+                text: text.clone(),
+            }),
+            _ => None,
+        });
+    Some(noted.collect())
+}
+
 /// The session `entries` give on `program`. An `open` or a `run` starts
 /// the run, the position and the level over, so only the entries from the
 /// last one count for them; the setup carries over it.
@@ -737,6 +781,15 @@ impl Session {
                     schedule,
                 })
                 .collect(),
+        }
+    }
+
+    /// `text` by `by`, pinned to the position.
+    pub(crate) fn note(&self, by: By, text: String) -> Noted {
+        Noted {
+            step: self.position,
+            by,
+            text,
         }
     }
 
@@ -913,7 +966,9 @@ pub(crate) fn land(
             (stop.unwrap_or(0), level)
         }
         Action::Choose { .. } | Action::Flip {} => (position + 1, level),
-        Action::Cd { .. } | Action::Break(_) | Action::Delete { .. } => (position, level),
+        Action::Cd { .. } | Action::Break(_) | Action::Delete { .. } | Action::Note { .. } => {
+            (position, level)
+        }
     })
 }
 

@@ -147,6 +147,22 @@ pub(crate) enum Command {
         #[arg(long)]
         cursor: Option<String>,
     },
+    /// Pin a note to the position, as the run's notes and the journal keep
+    /// it.
+    Note {
+        /// The note's text: its words, joined by one space.
+        #[arg(required = true, value_parser = word)]
+        text: Vec<String>,
+    },
+    /// List the notes of the run open, each with its step and who took it.
+    Notes {
+        /// The most notes to list [default: 50].
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Go on where the last listing stopped.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     /// Write the run as a run file `mentalvm replay` reads, to a path that
     /// does not exist yet.
     Save {
@@ -187,6 +203,19 @@ pub(crate) struct StateArgs {
     /// Go on where the last listing of activations stopped.
     #[arg(long)]
     activations_cursor: Option<String>,
+}
+
+/// A word of a note, refused when it holds only spaces, so no note is
+/// blank.
+fn word(text: &str) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Err(
+            "a note's words hold text, not only spaces: give its text after `note`, \
+             as `mentaldbg note the claim is read twice`"
+                .to_owned(),
+        );
+    }
+    Ok(text.to_owned())
 }
 
 /// The most items a listing gives when no limit is given.

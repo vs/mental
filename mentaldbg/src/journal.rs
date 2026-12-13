@@ -73,6 +73,11 @@ pub(crate) enum Action {
     /// A fresh run, `mentalvm run` of no schedule within the acceptance
     /// bounds, held as `open` holds its run.
     Run(Opened),
+    /// A note's text, pinned to the position it was taken at.
+    Note {
+        step: usize,
+        text: String,
+    },
 }
 
 impl Action {

@@ -22,7 +22,8 @@ use crate::command::{Command, Page, StateArgs, condition, page, resolve_store, s
 use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
 use crate::session::{
-    Found, Moved, Offer, Place, Session, Witness, fold, fresh, opened_after_search, set_up,
+    Found, Moved, Noted, Offer, Place, Session, Witness, fold, fresh, notes, opened_after_search,
+    set_up,
 };
 
 const MODEL: &str = ".mental/model";
@@ -182,6 +183,8 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
             cursor,
         } => search(dir, by, cli.json, *open, *limit, cursor.as_deref())?,
         Command::Save { path } => save(dir, cli.json, path)?,
+        Command::Note { text } => note(dir, by, cli.json, text.join(" "))?,
+        Command::Notes { limit, cursor } => list_notes(dir, cli.json, *limit, cursor.as_deref())?,
     };
     match out.write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
@@ -529,6 +532,66 @@ impl fmt::Display for Choices {
     }
 }
 
+/// Pins the note `text` by `by` to the position, journals it and shows it.
+fn note(dir: &Path, by: By, json: bool, text: String) -> anyhow::Result<(String, Status)> {
+    let (program, hash) = model(dir)?;
+    let _lock = locked(dir)?;
+    let entries = read_journal(dir)?;
+    let session = current(dir, &program, &hash, entries.clone())?;
+    let noted = session.note(by, text);
+    append(dir, &next(&entries, by, noted.action()))?;
+    Ok((printed(json, &noted), Status::Success))
+}
+
+/// Lists, a page at a time, the notes of the run open; the journal alone
+/// gives them, so they list when the model changed since its `open`.
+fn list_notes(
+    dir: &Path,
+    json: bool,
+    limit: Option<usize>,
+    cursor: Option<&str>,
+) -> anyhow::Result<(String, Status)> {
+    let _lock = locked(dir)?;
+    let all = notes(&read_journal(dir)?).ok_or_else(|| no_session(dir))?;
+    let listed = page(all, limit, cursor)?;
+    let mut again = String::from("notes");
+    if let Some(limit) = limit {
+        let _ = write!(again, " --limit {limit}");
+    }
+    let notes = Notes {
+        more: (listed.cursor.as_ref())
+            .map(|cursor| format!("more notes remain: list them with {again} --cursor {cursor}")),
+        listed,
+    };
+    Ok((printed(json, &notes), Status::Success))
+}
+
+/// What `notes` shows: a page of the notes of the run open.
+#[derive(Serialize)]
+struct Notes {
+    #[serde(flatten)]
+    listed: Page<Noted>,
+    /// Where to go on, when more remain.
+    #[serde(skip)]
+    more: Option<String>,
+}
+
+impl fmt::Display for Notes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Notes { listed, more } = self;
+        if listed.items.is_empty() {
+            writeln!(f, "no notes")?;
+        }
+        for note in &listed.items {
+            write!(f, "{note}")?;
+        }
+        if let Some(more) = more {
+            writeln!(f, "{more}")?;
+        }
+        Ok(())
+    }
+}
+
 /// Shows the record of `id`, or of the focus.
 fn show(dir: &Path, json: bool, id: Option<&str>) -> anyhow::Result<(String, Status)> {
     let navigation = Navigation::read(dir)?;
@@ -768,7 +831,7 @@ fn path(id: Option<&Id>) -> String {
 fn printed(json: bool, shown: &(impl Serialize + fmt::Display)) -> String {
     if json {
         serde_json::to_string(shown)
-            .expect("a place, a move, a focus, a record, the breakpoints, a deleted one, a state, choices, a search or a saved file serialize: they hold text, numbers, IDs and maps keyed by IDs")
+            .expect("a place, a move, a focus, a record, the breakpoints, a deleted one, a state, choices, a search, a saved file, a note or a page of notes serialize: they hold text, numbers, IDs and maps keyed by IDs")
             + "\n"
     } else {
         shown.to_string()
