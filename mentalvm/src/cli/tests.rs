@@ -2,7 +2,7 @@ use mental_model::Delivery;
 
 use super::*;
 use crate::run::tests::chained;
-use crate::search::{Counts, OutcomeKind};
+use crate::search::{Counts, OutcomeKind, Violation};
 use crate::step::Choice;
 use crate::step::tests::{Model, RUN, node, send};
 

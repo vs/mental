@@ -50,6 +50,7 @@ pub fn run(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // th
 pub struct Replayed { verdicts: Vec<Verdict>, outcome: Option<Outcome>, steps: Vec<Step>,
     configs: Vec<Config> }           // the initial configuration, then one a step; none after a step that ends the run
 pub fn ending(o: Option<&Outcome>) -> String;                 // how a run ended, as a sentence; a cap's names its flag
+impl RunResult { pub fn of(o: &Outcome) -> RunResult; }      // how a run that ended in o is stored in its run file
 pub fn offered(m: &Program, bounds: &Bounds, c: &Config) -> Vec<Choice>; // what search tries at c, in its order
 pub fn levels(m: &Program) -> Vec<LevelKind>;                  // the levels the model has, from the top
 pub fn instances(m: &Program, steps: &[Step], level: LevelKind)

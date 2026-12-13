@@ -17,8 +17,8 @@ use crate::levels::{CheckReport, LEVELS, check, fold, is_illegal_write, word};
 use crate::load::{FILES, ModelFiles, Program, load};
 use crate::replay::{Replayed, Verdict, replay, run};
 use crate::run::{RunFile, RunResult, from_json, model_hash, to_json, witness_file_name};
-use crate::search::{Bounds, Report, Violation, explore};
-use crate::step::{Cap, Outcome};
+use crate::search::{Bounds, Report, explore};
+use crate::step::Cap;
 use crate::trace::{ending, render};
 
 /// Runs the model `mentalc build` wrote.
@@ -239,13 +239,7 @@ fn ran(
     followed(&render(program, &ran.steps), &ran, text);
     let outcome =
         (ran.outcome.as_ref()).expect("a run goes on until it ends, so it has an outcome");
-    let result = match outcome {
-        Outcome::Normal => RunResult::Normal,
-        Outcome::BoundExceeded { cap } => RunResult::BoundExceeded { cap: *cap },
-        violated => RunResult::Violation(
-            Violation::of(violated).expect("every other outcome is a violation"),
-        ),
-    };
+    let result = RunResult::of(outcome);
     let clean = result == RunResult::Normal && all_matched(&ran);
     let written = RunFile {
         model: model.to_owned(),
