@@ -52,6 +52,28 @@ pub(crate) struct Tags {
     pub(crate) moves: BTreeSet<Id>,
 }
 
+impl Tags {
+    /// The classes at `level` a step with these tags can belong to: its
+    /// class, the classes its open instance can still become, or its moves;
+    /// none where no class fits.
+    fn classes(&self, level: LevelKind) -> BTreeSet<Id> {
+        let tag = match level {
+            LevelKind::Outcome => &self.outcome,
+            LevelKind::Goal => &self.goal,
+            LevelKind::Activation => &self.activation,
+            LevelKind::Move => return self.moves.clone(),
+        };
+        match tag
+            .as_ref()
+            .expect("project tags each step at each level the model has")
+        {
+            Tag::Class(id) => BTreeSet::from([id.clone()]),
+            Tag::Open(ids) => ids.clone(),
+            Tag::NotShown => BTreeSet::new(),
+        }
+    }
+}
+
 /// The tags of each of `steps`, a run of `program`, in order.
 ///
 /// A step joins the move instance of its activation that closes next
@@ -215,7 +237,7 @@ pub(crate) struct Breach {
 /// is not checked there. It reads only the step, so search can run it on
 /// each one.
 pub(crate) fn run_check(program: &Program, step: &Step) -> Option<Breach> {
-    let made = transitions(program, step);
+    let made = changes(program, step);
     if made.is_empty() {
         return None;
     }
@@ -272,7 +294,7 @@ pub(crate) fn is_illegal_write(breach: &Breach, step: &Step) -> bool {
 /// is at the node the move closes at.
 pub(crate) fn reached<'a>(program: &'a Program, step: &Step) -> Vec<&'a Id> {
     let ladder = &program.ladder;
-    let made = transitions(program, step);
+    let made = changes(program, step);
     let mut reached: Vec<&Id> = (ladder.classes.iter())
         .filter(|class| match &class.on {
             ClassOn::Outcome { var, state } => (made.iter())
@@ -343,10 +365,32 @@ pub(crate) fn check(program: &Program, max_depth: u32, max_configurations: u64) 
     }
 }
 
+/// A transition of a state variable with a machine, as the trace writes
+/// its values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transition {
+    pub var: Id,
+    pub from: String,
+    pub to: String,
+}
+
+/// The transitions `step`, of a run of `program`, makes, as the run check
+/// reads them.
+#[must_use]
+pub fn transitions(program: &Program, step: &Step) -> Vec<Transition> {
+    (changes(program, step).into_iter())
+        .map(|(change, _)| Transition {
+            from: from(&change.from).to_owned(),
+            to: value(change.to.as_ref()).to_owned(),
+            var: change.var,
+        })
+        .collect()
+}
+
 /// The transitions of the state variables with a machine that `step`
 /// makes, each with the write effect that made it: its commits, and the
 /// write that ended the run as illegal.
-fn transitions<'a>(program: &Program, step: &'a Step) -> Vec<(Change, &'a Id)> {
+fn changes<'a>(program: &Program, step: &'a Step) -> Vec<(Change, &'a Id)> {
     let change = |var: &Id, from: &TransitionFrom, to: &Option<Written>| Change {
         var: var.clone(),
         from: from.clone(),
@@ -434,6 +478,82 @@ pub(crate) fn fold(
     steps: &[Step],
     level: LevelKind,
 ) -> Result<(String, bool), LoadError> {
+    has(program, level)?;
+    let mut out = String::new();
+    let all: Vec<usize> = (0..steps.len()).collect();
+    let folding = Folding::new(program, steps);
+    folding.lines(level, &all, 0, &mut out);
+    Ok((out, folding.breaches.iter().all(Option::is_none)))
+}
+
+/// The levels `program` has, from the top.
+#[must_use]
+pub fn levels(program: &Program) -> Vec<LevelKind> {
+    program.ladder.kinds.iter().copied().collect()
+}
+
+/// An instance at one level: its name as [`fold`] gives it, such as `g1`,
+/// `a2` or `a2.2`, and the classes a step of it can belong to there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Instance {
+    pub name: String,
+    pub classes: BTreeSet<Id>,
+}
+
+/// The instance at `level` each of `steps`, a run of `program`, is in, as
+/// [`fold`] groups them; `None` for a step no instance there holds, a
+/// redelivery below the goal level.
+///
+/// # Errors
+///
+/// A level the model lacks, as [`fold`] refuses it.
+pub fn instances(
+    program: &Program,
+    steps: &[Step],
+    level: LevelKind,
+) -> Result<Vec<Option<Instance>>, LoadError> {
+    has(program, level)?;
+    let folding = Folding::new(program, steps);
+    Ok((0..steps.len())
+        .map(|index| {
+            Some(Instance {
+                name: folding.key(level, index)?,
+                classes: folding.tags[index].classes(level),
+            })
+        })
+        .collect())
+}
+
+/// The line [`fold`] prints at `level` for the instance holding the step
+/// at `index` of `steps`, a run of `program`, with where each of its steps
+/// fails the run check, but not the lines of the instances under it;
+/// `None` when no instance at `level` holds that step.
+///
+/// # Errors
+///
+/// A level the model lacks, as [`fold`] refuses it.
+pub fn instance_line(
+    program: &Program,
+    steps: &[Step],
+    level: LevelKind,
+    index: usize,
+) -> Result<Option<String>, LoadError> {
+    has(program, level)?;
+    let all: Vec<usize> = (0..steps.len()).collect();
+    let folding = Folding::new(program, steps);
+    let instances = folding.instances(level, &all);
+    Ok((instances.into_iter())
+        .find(|(_, members)| members.contains(&index))
+        .map(|(label, members)| {
+            let mut out = String::new();
+            folding.top(level, &label, &members, &mut out);
+            out
+        }))
+}
+
+/// Refuses a level `program` lacks: names the levels it has, or for a
+/// model with no level, says to run `mentalc build` again.
+fn has(program: &Program, level: LevelKind) -> Result<(), LoadError> {
     let kinds = &program.ladder.kinds;
     if !kinds.contains(&level) {
         let has: Vec<&str> = kinds.iter().map(|kind| word(*kind)).collect();
@@ -459,11 +579,7 @@ pub(crate) fn fold(
             fix,
         });
     }
-    let mut out = String::new();
-    let all: Vec<usize> = (0..steps.len()).collect();
-    let folding = Folding::new(program, steps);
-    folding.lines(level, &all, 0, &mut out);
-    Ok((out, folding.breaches.iter().all(Option::is_none)))
+    Ok(())
 }
 
 /// Every kind of level, from the top.
@@ -543,6 +659,28 @@ impl<'a> Folding<'a> {
     /// run check, where each fails, then every lower instance of its steps
     /// down to the move.
     fn lines(&self, level: LevelKind, indices: &[usize], depth: usize, out: &mut String) {
+        let lower = (self.program.ladder.kinds)
+            .range((Bound::Excluded(level), Bound::Unbounded))
+            .next();
+        for (label, members) in self.instances(level, indices) {
+            if depth == 0 {
+                self.top(level, &label, &members, out);
+            } else {
+                let indent = "  ".repeat(depth);
+                let _ = writeln!(out, "{indent}{}", self.line(level, &label, &members));
+            }
+            let fails = (members.iter()).any(|&index| self.breaches[index].is_some());
+            if let Some(&lower) = lower
+                && (depth > 0 || fails)
+            {
+                self.lines(lower, &members, depth + 1, out);
+            }
+        }
+    }
+
+    /// The instances at `level` of the steps at `indices`, each named with
+    /// the indices of its steps, in the order of its first step.
+    fn instances(&self, level: LevelKind, indices: &[usize]) -> Vec<(String, Vec<usize>)> {
         let mut instances: Vec<(String, Vec<usize>)> = Vec::new();
         for &index in indices {
             let Some(key) = self.key(level, index) else {
@@ -553,43 +691,35 @@ impl<'a> Folding<'a> {
                 None => instances.push((key, vec![index])),
             }
         }
-        let indent = "  ".repeat(depth);
-        let lower = (self.program.ladder.kinds)
-            .range((Bound::Excluded(level), Bound::Unbounded))
-            .next();
-        for (label, members) in instances {
-            let _ = writeln!(out, "{indent}{}", self.line(level, &label, &members));
-            let breaches: Vec<(usize, &Breach)> = (members.iter())
-                .filter_map(|&index| Some((index, self.breaches[index].as_ref()?)))
-                .collect();
-            if depth == 0 {
-                for (
-                    index,
-                    Breach {
-                        level,
-                        class,
-                        change,
-                    },
-                ) in &breaches
-                {
-                    let _ = writeln!(
-                        out,
-                        "  step {} fails the run check: {} {}->{} is in no {} class it can \
-                         belong to, such as {}",
-                        index + 1,
-                        slug(&change.var),
-                        from(&change.from),
-                        value(change.to.as_ref()),
-                        word(*level),
-                        slug(class),
-                    );
-                }
-            }
-            if let Some(&lower) = lower
-                && (depth > 0 || !breaches.is_empty())
-            {
-                self.lines(lower, &members, depth + 1, out);
-            }
+        instances
+    }
+
+    /// The line of the top instance at `level` named `label`, of the steps
+    /// at `members`, then where each of them fails the run check.
+    fn top(&self, level: LevelKind, label: &str, members: &[usize], out: &mut String) {
+        let _ = writeln!(out, "{}", self.line(level, label, members));
+        let breaches =
+            (members.iter()).filter_map(|&index| Some((index, self.breaches[index].as_ref()?)));
+        for (
+            index,
+            Breach {
+                level,
+                class,
+                change,
+            },
+        ) in breaches
+        {
+            let _ = writeln!(
+                out,
+                "  step {} fails the run check: {} {}->{} is in no {} class it can \
+                 belong to, such as {}",
+                index + 1,
+                slug(&change.var),
+                from(&change.from),
+                value(change.to.as_ref()),
+                word(*level),
+                slug(class),
+            );
         }
     }
 
@@ -619,7 +749,7 @@ impl<'a> Folding<'a> {
             self.deliveries(members)
         );
         let made: Vec<String> = (members.iter())
-            .flat_map(|&index| transitions(self.program, &self.steps[index]))
+            .flat_map(|&index| changes(self.program, &self.steps[index]))
             .map(|(change, _)| {
                 format!(
                     "{} {}->{}",

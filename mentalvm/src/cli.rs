@@ -138,9 +138,14 @@ pub fn execute(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Sta
     }
 }
 
-/// The files of [`FILES`] in `dir`'s `.mental/`; a missing one is left for
-/// `load` to refuse.
-fn read_model(dir: &Path) -> anyhow::Result<ModelFiles> {
+/// The files of [`FILES`] in `dir`'s `.mental/`, as `mentalvm` reads them;
+/// a missing one is left for [`load`] to refuse.
+///
+/// # Errors
+///
+/// No `.mental/model/` in `dir`, or a file there that cannot be read: each
+/// says to run `mentalc build`.
+pub fn read_model(dir: &Path) -> anyhow::Result<ModelFiles> {
     let mental = dir.join(".mental");
     if !mental.join("model").is_dir() {
         bail!(

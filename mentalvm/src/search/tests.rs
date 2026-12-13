@@ -65,7 +65,7 @@ fn assert_witnesses(program: &Program, report: &Report) {
         );
         let mut config = initial(program);
         for choice in witness {
-            assert!(offered(program, &report.bounds, &config, Mode::Search).contains(choice));
+            assert!(offered(program, &report.bounds, &config).contains(choice));
             if let Fired::Next(next, _) = fire(program, &config, choice) {
                 config = next;
             }
@@ -388,27 +388,22 @@ fn non_preempting_choice_is_tried_first() {
         ["move 0 preempts", "move 1", "send port:create"]
     );
     assert_eq!(
-        marked(offered(&program, &bounds, &config, Mode::Search)),
+        marked(offered(&program, &bounds, &config)),
         ["move 1", "move 0 preempts"]
     );
     assert_eq!(
-        marked(offered(
-            &program,
-            &with("preemptions", 0),
-            &config,
-            Mode::Search
-        )),
+        marked(offered(&program, &with("preemptions", 0), &config)),
         ["move 1"]
     );
 }
 
-/// The labels of what `offered` gives in `mode`, with two requests, once
+/// The labels of what `offered_in` gives in `mode`, with two requests, once
 /// [`pipeline`]'s run has made the choices `chosen`.
 fn offered_after(chosen: &[&str], mode: Mode) -> Vec<String> {
     let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
     let mut run = Run::new(&program);
     run.choose_all(chosen);
-    let offers = offered(&program, &with("requests", 2), &run.config, mode);
+    let offers = offered_in(&program, &with("requests", 2), &run.config, mode);
     offers.iter().map(label).collect()
 }
 
@@ -504,7 +499,7 @@ fn sequential_bounds_offer_one_request() {
     let mut run = Run::new(&program);
     run.choose_all(AT_REST);
 
-    let offers = offered(
+    let offers = offered_in(
         &program,
         &Bounds::sequential(10, 10),
         &run.config,

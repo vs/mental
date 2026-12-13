@@ -12,14 +12,15 @@ mod search;
 mod step;
 mod trace;
 
-pub use cli::{Cli, Command, Status, execute, witnesses};
+pub use cli::{Cli, Command, Status, execute, read_model, witnesses};
+pub use levels::{Instance, Transition, instance_line, instances, levels, transitions};
 pub use load::{FILES, LoadError, ModelFiles, Program, load};
 pub use minimize::{MinimizeError, reproduce};
-pub use replay::Verdict;
+pub use replay::{Replayed, Verdict, run};
 pub use run::{
     RunFile, RunFileError, RunResult, from_json, model_hash, to_json, witness_file_name,
 };
-pub use search::{Bounds, Counts, OutcomeKind, Report, Violation, explore};
+pub use search::{Bounds, Counts, OutcomeKind, Report, Violation, explore, offered};
 pub use step::{
     ActivationId, ActivationView, Answer, Cap, ChannelView, Choice, Config, Env, Fired, Gap,
     LockView, MessageId, Outcome, PendingWrite, Row, RowId, RowView, Sched, Sender, StepId, View,

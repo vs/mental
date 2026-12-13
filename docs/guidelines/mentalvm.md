@@ -47,6 +47,17 @@ pub struct PendingWrite { row: String, var: Id, to: String }  // `?` for a value
 pub struct ChannelView { queued: Vec<String>, held: Vec<String> }
 pub struct LockView { row: String, holder: String }
 pub fn run(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // then the first offered choice
+pub struct Replayed { verdicts: Vec<Verdict>, outcome: Option<Outcome>, steps: Vec<Step> }
+pub fn offered(m: &Program, bounds: &Bounds, c: &Config) -> Vec<Choice>; // what search tries at c, in its order
+pub fn levels(m: &Program) -> Vec<LevelKind>;                  // the levels the model has, from the top
+pub fn instances(m: &Program, steps: &[Step], level: LevelKind)
+    -> Result<Vec<Option<Instance>>, LoadError>; // each step's instance as fold names it; a level the model lacks refused
+pub struct Instance { name: String, classes: BTreeSet<Id> }
+pub fn instance_line(m: &Program, steps: &[Step], level: LevelKind, index: usize)
+    -> Result<Option<String>, LoadError>; // fold's top line of the instance holding step index, and its run check failures
+pub fn transitions(m: &Program, step: &Step) -> Vec<Transition>; // as the run check reads them
+pub struct Transition { var: Id, from: String, to: String }
+pub fn read_model(dir: &Path) -> anyhow::Result<ModelFiles>;  // the CLI's reader of .mental/  [edge: fs]
 pub fn explore(m: &Model, b: &Binding, bounds: &Bounds) -> Report;
 pub(crate) fn check(m: &Program, max_depth: u32, max_configurations: u64)
     -> CheckReport; // crate-internal: explore's walk, sequential bounds

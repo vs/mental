@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use mental_model::Written;
 
 use crate::load::Program;
-use crate::search::{Bounds, Mode, offered};
+use crate::search::{Bounds, offered};
 use crate::step::{
     ActivationId, Answer, Cap, Choice, Config, Env, Fired, Outcome, Sched, enabled, fire, initial,
 };
@@ -30,10 +30,10 @@ pub enum Verdict {
 /// A schedule followed: a verdict per stored choice, the steps fired, and
 /// how the run ended; `None` when replay's run goes on past the schedule.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Replayed {
-    pub(crate) verdicts: Vec<Verdict>,
-    pub(crate) outcome: Option<Outcome>,
-    pub(crate) steps: Vec<Step>,
+pub struct Replayed {
+    pub verdicts: Vec<Verdict>,
+    pub outcome: Option<Outcome>,
+    pub steps: Vec<Step>,
 }
 
 /// Follows `schedule` on `program` within the hard caps of `bounds`, firing
@@ -55,7 +55,7 @@ pub(crate) fn replay(program: &Program, schedule: &[Choice], bounds: &Bounds) ->
 /// `bounds` offer each time, the non-preempting one first, until the run
 /// ends, nothing is offered (a normal end) or a hard cap is hit.
 #[must_use]
-pub(crate) fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed {
+pub fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed {
     let mut walk = Walk::new(program, bounds);
     walk.follow(schedule);
     while let Some(choice) = walk.next() {
@@ -147,7 +147,7 @@ impl<'a> Walk<'a> {
         if self.outcome.is_some() {
             return None;
         }
-        let offers = offered(self.program, self.bounds, &self.config, Mode::Search);
+        let offers = offered(self.program, self.bounds, &self.config);
         if offers.is_empty() {
             self.outcome = Some(Outcome::Normal);
             return None;

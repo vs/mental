@@ -2,7 +2,9 @@ use mental_model::{Change, EdgeWhen, TransitionFrom, Written};
 
 use crate::load::tests::report_jobs;
 use crate::load::{Decision, Does};
-use crate::load::{ModelFiles, load};
+use crate::load::{FILES, ModelFiles, load};
+use crate::replay::run;
+use crate::search::explore;
 use crate::search::tests::enumerate;
 use crate::step::tests::{JOBS, Model, Run, at, condition, id, label, node, send};
 use crate::step::{ActivationId, Answer, Outcome, RowId, Sched, StepId};
@@ -990,6 +992,24 @@ fn fold_to_a_level_the_model_lacks_names_the_levels_it_has() {
     insta::assert_snapshot!(none.to_string(), @"model/level.jsonl: the model has no move level to fold to, nor any other; run `mentalc build` to write the model again");
 }
 
+/// F2: `instances` and `instance_line` refuse a level the model lacks with
+/// `fold`'s error.
+#[test]
+fn instances_of_a_level_the_model_lacks_are_refused_as_fold_refuses_it() {
+    let nodes = ["a"];
+    let program = work(&nodes, &[("", "a"), ("a", "")], &nodes, &[&["a"]]);
+    let steps = through(&nodes, None);
+
+    let folded = fold(&program, &steps, LevelKind::Goal)
+        .unwrap_err()
+        .to_string();
+    let held = instances(&program, &steps, LevelKind::Goal).unwrap_err();
+    let line = instance_line(&program, &steps, LevelKind::Goal, 0).unwrap_err();
+
+    assert_eq!(held.to_string(), folded);
+    assert_eq!(line.to_string(), folded);
+}
+
 #[test]
 fn fold_shows_an_instance_no_class_fits_as_not_shown() {
     let nodes = ["a", "b"];
@@ -999,6 +1019,14 @@ fn fold_shows_an_instance_no_class_fits_as_not_shown() {
     let (folded, _) = fold(&only_both, &through(&["a"], None), LevelKind::Activation).unwrap();
 
     assert_eq!(folded, "activation a1 not shown: deliveries: 1\n");
+    let held = instances(&only_both, &through(&["a"], None), LevelKind::Activation).unwrap();
+    assert_eq!(
+        held,
+        [Some(Instance {
+            name: "a1".to_owned(),
+            classes: BTreeSet::new(),
+        })]
+    );
 }
 
 /// Each turn of a loop through the move's closing node is a move instance
@@ -1240,4 +1268,84 @@ fn cut_runs_name_each_instance_no_static_class_holds() {
         "activation a1 at create-report on path 1: send port:create-report, data false, move port:create-report, data false, move port:create-report, return, move port:create-report, return, move port:create-report, deliver n:callee-generate-report-delay, move port:generate-report, data false, move port:generate-report, move port:generate-report, move port:generate-report, data false, data true",
     ]
     "#);
+}
+
+/// Each model of the corpus, as `tests/corpus/models/mod.rs` lists them,
+/// with its files and the bounds it is searched within.
+fn corpus() -> Vec<(String, Program, Bounds)> {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
+    let mut models = Vec::new();
+    for group in ["bug", "correct"] {
+        for entry in std::fs::read_dir(corpus.join(group)).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            let folder = corpus.join(group).join(&name);
+            let read = |file: &str| std::fs::read_to_string(folder.join(file)).unwrap();
+            let files = ModelFiles(
+                FILES
+                    .iter()
+                    .map(|&file| (file.to_owned(), read(file)))
+                    .collect(),
+            );
+            let bounds = serde_json::from_str(&read("bounds.json")).unwrap();
+            models.push((format!("{group}/{name}"), load(&files).unwrap(), bounds));
+        }
+    }
+    models
+}
+
+/// The top-level lines of `folded`, each with the lines under it that say
+/// where one of its steps fails the run check.
+fn top_lines(folded: &str) -> Vec<String> {
+    let mut tops: Vec<String> = Vec::new();
+    for line in folded.lines() {
+        if !line.starts_with(' ') {
+            tops.push(String::new());
+        } else if !line.starts_with("  step ") {
+            continue;
+        }
+        let top = (tops.last_mut()).expect("a fold starts with a top-level line");
+        top.push_str(line);
+        top.push('\n');
+    }
+    tops
+}
+
+/// F2: over each corpus witness and each model's run from nothing, at
+/// each level the model has, the line of every instance [`instances`]
+/// names is the top-level line [`fold`] prints for it, with where its
+/// steps fail the run check.
+#[test]
+fn one_instance_s_line_matches_its_fold() {
+    for (model, program, bounds) in corpus() {
+        let mut schedules: Vec<Vec<Choice>> = vec![Vec::new()];
+        schedules.extend(
+            explore(&program, &bounds)
+                .violations
+                .into_iter()
+                .map(|(_, witness)| witness),
+        );
+        for schedule in schedules {
+            let steps = run(&program, &schedule, &bounds).steps;
+            for level in levels(&program) {
+                let (folded, _) = fold(&program, &steps, level).unwrap();
+                let held = instances(&program, &steps, level).unwrap();
+
+                let mut lines: Vec<String> = Vec::new();
+                for (index, instance) in held.iter().enumerate() {
+                    let line = instance_line(&program, &steps, level, index).unwrap();
+                    assert_eq!(
+                        line.is_some(),
+                        instance.is_some(),
+                        "{model}, step {}",
+                        index + 1
+                    );
+                    if let Some(line) = line.filter(|line| !lines.contains(line)) {
+                        lines.push(line);
+                    }
+                }
+
+                assert_eq!(lines, top_lines(&folded), "{model}, {}", word(level));
+            }
+        }
+    }
 }

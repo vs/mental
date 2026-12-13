@@ -371,9 +371,17 @@ impl Search<'_> {
         }
         self.counts.configurations += 1;
         self.visited.insert(config.clone(), true);
-        let choices = offered(self.program, self.bounds, &config, self.mode).into_iter();
+        let choices = offered_in(self.program, self.bounds, &config, self.mode).into_iter();
         Ok(Frame { config, choices })
     }
+}
+
+/// The choices search tries at `config`, in its order: those `config`
+/// enables that keep within `bounds`, those that preempt last, as
+/// [`offered_in`] gives them in search mode.
+#[must_use]
+pub fn offered(program: &Program, bounds: &Bounds, config: &Config) -> Vec<Choice> {
+    offered_in(program, bounds, config, Mode::Search)
 }
 
 /// The choices `config` enables that keep within the search bounds, those
@@ -383,7 +391,7 @@ impl Search<'_> {
 /// in check mode, also a send while a goal is live: an activation runs or
 /// a message waits in a channel. The turn bound needs the choice fired:
 /// search drops what passes it.
-pub(crate) fn offered(
+pub(crate) fn offered_in(
     program: &Program,
     bounds: &Bounds,
     config: &Config,
