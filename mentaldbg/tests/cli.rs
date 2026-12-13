@@ -468,16 +468,24 @@ fn level_the_model_lacks_is_refused_and_not_journaled() {
     assert_eq!(journal(dir.path()), before);
 }
 
-/// F18: the model changed since `open`: `where`, `level`, the moves,
-/// `state`, `choices`, `choose`, `flip`, `search` and `save` say to `open`
-/// again and journal nothing, while `history`, `open` and `run` work.
+/// F18: the model changed since `open`, here its move level dropped:
+/// `where`, `level`, the moves, `state`, `choices`, `choose`, `flip`,
+/// `search` and `save` say to `open` again and journal nothing, while
+/// `history`, `run` and `open` work, and `where` after either. A `run`
+/// starts the session over, as an `open` does, so the `level move` before
+/// it no longer counts.
 #[test]
 fn a_model_changed_since_open_says_to_open_again() {
     let (dir, witness) = claim();
     stdout(&ran(dir.path(), &["open", &witness]));
-    let entity = dir.path().join(".mental/model/entity.jsonl");
-    let text = fs::read_to_string(&entity).expect("reads");
-    fs::write(&entity, text.replace("Report API", "Report service")).expect("writable");
+    stdout(&ran(dir.path(), &["level", "move"]));
+    let levels = dir.path().join(".mental/model/level.jsonl");
+    let text = fs::read_to_string(&levels).expect("reads");
+    let kept: String = (text.split_inclusive('\n'))
+        .filter(|line| !line.contains("/level:move"))
+        .collect();
+    assert_ne!(kept, text);
+    fs::write(&levels, kept).expect("writable");
 
     for action in [
         &["where"][..],
@@ -504,10 +512,10 @@ fn a_model_changed_since_open_says_to_open_again() {
             "{error}"
         );
     }
-    assert_eq!(stdout(&ran(dir.path(), &["history"])).lines().count(), 1);
-    stdout(&ran(dir.path(), &["open", &witness]));
-    stdout(&ran(dir.path(), &["where"]));
+    assert_eq!(stdout(&ran(dir.path(), &["history"])).lines().count(), 2);
     stdout(&ran(dir.path(), &["run"]));
+    stdout(&ran(dir.path(), &["where"]));
+    stdout(&ran(dir.path(), &["open", &witness]));
     stdout(&ran(dir.path(), &["where"]));
 }
 

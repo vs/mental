@@ -1418,16 +1418,33 @@ fn at_13() -> (Program, Vec<Entry>, Session) {
 
 /// F13: from 13 of the claim witness, within its bounds, `search` finds the
 /// write `DONE->RUNNING`, with a run whose first 13 choices are the
-/// witness's; the violations are numbered from 1.
+/// witness's; the violations are numbered from 1. It searches from the
+/// run's first 13 choices: it explores what `explore_from` of them does.
 #[test]
 fn search_from_13_lists_the_violation() {
     let (program, _, session) = at_13();
+    let bounds = &session.run.as_ref().unwrap().bounds;
+    let expected = explore_from(&program, bounds, &witness_prefix(13));
 
     let found = session.searched(&program);
 
     assert_eq!((found.position, found.length), (13, 19));
     assert_eq!(found.exceeded, None);
-    assert!(found.configurations > 0, "{found:?}");
+    assert_eq!(
+        (found.configurations, found.transitions, found.max_depth),
+        (
+            expected.counts.configurations,
+            expected.counts.transitions,
+            expected.counts.max_depth
+        )
+    );
+    let schedules: Vec<&Vec<Choice>> = (found.witnesses.iter())
+        .map(|witness| &witness.schedule)
+        .collect();
+    let expected_schedules: Vec<&Vec<Choice>> = (expected.violations.iter())
+        .map(|(_, schedule)| schedule)
+        .collect();
+    assert_eq!(schedules, expected_schedules);
     let numbers: Vec<usize> = (found.witnesses.iter())
         .map(|witness| witness.number)
         .collect();
@@ -1474,6 +1491,36 @@ fn search_open_1_starts_with_the_run_s_13_choices() {
         .map(|step| step.choice.clone())
         .collect();
     assert_eq!(choices, witness_prefix(13));
+}
+
+/// F13: `search --open <k>` keeps the run's own bounds, not the acceptance
+/// bounds, and opens the k-th witness: here the last.
+#[test]
+fn search_open_the_last_keeps_the_run_s_bounds() {
+    let (program, opened) = claim();
+    let bounds = Bounds {
+        max_configurations: 999_999,
+        ..opened.bounds.clone()
+    };
+    let opened = Opened {
+        bounds: bounds.clone(),
+        ..opened
+    };
+    let entries = vec![
+        entry(1, Action::Open(opened.clone())),
+        entry(2, Action::Level(Level::Move)),
+        entry(3, Action::Goto { step: 13 }),
+    ];
+    let found = fold(&program, entries).unwrap().searched(&program);
+    let k = found.witnesses.len();
+    assert!(k > 1, "{found:?}");
+
+    let witness = found.opened(k, opened.model).unwrap();
+
+    assert_eq!(
+        (&witness.bounds, &witness.schedule),
+        (&bounds, &found.witnesses[k - 1].schedule)
+    );
 }
 
 /// F13: `search --open` of a number no violation has, 0 or past the list,
