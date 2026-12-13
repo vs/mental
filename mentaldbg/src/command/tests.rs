@@ -120,13 +120,15 @@ fn text_of_no_form_lists_the_forms() {
         "DONE->",
         "var:status DONE",
         "var:status DONE ->RUNNING",
+        "DONE-",
     ] {
         assert_eq!(
             parsed(text, Some("reports/db/store:report")),
             Err(format!(
                 "`{text}` is no break condition: give `<variable> = <value>`, `<from>-><to>`, \
                  `<variable> <from>-><to>`, a node or move ID, or `violation`, IDs as `cd` \
-                 takes them"
+                 takes them; in a shell, quote a transition, as `'DONE->RUNNING'`, as `>` \
+                 redirects"
             )),
             "{text}"
         );
@@ -149,5 +151,49 @@ fn an_id_the_model_lacks_or_the_root_is_refused() {
         root,
         "`..` names the model's root, which a condition cannot name: name a variable, node or \
          move under it, as `mentaldbg ls` lists them"
+    );
+}
+
+/// F6: an ID of the wrong kind is refused with the kind it is and the one
+/// the form needs: a variable for `=` and a named transition, a node or a
+/// move for an ID alone.
+#[test]
+fn an_id_of_the_wrong_kind_is_refused() {
+    let rows = [
+        (
+            "reports/db = DONE",
+            "`reports/db` names reports/db, a system, where the condition needs a variable: \
+             name one, as `mentaldbg ls` lists them",
+        ),
+        (
+            "reports DONE->RUNNING",
+            "`reports` names reports, an ID with no record of its own, where the condition \
+             needs a variable: name one, as `mentaldbg ls` lists them",
+        ),
+        (
+            "reports/worker/beh:generate-report",
+            "`reports/worker/beh:generate-report` names reports/worker/beh:generate-report, a \
+             behavior, where the condition needs a node or a move: name one, as `mentaldbg ls` \
+             lists them",
+        ),
+        (
+            "reports/db/store:report/var:status",
+            "`reports/db/store:report/var:status` names reports/db/store:report/var:status, a \
+             state_var, where the condition needs a node or a move: name one, as `mentaldbg ls` \
+             lists them",
+        ),
+    ];
+
+    for (text, refused) in rows {
+        assert_eq!(parsed(text, None), Err(refused.to_owned()), "{text}");
+    }
+    assert_eq!(
+        parsed(
+            "reports/worker/beh:generate-report/n:callee-s-commit-0",
+            None
+        ),
+        Ok(Condition::Node {
+            id: id("reports/worker/beh:generate-report/n:callee-s-commit-0"),
+        })
     );
 }

@@ -82,9 +82,9 @@ pub(crate) enum Command {
     Break {
         /// `<variable> = <value>`, where a row's variable comes to have the
         /// value; `<from>-><to>`, a transition of any variable, or
-        /// `<variable> <from>-><to>`, of one; a node or move ID, where a step
-        /// runs it; or `violation`, where the run ends in one. IDs as `cd`
-        /// takes them.
+        /// `<variable> <from>-><to>`, of one, quoted in a shell, as
+        /// `'DONE->RUNNING'`; a node or move ID, where a step runs it; or
+        /// `violation`, where the run ends in one. IDs as `cd` takes them.
         #[arg(required = true)]
         condition: Vec<String>,
     },
@@ -159,6 +159,14 @@ pub(crate) enum ConditionError {
     Form(String),
     /// An ID that resolves to the model's root, as typed.
     Root(String),
+    /// An ID, as typed and resolved, of a kind the form cannot take: its
+    /// record's kind, `None` with no record of its own; and the kind needed.
+    Kind {
+        text: String,
+        id: Id,
+        found: Option<String>,
+        needed: &'static str,
+    },
     Id(IndexError),
 }
 
@@ -169,13 +177,30 @@ impl fmt::Display for ConditionError {
                 f,
                 "`{text}` is no break condition: give `<variable> = <value>`, `<from>-><to>`, \
                  `<variable> <from>-><to>`, a node or move ID, or `violation`, IDs as `cd` \
-                 takes them"
+                 takes them; in a shell, quote a transition, as `'DONE->RUNNING'`, as `>` \
+                 redirects"
             ),
             ConditionError::Root(text) => write!(
                 f,
                 "`{text}` names the model's root, which a condition cannot name: name a \
                  variable, node or move under it, as `mentaldbg ls` lists them"
             ),
+            ConditionError::Kind {
+                text,
+                id,
+                found,
+                needed,
+            } => {
+                write!(f, "`{text}` names {id}, ")?;
+                match found {
+                    Some(kind) => write!(f, "a {kind}")?,
+                    None => f.write_str("an ID with no record of its own")?,
+                }
+                write!(
+                    f,
+                    ", where the condition needs {needed}: name one, as `mentaldbg ls` lists them"
+                )
+            }
             ConditionError::Id(error) => error.fmt(f),
         }
     }
@@ -187,17 +212,33 @@ impl std::error::Error for ConditionError {}
 ///
 /// # Errors
 ///
-/// Text of none of the forms, or an ID the model lacks or that is its root.
+/// Text of none of the forms, or an ID the model lacks, that is its root,
+/// or that is of a kind the form cannot take.
 pub(crate) fn condition(
     text: &str,
     index: &Index,
     focus: Option<&Id>,
 ) -> Result<Condition, ConditionError> {
     let form = || ConditionError::Form(text.to_owned());
-    let id = |text: &str| match index.resolve(focus, text) {
-        Ok(Some(id)) => Ok(id),
+    let kind = |id: &Id| index.record(id).map(|record| record.kind.as_str());
+    let id = |text: &str, needed: &'static str, takes: &dyn Fn(&Id) -> bool| match index
+        .resolve(focus, text)
+    {
+        Ok(Some(id)) if takes(&id) => Ok(id),
+        Ok(Some(id)) => Err(ConditionError::Kind {
+            text: text.to_owned(),
+            found: kind(&id).map(str::to_owned),
+            id,
+            needed,
+        }),
         Ok(None) => Err(ConditionError::Root(text.to_owned())),
         Err(error) => Err(ConditionError::Id(error)),
+    };
+    let variable = |text: &str| id(text, "a variable", &|id| kind(id) == Some("state_var"));
+    let node = |text: &str| {
+        let under_a_behavior =
+            |id: &Id| id.parent().is_some_and(|up| kind(&up) == Some("behavior"));
+        id(text, "a node or a move", &under_a_behavior)
     };
     if let Some((var, value)) = text.split_once('=') {
         let (var, value) = (var.trim(), value.trim());
@@ -205,7 +246,7 @@ pub(crate) fn condition(
             return Err(form());
         }
         return Ok(Condition::Var {
-            var: id(var)?,
+            var: variable(var)?,
             value: value.to_owned(),
         });
     }
@@ -220,11 +261,12 @@ pub(crate) fn condition(
                 to: to.to_owned(),
             })
         }
-        [word] => Ok(Condition::Node { id: id(word)? }),
+        [word] if word.ends_with('-') => Err(form()),
+        [word] => Ok(Condition::Node { id: node(word)? }),
         [var, word] => {
             let (from, to) = transition(word).ok_or_else(form)?;
             Ok(Condition::Transition {
-                var: Some(id(var)?),
+                var: Some(variable(var)?),
                 from: from.to_owned(),
                 to: to.to_owned(),
             })

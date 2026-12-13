@@ -1137,13 +1137,19 @@ fn break_breaks_and_delete_keep_the_breakpoints() {
 }
 
 /// F6: a `break` on an ID the model lacks is refused with the IDs nearest
-/// it, and one of no form with the forms; neither journals anything.
+/// it, one on an ID of the wrong kind with its kind, and one of no form
+/// with the forms; none journals anything.
 #[test]
 fn break_on_an_unknown_id_is_refused() {
     let dir = project("bug/claim");
 
     let unknown = stderr(&ran(dir.path(), &["break", "reports/wrk", "=", "DONE"])).to_owned();
     let formless = stderr(&ran(dir.path(), &["break", "DONE", "to", "RUNNING"])).to_owned();
+    let behavior = stderr(&ran(
+        dir.path(),
+        &["break", "reports/worker/beh:generate-report"],
+    ))
+    .to_owned();
 
     assert!(
         unknown
@@ -1153,6 +1159,10 @@ fn break_on_an_unknown_id_is_refused() {
     assert!(
         formless.starts_with("error: `DONE to RUNNING` is no break condition: give "),
         "{formless}"
+    );
+    assert!(
+        behavior.contains(", a behavior, where the condition needs a node or a move: "),
+        "{behavior}"
     );
     assert!(!dir.path().join(JOURNAL).exists());
 }

@@ -28,7 +28,7 @@ pub(crate) struct Indexed {
     id: Id,
     /// The record's own kind: a word, or the one key of an object; its
     /// file's name, as `behavior`, when it has none.
-    kind: String,
+    pub(crate) kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<Named>,
     #[serde(skip_serializing_if = "Option::is_none")]
