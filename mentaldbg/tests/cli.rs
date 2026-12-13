@@ -521,17 +521,26 @@ fn a_model_changed_since_open_says_to_open_again() {
 
 /// F18: the lock held past its wait: an error saying another `mentaldbg`
 /// holds it, within 7 s, for an action that only reads the session, as
-/// `where`, `choices` and `search`, and one that appends, as `flip`.
+/// `where`, `choices` and `search`, and one that appends, as `flip`. The
+/// actions wait at once, so the test lasts one wait.
 #[test]
 fn the_lock_held_past_its_wait_is_an_error() {
     let (dir, witness) = claim();
-    stdout(&ran(dir.path(), &["open", &witness]));
-    let lock = File::create(dir.path().join(".mental/session.lock")).expect("writable");
+    let path = dir.path();
+    stdout(&ran(path, &["open", &witness]));
+    let lock = File::create(path.join(".mental/session.lock")).expect("writable");
     lock.lock().expect("no one else holds the lock");
 
-    for action in ["where", "choices", "search", "flip"] {
-        let error = stderr(&ran_within(dir.path(), &[action], Duration::from_secs(7))).to_owned();
+    let outputs = thread::scope(|scope| {
+        let waiting = ["where", "choices", "search", "flip"].map(|action| {
+            let output = scope.spawn(move || ran_within(path, &[action], Duration::from_secs(7)));
+            (action, output)
+        });
+        waiting.map(|(action, output)| (action, output.join().expect("the action ran")))
+    });
 
+    for (action, output) in outputs {
+        let error = stderr(&output).to_owned();
         assert!(
             error
                 == "error: another mentaldbg holds .mental/session.lock; wait for it, or end it\n",
