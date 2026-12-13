@@ -857,4 +857,4 @@ fn outcomes_over<'a>(ladder: &'a Ladder, goal: &StepClass) -> Vec<&'a StepClass>
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

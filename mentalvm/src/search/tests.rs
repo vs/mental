@@ -1,9 +1,11 @@
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use mental_model::{Delivery, EdgeWhen, TransitionFrom};
 use proptest::prelude::*;
 
 use super::*;
+use crate::levels::tests::corpus;
 use crate::load::{ActorKind, Decision, Does};
 use crate::minimize::reproduce;
 use crate::step::tests::{
@@ -761,6 +763,39 @@ fn explored_counts_of_three_tiny_models() {
         ),
     ]
     "#);
+}
+
+/// F2: on each corpus model, from no prefix and from each witness one
+/// choice short, `explore_from` ends within T19's second, and its
+/// witnesses start with the prefix and replay to their violations; from a
+/// witness one choice short, it finds that witness's violation.
+#[test]
+fn explore_from_each_corpus_prefix_within_a_second() {
+    for (model, program, bounds) in corpus() {
+        let mut starts = vec![(Vec::new(), None)];
+        starts.extend((explore(&program, &bounds).violations.into_iter()).map(
+            |(violation, mut witness)| {
+                witness.pop();
+                (witness, Some(violation))
+            },
+        ));
+        for (prefix, violation) in starts {
+            let deadline = Instant::now() + Duration::from_secs(1);
+
+            let report = explore_from(&program, &bounds, &prefix);
+
+            let at = format!("{model} from {} choices", prefix.len());
+            assert!(Instant::now() < deadline, "{at}");
+            for (_, witness) in &report.violations {
+                assert!(witness.starts_with(&prefix), "{at}");
+            }
+            assert_witnesses(&program, &report);
+            if let Some(violation) = violation {
+                let mut found = report.violations.iter().map(|(found, _)| found);
+                assert!(found.any(|found| *found == violation), "{at}");
+            }
+        }
+    }
 }
 
 /// What a path has spent of the bounds, counted from its choices alone.

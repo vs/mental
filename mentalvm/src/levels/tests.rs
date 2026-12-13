@@ -1272,7 +1272,7 @@ fn cut_runs_name_each_instance_no_static_class_holds() {
 
 /// Each model of the corpus, as `tests/models/mod.rs` lists them,
 /// with its files and the bounds it is searched within.
-fn corpus() -> Vec<(String, Program, Bounds)> {
+pub(crate) fn corpus() -> Vec<(String, Program, Bounds)> {
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
     let mut models = Vec::new();
     for group in ["bug", "correct"] {

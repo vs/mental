@@ -59,6 +59,8 @@ pub fn transitions(m: &Program, step: &Step) -> Vec<Transition>; // as the run c
 pub struct Transition { var: Id, from: String, to: String }
 pub fn read_model(dir: &Path) -> anyhow::Result<ModelFiles>;  // the CLI's reader of .mental/  [edge: fs]
 pub fn explore(m: &Model, b: &Binding, bounds: &Bounds) -> Report;
+pub fn explore_from(m: &Program, bounds: &Bounds, prefix: &[Choice])
+    -> Report; // explore after prefix, its configurations on the path; witnesses prefix + path, not minimized
 pub(crate) fn check(m: &Program, max_depth: u32, max_configurations: u64)
     -> CheckReport; // crate-internal: explore's walk, sequential bounds
 pub fn replay(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // a verdict per choice

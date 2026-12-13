@@ -1,6 +1,7 @@
 //! The library a debugger steps a run with (F1, F2): what it shows of a
 //! configuration, the walker, the choices offered, the levels and their
-//! instances, on the claim corpus's `DONE->RUNNING` witness.
+//! instances, and search from a position, on the claim corpus's
+//! `DONE->RUNNING` witness.
 
 mod models;
 mod project;
@@ -10,9 +11,10 @@ use std::fs;
 
 use mental_model::{Definition, Id, LevelKind, TransitionFrom, Written};
 use mentalvm::{
-    ActivationView, Bounds, ChannelView, Choice, Config, Fired, Instance, PendingWrite, Program,
-    RowView, Step, Transition, Verdict, View, explore, fire, from_json, initial, instance_line,
-    instances, levels, load, offered, read_model, render, run, transitions, view,
+    ActivationView, Bounds, Cap, ChannelView, Choice, Config, Counts, Fired, Instance,
+    PendingWrite, Program, Report, RowView, Step, Transition, Verdict, View, Violation, explore,
+    explore_from, fire, from_json, initial, instance_line, instances, levels, load, offered,
+    read_model, render, reproduce, run, transitions, view,
 };
 
 fn id(text: &str) -> Id {
@@ -33,12 +35,14 @@ fn claim() -> (Program, Bounds, Vec<Choice>) {
     let bounds = models::bounds("bug/claim");
     let report = explore(&program, &bounds);
     let (_, witness) = (report.violations.into_iter())
-        .find(|(violation, _)| {
-            violation.from == Some(TransitionFrom::Value(status("DONE")))
-                && violation.to == Some(status("RUNNING"))
-        })
+        .find(|(violation, _)| is_done_to_running(violation))
         .expect("the claim's search finds the write DONE->RUNNING");
     (program, bounds, witness)
+}
+
+fn is_done_to_running(violation: &Violation) -> bool {
+    violation.from == Some(TransitionFrom::Value(status("DONE")))
+        && violation.to == Some(status("RUNNING"))
 }
 
 /// The configuration after `choices`, fired from `initial`, and the steps
@@ -327,4 +331,89 @@ fn read_model_reads_the_project_s_model() {
 
     assert_eq!(files.0, models::files("bug/claim").0);
     assert!(none.to_string().contains("run `mentalc build`"), "{none}");
+}
+
+/// F2: from no prefix, `explore_from` finds the violations `explore` finds
+/// and explores as much.
+#[test]
+fn explore_from_no_prefix_finds_what_explore_finds() {
+    let (program, bounds, _) = claim();
+    let explored = explore(&program, &bounds);
+
+    let report = explore_from(&program, &bounds, &[]);
+
+    let violations = |report: &Report| {
+        (report.violations.iter())
+            .map(|(violation, _)| violation.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(violations(&report), violations(&explored));
+    assert_eq!(report.counts, explored.counts);
+    assert_eq!(report.exceeded, explored.exceeded);
+}
+
+/// F2: from the witness's first 13 choices, `explore_from` finds the write
+/// `DONE->RUNNING` by a schedule that starts with them and replays to it.
+#[test]
+fn explore_from_step_13_finds_done_to_running() {
+    let (program, bounds, witness) = claim();
+
+    let report = explore_from(&program, &bounds, &witness[..13]);
+
+    let (violation, schedule) = (report.violations.iter())
+        .find(|(violation, _)| is_done_to_running(violation))
+        .expect("the search from step 13 finds the write DONE->RUNNING");
+    assert_eq!(schedule[..13], witness[..13]);
+    assert_eq!(reproduce(&program, schedule, &bounds, violation), Ok(()));
+}
+
+/// F2: the configuration cap counts the configurations the search from a
+/// position explores, the prefix's left out.
+#[test]
+fn explore_from_stops_at_the_configuration_cap() {
+    let (program, mut bounds, witness) = claim();
+    bounds.max_configurations = 1;
+
+    let report = explore_from(&program, &bounds, &witness[..13]);
+
+    assert_eq!(report.exceeded, Some(Cap::Configurations));
+    assert_eq!(report.counts.configurations, 1);
+}
+
+/// F2: the depth cap counts the prefix's choices: a prefix as long as the
+/// cap, or longer, ends the search before it fires a choice, and a cap one
+/// past the prefix lets it fire one.
+#[test]
+fn explore_from_a_prefix_at_and_past_the_depth_cap() {
+    let (program, mut bounds, witness) = claim();
+
+    for max_depth in [12, 13] {
+        bounds.max_depth = max_depth;
+
+        let report = explore_from(&program, &bounds, &witness[..13]);
+
+        assert_eq!(report.exceeded, Some(Cap::Depth), "{max_depth}");
+        assert_eq!(report.counts.transitions, 0, "{max_depth}");
+    }
+    bounds.max_depth = 14;
+    let report = explore_from(&program, &bounds, &witness[..13]);
+    assert_eq!(report.exceeded, Some(Cap::Depth));
+    assert_eq!(report.counts.transitions, 1);
+}
+
+/// F2: a prefix that ends the run reports its violation, the prefix as
+/// its witness, and explores nothing.
+#[test]
+fn explore_from_a_prefix_that_ends_the_run_explores_nothing() {
+    let (program, bounds, witness) = claim();
+
+    let report = explore_from(&program, &bounds, &witness);
+
+    let [(violation, schedule)] = report.violations.as_slice() else {
+        unreachable!("one violation, not {:?}", report.violations);
+    };
+    assert!(is_done_to_running(violation), "{violation:?}");
+    assert_eq!(*schedule, witness);
+    assert_eq!(report.counts, Counts::default());
+    assert_eq!(report.exceeded, None);
 }
