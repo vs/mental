@@ -246,19 +246,10 @@ fn search(
     limit: Option<usize>,
     cursor: Option<&str>,
 ) -> anyhow::Result<(String, Status)> {
-    let (program, hash) = model(dir)?;
-    let (read, session) = {
-        let _lock = locked(dir)?;
-        let entries = read_journal(dir)?;
-        (entries.len(), current(dir, &program, &hash, entries)?)
-    };
-    let mut found = session.searched(&program);
+    let (program, hash, read, mut found) = searched_now(dir)?;
     if let Some(k) = open {
         let witness = found.opened(k, hash)?;
-        let _lock = locked(dir)?;
-        let entries = read_journal(dir)?;
-        let action = opened_after_search(read, &entries, witness)?;
-        return started(dir, &program, entries, by, json, action);
+        return started_unless_moved(dir, by, json, &program, read, witness);
     }
     let listed = page(std::mem::take(&mut found.witnesses), limit, cursor)?;
     let mut again = String::from("search");
@@ -273,6 +264,36 @@ fn search(
         listed,
     };
     Ok((printed(json, &searched), Status::Success))
+}
+
+/// The model and its hash, how many entries the journal held when it was
+/// read, and the search from the position of the session they give; the
+/// lock is held while it reads, not while it searches.
+fn searched_now(dir: &Path) -> anyhow::Result<(Program, String, usize, Found)> {
+    let (program, hash) = model(dir)?;
+    let (read, session) = {
+        let _lock = locked(dir)?;
+        let entries = read_journal(dir)?;
+        (entries.len(), current(dir, &program, &hash, entries)?)
+    };
+    let found = session.searched(&program);
+    Ok((program, hash, read, found))
+}
+
+/// Starts the run of `witness`, found by a search of the journal's first
+/// `read` entries, unless the journal changed since.
+fn started_unless_moved(
+    dir: &Path,
+    by: By,
+    json: bool,
+    program: &Program,
+    read: usize,
+    witness: Opened,
+) -> anyhow::Result<(String, Status)> {
+    let _lock = locked(dir)?;
+    let entries = read_journal(dir)?;
+    let action = opened_after_search(read, &entries, witness)?;
+    started(dir, program, entries, by, json, action)
 }
 
 /// What `search` shows: how much it explored, then a page of the
@@ -776,3 +797,6 @@ fn history(listed: &Page<Entry>, since: Option<u64>, limit: Option<usize>) -> St
     }
     text
 }
+
+#[cfg(test)]
+mod tests;

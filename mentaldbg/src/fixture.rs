@@ -10,11 +10,25 @@ use mental_model::{Definition, TransitionFrom, Written};
 use mentalvm::{
     Bounds, FILES, ModelFiles, Program, Violation, explore, load, model_hash, witness_file_name,
 };
+use tempfile::TempDir;
 
 use crate::journal::Opened;
 
 const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../mentalvm/tests/corpus");
 const REPORT_JOBS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/report-jobs/model");
+
+/// A project whose `.mental/` holds the corpus model `model`, as `mentalc
+/// build` writes it.
+pub(crate) fn project(model: &str) -> TempDir {
+    let dir = TempDir::new().expect("a temporary directory can be made");
+    let mental = dir.path().join(".mental");
+    fs::create_dir_all(mental.join("model")).expect("the temporary directory is writable");
+    for file in FILES {
+        fs::copy(Path::new(CORPUS).join(model).join(file), mental.join(file))
+            .expect("a corpus model has each model file");
+    }
+    dir
+}
 
 /// The corpus model `model`, such as `bug/claim`, and its hash.
 pub(crate) fn model(model: &str) -> (Program, String) {
