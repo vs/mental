@@ -139,6 +139,23 @@ fn text_of_no_form_lists_the_forms() {
     }
 }
 
+/// F6: a transition takes one `->`: text of more, which no step could
+/// commit, is refused with the forms of a transition.
+#[test]
+fn a_transition_of_more_than_one_arrow_is_refused() {
+    for text in ["A->B->C", "var:status A->B->C", "A->->B", "->->"] {
+        assert_eq!(
+            parsed(text, Some("reports/db/store:report")),
+            Err(format!(
+                "`{text}` has more than one `->`, and a transition takes one: give \
+                 `<from>-><to>` or `<variable> <from>-><to>`, quoted in a shell, as \
+                 `'DONE->RUNNING'`"
+            )),
+            "{text}"
+        );
+    }
+}
+
 /// F6: an ID the model lacks is refused with the index's nearest IDs, and
 /// the model's root, which no condition can name, says to name an ID under
 /// it.

@@ -302,6 +302,8 @@ fn typed(
 pub(crate) enum ConditionError {
     /// Text of none of the forms.
     Form(String),
+    /// A transition of more than one `->`, which no step could commit.
+    Arrows(String),
     Id(IdError),
 }
 
@@ -315,6 +317,12 @@ impl fmt::Display for ConditionError {
                  takes them; in a shell, quote a transition, as `'DONE->RUNNING'`, as `>` \
                  redirects"
             ),
+            ConditionError::Arrows(text) => write!(
+                f,
+                "`{text}` has more than one `->`, and a transition takes one: give \
+                 `<from>-><to>` or `<variable> <from>-><to>`, quoted in a shell, as \
+                 `'DONE->RUNNING'`"
+            ),
             ConditionError::Id(error) => error.fmt(f),
         }
     }
@@ -326,8 +334,9 @@ impl std::error::Error for ConditionError {}
 ///
 /// # Errors
 ///
-/// Text of none of the forms, or an ID the model lacks, that is its root,
-/// or that is of a kind the form cannot take.
+/// Text of none of the forms, a transition of more than one `->`, or an ID
+/// the model lacks, that is its root, or that is of a kind the form cannot
+/// take.
 pub(crate) fn condition(
     text: &str,
     index: &Index,
@@ -365,7 +374,7 @@ pub(crate) fn condition(
     match words[..] {
         ["violation"] => Ok(Condition::Violation),
         [word] if word.contains("->") => {
-            let (from, to) = transition(word).ok_or_else(form)?;
+            let (from, to) = transition(text, word)?;
             Ok(Condition::Transition {
                 var: None,
                 from: from.to_owned(),
@@ -375,7 +384,7 @@ pub(crate) fn condition(
         [word] if word.ends_with('-') => Err(form()),
         [word] => Ok(Condition::Node { id: node(word)? }),
         [var, word] => {
-            let (from, to) = transition(word).ok_or_else(form)?;
+            let (from, to) = transition(text, word)?;
             Ok(Condition::Transition {
                 var: Some(variable(var)?),
                 from: from.to_owned(),
@@ -386,9 +395,15 @@ pub(crate) fn condition(
     }
 }
 
-/// The `from` and `to` of `word`, `<from>-><to>`.
-fn transition(word: &str) -> Option<(&str, &str)> {
-    (word.split_once("->")).filter(|(from, to)| !from.is_empty() && !to.is_empty())
+/// The `from` and `to` of `word`, `<from>-><to>`, a word of the condition
+/// `text`.
+fn transition<'a>(text: &str, word: &'a str) -> Result<(&'a str, &'a str), ConditionError> {
+    if word.matches("->").count() > 1 {
+        return Err(ConditionError::Arrows(text.to_owned()));
+    }
+    (word.split_once("->"))
+        .filter(|(from, to)| !from.is_empty() && !to.is_empty())
+        .ok_or_else(|| ConditionError::Form(text.to_owned()))
 }
 
 /// The page of `items` from `cursor`, the index of its first item as
