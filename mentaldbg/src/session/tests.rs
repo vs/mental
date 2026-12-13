@@ -1109,27 +1109,70 @@ fn run_of(program: &Program, schedule: &[Choice]) -> mentalvm::Replayed {
 }
 
 /// F7: `flip` forks as `choose` of the first choice offered other than
-/// the run's own; a fork's moves go by the forked run's instances.
+/// the run's own: at 7, where more than one other is offered, the first.
 #[test]
 fn flip_takes_the_first_other_choice() {
-    let (program, at_11) = after([Action::Goto { step: 11 }]).unwrap();
-    let first_other = (at_11.offers(&program).unwrap().into_iter())
-        .find(|offer| !offer.own)
-        .unwrap();
+    let (program, at_7) = after([Action::Goto { step: 7 }]).unwrap();
+    let others: Vec<Offer> = (at_7.offers(&program).unwrap().into_iter())
+        .filter(|offer| !offer.own)
+        .collect();
+    assert!(others.len() >= 2, "{others:?}");
 
-    let (_, flipped) = after([Action::Goto { step: 11 }, FLIP]).unwrap();
+    let (_, flipped) = after([Action::Goto { step: 7 }, FLIP]).unwrap();
     let (_, chosen) = after([
-        Action::Goto { step: 11 },
+        Action::Goto { step: 7 },
         Action::Choose {
-            k: first_other.number,
+            k: others[0].number,
         },
     ])
     .unwrap();
 
     let (flipped, chosen) = (flipped.run.unwrap(), chosen.run.unwrap());
-    assert_eq!(flipped.steps[11].choice, first_other.choice);
+    assert_eq!(flipped.steps[7].choice, others[0].choice);
     assert_eq!((flipped.name, flipped.steps), (chosen.name, chosen.steps));
-    assert_eq!(flipped.ladder.len(), chosen.ladder.len());
+}
+
+/// F7: a fork's moves and breakpoints go by the forked run's own
+/// instances: every move, at every level and position, lands where it
+/// lands on an `open` of the fork's schedule.
+#[test]
+fn a_fork_moves_by_its_own_instances() {
+    let (program, flipped) = after([Action::Goto { step: 11 }, FLIP]).unwrap();
+    let forked = flipped.run.unwrap();
+    let (_, opened) = claim();
+    let schedule = (forked.steps.iter()).map(|step| step.choice.clone());
+    let reopened = Opened {
+        schedule: schedule.collect(),
+        ..opened
+    };
+    let reopened = fold(&program, vec![entry(1, Action::Open(reopened))])
+        .unwrap()
+        .run
+        .unwrap();
+    let breaks = [Condition::Node {
+        id: Id::parse(COMMIT_0).unwrap(),
+    }];
+
+    for level in ladder(&program) {
+        for position in 0..=forked.steps.len() {
+            for action in [
+                NEXT,
+                STEP,
+                FINISH,
+                BACK_NEXT,
+                BACK_STEP,
+                BACK_FINISH,
+                CONTINUE,
+                BACK_CONTINUE,
+            ] {
+                assert_eq!(
+                    land(&program, &forked, position, level, &breaks, &action).unwrap(),
+                    land(&program, &reopened, position, level, &breaks, &action).unwrap(),
+                    "{action:?} at {position} at the {level} level"
+                );
+            }
+        }
+    }
 }
 
 /// F7: the breakpoints and the focus carry over a fork.
@@ -1201,8 +1244,9 @@ fn choose_past_the_list_lists_them() {
         assert_eq!(
             error,
             format!(
-                "there is no choice {k} for step 12: {}; choose one by its number",
-                listed.join("; ")
+                "there is no choice {k} for step 12: choose one by its number, as `mentaldbg \
+                 choices` lists them:\n{}",
+                listed.join("\n")
             )
         );
     }
@@ -1289,4 +1333,29 @@ fn a_fork_may_land_on_a_violation() {
 
     assert_eq!(session.position, 19);
     assert!(session.at_violation());
+}
+
+/// F7: an offer that comes back to a configuration the run passed shows
+/// the zero-time cycle firing it ends the run in, as the run's own step
+/// does: at 1 of the zero-time-cycle witness, the run's own offer is the
+/// line `where` shows at 2 at the effect level.
+#[test]
+fn an_offer_that_closes_a_zero_time_cycle_says_so() {
+    let (program, opened) = witness("bug/zero-time-cycle");
+    let entries = vec![
+        entry(1, Action::Open(opened)),
+        entry(2, Action::Level(Level::Effect)),
+        entry(3, Action::Goto { step: 1 }),
+    ];
+    let at_1 = fold(&program, entries.clone()).unwrap();
+    let at_2 = fold(&program, [entries, vec![entry(4, NEXT)]].concat()).unwrap();
+    assert_eq!(at_2.position, 2);
+
+    let own = (at_1.offers(&program).unwrap().into_iter())
+        .find(|offer| offer.own)
+        .unwrap();
+
+    let place = at_2.whereabouts(&program).unwrap();
+    assert!(own.line.contains("zero-time cycle"), "{}", own.line);
+    assert_eq!(format!("{}\n", own.line), place.shown);
 }

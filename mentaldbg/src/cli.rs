@@ -21,7 +21,7 @@ use serde::Serialize;
 use crate::command::{Command, Page, StateArgs, condition, page, resolve_store, state};
 use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
-use crate::session::{Moved, Place, Session, fold, set_up};
+use crate::session::{Moved, Offer, Place, Session, fold, set_up};
 
 const MODEL: &str = ".mental/model";
 const ANCHORS: &str = ".mental/anchors.jsonl";
@@ -291,32 +291,54 @@ fn choices(
     let _lock = locked(dir)?;
     let session = current(dir, &program, &hash, read_journal(dir)?)?;
     let listed = page(session.offers(&program)?, limit, cursor)?;
-    let text = if json {
-        serde_json::to_string(&listed).expect("a page of choices serializes") + "\n"
-    } else {
-        let run = (session.run.as_ref()).expect("the action checked that a run is open");
-        let position = session.position;
-        let mut text = format!(
-            "choices for step {}, after step {position} of {}:\n",
-            position + 1,
-            run.steps.len()
-        );
-        for offer in &listed.items {
-            let _ = writeln!(text, "{offer}");
-        }
-        let mut again = String::from("choices");
-        if let Some(limit) = limit {
-            let _ = write!(again, " --limit {limit}");
-        }
-        if let Some(cursor) = &listed.cursor {
-            let _ = writeln!(
-                text,
-                "more choices remain: list them with {again} --cursor {cursor}"
-            );
-        }
-        text
+    let run = (session.run.as_ref()).expect("the action checked that a run is open");
+    let mut again = String::from("choices");
+    if let Some(limit) = limit {
+        let _ = write!(again, " --limit {limit}");
+    }
+    let choices = Choices {
+        position: session.position,
+        length: run.steps.len(),
+        more: (listed.cursor.as_ref())
+            .map(|cursor| format!("more choices remain: list them with {again} --cursor {cursor}")),
+        listed,
     };
-    Ok((text, Status::Success))
+    Ok((printed(json, &choices), Status::Success))
+}
+
+/// What `choices` shows: a page of the choices for the step after the
+/// position.
+#[derive(Serialize)]
+struct Choices {
+    position: usize,
+    /// The run's steps.
+    length: usize,
+    #[serde(flatten)]
+    listed: Page<Offer>,
+    /// Where to go on, when more remain.
+    #[serde(skip)]
+    more: Option<String>,
+}
+
+impl fmt::Display for Choices {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Choices {
+            position,
+            length,
+            listed,
+            more,
+        } = self;
+        let step = position + 1;
+        let header = format!("choices for step {step}, after step {position} of {length}:");
+        writeln!(f, "{header}")?;
+        for offer in &listed.items {
+            writeln!(f, "{offer}")?;
+        }
+        if let Some(more) = more {
+            writeln!(f, "{more}")?;
+        }
+        Ok(())
+    }
 }
 
 /// Shows the record of `id`, or of the focus.
@@ -552,7 +574,7 @@ fn path(id: Option<&Id>) -> String {
 fn printed(json: bool, shown: &(impl Serialize + fmt::Display)) -> String {
     if json {
         serde_json::to_string(shown)
-            .expect("a place, a move, a focus, a record, the breakpoints, a deleted one or a state serialize: they hold text, numbers, IDs and maps keyed by IDs")
+            .expect("a place, a move, a focus, a record, the breakpoints, a deleted one, a state or choices serialize: they hold text, numbers, IDs and maps keyed by IDs")
             + "\n"
     } else {
         shown.to_string()

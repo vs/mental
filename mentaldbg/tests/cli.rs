@@ -1330,9 +1330,20 @@ fn choices_lists_and_choose_and_flip_fork_the_run() {
             lines[0], lines[1]
         )
     );
+    assert_eq!(
+        stdout(&ran(
+            dir.path(),
+            &["choices", "--limit", "1", "--cursor", "1"]
+        )),
+        format!("{}\n{}\n", lines[0], lines[2])
+    );
     let json: serde_json::Value =
         serde_json::from_str(stdout(&ran(dir.path(), &["choices", "--json"])))
             .expect("`choices --json` prints JSON");
+    assert_eq!(
+        (&json["position"], &json["length"]),
+        (&11.into(), &19.into())
+    );
     assert_eq!(json["items"][0]["number"], 1);
     assert_eq!(json["items"][0]["own"], true);
     assert_eq!(json["items"][1]["own"], false);
@@ -1341,9 +1352,13 @@ fn choices_lists_and_choose_and_flip_fork_the_run() {
         lines[2].strip_prefix("2: ")
     );
     let error = stderr(&ran(dir.path(), &["choose", "3"])).to_owned();
-    assert!(
-        error.starts_with("error: there is no choice 3 for step 12: 1 (the run's): 12 "),
-        "{error}"
+    assert_eq!(
+        error,
+        format!(
+            "error: there is no choice 3 for step 12: choose one by its number, as `mentaldbg \
+             choices` lists them:\n{}\n{}\n",
+            lines[1], lines[2]
+        )
     );
     assert_eq!(journal(dir.path()), before);
 

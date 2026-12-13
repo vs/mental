@@ -8,8 +8,8 @@ use std::fmt;
 use clap::ValueEnum;
 use mental_model::{Id, LevelKind};
 use mentalvm::{
-    Bounds, Choice, Config, Fired, Instance, LoadError, Outcome, Program, Step, Verdict, ending,
-    fire, instance_line, instances, levels, offered, render, run, transitions, view,
+    Bounds, Choice, Config, Event, Fired, Instance, LoadError, Outcome, Program, Step, Verdict,
+    ending, fire, instance_line, instances, levels, offered, render, run, transitions, view,
 };
 use serde::Serialize;
 
@@ -55,7 +55,10 @@ impl Run {
     }
 
     /// The choices the bounds offer for the step after `position`, as
-    /// `choices` lists them, each with the trace line firing it prints.
+    /// `choices` lists them, each with the trace line firing it prints: one
+    /// that comes back to a configuration the run passed closes a zero-time
+    /// cycle, as `mentalvm run` marks it, the run's configurations to
+    /// `position` being all it passed.
     ///
     /// # Errors
     ///
@@ -74,7 +77,15 @@ impl Run {
         let offers = (1..).zip(offered(program, &self.bounds, config));
         Ok(offers
             .map(|(number, choice)| {
-                let (Fired::Next(_, step) | Fired::End(_, step)) = fire(program, config, &choice);
+                let step = match fire(program, config, &choice) {
+                    Fired::Next(next, mut step) => {
+                        if self.configs[..=position].contains(&next) {
+                            step.events.push(Event::Outcome(Outcome::ZeroTimeCycle));
+                        }
+                        step
+                    }
+                    Fired::End(_, step) => step,
+                };
                 let fired = [&self.steps[..position], &[step]].concat();
                 let trace = render(program, &fired);
                 Offer {
@@ -289,11 +300,11 @@ impl fmt::Display for SessionError {
             ),
             SessionError::NoChoice { k, step, offers } => {
                 write!(f, "there is no choice {k} for step {step}: ")?;
-                for (index, offer) in offers.iter().enumerate() {
-                    let separator = if index == 0 { "" } else { "; " };
-                    write!(f, "{separator}{offer}")?;
+                f.write_str("choose one by its number, as `mentaldbg choices` lists them:")?;
+                for offer in offers {
+                    write!(f, "\n{offer}")?;
                 }
-                f.write_str("; choose one by its number")
+                Ok(())
             }
             SessionError::OnlyOwn { step } => write!(
                 f,
