@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use mentaldbg::{By, Cli, execute};
+use mentaldbg::{By, Cli, Status, execute};
 use project::{project, ran, ran_within, searched};
 
 const JOURNAL: &str = ".mental/session.jsonl";
@@ -219,7 +219,7 @@ impl Write for Closed {
 
 /// `mentaldbg history` of three entries, printing to an output that fails
 /// every write with `kind`.
-fn history_printing_to(kind: io::ErrorKind) -> anyhow::Result<()> {
+fn history_printing_to(kind: io::ErrorKind) -> anyhow::Result<Status> {
     let dir = session(GOOD);
     let cli = Cli::try_parse_from(["mentaldbg", "history"]).expect("`history` parses");
     execute(&cli, dir.path(), By::Person, &mut Closed(kind))
@@ -227,7 +227,10 @@ fn history_printing_to(kind: io::ErrorKind) -> anyhow::Result<()> {
 
 #[test]
 fn a_reader_that_quits_is_no_failure() {
-    history_printing_to(io::ErrorKind::BrokenPipe).unwrap();
+    assert_eq!(
+        history_printing_to(io::ErrorKind::BrokenPipe).unwrap(),
+        Status::Success
+    );
 }
 
 #[test]
@@ -472,7 +475,12 @@ fn a_model_changed_since_open_says_to_open_again() {
     let text = fs::read_to_string(&entity).expect("reads");
     fs::write(&entity, text.replace("Report API", "Report service")).expect("writable");
 
-    for action in [&["where"][..], &["level", "goal"]] {
+    for action in [
+        &["where"][..],
+        &["level", "goal"],
+        &["next"],
+        &["goto", "3"],
+    ] {
         let error = stderr(&ran(dir.path(), action)).to_owned();
         assert!(
             error.starts_with(&format!(
@@ -596,4 +604,103 @@ fn a_torn_last_line_is_refused_and_left_as_it_was() {
         "{error}"
     );
     assert_eq!(fs::read(&path).expect("reads"), torn);
+}
+
+/// The exit code of `output`, and what it printed to stdout.
+fn exited(output: &Output) -> (Option<i32>, String) {
+    let printed = String::from_utf8(output.stdout.clone()).expect("mentaldbg prints UTF-8");
+    (output.status.code(), printed)
+}
+
+/// F5, exit codes: a move that lands on the step that ends the run in a
+/// violation exits 1, and shows where it landed; one that lands before it
+/// exits 0.
+#[test]
+fn moving_onto_the_violation_exits_1() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+
+    let (code, landed) = exited(&ran(dir.path(), &["goto", "19"]));
+    assert_eq!(code, Some(1), "{landed}");
+    assert_eq!(landed, stdout(&ran(dir.path(), &["where"])));
+    assert!(
+        landed.starts_with(&format!("{witness}: step 19 of 19 at the outcome level\n")),
+        "{landed}"
+    );
+
+    let (code, landed) = exited(&ran(dir.path(), &["goto", "18"]));
+    assert_eq!(code, Some(0), "{landed}");
+    assert!(landed.contains("step 18 of 19"), "{landed}");
+    assert_eq!(journal(dir.path()).lines().count(), 3);
+}
+
+/// Review focus 5: `goto` past the run's end is an error that gives the
+/// range of steps, and journals nothing.
+#[test]
+fn goto_past_the_end_is_refused_and_not_journaled() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let before = journal(dir.path());
+
+    assert_eq!(
+        stderr(&ran(dir.path(), &["goto", "20"])),
+        "error: the run has no step 20: go to a step from 0 to 19\n"
+    );
+    assert_eq!(journal(dir.path()), before);
+}
+
+/// F5: a move with nowhere to go says so, exits 0 even at the violation's
+/// step, and journals nothing.
+#[test]
+fn next_at_the_end_says_so_and_journals_nothing() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    assert_eq!(exited(&ran(dir.path(), &["goto", "19"])).0, Some(1));
+    let before = journal(dir.path());
+
+    assert_eq!(
+        stdout(&ran(dir.path(), &["next"])),
+        "already at step 19 of 19\n"
+    );
+    assert_eq!(
+        stdout(&ran(dir.path(), &["next", "--json"])),
+        "{\"already\":{\"position\":19,\"length\":19}}\n"
+    );
+    assert_eq!(journal(dir.path()), before);
+}
+
+/// F3, F5: each move is journaled under its name by the one who took it,
+/// and shows where it landed, as JSON with `--json` as `where --json`
+/// shows it.
+#[test]
+fn each_move_is_journaled_and_shows_where_it_landed() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let moves = [
+        (&["level", "move"][..], "{\"level\":\"move\"}"),
+        (&["next"], "{\"next\":{}}"),
+        (&["step"], "{\"step\":{}}"),
+        (&["back-next"], "{\"back-next\":{}}"),
+        (&["back-step"], "{\"back-step\":{}}"),
+        (&["finish"], "{\"finish\":{}}"),
+        (&["back-finish"], "{\"back-finish\":{}}"),
+        (&["goto", "13", "--json"], "{\"goto\":{\"step\":13}}"),
+    ];
+
+    for (seq, (args, _)) in (2..).zip(moves) {
+        let landed = stdout(&ran(dir.path(), args)).to_owned();
+        let place = if args.contains(&"--json") {
+            stdout(&ran(dir.path(), &["where", "--json"])).to_owned()
+        } else {
+            stdout(&ran(dir.path(), &["where"])).to_owned()
+        };
+        assert_eq!(landed, place, "seq {seq}, {args:?}");
+    }
+
+    let listed = stdout(&ran(dir.path(), &["history", "--since", "1"])).to_owned();
+    let expected: Vec<String> = (2..)
+        .zip(moves)
+        .map(|(seq, (_, action))| format!("{seq} person {action}"))
+        .collect();
+    assert_eq!(listed.lines().collect::<Vec<_>>(), expected);
 }

@@ -3,7 +3,7 @@
 //! edge: each action reads the model, then holds the lock
 //! `.mental/session.lock` while it reads the journal, computes and appends.
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::Path;
@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, bail};
 use clap::Parser;
 use mentalvm::{Program, from_json, load, model_hash, read_model};
+use serde::Serialize;
 
 use crate::command::{Command, Page, page};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
-use crate::session::{Place, Session, fold};
+use crate::session::{Moved, Place, Session, fold};
 
 const JOURNAL: &str = ".mental/session.jsonl";
 const LOCK: &str = ".mental/session.lock";
@@ -37,6 +38,26 @@ pub struct Cli {
     json: bool,
 }
 
+/// How an action that ran ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// Done: exit code 0.
+    Success,
+    /// A move landed on the step that ends the run in a violation: exit
+    /// code 1.
+    Failure,
+}
+
+impl Status {
+    #[must_use]
+    pub fn code(self) -> u8 {
+        match self {
+            Status::Success => 0,
+            Status::Failure => 1,
+        }
+    }
+}
+
 /// Runs the action `cli` names in the project at `dir`, taken by `by`,
 /// writing what it prints to `out`; a reader that quits early is no
 /// failure.
@@ -47,14 +68,15 @@ pub struct Cli {
 /// or that does not replay on the model; the lock held past its wait; a
 /// journal that cannot be read, does not parse or cannot be appended to; no
 /// session, or a model changed since its `open`; a level the model lacks; a
-/// listing's bad limit or cursor; or output that cannot be written.
+/// `goto` past the run's end; a listing's bad limit or cursor; or output
+/// that cannot be written.
 ///
 /// # Panics
 ///
 /// When an entry or a place does not serialize, or an action that checked
 /// that a run is open finds none: a bug.
-pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Result<()> {
-    let text = match &cli.command {
+pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Result<Status> {
+    let (text, status) = match &cli.command {
         Command::History {
             since,
             limit,
@@ -65,11 +87,12 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
                 .filter(|entry| since.is_none_or(|since| entry.seq > since))
                 .collect();
             let listed = page(after, *limit, cursor.as_deref())?;
-            if cli.json {
+            let text = if cli.json {
                 serde_json::to_string(&listed).expect("a page of entries serializes") + "\n"
             } else {
                 history(&listed, *since, *limit)
-            }
+            };
+            (text, Status::Success)
         }
         Command::Open { path } => {
             let (program, hash) = model(dir)?;
@@ -80,13 +103,19 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
             entries.push(entry.clone());
             let session = fold(&program, entries)?;
             append(dir, &entry)?;
-            printed(cli.json, &place(&session, &program))
+            (
+                printed(cli.json, &place(&session, &program)),
+                Status::Success,
+            )
         }
         Command::Where => {
             let (program, hash) = model(dir)?;
             let _lock = locked(dir)?;
             let session = current(dir, &program, &hash, read_journal(dir)?)?;
-            printed(cli.json, &place(&session, &program))
+            (
+                printed(cli.json, &place(&session, &program)),
+                Status::Success,
+            )
         }
         Command::Level { level } => {
             let (program, hash) = model(dir)?;
@@ -94,17 +123,51 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
             let entries = read_journal(dir)?;
             let entry = next(&entries, by, Action::Level(*level));
             let mut session = current(dir, &program, &hash, entries)?;
-            session.apply(&program, entry.clone())?;
+            session.apply(&program, &entry)?;
             append(dir, &entry)?;
-            printed(cli.json, &place(&session, &program))
+            (
+                printed(cli.json, &place(&session, &program)),
+                Status::Success,
+            )
         }
+        Command::Next => moving(dir, by, cli.json, Action::Next {})?,
+        Command::Step => moving(dir, by, cli.json, Action::Step {})?,
+        Command::Finish => moving(dir, by, cli.json, Action::Finish {})?,
+        Command::BackNext => moving(dir, by, cli.json, Action::BackNext {})?,
+        Command::BackStep => moving(dir, by, cli.json, Action::BackStep {})?,
+        Command::BackFinish => moving(dir, by, cli.json, Action::BackFinish {})?,
+        Command::Goto { step } => moving(dir, by, cli.json, Action::Goto { step: *step })?,
     };
     match out.write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
             Err(error).context("cannot write the output")
         }
-        Ok(()) | Err(_) => Ok(()),
+        Ok(()) | Err(_) => Ok(status),
     }
+}
+
+/// Takes the move `action` by `by` and shows where it landed, journaling
+/// it only when it changes the position or the level; a landing on the
+/// step that ends the run in a violation fails.
+fn moving(dir: &Path, by: By, json: bool, action: Action) -> anyhow::Result<(String, Status)> {
+    let (program, hash) = model(dir)?;
+    let _lock = locked(dir)?;
+    let entries = read_journal(dir)?;
+    let entry = next(&entries, by, action);
+    let mut session = current(dir, &program, &hash, entries)?;
+    let moved = session.moved(&program, &entry)?;
+    let status = match moved {
+        Moved::Already { .. } => Status::Success,
+        Moved::To(_) => {
+            append(dir, &entry)?;
+            if session.at_violation() {
+                Status::Failure
+            } else {
+                Status::Success
+            }
+        }
+    };
+    Ok((printed(json, &moved), status))
 }
 
 /// The model `mentalc build` wrote to `dir`, loaded, and its hash.
@@ -192,7 +255,7 @@ fn current(
 ) -> anyhow::Result<Session> {
     let last_open = (entries.iter().rev()).find_map(|entry| match &entry.action {
         Action::Open(opened) => Some(opened),
-        Action::Level(_) => None,
+        _ => None,
     });
     if let Some(opened) = last_open
         && opened.model != model
@@ -241,11 +304,13 @@ fn place(session: &Session, program: &Program) -> Place {
     (session.whereabouts(program)).expect("the action checked that a run is open")
 }
 
-fn printed(json: bool, place: &Place) -> String {
+fn printed(json: bool, shown: &(impl Serialize + fmt::Display)) -> String {
     if json {
-        serde_json::to_string(place).expect("a place serializes: it holds text and numbers") + "\n"
+        serde_json::to_string(shown)
+            .expect("a place or a move serializes: it holds text and numbers")
+            + "\n"
     } else {
-        place.to_string()
+        shown.to_string()
     }
 }
 

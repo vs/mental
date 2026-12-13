@@ -1,5 +1,6 @@
 //! `mentaldbg`: parses the arguments, runs the action in the current
-//! directory, and reports a failure of the tool itself with exit code 2.
+//! directory, exits 1 when a move lands on the step that ends the run in a
+//! violation, and reports a failure of the tool itself with exit code 2.
 
 use std::io;
 use std::process::ExitCode;
@@ -15,7 +16,7 @@ fn main() -> ExitCode {
             mentaldbg::execute(&Cli::parse(), &dir, By::Person, &mut io::stdout().lock())
         });
     match ran {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => ExitCode::from(status.code()),
         Err(error) => {
             eprintln!("error: {error:#}");
             ExitCode::from(2)

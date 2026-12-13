@@ -353,6 +353,8 @@ The summary must agree with the full graph; a check enforces it.
 
 **Position.** The step of the open run a session stands at, from 0, before anything has fired, to the run's length. *Example:* "step 19 of 19" on the duplicate-claim witness is the illegal write `DONE->RUNNING`.
 
+**Instance (at a level).** The one step at a level that a run's lower steps make up: a goal instance, an activation or a move instance, named as folding keys it (`g1`, `a3`, `a3.2`); at the effect level each step is its own. It completes at its last step in the run, and `mentaldbg`'s moves go from completion to completion. *Example:* on the duplicate-claim witness, activation `a3` holds steps 10 to 18 and completes at 18; step 7, a redelivery, is in no activation. Not to be confused with an entity's instance under *Type and instance*.
+
 **Focus.** What is currently selected in a session: an entity, a step, a field. The focus is what the agent receives as context.
 
 **View state.** Everything about how a run is shown and nothing about what it computes: zoom, collapsed parts, pins, the active lens. View state never changes a model or a run.

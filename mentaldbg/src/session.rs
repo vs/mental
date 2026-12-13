@@ -1,13 +1,14 @@
 //! The session: the run, the position and the level, a fold of the
 //! journal's entries, never stored. Pure.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use clap::ValueEnum;
 use mental_model::LevelKind;
 use mentalvm::{
-    Bounds, Config, LoadError, Program, Step, Verdict, instance_line, instances, levels, offered,
-    render, run,
+    Bounds, Config, LoadError, Outcome, Program, Step, Verdict, instance_line, instances, levels,
+    offered, render, run,
 };
 use serde::Serialize;
 
@@ -31,6 +32,74 @@ pub(crate) struct Run {
     /// The configuration after each number of steps, from 0; none after a
     /// step that ends the run.
     pub(crate) configs: Vec<Config>,
+    /// How the run ends: at its last step, or after it for a normal end or
+    /// the depth cap.
+    pub(crate) outcome: Outcome,
+    /// The levels the model has, from the top, then the effect level. Found
+    /// once per `open`, as each move reads them.
+    ladder: Vec<Rung>,
+}
+
+/// One level of a run, as moving reads it.
+#[derive(Debug)]
+struct Rung {
+    level: Level,
+    /// The instance holding each step, by name; `None` for a step none
+    /// holds.
+    holders: Vec<Option<String>>,
+    /// The steps, from 1, where an instance completes, in order: the last
+    /// step each holds.
+    completions: Vec<usize>,
+}
+
+impl Rung {
+    fn new(level: Level, holders: Vec<Option<String>>) -> Rung {
+        let mut completed = HashSet::new();
+        let mut completions: Vec<usize> = (0..holders.len())
+            .rev()
+            .filter(|&index| {
+                holders[index]
+                    .as_ref()
+                    .is_some_and(|name| completed.insert(name))
+            })
+            .map(|index| index + 1)
+            .collect();
+        completions.reverse();
+        Rung {
+            level,
+            holders,
+            completions,
+        }
+    }
+
+    /// The first completion after `position`; the run's end, `end`, when
+    /// none.
+    fn after(&self, position: usize, end: usize) -> usize {
+        (self.completions.iter().copied())
+            .find(|&step| step > position)
+            .unwrap_or(end)
+    }
+
+    /// The last completion before `position`; 0 when none.
+    fn before(&self, position: usize) -> usize {
+        (self.completions.iter().copied().rev())
+            .find(|&step| step < position)
+            .unwrap_or(0)
+    }
+
+    /// The steps, from 1, of the instance holding the position's step:
+    /// its first and its last; none at 0 or at a step no instance holds.
+    fn holding(&self, position: usize) -> Option<(usize, usize)> {
+        let name = position
+            .checked_sub(1)
+            .and_then(|index| self.holders[index].as_ref())?;
+        let held = |index: &usize| self.holders[*index].as_ref() == Some(name);
+        let mut steps = (0..self.holders.len()).filter(held);
+        let first = steps
+            .next()
+            .expect("the instance holds the position's step");
+        Some((first + 1, steps.next_back().unwrap_or(first) + 1))
+    }
 }
 
 #[derive(Debug)]
@@ -42,6 +111,8 @@ pub(crate) enum SessionError {
         name: String,
         verdicts: Vec<Verdict>,
     },
+    /// A `goto` past the run's end.
+    Past { step: usize, length: usize },
 }
 
 impl fmt::Display for SessionError {
@@ -65,6 +136,10 @@ impl fmt::Display for SessionError {
                     verdicts.len()
                 )
             }
+            SessionError::Past { step, length } => write!(
+                f,
+                "the run has no step {step}: go to a step from 0 to {length}"
+            ),
         }
     }
 }
@@ -86,31 +161,67 @@ pub(crate) fn fold(program: &Program, entries: Vec<Entry>) -> Result<Session, Se
         level: top(program),
     };
     for entry in entries.into_iter().skip(last_open.unwrap_or(0)) {
-        session.apply(program, entry)?;
+        session.apply(program, &entry)?;
     }
     Ok(session)
 }
 
 impl Session {
-    /// Takes the action of `entry`.
+    /// Takes the action of `entry`. An action before the first `open`,
+    /// which only a hand-edited journal holds, changes nothing.
     ///
     /// # Errors
     ///
-    /// An `open` of a run whose choices do not all replay as matched, or a
-    /// level the model lacks.
-    pub(crate) fn apply(&mut self, program: &Program, entry: Entry) -> Result<(), SessionError> {
-        match entry.action {
-            Action::Open(opened) => {
-                self.run = Some(replayed(program, opened)?);
-                self.position = 0;
-                self.level = top(program);
-            }
-            Action::Level(level) => {
-                has(program, level).map_err(SessionError::Level)?;
-                self.level = level;
-            }
+    /// An `open` of a run whose choices do not all replay as matched, a
+    /// level the model lacks, or a `goto` past the run's end.
+    pub(crate) fn apply(&mut self, program: &Program, entry: &Entry) -> Result<(), SessionError> {
+        if let Action::Open(opened) = &entry.action {
+            self.run = Some(replayed(program, opened)?);
+        }
+        if let Some(run) = &self.run {
+            (self.position, self.level) =
+                land(program, run, self.position, self.level, &entry.action)?;
         }
         Ok(())
+    }
+
+    /// Takes the move of `entry` on a session with a run open, as `apply`
+    /// does, and says where it landed; a move that changes neither the
+    /// position nor the level is `Moved::Already`, which is not journaled.
+    ///
+    /// # Errors
+    ///
+    /// A `goto` past the run's end.
+    ///
+    /// # Panics
+    ///
+    /// When no run is open: the edge checks that one is before a move.
+    pub(crate) fn moved(
+        &mut self,
+        program: &Program,
+        entry: &Entry,
+    ) -> Result<Moved, SessionError> {
+        let before = (self.position, self.level);
+        self.apply(program, entry)?;
+        let place = (self.whereabouts(program)).expect("a move is taken on an open run");
+        Ok(if (self.position, self.level) == before {
+            Moved::Already {
+                position: place.position,
+                length: place.length,
+            }
+        } else {
+            Moved::To(place)
+        })
+    }
+
+    /// Whether the position is the step that ends the run in a violation:
+    /// a model gap, a deadlock, an illegal write or a zero-time cycle, as
+    /// `mentalvm` counts them; not a normal end or a cap.
+    pub(crate) fn at_violation(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| {
+            self.position == run.steps.len()
+                && !matches!(run.outcome, Outcome::Normal | Outcome::BoundExceeded { .. })
+        })
     }
 
     /// Where the session stands: at 0, the first choice offered; else the
@@ -180,31 +291,140 @@ impl fmt::Display for Place {
     }
 }
 
-/// `opened`'s schedule replayed on `program`, as `mentalvm run` follows it.
-fn replayed(program: &Program, opened: Opened) -> Result<Run, SessionError> {
-    let replayed = run(program, &opened.schedule, &opened.bounds);
-    if (replayed.verdicts.iter()).any(|verdict| *verdict != Verdict::Matched) {
-        return Err(SessionError::Unmatched {
-            name: opened.name,
-            verdicts: replayed.verdicts,
-        });
+/// What a move shows.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Moved {
+    /// The move changed neither the position nor the level, such as `next`
+    /// at the run's end.
+    Already { position: usize, length: usize },
+    /// Where it landed, as `where` shows it.
+    #[serde(untagged)]
+    To(Place),
+}
+
+impl fmt::Display for Moved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Moved::Already { position, length } => {
+                writeln!(f, "already at step {position} of {length}")
+            }
+            Moved::To(place) => place.fmt(f),
+        }
     }
-    Ok(Run {
-        name: opened.name,
-        bounds: opened.bounds,
-        steps: replayed.steps,
-        configs: replayed.configs,
+}
+
+/// Where `action` takes a session at `position` and `level` on `run`, a
+/// run of `program`. A move goes by where the instances at a level
+/// complete, over the whole run, as the feature spec's table says; a step
+/// no instance at the level holds, a redelivery, is passed over. Moving up
+/// or down skips the levels the model lacks; up from the top stays there,
+/// down from the effect level too.
+///
+/// # Errors
+///
+/// A level the model lacks, or a `goto` past the run's end.
+pub(crate) fn land(
+    program: &Program,
+    run: &Run,
+    position: usize,
+    level: Level,
+    action: &Action,
+) -> Result<(usize, Level), SessionError> {
+    let end = run.steps.len();
+    let at = (run.ladder.iter())
+        .position(|rung| rung.level == level)
+        .expect("the session's level is one the model has, as `has` checks a level change");
+    let here = &run.ladder[at];
+    let below = run.ladder.get(at + 1).unwrap_or(here);
+    let above = at.checked_sub(1).map(|up| &run.ladder[up]);
+    Ok(match action {
+        Action::Open(_) => (0, run.ladder[0].level),
+        Action::Level(to) => {
+            has(program, *to).map_err(SessionError::Level)?;
+            (position, *to)
+        }
+        Action::Next {} => (here.after(position, end), level),
+        Action::Step {} => (below.after(position, end), below.level),
+        Action::Finish {} => match above {
+            None => (end, level),
+            Some(above) => {
+                let completes = (above.holding(position))
+                    .map(|(_, last)| last)
+                    .filter(|&last| last > position);
+                let landing = completes.unwrap_or_else(|| above.after(position, end));
+                (landing, above.level)
+            }
+        },
+        Action::BackNext {} => (here.before(position), level),
+        Action::BackStep {} => (below.before(position), below.level),
+        Action::BackFinish {} => match above {
+            None => (0, level),
+            Some(above) => {
+                let starts = (above.holding(position)).map(|(first, _)| first - 1);
+                let landing = starts.unwrap_or_else(|| above.before(position));
+                (landing, above.level)
+            }
+        },
+        Action::Goto { step } if *step > end => {
+            return Err(SessionError::Past {
+                step: *step,
+                length: end,
+            });
+        }
+        Action::Goto { step } => (*step, level),
     })
 }
 
-/// The highest level `program` has, the first `levels` gives: the effect
-/// level, of no kind, when it gives none, for a model `mentalc build` found
-/// no level in.
-fn top(program: &Program) -> Level {
-    let first = levels(program).first().copied();
+/// `opened`'s schedule replayed on `program`, as `mentalvm run` follows it.
+fn replayed(program: &Program, opened: &Opened) -> Result<Run, SessionError> {
+    let replayed = run(program, &opened.schedule, &opened.bounds);
+    if (replayed.verdicts.iter()).any(|verdict| *verdict != Verdict::Matched) {
+        return Err(SessionError::Unmatched {
+            name: opened.name.clone(),
+            verdicts: replayed.verdicts,
+        });
+    }
+    let steps = replayed.steps;
+    let ladder = (ladder(program).into_iter())
+        .map(|level| {
+            let holders = match kind(level) {
+                None => (0..steps.len())
+                    .map(|index| Some(index.to_string()))
+                    .collect(),
+                Some(kind) => (instances(program, &steps, kind))
+                    .expect("a level of the model's ladder is one it has")
+                    .into_iter()
+                    .map(|instance| instance.map(|instance| instance.name))
+                    .collect(),
+            };
+            Rung::new(level, holders)
+        })
+        .collect();
+    Ok(Run {
+        name: opened.name.clone(),
+        bounds: opened.bounds.clone(),
+        steps,
+        configs: replayed.configs,
+        outcome: (replayed.outcome)
+            .expect("`mentalvm`'s run goes on until it ends, so it has an outcome"),
+        ladder,
+    })
+}
+
+/// The levels `program` has, from the top, then the effect level, which
+/// every model has.
+fn ladder(program: &Program) -> Vec<Level> {
+    let kinds = levels(program);
     (Level::value_variants().iter().copied())
-        .find(|&level| kind(level) == first)
-        .expect("each level kind is the kind of a level, and the effect level's is none")
+        .filter(|&level| kind(level).is_none_or(|kind| kinds.contains(&kind)))
+        .collect()
+}
+
+/// The highest level `program` has: the effect level for a model `mentalc
+/// build` found no level in.
+fn top(program: &Program) -> Level {
+    ladder(program)[0]
 }
 
 /// Refuses a level `program` lacks with `mentalvm`'s error, which names the

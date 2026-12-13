@@ -34,12 +34,20 @@ impl fmt::Display for By {
     }
 }
 
-/// An action that changes the session.
+/// An action that changes the session. A move holds its arguments, so a
+/// move without any is journaled as its name holding `{}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Action {
     Open(Opened),
     Level(Level),
+    Next {},
+    Step {},
+    Finish {},
+    BackNext {},
+    BackStep {},
+    BackFinish {},
+    Goto { step: usize },
 }
 
 /// A run opened, held inline so the session does not depend on its file.

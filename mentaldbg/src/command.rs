@@ -25,6 +25,32 @@ pub(crate) enum Command {
         /// The level; `effect` is one trace step.
         level: Level,
     },
+    /// Go to the next step where an instance at the level completes; the
+    /// run's end when none.
+    Next,
+    /// Go, as `next`, to the next completion one level down, and show the
+    /// run there.
+    Step,
+    /// Go to where the instance one level up that holds the position's step
+    /// completes, or with none after the position, to the next completion
+    /// one level up, and show the run there; at the top, to the run's end.
+    Finish,
+    /// Go back to the last step before the position where an instance at
+    /// the level completes; step 0 when none.
+    BackNext,
+    /// Go back, as `back-next`, to the last completion one level down, and
+    /// show the run there.
+    BackStep,
+    /// Go back to the step before the first step of the instance one level
+    /// up that holds the position's step, or with none, to the last
+    /// completion one level up, and show the run there; at the top, to
+    /// step 0.
+    BackFinish,
+    /// Go to a step.
+    Goto {
+        /// The step, from 0, where nothing has fired, to the run's length.
+        step: usize,
+    },
     /// List the session's journal: each action that changed the session,
     /// in order, and who took it.
     History {

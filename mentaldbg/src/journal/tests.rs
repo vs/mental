@@ -62,7 +62,14 @@ fn action() -> impl Strategy<Value = Action> {
     ]);
     prop_oneof![
         opened().prop_map(Action::Open),
-        level.prop_map(Action::Level)
+        level.prop_map(Action::Level),
+        Just(Action::Next {}),
+        Just(Action::Step {}),
+        Just(Action::Finish {}),
+        Just(Action::BackNext {}),
+        Just(Action::BackStep {}),
+        Just(Action::BackFinish {}),
+        any::<usize>().prop_map(|step| Action::Goto { step }),
     ]
 }
 
@@ -178,6 +185,25 @@ fn an_unknown_field_is_an_error() {
     assert_eq!(
         parse(open.as_bytes()).unwrap_err().problem,
         "unknown field `at`, expected one of `name`, `model`, `bounds`, `schedule`"
+    );
+}
+
+/// F3: a move is journaled as its name holding its arguments.
+#[test]
+fn a_move_is_its_name_and_its_arguments() {
+    let entry = |action| Entry {
+        seq: 7,
+        by: By::Agent,
+        action,
+    };
+
+    assert_eq!(
+        line(&entry(Action::BackNext {})),
+        "{\"seq\":7,\"by\":\"agent\",\"action\":{\"back-next\":{}}}\n"
+    );
+    assert_eq!(
+        line(&entry(Action::Goto { step: 13 })),
+        "{\"seq\":7,\"by\":\"agent\",\"action\":{\"goto\":{\"step\":13}}}\n"
     );
 }
 

@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use mental_model::Written;
 use mentalvm::{Cap, Choice, Outcome, initial, offered, render, run};
 
@@ -131,7 +133,7 @@ fn open_after_moving_starts_at_0_at_the_top() {
     let (_, opened) = claim();
 
     session
-        .apply(&program, entry(2, Action::Open(opened)))
+        .apply(&program, &entry(2, Action::Open(opened)))
         .unwrap();
 
     assert_eq!((session.position, session.level), (0, Level::Outcome));
@@ -186,7 +188,7 @@ fn level_changes_the_level() {
 
     for level in [Level::Move, Level::Effect] {
         session
-            .apply(&program, entry(2, Action::Level(level)))
+            .apply(&program, &entry(2, Action::Level(level)))
             .unwrap();
 
         assert_eq!((session.position, session.level), (0, level));
@@ -356,11 +358,13 @@ fn where_with_no_run_is_none() {
 /// as `mentalvm replay --level` refuses it.
 #[test]
 fn level_the_model_lacks_names_the_levels_it_has() {
-    let (program, _) = model("bug/zero-time-cycle");
+    let (program, opened) = witness("bug/zero-time-cycle");
+    let entries = vec![
+        entry(1, Action::Open(opened)),
+        entry(2, Action::Level(Level::Goal)),
+    ];
 
-    let error = fold(&program, vec![entry(1, Action::Level(Level::Goal))])
-        .unwrap_err()
-        .to_string();
+    let error = fold(&program, entries).unwrap_err().to_string();
 
     assert!(
         error.starts_with(
@@ -382,4 +386,266 @@ fn a_model_without_goals_opens_at_its_top_level() {
     let (program, _) = model("bug/zero-time-cycle");
 
     assert_eq!(fold(&program, Vec::new()).unwrap().level, Level::Activation);
+}
+
+/// Review focus 3: a long session folds within the test budget: an `open`
+/// then 10 000 moves, `next` and `back-next` in turn.
+#[test]
+fn ten_thousand_moves_fold_within_a_second() {
+    let (program, opened) = claim();
+    let moves = (2..10_002).map(|seq| {
+        let action = if seq % 2 == 0 {
+            Action::Next {}
+        } else {
+            Action::BackNext {}
+        };
+        entry(seq, action)
+    });
+    let entries: Vec<Entry> = [entry(1, Action::Open(opened))]
+        .into_iter()
+        .chain(moves)
+        .collect();
+    let start = Instant::now();
+
+    let session = fold(&program, entries).unwrap();
+
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    assert_eq!((session.position, session.level), (0, Level::Outcome));
+}
+
+const NEXT: Action = Action::Next {};
+const STEP: Action = Action::Step {};
+const FINISH: Action = Action::Finish {};
+const BACK_NEXT: Action = Action::BackNext {};
+const BACK_STEP: Action = Action::BackStep {};
+const BACK_FINISH: Action = Action::BackFinish {};
+
+/// Where `action` lands from each of `rows`' position and level, on the
+/// run `opened` of `program`; the rows it lands elsewhere from.
+fn misses(
+    (program, opened): (Program, Opened),
+    rows: &[(Level, usize, Action, (usize, Level))],
+) -> Vec<String> {
+    let session = fold(&program, vec![entry(1, Action::Open(opened))]).unwrap();
+    let run = session.run.as_ref().unwrap();
+    (rows.iter())
+        .filter_map(|(level, position, action, expected)| {
+            let landed = land(&program, run, *position, *level, action).unwrap();
+            (landed != *expected).then(|| {
+                format!("{action:?} at {position} at {level}: {landed:?}, not {expected:?}")
+            })
+        })
+        .collect()
+}
+
+/// F5: every verb at every level of the claim witness, from positions 0,
+/// 7 (a redelivery, which no activation or move holds), 13 and 19, lands
+/// where the Design's table says. The run's instances complete at:
+/// outcome and goal g1 at 19; activations a1 at 4, a3 at 18 and a2 at 19;
+/// moves a1.1 at 1, a1.2 at 3, a1.3 at 4, a2.1 at 5, a3.1 at 10, a3.2 at
+/// 14, a3.3 at 18 and a2.2 at 19; at the effect level each step at itself.
+/// At 7, the move and effect levels have no holding instance one level
+/// up, so `finish` and `back-finish` go by the completions one up.
+#[test]
+fn each_verb_lands_where_the_table_says() {
+    use Level::{Activation as A, Effect as E, Goal as G, Move as M, Outcome as O};
+    let table = [
+        (O, NEXT, [(19, O), (19, O), (19, O), (19, O)]),
+        (O, STEP, [(19, G), (19, G), (19, G), (19, G)]),
+        (O, FINISH, [(19, O), (19, O), (19, O), (19, O)]),
+        (O, BACK_NEXT, [(0, O), (0, O), (0, O), (0, O)]),
+        (O, BACK_STEP, [(0, G), (0, G), (0, G), (0, G)]),
+        (O, BACK_FINISH, [(0, O), (0, O), (0, O), (0, O)]),
+        (G, NEXT, [(19, G), (19, G), (19, G), (19, G)]),
+        (G, STEP, [(4, A), (18, A), (18, A), (19, A)]),
+        (G, FINISH, [(19, O), (19, O), (19, O), (19, O)]),
+        (G, BACK_NEXT, [(0, G), (0, G), (0, G), (0, G)]),
+        (G, BACK_STEP, [(0, A), (4, A), (4, A), (18, A)]),
+        (G, BACK_FINISH, [(0, O), (0, O), (0, O), (0, O)]),
+        (A, NEXT, [(4, A), (18, A), (18, A), (19, A)]),
+        (A, STEP, [(1, M), (10, M), (14, M), (19, M)]),
+        (A, FINISH, [(19, G), (19, G), (19, G), (19, G)]),
+        (A, BACK_NEXT, [(0, A), (4, A), (4, A), (18, A)]),
+        (A, BACK_STEP, [(0, M), (5, M), (10, M), (18, M)]),
+        (A, BACK_FINISH, [(0, G), (0, G), (0, G), (0, G)]),
+        (M, NEXT, [(1, M), (10, M), (14, M), (19, M)]),
+        (M, STEP, [(1, E), (8, E), (14, E), (19, E)]),
+        (M, FINISH, [(4, A), (18, A), (18, A), (19, A)]),
+        (M, BACK_NEXT, [(0, M), (5, M), (10, M), (18, M)]),
+        (M, BACK_STEP, [(0, E), (6, E), (12, E), (18, E)]),
+        (M, BACK_FINISH, [(0, A), (4, A), (9, A), (4, A)]),
+        (E, NEXT, [(1, E), (8, E), (14, E), (19, E)]),
+        (E, STEP, [(1, E), (8, E), (14, E), (19, E)]),
+        (E, FINISH, [(1, M), (10, M), (14, M), (19, M)]),
+        (E, BACK_NEXT, [(0, E), (6, E), (12, E), (18, E)]),
+        (E, BACK_STEP, [(0, E), (6, E), (12, E), (18, E)]),
+        (E, BACK_FINISH, [(0, M), (5, M), (10, M), (5, M)]),
+    ];
+    let rows: Vec<_> = (table.into_iter())
+        .flat_map(|(level, action, lands)| {
+            ([0, 7, 13, 19].into_iter().zip(lands))
+                .map(move |(position, landed)| (level, position, action.clone(), landed))
+        })
+        .collect();
+
+    assert_eq!(misses(claim(), &rows), Vec::<String>::new());
+}
+
+/// F5: `finish` goes to where the holding instance completes, after the
+/// completions of others one level up that interleave with it: a2's
+/// activation and its move a2.2 complete at 19, after a3's at 18 and 10;
+/// where the holding instance completes at the position, `finish` goes to
+/// the next completion one level up.
+#[test]
+fn finish_follows_the_holding_instance_past_others() {
+    use Level::{Activation as A, Effect as E, Move as M};
+    let rows = [
+        (M, 6, FINISH, (19, A)),
+        (E, 6, FINISH, (19, M)),
+        (E, 4, FINISH, (5, M)),
+    ];
+
+    assert_eq!(misses(claim(), &rows), Vec::<String>::new());
+}
+
+/// F5: a level the model lacks is skipped: the zero-time cycle's model
+/// has only activation and move levels, so its top is activation, where
+/// `finish` and `back-finish` stay at the level and go to the run's end
+/// and to 0, and from move `finish` goes up to activation. Its two steps
+/// are one activation's one move.
+#[test]
+fn a_level_the_model_lacks_is_skipped() {
+    use Level::{Activation as A, Effect as E, Move as M};
+    let rows = [
+        (A, 0, FINISH, (2, A)),
+        (A, 2, BACK_FINISH, (0, A)),
+        (A, 0, STEP, (2, M)),
+        (M, 0, FINISH, (2, A)),
+        (M, 2, BACK_STEP, (1, E)),
+    ];
+
+    assert_eq!(
+        misses(witness("bug/zero-time-cycle"), &rows),
+        Vec::<String>::new()
+    );
+}
+
+/// F5: `goto` goes to any step from 0 to the run's end, at the same level.
+#[test]
+fn goto_goes_to_the_step() {
+    use Level::{Goal as G, Move as M};
+    let rows = [0, 13, 19].map(|step| (M, 7, Action::Goto { step }, (step, M)));
+
+    assert_eq!(misses(claim(), &rows), Vec::<String>::new());
+    assert_eq!(
+        misses(claim(), &[(G, 19, Action::Goto { step: 0 }, (0, G))]),
+        Vec::<String>::new()
+    );
+}
+
+/// Review focus 5: `goto` past the run's end is refused with the range of
+/// steps, and the session stays where it was.
+#[test]
+fn goto_past_the_end_gives_the_range() {
+    let (program, mut session) = opened_at(7, Level::Move);
+
+    let error = session
+        .moved(&program, &entry(2, Action::Goto { step: 20 }))
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "the run has no step 20: go to a step from 0 to 19"
+    );
+    assert_eq!((session.position, session.level), (7, Level::Move));
+}
+
+/// F5: `next` at the run's end and `back-next` at 0 move nowhere: they say
+/// so, and are not journaled.
+#[test]
+fn next_at_the_end_and_back_next_at_0_stay() {
+    for (position, action, said) in [
+        (19, NEXT, "already at step 19 of 19\n"),
+        (0, BACK_NEXT, "already at step 0 of 19\n"),
+    ] {
+        let (program, mut session) = opened_at(position, Level::Goal);
+
+        let moved = session.moved(&program, &entry(2, action)).unwrap();
+
+        assert_eq!(
+            moved,
+            Moved::Already {
+                position,
+                length: 19
+            }
+        );
+        assert_eq!(moved.to_string(), said);
+    }
+}
+
+/// F5: a verb that changes the level but not the position lands, so it is
+/// journaled, and shows where it landed as `where` does.
+#[test]
+fn a_verb_that_changes_only_the_level_lands() {
+    let (program, mut session) = opened_at(19, Level::Outcome);
+
+    let moved = session.moved(&program, &entry(2, STEP)).unwrap();
+
+    assert_eq!((session.position, session.level), (19, Level::Goal));
+    let place = session.whereabouts(&program).unwrap();
+    assert_eq!(moved.to_string(), place.to_string());
+    assert_eq!(moved, Moved::To(place));
+}
+
+/// F5: a move journaled before any `open`, which only a hand-edited
+/// journal holds, changes nothing.
+#[test]
+fn a_move_before_any_open_changes_nothing() {
+    let (program, _) = claim();
+
+    let session = fold(&program, vec![entry(1, NEXT)]).unwrap();
+
+    assert!(session.run.is_none());
+    assert_eq!((session.position, session.level), (0, Level::Outcome));
+}
+
+/// F5: only the step that ends the run in a violation is one: not the
+/// step before it, nor the end of a run that ends normally or at a cap.
+#[test]
+fn only_the_step_that_ends_the_run_in_a_violation_is_one() {
+    let (program, opened) = claim();
+    let first_offered = Opened {
+        schedule: Vec::new(),
+        ..opened.clone()
+    };
+    let capped = Opened {
+        bounds: Bounds {
+            max_configurations: 5,
+            ..opened.bounds.clone()
+        },
+        ..first_offered.clone()
+    };
+    let locked = model("correct/claim-locked").0;
+    let rows = [
+        ((program, opened), None, true),
+        (claim(), Some(18), false),
+        (witness("bug/deadlock"), None, true),
+        ((model("bug/claim").0, capped), None, false),
+        ((locked, first_offered), None, false),
+    ];
+
+    for ((program, opened), position, violation) in rows {
+        let mut session = fold(&program, vec![entry(1, Action::Open(opened))]).unwrap();
+        let end = session.run.as_ref().unwrap().steps.len();
+        session.position = position.unwrap_or(end);
+
+        assert_eq!(
+            session.at_violation(),
+            violation,
+            "{:?} at {}",
+            session.run.unwrap().outcome,
+            session.position
+        );
+    }
 }

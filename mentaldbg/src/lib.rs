@@ -10,5 +10,5 @@ mod fixture;
 mod journal;
 mod session;
 
-pub use cli::{Cli, execute};
+pub use cli::{Cli, Status, execute};
 pub use journal::By;
