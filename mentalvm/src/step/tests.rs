@@ -1963,7 +1963,11 @@ fn view_of_each_field_filled_and_empty() {
         .channels
         .values()
         .any(|ch| !ch.held.is_empty())));
-    assert!(some(&|view| !view.locks.is_empty()));
+    let lock = LockView {
+        row: "r1".to_owned(),
+        holder: "a2".to_owned(),
+    };
+    assert_eq!(views[10].locks, [lock], "a2 holds r1 while a3 waits for it");
     let waits = |step: usize| -> Vec<(String, bool)> {
         (views[step - 1].activations.iter())
             .map(|act| (act.name.clone(), act.waiting))
