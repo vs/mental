@@ -66,8 +66,9 @@ pub fn ran_within(dir: &Path, args: &[&str], limit: Duration) -> Output {
 }
 
 /// Writes to `dir`'s `.mental/runs/` the witnesses `mentalvm search` writes
-/// for its model, `model` of the corpus, within that model's bounds; gives
-/// their paths from `dir`, sorted.
+/// for its model, `model` of the corpus, within that model's bounds, and the
+/// lock file `.lock` it leaves there; gives the witnesses' paths from `dir`,
+/// sorted.
 pub fn searched(dir: &Path, model: &str) -> Vec<String> {
     let files = read_model(dir).expect("the project has a model");
     let program = load(&files).expect("a corpus model loads");
@@ -78,6 +79,7 @@ pub fn searched(dir: &Path, model: &str) -> Vec<String> {
     let report = explore(&program, &bounds);
     let runs = dir.join(".mental/runs");
     fs::create_dir_all(&runs).expect("`.mental/` is writable");
+    fs::write(runs.join(".lock"), "").expect("`.mental/runs/` is writable");
     let mut paths = Vec::new();
     for (name, json) in witnesses(&model_hash(&files), &report).expect("the witnesses write") {
         fs::write(runs.join(&name), json).expect("`.mental/runs/` is writable");

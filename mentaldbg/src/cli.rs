@@ -147,12 +147,16 @@ fn locked(dir: &Path) -> anyhow::Result<File> {
     let deadline = Instant::now() + WAIT;
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(file),
             Err(TryLockError::WouldBlock) if Instant::now() < deadline => thread::sleep(RETRY),
-            Err(error) => {
-                return Err(io::Error::from(error)).with_context(|| {
-                    format!("another mentaldbg holds {LOCK}; wait for it, or end it")
-                });
+            Err(TryLockError::WouldBlock) => {
+                bail!("another mentaldbg holds {LOCK}; wait for it, or end it")
+            }
+            locked => {
+                let cannot = format!(
+                    "cannot lock {LOCK}; check that .mental/ is on a file system with file locks"
+                );
+                locked.context(cannot)?;
+                return Ok(file);
             }
         }
     }
@@ -209,9 +213,13 @@ fn current(
 }
 
 /// No run is open: says to open one, naming the run files in
-/// `.mental/runs/`.
+/// `.mental/runs/`: its regular `.json` files, not `mentalvm`'s `.lock`.
 fn no_session(dir: &Path) -> anyhow::Error {
     let mut runs: Vec<String> = (fs::read_dir(dir.join(RUNS)).into_iter().flatten().flatten())
+        .filter(|run| {
+            run.file_type().is_ok_and(|kind| kind.is_file())
+                && run.file_name().to_string_lossy().ends_with(".json")
+        })
         .map(|run| format!("{RUNS}/{}", run.file_name().display()))
         .collect();
     runs.sort();

@@ -371,6 +371,23 @@ fn level_with_no_session_and_no_runs_says_to_search() {
     assert!(!dir.path().join(JOURNAL).exists());
 }
 
+/// F18: `.mental/runs/` holding no run file, only the lock `mentalvm`
+/// leaves there and a folder, is as good as no run files.
+#[test]
+fn where_with_no_run_file_in_runs_says_to_search() {
+    let dir = project("bug/claim");
+    let runs = dir.path().join(".mental/runs");
+    fs::create_dir_all(runs.join("folder.json")).expect("`.mental/` is writable");
+    fs::write(runs.join(".lock"), "").expect("`.mental/runs/` is writable");
+
+    let error = stderr(&ran(dir.path(), &["where"])).to_owned();
+
+    assert!(
+        error.starts_with("error: no session: no run is open; `mentalvm search` writes a run file"),
+        "{error}"
+    );
+}
+
 /// F18: a run that does not replay as it was made: `open` refuses it,
 /// saying how to see where it parts, and journals nothing; the session's
 /// unit tests check each verdict's text.
@@ -485,9 +502,7 @@ fn the_lock_held_past_its_wait_is_an_error() {
     let error = stderr(&ran_within(dir.path(), &["where"], Duration::from_secs(7))).to_owned();
 
     assert!(
-        error.starts_with(
-            "error: another mentaldbg holds .mental/session.lock; wait for it, or end it"
-        ),
+        error == "error: another mentaldbg holds .mental/session.lock; wait for it, or end it\n",
         "{error}"
     );
 }
@@ -518,7 +533,8 @@ fn a_journal_that_cannot_be_appended_to_is_an_error() {
 }
 
 /// Review focus 1: two sides acting at once both land whole, each with its
-/// own `seq`, in the order they took the lock.
+/// own `seq`, in the order they took the lock, and the session is the fold
+/// of both: its level is the last one journaled.
 #[test]
 fn two_processes_appending_at_once_get_distinct_seqs() {
     let (dir, witness) = claim();
@@ -545,6 +561,15 @@ fn two_processes_appending_at_once_get_distinct_seqs() {
         })
         .collect();
     assert_eq!(seqs, (1..=41).collect::<Vec<u64>>());
+    let last: serde_json::Value =
+        serde_json::from_str(entries.lines().last().expect("41 lines")).expect("it parses");
+    let place: serde_json::Value =
+        serde_json::from_str(stdout(&ran(dir.path(), &["where", "--json"])))
+            .expect("`where --json` prints JSON");
+    assert_eq!(
+        place["level"], last["action"]["level"],
+        "each side folds both"
+    );
 }
 
 /// Review focus 2: a torn last line is refused, naming it, and the journal's
