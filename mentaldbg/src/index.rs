@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use mental_model::{Anchor, Id, Name, Summary};
+use mental_model::{Anchor, Id, Summary};
 use serde::de::{DeserializeOwned, Error as _, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -71,8 +71,15 @@ fn checked<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 enum Named {
-    Given(Name),
+    Given(Given),
     Code(String),
+}
+
+/// A name stage 4 gives, as far as the index reads it: its text, and not
+/// the rest a kind's name holds, as a step class's "so that".
+#[derive(Debug, Serialize, Deserialize)]
+struct Given {
+    text: String,
 }
 
 impl fmt::Display for Named {
@@ -122,9 +129,21 @@ pub(crate) enum IndexError {
         line: usize,
         problem: String,
     },
-    /// An ID the model lacks, as the path resolved it, and the IDs that
-    /// share the longest prefix with it.
+    /// An ID the model lacks, as the path from the focus reaches it or as
+    /// typed, and the IDs that share the longest prefix with it.
     Unknown { id: String, nearest: Vec<Id> },
+    /// A focus the model no longer has, as after a build that renamed it,
+    /// and the IDs that share the longest prefix with it.
+    Gone { focus: Id, nearest: Vec<Id> },
+}
+
+/// The clause that names `nearest`, empty when there are none.
+fn the_nearest(nearest: &[Id]) -> String {
+    if nearest.is_empty() {
+        return String::new();
+    }
+    let nearest: Vec<&str> = nearest.iter().map(Id::as_str).collect();
+    format!("; the nearest: {}", nearest.join(", "))
 }
 
 impl fmt::Display for IndexError {
@@ -138,15 +157,18 @@ impl fmt::Display for IndexError {
                 f,
                 "line {line} of .mental/{file}: {problem}; run `mentalc build` to write it again"
             ),
-            IndexError::Unknown { id, nearest } => {
-                let nearest: Vec<&str> = nearest.iter().map(Id::as_str).collect();
-                write!(
-                    f,
-                    "the model has no ID {id}; the nearest: {}; run `mentaldbg ls` to list the \
-                     IDs under the focus",
-                    nearest.join(", ")
-                )
-            }
+            IndexError::Unknown { id, nearest } => write!(
+                f,
+                "the model has no ID {id}{}; run `mentaldbg ls` to list the IDs under the focus",
+                the_nearest(nearest)
+            ),
+            IndexError::Gone { focus, nearest } => write!(
+                f,
+                "the focus /{focus} is no longer in the model, which was built again since `cd` \
+                 went there{}; go to one of them with `mentaldbg cd <id>`, or to the root with \
+                 `mentaldbg cd`",
+                the_nearest(nearest)
+            ),
         }
     }
 }
@@ -214,7 +236,10 @@ impl Index {
     ///
     /// # Errors
     ///
-    /// An ID the model lacks, with the IDs nearest it.
+    /// An ID the model lacks, with the IDs nearest it: of the path from the
+    /// focus, or of the text as typed when that reads as an ID and the IDs
+    /// nearest it share as much of it or more than the path's share of what
+    /// was typed.
     pub(crate) fn resolve(&self, focus: Option<&Id>, text: &str) -> Result<Option<Id>, IndexError> {
         let (from, path) = match text.strip_prefix('/') {
             Some(path) => (None, path),
@@ -222,9 +247,11 @@ impl Index {
         };
         let mut segments: Vec<&str> =
             from.map_or_else(Vec::new, |from| from.as_str().split('/').collect());
+        let mut from_focus = segments.len();
         for segment in path.split('/').filter(|segment| !segment.is_empty()) {
             if segment == ".." {
                 segments.pop();
+                from_focus = from_focus.min(segments.len());
             } else {
                 segments.push(segment);
             }
@@ -234,15 +261,47 @@ impl Index {
         }
         let reached = segments.join("/");
         let known = |text: &str| Id::parse(text).ok().filter(|id| self.ids.contains(id));
-        match known(&reached).or_else(|| known(text)) {
-            Some(id) => Ok(Some(id)),
-            None => Err(self.unknown(reached)),
+        if let Some(id) = known(&reached).or_else(|| known(text)) {
+            return Ok(Some(id));
+        }
+        let (shared, nearest) = self.nearest(&reached);
+        let focus_part = match from_focus {
+            0 => 0,
+            kept => segments[..kept].join("/").len() + 1,
+        };
+        if Id::parse(text).is_ok() && text != reached {
+            let (whole_shared, whole_nearest) = self.nearest(text);
+            if whole_shared >= shared.saturating_sub(focus_part) {
+                return Err(IndexError::Unknown {
+                    id: text.to_owned(),
+                    nearest: whole_nearest,
+                });
+            }
+        }
+        Err(IndexError::Unknown {
+            id: reached,
+            nearest,
+        })
+    }
+
+    /// `focus` when the model has it, or is the root.
+    ///
+    /// # Errors
+    ///
+    /// A focus the model no longer has, with the IDs nearest it.
+    pub(crate) fn focused(&self, focus: Option<&Id>) -> Result<Option<Id>, IndexError> {
+        match focus {
+            Some(focus) if !self.ids.contains(focus) => Err(IndexError::Gone {
+                focus: focus.clone(),
+                nearest: self.nearest(focus.as_str()).1,
+            }),
+            _ => Ok(focus.cloned()),
         }
     }
 
-    /// The error of `id`, which the model lacks: at most [`NEAREST`] IDs
-    /// that share the longest prefix with it, in order.
-    fn unknown(&self, id: String) -> IndexError {
+    /// At most [`NEAREST`] IDs that share the longest prefix with `id`, in
+    /// order, and the length of that prefix.
+    fn nearest(&self, id: &str) -> (usize, Vec<Id>) {
         let shared = |known: &Id| {
             (known.as_str().bytes().zip(id.bytes()))
                 .take_while(|(known, unknown)| known == unknown)
@@ -254,7 +313,7 @@ impl Index {
             .take(NEAREST)
             .cloned()
             .collect();
-        IndexError::Unknown { id, nearest }
+        (longest, nearest)
     }
 
     /// The IDs directly under `id`, in order; under the root, `None`, the

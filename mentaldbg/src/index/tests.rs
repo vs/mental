@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 
 use super::*;
-use crate::fixture::records;
+use crate::fixture::{records, report_jobs};
 
 fn id(text: &str) -> Id {
     Id::parse(text).unwrap()
@@ -158,7 +158,7 @@ fn an_unknown_id_lists_the_nearest() {
 }
 
 /// F10: text that is no ID at all is unknown too; in a model with no
-/// record, nothing is near.
+/// record, nothing is near, and the error says no nearest.
 #[test]
 fn text_that_is_no_id_is_unknown() {
     let error = claim().resolve(None, "Reports!").unwrap_err();
@@ -168,9 +168,116 @@ fn text_that_is_no_id_is_unknown() {
         matches!(&error, IndexError::Unknown { nearest, .. } if nearest.len() == 10),
         "{error:?}"
     );
-    assert!(
-        matches!(empty.resolve(None, "reports"), Err(IndexError::Unknown { nearest, .. }) if nearest.is_empty())
+    assert_eq!(
+        empty.resolve(None, "reports").unwrap_err().to_string(),
+        "the model has no ID reports; run `mentaldbg ls` to list the IDs under the focus"
     );
+}
+
+/// F10: from a focus, an unknown ID that reads as a whole ID is named as
+/// typed, with the IDs nearest it, when the whole reading matches more of
+/// it than the path from the focus; else the path from the focus is.
+#[test]
+fn an_unknown_id_from_a_focus_is_named_by_the_reading_nearer_it() {
+    let index = claim();
+    let worker = id("reports/worker");
+    let unknown = |text| match index.resolve(Some(&worker), text) {
+        Err(IndexError::Unknown { id, nearest }) => (id, nearest),
+        other => unreachable!("{text} is no ID of the claim model: {other:?}"),
+    };
+
+    let (typo, near_typo) = unknown("reports/wrk");
+    let (whole, near_whole) = unknown("reports/worker/beh:generate-reprt");
+    let (relative, near_relative) = unknown("beh:generate-reprt");
+    let (system, near_system) = unknown("beh");
+
+    assert_eq!(typo, "reports/wrk");
+    assert!(near_typo.contains(&worker), "{near_typo:?}");
+    assert_eq!(whole, "reports/worker/beh:generate-reprt");
+    assert_eq!(relative, "reports/worker/beh:generate-reprt");
+    assert_eq!(system, "reports/worker/beh");
+    assert_eq!(
+        near_system.first(),
+        Some(&id("reports/worker/beh:generate-report")),
+        "`beh` is an ID too, a system's, but no ID starts with it"
+    );
+    for nearest in [near_whole, near_relative] {
+        assert!(
+            nearest.contains(&id("reports/worker/beh:generate-report")),
+            "{nearest:?}"
+        );
+    }
+}
+
+/// F10: a path from the focus comes before the same text as a whole ID.
+#[test]
+fn a_path_from_the_focus_comes_before_a_whole_id() {
+    let model = BTreeMap::from([(
+        "entity.jsonl".to_owned(),
+        "{\"id\":\"api\"}\n{\"id\":\"t/api\"}\n".to_owned(),
+    )]);
+    let index = Index::read(&model, None).unwrap();
+
+    assert_eq!(
+        index.resolve(Some(&id("t")), "api").unwrap(),
+        Some(id("t/api"))
+    );
+    assert_eq!(index.resolve(None, "api").unwrap(), Some(id("api")));
+}
+
+/// F18: a focus the model no longer has, as after a build that renamed it,
+/// is an error naming the IDs nearest it and saying to `cd` away; the root
+/// and a focus the model has are kept.
+#[test]
+fn a_focus_the_model_lacks_says_to_cd_away() {
+    let index = claim();
+
+    let error = index.focused(Some(&id("reports/wrk"))).unwrap_err();
+
+    assert!(
+        matches!(&error, IndexError::Gone { focus, nearest } if *focus == id("reports/wrk") && nearest.contains(&id("reports/worker"))),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().starts_with(
+            "the focus /reports/wrk is no longer in the model, which was built again since `cd` \
+             went there; the nearest: reports/worker"
+        ),
+        "{error}"
+    );
+    assert!(
+        error.to_string().ends_with(
+            "; go to one of them with `mentaldbg cd <id>`, or to the root with `mentaldbg cd`"
+        ),
+        "{error}"
+    );
+    assert_eq!(index.focused(None).unwrap(), None);
+    assert_eq!(
+        index.focused(Some(&id("reports/worker"))).unwrap(),
+        Some(id("reports/worker"))
+    );
+}
+
+/// F10: the model `mentalc build` writes for report-jobs indexes whole,
+/// each record shape it writes: a step class shows the text of its name,
+/// which has a "so that" too, and a behavior its anchor.
+#[test]
+fn the_report_jobs_model_indexes_whole() {
+    let (model, anchors) = report_jobs();
+
+    let index = Index::read(&model, Some(&anchors)).unwrap();
+
+    let class = id("reports/level:activation/class:api-create-report-callee-s-commit");
+    assert_eq!(
+        index.record(&class).unwrap().to_string(),
+        format!("{class}\nkind: step_class\nname: Create a pending report\n")
+    );
+    assert!(
+        (index.record(&id("reports/api/beh:create-report")).unwrap())
+            .to_string()
+            .ends_with("anchor: src/app/api.py:21-21\n")
+    );
+    assert_eq!(index.children(None), [&id("reports")]);
 }
 
 /// F10: a path goes from the focus, `..` up one, and a leading `/` from the
@@ -245,7 +352,7 @@ fn an_anchor_that_does_not_read_names_its_line() {
     );
 }
 
-/// The JSON of a record holds what its text shows.
+/// F10: the JSON of a record holds what its text shows.
 #[test]
 fn a_record_serializes_what_it_shows() {
     let index = summarized();
@@ -253,8 +360,7 @@ fn a_record_serializes_what_it_shows() {
 
     assert_eq!(
         serde_json::to_string(record).unwrap(),
-        "{\"id\":\"t/api/port:get\",\"kind\":\"provided\",\"name\":{\"text\":\"Get a report\",\
-         \"call\":\"c\"}}"
+        "{\"id\":\"t/api/port:get\",\"kind\":\"provided\",\"name\":{\"text\":\"Get a report\"}}"
     );
 }
 

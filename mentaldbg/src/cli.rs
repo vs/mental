@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, bail};
 use clap::Parser;
 use mental_model::Id;
+use mental_model::jsonl::read_format;
 use mentalvm::{Program, from_json, load, model_hash, read_model};
 use serde::Serialize;
 
@@ -262,21 +263,23 @@ impl Navigation {
         })
     }
 
-    /// The ID `id` names from the focus; with none, the focus.
+    /// The ID `id` names from the focus; with none, the focus, which the
+    /// model must still have.
     fn at(&self, id: Option<&str>) -> Result<Option<Id>, IndexError> {
         match id {
             Some(text) => self.index.resolve(self.focus.as_ref(), text),
-            None => Ok(self.focus.clone()),
+            None => self.index.focused(self.focus.as_ref()),
         }
     }
 }
 
-/// The index of the model `mentalc build` wrote to `dir`: every file of
-/// `.mental/model/` that holds records, and `.mental/anchors.jsonl` when
-/// there is one.
+/// The index of the model `mentalc build` wrote to `dir`, once its
+/// `format.json` names this build's format: every file of `.mental/model/`
+/// that holds records, and `.mental/anchors.jsonl` when there is one.
 fn read_index(dir: &Path) -> anyhow::Result<Index> {
     let missing = "there is no model in .mental/model/; run `mentalc build` in the project's \
                    root, then run mentaldbg there";
+    read_format(&fs::read_to_string(dir.join(MODEL).join("format.json")).context(missing)?)?;
     let mut model = BTreeMap::new();
     for file in fs::read_dir(dir.join(MODEL)).context(missing)? {
         let file = file.context(missing)?;

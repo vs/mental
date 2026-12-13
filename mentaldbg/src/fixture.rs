@@ -1,5 +1,6 @@
 //! Models of `mentalvm`'s corpus and their witnesses, the claim model's
-//! `DONE->RUNNING` one first, for the unit tests.
+//! `DONE->RUNNING` one first, and the report-jobs example's model, for the
+//! unit tests.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,6 +14,7 @@ use mentalvm::{
 use crate::journal::Opened;
 
 const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../mentalvm/tests/corpus");
+const REPORT_JOBS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/report-jobs/model");
 
 /// The corpus model `model`, such as `bug/claim`, and its hash.
 pub(crate) fn model(model: &str) -> (Program, String) {
@@ -40,14 +42,27 @@ fn model_keeping(model: &str, keep: impl Fn(&str) -> bool) -> (Program, String) 
 /// Every file of the corpus model `model`'s `model/` folder that holds
 /// records, by its name there, as `mentaldbg` reads `.mental/model/`.
 pub(crate) fn records(model: &str) -> BTreeMap<String, String> {
-    let folder = Path::new(CORPUS).join(model).join("model");
-    (fs::read_dir(folder).expect("a corpus model has `model/`"))
+    jsonl_files(&Path::new(CORPUS).join(model).join("model"))
+}
+
+/// The model `mentalc build` writes for the report-jobs example, with
+/// every record shape it writes: its files that hold records, and its
+/// anchors.
+pub(crate) fn report_jobs() -> (BTreeMap<String, String>, String) {
+    let mut files = jsonl_files(Path::new(REPORT_JOBS));
+    let anchors = (files.remove("anchors.jsonl")).expect("the example's model has its anchors");
+    (files, anchors)
+}
+
+/// The text of each `.jsonl` file in `folder`, by its name.
+fn jsonl_files(folder: &Path) -> BTreeMap<String, String> {
+    (fs::read_dir(folder).expect("a model folder lists"))
         .map(|file| {
-            let file = file.expect("the corpus folder reads");
+            let file = file.expect("the model folder reads");
             let name = file
                 .file_name()
                 .into_string()
-                .expect("a corpus name is UTF-8");
+                .expect("a model file's name is UTF-8");
             (
                 name,
                 fs::read_to_string(file.path()).expect("a model file reads"),

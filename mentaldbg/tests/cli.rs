@@ -781,22 +781,29 @@ fn ls_pages_and_its_hint_lists_the_next_page() {
     );
 }
 
-/// F12: with no `--limit`, `ls` lists 50 IDs and its hint names none.
+/// F12: with no `--limit`, `ls` lists 50 IDs and its hint names none; the
+/// hint, followed, lists the 51st.
 #[test]
 fn ls_pages_at_50_by_default() {
     let dir = project("bug/claim");
     let ports: Vec<String> = (1..=51)
-        .map(|port| format!("{{\"id\":\"reports/api/port:p{port}\"}}\n"))
+        .map(|port| format!("{{\"id\":\"reports/extra/port:p{port}\"}}\n"))
         .collect();
     fs::write(dir.path().join(".mental/model/extra.jsonl"), ports.concat()).expect("writable");
 
-    let listed = stdout(&ran(dir.path(), &["ls", "reports/api"])).to_owned();
+    let listed = stdout(&ran(dir.path(), &["ls", "reports/extra"])).to_owned();
+    let rest = stdout(&ran(
+        dir.path(),
+        &["ls", "/reports/extra", "--cursor", "50"],
+    ))
+    .to_owned();
 
     assert_eq!(listed.lines().count(), 51, "{listed}");
     assert!(
-        listed.ends_with("more IDs remain: list them with ls /reports/api --cursor 50\n"),
+        listed.ends_with("more IDs remain: list them with ls /reports/extra --cursor 50\n"),
         "{listed}"
     );
+    assert_eq!(rest, "reports/extra/port:p9\n");
 }
 
 /// F10: `show` prints a record's kind and name, its anchor from
@@ -868,6 +875,34 @@ fn navigating_works_over_an_open_and_a_changed_model() {
     );
 }
 
+/// F18: a focus a later build no longer has: `ls` and `show` say so,
+/// naming the IDs nearest it, and `cd` goes away from it.
+#[test]
+fn a_focus_the_model_no_longer_has_says_to_cd_away() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["cd", "reports/db"]));
+    stdout(&ran(dir.path(), &["open", &witness]));
+    for file in fs::read_dir(dir.path().join(".mental/model")).expect("lists") {
+        let path = file.expect("reads").path();
+        let text = fs::read_to_string(&path).expect("reads");
+        fs::write(&path, text.replace("reports/db", "reports/database")).expect("writable");
+    }
+
+    let listed = stderr(&ran(dir.path(), &["ls"])).to_owned();
+    let shown = stderr(&ran(dir.path(), &["show"])).to_owned();
+    let went = stdout(&ran(dir.path(), &["cd", "../api"])).to_owned();
+
+    assert!(
+        listed.starts_with(
+            "error: the focus /reports/db is no longer in the model, which was built again \
+             since `cd` went there; the nearest: reports/database, "
+        ),
+        "{listed}"
+    );
+    assert_eq!(shown, listed);
+    assert_eq!(went, "at /reports/api\n");
+}
+
 /// F18: navigating with no `.mental/model/` says to build it.
 #[test]
 fn navigating_without_a_model_says_to_build_it() {
@@ -885,8 +920,7 @@ fn navigating_without_a_model_says_to_build_it() {
 }
 
 /// F18: a model file or `.mental/anchors.jsonl` that cannot be read names
-/// it and says to build again; a file of `.mental/model/` that holds no
-/// records, as `format.json`, is not read.
+/// it and says to build again.
 #[test]
 fn a_model_file_that_cannot_be_read_names_it() {
     for (file, named) in [
@@ -909,9 +943,36 @@ fn a_model_file_that_cannot_be_read_names_it() {
             "{error}"
         );
     }
+}
+
+/// F18: navigating checks `.mental/model/format.json` first: a model in
+/// another format, or none, says to build again.
+#[test]
+fn navigating_a_model_of_another_format_says_to_build_it() {
     let dir = project("bug/claim");
-    fs::write(dir.path().join(".mental/model/format.json"), "not JSON").expect("writable");
-    assert_eq!(stdout(&ran(dir.path(), &["ls"])), "reports\n");
+    let format = dir.path().join(".mental/model/format.json");
+
+    fs::write(&format, "not JSON").expect("writable");
+    let not_a_format = stderr(&ran(dir.path(), &["ls"])).to_owned();
+    fs::write(&format, "{\"version\":6}\n").expect("writable");
+    let older = stderr(&ran(dir.path(), &["cd", "reports"])).to_owned();
+    fs::remove_file(&format).expect("removable");
+    let none = stderr(&ran(dir.path(), &["show"])).to_owned();
+
+    assert_eq!(
+        not_a_format,
+        "error: `format.json` does not name a format version; run `mentalc build` to write the \
+         model again\n"
+    );
+    assert!(
+        older.starts_with("error: the model is in format version 6 and this build reads "),
+        "{older}"
+    );
+    assert!(
+        none.starts_with("error: there is no model in .mental/model/; run `mentalc build` "),
+        "{none}"
+    );
+    assert!(!dir.path().join(JOURNAL).exists());
 }
 
 /// F10: a line of a model file that is no record names its file and line.
