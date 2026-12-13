@@ -38,6 +38,14 @@ pub fn initial(m: &Model, b: &Binding) -> Config;
 pub fn enabled(m: &Model, c: &Config) -> Vec<Choice>;          // sorted, deduplicated
 pub fn fire(m: &Model, c: &Config, ch: &Choice) -> Fired;      // never panics on model input
 pub enum Fired { Next(Config, Step), End(Outcome, Step) }
+pub fn view(steps: &[Step], c: &Config) -> View;               // rows, activations, messages named as the trace names them
+pub struct View { stores: BTreeMap<Id, Vec<RowView>>, activations: Vec<ActivationView>,
+    channels: BTreeMap<Id, ChannelView>, locks: Vec<LockView> } // a channel with no message left out
+pub struct RowView { row: String, values: BTreeMap<Id, String> }
+pub struct ActivationView { name: String, port: Id, node: Id, pending: Vec<PendingWrite>, waiting: bool }
+pub struct PendingWrite { row: String, var: Id, to: String }  // `?` for a value the model cannot name
+pub struct ChannelView { queued: Vec<String>, held: Vec<String> }
+pub struct LockView { row: String, holder: String }
 pub fn run(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // then the first offered choice
 pub fn explore(m: &Model, b: &Binding, bounds: &Bounds) -> Report;
 pub(crate) fn check(m: &Program, max_depth: u32, max_configurations: u64)

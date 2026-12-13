@@ -110,19 +110,18 @@ pub fn render(program: &Program, steps: &[Step]) -> String {
     let causes = causes(steps);
     for (((index, step), tags), because) in steps.iter().enumerate().zip(&tags).zip(&causes) {
         let number = index + 1;
-        let mut line = format!("{number:>2} {}", names.choice(&step.choice));
-        if let Some(activation) = &step.activation {
+        let (choice, activation, did) = names.step(step);
+        let mut line = format!("{number:>2} {choice}");
+        if let Some((activation, name)) = activation {
             let entity = activation
                 .port
                 .parent()
                 .map_or_else(String::new, |entity| slug(&entity).to_owned());
-            let name = names.activations.name(activation);
             let _ = write!(line, " {name} {entity} {}", slug(&activation.port));
         }
         if let Some(node) = &step.node {
             let _ = write!(line, " {}", slug(node));
         }
-        let did: Vec<String> = step.events.iter().map(|event| names.event(event)).collect();
         if !did.is_empty() {
             let _ = write!(line, ": {}", did.join("; "));
         }
@@ -225,10 +224,20 @@ impl<T: Ord + Clone> Short<T> {
     }
 }
 
-struct Names {
-    activations: Short<ActivationId>,
-    messages: Short<MessageId>,
-    rows: Short<RowId>,
+/// The short names of a run's activations, messages and rows.
+pub(crate) struct Names {
+    pub(crate) activations: Short<ActivationId>,
+    pub(crate) messages: Short<MessageId>,
+    pub(crate) rows: Short<RowId>,
+}
+
+/// The names `render` gives over `steps`.
+pub(crate) fn names(steps: &[Step]) -> Names {
+    let mut names = Names::default();
+    for step in steps {
+        names.step(step);
+    }
+    names
 }
 
 impl Default for Names {
@@ -242,6 +251,19 @@ impl Default for Names {
 }
 
 impl Names {
+    /// What a step's line shows, naming as it goes, in the line's order:
+    /// the choice, the activation with its name, and each event.
+    fn step<'s>(
+        &mut self,
+        step: &'s Step,
+    ) -> (String, Option<(&'s ActivationId, String)>, Vec<String>) {
+        let choice = self.choice(&step.choice);
+        let activation = (step.activation.as_ref())
+            .map(|activation| (activation, self.activations.name(activation)));
+        let events = step.events.iter().map(|event| self.event(event)).collect();
+        (choice, activation, events)
+    }
+
     fn choice(&mut self, choice: &Choice) -> String {
         match choice {
             Choice::Sched(Sched::Move(_)) => "move".to_owned(),

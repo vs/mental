@@ -8,7 +8,7 @@ use mental_model::{Delivery, EdgeWhen, External, Id, TransitionFrom, Written};
 use serde::{Deserialize, Serialize};
 
 use crate::load::{Decision, Does, Flow, Program};
-use crate::trace::{Event, Step};
+use crate::trace::{Event, Step, names, value};
 
 /// An activation, named causally: the port it runs and the message that
 /// started it.
@@ -123,6 +123,14 @@ pub(crate) struct Activation {
     sent: BTreeMap<Id, u32>,
     /// The schedule points it passed.
     steps: u32,
+}
+
+impl Activation {
+    /// Whether it waits: for an outside call's answer, or for a row's lock
+    /// another activation holds.
+    fn waits(&self, locks: &BTreeMap<RowId, ActivationId>) -> bool {
+        self.waiting || (self.locking.first()).is_some_and(|row| locks.contains_key(row))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -393,9 +401,7 @@ pub fn is_preemption(config: &Config, choice: &Choice) -> bool {
     };
     let current =
         (config.activations.get(last)).expect("`last` names a live activation: its end clears it");
-    let locked_out = (current.locking.first()).is_some_and(|row| config.locks.contains_key(row));
-    !current.waiting
-        && !locked_out
+    !current.waits(&config.locks)
         && match choice {
             Choice::Sched(Sched::Move(other))
             | Choice::Pick {
@@ -404,6 +410,126 @@ pub fn is_preemption(config: &Config, choice: &Choice) -> bool {
             Choice::Sched(Sched::Deliver(_)) => true,
             Choice::Env(_) | Choice::Data { .. } => false,
         }
+}
+
+/// What a configuration holds, for a person or an agent to read: rows,
+/// activations and messages named as `render` names them over the steps
+/// that led to it, and values written as the trace writes them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct View {
+    /// Each store's committed rows.
+    pub stores: BTreeMap<Id, Vec<RowView>>,
+    pub activations: Vec<ActivationView>,
+    /// Each wire with a message queued or held, by the required port it
+    /// leaves.
+    pub channels: BTreeMap<Id, ChannelView>,
+    pub locks: Vec<LockView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RowView {
+    pub row: String,
+    /// The value of each variable the row has one of.
+    pub values: BTreeMap<Id, String>,
+}
+
+/// A live activation: the port it runs, the node it stands at, its writes
+/// since its last flush, and whether it waits for an outside call's answer
+/// or a row's lock another activation holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ActivationView {
+    pub name: String,
+    pub port: Id,
+    pub node: Id,
+    pub pending: Vec<PendingWrite>,
+    pub waiting: bool,
+}
+
+/// A write not yet committed; `to` is `?` for a value the model cannot
+/// name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PendingWrite {
+    pub row: String,
+    pub var: Id,
+    pub to: String,
+}
+
+/// A wire's messages: queued until delivered, then held until the
+/// activation each started ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChannelView {
+    pub queued: Vec<String>,
+    pub held: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LockView {
+    pub row: String,
+    pub holder: String,
+}
+
+/// The view of `config`, which `steps` led to from `initial`.
+#[must_use]
+pub fn view(steps: &[Step], config: &Config) -> View {
+    let mut names = names(steps);
+    let mut stores = BTreeMap::new();
+    for (store, rows) in &config.stores {
+        let rows = (rows.iter())
+            .map(|(row, values)| RowView {
+                row: names.rows.name(row),
+                values: (values.iter())
+                    .map(|(var, written)| (var.clone(), value(Some(written)).to_owned()))
+                    .collect(),
+            })
+            .collect();
+        stores.insert(store.clone(), rows);
+    }
+    let mut activations = Vec::new();
+    for (id, act) in &config.activations {
+        let mut pending = Vec::new();
+        for (row, writes) in &act.pending {
+            for (var, (to, _)) in &writes.writes {
+                pending.push(PendingWrite {
+                    row: names.rows.name(row),
+                    var: var.clone(),
+                    to: value(to.as_ref()).to_owned(),
+                });
+            }
+        }
+        activations.push(ActivationView {
+            name: names.activations.name(id),
+            port: id.port.clone(),
+            node: act.node.clone(),
+            pending,
+            waiting: act.waits(&config.locks),
+        });
+    }
+    let mut channels = BTreeMap::new();
+    for (port, channel) in &config.channels {
+        if channel.queued.is_empty() && channel.held.is_empty() {
+            continue;
+        }
+        let mut message_names = |messages: &BTreeMap<MessageId, Option<RowId>>| {
+            (messages.keys())
+                .map(|message| names.messages.name(message))
+                .collect()
+        };
+        let queued = message_names(&channel.queued);
+        let held = message_names(&channel.held);
+        channels.insert(port.clone(), ChannelView { queued, held });
+    }
+    let locks = (config.locks.iter())
+        .map(|(row, holder)| LockView {
+            row: names.rows.name(row),
+            holder: names.activations.name(holder),
+        })
+        .collect();
+    View {
+        stores,
+        activations,
+        channels,
+        locks,
+    }
 }
 
 /// The `data` choice an activation waits for at a node: the predicate it

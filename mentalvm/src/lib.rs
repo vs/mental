@@ -21,7 +21,8 @@ pub use run::{
 };
 pub use search::{Bounds, Counts, OutcomeKind, Report, Violation, explore};
 pub use step::{
-    ActivationId, Answer, Cap, Choice, Config, Env, Fired, Gap, MessageId, Outcome, Row, RowId,
-    Sched, Sender, StepId, enabled, fire, initial, is_preemption,
+    ActivationId, ActivationView, Answer, Cap, ChannelView, Choice, Config, Env, Fired, Gap,
+    LockView, MessageId, Outcome, PendingWrite, Row, RowId, RowView, Sched, Sender, StepId, View,
+    enabled, fire, initial, is_preemption, view,
 };
 pub use trace::{Event, Step, render};
