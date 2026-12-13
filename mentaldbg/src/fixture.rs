@@ -90,6 +90,23 @@ pub(crate) fn claim() -> (Program, Opened) {
     })
 }
 
+/// The claim model and its witness's first 7 steps, a run the depth cap
+/// ends after them: its moves complete at 1, 3, 4, 5 and 6, and none at
+/// its end, 7.
+pub(crate) fn capped_at_7() -> (Program, Opened) {
+    let (program, opened) = claim();
+    let capped = Opened {
+        name: "capped".to_owned(),
+        bounds: Bounds {
+            max_depth: 7,
+            ..opened.bounds.clone()
+        },
+        schedule: opened.schedule[..7].to_vec(),
+        ..opened
+    };
+    (program, capped)
+}
+
 /// The claim model with no move level, a ladder of outcome, goal,
 /// activation and effect, and the run `open` of its `DONE->RUNNING`
 /// witness, which replays on it as on the claim model.

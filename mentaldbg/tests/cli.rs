@@ -344,20 +344,23 @@ fn history_outside_a_project_says_where_to_run() {
     );
 }
 
-/// F18: no session: `where` says to `open` a run, naming each witness in
-/// `.mental/runs/`.
+/// F18: no session: `where` and `state` say to `open` a run, naming each
+/// witness in `.mental/runs/`.
 #[test]
 fn where_with_no_session_names_open_and_the_witnesses() {
     let dir = project("bug/claim");
     let witnesses = searched(dir.path(), "bug/claim");
 
-    assert_eq!(
-        stderr(&ran(dir.path(), &["where"])),
-        format!(
-            "error: no session: no run is open; open one with `mentaldbg open <run file>`: {}\n",
-            witnesses.join(", ")
-        )
-    );
+    for action in ["where", "state"] {
+        assert_eq!(
+            stderr(&ran(dir.path(), &[action])),
+            format!(
+                "error: no session: no run is open; open one with `mentaldbg open <run file>`: \
+                 {}\n",
+                witnesses.join(", ")
+            )
+        );
+    }
 }
 
 /// F18: with no run files either, the error says that `mentalvm search`
@@ -465,8 +468,9 @@ fn level_the_model_lacks_is_refused_and_not_journaled() {
     assert_eq!(journal(dir.path()), before);
 }
 
-/// F18: the model changed since `open`: `where` and `level` say to `open`
-/// again and journal nothing, while `history` and `open` work.
+/// F18: the model changed since `open`: `where`, `level`, the moves and
+/// `state` say to `open` again and journal nothing, while `history` and
+/// `open` work.
 #[test]
 fn a_model_changed_since_open_says_to_open_again() {
     let (dir, witness) = claim();
@@ -480,6 +484,7 @@ fn a_model_changed_since_open_says_to_open_again() {
         &["level", "goal"],
         &["next"],
         &["goto", "3"],
+        &["state"],
     ] {
         let error = stderr(&ran(dir.path(), action)).to_owned();
         assert!(
@@ -703,6 +708,63 @@ fn each_move_is_journaled_and_shows_where_it_landed() {
         .map(|(seq, (_, action))| format!("{seq} person {action}"))
         .collect();
     assert_eq!(listed.lines().collect::<Vec<_>>(), expected);
+}
+
+/// F9, F12: `state` shows the state at the position, its store resolved
+/// from the focus, and its hint, followed as printed, lists the next page;
+/// as JSON with `--json`. It journals nothing, and refuses a store that is
+/// no store.
+#[test]
+fn state_shows_the_position_and_journals_nothing() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    stdout(&ran(dir.path(), &["goto", "14"]));
+    stdout(&ran(dir.path(), &["cd", "reports/db"]));
+    let before = journal(dir.path());
+
+    let first = stdout(&ran(
+        dir.path(),
+        &["state", "--store", "store:report", "--limit", "1"],
+    ))
+    .to_owned();
+    let hint = (first.lines())
+        .find_map(|line| line.strip_prefix("more activations remain: list them with "))
+        .expect("a hint names the next page's arguments");
+    let next = stdout(&ran(dir.path(), &hint.split(' ').collect::<Vec<_>>())).to_owned();
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&ran(dir.path(), &["state", "--json"]))).expect("JSON");
+    let refused = stderr(&ran(
+        dir.path(),
+        &["state", "--store", "store:report/var:status"],
+    ))
+    .to_owned();
+
+    assert!(
+        first.starts_with(
+            "state after step 14 of 19\nrow reports/db/store:report r1: var:status=RUNNING\n\
+             activation a2 "
+        ),
+        "{first}"
+    );
+    assert_eq!(
+        hint,
+        "state --store /reports/db/store:report --limit 1 --activations-cursor 1"
+    );
+    assert!(next.contains("\nactivation a3 "), "{next}");
+    assert!(!next.contains("activation a2 "), "{next}");
+    assert_eq!(
+        (&json["position"], &json["after"]),
+        (&14.into(), &14.into())
+    );
+    assert_eq!(json["activations"]["items"][1]["name"], "a3");
+    assert!(
+        refused.starts_with(
+            "error: `store:report/var:status` names reports/db/store:report/var:status, a \
+             state_var, where `--store` needs a store: "
+        ),
+        "{refused}"
+    );
+    assert_eq!(journal(dir.path()), before);
 }
 
 /// F10: `cd` journals the ID it resolved, only when the focus changes, and

@@ -18,7 +18,7 @@ use mental_model::jsonl::{FORMAT_VERSION, FormatError, read_format};
 use mentalvm::{Program, from_json, load, model_hash, read_model};
 use serde::Serialize;
 
-use crate::command::{Command, Page, condition, page};
+use crate::command::{Command, Page, condition, page, state};
 use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
 use crate::session::{Moved, Place, Session, fold, set_up};
@@ -76,8 +76,9 @@ impl Status {
 /// session, or a model changed since its `open`; a level the model lacks; a
 /// `goto` past the run's end; an ID the model lacks, or `show` of one with
 /// no record; a break condition of no form; a `delete` of a number no
-/// breakpoint has; a listing's bad limit or cursor; or output that cannot
-/// be written.
+/// breakpoint has; a `state` of an ID that is no store, or of a name no
+/// live activation has; a listing's bad limit or cursor; or output that
+/// cannot be written.
 ///
 /// # Panics
 ///
@@ -165,6 +166,16 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
         }
         Command::Continue => moving(dir, by, cli.json, Action::Continue {})?,
         Command::BackContinue => moving(dir, by, cli.json, Action::BackContinue {})?,
+        Command::State(args) => {
+            let (program, hash) = model(dir)?;
+            let index = read_index(dir)?;
+            let _lock = locked(dir)?;
+            let session = current(dir, &program, &hash, read_journal(dir)?)?;
+            let run = (session.run.as_ref()).expect("the action checked that a run is open");
+            let focus = session.setup.focus.as_ref();
+            let state = state(run, session.position, &index, focus, args)?;
+            (printed(cli.json, &state), Status::Success)
+        }
     };
     match out.write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
@@ -488,7 +499,7 @@ fn path(id: Option<&Id>) -> String {
 fn printed(json: bool, shown: &(impl Serialize + fmt::Display)) -> String {
     if json {
         serde_json::to_string(shown)
-            .expect("a place, a move, a focus, a record, the breakpoints or a deleted one serialize: they hold text, numbers and IDs, and no map")
+            .expect("a place, a move, a focus, a record, the breakpoints, a deleted one or a state serialize: they hold text, numbers, IDs and maps keyed by IDs")
             + "\n"
     } else {
         shown.to_string()

@@ -4,7 +4,7 @@ use mental_model::{Id, Written};
 use mentalvm::{Cap, Choice, Outcome, initial, offered, render, run};
 
 use super::*;
-use crate::fixture::{claim, claim_without_moves, model, witness};
+use crate::fixture::{capped_at_7, claim, claim_without_moves, model, witness};
 use crate::journal::{Action, By, Condition, Entry, Level, Opened};
 
 fn entry(seq: u64, action: Action) -> Entry {
@@ -22,23 +22,6 @@ fn opened_at(position: usize, level: Level) -> (Program, Session) {
     session.position = position;
     session.level = level;
     (program, session)
-}
-
-/// The claim model and its witness's first 7 steps, a run the depth cap
-/// ends after them: its moves complete at 1, 3, 4, 5 and 6, and none at
-/// its end, 7.
-fn capped_at_7() -> (Program, Opened) {
-    let (program, opened) = claim();
-    let capped = Opened {
-        name: "capped".to_owned(),
-        bounds: Bounds {
-            max_depth: 7,
-            ..opened.bounds.clone()
-        },
-        schedule: opened.schedule[..7].to_vec(),
-        ..opened
-    };
-    (program, capped)
 }
 
 fn name(session: &Session) -> &str {

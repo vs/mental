@@ -1,15 +1,18 @@
-//! The actions, each defined once, the paging every listing shares, and
-//! the break conditions' text forms. Pure.
+//! The actions, each defined once, the paging every listing shares, the
+//! break conditions' text forms, and the state at a position. Pure.
 
-use std::fmt;
+use std::collections::BTreeMap;
+use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use mental_model::Id;
+use mentalvm::{ActivationView, ChannelView, LockView, RowView, View, ending, view};
 use serde::Serialize;
 
 use crate::index::{Index, IndexError};
 use crate::journal::{Condition, Level};
+use crate::session::Run;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
@@ -101,6 +104,11 @@ pub(crate) enum Command {
     /// Go back to the last step before the position where a breakpoint
     /// holds; step 0 when none.
     BackContinue,
+    /// Show what the run holds at the position: each store's rows, the
+    /// live activations, each wire's messages and the locks; at a step
+    /// that ended the run, what it held after the step before, and how it
+    /// ended.
+    State(StateArgs),
     /// List the session's journal: each action that changed the session,
     /// in order, and who took it.
     History {
@@ -115,6 +123,26 @@ pub(crate) enum Command {
         #[arg(long)]
         cursor: Option<String>,
     },
+}
+
+/// What `state` lists, and from where.
+#[derive(Debug, Default, Args)]
+pub(crate) struct StateArgs {
+    /// List only this store's rows: a path or an ID, as `cd` takes it.
+    #[arg(long)]
+    store: Option<String>,
+    /// List only this activation, named as `state` names it, such as `a2`.
+    #[arg(long)]
+    activation: Option<String>,
+    /// The most rows, and the most activations, to list [default: 50].
+    #[arg(long)]
+    limit: Option<usize>,
+    /// Go on where the last listing of rows stopped.
+    #[arg(long)]
+    rows_cursor: Option<String>,
+    /// Go on where the last listing of activations stopped.
+    #[arg(long)]
+    activations_cursor: Option<String>,
 }
 
 /// The most items a listing gives when no limit is given.
@@ -152,22 +180,85 @@ impl fmt::Display for CommandError {
 
 impl std::error::Error for CommandError {}
 
+/// An ID, as typed, that names nothing of the kind wanted; each `needs`
+/// says what needs it and of what kind, as `the condition needs a
+/// variable`.
+#[derive(Debug)]
+pub(crate) enum IdError {
+    /// An ID that resolves to the model's root.
+    Root {
+        text: String,
+        needs: &'static str,
+    },
+    /// An ID, resolved, of another kind: its record's kind, `None` with no
+    /// record of its own.
+    Kind {
+        text: String,
+        id: Id,
+        found: Option<String>,
+        needs: &'static str,
+    },
+    Index(IndexError),
+}
+
+impl fmt::Display for IdError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IdError::Root { text, needs } => write!(
+                f,
+                "`{text}` names the model's root, where {needs}: name one under it, as \
+                 `mentaldbg ls` lists them"
+            ),
+            IdError::Kind {
+                text,
+                id,
+                found,
+                needs,
+            } => {
+                write!(f, "`{text}` names {id}, ")?;
+                match found {
+                    Some(kind) => write!(f, "a {kind}")?,
+                    None => f.write_str("an ID with no record of its own")?,
+                }
+                write!(f, ", where {needs}: name one, as `mentaldbg ls` lists them")
+            }
+            IdError::Index(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for IdError {}
+
+/// The ID `text` names on `index` from `focus`, when `takes` takes it.
+fn typed(
+    index: &Index,
+    focus: Option<&Id>,
+    text: &str,
+    needs: &'static str,
+    takes: &dyn Fn(&Id) -> bool,
+) -> Result<Id, IdError> {
+    match index.resolve(focus, text) {
+        Ok(Some(id)) if takes(&id) => Ok(id),
+        Ok(Some(id)) => Err(IdError::Kind {
+            text: text.to_owned(),
+            found: index.record(&id).map(|record| record.kind.clone()),
+            id,
+            needs,
+        }),
+        Ok(None) => Err(IdError::Root {
+            text: text.to_owned(),
+            needs,
+        }),
+        Err(error) => Err(IdError::Index(error)),
+    }
+}
+
 /// A break condition's text that does not name one.
 #[derive(Debug)]
 pub(crate) enum ConditionError {
     /// Text of none of the forms.
     Form(String),
-    /// An ID that resolves to the model's root, as typed.
-    Root(String),
-    /// An ID, as typed and resolved, of a kind the form cannot take: its
-    /// record's kind, `None` with no record of its own; and the kind needed.
-    Kind {
-        text: String,
-        id: Id,
-        found: Option<String>,
-        needed: &'static str,
-    },
-    Id(IndexError),
+    Id(IdError),
 }
 
 impl fmt::Display for ConditionError {
@@ -180,27 +271,6 @@ impl fmt::Display for ConditionError {
                  takes them; in a shell, quote a transition, as `'DONE->RUNNING'`, as `>` \
                  redirects"
             ),
-            ConditionError::Root(text) => write!(
-                f,
-                "`{text}` names the model's root, which a condition cannot name: name a \
-                 variable, node or move under it, as `mentaldbg ls` lists them"
-            ),
-            ConditionError::Kind {
-                text,
-                id,
-                found,
-                needed,
-            } => {
-                write!(f, "`{text}` names {id}, ")?;
-                match found {
-                    Some(kind) => write!(f, "a {kind}")?,
-                    None => f.write_str("an ID with no record of its own")?,
-                }
-                write!(
-                    f,
-                    ", where the condition needs {needed}: name one, as `mentaldbg ls` lists them"
-                )
-            }
             ConditionError::Id(error) => error.fmt(f),
         }
     }
@@ -221,24 +291,21 @@ pub(crate) fn condition(
 ) -> Result<Condition, ConditionError> {
     let form = || ConditionError::Form(text.to_owned());
     let kind = |id: &Id| index.record(id).map(|record| record.kind.as_str());
-    let id = |text: &str, needed: &'static str, takes: &dyn Fn(&Id) -> bool| match index
-        .resolve(focus, text)
-    {
-        Ok(Some(id)) if takes(&id) => Ok(id),
-        Ok(Some(id)) => Err(ConditionError::Kind {
-            text: text.to_owned(),
-            found: kind(&id).map(str::to_owned),
-            id,
-            needed,
-        }),
-        Ok(None) => Err(ConditionError::Root(text.to_owned())),
-        Err(error) => Err(ConditionError::Id(error)),
+    let id = |text: &str, needs: &'static str, takes: &dyn Fn(&Id) -> bool| {
+        typed(index, focus, text, needs, takes).map_err(ConditionError::Id)
     };
-    let variable = |text: &str| id(text, "a variable", &|id| kind(id) == Some("state_var"));
+    let variable = |text: &str| {
+        let needs = "the condition needs a variable";
+        id(text, needs, &|id| kind(id) == Some("state_var"))
+    };
     let node = |text: &str| {
         let under_a_behavior =
             |id: &Id| id.parent().is_some_and(|up| kind(&up) == Some("behavior"));
-        id(text, "a node or a move", &under_a_behavior)
+        id(
+            text,
+            "the condition needs a node or a move",
+            &under_a_behavior,
+        )
     };
     if let Some((var, value)) = text.split_once('=') {
         let (var, value) = (var.trim(), value.trim());
@@ -307,6 +374,264 @@ pub(crate) fn page<T>(
     Ok(Page {
         items: items.split_off(start),
         cursor,
+    })
+}
+
+/// A `state` that cannot be shown as asked.
+#[derive(Debug)]
+pub(crate) enum StateError {
+    Store(IdError),
+    /// A name no live activation has, and the names of those live.
+    Activation {
+        name: String,
+        live: Vec<String>,
+    },
+    Page(CommandError),
+}
+
+impl fmt::Display for StateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StateError::Store(error) => error.fmt(f),
+            StateError::Activation { name, live } if live.is_empty() => write!(
+                f,
+                "no live activation is named {name}, as none is live; show the state without \
+                 `--activation`"
+            ),
+            StateError::Activation { name, live } => write!(
+                f,
+                "no live activation is named {name}; name one that is: {}",
+                live.join(", ")
+            ),
+            StateError::Page(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for StateError {}
+
+/// What a run holds at a position, as `state` shows it.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct State {
+    position: usize,
+    /// The run's steps.
+    length: usize,
+    /// The steps the view is after: the position, or the step before it
+    /// when the position's step ended the run, leaving no configuration.
+    after: usize,
+    /// How the run ended, when the position's step ended it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ended: Option<String>,
+    #[serde(flatten)]
+    shown: Shown,
+}
+
+impl fmt::Display for State {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let State {
+            position,
+            length,
+            after,
+            ended,
+            shown,
+        } = self;
+        let ended = (ended.as_ref()).map_or_else(String::new, |ended| {
+            format!("; step {position} ended the run, leaving no state after it: {ended}")
+        });
+        writeln!(f, "state after step {after} of {length}{ended}")?;
+        shown.fmt(f)
+    }
+}
+
+/// A view, narrowed and paged as `state` was asked.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Shown {
+    rows: Page<StoreRow>,
+    activations: Page<ActivationView>,
+    channels: BTreeMap<Id, ChannelView>,
+    locks: Vec<LockView>,
+    /// Where to go on with the rows, when more remain.
+    #[serde(skip)]
+    more_rows: Option<String>,
+    /// Where to go on with the activations, when more remain.
+    #[serde(skip)]
+    more_activations: Option<String>,
+}
+
+impl fmt::Display for Shown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for StoreRow { store, row, values } in &self.rows.items {
+            let values: Vec<String> = (values.iter())
+                .map(|(var, value)| format!("{}={value}", last(var)))
+                .collect();
+            writeln!(f, "row {store} {row}: {}", values.join(", "))?;
+        }
+        if let Some(more) = &self.more_rows {
+            writeln!(f, "{more}")?;
+        }
+        for activation in &self.activations.items {
+            let ActivationView {
+                name,
+                port,
+                node,
+                pending,
+                waiting,
+            } = activation;
+            write!(f, "activation {name} {port} at {node}")?;
+            if *waiting {
+                f.write_str(", waiting")?;
+            }
+            let pending: Vec<String> = (pending.iter())
+                .map(|write| format!("{} {}={}", write.row, last(&write.var), write.to))
+                .collect();
+            if !pending.is_empty() {
+                write!(f, "; pending {}", pending.join(", "))?;
+            }
+            writeln!(f)?;
+        }
+        if let Some(more) = &self.more_activations {
+            writeln!(f, "{more}")?;
+        }
+        for (port, ChannelView { queued, held }) in &self.channels {
+            let messages: Vec<String> = [("queued", queued), ("held", held)]
+                .into_iter()
+                .filter(|(_, names)| !names.is_empty())
+                .map(|(how, names)| format!("{how} {}", names.join(", ")))
+                .collect();
+            writeln!(f, "channel {port}: {}", messages.join("; "))?;
+        }
+        for LockView { row, holder } in &self.locks {
+            writeln!(f, "lock {row} held by {holder}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The last segment of `id`, as `var:status`.
+fn last(id: &Id) -> &str {
+    (id.as_str().rsplit_once('/')).map_or(id.as_str(), |(_, last)| last)
+}
+
+/// A row, and the store it is in.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct StoreRow {
+    store: Id,
+    row: String,
+    /// The value of each variable the row has one of.
+    values: BTreeMap<Id, String>,
+}
+
+/// What `run` holds at `position`, narrowed as `args` asks, its store
+/// resolved on `index` from `focus`.
+///
+/// # Errors
+///
+/// A store the model lacks, its root or an ID that is no store; a name no
+/// live activation has; or a bad limit or cursor.
+pub(crate) fn state(
+    run: &Run,
+    position: usize,
+    index: &Index,
+    focus: Option<&Id>,
+    args: &StateArgs,
+) -> Result<State, StateError> {
+    let is_store = |id: &Id| {
+        index
+            .record(id)
+            .is_some_and(|record| record.kind == "store")
+    };
+    let store = (args.store.as_deref())
+        .map(|text| typed(index, focus, text, "`--store` needs a store", &is_store))
+        .transpose()
+        .map_err(StateError::Store)?;
+    let (after, ended) = match run.configs.get(position) {
+        Some(_) => (position, None),
+        None => (position - 1, Some(ending(Some(&run.outcome)))),
+    };
+    let viewed = view(&run.steps[..after], &run.configs[after]);
+    Ok(State {
+        position,
+        length: run.steps.len(),
+        after,
+        ended,
+        shown: shown(viewed, store.as_ref(), args)?,
+    })
+}
+
+/// `viewed`'s rows of `store`, or of every store, and its activations, or
+/// the one `args` names, each paged as `args` asks; its messages and locks.
+fn shown(viewed: View, store: Option<&Id>, args: &StateArgs) -> Result<Shown, StateError> {
+    let View {
+        stores,
+        activations,
+        channels,
+        locks,
+    } = viewed;
+    let rows = (stores.into_iter())
+        .filter(|(id, _)| store.is_none_or(|store| id == store))
+        .flat_map(|(store, rows)| {
+            (rows.into_iter()).map(move |RowView { row, values }| StoreRow {
+                store: store.clone(),
+                row,
+                values,
+            })
+        })
+        .collect();
+    let activations = match &args.activation {
+        None => activations,
+        Some(name) => {
+            let (named, others): (Vec<_>, Vec<_>) =
+                (activations.into_iter()).partition(|activation| activation.name == *name);
+            if named.is_empty() {
+                return Err(StateError::Activation {
+                    name: name.clone(),
+                    live: others
+                        .into_iter()
+                        .map(|activation| activation.name)
+                        .collect(),
+                });
+            }
+            named
+        }
+    };
+    let rows = page(rows, args.limit, args.rows_cursor.as_deref()).map_err(StateError::Page)?;
+    let activations = page(activations, args.limit, args.activations_cursor.as_deref())
+        .map_err(StateError::Page)?;
+    let mut again = String::from("state");
+    if let Some(store) = store {
+        let _ = write!(again, " --store /{store}");
+    }
+    if let Some(name) = &args.activation {
+        let _ = write!(again, " --activation {name}");
+    }
+    if let Some(limit) = args.limit {
+        let _ = write!(again, " --limit {limit}");
+    }
+    let more = |what: &str, next: &Option<String>, other: (&str, &Option<String>)| {
+        next.as_ref().map(|next| {
+            let mut hint = format!("more {what} remain: list them with {again}");
+            if let (flag, Some(cursor)) = other {
+                let _ = write!(hint, " --{flag} {cursor}");
+            }
+            let _ = write!(hint, " --{what}-cursor {next}");
+            hint
+        })
+    };
+    Ok(Shown {
+        more_rows: more(
+            "rows",
+            &rows.cursor,
+            ("activations-cursor", &args.activations_cursor),
+        ),
+        more_activations: more(
+            "activations",
+            &activations.cursor,
+            ("rows-cursor", &args.rows_cursor),
+        ),
+        rows,
+        activations,
+        channels,
+        locks,
     })
 }
 

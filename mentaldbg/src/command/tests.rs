@@ -1,9 +1,13 @@
+use std::collections::BTreeMap;
+
 use mental_model::Id;
+use mentalvm::{Program, RowView, view};
 
 use super::*;
-use crate::fixture::records;
+use crate::fixture::{capped_at_7, claim, records, witness};
 use crate::index::Index;
-use crate::journal::Condition;
+use crate::journal::{Action, By, Condition, Entry, Opened};
+use crate::session::{Run, fold};
 
 #[track_caller]
 fn check(count: usize, limit: Option<usize>, cursor: Option<&str>) -> Result<Page<usize>, String> {
@@ -149,8 +153,8 @@ fn an_id_the_model_lacks_or_the_root_is_refused() {
     );
     assert_eq!(
         root,
-        "`..` names the model's root, which a condition cannot name: name a variable, node or \
-         move under it, as `mentaldbg ls` lists them"
+        "`..` names the model's root, where the condition needs a variable: name one under it, \
+         as `mentaldbg ls` lists them"
     );
 }
 
@@ -195,5 +199,305 @@ fn an_id_of_the_wrong_kind_is_refused() {
         Ok(Condition::Node {
             id: id("reports/worker/beh:generate-report/n:callee-s-commit-0"),
         })
+    );
+}
+
+/// The run `open` of `opened` gives on `program`.
+fn replayed((program, opened): (Program, Opened)) -> Run {
+    let open = Entry {
+        seq: 1,
+        by: By::Person,
+        action: Action::Open(opened),
+    };
+    fold(&program, vec![open]).unwrap().run.unwrap()
+}
+
+/// `state` at `position` of `run`, a run of the claim corpus model, from
+/// `focus`, or its error's text.
+fn state_at(
+    run: &Run,
+    position: usize,
+    focus: Option<&str>,
+    args: &StateArgs,
+) -> Result<State, String> {
+    let index = Index::read(&records("bug/claim"), None).unwrap();
+    let focus = focus.map(id);
+    state(run, position, &index, focus.as_ref(), args).map_err(|error| error.to_string())
+}
+
+fn names(listed: &Page<ActivationView>) -> Vec<&str> {
+    (listed.items.iter())
+        .map(|activation| activation.name.as_str())
+        .collect()
+}
+
+fn stores(listed: &Page<StoreRow>) -> Vec<&str> {
+    (listed.items.iter())
+        .map(|row| row.store.as_str())
+        .collect()
+}
+
+/// The claim witness's view after step 14, with a second store of one row
+/// beside its one: its corpus models have one store each.
+fn two_stores(run: &Run) -> View {
+    let mut two = view(&run.steps[..14], &run.configs[14]);
+    let row = RowView {
+        row: "r9".to_owned(),
+        values: BTreeMap::new(),
+    };
+    two.stores.insert(id("reports/db/store:other"), vec![row]);
+    two
+}
+
+/// F9: at 14 of the witness, `state` shows the row r1, RUNNING, and the
+/// live activations a2, its write of RUNNING pending, and a3; in text one
+/// line each, and as JSON.
+#[test]
+fn state_at_14_shows_a2_a3_and_the_row() {
+    let run = replayed(claim());
+
+    let at_14 = state_at(&run, 14, None, &StateArgs::default()).unwrap();
+
+    assert_eq!(
+        at_14.to_string(),
+        "state after step 14 of 19\n\
+         row reports/db/store:report r1: var:status=RUNNING\n\
+         activation a2 reports/worker/port:generate-report at \
+         reports/worker/beh:generate-report/n:callee-s-commit-0; pending r1 var:status=RUNNING\n\
+         activation a3 reports/worker/port:generate-report at \
+         reports/worker/beh:generate-report/n:callee-s3-put-object\n\
+         channel reports/api/port:entry-task-app-tasks-generate-report: held m2, m3\n"
+    );
+    let json = serde_json::to_value(&at_14).unwrap();
+    assert_eq!(
+        (&json["position"], &json["length"], &json["after"]),
+        (&14.into(), &19.into(), &14.into())
+    );
+    assert_eq!(json.get("ended"), None);
+    assert_eq!(
+        json["rows"],
+        serde_json::json!({"items": [{
+            "store": "reports/db/store:report",
+            "row": "r1",
+            "values": {"reports/db/store:report/var:status": "RUNNING"},
+        }]})
+    );
+    assert_eq!(json["activations"]["items"][1]["name"], "a3");
+    assert_eq!(
+        json["channels"]["reports/api/port:entry-task-app-tasks-generate-report"]["held"],
+        serde_json::json!(["m2", "m3"])
+    );
+}
+
+/// F9: `--store`, resolved from the focus as `cd` reads it, lists that
+/// store's rows and no other's, and leaves the activations.
+#[test]
+fn state_store_narrows_to_one_store() {
+    let run = replayed(claim());
+    let report = id("reports/db/store:report");
+
+    let all = shown(two_stores(&run), None, &StateArgs::default()).unwrap();
+    let narrowed = shown(two_stores(&run), Some(&report), &StateArgs::default()).unwrap();
+    let from_focus = StateArgs {
+        store: Some("store:report".to_owned()),
+        ..StateArgs::default()
+    };
+    let at_14 = state_at(&run, 14, Some("reports/db"), &from_focus).unwrap();
+
+    assert_eq!(
+        stores(&all.rows),
+        ["reports/db/store:other", "reports/db/store:report"]
+    );
+    assert_eq!(stores(&narrowed.rows), ["reports/db/store:report"]);
+    assert_eq!(names(&narrowed.activations), ["a2", "a3"]);
+    assert_eq!(stores(&at_14.shown.rows), ["reports/db/store:report"]);
+}
+
+/// F9: at 19, the step that ended the run in the illegal write and left no
+/// configuration after it, `state` shows the view after 18 and how the run
+/// ended.
+#[test]
+fn state_at_19_shows_the_view_after_18_and_the_illegal_write() {
+    let run = replayed(claim());
+    let ending = "the run ends in illegal write status DONE->RUNNING by \
+                  app-tasks-generate-report-write-receiver-report-status-0";
+
+    let at_19 = state_at(&run, 19, None, &StateArgs::default()).unwrap();
+    let at_18 = state_at(&run, 18, None, &StateArgs::default()).unwrap();
+
+    assert_eq!(at_19.shown, at_18.shown);
+    assert_eq!((at_19.after, at_18.after), (18, 18));
+    assert_eq!((at_19.ended.as_deref(), at_18.ended), (Some(ending), None));
+    assert_eq!(
+        at_19.to_string().lines().next(),
+        Some(
+            format!(
+                "state after step 18 of 19; step 19 ended the run, leaving no state after it: \
+                 {ending}"
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(serde_json::to_value(&at_19).unwrap()["ended"], ending);
+}
+
+/// F9: at 21 of the deadlock witness, which ended the run, `state` shows
+/// the locks, a5 waiting for a4's, and the deadlock; at 9, a wire's
+/// message queued beside the one it holds.
+#[test]
+fn state_at_the_deadlock_shows_the_locks_and_who_waits() {
+    let run = replayed(witness("bug/deadlock"));
+    let index = Index::read(&records("bug/deadlock"), None).unwrap();
+    let at = |position| state(&run, position, &index, None, &StateArgs::default()).unwrap();
+
+    assert_eq!(
+        at(21).to_string(),
+        "state after step 20 of 21; step 21 ended the run, leaving no state after it: the run \
+         ends in deadlock\n\
+         row reports/db/store:report r1: var:status=RUNNING\n\
+         row reports/db/store:report r2: var:status=PENDING\n\
+         activation a4 reports/worker/port:generate-report at \
+         reports/worker/beh:generate-report/n:callee-s-query-all\n\
+         activation a5 reports/worker/port:generate-report at \
+         reports/worker/beh:generate-report/n:callee-s-query-all, waiting\n\
+         channel reports/api/port:entry-task-app-tasks-generate-report: held m4, m5\n\
+         lock r1 held by a4\n\
+         lock r2 held by a5\n"
+    );
+    assert!(
+        at(9).to_string().contains(
+            "channel reports/api/port:entry-task-app-tasks-generate-report: queued m4; held m2\n"
+        ),
+        "{}",
+        at(9)
+    );
+}
+
+/// F9: the depth cap ends a run after its last step, which leaves a
+/// configuration, so there `state` shows it, as at 0, with no ending.
+#[test]
+fn state_at_a_capped_runs_end_shows_the_view_after_it() {
+    let run = replayed(capped_at_7());
+
+    let at_7 = state_at(&run, 7, None, &StateArgs::default()).unwrap();
+    let at_0 = state_at(&run, 0, None, &StateArgs::default()).unwrap();
+
+    assert_eq!((at_7.after, at_7.ended.as_deref()), (7, None));
+    assert!(
+        at_7.to_string().starts_with("state after step 7 of 7\n"),
+        "{at_7}"
+    );
+    assert_eq!(at_0.to_string(), "state after step 0 of 7\n");
+}
+
+/// F9: `--activation` lists only the one the view names so, and leaves the
+/// rows; a name no live activation has is refused with the names live
+/// there, or, with none live, saying so.
+#[test]
+fn state_activation_narrows_to_one_and_refuses_a_name_not_live() {
+    let run = replayed(claim());
+    let named = |name: &str| StateArgs {
+        activation: Some(name.to_owned()),
+        ..StateArgs::default()
+    };
+
+    let a3 = state_at(&run, 14, None, &named("a3")).unwrap();
+
+    assert_eq!(names(&a3.shown.activations), ["a3"]);
+    assert_eq!(stores(&a3.shown.rows), ["reports/db/store:report"]);
+    assert_eq!(
+        state_at(&run, 14, None, &named("a9")).unwrap_err(),
+        "no live activation is named a9; name one that is: a2, a3"
+    );
+    assert_eq!(
+        state_at(&run, 0, None, &named("a1")).unwrap_err(),
+        "no live activation is named a1, as none is live; show the state without \
+         `--activation`"
+    );
+}
+
+/// F9: a `--store` the model lacks is refused with the IDs nearest it; the
+/// model's root, or an ID that is no store, with what it names.
+#[test]
+fn state_store_refuses_an_id_that_names_no_store() {
+    let run = replayed(claim());
+    let refused = |focus, store: &str| {
+        let args = StateArgs {
+            store: Some(store.to_owned()),
+            ..StateArgs::default()
+        };
+        state_at(&run, 14, focus, &args).unwrap_err()
+    };
+
+    let unknown = refused(None, "reports/db/store:repot");
+
+    assert!(
+        unknown.starts_with("the model has no ID reports/db/store:repot; the nearest: "),
+        "{unknown}"
+    );
+    assert_eq!(
+        refused(Some("reports"), ".."),
+        "`..` names the model's root, where `--store` needs a store: name one under it, as \
+         `mentaldbg ls` lists them"
+    );
+    assert_eq!(
+        refused(None, "reports/db/store:report/var:status"),
+        "`reports/db/store:report/var:status` names reports/db/store:report/var:status, a \
+         state_var, where `--store` needs a store: name one, as `mentaldbg ls` lists them"
+    );
+}
+
+/// F12: the rows and the activations page apart, each to the limit with a
+/// cursor of its own; each hint repeats the narrowing, the limit and the
+/// other list's cursor, so that following it lists the same state's next
+/// page; a cursor past its list is refused.
+#[test]
+fn state_pages_rows_and_activations_each_with_its_cursor() {
+    let run = replayed(claim());
+    let paged =
+        |activation: Option<&str>, rows: Option<&str>, activations: Option<&str>| StateArgs {
+            activation: activation.map(str::to_owned),
+            limit: Some(1),
+            rows_cursor: rows.map(str::to_owned),
+            activations_cursor: activations.map(str::to_owned),
+            ..StateArgs::default()
+        };
+    let store = StateArgs {
+        store: Some("reports/db/store:report".to_owned()),
+        ..paged(None, None, None)
+    };
+
+    let first = state_at(&run, 14, None, &store).unwrap();
+    let next = state_at(&run, 14, None, &paged(None, None, Some("1"))).unwrap();
+    let rows = shown(two_stores(&run), None, &paged(Some("a3"), None, None)).unwrap();
+    let both = shown(two_stores(&run), None, &paged(None, None, Some("1"))).unwrap();
+
+    assert_eq!(names(&first.shown.activations), ["a2"]);
+    assert!(
+        first.to_string().contains(
+            "more activations remain: list them with state --store /reports/db/store:report \
+             --limit 1 --activations-cursor 1\n"
+        ),
+        "{first}"
+    );
+    assert_eq!(names(&next.shown.activations), ["a3"]);
+    assert_eq!(next.shown.activations.cursor, None);
+    assert_eq!(stores(&rows.rows), ["reports/db/store:other"]);
+    assert!(
+        rows.to_string().contains(
+            "more rows remain: list them with state --activation a3 --limit 1 --rows-cursor 1\n"
+        ),
+        "{rows}"
+    );
+    assert!(
+        both.to_string().contains(
+            "more rows remain: list them with state --limit 1 --activations-cursor 1 \
+             --rows-cursor 1\n"
+        ),
+        "{both}"
+    );
+    assert_eq!(
+        state_at(&run, 14, None, &paged(None, Some("1"), None)).unwrap_err(),
+        "the cursor `1` is not where a listing stopped: list again without it"
     );
 }
