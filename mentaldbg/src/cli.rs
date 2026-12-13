@@ -325,14 +325,7 @@ fn terminal(
     input: &mut dyn BufRead,
     out: &mut (dyn Write + Send),
 ) -> anyhow::Result<()> {
-    let screen = Mutex::new(Screen {
-        out,
-        seen: journal_now(dir).map_or(0, |entries| entries.len()),
-        own: BTreeSet::new(),
-        waiting: false,
-        failed: None,
-        ended: None,
-    });
+    let screen = Mutex::new(Screen::new(dir, out));
     let (stop, stopped) = mpsc::channel::<()>();
     thread::scope(|scope| {
         let screen = &screen;
@@ -351,7 +344,9 @@ fn terminal(
 /// writes whole lines and the poller's never fall inside an action's.
 struct Screen<'a> {
     out: &'a mut (dyn Write + Send),
-    /// How many of the journal's entries the terminal printed or took.
+    /// How many of the journal's entries the terminal printed or took;
+    /// past its end when it was cut short, or did not read as the terminal
+    /// started.
     seen: usize,
     /// The seqs of the entries this terminal appended that the poller has
     /// not read yet, which it does not print.
@@ -365,7 +360,21 @@ struct Screen<'a> {
     ended: Option<anyhow::Result<()>>,
 }
 
-impl Screen<'_> {
+impl<'a> Screen<'a> {
+    /// The screen of a terminal starting in the project at `dir`, printing
+    /// to `out`, which has seen the journal as it is: all of it, whatever
+    /// it holds once it reads, when it does not read now.
+    fn new(dir: &Path, out: &'a mut (dyn Write + Send)) -> Self {
+        Screen {
+            out,
+            seen: journal_now(dir).map_or(usize::MAX, |entries| entries.len()),
+            own: BTreeSet::new(),
+            waiting: false,
+            failed: None,
+            ended: None,
+        }
+    }
+
     /// Writes `text` until the output ends; after, nothing is written.
     fn show(&mut self, text: &str) {
         if self.ended.is_none() {
@@ -385,10 +394,11 @@ impl Screen<'_> {
 
     /// A line for each of `entries`, the journal's, past those seen that
     /// another process appended: `<by>: <action>`, then ` -> step <n>`
-    /// when a run is open after it. A journal cut short, as when a line is
-    /// deleted to go on, is followed from its new end.
+    /// when a run is open after it on the model it was opened on. A journal
+    /// cut short, as when a line is deleted to go on, is followed from its
+    /// new end.
     fn landed(&mut self, dir: &Path, entries: &[Entry]) -> String {
-        let from = self.seen.min(entries.len());
+        let from = self.seen;
         self.seen = entries.len();
         let others: Vec<usize> = (from..entries.len())
             .filter(|&at| !self.own.remove(&entries[at].seq))
@@ -396,12 +406,12 @@ impl Screen<'_> {
         if others.is_empty() {
             return String::new();
         }
-        let program = model(dir).ok().map(|(program, _)| program);
+        let model = model(dir).ok();
         let mut text = String::new();
         for at in others {
             let Entry { by, action, .. } = &entries[at];
             let _ = write!(text, "{by}: {action}");
-            if let Some(step) = step_after(program.as_ref(), &entries[..=at]) {
+            if let Some(step) = step_after(dir, model.as_ref(), &entries[..=at]) {
                 let _ = write!(text, " -> step {step}");
             }
             text.push('\n');
@@ -491,11 +501,12 @@ fn polled(dir: &Path, screen: &mut Screen) {
     }
 }
 
-/// The position after the last of `entries` on `program`, when a run is
-/// open then.
-fn step_after(program: Option<&Program>, entries: &[Entry]) -> Option<usize> {
-    let session = fold(program?, entries.to_vec()).ok()?;
-    session.run.is_some().then_some(session.position)
+/// The position after the last of `entries` on `model`, the program and
+/// its hash, when a run of it is open then, as the prompt shows it.
+fn step_after(dir: &Path, model: Option<&(Program, String)>, entries: &[Entry]) -> Option<usize> {
+    let (program, hash) = model?;
+    let session = current(dir, program, hash, entries.to_vec()).ok()?;
+    Some(session.position)
 }
 
 /// The terminal's prompt, `<run> <level> <position>/<length> <focus>> `,

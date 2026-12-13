@@ -227,9 +227,10 @@ fn watching(out: &mut (dyn Write + Send), seen: usize) -> Screen<'_> {
 
 /// F15: each poll prints the entries another process appended since the
 /// last, once, as `<by>: <action> -> step <n>`, and skips the terminal's
-/// own; while the loop waits at its prompt, it ends the prompt's line
-/// first and prompts again after, the prompt naming the run, the level,
-/// the position and the focus.
+/// own, known by their seq, so another person's print; while the loop
+/// waits at its prompt, it ends the prompt's line first and prompts again
+/// after, the prompt naming the run, the level, the position and the
+/// focus.
 #[test]
 fn the_poller_prints_each_entry_another_process_appended_once() {
     let (dir, mut entries, name) = opened();
@@ -244,6 +245,7 @@ fn the_poller_prints_each_entry_another_process_appended_once() {
     polled(dir.path(), &mut screen);
     let own_seen = screen.own.is_empty();
     screen.waiting = true;
+    appended(&dir, &mut entries, By::Person, Action::Goto { step: 5 });
     appended(&dir, &mut entries, By::Agent, Action::Goto { step: 11 });
     appended(&dir, &mut entries, By::Agent, Action::Level(Level::Move));
     polled(dir.path(), &mut screen);
@@ -252,9 +254,69 @@ fn the_poller_prints_each_entry_another_process_appended_once() {
     assert_eq!(
         String::from_utf8(out).unwrap(),
         format!(
-            "agent: next -> step 19\n\nagent: goto 11 -> step 11\nagent: level move -> step 11\n\
-             {name} move 11/19 /> "
+            "agent: next -> step 19\n\nperson: goto 5 -> step 5\nagent: goto 11 -> step 11\n\
+             agent: level move -> step 11\n{name} move 11/19 /> "
         )
+    );
+}
+
+/// F15: a move that lands where the position is and a `cd` to the focus
+/// journal nothing, so they mark no seq as the terminal's own, which the
+/// next entry, another process's, would take and the poller skip.
+#[test]
+fn an_action_that_changes_nothing_marks_no_entry_as_its_own() {
+    let (dir, _, _) = opened();
+    let moved = |command| ran(&command, dir.path(), By::Person).unwrap().0.journaled;
+
+    let to_end = moved(Command::Goto { step: 19 });
+    let at_end = moved(Command::Next);
+    let to_root = moved(Command::Cd { id: None });
+
+    assert_eq!((to_end, at_end, to_root), (Some(2), None, None));
+    assert_eq!(journal(&dir).lines().count(), 2);
+}
+
+/// F15: a terminal started on a journal it cannot read takes all of it as
+/// seen: once it reads again, the poller prints none of what it held.
+#[test]
+fn a_terminal_started_on_a_broken_journal_prints_none_of_it_again() {
+    let (dir, _, _) = opened();
+    let path = dir.path().join(JOURNAL);
+    let good = journal(&dir);
+    fs::write(&path, format!("{good}not json\n")).unwrap();
+    let mut out = Vec::new();
+    let mut screen = Screen::new(dir.path(), &mut out);
+
+    polled(dir.path(), &mut screen);
+    fs::write(&path, &good).unwrap();
+    polled(dir.path(), &mut screen);
+
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "error: line 2, column 2 of .mental/session.jsonl: expected ident; mentaldbg leaves the \
+         journal as it is: to go on, delete line 2 of .mental/session.jsonl\n"
+    );
+}
+
+/// F15, F18: an entry after which the open run's model has changed prints
+/// with no step, as the prompt shows none and `where` refuses.
+#[test]
+fn an_entry_on_a_model_changed_since_open_prints_without_a_step() {
+    let (dir, mut entries, _) = opened();
+    let entity = dir.path().join(MODEL).join("entity.jsonl");
+    let text = fs::read_to_string(&entity).unwrap();
+    fs::write(&entity, text.replace("Report API", "Report service")).unwrap();
+    let mut out = Vec::new();
+    let mut screen = watching(&mut out, 1);
+    screen.waiting = true;
+
+    appended(&dir, &mut entries, By::Agent, Action::Next {});
+    polled(dir.path(), &mut screen);
+    polled(dir.path(), &mut screen);
+
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "\nagent: next\nmentaldbg> "
     );
 }
 
