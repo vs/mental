@@ -1,11 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::Id;
 use mentalvm::{Program, RowView, view};
+use proptest::prelude::*;
+use proptest::sample::select;
 
 use super::*;
-use crate::fixture::{capped_at_7, claim, records, witness};
-use crate::index::Index;
+use crate::fixture::{capped_at_7, claim, claim_ids, claim_index, witness};
 use crate::journal::{Action, By, Condition, Entry, Opened};
 use crate::session::{Run, fold};
 
@@ -67,9 +68,9 @@ fn a_cursor_that_is_not_a_number_is_an_error() {
 /// The condition `text` names from `focus` on the claim corpus model, or
 /// its error's text.
 fn parsed(text: &str, focus: Option<&str>) -> Result<Condition, String> {
-    let index = Index::read(&records("bug/claim"), None).unwrap();
+    let index = claim_index();
     let focus = focus.map(|focus| Id::parse(focus).unwrap());
-    condition(text, &index, focus.as_ref()).map_err(|error| error.to_string())
+    condition(text, index, focus.as_ref()).map_err(|error| error.to_string())
 }
 
 fn id(text: &str) -> Id {
@@ -237,10 +238,10 @@ fn state_at(
     focus: Option<&str>,
     args: &StateArgs,
 ) -> Result<State, String> {
-    let index = Index::read(&records("bug/claim"), None).unwrap();
+    let index = claim_index();
     let focus = focus.map(id);
     let store = (args.store.as_deref())
-        .map(|text| resolve_store(&index, focus.as_ref(), text))
+        .map(|text| resolve_store(index, focus.as_ref(), text))
         .transpose()
         .map_err(|error| error.to_string())?;
     state(run, position, store.as_ref(), args).map_err(|error| error.to_string())
@@ -535,4 +536,96 @@ fn state_pages_rows_and_activations_each_with_its_cursor() {
         "the limit is 0, which lists nothing: list again without it, or with a limit of 1 or \
          more"
     );
+}
+
+/// An ID of the claim model as `break` may name it, a third of the time a
+/// variable and a third a node, and the focus it is named from: as the
+/// path from its parent or grandparent, the focus then, or whole from any
+/// focus.
+fn named() -> impl Strategy<Value = (String, Option<Id>)> {
+    let ids = claim_ids();
+    let kind = |id: &Id| claim_index().record(id).map(|record| record.kind.clone());
+    let (vars, others): (Vec<Id>, Vec<Id>) =
+        (ids.iter().cloned()).partition(|id| kind(id).as_deref() == Some("state_var"));
+    let nodes: Vec<Id> = (others.iter())
+        .filter(|id| id.parent().and_then(|up| kind(&up)).as_deref() == Some("behavior"))
+        .cloned()
+        .collect();
+    let id = prop_oneof![select(vars), select(nodes), select(ids.clone())];
+    (id, proptest::option::of(select(ids)), 0..3usize).prop_map(|(id, focus, up)| {
+        let ancestors: Vec<Id> = std::iter::successors(id.parent(), Id::parent).collect();
+        match ancestors.get(up) {
+            Some(ancestor) if up < 2 => {
+                let path = &id.as_str()[ancestor.as_str().len() + "/".len()..];
+                (path.to_owned(), Some(ancestor.clone()))
+            }
+            _ => (id.to_string(), focus),
+        }
+    })
+}
+
+/// A break condition's text and the focus it is read from: text of each
+/// form, its IDs the claim model's or not, and any text run together from
+/// the forms' pieces, the claim model's IDs and their segments.
+fn condition_text() -> impl Strategy<Value = (String, Option<Id>)> {
+    let ids = claim_ids();
+    let focus = proptest::option::of(select(ids.clone()));
+    let segments: BTreeSet<String> = (ids.iter())
+        .flat_map(|id| id.as_str().split('/'))
+        .map(str::to_owned)
+        .collect();
+    let grammar = vec![
+        "=",
+        "->",
+        "-",
+        " ",
+        "/",
+        "..",
+        ":",
+        "violation",
+        "DONE",
+        "RUNNING",
+    ];
+    let piece = prop_oneof![
+        select(grammar).prop_map(str::to_owned),
+        select(ids).prop_map(|id| id.to_string()),
+        select(segments.into_iter().collect::<Vec<_>>()),
+        "\\PC{0,4}",
+    ];
+    let pieces = proptest::collection::vec(piece, 0..6).prop_map(|pieces| pieces.concat());
+    let value = prop_oneof![
+        select(vec!["DONE", "RUNNING", "-", ">", "->", "="]).prop_map(str::to_owned),
+        "\\PC{0,4}",
+    ];
+    let equals = select(vec!["=", " = ", "= ", " ="]);
+    prop_oneof![
+        (named(), equals, value.clone())
+            .prop_map(|((id, focus), equals, value)| (format!("{id}{equals}{value}"), focus)),
+        (value.clone(), value.clone(), focus.clone())
+            .prop_map(|(from, to, focus)| (format!("{from}->{to}"), focus)),
+        (named(), value.clone(), value)
+            .prop_map(|((id, focus), from, to)| (format!("{id} {from}->{to}"), focus)),
+        named(),
+        Just(("violation".to_owned(), None)),
+        (pieces, focus),
+    ]
+}
+
+proptest! {
+    /// F6: any text either names a condition or is refused, and a condition
+    /// prints as `break` takes it: what it prints names it again, from the
+    /// root and from the focus it was set from.
+    #[test]
+    fn any_text_is_refused_or_a_condition_that_prints_as_break_takes_it(
+        (text, focus) in condition_text(),
+    ) {
+        let index = claim_index();
+        if let Ok(set) = condition(&text, index, focus.as_ref()) {
+            let shown = set.to_string();
+            for from in [None, focus.as_ref()] {
+                let again = condition(&shown, index, from).map_err(|error| error.to_string());
+                prop_assert_eq!(again, Ok(set.clone()), "{} from {:?}", shown, from);
+            }
+        }
+    }
 }

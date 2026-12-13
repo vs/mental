@@ -5,13 +5,15 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 
-use mental_model::{Definition, TransitionFrom, Written};
+use mental_model::{Definition, Id, TransitionFrom, Written};
 use mentalvm::{
     Bounds, FILES, ModelFiles, Program, Violation, explore, load, model_hash, witness_file_name,
 };
 use tempfile::TempDir;
 
+use crate::index::Index;
 use crate::journal::Opened;
 
 const CORPUS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../mentalvm/tests/corpus");
@@ -57,6 +59,28 @@ fn model_keeping(model: &str, keep: impl Fn(&str) -> bool) -> (Program, String) 
 /// records, by its name there, as `mentaldbg` reads `.mental/model/`.
 pub(crate) fn records(model: &str) -> BTreeMap<String, String> {
     jsonl_files(&Path::new(CORPUS).join(model).join("model"))
+}
+
+/// The index of the claim corpus model, which has no anchors, read once.
+pub(crate) fn claim_index() -> &'static Index {
+    static INDEX: LazyLock<Index> = LazyLock::new(|| {
+        Index::read(&records("bug/claim"), None).expect("the claim corpus model indexes")
+    });
+    &INDEX
+}
+
+/// Each ID of the claim corpus model, from its systems down.
+pub(crate) fn claim_ids() -> Vec<Id> {
+    let index = claim_index();
+    let mut ids = Vec::new();
+    let mut under = vec![None];
+    while let Some(id) = under.pop() {
+        for child in index.children(id.as_ref()) {
+            ids.push(child.clone());
+            under.push(Some(child.clone()));
+        }
+    }
+    ids
 }
 
 /// The model `mentalc build` writes for the report-jobs example, with

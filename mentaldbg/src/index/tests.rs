@@ -1,15 +1,11 @@
 use proptest::prelude::*;
+use proptest::sample::select;
 
 use super::*;
-use crate::fixture::{records, report_jobs};
+use crate::fixture::{claim_ids, claim_index, report_jobs};
 
 fn id(text: &str) -> Id {
     Id::parse(text).unwrap()
-}
-
-/// The index of the claim corpus model, which has no anchors.
-fn claim() -> Index {
-    Index::read(&records("bug/claim"), None).unwrap()
 }
 
 /// A behavior with a summary and a node, its port, a field whose name is a
@@ -51,14 +47,14 @@ fn summarized() -> Index {
 /// F10: at the root, `ls` lists the systems: the claim model has one.
 #[test]
 fn ls_at_the_root_lists_the_systems() {
-    assert_eq!(claim().children(None), [&id("reports")]);
+    assert_eq!(claim_index().children(None), [&id("reports")]);
 }
 
 /// F10: `cd reports/worker`, then `ls` lists what is directly under it:
 /// its behavior, ports and predicates, not their nodes.
 #[test]
 fn cd_then_ls_lists_children() {
-    let index = claim();
+    let index = claim_index();
     let worker = index.resolve(None, "reports/worker").unwrap();
 
     let children = index.children(worker.as_ref());
@@ -77,7 +73,10 @@ fn cd_then_ls_lists_children() {
 /// the kind of an object is its one key.
 #[test]
 fn show_prints_kind_name_summary_anchor() {
-    let api = claim().record(&id("reports/api")).unwrap().to_string();
+    let api = claim_index()
+        .record(&id("reports/api"))
+        .unwrap()
+        .to_string();
 
     assert_eq!(api, "reports/api\nkind: service\nname: Report API\n");
 }
@@ -134,7 +133,7 @@ fn only_a_record_has_a_record() {
 /// in the model, and says to run `ls`.
 #[test]
 fn an_unknown_id_lists_the_nearest() {
-    let error = claim().resolve(None, "reports/wrk").unwrap_err();
+    let error = claim_index().resolve(None, "reports/wrk").unwrap_err();
 
     let IndexError::Unknown {
         id: unknown,
@@ -161,7 +160,7 @@ fn an_unknown_id_lists_the_nearest() {
 /// record, nothing is near, and the error says no nearest.
 #[test]
 fn text_that_is_no_id_is_unknown() {
-    let error = claim().resolve(None, "Reports!").unwrap_err();
+    let error = claim_index().resolve(None, "Reports!").unwrap_err();
     let empty = Index::read(&BTreeMap::new(), None).unwrap();
 
     assert!(
@@ -180,7 +179,7 @@ fn text_that_is_no_id_is_unknown() {
 /// included, the path from the focus is.
 #[test]
 fn an_unknown_id_from_a_focus_is_named_by_the_reading_nearer_it() {
-    let index = claim();
+    let index = claim_index();
     let worker = id("reports/worker");
     let unknown = |text| match index.resolve(Some(&worker), text) {
         Err(IndexError::Unknown { id, nearest }) => (id, nearest),
@@ -244,7 +243,7 @@ fn a_path_from_the_focus_comes_before_a_whole_id() {
 /// and a focus the model has are kept.
 #[test]
 fn a_focus_the_model_lacks_says_to_cd_away() {
-    let index = claim();
+    let index = claim_index();
 
     let error = index.focused(Some(&id("reports/wrk"))).unwrap_err();
 
@@ -298,7 +297,7 @@ fn the_report_jobs_model_indexes_whole() {
 /// root; an ID the path does not reach is taken whole.
 #[test]
 fn resolve_is_relative_to_the_focus() {
-    let index = claim();
+    let index = claim_index();
     let store = id("reports/db/store:report");
     let from_store = |text| index.resolve(Some(&store), text).unwrap();
 
@@ -406,6 +405,48 @@ proptest! {
             }
             Err(IndexError::Line { line, .. }) => {
                 prop_assert!((1..=text.lines().count()).contains(&line));
+            }
+            Err(error) => prop_assert!(false, "{error:?}"),
+        }
+    }
+}
+
+/// Text a path may be: `/`, `..`, the claim model's IDs and their
+/// segments, and any text, run together.
+fn path_text() -> impl Strategy<Value = String> {
+    let ids = claim_ids();
+    let segments: BTreeSet<String> = (ids.iter())
+        .flat_map(|id| id.as_str().split('/'))
+        .map(str::to_owned)
+        .collect();
+    let piece = prop_oneof![
+        select(vec!["/", "..", ":", "-"]).prop_map(str::to_owned),
+        select(ids).prop_map(|id| id.to_string()),
+        select(segments.into_iter().collect::<Vec<_>>()),
+        "\\PC{0,4}",
+    ];
+    proptest::collection::vec(piece, 0..6).prop_map(|pieces| pieces.concat())
+}
+
+proptest! {
+    /// F10: any path from any focus names the root, or an ID the model has,
+    /// which its path from the root names again, or is refused with at most
+    /// [`NEAREST`] IDs nearest it.
+    #[test]
+    fn any_path_names_an_id_the_model_has_or_its_nearest(
+        text in path_text(),
+        focus in proptest::option::of(select(claim_ids())),
+    ) {
+        let index = claim_index();
+        match index.resolve(focus.as_ref(), &text) {
+            Ok(None) => {}
+            Ok(Some(id)) => {
+                prop_assert!(index.ids.contains(&id), "{}", id);
+                let whole = index.resolve(focus.as_ref(), &format!("/{id}")).ok();
+                prop_assert_eq!(whole, Some(Some(id)));
+            }
+            Err(IndexError::Unknown { nearest, .. }) => {
+                prop_assert!((1..=NEAREST).contains(&nearest.len()), "{:?}", nearest);
             }
             Err(error) => prop_assert!(false, "{error:?}"),
         }
