@@ -88,7 +88,7 @@ fn journal_bytes() -> impl Strategy<Value = Vec<u8>> {
 }
 
 proptest! {
-    /// F3
+    /// F3: every entry the journal writes reads back as itself.
     #[test]
     fn every_action_round_trips(entry in entry()) {
         let text = line(&entry);
@@ -97,7 +97,7 @@ proptest! {
         prop_assert_eq!(parse(text.as_bytes()), Ok(vec![entry]));
     }
 
-    /// F3
+    /// F3: any bytes either parse or fail at a line and column inside them.
     #[test]
     fn any_text_parses_or_fails_with_a_position(bytes in journal_bytes()) {
         if let Err(error) = parse(&bytes) {
@@ -110,7 +110,7 @@ proptest! {
 
 const GOOD: &str = "{\"seq\":1,\"by\":\"person\",\"action\":{\"level\":\"goal\"}}\n";
 
-/// F3
+/// F3: a line that does not parse names its line and column.
 #[test]
 fn a_bad_line_names_its_line_and_column() {
     let error = parse(format!("{GOOD}{{\"seq\": 2,\n").as_bytes()).unwrap_err();
@@ -124,7 +124,7 @@ fn a_bad_line_names_its_line_and_column() {
     );
 }
 
-/// F3
+/// F3: a last line an append cut short is refused, not dropped.
 #[test]
 fn a_torn_last_line_is_an_error() {
     let error = parse(format!("{GOOD}{{\"seq\":2,\"by\":\"per").as_bytes()).unwrap_err();

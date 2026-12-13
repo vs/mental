@@ -5,7 +5,8 @@ fn check(count: usize, limit: Option<usize>, cursor: Option<&str>) -> Result<Pag
     page((1..=count).collect(), limit, cursor).map_err(|error| error.to_string())
 }
 
-/// F12
+/// F12: a listing pages at, just below and just above its limit, with a
+/// cursor only when more remain.
 #[test]
 fn listings_page_at_below_and_above_the_limit() {
     let whole = |count| Page {

@@ -38,7 +38,8 @@ fn stderr(output: &Output) -> &str {
     str::from_utf8(&output.stderr).expect("mentaldbg prints UTF-8")
 }
 
-/// F3
+/// F3: a journal line that does not parse is refused with its position,
+/// and the journal is left as it was.
 #[test]
 fn history_refuses_a_bad_journal_and_leaves_it() {
     let journal = format!("{}\n{{\"seq\": 2,\n", GOOD.lines().next().unwrap());
@@ -58,7 +59,7 @@ fn history_refuses_a_bad_journal_and_leaves_it() {
     assert_eq!(left, journal.as_bytes());
 }
 
-/// F3
+/// F3: `--since` lists only the entries after that `seq`.
 #[test]
 fn history_since_lists_the_entries_after_it() {
     let dir = session(GOOD);
