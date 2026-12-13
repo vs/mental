@@ -195,9 +195,10 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
 }
 
 /// Takes the move, `choose` or `flip` that `action` makes of the position
-/// by `by` and shows where it landed, journaling it only when it changes the position or the level; a
-/// landing on the step that ends the run in a violation fails, as does a
-/// `continue` that lands where no breakpoint holds.
+/// by `by` and shows where it landed, journaling it only when it changes
+/// the position or the level; a landing on the step that ends the run in a
+/// violation fails, as does a `continue` that lands where no breakpoint
+/// holds.
 fn moving(
     dir: &Path,
     by: By,

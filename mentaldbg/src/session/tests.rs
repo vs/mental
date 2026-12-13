@@ -703,7 +703,7 @@ fn a_verb_that_changes_only_the_level_lands() {
 fn a_move_before_any_open_changes_nothing() {
     let (program, _) = claim();
 
-    for action in [NEXT, choose(1, 0), flip(0)] {
+    for action in [NEXT, choose(1, 5), flip(5)] {
         let session = fold(&program, vec![entry(1, action)]).unwrap();
 
         assert!(session.run.is_none());
@@ -1714,7 +1714,12 @@ fn notes_start_over_at_an_open_or_a_run() {
 /// journal line, with its line and the advice to delete it.
 #[test]
 fn a_fork_journaled_off_the_position_is_refused() {
-    for (fork, name) in [(flip(12), "flip"), (choose(1, 12), "choose")] {
+    for (fork, name, step) in [
+        (flip(12), "flip", 12),
+        (choose(1, 12), "choose", 12),
+        (flip(10), "flip", 10),
+        (choose(1, 10), "choose", 10),
+    ] {
         let error = after([Action::Goto { step: 11 }, fork])
             .unwrap_err()
             .to_string();
@@ -1723,8 +1728,8 @@ fn a_fork_journaled_off_the_position_is_refused() {
             error,
             format!(
                 "line 3, column 1 of .mental/session.jsonl: the {name} forks the run at step \
-                 12, where the session is at step 11; mentaldbg leaves the journal as it is: to \
-                 go on, delete line 3 of .mental/session.jsonl"
+                 {step}, where the session is at step 11; mentaldbg leaves the journal as it is: \
+                 to go on, delete line 3 of .mental/session.jsonl"
             )
         );
     }

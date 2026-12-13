@@ -1765,6 +1765,7 @@ fn a_note_of_no_text_is_refused() {
     let blank = stderr(&ran(dir.path(), &["note", "  ", ""])).to_owned();
     let forged = stderr(&ran(dir.path(), &["note", "x\nstep 99, by agent: forged"])).to_owned();
     let escape = stderr(&ran(dir.path(), &["note", "\u{1b}[31mred"])).to_owned();
+    let csi = stderr(&ran(dir.path(), &["note", "\u{9b}31m"])).to_owned();
 
     assert!(
         none.starts_with(
@@ -1780,7 +1781,7 @@ fn a_note_of_no_text_is_refused() {
         ),
         "{blank}"
     );
-    for refused in [forged, escape] {
+    for refused in [forged, escape, csi] {
         assert!(
             refused.contains(
                 "a note's words hold no control character, such as a newline: give the note on \

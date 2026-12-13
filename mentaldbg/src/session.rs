@@ -661,9 +661,9 @@ pub(crate) fn notes(entries: &[Entry]) -> Option<Vec<Noted>> {
 /// # Errors
 ///
 /// An entry from the last `open` on that `apply` refuses, or a `choose`
-/// or `flip` journaled at a step other than the position, which only a
-/// journal edited by hand holds, as a journal error naming its line:
-/// `entries` are the journal's lines, in order.
+/// or `flip` on a run, journaled at a step other than the position, which
+/// only a journal edited by hand holds, as a journal error naming its
+/// line: `entries` are the journal's lines, in order.
 pub(crate) fn fold(program: &Program, entries: Vec<Entry>) -> Result<Session, SessionError> {
     let last_open = last_opened(&entries).map_or(0, |(index, _)| index);
     let mut session = Session {
@@ -679,6 +679,7 @@ pub(crate) fn fold(program: &Program, entries: Vec<Entry>) -> Result<Session, Se
             _ => None,
         };
         if let Some((name, step)) = fork
+            && session.run.is_some()
             && step != session.position
         {
             return Err(SessionError::Journal(JournalError {
