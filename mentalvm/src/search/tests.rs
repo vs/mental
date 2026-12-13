@@ -239,6 +239,57 @@ fn explore_from_a_prefix_that_closes_a_zero_time_cycle_explores_nothing() {
     assert_eq!(report.counts, Counts::default());
 }
 
+/// `asking`, with the loop's `done` edge into `inner`, now a loop of its
+/// own whose `done` edge goes back: each loop's turns predicate, chosen
+/// false, leaves for the other, so the configuration comes back two
+/// choices later.
+fn two_loops() -> Program {
+    let mut program = asking();
+    let flow = program.flows.get_mut(&id(ASK)).unwrap();
+    flow.nodes.get_mut(&at(ASK, "inner")).unwrap().does = Does::Loop {
+        per_row: false,
+        turns: Some(id("t/api/pred:turns2")),
+        forget: BTreeSet::new(),
+    };
+    let out = flow.edges.get_mut(&Some(at(ASK, "loop"))).unwrap();
+    let done = out
+        .iter_mut()
+        .find(|(when, _)| *when == Some(EdgeWhen::Done));
+    done.unwrap().1 = Some(at(ASK, "inner"));
+    flow.edges.insert(
+        Some(at(ASK, "inner")),
+        vec![
+            (Some(EdgeWhen::Iterate), None),
+            (Some(EdgeWhen::Done), Some(at(ASK, "loop"))),
+        ],
+    );
+    program
+}
+
+/// F2: the prefix's configurations are on the path: from a prefix one
+/// choice short of a two-choice zero-time cycle, the choice back into a
+/// configuration the prefix passed closes the cycle.
+#[test]
+fn explore_from_finds_a_cycle_back_into_the_prefix() {
+    let program = two_loops();
+    let bounds = Bounds::acceptance();
+    let report = explore(&program, &bounds);
+    assert_eq!(found(&report), ["ZeroTimeCycle"]);
+    let cycle = witness(&report);
+    assert_eq!(
+        cycle,
+        ["send port:ask", "data true", "data false", "data false"]
+    );
+    let [(_, schedule)] = report.violations.as_slice() else {
+        unreachable!("one violation");
+    };
+
+    let from = explore_from(&program, &bounds, &schedule[..3]);
+
+    assert_eq!(found(&from), ["ZeroTimeCycle"]);
+    assert_eq!(witness(&from), cycle);
+}
+
 const REPORT: &str = "t/api/port:report";
 
 /// `create` adds a PENDING job, then turns `while True`: it reads the job
