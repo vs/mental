@@ -39,8 +39,7 @@ fn last_by(history: &str) -> &str {
 /// `goto 11`, `flip`, `level goal` and `note`; after each turn both sides'
 /// `where` give the same position, level and trace line, each side's
 /// `history` shows the other's actions with their `by`, and the terminal
-/// printed each of the agent's as it landed. `goto 11`, not the spec's
-/// `goto 13`, since the claim witness forks at step 11.
+/// printed each of the agent's as it landed.
 #[test]
 fn r8_person_and_agent_step_one_witness() {
     let deadline = Instant::now() + LIMIT;
