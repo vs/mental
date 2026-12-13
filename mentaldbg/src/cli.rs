@@ -15,7 +15,7 @@ use anyhow::{Context, anyhow, bail};
 use clap::Parser;
 use mental_model::Id;
 use mental_model::jsonl::{FORMAT_VERSION, FormatError, read_format};
-use mentalvm::{Program, from_json, load, model_hash, read_model, to_json};
+use mentalvm::{Program, RunFile, from_json, load, model_hash, read_model, to_json};
 use serde::Serialize;
 
 use crate::command::{Command, Page, StateArgs, condition, page, resolve_store, state};
@@ -344,7 +344,7 @@ fn save(dir: &Path, json: bool, path: &Path) -> anyhow::Result<(String, Status)>
         current(dir, &program, &hash, read_journal(dir)?)?
     };
     let run = (session.run.as_ref()).expect("the action checked that a run is open");
-    let text = to_json(&run.saved(hash));
+    let text = readable_json(&run.saved(hash))?;
     let name = path.display().to_string();
     let written = (File::options().write(true).create_new(true))
         .open(dir.join(path))
@@ -358,6 +358,21 @@ fn save(dir: &Path, json: bool, path: &Path) -> anyhow::Result<(String, Status)>
         })?,
     }
     Ok((printed(json, &Wrote { wrote: name }), Status::Success))
+}
+
+/// The JSON of `run`, when it reads back: a run whose chain of messages is
+/// deeper than `from_json` reads cannot be saved.
+fn readable_json(run: &RunFile) -> anyhow::Result<String> {
+    let text = to_json(run);
+    match from_json(&text) {
+        Ok(_) => Ok(text),
+        Err(error) => bail!(
+            "the run holds a chain of messages deeper than a run file reads back ({}), so it \
+             cannot be saved; step through it in this session instead, as mentalvm could not \
+             replay its run file",
+            error.problem
+        ),
+    }
 }
 
 /// The run file `save` wrote.

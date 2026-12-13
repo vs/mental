@@ -1,5 +1,6 @@
 use std::fs::{self, File};
 
+use mentalvm::{ActivationId, Choice, MessageId, Sched, Sender};
 use tempfile::TempDir;
 
 use super::*;
@@ -71,4 +72,41 @@ fn a_search_s_open_takes_the_lock_again() {
         format!("another mentaldbg holds {LOCK}; wait for it, or end it")
     );
     assert_eq!(journal(&dir), journaled);
+}
+
+/// F13: `save` refuses a run whose file would not read back, a message
+/// sent through a chain of 50 activations, deeper than `from_json` reads,
+/// saying why and what to do instead.
+#[test]
+fn a_run_too_deep_to_read_back_is_refused() {
+    let (program, opened) = claim();
+    let session = fold(&program, vec![next(&[], By::Person, Action::Open(opened))]).unwrap();
+    let mut saved = session.run.unwrap().saved(String::new());
+    let mut activation = (saved.schedule.iter())
+        .find_map(|choice| match choice {
+            Choice::Sched(Sched::Move(activation)) => Some(activation.clone()),
+            _ => None,
+        })
+        .unwrap();
+    for _ in 0..50 {
+        activation = ActivationId {
+            port: activation.port.clone(),
+            message: MessageId {
+                node: activation.message.node.clone(),
+                from: Sender::Activation(Box::new(activation)),
+                occurrence: 0,
+                copy: 0,
+            },
+        };
+    }
+    saved.schedule = vec![Choice::Sched(Sched::Move(activation))];
+
+    let error = readable_json(&saved).unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "the run holds a chain of messages deeper than a run file reads back (recursion limit \
+         exceeded), so it cannot be saved; step through it in this session instead, as mentalvm \
+         could not replay its run file"
+    );
 }
