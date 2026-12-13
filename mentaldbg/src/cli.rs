@@ -82,9 +82,10 @@ impl Status {
 /// live activation has; `choices`, `choose` or `flip` at the run's end, a
 /// `choose` of a number no choice has, or a `flip` with only the run's own
 /// choice offered; a `search --open` of a number no violation has, or whose
-/// journal changed during the search; a `save` to a path that exists or
-/// cannot be written; a listing's bad limit or cursor; or output that
-/// cannot be written.
+/// journal changed during the search; an `open` or `search --open` of a run
+/// too deep for the journal to read back; a `save` to a path that exists or
+/// cannot be written, or of a run too deep for a run file to read back; a
+/// listing's bad limit or cursor; or output that cannot be written.
 ///
 /// # Panics
 ///
@@ -361,18 +362,25 @@ fn save(dir: &Path, json: bool, path: &Path) -> anyhow::Result<(String, Status)>
 }
 
 /// The JSON of `run`, when it reads back: a run whose chain of messages is
-/// deeper than `from_json` reads cannot be saved.
+/// deeper than `from_json` reads cannot be saved. The journal's own check
+/// does not cover it: the journal holds the schedule an `open` began with,
+/// not the steps a `run` or a fork went on to, which a save writes.
 fn readable_json(run: &RunFile) -> anyhow::Result<String> {
     let text = to_json(run);
     match from_json(&text) {
         Ok(_) => Ok(text),
         Err(error) => bail!(
-            "the run holds a chain of messages deeper than a run file reads back ({}), so it \
-             cannot be saved; step through it in this session instead, as mentalvm could not \
-             replay its run file",
-            error.problem
+            "{}, so it cannot be saved; step through it in this session instead, as mentalvm \
+             could not replay its run file",
+            too_deep("a run file", &error.problem)
         ),
     }
+}
+
+/// Why a run is refused that `reader`, the journal or a run file, would
+/// not read back, as its `problem` says.
+fn too_deep(reader: &str, problem: &str) -> String {
+    format!("the run holds a chain of messages deeper than {reader} reads back ({problem})")
 }
 
 /// The run file `save` wrote.
@@ -665,11 +673,20 @@ fn next(entries: &[Entry], by: By, action: Action) -> Entry {
 }
 
 /// Appends `entry` to the journal in one write, so an action cut short
-/// leaves at most a torn last line, which the next read refuses.
+/// leaves at most a torn last line, which the next read refuses; an entry
+/// that would not read back is refused, as only the `open` of a run whose
+/// chain of messages is too deep can be.
 fn append(dir: &Path, entry: &Entry) -> anyhow::Result<()> {
+    let text = line(entry);
+    if let Err(error) = parse(text.as_bytes()) {
+        bail!(
+            "{}, so it cannot be opened; step through the current session instead",
+            too_deep("the journal", &error.problem)
+        );
+    }
     (File::options().create(true).append(true))
         .open(dir.join(JOURNAL))
-        .and_then(|mut journal| journal.write_all(line(entry).as_bytes()))
+        .and_then(|mut journal| journal.write_all(text.as_bytes()))
         .with_context(|| {
             format!("cannot append to {JOURNAL}; check that it is a file you may write")
         })

@@ -74,21 +74,20 @@ fn a_search_s_open_takes_the_lock_again() {
     assert_eq!(journal(&dir), journaled);
 }
 
-/// F13: `save` refuses a run whose file would not read back, a message
-/// sent through a chain of 50 activations, deeper than `from_json` reads,
-/// saying why and what to do instead.
-#[test]
-fn a_run_too_deep_to_read_back_is_refused() {
-    let (program, opened) = claim();
-    let session = fold(&program, vec![next(&[], By::Person, Action::Open(opened))]).unwrap();
-    let mut saved = session.run.unwrap().saved(String::new());
-    let mut activation = (saved.schedule.iter())
+/// The first move the schedule `opened` journals fires.
+fn first_move(opened: &Opened) -> ActivationId {
+    (opened.schedule.iter())
         .find_map(|choice| match choice {
             Choice::Sched(Sched::Move(activation)) => Some(activation.clone()),
             _ => None,
         })
-        .unwrap();
-    for _ in 0..50 {
+        .unwrap()
+}
+
+/// `activation`, its message sent by an activation whose message was sent
+/// by another, `depth` activations deep.
+fn chained(mut activation: ActivationId, depth: usize) -> ActivationId {
+    for _ in 0..depth {
         activation = ActivationId {
             port: activation.port.clone(),
             message: MessageId {
@@ -99,6 +98,18 @@ fn a_run_too_deep_to_read_back_is_refused() {
             },
         };
     }
+    activation
+}
+
+/// F13: `save` refuses a run whose file would not read back, a message
+/// sent through a chain of 50 activations, deeper than `from_json` reads,
+/// saying why and what to do instead.
+#[test]
+fn a_run_too_deep_to_read_back_is_refused() {
+    let (program, opened) = claim();
+    let activation = chained(first_move(&opened), 50);
+    let session = fold(&program, vec![next(&[], By::Person, Action::Open(opened))]).unwrap();
+    let mut saved = session.run.unwrap().saved(String::new());
     saved.schedule = vec![Choice::Sched(Sched::Move(activation))];
 
     let error = readable_json(&saved).unwrap_err();
@@ -108,5 +119,51 @@ fn a_run_too_deep_to_read_back_is_refused() {
         "the run holds a chain of messages deeper than a run file reads back (recursion limit \
          exceeded), so it cannot be saved; step through it in this session instead, as mentalvm \
          could not replay its run file"
+    );
+}
+
+/// F3, F13: the journal appends only what it reads back. An `open` holds
+/// its run's schedule two levels deeper than a run file does: of a message
+/// sent through ever more activations, each is appended up to the depth
+/// the journal reads, and each past it is refused, saying why and what to
+/// do instead; the journal reads at every depth.
+#[test]
+fn an_open_too_deep_for_the_journal_is_refused() {
+    let dir = project("bug/claim");
+    let (_, opened) = claim();
+    let activation = first_move(&opened);
+    let mut entries = Vec::new();
+    let mut refused = None;
+
+    for depth in 0..=50 {
+        let deep = chained(activation.clone(), depth);
+        let opened = Opened {
+            schedule: vec![Choice::Sched(Sched::Move(deep))],
+            ..opened.clone()
+        };
+        let entry = next(&entries, By::Person, Action::Open(opened));
+        match append(dir.path(), &entry) {
+            Ok(()) => entries.push(entry),
+            Err(error) => {
+                refused.get_or_insert((depth, error.to_string()));
+            }
+        }
+        assert_eq!(
+            read_journal(dir.path()).unwrap(),
+            entries,
+            "at depth {depth}"
+        );
+    }
+
+    let (first, error) = refused.unwrap();
+    assert_eq!(
+        entries.len(),
+        first,
+        "every depth below {first} is appended, none from it"
+    );
+    assert_eq!(
+        error,
+        "the run holds a chain of messages deeper than the journal reads back (recursion limit \
+         exceeded), so it cannot be opened; step through the current session instead"
     );
 }
