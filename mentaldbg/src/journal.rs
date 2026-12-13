@@ -55,6 +55,49 @@ pub(crate) enum Action {
     Cd {
         id: Option<Id>,
     },
+    Break(Condition),
+    /// The breakpoint of this number, from 1, removed.
+    Delete {
+        number: usize,
+    },
+    Continue {},
+    BackContinue {},
+}
+
+/// What a breakpoint stops on, its IDs resolved whole when it was set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Condition {
+    /// A variable some committed row comes to have the value of.
+    Var { var: Id, value: String },
+    /// A transition of the variable, or with none of any tracked one.
+    Transition {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        var: Option<Id>,
+        from: String,
+        to: String,
+    },
+    /// A node a step runs, or a move a step's move instance holds.
+    Node { id: Id },
+    /// The step that ends the run in a violation.
+    Violation,
+}
+
+/// As `break` takes it.
+impl fmt::Display for Condition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Condition::Var { var, value } => write!(f, "{var} = {value}"),
+            Condition::Transition { var, from, to } => {
+                if let Some(var) = var {
+                    write!(f, "{var} ")?;
+                }
+                write!(f, "{from}->{to}")
+            }
+            Condition::Node { id } => write!(f, "{id}"),
+            Condition::Violation => f.write_str("violation"),
+        }
+    }
 }
 
 /// A run opened, held inline so the session does not depend on its file.

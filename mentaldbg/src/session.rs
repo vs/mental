@@ -1,19 +1,19 @@
 //! The session: the run, the position and the level, and the setup that
-//! carries over an `open`, folds of the journal's entries, never stored.
-//! Pure.
+//! carries over an `open`, the breakpoints and the focus, folds of the
+//! journal's entries, never stored. Pure.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
 use clap::ValueEnum;
 use mental_model::{Id, LevelKind};
 use mentalvm::{
-    Bounds, Config, LoadError, Outcome, Program, Step, Verdict, instance_line, instances, levels,
-    offered, render, run,
+    Bounds, Config, Instance, LoadError, Outcome, Program, Step, Verdict, instance_line, instances,
+    levels, offered, render, run, transitions, view,
 };
 use serde::Serialize;
 
-use crate::journal::{Action, Entry, Level, Opened};
+use crate::journal::{Action, Condition, Entry, Level, Opened};
 
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -22,6 +22,7 @@ pub(crate) struct Session {
     /// The steps fired, from 0 to the run's length.
     pub(crate) position: usize,
     pub(crate) level: Level,
+    pub(crate) setup: Setup,
 }
 
 /// A run opened: its schedule replayed on the model.
@@ -37,31 +38,44 @@ pub(crate) struct Run {
     /// the depth cap.
     pub(crate) outcome: Outcome,
     /// The levels the model has, from the top, then the effect level. Found
-    /// once per `open`, as each move reads them.
+    /// once per `open`, as each move and breakpoint reads them.
     ladder: Vec<Rung>,
+}
+
+impl Run {
+    /// Whether `step`, from 0, is the one that ends the run in a violation:
+    /// a model gap, a deadlock, an illegal write or a zero-time cycle, as
+    /// `mentalvm` counts them; not a normal end or a cap.
+    fn ends_in_violation(&self, step: usize) -> bool {
+        step == self.steps.len()
+            && !matches!(
+                self.outcome,
+                Outcome::Normal | Outcome::BoundExceeded { .. }
+            )
+    }
 }
 
 /// One level of a run, as moving reads it.
 #[derive(Debug)]
 struct Rung {
     level: Level,
-    /// The instance holding each step, by name; `None` for a step none
-    /// holds.
-    holders: Vec<Option<String>>,
+    /// The instance holding each step; `None` for a step none holds. At the
+    /// effect level each step is one of its own, of no class.
+    holders: Vec<Option<Instance>>,
     /// The steps, from 1, where an instance completes, in order: the last
     /// step each holds.
     completions: Vec<usize>,
 }
 
 impl Rung {
-    fn new(level: Level, holders: Vec<Option<String>>) -> Rung {
+    fn new(level: Level, holders: Vec<Option<Instance>>) -> Rung {
         let mut completed = HashSet::new();
         let mut completions: Vec<usize> = (0..holders.len())
             .rev()
             .filter(|&index| {
                 holders[index]
                     .as_ref()
-                    .is_some_and(|name| completed.insert(name))
+                    .is_some_and(|instance| completed.insert(&instance.name))
             })
             .map(|index| index + 1)
             .collect();
@@ -91,10 +105,14 @@ impl Rung {
     /// The steps, from 1, of the instance holding the position's step:
     /// its first and its last; none at 0 or at a step no instance holds.
     fn holding(&self, position: usize) -> Option<(usize, usize)> {
-        let name = position
+        let holder = position
             .checked_sub(1)
             .and_then(|index| self.holders[index].as_ref())?;
-        let held = |index: &usize| self.holders[*index].as_ref() == Some(name);
+        let held = |index: &usize| {
+            self.holders[*index]
+                .as_ref()
+                .is_some_and(|instance| instance.name == holder.name)
+        };
         let mut steps = (0..self.holders.len()).filter(held);
         let first = steps
             .next()
@@ -114,6 +132,8 @@ pub(crate) enum SessionError {
     },
     /// A `goto` past the run's end.
     Past { step: usize, length: usize },
+    /// A `delete` of a number no breakpoint has.
+    NoBreak { number: usize, breaks: Breaks },
 }
 
 impl fmt::Display for SessionError {
@@ -141,6 +161,19 @@ impl fmt::Display for SessionError {
                 f,
                 "the run has no step {step}: go to a step from 0 to {length}"
             ),
+            SessionError::NoBreak { number, breaks } if breaks.breaks.is_empty() => write!(
+                f,
+                "there is no breakpoint {number}: none is set; set one with `mentaldbg break \
+                 <condition>`"
+            ),
+            SessionError::NoBreak { number, breaks } => {
+                write!(f, "there is no breakpoint {number}: ")?;
+                for (index, numbered) in breaks.breaks.iter().enumerate() {
+                    let comma = if index == 0 { "" } else { ", " };
+                    write!(f, "{comma}{} {}", numbered.number, numbered.condition)?;
+                }
+                f.write_str("; delete one by its number")
+            }
         }
     }
 }
@@ -153,34 +186,104 @@ impl std::error::Error for SessionError {}
 pub(crate) struct Setup {
     /// Where the last `cd` went; `None`, the model's root.
     pub(crate) focus: Option<Id>,
+    /// In the order `break` set them, numbered from 1.
+    pub(crate) breaks: Vec<Condition>,
+}
+
+impl Setup {
+    /// Takes the part of `action` that carries over an `open`. A `delete` of
+    /// a number no breakpoint has, which only a hand-edited journal holds,
+    /// removes nothing.
+    fn take(&mut self, action: &Action) {
+        match action {
+            Action::Cd { id } => self.focus.clone_from(id),
+            Action::Break(condition) => self.breaks.push(condition.clone()),
+            Action::Delete { number } if self.numbered(*number).is_ok() => {
+                self.breaks.remove(number - 1);
+            }
+            _ => {}
+        }
+    }
+
+    /// The breakpoint of `number`, from 1.
+    ///
+    /// # Errors
+    ///
+    /// A number no breakpoint has, with the breakpoints there are.
+    pub(crate) fn numbered(&self, number: usize) -> Result<&Condition, SessionError> {
+        (number.checked_sub(1))
+            .and_then(|index| self.breaks.get(index))
+            .ok_or_else(|| SessionError::NoBreak {
+                number,
+                breaks: self.listed(),
+            })
+    }
+
+    /// The breakpoints, as `breaks` lists them.
+    pub(crate) fn listed(&self) -> Breaks {
+        Breaks {
+            breaks: (1..)
+                .zip(&self.breaks)
+                .map(|(number, condition)| Numbered {
+                    number,
+                    condition: condition.clone(),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// The setup `entries`, the whole journal, give.
 pub(crate) fn set_up(entries: &[Entry]) -> Setup {
     let mut setup = Setup::default();
     for entry in entries {
-        if let Action::Cd { id } = &entry.action {
-            setup.focus.clone_from(id);
-        }
+        setup.take(&entry.action);
     }
     setup
 }
 
+/// The breakpoints, numbered from 1, as `breaks` lists them.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Breaks {
+    breaks: Vec<Numbered>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Numbered {
+    number: usize,
+    condition: Condition,
+}
+
+impl fmt::Display for Breaks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.breaks.is_empty() {
+            return writeln!(f, "no breakpoints");
+        }
+        for Numbered { number, condition } in &self.breaks {
+            writeln!(f, "{number} {condition}")?;
+        }
+        Ok(())
+    }
+}
+
 /// The session `entries` give on `program`. An `open` starts the run, the
 /// position and the level over, so only the entries from the last one
-/// count.
+/// count for them; the setup carries over it.
 ///
 /// # Errors
 ///
 /// An entry from the last `open` on that `apply` refuses.
 pub(crate) fn fold(program: &Program, entries: Vec<Entry>) -> Result<Session, SessionError> {
-    let last_open = (entries.iter()).rposition(|entry| matches!(entry.action, Action::Open(_)));
+    let last_open = (entries.iter())
+        .rposition(|entry| matches!(entry.action, Action::Open(_)))
+        .unwrap_or(0);
     let mut session = Session {
         run: None,
         position: 0,
         level: top(program),
+        setup: set_up(&entries[..last_open]),
     };
-    for entry in entries.into_iter().skip(last_open.unwrap_or(0)) {
+    for entry in entries.into_iter().skip(last_open) {
         session.apply(program, &entry)?;
     }
     Ok(session)
@@ -199,9 +302,16 @@ impl Session {
             self.run = Some(replayed(program, opened)?);
         }
         if let Some(run) = &self.run {
-            (self.position, self.level) =
-                land(program, run, self.position, self.level, &entry.action)?;
+            (self.position, self.level) = land(
+                program,
+                run,
+                self.position,
+                self.level,
+                &self.setup.breaks,
+                &entry.action,
+            )?;
         }
+        self.setup.take(&entry.action);
         Ok(())
     }
 
@@ -234,14 +344,16 @@ impl Session {
         })
     }
 
-    /// Whether the position is the step that ends the run in a violation:
-    /// a model gap, a deadlock, an illegal write or a zero-time cycle, as
-    /// `mentalvm` counts them; not a normal end or a cap.
+    /// Whether the position is the step that ends the run in a violation.
     pub(crate) fn at_violation(&self) -> bool {
-        self.run.as_ref().is_some_and(|run| {
-            self.position == run.steps.len()
-                && !matches!(run.outcome, Outcome::Normal | Outcome::BoundExceeded { .. })
-        })
+        (self.run.as_ref()).is_some_and(|run| run.ends_in_violation(self.position))
+    }
+
+    /// Whether a breakpoint holds at the position; none does at 0.
+    pub(crate) fn at_break(&self, program: &Program) -> bool {
+        self.position > 0
+            && (self.run.as_ref())
+                .is_some_and(|run| breaks_at(program, run, &self.setup.breaks, self.position))
     }
 
     /// Where the session stands: at 0, the first choice offered; else the
@@ -335,11 +447,13 @@ impl fmt::Display for Moved {
 }
 
 /// Where `action` takes a session at `position` and `level` on `run`, a
-/// run of `program`. A move goes by where the instances at a level
-/// complete, over the whole run, as the feature spec's table says; a step
-/// no instance at the level holds, a redelivery, is passed over. Moving up
-/// or down skips the levels the model lacks; up from the top stays there,
-/// down from the effect level too.
+/// run of `program`, with the breakpoints `breaks`. A move goes by where the
+/// instances at a level complete, over the whole run, as the feature spec's
+/// table says; a step no instance at the level holds, a redelivery, is
+/// passed over. Moving up or down skips the levels the model lacks; up from
+/// the top stays there, down from the effect level too. `continue` goes to
+/// the nearest step after the position where a breakpoint holds, the run's
+/// end when none; `back-continue` to the nearest before it, 0 when none.
 ///
 /// # Errors
 ///
@@ -349,6 +463,7 @@ pub(crate) fn land(
     run: &Run,
     position: usize,
     level: Level,
+    breaks: &[Condition],
     action: &Action,
 ) -> Result<(usize, Level), SessionError> {
     let end = run.steps.len();
@@ -393,8 +508,53 @@ pub(crate) fn land(
             });
         }
         Action::Goto { step } => (*step, level),
-        Action::Cd { .. } => (position, level),
+        Action::Continue {} => {
+            let stop = (position + 1..=end).find(|&step| breaks_at(program, run, breaks, step));
+            (stop.unwrap_or(end), level)
+        }
+        Action::BackContinue {} => {
+            let stop = (1..position).rfind(|&step| breaks_at(program, run, breaks, step));
+            (stop.unwrap_or(0), level)
+        }
+        Action::Cd { .. } | Action::Break(_) | Action::Delete { .. } => (position, level),
     })
+}
+
+/// Whether one of `breaks` holds at `step` of `run`, a run of `program`.
+fn breaks_at(program: &Program, run: &Run, breaks: &[Condition], step: usize) -> bool {
+    (breaks.iter()).any(|condition| holds(program, run, condition, step))
+}
+
+/// Whether `condition` holds at `step`, from 1, of `run`, a run of
+/// `program`, as the feature spec's table of break conditions says.
+fn holds(program: &Program, run: &Run, condition: &Condition, step: usize) -> bool {
+    let fired = &run.steps[step - 1];
+    match condition {
+        Condition::Var { var, value } => {
+            let has = |after: usize| {
+                (run.configs.get(after)).is_some_and(|config| {
+                    (view(&run.steps[..after], config).stores.values().flatten())
+                        .any(|row| row.values.get(var) == Some(value))
+                })
+            };
+            has(step) && !has(step - 1)
+        }
+        Condition::Transition { var, from, to } => {
+            (transitions(program, fired).into_iter()).any(|transition| {
+                var.as_ref().is_none_or(|var| transition.var == *var)
+                    && transition.from == *from
+                    && transition.to == *to
+            })
+        }
+        Condition::Node { id } => {
+            let in_move = (run.ladder.iter())
+                .find(|rung| rung.level == Level::Move)
+                .and_then(|rung| rung.holders[step - 1].as_ref())
+                .is_some_and(|instance| instance.classes.contains(id));
+            fired.node.as_ref() == Some(id) || in_move
+        }
+        Condition::Violation => run.ends_in_violation(step),
+    }
 }
 
 /// `opened`'s schedule replayed on `program`, as `mentalvm run` follows it.
@@ -411,13 +571,15 @@ fn replayed(program: &Program, opened: &Opened) -> Result<Run, SessionError> {
         .map(|level| {
             let holders = match kind(level) {
                 None => (0..steps.len())
-                    .map(|index| Some(index.to_string()))
+                    .map(|index| {
+                        Some(Instance {
+                            name: index.to_string(),
+                            classes: BTreeSet::new(),
+                        })
+                    })
                     .collect(),
                 Some(kind) => (instances(program, &steps, kind))
-                    .expect("a level of the model's ladder is one it has")
-                    .into_iter()
-                    .map(|instance| instance.map(|instance| instance.name))
-                    .collect(),
+                    .expect("a level of the model's ladder is one it has"),
             };
             Rung::new(level, holders)
         })

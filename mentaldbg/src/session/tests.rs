@@ -5,7 +5,7 @@ use mentalvm::{Cap, Choice, Outcome, initial, offered, render, run};
 
 use super::*;
 use crate::fixture::{claim, claim_without_moves, model, witness};
-use crate::journal::{Action, By, Entry, Level, Opened};
+use crate::journal::{Action, By, Condition, Entry, Level, Opened};
 
 fn entry(seq: u64, action: Action) -> Entry {
     Entry {
@@ -158,7 +158,7 @@ fn open_after_moving_starts_at_0_at_the_top() {
     let run = session.run.as_ref().unwrap();
     assert_eq!((run.name.as_str(), run.steps.len()), ("capped", 7));
     assert_eq!(
-        land(&program, run, 0, Level::Outcome, &NEXT).unwrap(),
+        land(&program, run, 0, Level::Outcome, &[], &NEXT).unwrap(),
         (7, Level::Outcome)
     );
 }
@@ -203,8 +203,19 @@ fn a_later_open_starts_the_run_position_and_level_over() {
     assert_eq!((session.position, session.level), (0, Level::Outcome));
 }
 
-/// F4: the focus is where the last `cd` of the whole journal went, before
-/// an `open` or after it, and a `cd` moves nothing in the run.
+/// A transition from `from` to `to` of any variable.
+fn transition(from: &str, to: &str) -> Condition {
+    Condition::Transition {
+        var: None,
+        from: from.to_owned(),
+        to: to.to_owned(),
+    }
+}
+
+/// F4: the focus is where the last `cd` of the whole journal went, and the
+/// breakpoints are those `break` set and `delete` did not remove, before an
+/// `open` or after it; a `cd`, a `break` or a `delete` moves nothing in the
+/// run.
 #[test]
 fn breaks_and_focus_carry_over_a_new_open() {
     let (program, opened) = claim();
@@ -217,8 +228,11 @@ fn breaks_and_focus_carry_over_a_new_open() {
         entry(2, Action::Open(opened.clone())),
         entry(3, Action::Goto { step: 4 }),
         entry(4, cd(&db)),
-        entry(5, Action::Open(opened)),
-        entry(6, Action::Level(Level::Goal)),
+        entry(5, Action::Break(transition("DONE", "RUNNING"))),
+        entry(6, Action::Break(Condition::Violation)),
+        entry(7, Action::Delete { number: 1 }),
+        entry(8, Action::Open(opened)),
+        entry(9, Action::Level(Level::Goal)),
     ];
 
     assert_eq!(
@@ -229,11 +243,23 @@ fn breaks_and_focus_carry_over_a_new_open() {
         set_up(&entries[..3]).focus,
         Some(Id::parse("reports/api").unwrap())
     );
-    assert_eq!(set_up(&entries).focus, Some(db));
+    assert_eq!(set_up(&entries[..4]).breaks, Vec::new());
+    assert_eq!(
+        set_up(&entries[..6]).breaks,
+        vec![transition("DONE", "RUNNING"), Condition::Violation]
+    );
+    let setup = set_up(&entries);
+    assert_eq!(
+        (setup.focus, setup.breaks),
+        (Some(db), vec![Condition::Violation])
+    );
     assert_eq!(set_up(&[]).focus, None);
-    let moved = fold(&program, entries[..4].to_vec()).unwrap();
+    let moved = fold(&program, entries[..7].to_vec()).unwrap();
     assert_eq!((moved.position, moved.level), (4, Level::Outcome));
-    let root = entry(7, Action::Cd { id: None });
+    let reopened = fold(&program, entries.clone()).unwrap();
+    assert_eq!(reopened.setup.breaks, vec![Condition::Violation]);
+    assert_eq!((reopened.position, reopened.level), (0, Level::Goal));
+    let root = entry(10, Action::Cd { id: None });
     assert_eq!(set_up(&[entries[3].clone(), root]).focus, None);
 }
 
@@ -489,7 +515,7 @@ fn misses(
     let run = session.run.as_ref().unwrap();
     (rows.iter())
         .filter_map(|(level, position, action, expected)| {
-            let landed = land(&program, run, *position, *level, action).unwrap();
+            let landed = land(&program, run, *position, *level, &[], action).unwrap();
             (landed != *expected).then(|| {
                 format!("{action:?} at {position} at {level}: {landed:?}, not {expected:?}")
             })
@@ -738,4 +764,208 @@ fn only_the_step_that_ends_the_run_in_a_violation_is_one() {
             session.position
         );
     }
+}
+
+const CONTINUE: Action = Action::Continue {};
+const BACK_CONTINUE: Action = Action::BackContinue {};
+
+/// Where `action` takes the session from `from`, at the move level, on the
+/// claim witness, with a breakpoint on each of `conditions` set before it
+/// was opened; and whether one holds there.
+fn continued(conditions: &[Condition], from: usize, action: Action) -> (usize, bool) {
+    let (program, opened) = claim();
+    let actions = (conditions.iter().cloned().map(Action::Break)).chain([
+        Action::Open(opened),
+        Action::Level(Level::Move),
+        Action::Goto { step: from },
+        action,
+    ]);
+    let entries = (1..).zip(actions).map(|(seq, action)| entry(seq, action));
+
+    let session = fold(&program, entries.collect()).unwrap();
+
+    assert_eq!(session.level, Level::Move);
+    (session.position, session.at_break(&program))
+}
+
+fn status_is_done() -> Condition {
+    Condition::Var {
+        var: Id::parse("reports/db/store:report/var:status").unwrap(),
+        value: "DONE".to_owned(),
+    }
+}
+
+fn commit_0() -> Condition {
+    Condition::Node {
+        id: Id::parse("reports/worker/beh:generate-report/move:callee-s-commit-0").unwrap(),
+    }
+}
+
+/// F6: from 0, `continue` stops at the first step where a breakpoint
+/// holds: a3's claim, `PENDING->RUNNING`, at 14; the illegal write
+/// `DONE->RUNNING` at 19; the report's status first `DONE` at 18; the
+/// worker's commit move `callee-s-commit-0` at 6, a2.2's first step, the
+/// first a move instance whose classes hold it runs; the violation at 19;
+/// with two, at the nearer one.
+#[test]
+fn continue_stops_where_a_breakpoint_first_holds() {
+    let rows = [
+        (vec![transition("PENDING", "RUNNING")], 14),
+        (vec![transition("DONE", "RUNNING")], 19),
+        (vec![status_is_done()], 18),
+        (vec![commit_0()], 6),
+        (vec![Condition::Violation], 19),
+        (
+            vec![Condition::Violation, transition("PENDING", "RUNNING")],
+            14,
+        ),
+    ];
+
+    for (conditions, stop) in rows {
+        assert_eq!(
+            continued(&conditions, 0, CONTINUE),
+            (stop, true),
+            "{conditions:?}"
+        );
+    }
+}
+
+/// F6: `back-continue` stops at the last step before the position where a
+/// breakpoint holds: from 19 with `PENDING->RUNNING`, a3's claim at 14.
+#[test]
+fn back_continue_stops_where_a_breakpoint_last_held() {
+    assert_eq!(
+        continued(&[transition("PENDING", "RUNNING")], 19, BACK_CONTINUE),
+        (14, true)
+    );
+}
+
+/// F6: with no breakpoint that holds ahead, `continue` goes to the run's
+/// end and `back-continue` to 0, where none holds; with none set, too.
+#[test]
+fn with_no_breakpoint_ahead_continue_goes_to_the_end() {
+    let rows = [
+        (vec![transition("PENDING", "RUNNING")], 14, CONTINUE, 19),
+        (vec![], 0, CONTINUE, 19),
+        (vec![status_is_done()], 18, BACK_CONTINUE, 0),
+        (vec![], 19, BACK_CONTINUE, 0),
+    ];
+
+    for (conditions, from, action, end) in rows {
+        assert_eq!(
+            continued(&conditions, from, action.clone()),
+            (end, false),
+            "{action:?} from {from} with {conditions:?}"
+        );
+    }
+}
+
+/// F6: each form holds at exactly the steps the Design's table gives, so
+/// at none of the others: a variable where it becomes the value, and not
+/// at the run's last step, which leaves no configuration; a transition of
+/// any variable or of the one named, the illegal write at 19 among them;
+/// a node a step runs, here the claim's commit, by a3 at 14 and by a2 at
+/// 19; a move the classes of its steps' move instance hold, here a2.2's
+/// steps 6, 8, 9 and 19 and a3.2's 11 to 14; the
+/// violation at the run's end only. A variable, transition or node the run
+/// never reaches holds nowhere.
+#[test]
+fn each_form_holds_at_its_steps_only() {
+    let (program, opened) = claim();
+    let session = fold(&program, vec![entry(1, Action::Open(opened))]).unwrap();
+    let run = session.run.as_ref().unwrap();
+    let status = Id::parse("reports/db/store:report/var:status").unwrap();
+    let updated = Id::parse("reports/db/store:report/var:updated-at").unwrap();
+    let named = |var: &Id, from: &str, to: &str| Condition::Transition {
+        var: Some(var.clone()),
+        from: from.to_owned(),
+        to: to.to_owned(),
+    };
+    let rows: [(Condition, Vec<usize>); 10] = [
+        (status_is_done(), vec![18]),
+        (transition("PENDING", "RUNNING"), vec![14]),
+        (transition("DONE", "RUNNING"), vec![19]),
+        (named(&status, "DONE", "RUNNING"), vec![19]),
+        (named(&updated, "DONE", "RUNNING"), vec![]),
+        (commit_0(), vec![6, 8, 9, 11, 12, 13, 14, 19]),
+        (
+            Condition::Node {
+                id: Id::parse("reports/worker/beh:generate-report/n:callee-s-commit-0").unwrap(),
+            },
+            vec![14, 19],
+        ),
+        (Condition::Violation, vec![19]),
+        (
+            Condition::Var {
+                var: status,
+                value: "NEVER".to_owned(),
+            },
+            vec![],
+        ),
+        (
+            Condition::Node {
+                id: Id::parse("reports/nowhere").unwrap(),
+            },
+            vec![],
+        ),
+    ];
+
+    for (condition, steps) in rows {
+        let held: Vec<usize> = (1..=19)
+            .filter(|&step| holds(&program, run, &condition, step))
+            .collect();
+        assert_eq!(held, steps, "{condition}");
+    }
+}
+
+/// F6: `breaks` numbers the breakpoints from 1, one a line, with their
+/// conditions as `break` takes them; with none, says so.
+#[test]
+fn breaks_numbers_them_from_1() {
+    let entries = [
+        entry(1, Action::Break(transition("DONE", "RUNNING"))),
+        entry(2, Action::Break(Condition::Violation)),
+    ];
+
+    assert_eq!(
+        set_up(&entries).listed().to_string(),
+        "1 DONE->RUNNING\n2 violation\n"
+    );
+    assert_eq!(set_up(&[]).listed().to_string(), "no breakpoints\n");
+}
+
+/// F6: `delete 1` removes the first breakpoint, so the second is 1 after
+/// it; `delete` of a number no breakpoint has is refused with the list, and
+/// one past the last too; a journal that holds one anyway, by hand, drops
+/// nothing.
+#[test]
+fn delete_removes_one_by_its_number() {
+    let set = [
+        entry(1, Action::Break(transition("DONE", "RUNNING"))),
+        entry(2, Action::Break(Condition::Violation)),
+    ];
+    let deleted = |number| {
+        let mut entries = set.to_vec();
+        entries.push(entry(3, Action::Delete { number }));
+        set_up(&entries).breaks
+    };
+    let refused = |number| set_up(&set).numbered(number).unwrap_err().to_string();
+
+    assert_eq!(deleted(1), vec![Condition::Violation]);
+    assert_eq!(deleted(2), vec![transition("DONE", "RUNNING")]);
+    assert_eq!(set_up(&set).numbered(2).unwrap(), &Condition::Violation);
+    for number in [0, 3, 9] {
+        assert_eq!(
+            refused(number),
+            format!(
+                "there is no breakpoint {number}: 1 DONE->RUNNING, 2 violation; delete one by \
+                 its number"
+            )
+        );
+        assert_eq!(deleted(number), set_up(&set).breaks);
+    }
+    assert_eq!(
+        set_up(&[]).numbered(1).unwrap_err().to_string(),
+        "there is no breakpoint 1: none is set; set one with `mentaldbg break <condition>`"
+    );
 }

@@ -18,10 +18,10 @@ use mental_model::jsonl::{FORMAT_VERSION, FormatError, read_format};
 use mentalvm::{Program, from_json, load, model_hash, read_model};
 use serde::Serialize;
 
-use crate::command::{Command, Page, page};
+use crate::command::{Command, Page, condition, page};
 use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
-use crate::session::{Moved, Place, Session, fold, set_up};
+use crate::session::{Breaks, Moved, Place, Session, fold, set_up};
 
 const MODEL: &str = ".mental/model";
 const ANCHORS: &str = ".mental/anchors.jsonl";
@@ -49,8 +49,8 @@ pub struct Cli {
 pub enum Status {
     /// Done: exit code 0.
     Success,
-    /// A move landed on the step that ends the run in a violation: exit
-    /// code 1.
+    /// A move landed on the step that ends the run in a violation, or a
+    /// `continue` found no breakpoint ahead: exit code 1.
     Failure,
 }
 
@@ -75,8 +75,9 @@ impl Status {
 /// journal that cannot be read, does not parse or cannot be appended to; no
 /// session, or a model changed since its `open`; a level the model lacks; a
 /// `goto` past the run's end; an ID the model lacks, or `show` of one with
-/// no record; a listing's bad limit or cursor; or output that cannot be
-/// written.
+/// no record; a break condition of no form; a `delete` of a number no
+/// breakpoint has; a listing's bad limit or cursor; or output that cannot
+/// be written.
 ///
 /// # Panics
 ///
@@ -149,6 +150,23 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
             ls(dir, cli.json, id.as_deref(), *limit, cursor.as_deref())?
         }
         Command::Show { id } => show(dir, cli.json, id.as_deref())?,
+        Command::Break { condition } => set_break(dir, by, cli.json, &condition.join(" "))?,
+        Command::Breaks => {
+            let _lock = locked(dir)?;
+            let breaks = set_up(&read_journal(dir)?).listed();
+            (printed(cli.json, &breaks), Status::Success)
+        }
+        Command::Delete { number } => {
+            let _lock = locked(dir)?;
+            let mut entries = read_journal(dir)?;
+            set_up(&entries).numbered(*number)?;
+            let entry = next(&entries, by, Action::Delete { number: *number });
+            append(dir, &entry)?;
+            entries.push(entry);
+            (printed(cli.json, &listed(&entries)), Status::Success)
+        }
+        Command::Continue => moving(dir, by, cli.json, Action::Continue {})?,
+        Command::BackContinue => moving(dir, by, cli.json, Action::BackContinue {})?,
     };
     match out.write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
@@ -160,7 +178,8 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
 
 /// Takes the move `action` by `by` and shows where it landed, journaling
 /// it only when it changes the position or the level; a landing on the
-/// step that ends the run in a violation fails.
+/// step that ends the run in a violation fails, as does a `continue` that
+/// lands where no breakpoint holds.
 fn moving(dir: &Path, by: By, json: bool, action: Action) -> anyhow::Result<(String, Status)> {
     let (program, hash) = model(dir)?;
     let _lock = locked(dir)?;
@@ -172,7 +191,8 @@ fn moving(dir: &Path, by: By, json: bool, action: Action) -> anyhow::Result<(Str
         Moved::Already { .. } => Status::Success,
         Moved::To(_) => {
             append(dir, &entry)?;
-            if session.at_violation() {
+            let missed = matches!(entry.action, Action::Continue {}) && !session.at_break(&program);
+            if session.at_violation() || missed {
                 Status::Failure
             } else {
                 Status::Success
@@ -203,6 +223,22 @@ fn cd(dir: &Path, by: By, json: bool, id: Option<&str>) -> anyhow::Result<(Strin
         append(dir, &entry)?;
     }
     Ok((printed(json, &Focus { focus: to }), Status::Success))
+}
+
+/// Sets a breakpoint on the condition `text` gives, its IDs resolved from
+/// the focus, and lists the breakpoints.
+fn set_break(dir: &Path, by: By, json: bool, text: &str) -> anyhow::Result<(String, Status)> {
+    let mut navigation = Navigation::read(dir)?;
+    let condition = condition(text, &navigation.index, navigation.focus.as_ref())?;
+    let entry = next(&navigation.entries, by, Action::Break(condition));
+    append(dir, &entry)?;
+    navigation.entries.push(entry);
+    Ok((printed(json, &listed(&navigation.entries)), Status::Success))
+}
+
+/// The breakpoints `entries`, the whole journal, give.
+fn listed(entries: &[Entry]) -> Breaks {
+    set_up(entries).listed()
 }
 
 /// Lists, a page at a time, the IDs directly under `id`, or under the
@@ -239,9 +275,9 @@ fn show(dir: &Path, json: bool, id: Option<&str>) -> anyhow::Result<(String, Sta
     Ok((printed(json, record), Status::Success))
 }
 
-/// What `cd`, `ls` and `show` read: the model's index, then, under the
-/// lock it holds, the journal's entries and the focus they give. They need
-/// no run, nor the model a run was opened on.
+/// What `cd`, `ls`, `show` and `break` read: the model's index, then,
+/// under the lock it holds, the journal's entries and the focus they give.
+/// They need no run, nor the model a run was opened on.
 struct Navigation {
     index: Index,
     entries: Vec<Entry>,
@@ -458,7 +494,7 @@ fn path(id: Option<&Id>) -> String {
 fn printed(json: bool, shown: &(impl Serialize + fmt::Display)) -> String {
     if json {
         serde_json::to_string(shown)
-            .expect("a place, a move, a focus or a record serializes: it holds text, numbers and IDs, and no map")
+            .expect("a place, a move, a focus, a record or the breakpoints serialize: they hold text, numbers and IDs, and no map")
             + "\n"
     } else {
         shown.to_string()

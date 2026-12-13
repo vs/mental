@@ -1,4 +1,9 @@
+use mental_model::Id;
+
 use super::*;
+use crate::fixture::records;
+use crate::index::Index;
+use crate::journal::Condition;
 
 #[track_caller]
 fn check(count: usize, limit: Option<usize>, cursor: Option<&str>) -> Result<Page<usize>, String> {
@@ -52,5 +57,97 @@ fn a_cursor_that_is_not_a_number_is_an_error() {
     assert_eq!(
         check(5, None, Some("x")),
         Err("the cursor `x` is not where a listing stopped: list again without it".to_owned())
+    );
+}
+
+/// The condition `text` names from `focus` on the claim corpus model, or
+/// its error's text.
+fn parsed(text: &str, focus: Option<&str>) -> Result<Condition, String> {
+    let index = Index::read(&records("bug/claim"), None).unwrap();
+    let focus = focus.map(|focus| Id::parse(focus).unwrap());
+    condition(text, &index, focus.as_ref()).map_err(|error| error.to_string())
+}
+
+fn id(text: &str) -> Id {
+    Id::parse(text).unwrap()
+}
+
+/// F6: each of the four forms, IDs resolved from the focus as `cd` reads
+/// them: a variable and its value, with or without spaces around `=`; a
+/// transition, on any variable or on one; a node or a move; `violation`.
+#[test]
+fn each_form_parses_with_its_ids_resolved() {
+    let report = Some("reports/db/store:report");
+    let status = id("reports/db/store:report/var:status");
+    let transition = |var| Condition::Transition {
+        var,
+        from: "DONE".to_owned(),
+        to: "RUNNING".to_owned(),
+    };
+    let done = Condition::Var {
+        var: status.clone(),
+        value: "DONE".to_owned(),
+    };
+    let rows = [
+        ("var:status = DONE", report, done.clone()),
+        ("reports/db/store:report/var:status=DONE", None, done),
+        ("DONE->RUNNING", report, transition(None)),
+        ("var:status DONE->RUNNING", report, transition(Some(status))),
+        (
+            "../worker/beh:generate-report/move:callee-s-commit-0",
+            Some("reports/db"),
+            Condition::Node {
+                id: id("reports/worker/beh:generate-report/move:callee-s-commit-0"),
+            },
+        ),
+        ("violation", None, Condition::Violation),
+    ];
+
+    for (text, focus, expected) in rows {
+        assert_eq!(parsed(text, focus), Ok(expected), "{text}");
+    }
+}
+
+/// F6: text that is none of the forms is refused, listing them.
+#[test]
+fn text_of_no_form_lists_the_forms() {
+    for text in [
+        "",
+        "= DONE",
+        "var:status =",
+        "a b = DONE",
+        "->RUNNING",
+        "DONE->",
+        "var:status DONE",
+        "var:status DONE ->RUNNING",
+    ] {
+        assert_eq!(
+            parsed(text, Some("reports/db/store:report")),
+            Err(format!(
+                "`{text}` is no break condition: give `<variable> = <value>`, `<from>-><to>`, \
+                 `<variable> <from>-><to>`, a node or move ID, or `violation`, IDs as `cd` \
+                 takes them"
+            )),
+            "{text}"
+        );
+    }
+}
+
+/// F6: an ID the model lacks is refused with the index's nearest IDs, and
+/// the model's root, which no condition can name, says to name an ID under
+/// it.
+#[test]
+fn an_id_the_model_lacks_or_the_root_is_refused() {
+    let unknown = parsed("reports/wrk", None).unwrap_err();
+    let root = parsed(".. = DONE", Some("reports")).unwrap_err();
+
+    assert!(
+        unknown.starts_with("the model has no ID reports/wrk; the nearest: reports/worker, "),
+        "{unknown}"
+    );
+    assert_eq!(
+        root,
+        "`..` names the model's root, which a condition cannot name: name a variable, node or \
+         move under it, as `mentaldbg ls` lists them"
     );
 }

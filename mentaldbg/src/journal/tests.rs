@@ -52,6 +52,20 @@ fn opened() -> impl Strategy<Value = Opened> {
     )
 }
 
+fn condition() -> impl Strategy<Value = Condition> {
+    prop_oneof![
+        (ids(), any::<String>()).prop_map(|(var, value)| Condition::Var { var, value }),
+        (
+            proptest::option::of(ids()),
+            any::<String>(),
+            any::<String>()
+        )
+            .prop_map(|(var, from, to)| Condition::Transition { var, from, to }),
+        ids().prop_map(|id| Condition::Node { id }),
+        Just(Condition::Violation),
+    ]
+}
+
 fn action() -> impl Strategy<Value = Action> {
     let level = select(vec![
         Level::Outcome,
@@ -71,6 +85,10 @@ fn action() -> impl Strategy<Value = Action> {
         Just(Action::BackFinish {}),
         any::<usize>().prop_map(|step| Action::Goto { step }),
         proptest::option::of(ids()).prop_map(|id| Action::Cd { id }),
+        condition().prop_map(Action::Break),
+        any::<usize>().prop_map(|number| Action::Delete { number }),
+        Just(Action::Continue {}),
+        Just(Action::BackContinue {}),
     ]
 }
 
@@ -206,6 +224,74 @@ fn a_move_is_its_name_and_its_arguments() {
         line(&entry(Action::Goto { step: 13 })),
         "{\"seq\":7,\"by\":\"agent\",\"action\":{\"goto\":{\"step\":13}}}\n"
     );
+}
+
+/// F3, F6: a breakpoint is journaled as its condition, its IDs whole; a
+/// transition on any variable holds no `var`.
+#[test]
+fn a_break_is_its_condition() {
+    let entry = |condition| Entry {
+        seq: 8,
+        by: By::Person,
+        action: Action::Break(condition),
+    };
+    let status = Id::parse("reports/db/store:report/var:status").unwrap();
+
+    assert_eq!(
+        line(&entry(Condition::Transition {
+            var: None,
+            from: "DONE".to_owned(),
+            to: "RUNNING".to_owned(),
+        })),
+        "{\"seq\":8,\"by\":\"person\",\"action\":{\"break\":{\"transition\":{\"from\":\"DONE\",\
+         \"to\":\"RUNNING\"}}}}\n"
+    );
+    assert_eq!(
+        line(&entry(Condition::Var {
+            var: status,
+            value: "DONE".to_owned(),
+        })),
+        "{\"seq\":8,\"by\":\"person\",\"action\":{\"break\":{\"var\":{\"var\":\
+         \"reports/db/store:report/var:status\",\"value\":\"DONE\"}}}}\n"
+    );
+    assert_eq!(
+        line(&entry(Condition::Violation)),
+        "{\"seq\":8,\"by\":\"person\",\"action\":{\"break\":\"violation\"}}\n"
+    );
+}
+
+/// F6: a condition prints as `break` takes it, its IDs whole.
+#[test]
+fn a_condition_prints_as_break_takes_it() {
+    let status = Id::parse("reports/db/store:report/var:status").unwrap();
+    let transition = |var| Condition::Transition {
+        var,
+        from: "DONE".to_owned(),
+        to: "RUNNING".to_owned(),
+    };
+    let rows = [
+        (
+            Condition::Var {
+                var: status.clone(),
+                value: "DONE".to_owned(),
+            },
+            "reports/db/store:report/var:status = DONE",
+        ),
+        (transition(None), "DONE->RUNNING"),
+        (
+            transition(Some(status.clone())),
+            "reports/db/store:report/var:status DONE->RUNNING",
+        ),
+        (
+            Condition::Node { id: status },
+            "reports/db/store:report/var:status",
+        ),
+        (Condition::Violation, "violation"),
+    ];
+
+    for (condition, text) in rows {
+        assert_eq!(condition.to_string(), text);
+    }
 }
 
 #[test]

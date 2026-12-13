@@ -1006,3 +1006,181 @@ fn a_model_line_that_is_no_record_names_it() {
         "{error}"
     );
 }
+
+/// The claim witness's first 7 steps as a run file in `dir`, which the
+/// depth cap ends after them, in no violation; its path from `dir`.
+fn capped_at_7(dir: &Path, witness: &str) -> String {
+    let mut run: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join(witness)).expect("reads"))
+            .expect("a run file is JSON");
+    run["bounds"]["max_depth"] = 7.into();
+    run["schedule"]
+        .as_array_mut()
+        .expect("a schedule")
+        .truncate(7);
+    fs::write(dir.join("capped.json"), run.to_string()).expect("writable");
+    "capped.json".to_owned()
+}
+
+/// F6, exit codes: `continue` stops where a breakpoint holds and exits 0;
+/// with none ahead it goes to the run's end, here the depth cap's and no
+/// violation, and exits 1; at the end it stays, exits 0 and journals
+/// nothing. `back-continue` stops where one held, and with none before
+/// goes to 0, exiting 0 both times. Each is journaled under its name.
+#[test]
+fn continue_with_no_break_ahead_exits_1() {
+    let (dir, witness) = claim();
+    let capped = capped_at_7(dir.path(), &witness);
+    stdout(&ran(dir.path(), &["open", &capped]));
+    stdout(&ran(
+        dir.path(),
+        &[
+            "break",
+            "reports/worker/beh:generate-report/move:callee-s-commit-0",
+        ],
+    ));
+
+    let stops = [
+        ("continue", 0, 6),
+        ("continue", 1, 7),
+        ("back-continue", 0, 6),
+        ("back-continue", 0, 0),
+    ];
+    for (action, code, step) in stops {
+        let (exited_with, landed) = exited(&ran(dir.path(), &[action]));
+        assert_eq!(exited_with, Some(code), "{action}: {landed}");
+        assert!(
+            landed.starts_with(&format!(
+                "{capped}: step {step} of 7 at the outcome level\n"
+            )),
+            "{action}: {landed}"
+        );
+        assert_eq!(landed, stdout(&ran(dir.path(), &["where"])));
+    }
+    stdout(&ran(dir.path(), &["goto", "7"]));
+    let before = journal(dir.path());
+
+    assert_eq!(
+        stdout(&ran(dir.path(), &["continue"])),
+        "already at step 7 of 7\n"
+    );
+    assert_eq!(journal(dir.path()), before);
+    let listed = stdout(&ran(dir.path(), &["history", "--since", "2"])).to_owned();
+    assert_eq!(
+        listed,
+        "3 person {\"continue\":{}}\n4 person {\"continue\":{}}\n5 person \
+         {\"back-continue\":{}}\n6 person {\"back-continue\":{}}\n7 person \
+         {\"goto\":{\"step\":7}}\n"
+    );
+}
+
+/// F6: `break` resolves its IDs from the focus, journals the condition
+/// with them whole and lists the breakpoints, as JSON with `--json`;
+/// `breaks` lists them, numbered from 1; `delete` of a number none has is
+/// refused with the list and journals nothing, and `delete 1` removes the
+/// first, so the second is 1 after it.
+#[test]
+fn break_breaks_and_delete_keep_the_breakpoints() {
+    let dir = project("bug/claim");
+    stdout(&ran(dir.path(), &["cd", "reports/db/store:report"]));
+
+    let set = stdout(&ran(dir.path(), &["break", "var:status", "=", "DONE"])).to_owned();
+    let more = stdout(&ran(dir.path(), &["break", "DONE->RUNNING", "--json"])).to_owned();
+    let listed = stdout(&ran(dir.path(), &["breaks"])).to_owned();
+    let before = journal(dir.path());
+    let refused = stderr(&ran(dir.path(), &["delete", "9"])).to_owned();
+    let unchanged = journal(dir.path());
+    let deleted = stdout(&ran(dir.path(), &["delete", "1"])).to_owned();
+    let none = stdout(&ran(dir.path(), &["delete", "1", "--json"])).to_owned();
+
+    let status = "reports/db/store:report/var:status";
+    assert_eq!(set, format!("1 {status} = DONE\n"));
+    assert_eq!(
+        more,
+        format!(
+            "{{\"breaks\":[{{\"number\":1,\"condition\":{{\"var\":{{\"var\":\"{status}\",\
+             \"value\":\"DONE\"}}}}}},{{\"number\":2,\"condition\":{{\"transition\":\
+             {{\"from\":\"DONE\",\"to\":\"RUNNING\"}}}}}}]}}\n"
+        )
+    );
+    assert_eq!(listed, format!("1 {status} = DONE\n2 DONE->RUNNING\n"));
+    assert_eq!(
+        refused,
+        format!(
+            "error: there is no breakpoint 9: 1 {status} = DONE, 2 DONE->RUNNING; delete one by \
+             its number\n"
+        )
+    );
+    assert_eq!(unchanged, before);
+    assert_eq!(deleted, "1 DONE->RUNNING\n");
+    assert_eq!(none, "{\"breaks\":[]}\n");
+    assert_eq!(stdout(&ran(dir.path(), &["breaks"])), "no breakpoints\n");
+    let journaled: Vec<String> = journal(dir.path())
+        .lines()
+        .skip(1)
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        journaled,
+        [
+            format!(
+                "{{\"seq\":2,\"by\":\"person\",\"action\":{{\"break\":{{\"var\":{{\"var\":\
+                 \"{status}\",\"value\":\"DONE\"}}}}}}}}"
+            ),
+            "{\"seq\":3,\"by\":\"person\",\"action\":{\"break\":{\"transition\":{\"from\":\
+             \"DONE\",\"to\":\"RUNNING\"}}}}"
+                .to_owned(),
+            "{\"seq\":4,\"by\":\"person\",\"action\":{\"delete\":{\"number\":1}}}".to_owned(),
+            "{\"seq\":5,\"by\":\"person\",\"action\":{\"delete\":{\"number\":1}}}".to_owned(),
+        ]
+    );
+}
+
+/// F6: a `break` on an ID the model lacks is refused with the IDs nearest
+/// it, and one of no form with the forms; neither journals anything.
+#[test]
+fn break_on_an_unknown_id_is_refused() {
+    let dir = project("bug/claim");
+
+    let unknown = stderr(&ran(dir.path(), &["break", "reports/wrk", "=", "DONE"])).to_owned();
+    let formless = stderr(&ran(dir.path(), &["break", "DONE", "to", "RUNNING"])).to_owned();
+
+    assert!(
+        unknown
+            .starts_with("error: the model has no ID reports/wrk; the nearest: reports/worker, "),
+        "{unknown}"
+    );
+    assert!(
+        formless.starts_with("error: `DONE to RUNNING` is no break condition: give "),
+        "{formless}"
+    );
+    assert!(!dir.path().join(JOURNAL).exists());
+}
+
+/// F4, F18: the breakpoints carry over an `open`, and `break`, `breaks`
+/// and `delete` work when the model changed since it, while `continue`
+/// refuses, as it reads the run.
+#[test]
+fn breakpoints_work_over_an_open_and_a_changed_model() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["break", "violation"]));
+    stdout(&ran(dir.path(), &["open", &witness]));
+    let (code, landed) = exited(&ran(dir.path(), &["continue"]));
+    assert_eq!(code, Some(1), "{landed}");
+    assert!(landed.contains("step 19 of 19"), "{landed}");
+    let entity = dir.path().join(".mental/model/entity.jsonl");
+    let text = fs::read_to_string(&entity).expect("reads");
+    fs::write(&entity, text.replace("Report API", "Report service")).expect("writable");
+
+    let set = stdout(&ran(dir.path(), &["break", "PENDING->RUNNING"])).to_owned();
+    let deleted = stdout(&ran(dir.path(), &["delete", "1"])).to_owned();
+    let listed = stdout(&ran(dir.path(), &["breaks"])).to_owned();
+
+    assert_eq!(set, "1 violation\n2 PENDING->RUNNING\n");
+    assert_eq!(deleted, "1 PENDING->RUNNING\n");
+    assert_eq!(listed, deleted);
+    assert!(
+        stderr(&ran(dir.path(), &["back-continue"])).starts_with("error: the model changed since "),
+        "`back-continue` still needs the model the run was opened on"
+    );
+}
