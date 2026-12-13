@@ -190,7 +190,8 @@ impl Cap {
 }
 
 /// What a search found: each violation with the first run that showed it,
-/// minimized and replayed, in violation order.
+/// in violation order; [`explore`] minimizes and replays each run, and
+/// [`explore_from`] keeps it as found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub bounds: Bounds,
