@@ -175,7 +175,9 @@ pub(crate) struct Found {
     pub(crate) configurations: u64,
     /// The choices fired.
     pub(crate) transitions: u64,
-    /// The most choices on one path, the prefix's included.
+    /// The most choices on one path the search explored, the prefix's
+    /// included; 0 when the prefix itself ends the run, as nothing is
+    /// explored then.
     pub(crate) max_depth: u32,
     /// The cap that stopped the search before it explored everything.
     #[serde(skip_serializing_if = "Option::is_none")]
