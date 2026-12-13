@@ -47,7 +47,8 @@ pub struct PendingWrite { row: String, var: Id, to: String }  // `?` for a value
 pub struct ChannelView { queued: Vec<String>, held: Vec<String> }
 pub struct LockView { row: String, holder: String }
 pub fn run(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // then the first offered choice
-pub struct Replayed { verdicts: Vec<Verdict>, outcome: Option<Outcome>, steps: Vec<Step> }
+pub struct Replayed { verdicts: Vec<Verdict>, outcome: Option<Outcome>, steps: Vec<Step>,
+    configs: Vec<Config> }           // the initial configuration, then one a step; none after a step that ends the run
 pub fn offered(m: &Program, bounds: &Bounds, c: &Config) -> Vec<Choice>; // what search tries at c, in its order
 pub fn levels(m: &Program) -> Vec<LevelKind>;                  // the levels the model has, from the top
 pub fn instances(m: &Program, steps: &[Step], level: LevelKind)
