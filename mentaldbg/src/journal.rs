@@ -70,6 +70,19 @@ pub(crate) enum Action {
     /// The first choice for the step after the position other than the
     /// run's own, fired.
     Flip {},
+    /// A fresh run, `mentalvm run` of no schedule within the acceptance
+    /// bounds, held as `open` holds its run.
+    Run(Opened),
+}
+
+impl Action {
+    /// The run an `open` or a `run` opened.
+    pub(crate) fn opened(&self) -> Option<&Opened> {
+        match self {
+            Action::Open(opened) | Action::Run(opened) => Some(opened),
+            _ => None,
+        }
+    }
 }
 
 /// What a breakpoint stops on, its IDs resolved whole when it was set.

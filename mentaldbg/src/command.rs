@@ -129,6 +129,30 @@ pub(crate) enum Command {
     /// Fork the run, as `choose` does, at the first choice other than the
     /// run's own.
     Flip,
+    /// Open a fresh run, as `mentalvm run` makes one: the first choice
+    /// offered each time, within the acceptance bounds.
+    Run,
+    /// Search every ordering the run's bounds allow from the position, the
+    /// run's choices up to it kept, and list the violations found, numbered
+    /// from 1.
+    Search {
+        /// Open the run of the violation of this number, as `search` lists
+        /// it.
+        #[arg(long, conflicts_with_all = ["limit", "cursor"])]
+        open: Option<usize>,
+        /// The most violations to list [default: 50].
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Go on where the last listing stopped.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+    /// Write the run as a run file `mentalvm replay` reads, to a path that
+    /// does not exist yet.
+    Save {
+        /// From the project's root.
+        path: PathBuf,
+    },
     /// List the session's journal: each action that changed the session,
     /// in order, and who took it.
     History {

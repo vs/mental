@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use mental_model::{Id, Written};
-use mentalvm::{Cap, Choice, Outcome, initial, offered, render, run};
+use mentalvm::{Cap, Choice, Outcome, RunResult, initial, offered, render, run};
 
 use super::*;
 use crate::fixture::{capped_at_7, claim, claim_without_moves, model, witness};
@@ -1358,4 +1358,216 @@ fn an_offer_that_closes_a_zero_time_cycle_says_so() {
     let place = at_2.whereabouts(&program).unwrap();
     assert!(own.line.contains("zero-time cycle"), "{}", own.line);
     assert_eq!(format!("{}\n", own.line), place.shown);
+}
+
+/// F13, F4: `run` opens a fresh run, `mentalvm run` of no schedule within
+/// the acceptance bounds, named `run`, at 0 at the model's top level; the
+/// breakpoints and the focus carry over it.
+#[test]
+fn run_opens_a_fresh_run_of_the_acceptance_bounds() {
+    let (program, opened) = claim();
+    let db = Id::parse("reports/db").unwrap();
+    let entries = vec![
+        entry(
+            1,
+            Action::Cd {
+                id: Some(db.clone()),
+            },
+        ),
+        entry(2, Action::Break(Condition::Violation)),
+        entry(3, Action::Open(opened.clone())),
+        entry(4, Action::Level(Level::Move)),
+        entry(5, Action::Goto { step: 5 }),
+        entry(6, fresh(opened.model.clone())),
+    ];
+
+    let session = fold(&program, entries).unwrap();
+
+    let run = session.run.as_ref().unwrap();
+    let ran = mentalvm::run(&program, &[], &Bounds::acceptance());
+    assert_eq!(run.name, "run");
+    assert_eq!(run.bounds, Bounds::acceptance());
+    assert_eq!(run.steps, ran.steps);
+    assert_eq!(Some(&run.outcome), ran.outcome.as_ref());
+    assert_eq!((session.position, session.level), (0, Level::Outcome));
+    assert_eq!(
+        (session.setup.focus, session.setup.breaks),
+        (Some(db), vec![Condition::Violation])
+    );
+    let Action::Run(journaled) = fresh(opened.model.clone()) else {
+        unreachable!("`fresh` gives a `run`");
+    };
+    assert_eq!(
+        (journaled.model, journaled.schedule),
+        (opened.model, Vec::new()),
+        "a `run` holds the model's hash, for the check that it did not change, and no schedule"
+    );
+}
+
+/// The claim witness opened, at the move level, at 13.
+fn at_13() -> (Program, Vec<Entry>, Session) {
+    let (program, opened) = claim();
+    let entries = vec![
+        entry(1, Action::Open(opened)),
+        entry(2, Action::Level(Level::Move)),
+        entry(3, Action::Goto { step: 13 }),
+    ];
+    let session = fold(&program, entries.clone()).unwrap();
+    (program, entries, session)
+}
+
+/// F13: from 13 of the claim witness, within its bounds, `search` finds the
+/// write `DONE->RUNNING`, with a run whose first 13 choices are the
+/// witness's; the violations are numbered from 1.
+#[test]
+fn search_from_13_lists_the_violation() {
+    let (program, _, session) = at_13();
+
+    let found = session.searched(&program);
+
+    assert_eq!((found.position, found.length), (13, 19));
+    assert_eq!(found.exceeded, None);
+    assert!(found.configurations > 0, "{found:?}");
+    let numbers: Vec<usize> = (found.witnesses.iter())
+        .map(|witness| witness.number)
+        .collect();
+    assert_eq!(numbers, (1..=found.witnesses.len()).collect::<Vec<_>>());
+    let done_running = (found.witnesses.iter())
+        .find(|witness| witness.violation.to_string().contains("DONE->RUNNING"))
+        .unwrap();
+    assert_eq!(done_running.schedule[..13], witness_prefix(13));
+    assert_eq!(done_running.choices, done_running.schedule.len());
+    assert_eq!(
+        done_running.to_string(),
+        format!(
+            "{}: {}: {} choices",
+            done_running.number, done_running.violation, done_running.choices
+        )
+    );
+}
+
+/// F13, F4: `search --open 1` journals an `open` of the first violation's
+/// run, with the witness's bounds and the model's hash, named for the
+/// search; it starts with the witness's 13 choices, at 0 at the top level.
+#[test]
+fn search_open_1_starts_with_the_run_s_13_choices() {
+    let (program, entries, session) = at_13();
+    let (_, opened) = claim();
+    let found = session.searched(&program);
+
+    let witness = found.opened(1, opened.model.clone()).unwrap();
+    let action = opened_after_search(3, &entries, witness.clone()).unwrap();
+
+    assert_eq!(action, Action::Open(witness.clone()));
+    assert_eq!(
+        witness.name,
+        format!("{} searched from 13: violation 1", opened.name)
+    );
+    assert_eq!(
+        (&witness.model, &witness.bounds, &witness.schedule),
+        (&opened.model, &opened.bounds, &found.witnesses[0].schedule)
+    );
+    let session = fold(&program, [entries, vec![entry(4, action)]].concat()).unwrap();
+    assert_eq!((session.position, session.level), (0, Level::Outcome));
+    let run = session.run.unwrap();
+    let choices: Vec<Choice> = (run.steps[..13].iter())
+        .map(|step| step.choice.clone())
+        .collect();
+    assert_eq!(choices, witness_prefix(13));
+}
+
+/// F13: `search --open` of a number no violation has, 0 or past the list,
+/// is refused, saying how many the search found.
+#[test]
+fn search_open_past_the_list_says_how_many_were_found() {
+    let (program, _, session) = at_13();
+    let found = session.searched(&program);
+    let count = found.witnesses.len();
+
+    for k in [0, count + 1] {
+        let error = found.opened(k, String::new()).unwrap_err().to_string();
+
+        assert_eq!(
+            error,
+            format!(
+                "there is no violation {k} in the search from step 13, which found {count}: \
+                 open one by its number, as `mentaldbg search` lists them"
+            )
+        );
+    }
+}
+
+/// F13: a search holds no lock while it searches, so another action may
+/// append meanwhile: its `--open` is refused when the journal changed
+/// since the search read it, and taken when it did not.
+#[test]
+fn a_search_whose_journal_grew_is_refused() {
+    let (_, opened) = claim();
+    let entries: Vec<Entry> = (1..=4).map(|seq| entry(seq, NEXT)).collect();
+
+    let grew = opened_after_search(3, &entries, opened.clone()).unwrap_err();
+    let shrank = opened_after_search(5, &entries, opened.clone()).unwrap_err();
+
+    assert_eq!(
+        grew.to_string(),
+        "the journal changed during the search: it held 3 entries when the search began and \
+         holds 4 now, so the session may have moved; search again"
+    );
+    assert!(shrank.to_string().contains("held 5 entries"), "{shrank}");
+    assert_eq!(
+        opened_after_search(4, &entries, opened.clone()).unwrap(),
+        Action::Open(opened)
+    );
+}
+
+/// F13: a search from 0 of a run whose bounds cap it at 7 choices says the
+/// depth cap stopped it.
+#[test]
+fn a_search_a_cap_stopped_says_which() {
+    let (program, capped) = capped_at_7();
+    let session = fold(&program, vec![entry(1, Action::Open(capped))]).unwrap();
+
+    let found = session.searched(&program);
+
+    assert_eq!(found.exceeded, Some(Cap::Depth));
+}
+
+/// F13: `save` writes the run as a run file of the model's hash and the
+/// run's bounds, its schedule every step's choice, and how it ended: the
+/// claim witness's violation, the depth cap, or a normal end.
+#[test]
+fn a_saved_run_holds_its_schedule_and_how_it_ended() {
+    let (program, opened) = claim();
+    let at_0 = fold(&program, vec![entry(1, Action::Open(opened.clone()))]).unwrap();
+    let run = at_0.run.as_ref().unwrap();
+
+    let saved = run.saved(opened.model.clone());
+
+    let fired: Vec<Choice> = (run.steps.iter()).map(|step| step.choice.clone()).collect();
+    assert_eq!(
+        (&saved.model, &saved.bounds, &saved.schedule),
+        (&opened.model, &opened.bounds, &fired)
+    );
+    assert!(saved.binding.is_empty());
+    assert!(
+        matches!(&saved.result, RunResult::Violation(violation) if violation.to_string().contains("DONE->RUNNING")),
+        "{:?}",
+        saved.result
+    );
+    let (program, capped) = capped_at_7();
+    let capped = fold(&program, vec![entry(1, Action::Open(capped))]).unwrap();
+    assert_eq!(
+        capped.run.unwrap().saved(String::new()).result,
+        RunResult::BoundExceeded { cap: Cap::Depth }
+    );
+    let locked = model("correct/claim-locked").0;
+    let normal = Opened {
+        schedule: Vec::new(),
+        ..opened
+    };
+    let normal = fold(&locked, vec![entry(1, Action::Open(normal))]).unwrap();
+    assert_eq!(
+        normal.run.unwrap().saved(String::new()).result,
+        RunResult::Normal
+    );
 }

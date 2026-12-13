@@ -344,14 +344,14 @@ fn history_outside_a_project_says_where_to_run() {
     );
 }
 
-/// F18: no session: `where`, `state`, `choices` and `flip` say to `open`
-/// a run, naming each witness in `.mental/runs/`.
+/// F18: no session: `where`, `state`, `choices`, `flip` and `search` say
+/// to `open` a run, naming each witness in `.mental/runs/`.
 #[test]
 fn where_with_no_session_names_open_and_the_witnesses() {
     let dir = project("bug/claim");
     let witnesses = searched(dir.path(), "bug/claim");
 
-    for action in ["where", "state", "choices", "flip"] {
+    for action in ["where", "state", "choices", "flip", "search"] {
         assert_eq!(
             stderr(&ran(dir.path(), &[action])),
             format!(
@@ -469,8 +469,8 @@ fn level_the_model_lacks_is_refused_and_not_journaled() {
 }
 
 /// F18: the model changed since `open`: `where`, `level`, the moves,
-/// `state`, `choices`, `choose` and `flip` say to `open` again and journal
-/// nothing, while `history` and `open` work.
+/// `state`, `choices`, `choose`, `flip`, `search` and `save` say to `open`
+/// again and journal nothing, while `history`, `open` and `run` work.
 #[test]
 fn a_model_changed_since_open_says_to_open_again() {
     let (dir, witness) = claim();
@@ -488,6 +488,9 @@ fn a_model_changed_since_open_says_to_open_again() {
         &["choices"],
         &["choose", "1"],
         &["flip"],
+        &["search"],
+        &["search", "--open", "1"],
+        &["save", "run.json"],
     ] {
         let error = stderr(&ran(dir.path(), action)).to_owned();
         assert!(
@@ -503,6 +506,8 @@ fn a_model_changed_since_open_says_to_open_again() {
     }
     assert_eq!(stdout(&ran(dir.path(), &["history"])).lines().count(), 1);
     stdout(&ran(dir.path(), &["open", &witness]));
+    stdout(&ran(dir.path(), &["where"]));
+    stdout(&ran(dir.path(), &["run"]));
     stdout(&ran(dir.path(), &["where"]));
 }
 
@@ -1397,6 +1402,191 @@ fn choosing_the_violation_exits_1() {
     let error = stderr(&ran(dir.path(), &["choices"])).to_owned();
     assert!(
         error.starts_with("error: nothing is offered after step 19, where the run ends: "),
+        "{error}"
+    );
+}
+
+/// F13, F4: `run` journals a fresh run of the acceptance bounds and shows
+/// step 0, exiting 0; it needs no run open and works over a changed model.
+#[test]
+fn run_journals_a_fresh_run_and_shows_step_0() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    stdout(&ran(dir.path(), &["break", "violation"]));
+
+    let fresh = stdout(&ran(dir.path(), &["run"])).to_owned();
+
+    assert!(fresh.starts_with("run: step 0 of "), "{fresh}");
+    assert!(fresh.contains(" at the outcome level\n"), "{fresh}");
+    assert_eq!(stdout(&ran(dir.path(), &["where"])), fresh);
+    let entries = journal(dir.path());
+    let last = entries.lines().last().expect("`run` is journaled");
+    assert!(
+        last.starts_with("{\"seq\":3,\"by\":\"person\",\"action\":{\"run\":{\"name\":\"run\","),
+        "{last}"
+    );
+    assert!(last.contains("\"schedule\":[]"), "{last}");
+    assert_eq!(stdout(&ran(dir.path(), &["breaks"])).lines().count(), 1);
+}
+
+/// F13, F12, exit codes: `search` from 13 of the claim witness lists the
+/// write `DONE->RUNNING` with a page hint naming `--limit` and `--cursor`,
+/// as one JSON object with `--json`, journals nothing and exits 0; `search
+/// --open 1` journals an `open` of its first violation's run at 0.
+#[test]
+fn search_lists_the_violations_and_open_journals_one() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    stdout(&ran(dir.path(), &["goto", "13"]));
+    let before = journal(dir.path());
+
+    let listed = stdout(&ran(dir.path(), &["search"])).to_owned();
+
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(lines.len(), 4, "{listed}");
+    assert!(
+        lines[0].starts_with("searched from step 13 of 19 within the run's bounds: explored "),
+        "{listed}"
+    );
+    assert!(lines[1].starts_with("1: "), "{listed}");
+    assert!(listed.contains("DONE->RUNNING"), "{listed}");
+    assert_eq!(journal(dir.path()), before);
+    let paged = stdout(&ran(dir.path(), &["search", "--limit", "1"])).to_owned();
+    assert_eq!(
+        paged,
+        format!(
+            "{}\n{}\nmore violations remain: list them with search --limit 1 --cursor 1\n",
+            lines[0], lines[1]
+        )
+    );
+    assert_eq!(
+        stdout(&ran(dir.path(), &["search", "--cursor", "2"])),
+        format!("{}\n{}\n", lines[0], lines[3])
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&ran(dir.path(), &["search", "--json"])))
+            .expect("`search --json` prints JSON");
+    assert_eq!(json["position"], 13);
+    assert_eq!(json["items"][0]["number"], 1);
+    assert_eq!(
+        json["items"][0]["line"].as_str(),
+        lines[1].strip_prefix("1: ")
+    );
+
+    let (code, opened) = exited(&ran(dir.path(), &["search", "--open", "1"]));
+
+    assert_eq!(code, Some(0), "{opened}");
+    assert!(
+        opened.starts_with(&format!(
+            "{witness} searched from 13: violation 1: step 0 of "
+        )),
+        "{opened}"
+    );
+    let entries = journal(dir.path());
+    assert_eq!(entries.lines().count(), 3, "{entries}");
+    assert!(
+        entries
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("{\"seq\":3,\"by\":\"person\",\"action\":{\"open\":{"),
+        "{entries}"
+    );
+}
+
+/// F13: a search the run's bounds cut short says which cap stopped it,
+/// and one that finds nothing says so.
+#[test]
+fn a_search_says_when_a_cap_stopped_it_or_it_found_nothing() {
+    let (dir, witness) = claim();
+    let capped = capped_at_7(dir.path(), &witness);
+    stdout(&ran(dir.path(), &["open", &capped]));
+    stdout(&ran(dir.path(), &["goto", "7"]));
+
+    let listed = stdout(&ran(dir.path(), &["search"])).to_owned();
+
+    assert!(
+        listed.ends_with(
+            "no violation within the run's bounds\nthe search stopped at the run's \
+             --max-depth bound before it explored everything\n"
+        ),
+        "{listed}"
+    );
+}
+
+/// F13: `save` writes the run, here forked by `flip`, as a run file that
+/// `mentalvm` replays to the end, every choice matched; it journals
+/// nothing.
+#[test]
+fn save_writes_a_run_file_mentalvm_replays() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    stdout(&ran(dir.path(), &["goto", "11"]));
+    stdout(&ran(dir.path(), &["flip"]));
+    let before = journal(dir.path());
+
+    assert_eq!(
+        stdout(&ran(dir.path(), &["save", "forked.json"])),
+        "wrote forked.json\n"
+    );
+
+    assert_eq!(journal(dir.path()), before);
+    let files = mentalvm::read_model(dir.path()).expect("the project has a model");
+    let program = mentalvm::load(&files).expect("the claim model loads");
+    let text = fs::read_to_string(dir.path().join("forked.json")).expect("`save` wrote it");
+    let saved = mentalvm::from_json(&text).expect("`save` writes a run file");
+    assert_eq!(saved.model, mentalvm::model_hash(&files));
+    let replayed = mentalvm::run(&program, &saved.schedule, &saved.bounds);
+    assert!(
+        (replayed.verdicts.iter()).all(|verdict| *verdict == mentalvm::Verdict::Matched),
+        "{:?}",
+        replayed.verdicts
+    );
+    assert_eq!(replayed.steps.len(), saved.schedule.len());
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&ran(dir.path(), &["save", "again.json", "--json"])))
+            .expect("`save --json` prints JSON");
+    assert_eq!(json, serde_json::json!({ "wrote": "again.json" }));
+}
+
+/// F13: `save` to a path that exists leaves the file as it was, says to
+/// pick another path and journals nothing.
+#[test]
+fn save_refuses_an_existing_path() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    fs::write(dir.path().join("mine.json"), "mine").expect("writable");
+    let before = journal(dir.path());
+
+    let error = stderr(&ran(dir.path(), &["save", "mine.json"])).to_owned();
+
+    assert_eq!(
+        error,
+        "error: mine.json already exists: save to another path, as mentaldbg never overwrites \
+         a file\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("mine.json")).expect("reads"),
+        "mine"
+    );
+    assert_eq!(journal(dir.path()), before);
+}
+
+/// F13: `save` that cannot write, here into a folder that is a file, says
+/// so and what to give instead.
+#[test]
+fn save_that_cannot_write_says_so() {
+    let (dir, witness) = claim();
+    stdout(&ran(dir.path(), &["open", &witness]));
+    fs::write(dir.path().join("plain"), "").expect("writable");
+
+    let error = stderr(&ran(dir.path(), &["save", "plain/run.json"])).to_owned();
+
+    assert!(
+        error.starts_with(
+            "error: cannot write the run file plain/run.json; save to a path in a folder you \
+             may write: "
+        ),
         "{error}"
     );
 }

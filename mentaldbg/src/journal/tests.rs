@@ -76,6 +76,7 @@ fn action() -> impl Strategy<Value = Action> {
     ]);
     prop_oneof![
         opened().prop_map(Action::Open),
+        opened().prop_map(Action::Run),
         level.prop_map(Action::Level),
         Just(Action::Next {}),
         Just(Action::Step {}),

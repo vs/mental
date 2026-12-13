@@ -15,13 +15,15 @@ use anyhow::{Context, anyhow, bail};
 use clap::Parser;
 use mental_model::Id;
 use mental_model::jsonl::{FORMAT_VERSION, FormatError, read_format};
-use mentalvm::{Program, from_json, load, model_hash, read_model};
+use mentalvm::{Program, from_json, load, model_hash, read_model, to_json};
 use serde::Serialize;
 
 use crate::command::{Command, Page, StateArgs, condition, page, resolve_store, state};
 use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
-use crate::session::{Moved, Offer, Place, Session, fold, set_up};
+use crate::session::{
+    Found, Moved, Offer, Place, Session, Witness, fold, fresh, opened_after_search, set_up,
+};
 
 const MODEL: &str = ".mental/model";
 const ANCHORS: &str = ".mental/anchors.jsonl";
@@ -79,8 +81,10 @@ impl Status {
 /// breakpoint has; a `state` of an ID that is no store, or of a name no
 /// live activation has; `choices`, `choose` or `flip` at the run's end, a
 /// `choose` of a number no choice has, or a `flip` with only the run's own
-/// choice offered; a listing's bad limit or cursor; or output that cannot
-/// be written.
+/// choice offered; a `search --open` of a number no violation has, or whose
+/// journal changed during the search; a `save` to a path that exists or
+/// cannot be written; a listing's bad limit or cursor; or output that
+/// cannot be written.
 ///
 /// # Panics
 ///
@@ -109,15 +113,8 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
             let (program, hash) = model(dir)?;
             let opened = read_run(dir, path, hash)?;
             let _lock = locked(dir)?;
-            let mut entries = read_journal(dir)?;
-            let entry = next(&entries, by, Action::Open(opened));
-            entries.push(entry.clone());
-            let session = fold(&program, entries)?;
-            append(dir, &entry)?;
-            (
-                printed(cli.json, &place(&session, &program)),
-                Status::Success,
-            )
+            let entries = read_journal(dir)?;
+            started(dir, &program, entries, by, cli.json, Action::Open(opened))?
         }
         Command::Where => {
             let (program, hash) = model(dir)?;
@@ -172,6 +169,18 @@ pub fn execute(cli: &Cli, dir: &Path, by: By, out: &mut dyn Write) -> anyhow::Re
         Command::Choices { limit, cursor } => choices(dir, cli.json, *limit, cursor.as_deref())?,
         Command::Choose { k } => moving(dir, by, cli.json, Action::Choose { k: *k })?,
         Command::Flip => moving(dir, by, cli.json, Action::Flip {})?,
+        Command::Run => {
+            let (program, hash) = model(dir)?;
+            let _lock = locked(dir)?;
+            let entries = read_journal(dir)?;
+            started(dir, &program, entries, by, cli.json, fresh(hash))?
+        }
+        Command::Search {
+            open,
+            limit,
+            cursor,
+        } => search(dir, by, cli.json, *open, *limit, cursor.as_deref())?,
+        Command::Save { path } => save(dir, cli.json, path)?,
     };
     match out.write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
@@ -205,6 +214,141 @@ fn moving(dir: &Path, by: By, json: bool, action: Action) -> anyhow::Result<(Str
         }
     };
     Ok((printed(json, &moved), status))
+}
+
+/// Starts the run that `action`, an `open` or a `run` by `by`, opens after
+/// `entries`, read under the lock the caller holds, journals it and shows
+/// step 0.
+fn started(
+    dir: &Path,
+    program: &Program,
+    mut entries: Vec<Entry>,
+    by: By,
+    json: bool,
+    action: Action,
+) -> anyhow::Result<(String, Status)> {
+    let entry = next(&entries, by, action);
+    entries.push(entry.clone());
+    let session = fold(program, entries)?;
+    append(dir, &entry)?;
+    Ok((printed(json, &place(&session, program)), Status::Success))
+}
+
+/// Searches from the position, holding no lock while it searches, and
+/// lists the violations found a page at a time, or with `open` starts the
+/// run of the violation of that number, unless the journal changed
+/// meanwhile.
+fn search(
+    dir: &Path,
+    by: By,
+    json: bool,
+    open: Option<usize>,
+    limit: Option<usize>,
+    cursor: Option<&str>,
+) -> anyhow::Result<(String, Status)> {
+    let (program, hash) = model(dir)?;
+    let (read, session) = {
+        let _lock = locked(dir)?;
+        let entries = read_journal(dir)?;
+        (entries.len(), current(dir, &program, &hash, entries)?)
+    };
+    let mut found = session.searched(&program);
+    if let Some(k) = open {
+        let witness = found.opened(k, hash)?;
+        let _lock = locked(dir)?;
+        let entries = read_journal(dir)?;
+        let action = opened_after_search(read, &entries, witness)?;
+        return started(dir, &program, entries, by, json, action);
+    }
+    let listed = page(std::mem::take(&mut found.witnesses), limit, cursor)?;
+    let mut again = String::from("search");
+    if let Some(limit) = limit {
+        let _ = write!(again, " --limit {limit}");
+    }
+    let searched = Searched {
+        found,
+        more: (listed.cursor.as_ref()).map(|cursor| {
+            format!("more violations remain: list them with {again} --cursor {cursor}")
+        }),
+        listed,
+    };
+    Ok((printed(json, &searched), Status::Success))
+}
+
+/// What `search` shows: how much it explored, then a page of the
+/// violations found.
+#[derive(Serialize)]
+struct Searched {
+    #[serde(flatten)]
+    found: Found,
+    #[serde(flatten)]
+    listed: Page<Witness>,
+    /// Where to go on, when more remain.
+    #[serde(skip)]
+    more: Option<String>,
+}
+
+impl fmt::Display for Searched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Searched {
+            found,
+            listed,
+            more,
+        } = self;
+        found.fmt(f)?;
+        for witness in &listed.items {
+            writeln!(f, "{witness}")?;
+        }
+        if let Some(more) = more {
+            writeln!(f, "{more}")?;
+        }
+        if listed.items.is_empty() {
+            writeln!(f, "no violation within the run's bounds")?;
+        }
+        if let Some(cap) = found.exceeded {
+            let flag = cap.flag();
+            let stopped = format!("the search stopped at the run's {flag} bound");
+            writeln!(f, "{stopped} before it explored everything")?;
+        }
+        Ok(())
+    }
+}
+
+/// Writes the run as a run file to `path`, from `dir`, which must not
+/// exist: `save` never overwrites a file.
+fn save(dir: &Path, json: bool, path: &Path) -> anyhow::Result<(String, Status)> {
+    let (program, hash) = model(dir)?;
+    let session = {
+        let _lock = locked(dir)?;
+        current(dir, &program, &hash, read_journal(dir)?)?
+    };
+    let run = (session.run.as_ref()).expect("the action checked that a run is open");
+    let text = to_json(&run.saved(hash));
+    let name = path.display().to_string();
+    let written = (File::options().write(true).create_new(true))
+        .open(dir.join(path))
+        .and_then(|mut file| file.write_all(text.as_bytes()));
+    match written {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => bail!(
+            "{name} already exists: save to another path, as mentaldbg never overwrites a file"
+        ),
+        written => written.with_context(|| {
+            format!("cannot write the run file {name}; save to a path in a folder you may write")
+        })?,
+    }
+    Ok((printed(json, &Wrote { wrote: name }), Status::Success))
+}
+
+/// The run file `save` wrote.
+#[derive(Serialize)]
+struct Wrote {
+    wrote: String,
+}
+
+impl fmt::Display for Wrote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "wrote {}", self.wrote)
+    }
 }
 
 /// The model `mentalc build` wrote to `dir`, loaded, and its hash.
@@ -496,17 +640,14 @@ fn append(dir: &Path, entry: &Entry) -> anyhow::Result<()> {
 }
 
 /// The session of `entries` on `program`, of hash `model`, refused when no
-/// run is open or the model changed since its `open`.
+/// run is open or the model changed since its `open` or `run`.
 fn current(
     dir: &Path,
     program: &Program,
     model: &str,
     entries: Vec<Entry>,
 ) -> anyhow::Result<Session> {
-    let last_open = (entries.iter().rev()).find_map(|entry| match &entry.action {
-        Action::Open(opened) => Some(opened),
-        _ => None,
-    });
+    let last_open = (entries.iter().rev()).find_map(|entry| entry.action.opened());
     if let Some(opened) = last_open
         && opened.model != model
     {
@@ -574,7 +715,7 @@ fn path(id: Option<&Id>) -> String {
 fn printed(json: bool, shown: &(impl Serialize + fmt::Display)) -> String {
     if json {
         serde_json::to_string(shown)
-            .expect("a place, a move, a focus, a record, the breakpoints, a deleted one, a state or choices serialize: they hold text, numbers, IDs and maps keyed by IDs")
+            .expect("a place, a move, a focus, a record, the breakpoints, a deleted one, a state, choices, a search or a saved file serialize: they hold text, numbers, IDs and maps keyed by IDs")
             + "\n"
     } else {
         shown.to_string()

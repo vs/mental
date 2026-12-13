@@ -2,18 +2,19 @@
 //! carries over an `open`, the breakpoints and the focus, folds of the
 //! journal's entries, never stored. Pure.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
 use clap::ValueEnum;
 use mental_model::{Id, LevelKind};
 use mentalvm::{
-    Bounds, Choice, Config, Event, Fired, Instance, LoadError, Outcome, Program, Step, Verdict,
-    ending, fire, instance_line, instances, levels, offered, render, run, transitions, view,
+    Bounds, Cap, Choice, Config, Event, Fired, Instance, LoadError, Outcome, Program, RunFile,
+    RunResult, Step, Verdict, Violation, ending, explore_from, fire, instance_line, instances,
+    levels, offered, render, run, transitions, view,
 };
 use serde::Serialize;
 
-use crate::journal::{Action, Condition, Entry, Level};
+use crate::journal::{Action, Condition, Entry, Level, Opened};
 
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -133,15 +134,149 @@ impl Run {
     /// then goes on as `mentalvm run` goes on, with the run's bounds; named
     /// for the fork.
     fn fork(&self, program: &Program, position: usize, choice: Choice) -> Run {
-        let schedule: Vec<Choice> = (self.steps[..position].iter())
-            .map(|step| step.choice.clone())
-            .chain([choice])
-            .collect();
+        let schedule = [self.schedule(position), vec![choice]].concat();
         let name = format!("{} forked at {position}", self.name);
         replayed(program, name, &self.bounds, &schedule).expect(
             "the run's own choices, then one the bounds offer after them, replay as matched",
         )
     }
+
+    /// The run as `save` writes it, a run file of the model of hash
+    /// `model`: every step's choice, and how the run ended.
+    pub(crate) fn saved(&self, model: String) -> RunFile {
+        RunFile {
+            model,
+            bounds: self.bounds.clone(),
+            binding: BTreeMap::new(),
+            schedule: self.schedule(self.steps.len()),
+            result: RunResult::of(&self.outcome),
+        }
+    }
+
+    /// The choices of the run's first `position` steps.
+    fn schedule(&self, position: usize) -> Vec<Choice> {
+        (self.steps[..position].iter())
+            .map(|step| step.choice.clone())
+            .collect()
+    }
+}
+
+/// What `search` found from the position: how much it explored within the
+/// run's bounds, whether a cap stopped it, and the violations.
+#[derive(Debug, Serialize)]
+pub(crate) struct Found {
+    #[serde(skip)]
+    run: String,
+    #[serde(skip)]
+    bounds: Bounds,
+    pub(crate) position: usize,
+    /// The run's steps.
+    pub(crate) length: usize,
+    pub(crate) configurations: u64,
+    /// The choices fired.
+    pub(crate) transitions: u64,
+    /// The most choices on one path, the prefix's included.
+    pub(crate) max_depth: u32,
+    /// The cap that stopped the search before it explored everything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) exceeded: Option<Cap>,
+    #[serde(skip)]
+    pub(crate) witnesses: Vec<Witness>,
+}
+
+impl Found {
+    /// The run of violation `k`, from 1, as `search --open` opens it, on
+    /// the model of hash `model`: the witness's schedule within the run's
+    /// bounds, named for the search.
+    ///
+    /// # Errors
+    ///
+    /// A number no violation has, with how many the search found.
+    pub(crate) fn opened(&self, k: usize, model: String) -> Result<Opened, SessionError> {
+        let witness = (k.checked_sub(1))
+            .and_then(|index| self.witnesses.get(index))
+            .ok_or(SessionError::NoViolation {
+                k,
+                position: self.position,
+                found: self.witnesses.len(),
+            })?;
+        Ok(Opened {
+            name: format!(
+                "{} searched from {}: violation {k}",
+                self.run, self.position
+            ),
+            model,
+            bounds: self.bounds.clone(),
+            schedule: witness.schedule.clone(),
+        })
+    }
+}
+
+/// The first line `search` prints: from where it searched and how much it
+/// explored.
+impl fmt::Display for Found {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "searched from step {} of {} within the run's bounds: explored {} configurations \
+             and {} transitions, at most {} choices deep",
+            self.position, self.length, self.configurations, self.transitions, self.max_depth
+        )
+    }
+}
+
+/// A violation `search` found, as it lists them.
+#[derive(Debug, Serialize)]
+pub(crate) struct Witness {
+    /// From 1, in the search's order.
+    pub(crate) number: usize,
+    pub(crate) violation: Violation,
+    /// The violation and the witness's choices, as `search` prints them.
+    line: String,
+    /// The witness's choices, the position's prefix included.
+    pub(crate) choices: usize,
+    /// The prefix, then the path the search found.
+    #[serde(skip)]
+    pub(crate) schedule: Vec<Choice>,
+}
+
+impl fmt::Display for Witness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.number, self.line)
+    }
+}
+
+/// The `open` that a `search --open` read the journal's first `read`
+/// entries for appends, the journal holding `now` once the search is done:
+/// the run of `witness`.
+///
+/// # Errors
+///
+/// The journal changed during the search, which held no lock: the session
+/// it searched may have moved.
+pub(crate) fn opened_after_search(
+    read: usize,
+    now: &[Entry],
+    witness: Opened,
+) -> Result<Action, SessionError> {
+    if now.len() != read {
+        return Err(SessionError::Changed {
+            read,
+            now: now.len(),
+        });
+    }
+    Ok(Action::Open(witness))
+}
+
+/// The action `run` journals on the model of hash `model`: a fresh run,
+/// `mentalvm run` of no schedule within the acceptance bounds.
+pub(crate) fn fresh(model: String) -> Action {
+    Action::Run(Opened {
+        name: "run".to_owned(),
+        model,
+        bounds: Bounds::acceptance(),
+        schedule: Vec::new(),
+    })
 }
 
 /// A choice for the step after the position, as `choices` lists it.
@@ -253,6 +388,16 @@ pub(crate) enum SessionError {
     },
     /// A `flip` where the bounds offer only the run's own choice for `step`.
     OnlyOwn { step: usize },
+    /// A `search --open` of a number no violation the search from
+    /// `position` found has.
+    NoViolation {
+        k: usize,
+        position: usize,
+        found: usize,
+    },
+    /// A `search --open` whose journal held `read` entries when the search
+    /// began and `now` when it was done.
+    Changed { read: usize, now: usize },
 }
 
 impl fmt::Display for SessionError {
@@ -310,6 +455,16 @@ impl fmt::Display for SessionError {
                 f,
                 "no choice but the run's own is offered for step {step}: go to another step to \
                  flip at; `mentaldbg choices` lists a step's choices"
+            ),
+            SessionError::NoViolation { k, position, found } => write!(
+                f,
+                "there is no violation {k} in the search from step {position}, which found \
+                 {found}: open one by its number, as `mentaldbg search` lists them"
+            ),
+            SessionError::Changed { read, now } => write!(
+                f,
+                "the journal changed during the search: it held {read} entries when the search \
+                 began and holds {now} now, so the session may have moved; search again"
             ),
         }
     }
@@ -436,16 +591,16 @@ impl fmt::Display for Breaks {
     }
 }
 
-/// The session `entries` give on `program`. An `open` starts the run, the
-/// position and the level over, so only the entries from the last one
-/// count for them; the setup carries over it.
+/// The session `entries` give on `program`. An `open` or a `run` starts
+/// the run, the position and the level over, so only the entries from the
+/// last one count for them; the setup carries over it.
 ///
 /// # Errors
 ///
 /// An entry from the last `open` on that `apply` refuses.
 pub(crate) fn fold(program: &Program, entries: Vec<Entry>) -> Result<Session, SessionError> {
     let last_open = (entries.iter())
-        .rposition(|entry| matches!(entry.action, Action::Open(_)))
+        .rposition(|entry| entry.action.opened().is_some())
         .unwrap_or(0);
     let mut session = Session {
         run: None,
@@ -472,7 +627,7 @@ impl Session {
     pub(crate) fn apply(&mut self, program: &Program, entry: &Entry) -> Result<(), SessionError> {
         let position = self.position;
         let started = match (&entry.action, &self.run) {
-            (Action::Open(opened), _) => Some(replayed(
+            (Action::Open(opened) | Action::Run(opened), _) => Some(replayed(
                 program,
                 opened.name.clone(),
                 &opened.bounds,
@@ -549,6 +704,38 @@ impl Session {
         (self.run.as_ref())
             .expect("choices are listed on an open run")
             .offers(program, self.position)
+    }
+
+    /// What a search from the position finds within the run's bounds: the
+    /// run's choices up to the position, then every ordering the bounds
+    /// allow.
+    ///
+    /// # Panics
+    ///
+    /// When no run is open: the edge checks that one is first.
+    pub(crate) fn searched(&self, program: &Program) -> Found {
+        let run = (self.run.as_ref()).expect("a search starts from an open run");
+        let report = explore_from(program, &run.bounds, &run.schedule(self.position));
+        Found {
+            run: run.name.clone(),
+            bounds: run.bounds.clone(),
+            position: self.position,
+            length: run.steps.len(),
+            configurations: report.counts.configurations,
+            transitions: report.counts.transitions,
+            max_depth: report.counts.max_depth,
+            exceeded: report.exceeded,
+            witnesses: (1..)
+                .zip(report.violations)
+                .map(|(number, (violation, schedule))| Witness {
+                    number,
+                    line: format!("{violation}: {} choices", schedule.len()),
+                    violation,
+                    choices: schedule.len(),
+                    schedule,
+                })
+                .collect(),
+        }
     }
 
     /// Whether the position is the step that ends the run in a violation.
@@ -681,7 +868,7 @@ pub(crate) fn land(
     let below = run.ladder.get(at + 1).unwrap_or(here);
     let above = at.checked_sub(1).map(|up| &run.ladder[up]);
     Ok(match action {
-        Action::Open(_) => (0, run.ladder[0].level),
+        Action::Open(_) | Action::Run(_) => (0, run.ladder[0].level),
         Action::Level(to) => {
             has(program, *to).map_err(SessionError::Level)?;
             (position, *to)
