@@ -6,8 +6,8 @@ use std::fmt;
 use clap::ValueEnum;
 use mental_model::LevelKind;
 use mentalvm::{
-    Bounds, Config, Fired, LoadError, Program, Step, Verdict, fire, initial, instance_line,
-    instances, levels, offered, render, run,
+    Bounds, Config, LoadError, Program, Step, Verdict, instance_line, instances, levels, offered,
+    render, run,
 };
 use serde::Serialize;
 
@@ -189,21 +189,11 @@ fn replayed(program: &Program, opened: Opened) -> Result<Run, SessionError> {
             verdicts: replayed.verdicts,
         });
     }
-    let mut configs = vec![initial(program)];
-    for step in &replayed.steps {
-        let at = configs
-            .last()
-            .expect("the configurations start with the initial one");
-        match fire(program, at, &step.choice) {
-            Fired::Next(next, _) => configs.push(next),
-            Fired::End(..) => break,
-        }
-    }
     Ok(Run {
         name: opened.name,
         bounds: opened.bounds,
         steps: replayed.steps,
-        configs,
+        configs: replayed.configs,
     })
 }
 

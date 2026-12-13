@@ -1,8 +1,8 @@
 use mental_model::Written;
-use mentalvm::{Choice, initial, offered, render};
+use mentalvm::{Cap, Choice, Outcome, initial, offered, render, run};
 
 use super::*;
-use crate::fixture::{claim, model};
+use crate::fixture::{claim, model, witness};
 use crate::journal::{Action, By, Entry, Level, Opened};
 
 fn entry(seq: u64, action: Action) -> Entry {
@@ -42,6 +42,86 @@ fn open_of_the_witness_starts_at_0_at_the_top() {
         "the initial configuration and one after each step but the 19th, which ends the run"
     );
     assert_eq!((session.position, session.level), (0, Level::Outcome));
+}
+
+/// Whether a run ended as a row of a table expects.
+type Ends = fn(&Outcome) -> bool;
+
+/// F4: the run keeps a configuration for each position but one past a
+/// step that ends the run, where `mentalvm run` ends it: a violation, a
+/// zero-time cycle or the configurations cap leaves none after its step;
+/// the depth cap and a normal end stop at a configuration, before a step.
+#[test]
+fn a_step_that_ends_the_run_leaves_no_configuration_after_it() {
+    let (program, opened) = claim();
+    let first_offered = |bounds| Opened {
+        name: "first-offered".to_owned(),
+        bounds,
+        schedule: Vec::new(),
+        ..opened.clone()
+    };
+    let capped = first_offered(Bounds {
+        max_configurations: 5,
+        ..opened.bounds.clone()
+    });
+    let shallow = first_offered(Bounds {
+        max_depth: 5,
+        ..opened.bounds.clone()
+    });
+    let locked = model("correct/claim-locked").0;
+    let normal = first_offered(opened.bounds.clone());
+    let rows: [(Ends, (Program, Opened), usize); 7] = [
+        (
+            |ended| matches!(ended, Outcome::IllegalWrite { .. }),
+            (program, opened.clone()),
+            0,
+        ),
+        (
+            |ended| matches!(ended, Outcome::Deadlock { .. }),
+            witness("bug/deadlock"),
+            0,
+        ),
+        (
+            |ended| matches!(ended, Outcome::ModelGap(_)),
+            witness("bug/model-gap"),
+            0,
+        ),
+        (
+            |ended| matches!(ended, Outcome::ZeroTimeCycle),
+            witness("bug/zero-time-cycle"),
+            0,
+        ),
+        (
+            |ended| {
+                *ended
+                    == Outcome::BoundExceeded {
+                        cap: Cap::Configurations,
+                    }
+            },
+            (model("bug/claim").0, capped),
+            0,
+        ),
+        (
+            |ended| *ended == Outcome::BoundExceeded { cap: Cap::Depth },
+            (model("bug/claim").0, shallow),
+            1,
+        ),
+        (|ended| *ended == Outcome::Normal, (locked, normal), 1),
+    ];
+
+    for (ends, (program, opened), after_the_last_step) in rows {
+        let ended = run(&program, &opened.schedule, &opened.bounds).outcome;
+        assert!(ended.as_ref().is_some_and(ends), "{ended:?}");
+
+        let session = fold(&program, vec![entry(1, Action::Open(opened))]).unwrap();
+
+        let run = session.run.unwrap();
+        assert_eq!(
+            run.configs.len(),
+            run.steps.len() + after_the_last_step,
+            "{ended:?}"
+        );
+    }
 }
 
 /// F4: an `open` on a session that has moved starts at 0 at the top.
