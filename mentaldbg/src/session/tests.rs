@@ -34,8 +34,47 @@ fn open_of_the_witness_starts_at_0_at_the_top() {
 
     let session = fold(&program, vec![entry(1, Action::Open(opened))]).unwrap();
 
-    assert_eq!(session.run.as_ref().unwrap().steps.len(), 19);
+    let run = session.run.as_ref().unwrap();
+    assert_eq!(run.steps.len(), 19);
+    assert_eq!(
+        run.configs.len(),
+        19,
+        "the initial configuration and one after each step but the 19th, which ends the run"
+    );
     assert_eq!((session.position, session.level), (0, Level::Outcome));
+}
+
+/// F4: an `open` on a session that has moved starts at 0 at the top.
+#[test]
+fn open_after_moving_starts_at_0_at_the_top() {
+    let (program, mut session) = opened_at(5, Level::Move);
+    let (_, opened) = claim();
+
+    session
+        .apply(&program, entry(2, Action::Open(opened)))
+        .unwrap();
+
+    assert_eq!((session.position, session.level), (0, Level::Outcome));
+}
+
+/// F4: only the entries from the last `open` count, so a session whose
+/// earlier run no longer replays opens again.
+#[test]
+fn an_open_after_one_that_no_longer_replays_folds() {
+    let (program, opened) = claim();
+    let mut stale = opened.clone();
+    let Choice::Data { value, .. } = &mut stale.schedule[7] else {
+        unreachable!("the witness decides a predicate at step 8");
+    };
+    *value = Written::Literal("neither".to_owned());
+    let entries = vec![
+        entry(1, Action::Open(stale)),
+        entry(2, Action::Open(opened)),
+    ];
+
+    let session = fold(&program, entries).unwrap();
+
+    assert_eq!(session.run.unwrap().steps.len(), 19);
 }
 
 /// F4: a later `open` starts the run, position and level over.

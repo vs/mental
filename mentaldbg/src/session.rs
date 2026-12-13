@@ -7,7 +7,7 @@ use clap::ValueEnum;
 use mental_model::LevelKind;
 use mentalvm::{
     Bounds, Config, Fired, LoadError, Program, Step, Verdict, fire, initial, instance_line,
-    instances, offered, render, run,
+    instances, levels, offered, render, run,
 };
 use serde::Serialize;
 
@@ -207,11 +207,14 @@ fn replayed(program: &Program, opened: Opened) -> Result<Run, SessionError> {
     })
 }
 
-/// The highest level `program` has: the effect level when it has no other.
+/// The highest level `program` has, the first `levels` gives: the effect
+/// level, of no kind, when it gives none, for a model `mentalc build` found
+/// no level in.
 fn top(program: &Program) -> Level {
+    let first = levels(program).first().copied();
     (Level::value_variants().iter().copied())
-        .find(|&level| has(program, level).is_ok())
-        .expect("every model has the effect level, the last of the levels")
+        .find(|&level| kind(level) == first)
+        .expect("each level kind is the kind of a level, and the effect level's is none")
 }
 
 /// Refuses a level `program` lacks with `mentalvm`'s error, which names the
