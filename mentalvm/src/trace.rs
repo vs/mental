@@ -462,7 +462,13 @@ impl fmt::Display for Violation {
 
 /// How a run ended, as a sentence: its outcome, and the flag that lets it
 /// go further when a hard cap ended it.
-pub(crate) fn ending(outcome: Option<&Outcome>) -> String {
+///
+/// # Panics
+///
+/// When an outcome other than a normal end or a cap is no violation: a bug
+/// of `Violation::of`.
+#[must_use]
+pub fn ending(outcome: Option<&Outcome>) -> String {
     match outcome {
         None => "the run goes on past its schedule".to_owned(),
         Some(Outcome::Normal) => "the run ends normally: no choice is offered".to_owned(),

@@ -26,4 +26,4 @@ pub use step::{
     LockView, MessageId, Outcome, PendingWrite, Row, RowId, RowView, Sched, Sender, StepId, View,
     enabled, fire, initial, is_preemption, view,
 };
-pub use trace::{Event, Step, render};
+pub use trace::{Event, Step, ending, render};
