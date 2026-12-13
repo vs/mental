@@ -294,7 +294,7 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 
 | Principle id | Title | Carries |
 |---|---|---|
-| `fixed-crate-graph` | Four crates, one direction | G1, G2 |
+| `fixed-crate-graph` | Five crates, one direction | G1, G2 |
 | `pure-core` (alpha) | Logic in the middle, side effects at the edges | G4, G5, C2, C4, X5, V1, V16 |
 | `deterministic-output` | Same inputs, same bytes | G6, G7, G8, M7, X16, V6, T18 |
 | `fail-rather-than-degrade` | A partial result is an error | G11, M9, M10, C11, C13 |

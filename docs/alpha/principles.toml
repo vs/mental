@@ -872,7 +872,7 @@ override = ""
 
 [[principles]]
 id = "fixed-crate-graph"
-title = "Four crates, one direction"
+title = "Five crates, one direction"
 statement = "The workspace has exactly the edges model <- extract <- mentalc and model <- mentalvm <- mentaldbg, with model <- mentaldbg; model depends on no workspace crate, mentalc and mentalvm share only files in the model format, and an item is pub only when another crate uses it (G1, G2)."
 rationale = "Each tool can then be built, tested and replaced alone, and the interpreter never depends on the compiler."
 applies = ["always"]
