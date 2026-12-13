@@ -1,14 +1,16 @@
 //! The command line: `mentaldbg <action>`, in a project's root, on the
-//! session's journal `.mental/session.jsonl`. The file-system and output
-//! edge: each action reads the model, then holds the lock
-//! `.mental/session.lock` while it reads the journal, computes and appends.
+//! session's journal `.mental/session.jsonl`. The file-system, process and
+//! output edge: each action reads the model, then holds the lock
+//! `.mental/session.lock` while it reads the journal, computes and appends;
+//! a task tool runs `mentalc`.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::fs::{self, File, TryLockError};
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
-use std::thread;
+use std::process::{self, Output, Stdio};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
@@ -17,11 +19,12 @@ use mental_model::Id;
 use mental_model::jsonl::{FORMAT_VERSION, FormatError, read_format};
 use mentalvm::{Program, RunFile, from_json, load, model_hash, read_model, to_json};
 use serde::Serialize;
+use serde_json::{Map, Value};
 
 use crate::command::{Command, Page, StateArgs, condition, page, resolve_store, state};
 use crate::index::{Index, IndexError};
 use crate::journal::{Action, By, Entry, Opened, line, parse};
-use crate::mcp::{self, Call, ToolResult};
+use crate::mcp::{self, Call, Called, Task, ToolResult};
 use crate::session::{
     Found, Moved, Noted, Offer, Place, Session, Witness, fold, fresh, last_opened, notes,
     opened_after_search, set_up,
@@ -35,6 +38,8 @@ const RUNS: &str = ".mental/runs";
 /// How long an action waits for another `mentaldbg` to release the lock.
 const WAIT: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_millis(20);
+/// How often a running `mentalc` is checked on.
+const POLL: Duration = Duration::from_millis(20);
 
 /// Steps a run of the model `mentalc build` wrote, on one journaled session
 /// per project.
@@ -55,7 +60,12 @@ enum Invocation {
     Action(Command),
     /// Serve the actions to a coding agent over MCP, one JSON-RPC message a
     /// line on stdin and stdout, each call taken by the agent.
-    Mcp,
+    Mcp {
+        /// How long a task tool's `mentalc` may run before it is killed, in
+        /// milliseconds, from 1 to a day; for tests.
+        #[arg(long, hide = true, value_parser = clap::value_parser!(u64).range(1..=86_400_000))]
+        task_timeout_ms: Option<u64>,
+    },
 }
 
 /// How an action that ran ends.
@@ -81,7 +91,8 @@ impl Status {
 /// Runs the action `cli` names in the project at `dir`, taken by `by`,
 /// writing what it prints to `out`; a reader that quits early is no
 /// failure. `mcp` serves the actions on the messages `input` holds, each
-/// call taken by the agent, to its end.
+/// call taken by the agent, to its end, and kills a task tool's `mentalc`
+/// past `task_limit`, unless `--task-timeout-ms` gives another limit.
 ///
 /// # Errors
 ///
@@ -111,17 +122,19 @@ pub fn execute(
     cli: &Cli,
     dir: &Path,
     by: By,
+    task_limit: Duration,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
 ) -> anyhow::Result<Status> {
     let command = match &cli.invocation {
         Invocation::Action(command) => command,
-        Invocation::Mcp if cli.json => bail!(
+        Invocation::Mcp { .. } if cli.json => bail!(
             "`mcp` speaks JSON-RPC, one message a line, and has no --json: run `mentaldbg mcp` \
              without it"
         ),
-        Invocation::Mcp => {
-            serve(dir, input, out)?;
+        Invocation::Mcp { task_timeout_ms } => {
+            let task_limit = task_timeout_ms.map_or(task_limit, Duration::from_millis);
+            serve(dir, task_limit, input, out)?;
             return Ok(Status::Success);
         }
     };
@@ -256,9 +269,14 @@ fn wrote(out: &mut dyn Write, text: &str) -> anyhow::Result<bool> {
 }
 
 /// Answers each message `input` holds, a line each, on `out`, running each
-/// call in its project, from `dir`, by the agent, until `input` ends or
-/// the reader quits.
-fn serve(dir: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> anyhow::Result<()> {
+/// call in its project, from `dir`, by the agent, a task tool's `mentalc`
+/// for at most `task_limit`, until `input` ends or the reader quits.
+fn serve(
+    dir: &Path,
+    task_limit: Duration,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -267,7 +285,7 @@ fn serve(dir: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> anyhow::Re
         if read == 0 {
             return Ok(());
         }
-        let mut call = |call: Call| answered(dir, &call);
+        let mut call = |call: Call| answered(dir, &call, task_limit);
         if let Some(reply) = mcp::reply(&line, &mut call)
             && !wrote(out, &(reply + "\n"))?
         {
@@ -276,13 +294,129 @@ fn serve(dir: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> anyhow::Re
     }
 }
 
-/// The result of `call`, run in its project, from `dir`, by the agent.
-fn answered(dir: &Path, call: &Call) -> ToolResult {
-    let project = dir.join(call.project.as_deref().unwrap_or(Path::new("")));
-    match ran(&call.command, &project, By::Agent) {
-        Ok((printed, status)) => ToolResult::ran(printed.text, &printed.json, status.code()),
-        Err(error) => ToolResult::failed(format!("{error:#}")),
+/// The result of `call`, run in its project, from `dir`: an action by the
+/// agent, or a task tool's `mentalc` for at most `task_limit`.
+fn answered(dir: &Path, call: &Call, task_limit: Duration) -> ToolResult {
+    let project =
+        (call.project.as_ref()).map_or_else(|| dir.to_owned(), |project| dir.join(project));
+    let result = match &call.called {
+        Called::Action(command) => ran(command, &project, By::Agent)
+            .map(|(printed, status)| ToolResult::ran(printed.text, &printed.json, status.code())),
+        Called::Task(task) => handed(&project, task, task_limit),
+    };
+    result.unwrap_or_else(|error| ToolResult::failed(format!("{error:#}")))
+}
+
+/// What `mentalc` prints for `task` in the project at `dir`, run for at
+/// most `limit`: its JSON object, and its text as it printed it. The
+/// session does not change, so nothing is journaled.
+fn handed(dir: &Path, task: &Task, limit: Duration) -> anyhow::Result<ToolResult> {
+    let (args, answer) = match task {
+        Task::TaskNext {} => (vec!["task", "next", "--json"], ""),
+        Task::TaskSubmit { task, answer } => (
+            vec!["task", "submit", "--json", "--", task.as_str()],
+            answer.as_str(),
+        ),
+    };
+    let output = mentalc(dir, &args, answer, limit)?;
+    let ran = format!("mentalc {}", args.join(" "));
+    if !output.status.success() {
+        bail!(
+            "`{ran}` failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
+    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+    let structured: Map<String, Value> = serde_json::from_str(&printed).with_context(|| {
+        format!(
+            "`{ran}` printed no JSON object: {}; build mentalc from the same checkout as \
+             mentaldbg",
+            printed.trim()
+        )
+    })?;
+    Ok(ToolResult::returned(printed, structured))
+}
+
+/// Runs `mentalc` with `args` in `dir`, found on `PATH`, and gives what it
+/// printed, read on threads so neither pipe fills. `stdin` is written on a
+/// thread of its own, so a `mentalc` that reads none of it cannot hold the
+/// call; its exit says what it made of it. Past `limit`, `mentalc` is
+/// killed and reaped, and its readers, which a process it started may
+/// hold, are left behind.
+fn mentalc(dir: &Path, args: &[&str], stdin: &str, limit: Duration) -> anyhow::Result<Output> {
+    let ran = format!("mentalc {}", args.join(" "));
+    let deadline = Instant::now() + limit;
+    let spawned = process::Command::new("mentalc")
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Err(error) if error.kind() == io::ErrorKind::NotFound && dir.is_dir() => bail!(
+            "no mentalc on PATH to run `{ran}`: install it, as `cargo install --path mentalc` \
+             does in the Mental repository, or put the folder that holds it on the PATH of the \
+             agent that runs mentaldbg, then call again"
+        ),
+        spawned => spawned.with_context(|| {
+            format!(
+                "cannot run `{ran}` in {}; check that `project` names a project's root and that \
+                 the mentalc on PATH runs",
+                dir.display()
+            )
+        })?,
+    };
+    let mut input = child.stdin.take().expect("stdin is piped");
+    let answer = stdin.to_owned();
+    thread::spawn(move || input.write_all(answer.as_bytes()));
+    let stdout = read_on_a_thread(child.stdout.take().expect("stdout is piped"));
+    let stderr = read_on_a_thread(child.stderr.take().expect("stderr is piped"));
+    let status = loop {
+        if let Some(status) = (child.try_wait()).expect("mentalc is our child, not yet reaped") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            child.kill().expect("mentalc is our child, not yet reaped");
+            child
+                .wait()
+                .expect("mentalc is our child, killed, not yet reaped");
+            bail!(
+                "`{ran}` ran past its limit of {limit:?} and was killed; run it in the project's \
+                 root to see where it stops"
+            );
+        }
+        thread::sleep(POLL);
+    };
+    let printed = |reader: JoinHandle<io::Result<Vec<u8>>>| {
+        while !reader.is_finished() {
+            if Instant::now() >= deadline {
+                bail!(
+                    "`{ran}` ended, but a process it started still held its output at its limit \
+                     of {limit:?}; end that process, then call again"
+                );
+            }
+            thread::sleep(POLL);
+        }
+        let read = reader
+            .join()
+            .expect("reading a pipe to its end does not panic");
+        Ok(read.expect("a pipe reads to its end, as `read_to_end` retries an interrupted read"))
+    };
+    Ok(Output {
+        status,
+        stdout: printed(stdout)?,
+        stderr: printed(stderr)?,
+    })
+}
+
+/// What `pipe` holds to its end, read on a thread of its own.
+fn read_on_a_thread(mut pipe: impl Read + Send + 'static) -> JoinHandle<io::Result<Vec<u8>>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).map(|_| bytes)
+    })
 }
 
 /// Takes the move, `choose` or `flip` that `action` makes of the position

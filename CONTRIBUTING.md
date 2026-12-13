@@ -205,7 +205,7 @@ A check skipped or loosened in one place, or a baseline loosened, needs a row he
 | `mentalvm/src/cli.rs` | `clippy::disallowed_methods` | reads the model and the run file it is given, and writes `.mental/runs/` ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentaldbg/src/main.rs` | `clippy::disallowed_methods` | the CLI edge: locks stdout and reads the current directory ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentaldbg/src/main.rs` | `clippy::print_stderr` | prints the error chain ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
-| `mentaldbg/src/cli.rs` | `clippy::disallowed_methods` | reads `.mental/`, the run file it is given and the names in `.mental/runs/`; holds the session lock and appends to the journal ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
+| `mentaldbg/src/cli.rs` | `clippy::disallowed_methods` | reads `.mental/`, the run file it is given and the names in `.mental/runs/`; holds the session lock and appends to the journal; runs `mentalc` for the task tools ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentaldbg/src/fixture.rs` | `clippy::disallowed_methods` | compiled only for the unit tests: reads `mentalvm`'s corpus models, as the rows for tests below allow ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentaldbg/src/cli.rs` | `clippy::print_stdout` | human and JSON output ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
 | `mentalc/src/repo.rs` | `clippy::disallowed_methods` | the file-system edge ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |

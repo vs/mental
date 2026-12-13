@@ -1,11 +1,13 @@
 //! MCP for a coding agent: JSON-RPC 2.0, one message a line, protocol
 //! 2025-11-25; a line in, its reply out. Each tool is an action, its
-//! arguments parsed as the command line parses them. Pure.
+//! arguments parsed as the command line parses them, or one of `mentalc`'s
+//! task commands. Pure.
 
 use std::iter;
 use std::path::PathBuf;
 
 use clap::{FromArgMatches, Subcommand};
+use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -18,12 +20,41 @@ const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
-/// A tool call: the action, and the project it runs in, a path from the
+/// A tool call: what it runs, and the project it runs in, a path from the
 /// server's working directory; with none, there.
 #[derive(Debug)]
 pub(crate) struct Call {
-    pub(crate) command: Command,
+    pub(crate) called: Called,
     pub(crate) project: Option<PathBuf>,
+}
+
+/// What a tool call runs.
+#[derive(Debug)]
+pub(crate) enum Called {
+    Action(Command),
+    Task(Task),
+}
+
+/// `mentalc`'s task commands, which hand the tasks of `mentalc build --llm
+/// agent` to the agent: MCP tools only, as a person runs `mentalc task`
+/// itself. Named as the feature spec names them, with `_`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Task {
+    /// Give the first open task of `mentalc build --llm agent`, as
+    /// `mentalc task next --json` prints it: its hash, role, subject,
+    /// prompt and answer schema, or, with none open, what to run.
+    // serde refuses unknown fields in a struct variant of an internally
+    // tagged enum, never in a unit variant.
+    TaskNext {},
+    /// Check the answer to the open task `task` and give its repair, or the
+    /// next task, as `mentalc task submit <task> --json` prints it.
+    TaskSubmit {
+        /// The task's hash, as `task_next` gave it.
+        task: String,
+        /// The answer: JSON text that matches the task's answer schema.
+        answer: String,
+    },
 }
 
 /// What a `tools/call` returns, in MCP's shape.
@@ -50,6 +81,11 @@ impl ToolResult {
         let mut structured: Map<String, Value> =
             serde_json::from_str(json).expect("an action prints one JSON object with `--json`");
         structured.insert("exit_code".to_owned(), exit_code.into());
+        ToolResult::returned(text, structured)
+    }
+
+    /// A call that returned `structured`, and `text` for a reader.
+    pub(crate) fn returned(text: String, structured: Map<String, Value>) -> ToolResult {
         ToolResult {
             content: [Content::Text { text }],
             structured_content: Some(structured),
@@ -77,13 +113,21 @@ pub(crate) struct Tool {
     pub(crate) input_schema: Map<String, Value>,
 }
 
-/// One tool per action, named as the command line names it, its input
-/// schema the action's arguments and an optional `project`.
+/// One tool per action, named as the command line names it, then the task
+/// tools; the input schema of each its arguments and an optional
+/// `project`.
 pub(crate) fn tools() -> Vec<Tool> {
+    let mut tools = listed::<Command>();
+    tools.extend(listed::<Task>());
+    tools
+}
+
+/// A tool for each variant of `T`, an enum tagged `tool` with its name.
+fn listed<T: JsonSchema>() -> Vec<Tool> {
     let schema = SchemaSettings::draft2020_12()
         .with(|settings| settings.inline_subschemas = true)
         .into_generator()
-        .into_root_schema_for::<Command>();
+        .into_root_schema_for::<T>();
     let actions = (schema.get("oneOf").and_then(Value::as_array))
         .expect("an internally tagged enum's schema is one of its variants'");
     (actions.iter())
@@ -241,9 +285,10 @@ fn parsed(params: CallParams) -> Result<Call, String> {
     })
 }
 
-/// The call of the action `name` with `arguments`, parsed by the command
-/// line's own parser from the arguments it would take there, so a tool
-/// takes what the command takes and refuses what it refuses.
+/// The call of the tool `name` with `arguments`: an action's parsed by the
+/// command line's own parser from the arguments it would take there, so a
+/// tool takes what the command takes and refuses what it refuses; a task
+/// tool's as its schema says.
 fn call(name: &str, arguments: Option<Value>) -> Result<Call, String> {
     let mut arguments = match arguments {
         None => Map::new(),
@@ -256,9 +301,15 @@ fn call(name: &str, arguments: Option<Value>) -> Result<Call, String> {
         Some(other) => return Err(format!("`project` is {other}, not a string")),
     };
     let line = Command::augment_subcommands(clap::Command::new("mentaldbg"));
-    let action = line
-        .find_subcommand(name)
-        .expect("each tool is an action of the command line");
+    let Some(action) = line.find_subcommand(name) else {
+        arguments.insert("tool".to_owned(), name.into());
+        let task =
+            Task::deserialize(Value::Object(arguments)).map_err(|error| error.to_string())?;
+        return Ok(Call {
+            called: Called::Task(task),
+            project,
+        });
+    };
     let mut flags = Vec::new();
     let mut positionals = Vec::new();
     for argument in action.get_arguments() {
@@ -290,7 +341,10 @@ fn call(name: &str, arguments: Option<Value>) -> Result<Call, String> {
                 .collect::<Vec<_>>()
                 .join(" ")
         })?;
-    Ok(Call { command, project })
+    Ok(Call {
+        called: Called::Action(command),
+        project,
+    })
 }
 
 /// The command-line words of the argument `property`'s `value`: a string

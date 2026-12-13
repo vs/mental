@@ -7,6 +7,15 @@ use serde_json::{Value, json};
 use super::*;
 use crate::command::Command;
 
+/// The action `call` runs, when it runs one.
+#[track_caller]
+fn action(call: &Call) -> &Command {
+    match &call.called {
+        Called::Action(command) => command,
+        Called::Task(task) => unreachable!("an action, not {task:?}"),
+    }
+}
+
 /// The reply to `line`, with each call answered `ran` and recorded in
 /// `calls`.
 fn replied_recording(line: &str, calls: &mut Vec<Call>) -> Option<Value> {
@@ -41,7 +50,7 @@ fn called(name: &str, arguments: &Value) -> String {
 fn refused(line: &str) -> String {
     let mut calls = Vec::new();
     let reply = replied_recording(line, &mut calls).unwrap();
-    assert!(calls.is_empty(), "a refused call runs nothing");
+    assert!(calls.is_empty(), "a refused call runs nothing: {calls:?}");
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     assert_eq!(reply["result"].get("structuredContent"), None);
     reply["result"]["content"][0]["text"]
@@ -226,11 +235,14 @@ fn a_call_runs_the_action_in_its_project() {
             },
         })
     );
-    let [Call { command, project }] = calls.as_slice() else {
+    let [call] = calls.as_slice() else {
         unreachable!("one call: {calls:?}");
     };
-    assert!(matches!(command, Command::Goto { step: 3 }), "{command:?}");
-    assert_eq!(project.as_deref(), Some(Path::new("sub/project")));
+    assert!(
+        matches!(action(call), Command::Goto { step: 3 }),
+        "{call:?}"
+    );
+    assert_eq!(call.project.as_deref(), Some(Path::new("sub/project")));
 }
 
 /// F14: each kind of argument goes to the action as its command-line form:
@@ -261,7 +273,7 @@ fn arguments_take_the_command_line_s_forms() {
     let [state, condition, note, search, cd, ls, flag_note, at] = calls.as_slice() else {
         unreachable!("eight calls: {calls:?}");
     };
-    let Command::State(state) = &state.command else {
+    let Command::State(state) = action(state) else {
         unreachable!("{state:?}");
     };
     assert_eq!(
@@ -270,24 +282,22 @@ fn arguments_take_the_command_line_s_forms() {
          activations_cursor: None }"
     );
     assert!(
-        matches!(&condition.command, Command::Break { condition } if condition == &["status", "DONE->RUNNING"])
+        matches!(action(condition), Command::Break { condition } if condition == &["status", "DONE->RUNNING"])
     );
+    assert!(matches!(action(note), Command::Note { text } if text == &["the claim is read twice"]));
     assert!(
-        matches!(&note.command, Command::Note { text } if text == &["the claim is read twice"])
+        matches!(action(search), Command::Search { open: None, limit: None, cursor: Some(cursor) } if cursor == "-1")
     );
+    assert!(matches!(action(cd), Command::Cd { id: None }));
     assert!(
-        matches!(&search.command, Command::Search { open: None, limit: None, cursor: Some(cursor) } if cursor == "-1")
-    );
-    assert!(matches!(&cd.command, Command::Cd { id: None }));
-    assert!(
-        matches!(&ls.command, Command::Ls { id: Some(id), limit: None, cursor: None } if id == "--limit=3"),
+        matches!(action(ls), Command::Ls { id: Some(id), limit: None, cursor: None } if id == "--limit=3"),
         "{ls:?}"
     );
     assert!(
-        matches!(&flag_note.command, Command::Note { text } if text == &["--by", "person"]),
+        matches!(action(flag_note), Command::Note { text } if text == &["--by", "person"]),
         "{flag_note:?}"
     );
-    assert!(matches!(&at.command, Command::Where));
+    assert!(matches!(action(at), Command::Where));
     assert!(calls.iter().all(|call| call.project.is_none()));
 }
 
@@ -298,9 +308,13 @@ fn arguments_take_the_command_line_s_forms() {
 /// nothing.
 #[test]
 fn an_unknown_tool_or_bad_arguments_is_an_is_error_result_naming_the_schema() {
-    let unknown = refused(&called("task_next", &json!({})));
+    let unknown = refused(&called("task-next", &json!({})));
     assert!(
-        unknown.starts_with("no tool is named `task_next`; the tools are open, where, level,"),
+        unknown.starts_with("no tool is named `task-next`; the tools are open, where, level,"),
+        "{unknown}"
+    );
+    assert!(
+        unknown.contains(", history, task_next, task_submit;"),
         "{unknown}"
     );
     assert!(
@@ -361,6 +375,118 @@ fn an_unknown_tool_or_bad_arguments_is_an_is_error_result_naming_the_schema() {
     );
     let search = refused(&called("search", &json!({"open": 1, "limit": 2})));
     assert!(search.contains("cannot be used with"), "{search}");
+}
+
+/// F14, F17: the task tools come after the actions, named as the feature
+/// spec names them: `task_next` takes only `project`, `task_submit` the
+/// task's hash and the answer's JSON text as well.
+#[test]
+fn task_tools_are_listed() {
+    let listed = tools();
+    let [.., next, submit] = listed.as_slice() else {
+        unreachable!("the actions, then the task tools: {listed:?}");
+    };
+    let properties = |tool: &Tool| -> Vec<String> {
+        tool.input_schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    };
+
+    assert_eq!(next.name, "task_next");
+    assert_eq!(properties(next), ["project"]);
+    let described = next.description.split_whitespace().collect::<Vec<_>>();
+    assert!(
+        described
+            .join(" ")
+            .contains("as `mentalc task next --json` prints it"),
+        "{described:?}"
+    );
+    assert_eq!(submit.name, "task_submit");
+    assert_eq!(properties(submit), ["answer", "project", "task"]);
+    assert_eq!(submit.input_schema["required"], json!(["task", "answer"]));
+    assert_eq!(
+        submit.input_schema["properties"]["answer"]["type"],
+        "string"
+    );
+    for tool in [next, submit] {
+        assert_eq!(
+            tool.input_schema["additionalProperties"], false,
+            "{}",
+            tool.name
+        );
+    }
+}
+
+/// F17: a task tool's call holds its arguments and its project.
+#[test]
+fn a_task_call_holds_its_arguments() {
+    let mut calls = Vec::new();
+    for (name, arguments) in [
+        ("task_next", json!({"project": "sub/project"})),
+        (
+            "task_submit",
+            json!({"task": "3f2a", "answer": "{\"names\": []}"}),
+        ),
+    ] {
+        replied_recording(&called(name, &arguments), &mut calls).unwrap();
+    }
+
+    let [next, submit] = calls.as_slice() else {
+        unreachable!("two calls: {calls:?}");
+    };
+    assert!(
+        matches!(next.called, Called::Task(Task::TaskNext {})),
+        "{next:?}"
+    );
+    assert_eq!(next.project.as_deref(), Some(Path::new("sub/project")));
+    assert!(
+        matches!(&submit.called, Called::Task(Task::TaskSubmit { task, answer })
+            if task == "3f2a" && answer == "{\"names\": []}"),
+        "{submit:?}"
+    );
+    assert_eq!(submit.project, None);
+}
+
+/// F17: a task tool's arguments its schema refuses, a missing answer, an
+/// answer that is no string, or a property it lacks, are `isError` results
+/// naming its input schema.
+#[test]
+fn bad_task_arguments_are_an_is_error_result_naming_the_schema() {
+    for (name, arguments, problem) in [
+        (
+            "task_submit",
+            json!({"task": "3f2a"}),
+            "missing field `answer`",
+        ),
+        (
+            "task_submit",
+            json!({"task": "3f2a", "answer": {"names": []}}),
+            "invalid type: map, expected a string",
+        ),
+        ("task_next", json!({"task": "3f2a"}), "unknown field `task`"),
+    ] {
+        let schema = tools()
+            .into_iter()
+            .find(|tool| tool.name == name)
+            .map(|tool| Value::Object(tool.input_schema).to_string())
+            .unwrap();
+
+        let text = refused(&called(name, &arguments));
+
+        assert!(
+            text.starts_with(&format!(
+                "the arguments of `{name}` do not parse: {problem}"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.ends_with(&format!("; give them as its input schema says: {schema}")),
+            "{text}"
+        );
+    }
 }
 
 /// F16: a `tools/call` with no params, or with no tool name, is the error

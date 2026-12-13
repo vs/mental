@@ -5,16 +5,20 @@
 mod project;
 
 use std::fs;
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::ExitStatus;
+use std::process::{Command, ExitStatus, Stdio};
 use std::str;
-use std::time::Duration;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 use mentaldbg::{By, Cli, Status, execute};
-use project::{project, ran, ran_within, searched};
+use project::{binary, project, ran, ran_within, searched};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 
 /// How long a server may take to answer every line and end.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -22,8 +26,24 @@ const LIMIT: Duration = Duration::from_secs(10);
 /// The replies of `mentaldbg mcp`, run in `dir` on `lines`, one each, then
 /// the end of its input, and how it exited.
 fn served(dir: &Path, lines: &[String]) -> (Vec<Value>, ExitStatus) {
+    replied(binary(dir, &["mcp"]), lines)
+}
+
+/// The replies of `mentaldbg mcp` with `flags`, run as [`served`] runs it,
+/// with only the folder `path` on its `PATH`.
+fn served_on(path: &Path, dir: &Path, flags: &[&str], lines: &[String]) -> Vec<Value> {
+    let mut server = binary(dir, &[&["mcp"], flags].concat());
+    server.env("PATH", path);
+    let (replies, status) = replied(server, lines);
+    assert!(status.success(), "{status}");
+    replies
+}
+
+/// The replies of the server `command` on `lines`, one each, then the end
+/// of its input, and how it exited.
+fn replied(command: Command, lines: &[String]) -> (Vec<Value>, ExitStatus) {
     let input = lines.join("\n") + "\n";
-    let output = ran_within(dir, &["mcp"], &input, LIMIT);
+    let output = ran_within(command, &input, LIMIT);
     let printed = str::from_utf8(&output.stdout).expect("the server prints UTF-8");
     let replies = (printed.lines())
         .map(|line| serde_json::from_str(line).expect("each reply is one line of JSON"))
@@ -93,7 +113,7 @@ fn a_session_over_mcp_answers_each_line_and_ends_at_end_of_input() {
         panic!("a reply to each request, none to the notification: {replies:?}");
     };
     assert_eq!(initialized["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(28));
+    assert_eq!(listed["result"]["tools"].as_array().map(Vec::len), Some(30));
     assert_eq!(opened["result"]["isError"], false, "{opened}");
     assert_eq!(at["id"], 4);
     assert_eq!(at["result"]["isError"], false);
@@ -235,7 +255,7 @@ impl Read for Unreadable {
 fn serving(input: &mut dyn io::BufRead, out: &mut dyn Write) -> anyhow::Result<Status> {
     let dir = tempfile::TempDir::new().expect("a temporary directory can be made");
     let cli = Cli::try_parse_from(["mentaldbg", "mcp"]).expect("`mcp` parses");
-    execute(&cli, dir.path(), By::Person, input, out)
+    execute(&cli, dir.path(), By::Person, Duration::ZERO, input, out)
 }
 
 /// F16: a client that quits before its reply is written ends the server
@@ -261,7 +281,14 @@ fn mcp_refuses_json() {
     let ping = request(1, "ping") + "\n";
     let mut out = Vec::new();
 
-    let error = execute(&cli, dir.path(), By::Person, &mut ping.as_bytes(), &mut out);
+    let error = execute(
+        &cli,
+        dir.path(),
+        By::Person,
+        Duration::ZERO,
+        &mut ping.as_bytes(),
+        &mut out,
+    );
 
     assert_eq!(
         error.unwrap_err().to_string(),
@@ -294,4 +321,378 @@ fn input_that_cannot_be_read_is_an_error() {
         error.unwrap_err().to_string(),
         "cannot read the next message from stdin"
     );
+}
+
+/// A folder holding a fake `mentalc`, a `#!/bin/sh` script that runs
+/// `body`, to be a `PATH` of its own, so `body` names each program by its
+/// absolute path; `{dir}` in `body` is the folder, where the fake records
+/// what it saw.
+fn fake(body: &str) -> TempDir {
+    let dir = TempDir::new().expect("a temporary directory can be made");
+    let script = format!(
+        "#!/bin/sh\n{}\n",
+        body.replace("{dir}", &dir.path().display().to_string())
+    );
+    let mentalc = dir.path().join("mentalc");
+    fs::write(&mentalc, script).expect("the folder is writable");
+    fs::set_permissions(&mentalc, fs::Permissions::from_mode(0o755))
+        .expect("the fake is ours to change");
+    dir
+}
+
+/// What the fake recorded in its folder as `name`.
+fn recorded(fake: &TempDir, name: &str) -> String {
+    fs::read_to_string(fake.path().join(name)).expect("the fake recorded it")
+}
+
+/// A folder holding the folder `project`, which has no `.mental/`.
+fn outer() -> TempDir {
+    let dir = TempDir::new().expect("a temporary directory can be made");
+    fs::create_dir(dir.path().join("project")).expect("the folder is writable");
+    dir
+}
+
+/// Ends the process of the pid the fake recorded as `name`, which it left
+/// running.
+fn end(fake: &TempDir, name: &str) {
+    let pid = recorded(fake, name);
+    let ended = Command::new("/bin/kill").arg(pid.trim()).status();
+    assert!(ended.expect("kill runs").success(), "{pid} was running");
+}
+
+/// What a task the fake hands out prints, as `mentalc task next --json`
+/// prints it.
+fn handed() -> Value {
+    json!({
+        "task": "3f2a",
+        "role": "name",
+        "subject": ["reports/worker"],
+        "prompt": "Name each step.",
+        "schema": {"type": "object"},
+    })
+}
+
+/// F17: `task_next` runs `mentalc task next --json` in the call's project,
+/// with nothing on its stdin, and returns what it prints, its JSON as
+/// `structuredContent` and its text as `content`; the session's journal
+/// is not touched.
+#[test]
+fn task_next_returns_mentalc_s_json() {
+    let mentalc = fake(&format!(
+        "printf '%s\\n' \"$@\" >'{{dir}}/argv'\n/bin/pwd -P >'{{dir}}/cwd'\n\
+         /bin/cat >'{{dir}}/stdin'\nprintf '%s\\n' '{}'",
+        handed()
+    ));
+    let dir = outer();
+
+    let replies = served_on(
+        mentalc.path(),
+        dir.path(),
+        &[],
+        &[called(1, "task_next", &json!({"project": "project"}))],
+    );
+
+    assert_eq!(
+        replies,
+        [json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "content": [{"type": "text", "text": format!("{}\n", handed())}],
+                "structuredContent": handed(),
+                "isError": false,
+            },
+        })]
+    );
+    assert_eq!(recorded(&mentalc, "argv"), "task\nnext\n--json\n");
+    let project = fs::canonicalize(dir.path().join("project")).unwrap();
+    assert_eq!(
+        recorded(&mentalc, "cwd"),
+        format!("{}\n", project.display())
+    );
+    assert_eq!(recorded(&mentalc, "stdin"), "");
+    assert!(!dir.path().join("project/.mental").exists());
+}
+
+/// F17: `task_submit` runs `mentalc task submit --json -- <task>`, so a
+/// hash that reads as a flag stays the hash, with the answer, larger than
+/// a pipe holds, written to its stdin to its end; the largest
+/// `--task-timeout-ms`, a day, is taken.
+#[test]
+fn task_submit_writes_the_answer_to_stdin() {
+    let none = json!({"task": null, "message": "no task is open"});
+    let mentalc = fake(&format!(
+        "printf '%s\\n' \"$@\" >'{{dir}}/argv'\n/bin/cat >'{{dir}}/stdin'\nprintf '%s\\n' '{none}'"
+    ));
+    let answer = json!({"names": vec!["step"; 50_000]}).to_string();
+    let dir = outer();
+
+    let replies = served_on(
+        mentalc.path(),
+        &dir.path().join("project"),
+        &["--task-timeout-ms", "86400000"],
+        &[called(
+            1,
+            "task_submit",
+            &json!({"task": "--3f2a", "answer": answer}),
+        )],
+    );
+
+    assert_eq!(
+        replies[0]["result"]["structuredContent"], none,
+        "{replies:?}"
+    );
+    assert_eq!(
+        recorded(&mentalc, "argv"),
+        "task\nsubmit\n--json\n--\n--3f2a\n"
+    );
+    assert_eq!(recorded(&mentalc, "stdin"), answer);
+}
+
+/// F17: a `mentalc` that exits without reading its answer does not hold
+/// the call, however large the answer.
+#[test]
+fn a_mentalc_that_reads_no_answer_does_not_hold_the_call() {
+    let mentalc = fake(&format!("printf '%s\\n' '{}'", handed()));
+    let answer = "x".repeat(1 << 20);
+    let dir = outer();
+
+    let replies = served_on(
+        mentalc.path(),
+        dir.path(),
+        &[],
+        &[called(
+            1,
+            "task_submit",
+            &json!({"task": "3f2a", "answer": answer}),
+        )],
+    );
+
+    assert_eq!(replies[0]["result"]["structuredContent"], handed());
+}
+
+/// F17, F18: with no `mentalc` on the `PATH`, a task tool is an `isError`
+/// result saying to install it, and the server answers the next line.
+#[test]
+fn no_mentalc_on_the_path_says_to_install_it() {
+    let empty = TempDir::new().unwrap();
+    let dir = outer();
+
+    let replies = served_on(
+        empty.path(),
+        dir.path(),
+        &[],
+        &[called(1, "task_next", &json!({})), request(2, "ping")],
+    );
+
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert_eq!(
+        text(&replies[0]),
+        "no mentalc on PATH to run `mentalc task next --json`: install it, as `cargo install \
+         --path mentalc` does in the Mental repository, or put the folder that holds it on the \
+         PATH of the agent that runs mentaldbg, then call again"
+    );
+    assert_eq!(replies[1]["result"], json!({}));
+}
+
+/// F17, F18: a `project` that is no folder is an `isError` result naming
+/// it, though `mentalc` is on the `PATH`.
+#[test]
+fn a_project_that_is_no_folder_is_an_error_result() {
+    let mentalc = fake(&format!("printf '%s\\n' '{}'", handed()));
+    let dir = outer();
+
+    let replies = served_on(
+        mentalc.path(),
+        dir.path(),
+        &[],
+        &[called(1, "task_next", &json!({"project": "nowhere"}))],
+    );
+
+    assert_eq!(replies[0]["result"]["isError"], true);
+    let nowhere = fs::canonicalize(dir.path()).unwrap().join("nowhere");
+    assert!(
+        text(&replies[0]).starts_with(&format!(
+            "cannot run `mentalc task next --json` in {}; check that `project` names a \
+             project's root and that the mentalc on PATH runs: ",
+            nowhere.display()
+        )),
+        "{}",
+        replies[0]
+    );
+}
+
+/// F17, F18: a `mentalc` on the `PATH` that cannot run is an `isError`
+/// result saying to check it, not to install it.
+#[test]
+fn a_mentalc_that_cannot_run_is_an_error_result() {
+    let mentalc = fake("exit 0");
+    let script = mentalc.path().join("mentalc");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o644))
+        .expect("the fake is ours to change");
+    let dir = outer();
+
+    let replies = served_on(
+        mentalc.path(),
+        dir.path(),
+        &[],
+        &[called(1, "task_next", &json!({}))],
+    );
+
+    assert_eq!(replies[0]["result"]["isError"], true);
+    let project = fs::canonicalize(dir.path()).unwrap();
+    assert_eq!(
+        text(&replies[0]),
+        format!(
+            "cannot run `mentalc task next --json` in {}; check that `project` names a \
+             project's root and that the mentalc on PATH runs: Permission denied (os error 13)",
+            project.display()
+        )
+    );
+}
+
+/// F17, F18: a `mentalc` that exits non-zero is an `isError` result
+/// carrying its exit and its stderr, which says what failed and what to
+/// run.
+#[test]
+fn a_failing_mentalc_carries_its_stderr() {
+    let mentalc = fake(
+        "printf 'error: the build stops before stage 4, so there is no task to hand out; run \
+         `mentalc build` to see why\\n' >&2\nexit 2",
+    );
+    let dir = outer();
+
+    let replies = served_on(
+        mentalc.path(),
+        dir.path(),
+        &[],
+        &[called(1, "task_next", &json!({}))],
+    );
+
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert_eq!(
+        text(&replies[0]),
+        "`mentalc task next --json` failed (exit status: 2): error: the build stops before \
+         stage 4, so there is no task to hand out; run `mentalc build` to see why"
+    );
+}
+
+/// F17, F18: a `mentalc` that exits 0 but prints no JSON object, as one of
+/// another version might, is an `isError` result quoting what it printed.
+#[test]
+fn a_mentalc_that_prints_no_json_is_an_error_result() {
+    let mentalc = fake("printf 'task 3f2a\\nrole: name\\n'");
+    let dir = outer();
+
+    let replies = served_on(
+        mentalc.path(),
+        dir.path(),
+        &[],
+        &[called(1, "task_next", &json!({}))],
+    );
+
+    assert_eq!(replies[0]["result"]["isError"], true);
+    let printed = text(&replies[0]);
+    assert!(
+        printed.starts_with(
+            "`mentalc task next --json` printed no JSON object: task 3f2a\nrole: name; build \
+             mentalc from the same checkout as mentaldbg: "
+        ),
+        "{printed}"
+    );
+}
+
+/// F17: a `mentalc` past `--task-timeout-ms` is killed and reaped while the
+/// server goes on, and the call returns at once, though a process it
+/// started still holds its output: an `isError` result saying it was
+/// killed.
+#[test]
+fn a_hanging_mentalc_is_killed_and_reaped() {
+    let mentalc = fake("echo $$ >'{dir}/pid'\n/bin/sleep 30 &\necho $! >'{dir}/sleep'\nwait");
+    let dir = outer();
+    let mut server = binary(dir.path(), &["mcp", "--task-timeout-ms", "2000"])
+        .env("PATH", mentalc.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the built mentaldbg runs");
+    let mut stdin = server.stdin.take().expect("stdin is piped");
+    let stdout = server.stdout.take().expect("stdout is piped");
+    let (sender, replies) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let _ = sender.send(line.expect("the server prints UTF-8 lines"));
+        }
+    });
+    let started = Instant::now();
+
+    writeln!(stdin, "{}", called(1, "task_next", &json!({}))).unwrap();
+    let reply = replies.recv_timeout(LIMIT);
+    let alive = Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", recorded(&mentalc, "pid").trim()])
+        .output()
+        .expect("ps runs");
+    drop(stdin);
+    let status = server.wait().expect("the server is reaped");
+    end(&mentalc, "sleep");
+
+    let reply: Value = serde_json::from_str(&reply.expect("a reply within 10 s")).unwrap();
+    assert!(started.elapsed() < LIMIT);
+    assert_eq!(reply["result"]["isError"], true);
+    assert_eq!(
+        text(&reply),
+        "`mentalc task next --json` ran past its limit of 2s and was killed; run it in the \
+         project's root to see where it stops"
+    );
+    let state = String::from_utf8_lossy(&alive.stdout);
+    assert!(
+        !alive.status.success(),
+        "the fake is gone, not a zombie: {state}"
+    );
+    assert!(status.success(), "{status}");
+}
+
+/// F17: a `mentalc` that ends while a process it started still holds its
+/// output past `--task-timeout-ms` is an `isError` result, given at the
+/// limit.
+#[test]
+fn a_process_holding_mentalc_s_output_is_an_error_result() {
+    let mentalc = fake(&format!(
+        "/bin/sleep 30 &\necho $! >'{{dir}}/sleep'\nprintf '%s\\n' '{}'",
+        handed()
+    ));
+    let dir = outer();
+
+    let replies = served_on(
+        mentalc.path(),
+        dir.path(),
+        &["--task-timeout-ms", "2000"],
+        &[called(1, "task_next", &json!({}))],
+    );
+    end(&mentalc, "sleep");
+
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert_eq!(
+        text(&replies[0]),
+        "`mentalc task next --json` ended, but a process it started still held its output at \
+         its limit of 2s; end that process, then call again"
+    );
+}
+
+/// F17: `--task-timeout-ms` takes 1 ms to a day; 0, which would kill each
+/// `mentalc` at once, and more than a day are refused, naming the range.
+#[test]
+fn the_task_timeout_is_1_ms_to_a_day() {
+    for taken in ["1", "86400000"] {
+        assert!(Cli::try_parse_from(["mentaldbg", "mcp", "--task-timeout-ms", taken]).is_ok());
+    }
+    for refused in ["0", "86400001"] {
+        let error = Cli::try_parse_from(["mentaldbg", "mcp", "--task-timeout-ms", refused])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!("{refused} is not in 1..=86400000")),
+            "{error}"
+        );
+    }
 }

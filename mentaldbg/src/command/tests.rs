@@ -634,8 +634,8 @@ proptest! {
 /// F14: each action is defined once: its command-line form parses and,
 /// with `--json`, runs on the claim witness and prints one JSON object, and
 /// `tools/list` lists it by the same name with its arguments and `project`
-/// as the input schema's properties; `task_next` and `task_submit` are no
-/// actions.
+/// as the input schema's properties; `task_next` and `task_submit` are
+/// listed too, as MCP tools only, no actions.
 #[test]
 fn every_action_parses_runs_and_is_listed() {
     let dir = crate::fixture::project("bug/claim");
@@ -695,6 +695,7 @@ fn every_action_parses_runs_and_is_listed() {
             &cli,
             dir.path(),
             By::Person,
+            std::time::Duration::ZERO,
             &mut std::io::empty(),
             &mut out,
         )
@@ -711,7 +712,10 @@ fn every_action_parses_runs_and_is_listed() {
     let ran: BTreeSet<&str> = actions.iter().map(|action| action[0]).collect();
     assert_eq!(ran, names, "the test runs every action");
     assert!(!names.contains("task_next") && !names.contains("task_submit"));
-    let tools = crate::mcp::tools();
+    let (tools, tasks): (Vec<_>, Vec<_>) = (crate::mcp::tools().into_iter())
+        .partition(|tool| line.find_subcommand(&tool.name).is_some());
+    let tasks: Vec<String> = tasks.into_iter().map(|tool| tool.name).collect();
+    assert_eq!(tasks, ["task_next", "task_submit"]);
     assert_eq!(tools.len(), names.len());
     for tool in &tools {
         let action = (line.find_subcommand(&tool.name))

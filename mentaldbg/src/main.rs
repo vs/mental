@@ -1,14 +1,19 @@
 //! `mentaldbg`: parses the arguments, runs the action, or serves them over
-//! MCP, in the current directory, exits 1 when a move lands on the step
-//! that ends the run in a violation or a `continue` no breakpoint stopped,
-//! and reports a failure of the tool itself with exit code 2.
+//! MCP, a task tool's `mentalc` for at most 15 min, in the current
+//! directory, exits 1 when a move lands on the step that ends the run in a
+//! violation or a `continue` no breakpoint stopped, and reports a failure
+//! of the tool itself with exit code 2.
 
 use std::io;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use anyhow::Context;
 use clap::Parser;
 use mentaldbg::{By, Cli};
+
+/// How long a task tool's `mentalc` may run before it is killed.
+const TASK_LIMIT: Duration = Duration::from_mins(15);
 
 fn main() -> ExitCode {
     let ran = std::env::current_dir()
@@ -18,6 +23,7 @@ fn main() -> ExitCode {
                 &Cli::parse(),
                 &dir,
                 By::Person,
+                TASK_LIMIT,
                 &mut io::stdin().lock(),
                 &mut io::stdout().lock(),
             )

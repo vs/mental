@@ -34,19 +34,21 @@ pub fn project(model: &str) -> TempDir {
 
 /// `mentaldbg` run with `args` in `dir` to its end.
 pub fn ran(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mentaldbg"))
-        .args(args)
-        .current_dir(dir)
+    binary(dir, args)
         .output()
         .expect("the built mentaldbg runs")
 }
 
-/// `mentaldbg` run with `args` in `dir` to its end, `input` its stdin,
-/// killed past `limit`.
-pub fn ran_within(dir: &Path, args: &[&str], input: &str, limit: Duration) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mentaldbg"))
-        .args(args)
-        .current_dir(dir)
+/// The built `mentaldbg` with `args`, to run in `dir`.
+pub fn binary(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mentaldbg"));
+    command.args(args).current_dir(dir);
+    command
+}
+
+/// `command` run to its end, `input` its stdin, killed past `limit`.
+pub fn ran_within(mut command: Command, input: &str, limit: Duration) -> Output {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -65,7 +67,7 @@ pub fn ran_within(dir: &Path, args: &[&str], input: &str, limit: Duration) -> Ou
         if Instant::now() > deadline {
             child.kill().expect("a running child can be killed");
             child.wait().expect("a killed child is reaped");
-            panic!("mentaldbg {args:?} ran past {limit:?}");
+            panic!("{command:?} ran past {limit:?}");
         }
         thread::sleep(Duration::from_millis(10));
     };
