@@ -302,7 +302,9 @@ fn call(name: &str, arguments: Option<Value>) -> Result<Call, String> {
     };
     let line = Command::augment_subcommands(clap::Command::new("mentaldbg"));
     let Some(action) = line.find_subcommand(name) else {
-        arguments.insert("tool".to_owned(), name.into());
+        if arguments.insert("tool".to_owned(), name.into()).is_some() {
+            return Err(format!("`tool` is not an argument of `{name}`"));
+        }
         let task =
             Task::deserialize(Value::Object(arguments)).map_err(|error| error.to_string())?;
         return Ok(Call {

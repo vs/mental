@@ -451,8 +451,8 @@ fn a_task_call_holds_its_arguments() {
 }
 
 /// F17: a task tool's arguments its schema refuses, a missing answer, an
-/// answer that is no string, or a property it lacks, are `isError` results
-/// naming its input schema.
+/// answer that is no string, a property it lacks, or a `tool` naming
+/// another tool, are `isError` results naming its input schema.
 #[test]
 fn bad_task_arguments_are_an_is_error_result_naming_the_schema() {
     for (name, arguments, problem) in [
@@ -467,6 +467,11 @@ fn bad_task_arguments_are_an_is_error_result_naming_the_schema() {
             "invalid type: map, expected a string",
         ),
         ("task_next", json!({"task": "3f2a"}), "unknown field `task`"),
+        (
+            "task_next",
+            json!({"tool": "task_submit", "task": "3f2a", "answer": "{}"}),
+            "`tool` is not an argument of `task_next`",
+        ),
     ] {
         let schema = tools()
             .into_iter()
