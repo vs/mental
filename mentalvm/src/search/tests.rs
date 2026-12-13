@@ -222,6 +222,23 @@ fn zero_time_cycle_on_the_current_path() {
     assert_eq!(report.exceeded, None);
 }
 
+/// F2: a prefix whose last choice comes back to a configuration it passed
+/// ends the run in a zero-time cycle, as replay ends it: `explore_from`
+/// reports the prefix as its witness and explores nothing.
+#[test]
+fn explore_from_a_prefix_that_closes_a_zero_time_cycle_explores_nothing() {
+    let (_, program, bounds) = (corpus().into_iter())
+        .find(|(model, _, _)| model == "bug/zero-time-cycle")
+        .expect("the corpus has the zero-time-cycle model");
+    let [(cycle, witness)] = explore(&program, &bounds).violations.try_into().unwrap();
+    assert_eq!(cycle.kind, OutcomeKind::ZeroTimeCycle);
+
+    let report = explore_from(&program, &bounds, &witness);
+
+    assert_eq!(report.violations, [(cycle, witness)]);
+    assert_eq!(report.counts, Counts::default());
+}
+
 const REPORT: &str = "t/api/port:report";
 
 /// `create` adds a PENDING job, then turns `while True`: it reads the job

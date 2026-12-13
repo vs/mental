@@ -215,8 +215,9 @@ pub fn explore(program: &Program, bounds: &Bounds) -> Report {
 /// path, so a choice back into one is a zero-time cycle, and its choices
 /// count against `max_depth`. Each witness is `prefix` and the path found,
 /// not minimized, since the minimizer may drop the prefix's choices. A
-/// prefix that ends the run reports its violation, with the prefix as the
-/// witness, and explores nothing.
+/// prefix that ends the run, a choice back into a configuration it passed
+/// included, reports its violation, with the prefix as the witness, and
+/// explores nothing.
 ///
 /// # Panics
 ///
@@ -228,16 +229,18 @@ pub fn explore_from(program: &Program, bounds: &Bounds, prefix: &[Choice]) -> Re
     let exceeded = 'search: {
         let mut config = initial(program);
         for (index, choice) in prefix.iter().enumerate() {
-            match fire(program, &config, choice) {
-                Fired::Next(next, _) => {
-                    let passed = std::mem::replace(&mut config, next);
-                    search.visited.insert(passed, true);
+            let fired = fire(program, &config, choice);
+            search.visited.insert(config, true);
+            let end = match fired {
+                Fired::Next(next, _) if !search.visited.contains_key(&next) => {
+                    config = next;
+                    continue;
                 }
-                Fired::End(outcome, _) => {
-                    search.report(&outcome, &prefix[..index], choice.clone());
-                    break 'search None;
-                }
-            }
+                Fired::Next(..) => Outcome::ZeroTimeCycle,
+                Fired::End(outcome, _) => outcome,
+            };
+            search.report(&end, &prefix[..index], choice.clone());
+            break 'search None;
         }
         search.run(config, prefix.to_vec()).err()
     };
