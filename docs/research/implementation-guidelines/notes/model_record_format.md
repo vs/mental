@@ -37,31 +37,45 @@ Every mature format gives the identifier one canonical text form, a written gram
 ### Cited Findings
 
 - **SCIP's grammar is written out in EBNF in the schema file.** `<symbol> ::= <scheme> ' ' <package> ' ' (<descriptor>)+ | 'local ' <local-id>`. Each descriptor kind is a name plus one suffix character: namespace `/`, type `#`, term `.`, meta `:`, macro `!`, method `name(disambiguator).`, type parameter `[name]`, parameter `(name)`. — [SCIP scip.proto L153-L180](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/scip.proto#L153-L180)
+
 - **SCIP's identity is the ancestry path of names, not positions.** "The list of descriptors for a symbol should together form a fully qualified name … it will include one descriptor for every node in the AST (along the ancestry path)". File-local entities get a separate `local <id>` form. — [SCIP scip.proto L182-L189](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/scip.proto#L182-L189)
+
 - **SCIP needs two escaping schemes because its names are arbitrary.** Package fields escape a space by doubling it. Descriptor names outside `[_+\-$A-Za-z0-9]` are wrapped in backticks, with a backtick doubled inside. `.` is a placeholder for an empty package field. — [SCIP scip.proto L159-L178](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/scip.proto#L159-L178); [SCIP Rust escape_name L150-L159](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/rust/src/symbol.rs#L150-L159)
+
 - **SCIP's parser and formatter disagree on character classes.** In the Rust binding:
   - the formatter escapes anything that isn't ASCII alphanumeric (`is_ascii_alphanumeric`);
   - the parser accepts unescaped Unicode letters (`c.is_alphabetic() || c.is_digit(10)`);
   - `is_simple_identifier` uses Unicode `is_alphanumeric`.
   So an unescaped `Α#` parses but formats back as `` `Α`# ``: the round trip isn't canonical. The Go binding is ASCII-only and its tests require `nonSimpλeIdentifier.` to be rejected, so the two bindings accept different languages. — [SCIP Rust symbol.rs L32-L34, L150-L159, L296-L324](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/rust/src/symbol.rs#L296-L324); [SCIP Go identifier.go L3-L5](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/go/scip/identifier.go#L3-L5); [SCIP Go symbol_test.go L142](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/go/scip/symbol_test.go#L142)
+
 - **SCIP's validator defines canonical form by round trip.** `lintSymbolString` parses the symbol, formats it again with `VerboseSymbolFormatter`, and reports `nonCanonicalSymbolError{symbol, formatted, context}` when the two differ. — [SCIP cmd/scip/lint.go L249-L264](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/cmd/scip/lint.go#L249-L264)
+
 - **SCIP's Rust error type is small.** `SymbolError` is a `#[non_exhaustive]` enum: `InvalidIndex`, `InvalidIdentifier(String)`, `MissingDescriptor`, `MissingCharacter(String)`, `EndOfSymbol(String)`, `InvalidLocalSymbol(String)`. One variant builds its message with `format!("{:?}", self)` of the whole parser state, so error text is unstable. — [SCIP Rust symbol.rs L7-L16, L372-L374](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/rust/src/symbol.rs#L7-L16)
+
 - **SCIP's Go parser was rewritten for performance.** It is a zero-allocation parser (571 lines, with `stringWriter` and `descriptorsWriter` slot writers) that can also validate without allocating (`ValidateSymbolUTF8`). It has a `parseCtx` enum for error context, with a TODO to enable an exhaustiveness linter. — [SCIP Go symbol_parser.go L10-L60, L318-L361](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/go/scip/symbol_parser.go#L318-L361); [SCIP Go symbol.go L72](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/go/scip/symbol.go#L72)
+
 - **SCIP's identifier tests use three patterns.**
   1. Table-driven parse tests that compare against expected structs.
   2. A table of malformed strings that must fail without panicking (`require.NotPanics`): empty input, a missing descriptor, a trailing string, an unknown suffix `@`, an unterminated backtick or bracket, `local 🧠`.
   3. Round-trip tests: `format(parse(s)) == s` for Java, Rust, macro and escape cases.
 
   No fuzz test or property test for symbol parsing was found; `rapid` property tests exist only for sorting and binary search. — [SCIP Go symbol_test.go L10-L155](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/go/scip/symbol_test.go#L130-L155); [SCIP Go symbol_formatter_test.go L31-L50](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/go/scip/symbol_formatter_test.go#L31-L50); [SCIP Rust symbol.rs tests L440-L670](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/rust/src/symbol.rs#L640-L654)
+
 - **Kythe's VName follows explicit design rules.** It has five fields: `signature`, `corpus`, `root`, `path`, `language`. "All fields must be strings, not messages"; "No field may ever be removed"; "New fields are always added to the end"; "we want as few fields as possible in a vname … find a minimal basis. Be conservative." — [KY storage.proto L23-L36](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/proto/storage.proto#L23-L36)
+
 - **Kythe deliberately leaves time and revision out of names.** "time is not a good axis for a name -- a name should say 'what' something is, not 'when'". Timestamps and revisions are stored as facts instead. Paths must be normalized, with no `""`, `.` or `..` elements and no leading `/`. — [KY storage.proto L56-L70, L85-L90](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/proto/storage.proto#L85-L90)
+
 - **Kythe defines fact names with a closed grammar.** `name = "/" | 1*path; path = "/" word; word = 1*{LETTER|DIGIT|PUNCT}`, with `PUNCT = [-.@#$%&_+:()]`. The schema's fact names are constants such as `/kythe/node/kind` and `/kythe/loc/start`. — [KY storage.proto L110-L117](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/proto/storage.proto#L110-L117); [KY schema/facts/facts.go](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/go/util/schema/facts/facts.go)
+
 - **Kythe's URI form has a canonical rendering.** The string has a fixed query order and is %-escaped outside an unreserved set; `/` is left unescaped in paths. "The resulting string is in canonical ordering … parsing this string will always give back the same URI". Equality is defined as `u.String() == v.String()`. The tests include `TestRoundTripURI`, `TestRoundTripVName` and `TestUnicode`. — [KY kytheuri/uri.go L71-L80](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/go/util/kytheuri/uri.go#L71-L80); [KY kytheuri/escape.go L34-L47](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/go/util/kytheuri/escape.go#L34-L47); [KY kytheuri/uri_test.go L166-L256](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/go/util/kytheuri/uri_test.go#L166)
+
 - **Glean's fact IDs are database-local numbers, and identity is the key.** Fact IDs are "a 64-bit integer that uniquely identifies the fact in a particular database", which the guide likens to "memory addresses". `FactSet::define` inserts by `(predicate, key)`:
   - a duplicate key with an equal value returns the existing ID (deduplication);
   - a duplicate key with a different value returns `Id::invalid()` (an error).
   — [GL docs/angle/advanced.md L33](https://github.com/facebookincubator/Glean/blob/bdc9a9235e0af30434f02c0b6515247576444ea8/glean/website/docs/angle/advanced.md); [GL rts/factset.cpp L278-L293](https://github.com/facebookincubator/Glean/blob/bdc9a9235e0af30434f02c0b6515247576444ea8/glean/rts/factset.cpp#L278-L293)
+
 - **Cargo disambiguates only when needed.** In a lockfile dependency reference, "version and source are only included when necessary to disambiguate": the version is added only if names collide, and the source only if name and version collide. This was done "to reduce merge conflicts". — [CG cargo-util-schemas/src/lockfile.rs L210-L212](https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/crates/cargo-util-schemas/src/lockfile.rs#L210-L212); [CG src/resolver/encode.rs module docs](https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/src/resolver/encode.rs)
+
 - **cargo-platform tests canonical form in both directions.** Its test helpers are `good(s, expected)`, `good_canon(s, canon, expected)` (whitespace is normalized to one canonical string) and `bad(s, exact_error_message)`. Each runs both through `FromStr` and through serde (`assert_tokens` / `assert_de_tokens_error`), so text parsing and deserialization are proven identical. — [CG crates/cargo-platform/tests/test_cfg.rs L49-L96](https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/crates/cargo-platform/tests/test_cfg.rs#L49-L96)
 
 ### Inferences
@@ -71,15 +85,19 @@ Every mature format gives the identifier one canonical text form, a written gram
   - one `parse` and one `Display`;
   - a validity rule of "parses and re-displays to the same bytes" (SCIP lint), enforced by rejecting input that isn't canonical, never by quietly normalizing it;
   - one character-class function used by the slugifier, the parser and the validator. This avoids SCIP's Rust/Go divergence.
+
 - **What Mental should avoid (bloat for version one):**
   - backtick and double-space escaping, the `.` placeholder, package/version components, `SymbolFormatOptions`, and a zero-allocation parser. Mental's slugifier controls the alphabet: if every slug is `[a-z0-9]+(-[a-z0-9]+)*`, there is nothing to escape, and `/` and `:` can never appear inside a slug.
   - Kythe-style %-escaping, for the same reason.
+
 - **Mental's grammar is a strict subset of SCIP's idea:**
   - SCIP's descriptor suffix plays the role of Mental's `kind-prefix:`;
   - SCIP's `local` form plays the role of Mental's behavior-local node IDs (`…/n:claim`).
 
   Using a prefix (`beh:`) instead of a suffix character makes IDs readable and lets the parser branch on the kind before reading the slug.
+
 - **Use Glean's identity rule as Mental's duplicate rule.** Two records with the same ID and byte-identical canonical lines are deduplicated; two with the same ID and different content are an error naming both sources. This turns P9 ("identity comes from the code") into a checkable property.
+
 - **Use cargo's "disambiguate only when needed" for unavoidable collisions,** such as two handlers with the same name in different files. Add a qualifying code name (the module, file stem or class) only when a collision exists, never a counter. This keeps most IDs short and stable when unrelated code changes.
 
 ### Gaps
@@ -103,33 +121,43 @@ Mental's model is the second kind ("derived, never edited, never merged"). It sh
 ### Cited Findings
 
 - **Kythe's storage is maximally flat.** Everything is an `Entry {source VName, edge_kind, target VName, fact_name, fact_value bytes}`. Edge kind and target are "either both empty, or both nonempty". A node is just the set of its facts, so a new fact needs no schema change. — [KY storage.proto L101-L119](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/proto/storage.proto#L101-L119); [KY schema/schema.go Node.ToEntries](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/go/util/schema/schema.go)
+
 - **Kythe defines a canonical entry order and a dedup step.**
   - VName order: corpus, language, path, root, signature, compared lexicographically.
   - Entry sets "are automatically deduplicated" and a `Canonicalize()` call restores canonical order after `Add`.
   - Stream dedup is hash-based and documented as "quick-and-dirty … it will not be perfect".
 
   — [KY vnameutil/order.go L27-L40](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/go/util/vnameutil/order.go#L27-L40); [KY storage/entryset/entryset.go L17-L60, L251](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/go/storage/entryset/entryset.go#L251); [KY platform/delimited/dedup/dedup.go](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/go/platform/delimited/dedup/dedup.go)
+
 - **SCIP evolves with protobuf rules.** It reserves removed field numbers ("Reserved field numbers … to prevent accidental reuse, which would break wire compatibility"), marks deprecated enum values and fields with `[deprecated = true]` while keeping them, and has a `ProtocolVersion` enum whose zero value is `UnspecifiedProtocolVersion`. — [SCIP scip.proto L43-L57, L214, L245-L248, L693-L709](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/scip.proto#L245-L248)
+
 - **SCIP canonicalizes and sorts in a library layer.** `CanonicalizeDocument` and `CanonicalizeSymbols` sort and deduplicate, and `FindSymbolBinarySearch` requires a canonicalized document. — [SCIP Go canonicalize.go L11-L93](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/go/scip/canonicalize.go); [SCIP Go sort.go L11-L37](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/go/scip/sort.go#L25)
+
 - **Glean allows only compatible schema changes.**
   - Compatible changes are: adding or removing a field with a *defaultable* type, adding or removing a sum-type alternative, adding or removing a predicate, and switching between list and set.
   - Changing a field's type is incompatible and is handled by bumping the whole schema version (`schema graphql.1` → `graphql.2`).
   - Every non-predicate type has a fixed default (`nat` 0, `string` "", `[T]` [], `maybe T` nothing, an enum's first alternative).
   — [GL docs/schema/changing.md](https://github.com/facebookincubator/Glean/blob/bdc9a9235e0af30434f02c0b6515247576444ea8/glean/website/docs/schema/changing.md)
+
 - **Glean's design advice covers the same trade-offs as Mental's records.**
   - *Nested arrays versus separate facts:* arrays are more compact and faster to read, while separate facts let you generate data independently and support incremental changes.
   - *Key-value ("functional") predicates* store the value once and make duplicate keys with different values an error.
   - *Arrays versus sets:* if order isn't meaningful, forcing an array makes the data "non-deterministic which leads to spurious differences in things like test outputs".
   — [GL docs/schema/design.md](https://github.com/facebookincubator/Glean/blob/bdc9a9235e0af30434f02c0b6515247576444ea8/glean/website/docs/schema/design.md); [GL docs/angle/advanced.md L66-L79](https://github.com/facebookincubator/Glean/blob/bdc9a9235e0af30434f02c0b6515247576444ea8/glean/website/docs/angle/advanced.md)
+
 - **Glean separates stored facts from derived ones.** "Stored" derived predicates are computed and written into the database. "On demand" derived predicates are computed at query time and never stored, and the schema design advice "do[es]n't apply" to them. — [GL docs/derived.md L10-L27, L84-L86](https://github.com/facebookincubator/Glean/blob/bdc9a9235e0af30434f02c0b6515247576444ea8/glean/website/docs/derived.md)
+
 - **Glean's schemas are versioned per namespace and keep deprecated types.** Examples: `schema src.1 { … }`, `predicate FileDigest : File -> string`, and `# DEPRECATED type ByteRange`. — [GL schema/source/src.angle L3-L40](https://github.com/facebookincubator/Glean/blob/bdc9a9235e0af30434f02c0b6515247576444ea8/glean/schema/source/src.angle)
+
 - **Cargo.lock's format policy.**
   - New format versions are added as `ResolveVersion` variants, but the default is flipped only after a long wait.
   - A `version` marker at the top lets old Cargo "give a formal error if they see a lock file from a super-future Cargo".
   - The file starts with an `@generated` comment.
   - The generic `[metadata]` string map, an early forward-compatibility attempt, "is nowadays sort of deemed a bad idea".
   — [CG src/resolver/encode.rs L1-L110](https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/src/resolver/encode.rs)
+
 - **Cargo.lock output is written by hand for exact layout.** `serialize_resolve` writes the header, `version = N`, then each `[[package]]` through a dedicated emitter, then trims trailing blank lines for V2 and later. Packages are sorted (`ids.sort()`, `deps.sort()`, `unused.sort()`). The file is rewritten only if the content differs (`are_equal_lockfiles` compares lines first). — [CG src/ops/lockfile.rs L138-L243](https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/src/ops/lockfile.rs#L138-L243); [CG src/resolver/encode.rs L505-L612](https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/src/resolver/encode.rs#L511)
+
 - **The cargo registry index is a JSON Lines file with a schema version on each line.** `v: Option<u32>` defaults to 1. "Entries with unknown versions are ignored". The reader skips any line it can't parse ("ignoring everything that we ourselves don't understand") and classifies lines as `Unsupported`, `Invalid`, `Yanked` or `Candidate`. `INDEX_V_MAX = 2`. No `deny_unknown_fields` was found in `cargo-util-schemas/src`. — [CG cargo-util-schemas/src/index.rs L65-L87](https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/crates/cargo-util-schemas/src/index.rs#L65-L87); [CG src/sources/registry/index/mod.rs L52, L577-L600, L754-L770](https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/src/sources/registry/index/mod.rs#L577-L600)
 
 ### Inferences
@@ -180,19 +208,25 @@ Mental's kind prefix in every ID makes the type check cheap. Sorting records mak
   - its predicate matches the expected one ("fact type mismatch. Expected {} to be of type {} … but got {}").
 
   It also checks that enumeration is in order ("enumeration out of order"), that each fact re-typechecks to the same bytes ("invalid fact"), and that `idByKey(type, key) == id` (key uniqueness). — [GL rts/validate.cpp L50-L89, L105-L140](https://github.com/facebookincubator/Glean/blob/bdc9a9235e0af30434f02c0b6515247576444ea8/glean/rts/validate.cpp#L66-L89)
+
 - **Glean's `define` contract is documented on the interface.** It returns "an existing id if the fact is already in the set, a new id if it's a new fact and Id::INVALID if the set contains a fact with the same type and key but a different value". The `max_ref` argument is only an optimization hint ("Not setting it … is always safe"). Reference integrity is therefore checked by `validate`, not guaranteed when facts are defined. — [GL rts/define.h L25-L35](https://github.com/facebookincubator/Glean/blob/bdc9a9235e0af30434f02c0b6515247576444ea8/glean/rts/define.h#L25-L35)
+
 - **Kythe checks entry shape.** `ValidEntry` has four rules:
   - an entry must have a source and a fact name;
   - an edge must have a target;
   - a node fact must not have a target ("node fact entry has extraneous target").
 
   It returns the first error. — [KY services/graphstore/graphstore.go L134-L147](https://github.com/kythe/kythe/blob/69141f022689a611e8a4a1d9b08a3783a2e8a9ed/kythe/go/services/graphstore/graphstore.go#L134-L147)
+
 - **SCIP's lint builds a symbol table and reports one typed error per broken rule.** Examples: `missingSymbolForOccurrenceError`, `missingSymbolInRelationshipError`, `bothLocalAndExternalSymbolError`, `forwardDefIsDefinitionError`, `invalidOccurrenceRangeError`, `emptyStringError`, `nonCanonicalSymbolError`, and warnings for duplicates. Errors go into an `errorSet`; `Unique()` deduplicates them by message and sorts them by message for stable output. — [SCIP cmd/scip/lint.go L41-L245, L288-L435](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/cmd/scip/lint.go#L414-L435)
+
 - **cargo-platform and cfg-expr report parse errors with structure.**
   - cargo-platform: `ParseError {kind, orig}`, where `kind` is a `#[non_exhaustive]` enum (`UnexpectedToken{expected, found}`, `IncompleteExpr`, `UnterminatedExpression(rest)`, …). `Display` renders "failed to parse `{orig}` as a cfg expression: {kind}".
   - cfg-expr adds `span: Range<usize>` and a `reason` enum, and its tests compare the whole error struct, span included.
   — [CG crates/cargo-platform/src/error.rs](https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/crates/cargo-platform/src/error.rs); [CE src/error.rs L5-L13](https://github.com/EmbarkStudios/cfg-expr/blob/7e43423c5e32b24f9da0ff65cf3cad5d07bfada9/src/error.rs#L5-L13); [CE tests/parser.rs err! macro](https://github.com/EmbarkStudios/cfg-expr/blob/7e43423c5e32b24f9da0ff65cf3cad5d07bfada9/tests/parser.rs)
+
 - **cargo-platform rejects trailing input.** `FromStr for CfgExpr` fails with `UnterminatedExpression(rest)` if anything follows a complete expression, so `foo(a)` doesn't silently parse as `foo`. — [CG crates/cargo-platform/src/cfg.rs L178-L191](https://github.com/rust-lang/cargo/blob/382ecb8707b82592bb7176ba62b07590c29dee35/crates/cargo-platform/src/cfg.rs#L178-L191)
+
 - **SCIP looks symbols up by binary search over a sorted, canonical list.** A `rapid` property test checks that every inserted symbol is found and that absent symbols aren't. — [SCIP Go sort.go L25](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/go/scip/sort.go#L25); [SCIP Go sort_test.go L129-L160](https://github.com/sourcegraph/scip/blob/be1d9f769a02a11be3b3ec5485231e2531a78a1c/bindings/go/scip/sort_test.go#L129-L160)
 
 ### Inferences
@@ -259,12 +293,19 @@ Proposed minimal shape for `model` (to judge against the "compact, no bloat" goa
   - a builder `Id::child(&self, Kind, &Slug)` so `extract` never formats IDs by hand.
 
   The `Ord` of `Id` must equal byte order of the string, because the JSONL files are sorted that way. Derive `Ord` on the `String` and add a test that checks it.
+
 - **`Kind`**: a closed `enum` of kind prefixes (`port`, `beh`, `store`, `var`, `pred`, `case`, `n`, `in`, `class`, …), with `as_str` and `FromStr`. Every ID-valued field documents its expected `Kind`, enforced by the checker.
+
 - **`Slug`** (optional): a newtype for the validated slug, plus a `slugify(code_name) -> Result<Slug, …>` that is the only path from code names to slugs.
+
 - **Records**: one `#[derive(Serialize, Deserialize)] #[serde(deny_unknown_fields)]` struct per kind, plus a `Model` holding one `Vec<T>` per kind, sorted by ID. Lookup is `binary_search_by(|r| r.id.cmp(id))` (SCIP's canonical-then-binary-search).
+
 - **No arenas, interning, `SmallVec`, `smol_str` or `indexmap`.** They need dependencies outside the allowed set (serde, serde_json, blake3) and solve performance problems that a few-thousand-record model doesn't have. If profiling ever shows ID string cost, a 30-line `Idx<T>` copied from la-arena's pattern (manual trait impls, `PhantomData<fn() -> T>`) is the upgrade path, inside the crate and with no new dependency.
+
 - **A trait for "record with ID"** (`fn id(&self) -> &Id`) lets one generic checker and one generic JSONL reader/writer serve every kind.
+
 - **No `#[non_exhaustive]`** on error enums inside the workspace. SCIP and cargo-platform use it because they are published crates with external users. In an internal workspace it only forces wildcard arms, which weakens exhaustiveness checks.
+
 - **Content hashes stay outside the identity:** `blake3` over the canonical line bytes is computed on demand, or stored beside the record as a cache key (spec 4.3), never as part of `Id`.
 
 ### Gaps
@@ -365,22 +406,29 @@ For partition and overlap, enumerate truth assignments over only the predicates 
   ```
 
   with canonical `Display`: single spaces around `&` and `|`, minimal parentheses, and `!` binding tighter. Leave out `=>`, `<=>`, `^` and `?:` (biodivine's extras are bloat here). Represent it as `enum Expr { Pred(Id), Not(Box<Expr>), And(Vec<Expr>), Or(Vec<Expr>) }`, plus `True` / `False` only if a real guard needs them (an `otherwise` case can be represented as the complement and need not be stored as an expression).
+
 - **Unknown predicate names are a link-time error, never "false".** boolean_expression's `unwrap_or(false)` is the anti-pattern, because it would turn a typo into a silently unreachable case.
+
 - **Recommended algorithm (most compact): plain enumeration.**
   - Collect the distinct predicates in a behavior's guards (n of them) and map each to a bit index.
   - For each `mask in 0..(1u32 << n)`, evaluate every guard, about 15 lines.
   - A mask where 0 guards are true is a *gap*; a mask where 2 or more are true is an *overlap*.
   - Report the first (lowest) such mask as a **witness assignment** naming the predicates, for example "gap when status-is-pending=false, upload-ok=true". This is deterministic and makes error messages concrete.
   - Cost is 2^n × (number of guards) × (guard size). At n = 16, 30 guards and about 5 nodes each, that is about 10^7 node evaluations, which is milliseconds. This estimate isn't measured.
+
 - **The cap (n ≤ 16)** follows the "fail rather than degrade" rule: above it, emit a `guard-check-too-large` diagnostic instead of skipping the check.
+
 - **If real behaviors exceed 16 predicates, use a Kleene case split** (DPLL without clause learning, about 40 lines) behind the same function signature:
   - evaluate all guards under a *partial* assignment with `Option<bool>` (cfg-expr's `Logic`);
   - if two guards are `Some(true)`, there is an overlap; if all are `Some(false)`, there is a gap; if exactly one is `Some(true)` and the rest are `Some(false)`, this branch is covered;
   - otherwise branch on an unassigned predicate that appears in an undecided guard.
 
   Guards that are short conjunctions (the spec's examples) prune after a few levels, so 30 predicates is fine in practice. The worst case stays exponential.
+
 - **Keep plain enumeration as the proptest oracle** for the case split (n ≤ 10), as the BDD crates do with truth tables.
+
 - **Why not BDDs or SAT:** both exceed the allowed dependencies (serde, serde_json, blake3). Writing either by hand is hundreds to thousands of lines to solve an n ≤ 30 problem that enumeration or a 40-line split handles. Revisit only if guards start to span hundreds of predicates.
+
 - **Reuse three-valued logic for ordered reads.** The same `Option<bool>` evaluation directly implements spec 4.7's "Ordered reads" rule: before the node that `decides` a predicate, that predicate is `None` (unknown), and a guard that evaluates to `None` can't be taken yet. One `Logic` trait serves both the checker and the interpreter. This is an argument for putting the expression type and evaluator in `model`, not in `mentalvm`.
 
 ### Gaps

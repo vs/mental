@@ -88,6 +88,7 @@ Yes, as long as it reads the object database in-process with gix and never runs 
 #### What git's manual says
 
 - git(1) SECURITY: "Some configuration options and hook files may cause Git to run arbitrary shell commands… it is generally safe to clone remote repositories with untrusted content, inspect them with git log… However, it is not safe to run Git commands in a .git directory (or the working tree that surrounds it) when that .git directory itself comes from an untrusted source." It also notes you can "acquire untrusted repositories that are owned by you (for example, if you extract a zip file)", so `safe.directory` ownership checks do not cover that case. The advice is to sanitize with `git clone --no-local` — [git(1) SECURITY](https://git-scm.com/docs/git#_security).
+
 - Environment switches git offers include:
   - `GIT_NO_LAZY_FETCH`: "tells Git not to lazily fetch missing objects from the promisor remote on demand";
   - `GIT_CONFIG_NOSYSTEM`, and `GIT_CONFIG_GLOBAL=/dev/null`;
@@ -96,13 +97,17 @@ Yes, as long as it reads the object database in-process with gix and never runs 
   - `GIT_TERMINAL_PROMPT=0`.
 
   None of them disables repository-local config — [git(1) environment](https://git-scm.com/docs/git).
+
 - `git cat-file --batch` prints `<oid> SP <type> SP <size> LF <contents> LF` and `<object> SP missing LF` for unresolvable names. `--filters` applies "smudge filters, end-of-line conversion, etc" and `--textconv` applies textconv drivers. Both are opt-in — [git-cat-file](https://git-scm.com/docs/git-cat-file).
+
 - `git archive` honors `export-ignore` and `export-subst` from the archived tree's `.gitattributes` (or `--worktree-attributes`, or `$GIT_DIR/info/attributes`). It can pipe output through the `tar.<format>.command` shell command — [git-archive](https://git-scm.com/docs/git-archive).
 
 #### What gix reads and what it can spawn
 
 - gix `open::permissions::Config` has the fields `git_binary` ("may involve executing the git binary"), `system`, `git` (XDG), `user` (`~/.gitconfig`), `env` and `includes` (`include`/`includeIf`). `Config::isolated()` sets all of them to false. `Config::all()` also keeps `git_binary: false`. "Configuration from inside of the repository is always loaded as it's definitely required for correctness" — [open/permissions.rs](https://docs.rs/crate/gix/0.90.0/source/src/open/permissions.rs).
+
 - `Attributes::isolated()` loads no system or XDG attribute files. `Environment::isolated()` denies `XDG_CONFIG_HOME`, `HOME`, `SSH_*`, `GIT_*`, HTTP proxy, identity and object-database variables. `Permissions::isolated()` combines the three. In 0.90, `Permissions::secure()` (the default) is identical to `all()` — [open/permissions.rs](https://docs.rs/crate/gix/0.90.0/source/src/open/permissions.rs).
+
 - `open::Options::isolated()` is "configured to prevent accessing anything else than the repository configuration file, prohibiting accessing the environment or spreading beyond the git repository location". Other options:
   - `with(Trust)` overrides the ownership-derived trust;
   - `bail_if_untrusted(true)` "mimic[s] git's way of handling untrusted repositories";
@@ -110,16 +115,22 @@ Yes, as long as it reads the object database in-process with gix and never runs 
   - `strict_config(true)` is "recommended for all applications that prefer correctness".
 
   Source: [open/options.rs](https://docs.rs/crate/gix/0.90.0/source/src/open/options.rs).
+
 - `gix-sec` trust model: `Trust::{Reduced, Full}`, and `Trust::from_path_ownership(path)` returns `Full` only if the path is owned by the current user. `Permission::{Forbid, Deny, Allow}` — [gix-sec trust.rs](https://docs.rs/crate/gix-sec/0.16.1/source/src/trust.rs), [lib.rs](https://docs.rs/crate/gix-sec/0.16.1/source/src/lib.rs).
+
 - Process-spawn sites in the crates the minimal `gix` links:
   - `gix-path` `env` (running `git` to find the installation config, and `shell_command`). This is used only when `git_binary` is enabled or the path is otherwise queried.
   - `gix` `commit/sign.rs` (signing), `repository/config/mod.rs` (editor, via `gix_command::prepare`).
   - `gix-transport` ssh/file, and `gix-protocol`.
 
   None of these is in the object-read path. `gix-odb`, `gix-object`, `gix-ref`, `gix-pack` and `gix-hash` contain no `Command::new` — measured `grep` over the 0.90 tarballs, e.g. [gix-path env/mod.rs](https://docs.rs/crate/gix-path/0.14.1/source/src/env/mod.rs).
+
 - gix does not implement fsmonitor. The only occurrence is the sample hook template written on `init` — measured `grep fsmonitor` over [gix 0.90 src](https://docs.rs/crate/gix/0.90.0/source/src/create.rs).
+
 - Replacement objects are controlled by `core.useReplaceRefs`, with env override `GIT_NO_REPLACE_OBJECTS` — [config/tree/sections/core.rs L103-L104](https://docs.rs/crate/gix/0.90.0/source/src/config/tree/sections/core.rs).
+
 - `gix-odb` follows `<git-dir>/info/alternates` and resolves relative paths into canonical paths outside the repository — [gix-odb alternate/mod.rs](https://docs.rs/crate/gix-odb/0.87.0/source/src/alternate/mod.rs).
+
 - jj opens gix with `open::Options::default()` plus `open_path_as_is(true)` and `strict_config(true)`, not `isolated()`: jj trusts the user's own repo — [jj git_backend.rs L617-L633](https://github.com/jj-vcs/jj/blob/4351061bba89b3c503d133170952f94a2c95cdfd/git-backend/src/git_backend.rs#L617-L633).
 
 **gitoxide advisories relevant to reading untrusted repos** (from the [gitoxide security advisories](https://github.com/GitoxideLabs/gitoxide/security/advisories) list)
@@ -242,7 +253,9 @@ A gitlink holds only the submodule commit id. Its objects live in `<superproject
 ### Cited Findings
 
 - "a submodule usually (but not always) consists of (i) a Git directory located under the `$GIT_DIR/modules/` directory of its superproject, (ii) a working directory…, and a `.git` file at the root of the submodule's working directory pointing to (i)." "The gitlink entry contains the object name of the commit that the superproject expects the submodule's working directory to be at." `.gitmodules` "mainly serves as the mapping between the name and path of submodules". When a submodule is deinitialized, "the directory which is supposed to be the working directory is empty", while "the submodule's Git directory may be there" — [gitsubmodules(7)](https://git-scm.com/docs/gitsubmodules).
+
 - gix `Submodule` offers `name`, `validated_name`, `path`, `url`, `update`, `branch`, `fetch_recurse`, `ignore`, `shallow`, `is_active`, `index_id`, `head_id` (from the HEAD tree), `git_dir`, `work_dir`, `git_dir_try_old_form`, `state` and `open`. `Repository::modules()` prefers the worktree `.gitmodules` file, "If a file on disk isn't present, we will try to load it from the index, and finally from the current tree". Git configuration also contributes — [repository/submodule.rs](https://docs.rs/crate/gix/0.90.0/source/src/repository/submodule.rs), [submodule/mod.rs](https://docs.rs/crate/gix/0.90.0/source/src/submodule/mod.rs).
+
 - Cargo (git2), for each `repo.submodules()`:
   - calls `child.init(false)`;
   - skips submodules with `update = none`;
@@ -250,19 +263,24 @@ A gitlink holds only the submodule commit id. Its objects live in `<superproject
   - otherwise fetches the submodule's own database at the gitlink commit (`with_git_precise(head)`), copies it in, and recurses.
 
   Source: [cargo src/sources/git/utils.rs L405-L530](https://github.com/rust-lang/cargo/blob/aaa0637ab0f0680e4addc999b767895386ecc733/src/sources/git/utils.rs#L405-L530).
+
 - Advisories show the dangers of this path: name traversal, symlinked `.gitmodules`, and `update=!cmd` — [GHSA-p3hw](https://github.com/GitoxideLabs/gitoxide/security/advisories/GHSA-p3hw-mv63-rf9w), [GHSA-pg4w](https://github.com/GitoxideLabs/gitoxide/security/advisories/GHSA-pg4w-g64p-qwhj), [GHSA-f26g](https://github.com/GitoxideLabs/gitoxide/security/advisories/GHSA-f26g-jm89-4g65), [libgit2 GHSA-cw77](https://github.com/libgit2/libgit2/security/advisories/GHSA-cw77-j82w-mchm).
 
 ### Inferences
 
 - **Do not use `gix::Submodule`.** It needs the `attributes` feature (+12 crates), mixes in worktree and config state, and reads the worktree `.gitmodules` first. For commit fidelity, the `.gitmodules` that counts is the blob in commit X's tree. Parse it as git-config text, either with `gix-config` (already in the facade's dependency tree) or with a small parser. Use only `submodule.<name>.path` and `.url`, and ignore `update`.
+
 - **Resolution order for gitlink path P in commit X.** Find the name N whose `path == P`. Validate N (no `..` component, no leading `/`, no `\`, not empty; `gix_validate::submodule::name` from ≥ 0.11.1). Then:
   - (a) open `<common_dir>/modules/N` if it exists;
   - (b) otherwise, the old form `<worktree>/P/.git`, only when mentalc runs against a worktree and the path is a real directory, not a symlink;
   - (c) otherwise, emit a `submodule_absent` gap.
 
   If the store opens but lacks the commit, emit a `submodule_commit_missing` gap. Reuse the same isolated options for the child, and apply the alternates/pointer containment rule from Q2.
+
 - Nested submodules: the child's `modules/` lives inside the child's git dir (unverified; this is git's layout for nested absorbed submodules). Recurse with a depth cap, keyed by (store path, commit) to break cycles.
+
 - `.gitmodules` URL: record it in the model as provenance (a package URL for the `git` type, F-U20). Never contact it.
+
 - This replaces section 6.1's "directory is empty" heuristic with a precise one: the gitlink says which commit, and the gap says whether the store or only the commit is missing.
 
 ### Gaps
@@ -283,8 +301,11 @@ Offer two explicit sources: `--rev <commit>`, which reads objects and is determi
   - async read and write methods: `read_file`, `write_file`, `read_symlink`, `write_symlink`, `read_copy`, `write_copy`, `get_related_copies`, `read_tree`, `write_tree`, `read_commit`, `write_commit`, `get_copy_records`, and `gc`.
 
   In total, about 20 methods. `read_tree` and `read_file` take the `RepoPath` as well as the id. The concurrency comment notes that a local Git backend "may want to set this to 1" — [jj backend.rs L794-L941](https://github.com/jj-vcs/jj/blob/4351061bba89b3c503d133170952f94a2c95cdfd/core/src/backend.rs#L794-L941).
+
 - jj's git backend implements the async `read_file` by calling the synchronous `read_file_sync` and wrapping the bytes in a `Cursor` — [git_backend.rs L1108-L1115](https://github.com/jj-vcs/jj/blob/4351061bba89b3c503d133170952f94a2c95cdfd/git-backend/src/git_backend.rs#L1108-L1115).
+
 - Cargo materializes git dependencies by `reset --hard` (git2 `CheckoutBuilder`) into a checkout directory with a `.cargo-ok` ready marker, and then reads files from disk — [cargo utils.rs L35, L326-L394, L903-L910](https://github.com/rust-lang/cargo/blob/aaa0637ab0f0680e4addc999b767895386ecc733/src/sources/git/utils.rs).
+
 - unverified:
   - ruff, ty and rust-analyzer read the working tree from the file system (rust-analyzer through its VFS) and consult git only for ignore files;
   - difftastic gets its two files from git's external-diff interface;
@@ -298,7 +319,9 @@ Offer two explicit sources: `--rev <commit>`, which reads objects and is determi
   - `fn identity(&self) -> SnapshotId`.
 
   `Entry` would be `File{exec}|Symlink{target}|Dir|Gitlink{commit}`. The two implementations are `GitCommit` (gix) and `WorkTree` (`std::fs`, with the same name validation). The fixture implementation is in-memory (G4: tests run from strings). jj's lesson: keep ids opaque, pass the path alongside the id, and make the empty tree and root explicit. jj's async trait plus sync implementation also shows that async buys a local backend nothing.
+
 - **Worktree mode semantics.** Read the files as they are on disk. Optionally report "dirty versus HEAD" by comparing blob ids, which needs `index`/`status` features (and `status` pulls `dirwalk`, `attributes`). Simpler: report only `HEAD` commit id plus a "worktree" flag, and leave dirtiness unasserted. Untracked files: mentalc would need ignore rules to skip `.venv` and similar. Parse `.gitignore` itself, or rely on the existing import-root rules (section 6.1).
+
 - **Default.** When the user names a rev, use commit mode. When an agent is iterating on uncommitted code, use worktree mode. Commit mode is what makes a model cacheable and shareable across machines.
 
 ### Gaps

@@ -186,6 +186,7 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
   - `Program`: the typed, checked model the step reads. It holds each provided port's behavior (nodes and edges with effects resolved), the wires by required port, the actors, each state variable's legal `(from, to)` set, the stores and their tracked fields, and each predicate's decision rule (evaluate, `env` or `data`). Its fields are `pub(crate)`.
 - **Steps:**
   1. **Spike** (unverified: what `/alpha:update add component mentalvm` writes). Run it, with the component `mentalvm`, path `mentalvm`, kind `cli`, stack `rust`, traits `nontrivial_logic`. Record which files it changes. It is expected to add the CLAUDE.md commands, the `mise.toml` task, CI, CONTRIBUTING's Components and Testing rows, and the principles' components. Then set `fixed-crate-graph` and `semantics-stay-in-the-step` to name `mentalvm`, and make `semantics-stay-in-the-step` active. Where it differs, write a Ruling and follow what it wrote.
+
   2. **Write the load tests** in `load/tests.rs`, one per refusal:
      - a missing file of `FILES`;
      - a truncated JSONL line (line number named);
@@ -202,10 +203,15 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - a proptest: random bytes in any file never panic and give `Err`.
 
      Run `cargo test -p mental-mentalvm`. Expected: fails, no `load`.
+
   3. **Write `load`:** read each file with `mental_model::jsonl::read`, then resolve references into `Program`. No I/O.
+
   4. **Write `main.rs` as a stub:** clap with the three subcommands' names and `--help` only. Its commands come in Task 12. The `[[bin]]` is named `mentalvm`, and the lib is `mentalvm`.
+
   5. **Update the guideline:** `docs/guidelines/mentalvm.md`'s module layout becomes the one in the spec's Design (`load`, `step`, `search`, `replay`, `minimize`, `run`, `trace`, `cli`, `main`), with the reason.
+
   6. **Verify:** run `mise run check:component:mentalvm`. Expected: pass.
+
   7. **Commit.** The `/alpha:update` changes go in their own `chore` commit, before this one.
 
 ## Task 6: the step function without locks
@@ -243,15 +249,20 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - a `data` predicate kept for the activation and per turn;
      - a write of several values as a `data` choice;
      - a loop that writes turning once per held row.
+
   2. **Write `preemption_is_counted_as_spec_says`**: a switch while the current activation can step counts; a switch at a wait or an end does not.
+
   3. **Write the properties:**
      - `fire` never panics;
      - every element of `enabled` fires (V3, V24);
      - `enabled` is sorted (V6).
 
      Run `cargo test -p mental-mentalvm step`. Expected: fails, no `step`.
+
   4. **Write `step.rs` and `trace.rs`** by the spec's Design (Configuration, Predicates, Choices, Schedule points, Preemption).
+
   5. **Verify:** run `cargo test -p mental-mentalvm && cargo clippy -p mental-mentalvm --all-targets --no-deps -- -D warnings`. Expected: pass.
+
   6. **Commit.**
 
 ## Task 7: locks
@@ -271,8 +282,11 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - the invariants asserted: a release by a non-holder panics with its invariant's message.
 
      Run the tests. Expected: they fail.
+
   2. **Write the lock rules** by the spec's Locks and Transactions.
+
   3. **Verify:** as Task 6.
+
   4. **Commit.**
 
 ## Task 8: search
@@ -299,7 +313,9 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - Pinned counts for 3 named tiny programs (V24).
 
      Run the tests. Expected: they fail.
+
   2. **Write `explore`:** DFS over cloned configurations. The visited key is a `BTreeSet` of (configuration, budgets used, last-run activation). A revisit on the current path is a zero-time cycle.
+
   3. **Verify, commit.**
 
 ## Task 9: replay and the concrete run
@@ -320,7 +336,9 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - `diverged`, where the kind or position no longer lines up, or the run ends early or late.
 
      Run them. Expected: they fail.
+
   2. **Write `replay` and `run`.**
+
   3. **Verify, commit.**
 
 ## Task 10: the minimizer
@@ -340,7 +358,9 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - is a fixpoint.
 
      Write `witness_cannot_shrink_into_another_violation`, and the round cap at, just below and just above its value. Run them. Expected: they fail.
+
   2. **Write `minimize`**, and update V14 in `docs/guidelines/mentalvm.md`: the whole identity is kept.
+
   3. **Verify, commit.**
 
 ## Task 11: run files
@@ -361,7 +381,9 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - `determinism.rs`: `explore` twice on each corpus model gives byte-identical run files. This test runs once Task 12's corpus exists, so write it with a tiny in-test model now.
 
      Run them. Expected: they fail.
+
   2. **Write `run.rs`.** No file writes here: the CLI writes, in Task 12.
+
   3. **Verify, commit.**
 
 ## Task 12: the CLI and the corpus
@@ -384,6 +406,7 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - a failed write of a witness (a read-only `.mental/runs/`): exit 2, no half-written file;
      - `replay` exits 0 when all choices are `matched` and 1 otherwise;
      - a bad flag value exits 2.
+
   2. **Write the corpus**, by hand, cut from report-jobs' built model for `claim`. `corpus.rs` checks:
      - each bug model reports its outcome, minimized witness and counts as snapshotted;
      - each correct model reports "none within these bounds" with its bounds;
@@ -392,13 +415,17 @@ Each task depends on the one before it, except Tasks 2 and 3: both depend on Tas
      - `bug/claim` finds the race, and `correct/claim-locked` finds nothing (F14).
 
      Then extend `determinism.rs` to the corpus. Run them. Expected: they fail.
+
   3. **Write `cli.rs`**: argument parsing with clap, reading `.mental/model/` into `ModelFiles`, writing `.mental/runs/`, rendering and exit codes. `main.rs` stays thin (G12).
+
   4. **Update the docs:**
      - spec 12: the commands, the choice table with `pick` for locks, the outside-call rule, the outcome list, the trace's causes;
      - guidelines V9 (the last-run activation in the key), V10 (preemption made precise), V16 and V25 (they wait for a viewer), V22 (row-lock fix, `infeasible`);
      - the README: a `mentalvm` section;
      - CLAUDE.md's `run` row for mentalvm: `cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search`. It needs `.mental/model/`, which mentalc's `run` row writes first; the owner kept the row as built (2026-12-11).
+
   5. **Verify:** run `mise run check:component:mentalvm`. Expected: pass. Then the `run` row on report-jobs, after building it with Task 4's command. Expected: exit 1 with the claim race and the lost update listed.
+
   6. **Commit.**
 
 ## Task 13: report-jobs acceptance

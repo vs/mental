@@ -114,7 +114,9 @@ Industry practice anchors to **(commit, path, range)** plus a **semantic key** (
   4. Text-similarity fallback.
 
   Mark an anchor `drifted` when only keys 3 or 4 resolve, and `broken` when none do. That status is mechanically checkable and can surface as a validation warning.
+
 - Stable IDs for derived artifacts (entities, steps) should be **semantic paths**, not positional counters like `s3.2`. Positional IDs renumber when the LLM inserts a step. A path such as `auth-service/issueToken#sign-jwt` derived from the parent ID, the anchor symbol and a short slug survives insertion. Content hashes should be stored *alongside* IDs, as cache keys and change detectors, never as the ID itself, because a content-hash ID changes on every edit and orphans overrides.
+
 - On regeneration, match new nodes to old ones (anchor symbol equality first, then scope fingerprint, then title similarity) and carry IDs forward. This is entity resolution across versions (see section 4).
 
 ### Gaps
@@ -241,6 +243,7 @@ Requiring fine-grained citations and **checking them mechanically** (file exists
   3. **Semantic invariants**: every port of an open entity is delegated or marked `assumed`, every unbound branch is an assumption, and every collapsed segment's `contains` counts are recomputed, never trusted from the LLM.
 
   Tiers 1 and 2 are cheap and deterministic. Run them on every generation, with targeted retry. Use an LLM critic only for tier-3 judgments that cannot be checked mechanically (e.g., "is this the right branch for input class X").
+
 - Make the model emit a short `quote` (the line it relies on) with each anchor. It is cheap to verify by substring match and catches off-by-N line ranges, the dominant drift failure.
 
 ### Gaps
@@ -275,9 +278,13 @@ Incremental computation frameworks give the exact semantics needed: **memoized d
   - the prompt/schema/model version.
 
   Record the dependency set explicitly as the list of anchors (symbol plus AST hash) the generation cited and read.
+
 - **Early cutoff for LLM output**: when an input hash changes, regenerate. If the regenerated node set is equivalent after ID-matching and normalization, backdate so parents are not regenerated. This bounds cascades up the zoom hierarchy.
+
 - **Durability tiers**: behavior packs and lockfile-pinned library code are high durability, and user repos at HEAD are low. Pack-derived levels are validated in O(1) per revision.
+
 - **Invalidation by fanout**: a code change invalidates the generations whose dependency set includes an anchor in the changed range (an inverted index anchor → generation), plus the ancestors not backdated. This is Glean's fanout query applied to LLM artifacts.
+
 - LLM non-determinism breaks naive early cutoff (the same input yields a different output). Re-running unchanged inputs would cause churn, so cache by input hash and never re-run an unchanged key. Compare *normalized* outputs (matched IDs, sorted lists, ignored prose fields) for backdating.
 
 ### Gaps
@@ -321,12 +328,19 @@ Use a **flat, typed, ID-referenced graph** (nodes plus edges, one record per ele
 #### Principles
 
 1. **Flat records, references by ID.** Every entity, port, delegation, step, branch, input class, state and assumption is its own record with `id`, `kind` and `parent`. Containment and nesting are derived. The LLM emits only the records for one expansion: one entity's interior, or one step's children.
+
 2. **IDs are semantic paths, minted deterministically and carried forward.** `id = parent_id + "/" + slug`. The slug comes from the anchor symbol's last descriptor when one exists, else a short LLM-chosen kebab slug. The model *proposes* slugs, but the system mints the final ID and resolves collisions with `~2`. On regeneration, match old to new by anchor symbol, then scope fingerprint, then slug and title similarity, and **reuse old IDs**. Never use positional IDs (`s3.2`); keep order in an explicit `order` or `after` field.
+
 3. **Content hashes are attributes, not identity.** Each record stores `deps: [{anchor_key, ast_hash}]` and `gen_key` (a hash of deps, child summaries, bindings and prompt version). These drive the cache and invalidation, but never the ID.
+
 4. **Multi-key anchors.** `{repo, commit (full SHA), path, range: [start_line, start_col, end_line, end_col], encoding: utf-8, symbol: "<SCIP symbol, version-stripped>", scope_fp: "<enclosing symbol + normalized AST hash>", quote: "<≤1 line>"}`. Anchor status is `exact | drifted | broken`, recomputed on every commit.
+
 5. **Provenance on every record**, from a closed enum: `observed` (index or trace fact), `inferred` (LLM, with anchors), `assumed` (no code anchor; must reference a spec or pack or be an assumption record), plus `source` (`scip | tree-sitter | llm:<model> | pack:<id@ver> | user`). Validator rule: `inferred` requires ≥1 anchor that resolves, and `assumed` requires an `assumption_id` or a spec citation.
+
 6. **Assumptions are first-class records** (`kind: assumption`, `branch_point_id`, `bound_to`, `default_reason`, `alternatives: [branch_ids]`), referenced by ID from steps. The UI's "flip assumption" is then a single-field edit to a binding.
+
 7. **Generation contract per call.** Input: the parent record, its ports, relevant skeleton slices (SCIP symbols with code), the IDs already in scope, and the allowed enums. Output schema, in order: `analysis` (free text) → `records[]` → `edges[]` → `open_questions[]`. Enforce it with the provider's strict JSON Schema. For hard branch resolution, use a two-step NL-then-format. The model may reference only IDs given in context or new IDs it declares in the same response.
+
 8. **Validators, all deterministic and run on every write:**
    - schema;
    - unique IDs;
@@ -338,8 +352,11 @@ Use a **flat, typed, ID-referenced graph** (nodes plus edges, one record per ele
    - segment `contains` counts are recomputed.
 
    Failures go back to the model as a targeted error list (one retry, then surface to the user).
+
 9. **Override layer** is a separate file of patches keyed by stable ID: `{target_id, field, value, set_by: user|agent, base_gen_key}`. When the target's `gen_key` changes, the override is re-applied if the ID still exists and the field is still valid, else it is flagged `orphaned`. It is never silently dropped.
+
 10. **Storage and merge:** one record per line (JSONL), or per-entity YAML files sorted by ID, for clean git diffs and 3-way merges. Base model at commit, plus generated-level overlays, plus overrides. This is the same stack shape as Glean and CodeQL.
+
 11. **Caching:** a Salsa-style memo table `gen_key → records`. Early cutoff compares normalized outputs. Behavior packs are high durability. Prefetch is just eager evaluation of the neighbors' queries.
 
 #### Record sketch (YAML for reading; the wire format is JSON under strict schema)

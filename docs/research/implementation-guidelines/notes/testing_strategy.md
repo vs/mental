@@ -84,10 +84,15 @@ On snapshot tools: expect-test (inline, update with `UPDATE_EXPECT=1`, no extra 
 ### Cited findings
 
 - rust-analyzer: "testing is based on *snapshot tests*: a test is a piece of input text, usually Rust code, and some output text". It uses `expect-test` plus a custom fixture DSL. Inside fixtures, `$0` marks a cursor and `// ^^^ label` annotates the line above. Expected output is regenerated with `UPDATE_EXPECT=1` — [r-a docs/book/src/contributing/testing.md][ra-testing]
+
 - rust-analyzer's fixture mini-language writes several files and crates in one string: `//- minicore: flag1, flag2`, `// /lib.rs crate:foo deps:bar` — [r-a testing.md][ra-testing]
+
 - "Architecture Invariant: rust-analyzer tests do not use libcore or libstd. All required library code must be a part of the tests. This ensures fast test execution" — [r-a architecture.md L412-414][ra-arch]
+
 - rust-analyzer tests three boundaries. The outermost LSP boundary has "heavy" tests that read real files and run only when `RUN_SLOW_TESTS` is set; the project keeps them few because "in a statically typed language, it's hard to make an error in the protocol itself". Most tests sit at `ide` (a Rust API) and `hir` — [r-a architecture.md L390-410][ra-arch]
+
 - The slow-test gate is `skip_slow_tests()`. It skips locally unless `CI` or `RUN_SLOW_TESTS` is set, and writes a cookie file when the tests do run — [r-a crates/test-utils/src/lib.rs L397-405][ra-tu]
+
 - Style rules from rust-analyzer:
   - **Minimal Tests:** snippets "should be minimal", written as unindented raw strings, because that is "less to read", "easier to understand what exactly is tested" and gives "less time to run test".
   - **Marked Tests:** use `cov_mark::hit!/check!`, one mark per test and per condition, so each branch has "the canonical test".
@@ -95,20 +100,35 @@ On snapshot tools: expect-test (inline, update with `UPDATE_EXPECT=1`, no extra 
   - **No `#[ignore]`:** "assert the wrong behavior and add a fixme".
 
   [r-a style.md L108-178][ra-style]
+
 - These rules are enforced by a tidy test inside `cargo test`. `xtask/src/tidy.rs` has `#[test] fn test()`, which scans every `.rs` file for `#[should_panic]` without a FIXME on the line before, trailing whitespace, docs, Cargo.toml hygiene and licenses. It also matches `cov_mark::hit!` against `check!` so no mark is left untested — [r-a xtask/src/tidy.rs][ra-tidy]
+
 - "Most of the things, including formatting, are checked by `cargo test`. If `cargo test` passes locally, that's a good sign that CI will be green" — [r-a contributing/README.md][ra-readme]
+
 - **Data-driven directory tests:** `parse_ok` and `parse_err` loop over `TestCase::list("parser/ok")` and compare each result with `expect_file![case.rast]`. The `ok` test also asserts there are no errors and the `err` test that there are some. `panic_context` names the file that failed — [r-a crates/parser/src/tests.rs L55-78][ra-parser-tests]
+
 - **Inline tests:** the grammar code carries `// test let_stmt` comments with a one-line program. A codegen step extracts them into `test_data/parser/inline`, so the test sits next to the branch it covers — [r-a crates/parser/src/grammar/expressions.rs L117-126][ra-expr]; [r-a xtask/src/codegen/parser_inline_tests.rs][ra-inline]
+
 - Generated files are checked by `ensure_file_contents`. If the file differs, it rewrites it and fails, printing "run `cargo test` locally and commit the updated files" on CI — [r-a test-utils/src/lib.rs L480-510][ra-tu]
+
 - ruff rule tests are one `#[test_case(Rule::X, Path::new("B024.py"))]` line per fixture. Each fixture under `resources/test/fixtures/<linter>/` produces one insta `.snap` file (75 in `flake8_bugbear/snapshots`) holding rendered diagnostics — [ruff crates/ruff_linter/src/rules/flake8_bugbear/mod.rs][ruff-bugbear]
+
 - **Free invariant checks in ruff's harness:** `test_contents` applies the fixes repeatedly and panics with "Failed to converge after {} iterations" if they don't settle. It also panics if a fix leaves a syntax error that was not in the source — [ruff crates/ruff_linter/src/test.rs L244-360][ruff-test]
+
 - ruff parser fixture tests (`datatest_stable`) run `validate_tokens` and `validate_ast` on every valid and invalid fixture. These check node ranges against token boundaries — [ruff crates/ruff_python_parser/tests/fixtures.rs][ruff-parser-fx]
+
 - ruff CI runs `cargo insta test --all-features --unreferenced reject --test-runner nextest`, so orphaned snapshots fail the build — [ruff .github/workflows/ci.yaml L475][ruff-ci]
+
 - ruff is moving rule tests to "mdtest": Markdown files mixing prose, Python blocks and `# error` / `# snapshot` comments. It advises "Prefer using `# error` for the bulk of your assertions because it helps to keep the tests short" — [ruff CONTRIBUTING.md L264-280][ruff-contrib]
+
 - cargo-mutants tests itself by copying one of 51 tiny Rust trees from `testdata/`, such as `factorial`, `well_tested`, `missing_test` or `hang_when_mutated`. Manifests are named `Cargo_test.toml` so cargo ignores them. `copy_of_testdata` copies a tree so concurrent tests don't collide. The CLI output is snapshotted with insta — [cargo-mutants testdata/README.md][cm-testdata]; [cargo-mutants tests/util/mod.rs][cm-util]
+
 - toml_edit runs the shared `toml-test` compliance corpus through `toml_test_harness::EncoderHarness`. It walks `tests/fixtures/valid/*.toml` against sibling `.json` files — [toml crates/toml_edit/tests/encoder_compliance.rs][toml-compl]
+
 - toml_writer uses a `#[track_caller] fn t(decoded, expected)` helper that computes every encoding variant into one struct and compares it with `snapbox::assert_data_eq!`. One helper call per behavior — [toml crates/toml_writer/tests/string.rs][toml-writer]
+
 - **Golden state counts:** stateright tests its checker by asserting exact `unique_state_count()` values (`256 * 256`, `12`, `55`) and the exact action path BFS finds. A symmetry test asserts "9 states without symmetry reduction" and 6 with it, under both DFS and BFS — [stateright src/checker/bfs.rs L442-475][sr-bfs]; [stateright src/checker/dfs.rs L560-586][sr-dfs]
+
 - TigerBeetle's `marks.zig` ties a log line in production code to one test that hits it. The stated goal is "traceability", to "trace production code to a single minimal hand-written test which explains why the code needs to exist" — [tigerbeetle src/testing/marks.zig][tb-marks]
 
 ### Inferences: the playbook for layers, fixtures and snapshots
@@ -239,19 +259,28 @@ Diff runs miss tests weakened elsewhere: the diff is matched against the code un
 ### Cited findings
 
 - toml_edit's fuzz target parses, prints and re-parses. It asserts the re-parse succeeds and that `doc.to_string()` is stable (print, parse, print gives the same text). Non-UTF-8 input is dropped with `Corpus::Reject` — [toml crates/toml_edit_fuzz/parse_document.rs][toml-fuzz]
+
 - toml_edit property tests in `src/encode.rs`: for every printable string `"\\PC*"`, `Value::from(s).to_string()` must parse back, and so must `Key::new(s)`. Failures print the input and encoded value in fenced blocks — [toml crates/toml_edit/src/encode.rs L377-425][toml-encode]
+
 - ruff has fuzz targets for parse idempotency, fix validity, formatter idempotency and formatter validity. The idempotency harness also detects "unsteady state", where results only settle on the third round-trip — [ruff fuzz/fuzz_targets/ruff_parse_idempotency.rs][ruff-fuzz-idem]; [ruff fuzz/README.md][ruff-fuzz]
+
 - ruff fuzzing setup:
   - All targets share one corpus seeded from CPython sources and an optional dataset.
   - `cargo fuzz tmin` minimizes crashes.
   - CI builds the fuzz targets (`cargo fuzz build`) and runs the parser fuzzer only when fuzz-related code changes (change-detection job).
 
   [ruff fuzz/init-fuzzer.sh][ruff-fuzz-init]; [ruff ci.yaml L82-87, L648-680][ruff-ci]
+
 - proptest persists failing seeds under `proptest-regressions/` and replays them first on later runs: "It is recommended to check these files in to your source control" — [proptest book/src/proptest/failure-persistence.md][pt-persist]
+
 - The default is 256 cases, overridable with `PROPTEST_CASES`. For speed, set `opt-level = 3` for the proptest and `rand_chacha` packages in the test profile — [proptest proptest/src/test_runner/config.rs L26, L157-159][pt-config]; [proptest book tips-and-best-practices.md][pt-tips]
+
 - `proptest-state-machine` checks a system under test against a `ReferenceStateMachine` (`init_state`, `transitions`, `apply`, `preconditions`). The generated transition sequence is itself shrunk — [proptest book/src/proptest/state-machine.md][pt-sm]
+
 - wasmtime separates *generators* (raw fuzzer bytes interpreted "as 'DNA' or pre-determined choices through a decision tree", e.g. wasm-smith producing valid modules) from *oracles* (from "no assertions failed" up to comparing optimized and unoptimized runs). Both are kept fuzzer-agnostic in the `wasmtime-fuzzing` crate — [wasmtime docs/contributing-fuzzing.md L157-190][wt-fuzzdoc]
+
 - SQLite's fuzz targets mutate SQL and database files together. Corrupt inputs must produce `SQLITE_CORRUPT` and never a crash — [SQLite testing][sqlite-testing]
+
 - TigerBeetle's `exhaustigen.zig` enumerates every input in a small bounded space ("generate all permutations of abcd", asserting n! were produced) instead of sampling. It is based on matklad's "generate all the things" — [tigerbeetle src/testing/exhaustigen.zig][tb-exh]
 
 ### Inferences: fuzzing and property-test scope per crate
@@ -296,14 +325,19 @@ Check witnesses, not just verdicts: a reported overlap point must satisfy both g
   - If production reports a gap, its witness assignment satisfies no guard.
   - If it reports an overlap, the witness satisfies at least two guards.
   - Test every guard set over ≤ 3 atoms exhaustively (an exhaustigen-style enumerator in Rust is about 30 lines), and random sets over more atoms with proptest.
+
 - **Bounded-exhaustive search versus a naive enumerator.** The reference is a recursive DFS over `enabled`/`fire` (spec 8.2) with no POR, no state caching and no minimization. It returns the set of (outcome kind, final abstract state) reached within the bounds. Properties on tiny generated models:
   - The production search with POR and caching reaches the same set of verdict kinds.
   - Every violation it reports comes with a schedule that replays (spec 8.9: verdict `matched`) into the same violation.
   - The naive search never finds a violation the production search misses.
   - The production search explores at most as many states as the naive one.
+
 - **POR soundness.** Run the same production search with POR off and on, and require identical verdict sets: SQLite's "optimizations off gives identical output" rule. Pin the exact state counts with POR on and off for 3–5 named tiny models in `tests.rs` (stateright-style). A change to the counts then needs a reviewed diff of an `expect!` value.
+
 - **Minimizer.** The output is still a witness, and it is 1-minimal: removing any single choice makes the schedule infeasible or non-violating. The check is a short loop; no reference is needed.
+
 - **Replay verdicts (spec 8.9).** Use a property: a schedule recorded on model M replays on M with every choice `matched`. Then apply a generated edit and check that each verdict is consistent with the edit (an edited-away choice is `infeasible`).
+
 - **Step function (P semantics).** Hand-written scenario tests, one per rule in spec 8.2:
   - an unhandled message gives a model gap;
   - every write is checked against the lifecycle;
@@ -311,7 +345,9 @@ Check witnesses, not just verdicts: a reported overlap point must satisfy both g
   - IDs are derived from the creating step, and so are stable across two replays.
 
   Each is a tiny fixture model plus an `expect!` trace (one step per line). These correspond to TigerBeetle's `replica_test.zig` scenario tests.
+
 - **Acceptance as differential.** The report-jobs build compared with the hand-written reference is the end-to-end oracle. F-S11 (the search finds the duplicate-claim race unprompted, then a fresh search after the fix is clean) becomes two named tests with fixed bounds.
+
 - Keep each reference implementation inside the `tests.rs` of the module it checks, or in a `#[cfg(test)] mod reference;`. That way it is never shipped, never counted toward production coverage, and never mutated.
 
 ### Gaps

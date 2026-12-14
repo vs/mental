@@ -66,10 +66,15 @@ Phoenix makes two changes to structural analysis. First, schemas match the boole
 ### Cited Findings
 
 - The reduction that breaks semantics: a natural loop with exits on `x = 1` and `y = 2` collapses into one node with two exit edges, the resulting diamond matches if-then-else, and the result "would be correct for data flow analysis, which only depends on reachability". But when both conditions hold, the original takes the first exit, while "in the middle graph, both exit edges can be taken." [V] — [Phoenix §3](https://www.usenix.org/system/files/conference/usenixsecurity13/sec13-paper_schwartz.pdf)
+
 - "Our schemas match both shape and the boolean predicates that guard execution of each node … shape alone is not enough to distinguish which control structure should be used". A switch on `x = 2` and `x = 3` can have the diamond shape of an if-then-else, but if-then-else requires the outgoing conditions to be inverses. [V] — [Phoenix §3.2](https://www.usenix.org/system/files/conference/usenixsecurity13/sec13-paper_schwartz.pdf)
+
 - The schemas: acyclic `Seq[n1…nk]`, `IfThen`, `IfThenElse[c, n, nt, nf]`, `Switch` and `IncSwitch` (a switch with a fall-through or bypassing default); cyclic `While[c,h,s,b]`, `DoWhile[c,h,b]` and `NatLoop[h,b,e1…ek]`. The natural-loop schema deliberately has no outgoing edges, because it is emitted as `while (1) {…}` and every exit must be an explicit tail region (goto, break or continue) inside it. [V] — [Phoenix §3.2, §3.5, Tables 3–4](https://www.usenix.org/system/files/conference/usenixsecurity13/sec13-paper_schwartz.pdf)
+
 - The loop at a node `n`: try the acyclic schemas; if none matches and the region is a switch candidate, refine it into a switch. If `n` is cyclic, try the cyclic schemas, and if they fail, refine `n` into a loop. If neither matching nor refinement makes progress, skip `n` for this iteration. "If there is an iteration in which all nodes are skipped … then the algorithm employs a last resort refinement". [V] — [Phoenix §3.1](https://www.usenix.org/system/files/conference/usenixsecurity13/sec13-paper_schwartz.pdf)
+
 - Refinement means virtualizing an edge: remove `(n1, n2)`, put a fresh label at `n2`, and collapse `n1` into a tail region that ends in `goto l`, `break` or `continue`. "Because the tail region explicitly represents the control flow of the virtualized edge, it is safe to remove the edge from the graph and ignore it when doing future pattern matches." [V] — [Phoenix §3.3](https://www.usenix.org/system/files/conference/usenixsecurity13/sec13-paper_schwartz.pdf)
+
 - Tie-breaking rules, each stated as a fixed preference:
   - Several loops sharing a header: "The loop with the smallest loop body is reduced first", because there is no schema for nested loops.
   - Several loop entrances: keep "the one with the most incoming edges" and virtualize the rest.
@@ -78,8 +83,11 @@ Phoenix makes two changes to structural analysis. First, schemas match the boole
   - Last resort: prefer to remove "edges whose source does not dominate its target, nor whose target dominates its source", that is, edges that cut across the dominator tree.
 
   [V] — [Phoenix §3.4–3.7](https://www.usenix.org/system/files/conference/usenixsecurity13/sec13-paper_schwartz.pdf)
+
 - A switch candidate is a near-miss: a region "that would match a switch schema in Table 3 but contain extra edges" (extra incoming edges, or several successors). Phoenix makes it match by virtualizing exactly the edges that break the schema. [V] — [Phoenix §3.4](https://www.usenix.org/system/files/conference/usenixsecurity13/sec13-paper_schwartz.pdf)
+
 - Results on 107 coreutils programs: 60 utilities pass the full coreutils test suite against 28 for Hex-Rays (114% more). Semantics-preserving schemas raised correctness from 46 to 60. 8,676 functions were structured with 40 gotos; without iterative refinement there were 1,229 gotos ("30× more"); without the new loop-membership definition, 73. Hex-Rays emitted 51 on the same set. [V] — [Phoenix §4, Table 6](https://www.usenix.org/system/files/conference/usenixsecurity13/sec13-paper_schwartz.pdf)
+
 - Loop membership was redefined: the lexically contained nodes are the loop body plus nodes dominated by the header and not reachable from the loop's successor without passing the header. This puts a `break` branch inside the loop instead of producing a goto. [V] — [Phoenix §3.6, Fig. 5](https://www.usenix.org/system/files/conference/usenixsecurity13/sec13-paper_schwartz.pdf)
 
 ### Inferences
@@ -101,22 +109,34 @@ Dream replaced the schema library with logic. It computes for every node the con
 ### Cited Findings
 
 - Dream's critique of patterns: structural analysis and its extensions "rely on a predefined set of region patterns to structure the CFG. For this reason, they cannot structure arbitrary graphs without using goto statements. Our approach is fundamentally different in that it does not rely on any patterns." [V] — [Dream §VIII](https://www.ndss-symposium.org/wp-content/uploads/2017/09/11_4_2.pdf)
+
 - Reaching conditions: over the slice between a region's head and its nodes, in topological order, `cr(ns, n) = ⋁_{v ∈ Preds(n)} (cr(ns, v) ∧ τ(v, n))`, where `τ` is the edge's condition, followed by logical simplification. [V] — [Dream §IV-A](https://www.ndss-symposium.org/wp-content/uploads/2017/09/11_4_2.pdf)
+
 - Acyclic regions: "any directed acyclic graph has at least one topological ordering". The initial AST is `if (cr(h,n1)) {n1}; …; if (cr(h,nk)) {nk}`, which three refinements then rewrite:
   - condition-based refinement groups nodes under `c ∧ R` and `¬c ∧ R`, with pairs of complementary conditions given priority as if-then-else;
   - condition-aware refinement finds switch constructs from the comparisons behind each logical variable;
   - reachability-based refinement builds cascading if-else from reachability between nodes.
 
   [V] — [Dream §IV-B](https://www.ndss-symposium.org/wp-content/uploads/2017/09/11_4_2.pdf)
+
 - Dream's cyclic part makes abnormal loops single-entry and single-successor through semantics-preserving transformations that add a structuring variable and conditions. It then infers the loop type (while, do-while, endless) with a set of refinement rules, such as turning an endless loop whose body starts with a break-condition into a while. [B] — the two pages covering this (§IV-C, §V) failed to extract from the [Dream PDF](https://www.ndss-symposium.org/wp-content/uploads/2017/09/11_4_2.pdf); the SoK confirms that Dream "duplicates certain conditions and introduces new variables and conditions" [V] — [SoK §2](https://oaklandsok.github.io/papers/behner2025.pdf).
+
 - Dream's correctness test: 1,530 coreutils functions (219 gotos in the preprocessed source) were re-structured from their CFGs, swapped in, and passed every coreutils test, leaving 0 gotos. In the head-to-head comparison over the unique functions all three decompilers handled (1,821), Dream emitted 0 gotos against 4,231 for Phoenix and 2,949 for Hex-Rays, and 107k lines against 164k and 135k. [V] — [Dream §VII, Tables II–III](https://www.ndss-symposium.org/wp-content/uploads/2017/09/11_4_2.pdf)
+
 - Dream also recognizes idioms after structuring: if-assignments become ternaries, while loops become for loops, inlined `strcpy`/`strlen`/`strcmp` are outlined back into calls, and variables are named after the API parameters they feed. [V] — [Dream §VI](https://www.ndss-symposium.org/wp-content/uploads/2017/09/11_4_2.pdf)
+
 - Dream++ adds readability transformations to Dream. In a user study on six malware-analysis tasks, participants solved about three times as many tasks with Dream++ as with Hex-Rays and twice as many as with Dream. [S] — [Fraunhofer record](https://publica.fraunhofer.de/handle/publica/395828), [S&P 2016 slides](https://www.ieee-security.org/TC/SP2016/slides/yakdan.pdf)
+
 - rev.ng's Combing aims at generality ("applicable on any arbitrary CFG"), no gotos, and idiomatic C. Preprocessing enforces single entry, single successor and a single retreating edge for each loop (a strongly connected set found from a back edge), mapping exits to `break` and retreating edges to `continue` so the loop becomes a virtually acyclic region. The comb then enforces that "for each node between the conditional node itself and its immediate post-dominator, the conditional node must dominate all such nodes. If this is not true, we introduce clone nodes". [V] — [rev.ng AsiaCCS 2020 slides](https://rev.ng/downloads/asiaccs-2020-presentation.pdf). The paper reports 40–50% less added cyclomatic complexity than the tools it compares against. [S] — [Polimi record](https://re.public.polimi.it/handle/11311/1147248)
+
 - SAILR's thesis: "the measure of binary decompiler success is not to eliminate all gotos … but to get as close as possible to the original source code". Linux 6.1 contains 3,754 gotos. Spurious gotos come from compiler optimizations "that occur at all optimization levels (17% in non-optimized compilation)". [V] — [SAILR, USENIX Security 2024, abstract](https://www.usenix.org/system/files/usenixsecurity24-basque.pdf)
+
 - SAILR traced each of the 3,002 gotos in Hex-Rays 8.0's output for 1,150 coreutils functions (GCC 9.5, -O2) to a GCC transformation: jump threading, common subexpression elimination, switch conversion, cross jumping, software thread cache reordering, loop header optimizations, builtin inlining, switch lowering and non-returning functions. It groups them as irreducible statement duplication (ISD: one source statement becomes several copies), irreducible statement condensing (ISC: several statements merged and joined by jumps) and a miscellaneous group. [V] — [SAILR §3.3](https://www.usenix.org/system/files/usenixsecurity24-basque.pdf)
+
 - The problem with patterns, in SAILR's words: "because compiler optimizations create novel graph schemas, there are more graph schemas in real-world binaries than one can reasonably enumerate", so pattern matchers virtualize edges into spurious gotos. Goto-less algorithms "create new control-flow structures that are functionally equivalent … [that] often do not match the source's because they can introduce new or duplicated code". [V] — [SAILR §2](https://www.usenix.org/system/files/usenixsecurity24-basque.pdf)
+
 - SAILR's pipeline runs to a fixed point: region identification (single-entry single-exit regions in reverse topological order, from Dream); schema matching per region (from Phoenix; "when SAILR fails to match a region against any known graph schemas, it will virtualize an edge … replacing the source jump statement with a goto"); region simplification; and deoptimization. Deoptimization search "is goto-guided … we only search the blocks around a goto edge when finding candidates." [V] — [SAILR §4.1.2, §4.2](https://www.usenix.org/system/files/usenixsecurity24-basque.pdf)
+
 - Results on 7,355 functions from 26 Debian packages, whose source has 1,367 gotos:
 
   | Structurer | Gotos | CFG edit distance (mean) | Boolean expressions |
@@ -130,11 +150,17 @@ Dream replaced the schema library with logic. It computes for every node the con
   | rev.ng | 0 | 71.29 | 2,003 |
 
   rev.ng also emitted 166,798 calls against 53,995 in the source, from duplicated code. [V] — [SAILR Table 3](https://www.usenix.org/system/files/usenixsecurity24-basque.pdf)
+
 - Prior structurers were not runnable: Phoenix was never open-sourced, the open-source Dream did not build, and the rev.ng alpha crashed on most coreutils binaries, so SAILR reimplemented all three in the angr decompiler. [V] — [SAILR §8.1](https://www.usenix.org/system/files/usenixsecurity24-basque.pdf)
+
 - Ghidra: `CollapseStructure::collapseInternal` ("Collapse everything until no additional rules apply") tries, for each block in order, `ruleBlockGoto`, `ruleBlockCat`, `ruleBlockProperIf`, `ruleBlockIfElse`, `ruleBlockWhileDo`, `ruleBlockDoWhile`, `ruleBlockInfLoop` and `ruleBlockSwitch`, restarting whenever one applies. `ruleBlockIfNoExit` and `ruleCaseFallthru` run only when nothing else applies. When everything is stuck, `selectGoto` takes the first valid edge from a `likelygoto` list computed by a `TraceDAG` over the innermost loop first. The bad edge is scored by sibling count, terminal exit, distance between branch points and depth, with exits prioritized for removal "middle exit at front, head exit, then tail exit". If no edge can be chosen, it throws "Could not finish collapsing block structure." [V] (fetched source, summarized by the fetch tool) — [Ghidra blockaction.cc](https://raw.githubusercontent.com/NationalSecurityAgency/ghidra/master/Ghidra/Features/Decompiler/src/decompile/cpp/blockaction.cc); class list at [Ghidra Doxygen](https://ghidradocs.com/11.4_PUBLIC/docs/DecompilerDoxygen/html/blockaction_8hh.html) [S]
+
 - The 2025 SoK classifies the systems. Pattern matching with gotos only: Ghidra, Phoenix, radare2, RetDec. Pattern matching with gotos and some code duplication: Hex-Rays, and SAILR with (de)duplication. Pattern-independent without gotos: Dream and dewolf (no code duplication), rev.ng (with code duplication). Pattern-independent with all options including gotos: Binary Ninja. [V] — [SoK Table 1](https://oaklandsok.github.io/papers/behner2025.pdf)
+
 - The SoK's four challenges: which subgraphs are resolvable, how to handle the non-resolvable ones, in what order to resolve them, and practicality. The only four options for a non-resolvable region are "introducing gotos, duplicating code or conditions, and adding structural variables", and "It is practically impossible to determine which option results in the best output for the entire function." On order: "only because a decision is locally optimal does not imply that it also leads to overall optimal function output", and there may be "an exponential number" of candidate regions. [V] — [SoK §4, §4.2, §4.3](https://oaklandsok.github.io/papers/behner2025.pdf)
+
 - On goto use: "there are valid reasons to utilize them, such as exiting an inner loop, but they can significantly aggravate manual analysis". [V] — [SoK §4.2](https://oaklandsok.github.io/papers/behner2025.pdf)
+
 - angr made SAILR its default structurer soon after publication (angr 9.2, 2024). [B]
 
 ### Inferences

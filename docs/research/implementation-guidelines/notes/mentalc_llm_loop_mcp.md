@@ -72,8 +72,11 @@ The `async fn answer` in spec §6.5 is neither needed nor consistent with "no as
   - an *acceptance layer*: the launcher re-checks the same contract from outside after the agent exits, so "a run that slipped through is loudly FAILED".
 
   A fuse (`SPECULA_STOP_GATE_CAP`, default 5) bounds the blocks per run and then writes `FAILED-HOOK-CAP`. "The contract forces an ACCOUNT, never an outcome": an agent that cannot finish writes `BLOCKED.md` — [SPECULA/src/specula/stop_gate.py L1-48](https://github.com/specula-org/Specula/blob/1a86e7e5ca7ff8567dbdadd39bbe2d953c63ed65/src/specula/stop_gate.py)
+
 - Specula's gate is explicitly **fail-open**: "an internal exception, malformed hook input, or missing workspace allows the stop". This is the opposite of Mental's fail-closed rule — same file, L41-45.
+
 - The output contract lists each required file together with the code that consumes it. Each file must be non-empty, and each TLA+ module must parse with SANY before the handoff is accepted — [SPECULA/src/specula/output_contract.py L1-40](https://github.com/specula-org/Specula/blob/1a86e7e5ca7ff8567dbdadd39bbe2d953c63ed65/src/specula/output_contract.py)
+
 - Backends are adapters over agent CLIs: `adapters/claude_code.py` (821 lines), `opencode.py` (235), `pi.py` (93) — [SPECULA/src/specula/adapters/](https://github.com/specula-org/Specula/tree/1a86e7e5ca7ff8567dbdadd39bbe2d953c63ed65/src/specula/adapters)
 
 #### Codex (model calls with a schema-constrained final answer)
@@ -168,7 +171,9 @@ all for 3-4 tools. The real risk of writing it by hand is the spec churn of 2026
 ### Cited Findings
 
 - **rmcp size:** `crates/rmcp/src` is 59,664 lines (largest files: `transport/auth.rs` 10,742, `model.rs` 6,285, `service/client.rs` 2,942); `rmcp-macros` is 1,841 — counted from the clone at [RMCP/crates/rmcp/src](https://github.com/modelcontextprotocol/rust-sdk/tree/c644b75aafa0a437e5d814b5672d82ed6b4899ca/crates/rmcp/src). Tests are 33,648 lines.
+
 - **rmcp dependencies:** `tokio = { version = "1", features = ["sync","macros","rt","time"] }` is a non-optional dependency, alongside `futures`, `tokio-util`, `tracing`, `indexmap`, `sha2`, `chrono` and others. The `server` feature is `["transport-async-rw", "schemars", "dep:pastey", "uuid"]`, and the defaults are `["base64","macros","server"]` — [RMCP/crates/rmcp/Cargo.toml](https://github.com/modelcontextprotocol/rust-sdk/blob/c644b75aafa0a437e5d814b5672d82ed6b4899ca/crates/rmcp/Cargo.toml)
+
 - **Measured dependency weight** (`cargo tree`, crates.io, 2026-11-14):
 
   | Selection | Unique crates |
@@ -178,12 +183,19 @@ all for 3-4 tools. The real risk of writing it by hand is the spec churn of 2026
   | `serde` + `serde_json` + `thiserror` alone | 14 |
 
   — scratchpad dependency probe.
+
 - **rmcp's stdio transport is tokio stdin/stdout.** It runs on Tokio's blocking pool, and "A pending read on tokio::io::Stdin cannot be cancelled … can therefore still leave Tokio runtime shutdown waiting for stdin input or EOF" — [RMCP/crates/rmcp/src/transport/io.rs L1-25](https://github.com/modelcontextprotocol/rust-sdk/blob/c644b75aafa0a437e5d814b5672d82ed6b4899ca/crates/rmcp/src/transport/io.rs)
+
 - **rmcp's tool definition is compact.** `#[tool_router(server_handler)] impl Calculator { #[tool(description=…)] fn sum(&self, Parameters(SumRequest{a,b}): Parameters<SumRequest>) -> String }`, where `SumRequest: Deserialize + JsonSchema`. Serving is `Calculator.serve(stdio()).await?.waiting().await?` under `#[tokio::main]`. Tool handlers may be plain sync `fn` — [RMCP/examples/servers/src/common/calculator.rs](https://github.com/modelcontextprotocol/rust-sdk/blob/c644b75aafa0a437e5d814b5672d82ed6b4899ca/examples/servers/src/common/calculator.rs); [RMCP/examples/servers/src/calculator_stdio.rs](https://github.com/modelcontextprotocol/rust-sdk/blob/c644b75aafa0a437e5d814b5672d82ed6b4899ca/examples/servers/src/calculator_stdio.rs)
+
 - **rmcp input schemas** come from schemars `SchemaSettings::draft2020_12()`, cached per type — [RMCP/crates/rmcp/src/handler/server/common.rs L15-42](https://github.com/modelcontextprotocol/rust-sdk/blob/c644b75aafa0a437e5d814b5672d82ed6b4899ca/crates/rmcp/src/handler/server/common.rs)
+
 - **rmcp supports both eras:** `V_2026_07_28` (LATEST, `NO_INITIALIZE`) and `LATEST_WITH_INITIALIZE = V_2025_11_25`, with discover handling in `service/server.rs` — [RMCP/crates/rmcp/src/model.rs L169-201](https://github.com/modelcontextprotocol/rust-sdk/blob/c644b75aafa0a437e5d814b5672d82ed6b4899ca/crates/rmcp/src/model.rs#L169-L201)
+
 - **rmcp API churn:** 1.0.0 on 2026-03-03, 2.0.0 on 2026-06-27, 3.0.0 on 2026-07-28, 3.10.0 on 2026-11-12 — [RMCP/crates/rmcp/CHANGELOG.md](https://github.com/modelcontextprotocol/rust-sdk/blob/c644b75aafa0a437e5d814b5672d82ed6b4899ca/crates/rmcp/CHANGELOG.md). Codex pins rmcp to a git revision, `=3.5.1` — [CODEX/Cargo.toml L478](https://github.com/openai/codex/blob/e9919f4b4ef9aa4b15af92589c7f44581d1ad26a/codex-rs/Cargo.toml#L478)
+
 - **rmcp quality signal:** a 2026-02-25 self-audit rated rmcp Tier 3, with server conformance at 83.3% (25/30) — [RMCP/conformance/results/2026-02-25-rust-sdk-assessment.md](https://github.com/modelcontextprotocol/rust-sdk/blob/c644b75aafa0a437e5d814b5672d82ed6b4899ca/conformance/results/2026-02-25-rust-sdk-assessment.md). CI now runs `@modelcontextprotocol/conformance` server suites for both 2025-11-25 and 2026-07-28, **over HTTP** (`--url http://127.0.0.1:8001/mcp`) — [RMCP/.github/workflows/conformance.yml L53-67](https://github.com/modelcontextprotocol/rust-sdk/blob/c644b75aafa0a437e5d814b5672d82ed6b4899ca/.github/workflows/conformance.yml)
+
 - **MCP 2026-07-28 made the protocol stateless:**
   - it removed `initialize`/`notifications/initialized` and `ping`;
   - every request carries `_meta["io.modelcontextprotocol/protocolVersion"]` and client capabilities;
@@ -193,8 +205,11 @@ all for 3-4 tools. The real risk of writing it by hand is the spec churn of 2026
   - Sampling, Roots and Logging are deprecated ("integrate directly with LLM provider APIs instead of Sampling").
 
   — [SPEC/docs/specification/2026-07-28/changelog.mdx](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/0175d20f8b2c49e0402c37c37ed39ae2be47277e/docs/specification/2026-07-28/changelog.mdx)
+
 - **The stdio transport rules:** one JSON-RPC message per line with no embedded newlines; stdout carries only MCP messages; stderr is free for logs; the server MUST NOT write requests to stdout; it SHOULD exit when stdin reaches EOF; cancellation is `notifications/cancelled`, after which the server MUST NOT send further messages for that request — [SPEC/docs/specification/2026-07-28/basic/transports/stdio.mdx](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/0175d20f8b2c49e0402c37c37ed39ae2be47277e/docs/specification/2026-07-28/basic/transports/stdio.mdx)
+
 - **Backward compatibility:** a dual-era client probes with `server/discover` and falls back to `initialize` on any non-modern error. A server MAY implement both. A "Legacy client / Dual-era server" pair works because "the server answers `initialize` and serves the client according to the negotiated legacy revision" — [SPEC/docs/specification/2026-07-28/basic/versioning.mdx L126-171](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/0175d20f8b2c49e0402c37c37ed39ae2be47277e/docs/specification/2026-07-28/basic/versioning.mdx)
+
 - **The legacy minimum (2025-11-25):**
   - `initialize` MUST be first;
   - the server echoes the client's protocol version when it supports it, otherwise answers with its latest;
@@ -202,6 +217,7 @@ all for 3-4 tools. The real risk of writing it by hand is the spec churn of 2026
   - `ping` MUST get a prompt empty response.
 
   — [SPEC/docs/specification/2025-11-25/basic/lifecycle.mdx L40-172](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/0175d20f8b2c49e0402c37c37ed39ae2be47277e/docs/specification/2025-11-25/basic/lifecycle.mdx); [SPEC/docs/specification/2025-11-25/basic/utilities/ping.mdx L29](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/0175d20f8b2c49e0402c37c37ed39ae2be47277e/docs/specification/2025-11-25/basic/utilities/ping.mdx)
+
 - **Tool rules:**
   - `tools/list` "MUST NOT vary per-connection or as a side effect of other requests" and SHOULD be deterministic in order;
   - state across calls goes in "explicit, server-minted handles passed as ordinary tool arguments", and an unknown or expired handle should return a tool execution error;
@@ -209,11 +225,13 @@ all for 3-4 tools. The real risk of writing it by hand is the spec churn of 2026
   - unknown tools and malformed requests use JSON-RPC errors (for example `-32602`).
 
   — [SPEC/docs/specification/2026-07-28/server/tools.mdx L60-66, L690-785](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/0175d20f8b2c49e0402c37c37ed39ae2be47277e/docs/specification/2026-07-28/server/tools.mdx)
+
 - **Specula and SysMoBench use Python's `FastMCP` / `mcp.server.Server`.** Specula's `tools/tlc_tools/mcp_server.py` is 18 lines — [SPECULA/tools/tlc_tools/mcp_server.py](https://github.com/specula-org/Specula/blob/1a86e7e5ca7ff8567dbdadd39bbe2d953c63ed65/tools/tlc_tools/mcp_server.py)
 
 ### Inferences
 
 - **A synchronous server is possible and simpler.** The loop: `for line in stdin.lock().lines() { let msg = parse(line); if let Some(resp) = handle(&mut build, msg) { writeln!(out, "{}", resp)?; out.flush()?; } }`, returning on EOF. Processing is sequential, so a `notifications/cancelled` can only be read after the response for that request has already been written. That satisfies "MUST NOT send further messages" trivially. Make the server generic over `BufRead` and `Write`, so tests feed it a transcript in memory.
+
 - **Methods to implement (dual era):**
   - `initialize`: reply `{protocolVersion, capabilities: {tools: {}}, serverInfo, instructions}`;
   - `notifications/initialized`: ignore;
@@ -224,14 +242,18 @@ all for 3-4 tools. The real risk of writing it by hand is the spec churn of 2026
   - any other method gets `-32601`; malformed JSON gets `-32700`; bad params get `-32602`.
 
   Estimate: 250-400 lines plus tests. This figure is mine, not measured.
+
 - **The tool surface follows from "tools/list must not vary":**
   - `mental_task_next()` returns the task, its `task_id` handle and its answer schema in the result text and `structuredContent`;
   - `mental_task_submit(task_id: string, answer: object)`;
   - optionally `mental_build_status()`.
 
   The answer schema cannot be the submit tool's per-task `inputSchema`, because the tool list must stay fixed. So the schema travels inside the task, and mentalc validates on submit. A failed check returns `isError: true` with the repair text, so the agent self-corrects in the same session. An unknown or stale `task_id` returns `isError: true` saying so.
+
 - **The handle model matches Mental's design.** State lives on disk and is keyed by `task_id`. That is exactly what the stateless 2026 spec asks for, unlike SysMoBench's in-memory attempt counter, which a server restart loses.
+
 - **The dependency argument is decisive.** A hand-written server adds 0 crates (serde_json is already needed). rmcp adds about 47 crates and an async runtime, used only by `mentalc mcp`. Wrapping rmcp in `Runtime::block_on` would confine async to one module, but would still bring the whole tree in.
+
 - **How to contain the compliance risk:**
   1. Keep all MCP code in one module with version constants.
   2. Add insta transcript tests for each era built from the spec's own JSON examples: initialize → tools/list → tools/call, discover → tools/call with `_meta`, unknown method, malformed line, EOF exit.
@@ -316,9 +338,13 @@ Specula's fault-injection e2e suite is the closest precedent. It runs the real c
   - the repair count never exceeds N;
   - after N failed repairs the build is `Failed`, never "done with gaps";
   - a stale or duplicate submit is rejected with a clear error and changes nothing.
+
 - **Make crash safety structural, so the property test can pass.** Write each state file to a temp path and `rename` it. Append ledger lines with a single `write_all` of a full line. On reopen, ignore a torn last line (or fail with a clear error), and treat the ledger as the source of truth for which calls happened.
+
 - **Layer 2, the CLI.** A few tests run `env!("CARGO_BIN_EXE_mentalc")` with `std::process::Command` (no `assert_cmd` dependency needed). They run `task next --json`, then `task submit <id> --file answer.json`, and check the exit codes and JSON outputs (insta snapshots) for accepted, repair and failed. Killing the process between commands is free, because every command is a fresh process. That gives Specula's "attach after kill" property by construction.
+
 - **Layer 3, MCP.** `serve(&mut Cursor::new(transcript_jsonl), &mut Vec<u8>)` over a temp build. Snapshot the response lines for each era's transcript: `initialize → tools/list → tools/call next → tools/call submit(bad) → isError repair → submit(good)`, and the discover variant. One test spawns `mentalc mcp` as a subprocess, writes the transcript and closes stdin, then asserts a clean exit on EOF.
+
 - **The CLI and MCP must share a single core function per operation** (`task::next(&Build)`, `task::submit(&mut Build, id, raw)`), so layers 2 and 3 only test the mapping. Mutation testing (cargo-mutants) then concentrates on layer 1.
 
 ### Gaps

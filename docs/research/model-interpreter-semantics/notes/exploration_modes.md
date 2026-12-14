@@ -185,8 +185,11 @@ Every tool surveyed reproduces bugs from (seed or schedule, code version): P `.s
   - if new transitions appear, schedule them by a declared default (run to completion within the lane).
 
   This is DEMi's correspondence problem solved with the checkpoint's semantic IDs.
+
 - **A run is `(model version, binding = assumption set, schedule)`.** Concrete run = full binding plus deterministic default scheduler; symbolic run = partial binding plus default scheduler; exploration = partial or empty binding plus a strategy that emits schedules. Every explored result is stored as a replayable triple, so any exploration hit opens as a normal script.
+
 - **Trace diff.** Align two pomsets by semantic step ID first and by anchor second, then by order within lanes. Report inserted, removed and changed steps (changed `data_out` or state writes), plus the first divergence point. "Fix check" = the same schedule on the new model: either the invariant violation disappears, the schedule becomes infeasible (a guard or lock now blocks it), or it diverges earlier.
+
 - **Store a checkpoint of the configuration every N steps** so step-back is "restore checkpoint plus replay ≤N steps" (rr-style). This follows from determinism; rr does the equivalent for real processes — [rr](https://rr-project.org/).
 
 ### Gaps

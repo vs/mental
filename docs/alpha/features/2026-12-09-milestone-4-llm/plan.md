@@ -68,6 +68,7 @@ Dependencies:
   - change `model/src/record/mechanical.rs` (`PredicateFrom`), `extract/src/mechanical.rs` (the `raises` pass after moves; predicate IDs asserted unique), `extract/src/mechanical/behaviors.rs`, `extract/src/mechanical/behaviors/tests.rs` and `extract/src/checks/structure.rs` (a `raises` or `turns` predicate's `node` is checked too);
   - change the reference `examples/report-jobs/model/predicate.jsonl`, `behavior.jsonl` and `anchors.jsonl`, and report-jobs-java's three, which the same stage 3 tests read;
   - change `docs/specification/08-mechanical-model.md` (8.3), `docs/glossary.md` (Predicate, Decides) and `CHANGELOG.md`.
+
 - Interfaces: produces two new variants:
   - `PredicateFrom::Raises { node: Id, exception: External }`, serialized `{"raises":{"node":…,"exception":{…}}}`;
   - `PredicateFrom::Turns(Id)`, serialized `{"turns":"<loop node id>"}`.
@@ -77,6 +78,7 @@ Dependencies:
   - `<service>/pred:<loop obligation slug>-turns`.
 
   Only effect nodes get `raises` predicates, not call nodes (8.3's `shortcut:`). When one handler sits behind two entries, each predicate is one record: `from.node` names the node of the lowest-ID behavior, and every twin's node decides it.
+
 - Steps:
   1. Write the unit tests in `extract/src/mechanical/behaviors/tests.rs`, with the `derived(lines)` fixture:
      - `an_exception_edge_out_of_an_effect_gets_a_raises_predicate_its_node_decides`, both when a handler catches it and when it leaves the behavior;
@@ -86,7 +88,9 @@ Dependencies:
      - `a_raise_statement_is_no_raises_predicate`: `EdgeWhen::Raise` is an exit, not a fork.
 
      Run `cargo test -p mental-extract`. Expected: fails, no such variants.
+
   2. Add the variants in `model/src/record/mechanical.rs`. Create the `turns` predicates where loops get their `iterate`/`done` edges (behaviors.rs:~556), and the `raises` predicates in a pass after moves in `mechanical.rs`, not in `raises(node, raised)`: `create_report`'s `IntegrityError` edge exists only once moves have run. Both go through `predicate(id, from, fact)`.
+
   3. Update the hand-written reference by hand, from the code, not from a run (a script read the reference's own hand-written edges and loop nodes; no `mentalc` run fed it). Add 6 `raises` predicates:
      - `OperationalError` out of each of the three `.delay` calls;
      - `IntegrityError` out of `create_report`'s commit;
@@ -98,7 +102,9 @@ Dependencies:
      - `loop-for-report-in-stuck-0` and `-1` in the worker's `requeue_stuck`.
 
      That makes 25 predicates in all. Add the new IDs to the deciding nodes' `decides`.
+
   4. Run `cargo test -p mental-extract && RUN_SLOW_TESTS=1 cargo test -p mental-mentalc --test report_jobs r1_report_jobs_builds_to_its_reference`. Expected: passes.
+
   5. Update 8.3 (the two new `from` forms), the glossary and a CHANGELOG line. Commit by the commit skill.
 
 ## Task 3: `Guard`
@@ -106,10 +112,12 @@ Dependencies:
 `feat(model): Parse and print guards in one canonical form`
 
 - Files: create `model/src/guard.rs` and `model/src/guard/tests.rs`; change `model/src/lib.rs` (export) and `docs/guidelines/model.md` (M17 names the type `Guard`; M16: a guard error holds a position and what was expected, not the input text).
+
 - Interfaces: produces the following, with `Display` as the canonical text:
   - `pub enum Guard { Pred(Id), Not(Box<Guard>), And(Vec<Guard>), Or(Vec<Guard>) }`;
   - `impl FromStr for Guard { type Err = GuardError; }`;
   - `pub enum GuardError { Syntax { position: usize, expected: &'static str }, NotCanonical { canonical: String }, Id { position: usize, source: IdError } }`.
+
 - Canonical form:
   - `&` binds tighter than `|`;
   - `And` and `Or` hold two or more operands, flattened, in the order written;
@@ -121,6 +129,7 @@ Dependencies:
   - no leading or trailing space.
 
   An operand is a maximal run of characters other than `!&|()` and whitespace, parsed with `Id::parse`. Whether the ID is a predicate of the behavior is the checks' job (Task 5). The empty string is not a guard: the otherwise case has none.
+
 - Steps:
   1. Write the tests in `model/src/guard/tests.rs`, each named with its requirement `f3_`:
      - `f3_the_glossary_example_round_trips`: the guard text in docs/glossary.md:136;
@@ -133,8 +142,11 @@ Dependencies:
      - properties `f3_random_bytes_never_panic` and `f3_a_token_text_is_accepted_only_when_it_prints_back_the_same`.
 
      Run `cargo test -p mental-model guard`. Expected: fails, no module.
+
   2. Write the module: a recursive-descent parser, `Display`, and the canonical check by comparing `to_string()` with the input.
+
   3. Run `cargo test -p mental-model`. Expected: passes.
+
   4. Update M17 in `docs/guidelines/model.md`. Commit by the commit skill.
 
 ## Task 4: Names, summaries and terms in the records
@@ -161,8 +173,11 @@ Dependencies:
      - `case_and_term_ids_parse_and_name_their_parent` in `id/tests.rs`.
 
      Run `cargo test -p mental-model`. Expected: fails.
+
   2. Add the types and fields, and bump `FORMAT_VERSION`.
+
   3. Run `cargo test --workspace`, then update the format snapshots. Stored packs move from `3-g` to `4-g`, since the pack path carries `FORMAT_VERSION`. Expected: passes.
+
   4. Update 7.2 (the new kinds), 7.4 (the fields; `characteristic` moves to stage 5) and the glossary. Commit by the commit skill.
 
 ## Task 5: Reach conditions and the summary checks
@@ -172,11 +187,13 @@ Dependencies:
 - Files:
   - create `mentalc/src/stage4.rs` (module root, `#[cfg(test)] mod tests;` where needed), `mentalc/src/stage4/checks.rs`, `mentalc/src/stage4/checks/reach.rs` and `mentalc/src/stage4/checks/tests.rs`;
   - change `Cargo.toml`, `mentalc/Cargo.toml`, `docs/alpha/dependencies.md`, `docs/guidelines/model.md` (M18 replaced by BDD reach conditions; M23's brute-force oracle stays as the property test's oracle), `docs/guidelines/mentalc.md` (the dependency allowlist), `docs/guidelines/README.md` (an exception in G16 for the `rand` 0.8 that `biodivine-lib-bdd` pulls in), and `docs/specification/09-llm.md` (9.2 gets the checks table, the witness rule and the order of `raises` edges).
+
 - Interfaces: produces:
   - `pub(crate) struct Reach` with `pub(crate) fn new(behavior: &Behavior, predicates: &[&Predicate]) -> Reach`, giving `reach(node) -> &Bdd`, `feasible() -> &Bdd`, `exits() -> &BTreeMap<Leaving, Bdd>` (each way of leaving), `guard(&Guard) -> Result<Bdd, &Id>` and `witness(&Bdd) -> Assignment`;
   - `pub(crate) struct Assignment(pub BTreeMap<String, bool>)` with a `Display` of `id=true, id=false`; the keys are strings, since a `raises` edge with no predicate gets a hidden variable with no ID;
   - `pub struct Failure { pub check: Check, pub case: Option<Id>, pub message: String }` with `pub enum Check { GuardAlgebra, Witness, Agreement, Coverage, Ids }`; Task 6 adds `Vocabulary` and `Names`, Task 8 `Schema`;
   - `pub(crate) fn check_summary(behavior: &Behavior, predicates: &[&Predicate], answer: &SummaryAnswer) -> Result<Vec<SummaryCase>, Vec<Failure>>`, returning the checked cases (the caller computes `Summary.call`), where `SummaryAnswer` comes from Task 7. Task 5 defines it in `stage4/answer.rs` with only the fields this check reads: `cases: Vec<CaseAnswer { name: String, guard: String, reaches: Vec<String> }>`.
+
 - The walk, done once per behavior:
   - one BDD variable per predicate of the behavior, in ID order;
   - a condition's true edge is taken under p and its false edge under ¬p;
@@ -187,6 +204,7 @@ Dependencies:
   - `feasible` is the OR of `reach` over the exit nodes, `to: None` included; each way of leaving through `to: None` (a return, a raise, each `raises` exception) is an exit of its own, so Agreement never lets one case merge paths that leave differently.
 
   Two rules differ from the spec's table as approved: Agreement covers call nodes as well as effects and exits, since a call carries its callee's effects; and Coverage exempts a node no feasible path reaches, since listing it would fail Agreement (9.2; the spec's Decisions).
+
 - Steps:
   1. Write the table test `each_wrong_summary_fails_its_check_with_an_assignment` over the reference behaviors loaded with `jsonl::read` from `examples/report-jobs/model/` (after Task 2). One row each:
      - a gap (GuardAlgebra);
@@ -208,8 +226,11 @@ Dependencies:
      - property `a_summary_from_the_full_partition_of_paths_always_passes`: proptest builds random small behaviors of at most 6 predicates, loops and effects with two `raises` edges included, makes one case per distinct path signature, and the brute-force 2^n oracle (M23) agrees with the BDD on `feasible`.
 
      Run `cargo test -p mental-mentalc stage4`. Expected: fails, no module.
+
   2. Write `Reach::new` (biodivine-lib-bdd's `BddVariableSet` and `Bdd`) and `check_summary`, applying the checks table of the spec's Design. The otherwise case stands for `feasible ∧ ¬(g₁ ∨ … ∨ gₖ)`.
+
   3. Run `cargo test -p mental-mentalc && cargo machete`. Expected: passes.
+
   4. Update the docs listed above. Commit by the commit skill.
 
 ## Task 6: The term and name checks
@@ -234,8 +255,11 @@ Dependencies:
      - `the_reference_names_and_terms_pass`.
 
      Run `cargo test -p mental-mentalc stage4::checks`. Expected: fails.
+
   2. Write the functions. Words are the `-`-separated parts of `slugify` output, and a phrase is a term's or a code name's slug (of a store, a field by its state variable's slug, or a port). A name says a phrase when the phrase's words stand in a row in the name's slug; a phrase is checked only when some record's footprint holds it, and then the record's footprint must hold it. Checking each word on its own, as first planned, failed good names ("Look at a report" on `at`).
+
   3. Run `cargo test -p mental-mentalc`. Expected: passes.
+
   4. Commit by the commit skill.
 
 ## Task 7: Tasks, prompts and answer schemas
@@ -247,24 +271,31 @@ Dependencies:
   - change `Cargo.toml`, `mentalc/Cargo.toml`, `docs/alpha/dependencies.md` and `docs/guidelines/mentalc.md` (C7 and C8 kept; C25's snapshots; the layout block says `mentalc/src/stage4/`).
 - Interfaces: produces:
   - `pub enum Role { Vocabulary, Name, Summarize, Repair }`;
+
   - `pub struct Task { pub role: Role, pub subject: Vec<Id>, pub prefix: String, pub slice: String, pub schema: serde_json::Value, pub key: String, pub model: &'static str, pub effort: &'static str, pub tries: usize }`. `subject` is the system for the vocabulary, the record IDs for names, and the behavior for a summary. `tries` (added in Task 15) counts the unit's failed tries before the task, and `hash()` covers role, prefix, slice and `tries`, so each try is a task of its own; `unit_role()` and `about()` name the unit a repair is about.
+
   - `prefix` is the stable part: the system prompt, the template, the glossary slice and the schema text. `slice` is the unit.
+
   - `key`, per the spec's cache section, blake3 over length-prefixed parts:
     - a summary: `role ‖ prefix ‖ slice`, model and effort excluded; the anchors a task shows drop their `lines`, so a one-line edit elsewhere in a file does not re-key a summary;
     - a name: `"name" ‖ record id`; a task packing several records hashes `"name"` and each ID, which for one record is the per-name key;
     - the vocabulary: `"vocabulary" ‖ system id`.
+
   - A repair is its unit's `Task` with role `Repair` and a new slice (the unit's slice, `repair.md`, the failed answer and its failures); its key, prefix, schema, model and effort stay the unit's, so its accepted items go under the unit's key.
+
   - The answer types, with `#[derive(Deserialize, JsonSchema)]` and `deny_unknown_fields`:
     - `VocabularyAnswer { terms: Vec<TermAnswer { term, sense, path, quote }> }`;
     - `NamesAnswer { names: Vec<NameAnswer { id, text }> }`;
     - `SummaryAnswer { cases: Vec<CaseAnswer { name, guard, reaches }> }`.
 
     A repair uses its role's schema.
+
   - `pub(crate) fn schema<T: JsonSchema>() -> serde_json::Value`, a draft-07 transform that:
     - rejects numeric and length keywords and integer types;
     - marks every property required;
     - sets `additionalProperties: false`;
     - turns `oneOf` into `anyOf`.
+
   - one render function per role: `render_vocabulary(system, derived, files, readme, kept)`, `render_names(records, derived, terms)`, `render_summary(behavior, derived, terms)` and `render_repair(unit, answer, failures)`, and `template(role) -> Template` for the ledger. The vocabulary's slice is the README, the entry points (routes among them), the stored classes with their fields and anchors, and each source file one of those anchors stands in, whole, so a term can quote any of its lines; `kept` (Task 11) lists the kept terms. A summary's slice has no callee summaries until a fixture calls between handlers. The glossary lines in a prefix are `word: sense`, so a moved anchor does not re-key summaries. `schema` also refuses maps and optional maps.
 - Steps:
   1. Write the tests:
@@ -277,8 +308,11 @@ Dependencies:
      - the schema transform's refusals, one test each: a length bound, a numeric bound, a recursive type, a map, an optional map, an integer, an optional integer.
 
      Run `cargo test -p mental-mentalc stage4`. Expected: fails.
+
   2. Write the types, the transform, the templates (`include_str!`) and `render`. Templates state the guard grammar, the otherwise case's empty guard, and that every ID must come from the slice.
+
   3. Run `cargo test -p mental-mentalc` and review the snapshots with `cargo insta review`. Expected: passes.
+
   4. Update 9.1 (three tasks, summaries without input classes, group to milestone 6) and 14.2's rows (milestone 4's tasks; characteristics in milestone 5; group in milestone 6). Commit by the commit skill.
 
 ## Task 8: The stage 4 state machine
@@ -308,8 +342,11 @@ Dependencies:
      - the bugs a driver could make, each a panic: `finishing_before_the_last_round_is_a_bug`, `an_answer_to_a_unit_already_accepted_is_a_bug`, `a_name_task_before_the_vocabulary_is_a_bug`.
 
      Run `cargo test -p mental-mentalc stage4`. Expected: fails.
+
   2. Write `Stage4`. The state is the set of open units with their attempt counts and the accepted items. A name's unit is its record. `finish` orders the maps by ID. A first draft that kept the terms of a failed vocabulary within one build was deleted in review (it burned tries for no checked gain); the kept terms of an earlier build came in Task 11. Guideline C3 (plan and apply) was folded into C4, which this design contradicted.
+
   3. Run `cargo test -p mental-mentalc`. Expected: passes.
+
   4. Update the docs listed above, and add the three codes to 9.2. Commit by the commit skill.
 
 ## Task 9: The cache and the ledger
@@ -319,6 +356,7 @@ Dependencies:
 - Files: create `mentalc/src/cache.rs`, `mentalc/src/cache/tests.rs`, `mentalc/src/ledger.rs` and `mentalc/src/ledger/tests.rs`; change `docs/specification/09-llm.md` (9.4: summaries keyed by content minus model and effort; names and terms by record ID) and `docs/guidelines/mentalc.md` (C12: the spec's key; C13: a corrupt entry is exit 2, not a miss; C15 kept).
 - Interfaces: produces:
   - `pub fn canonical(answer: &serde_json::Value) -> (String, String)`, returning `(canonical JSON, blake3 hex)`.
+
   - `pub struct Cache`, with `pub fn open(mental: &Path) -> Cache` and:
     - `get(&self, key: &str) -> Result<Option<serde_json::Value>, CacheError>`;
     - `put(&self, key: &str, answer: &serde_json::Value) -> Result<String, CacheError>`, which returns the answer hash;
@@ -326,9 +364,13 @@ Dependencies:
     - `answer(&self, hash: &str) -> Result<serde_json::Value, CacheError>` (added in Task 15), which reads a kept answer a ledger line names.
 
     An answer is stored once at `.mental/answers/<hash>.json`. The entry `.mental/cache/<key>.json` holds `{"answer":"<hash>"}`. Each write goes to a temp file in the same directory, synced to the disk, then a rename; a failed write removes its temp file. `CacheError` is `Unusable` (an entry that does not read, or names an answer missing or no longer hashing to its name), `Lost` (an answer a ledger line names that does not read, Task 15) or `Unwritable`.
+
   - `pub struct Ledger`, with `pub fn open(mental: &Path) -> Result<Ledger, LedgerError>`, which reads the lines and fails on a torn last line, `pub fn lines(&self) -> &[Line]`, and `pub fn append(&mut self, line: &Line) -> Result<(), LedgerError>`, one `write_all` per line, then `sync_data`; it asserts a finite `cost_usd`, since NaN would write `null` and read back as a torn line.
+
   - `pub struct Line { role, backend, model, model_known_by: "reported" | "requested", template: {name, version, hash}, task: String, units: Vec<String>, answer: Option<String>, items: Vec<{key, answer}>, records: Vec<Id>, checks: Vec<{check, failure}>, tokens: {input, cached, output}, cost_usd: f64 }`. `units` lists the key of each unit the call asked, so a packed call counts a try for each; `items` gives each accepted item's key and the hash of its own part, so a split name's `call` names a hash the ledger holds (F13); `checks` lists failures only (`passed` was dropped in Task 11, as `accept` returns only failures); `task` is the hash of the task as asked (Task 15; the field held the unit key until then).
+
   - No `attempts` method: Task 9 wrote one, and Task 11 deleted it for one try counter per build in `Stage4`; under `agent` (Task 15) tries are read from `lines()`.
+
   - `CacheError` and `LedgerError` name the path and the fix: "delete `<path>` and build again" for a cache entry; for the ledger, "remove that line", since deleting the ledger loses the audit and the try counts.
 - Steps:
   1. Write the tests:
@@ -342,8 +384,11 @@ Dependencies:
      - `append_writes_one_whole_line`, `a_failed_append_is_an_error_naming_the_ledger`, `a_failed_sync_is_an_error_naming_the_ledger` (a symlink to `/dev/null`, unix only) and `a_cost_that_is_not_a_number_is_a_bug`.
 
      Run `cargo test -p mental-mentalc cache ledger`. Expected: fails.
+
   2. Write both modules (their Exceptions rows exist).
+
   3. Run `cargo test -p mental-mentalc && cargo clippy --all-targets --no-deps -- -D warnings`. Expected: passes.
+
   4. Update the docs listed above. Commit by the commit skill.
 
 ## Task 10: Report-jobs' stage 4 reference and answers
@@ -359,8 +404,11 @@ Dependencies:
      - 6 summaries, each case's `reaches` written from the behavior graph.
 
      Then write the expected records, in the reference model, apart from `answers.jsonl`. A record's `call` is the canonical hash of its answer. The names and summaries are the same text as the answers, so the test proves that the pipeline reproduces the files, not that the names are good.
+
   2. Write `r5_the_reference_answers_pass_and_give_the_reference_records` in `mentalc/src/stage4/tests.rs`. It loads the reference stage 3 JSONL and `answers.jsonl`, answers each round of `Stage4` from the file, and asserts that `finish` returns names, summaries and terms equal to the reference records. Run `cargo test -p mental-mentalc stage4`. Expected: passes. A mismatch is fixed by reading the code again, or, for a bug, at its root with a test.
+
   3. Run `cargo test -p mental-model --test reference`. Expected: passes.
+
   4. Commit by the commit skill.
 
 ## Task 11: The round driver, `replay`, and the CLI
@@ -374,8 +422,11 @@ Dependencies:
   - change `CONTRIBUTING.md` (Exceptions: `mentalc/src/backend/replay.rs`, `clippy::disallowed_methods`, reads the replay file), `docs/specification.md` (4.1: `--llm` and `--offline`), `docs/specification/09-llm.md` (9.3: `replay` split from `--offline`; packing is transport), `docs/guidelines/mentalc.md` (C20 and C24: a replay file keyed by role and subject; the layout block) and `CHANGELOG.md`.
 - Interfaces: consumes `Stage4` (Task 8), `Cache` and `Ledger` (Task 9), and the replay line format and `answers.jsonl` (Task 10). Produces:
   - `pub trait Backend { fn name(&self) -> &'static str; fn pack(&self) -> usize { 1 } fn answer(&mut self, round: &[Task]) -> (Vec<Attempt>, Result<(), BackendError>); }`, in the form Task 13 gave it: Task 11 wrote `answer` as `Result<Vec<Attempt>, BackendError>`, which threw away the calls a round made before an error; `pack` is how many names the backend asks in one call;
+
   - `pub struct Attempt { pub task: String, pub outcome: Outcome, pub tokens: Tokens, pub cost_usd: f64, pub model: Option<String> }`, `task` being the task's key and `model` `None` when the backend did not report one (the ledger then says `requested`), with `pub enum Outcome { Answered(serde_json::Value), Failed(String) }`;
+
   - `pub struct BackendError(pub String)`, whose message names the fix;
+
   - `pub fn rounds::run<'b, B: DerefMut<Target = dyn Backend + 'b>>(stage: Stage4, open_backend: Option<impl FnOnce() -> Result<B, BackendError>>, cache: &Cache, ledger: &mut Ledger) -> anyhow::Result<Ran>`, with `pub struct Ran { pub outcome: Result<Finished, Vec<Diagnostic>>, pub asked: Asked }`, `Asked` holding the counts of the stage 4 line. `open_backend` is `None` under `--offline`, and is called at the first task the cache cannot settle (the lazy open came in Task 13; Task 11 took `backend: &mut dyn Backend, offline: bool`). It is public so `tests/stage4.rs` drives it from the reference JSONL with a scripted backend.
 
     Per round, per task:
@@ -383,12 +434,19 @@ Dependencies:
     - misses go to the backend, or are exit 2 under `offline`;
     - attempts are matched to the round's tasks in order; each answered attempt is kept (`Cache::keep`), appends a ledger line, then `put`s each accepted item; the attempts before a `BackendError` are recorded before exit 2.
     - One try counter, `Stage4`'s, counts per build; `Ledger::attempts` is deleted.
+
   - `pub struct Replay`, with `Replay::open(path) -> Result<Replay, BackendError>`. It reads Task 10's line format, and a miss is a `BackendError` naming the role, the subject and the file.
+
   - `pub enum Llm { Agent, Driven(Driven) }` with `pub enum Driven { AgentCli, Api, Replay(PathBuf) }`, parsed from `--llm`, default `agent-cli` (Task 11 wrote one flat enum; Task 15 split out the backends `build` drives). `Build { json: bool, llm: Llm, offline: bool }`.
+
   - `pub struct Env { pub home: PathBuf, pub path: Option<OsString>, pub api_key: Option<String> }`, and `run(cli: &Cli, dir: &Path, env: &Env, input: &mut dyn Read, out: &mut dyn Write)`, `input` being stdin for `task submit` (added in Task 15). Every caller is migrated, and the `home` parameter is removed.
+
   - `build::build` returns `Built` with `stage_three: Option<StageThree>` (the system, stage 3 and the files). `pub(crate) fn Built::finish(&mut self, stage_four: Result<Finished, Vec<Diagnostic>>)` renders the 8 stage 3 files with names and summaries, and writes `model/term.jsonl`, the terms' anchors and the warnings. With `Err`, it writes the stage 3 files bare, removes `term.jsonl` and adds the diagnostics. A stage 3 with nothing to name asks nothing and writes an empty `term.jsonl`.
+
   - The stage 4 line printed after the stage 3 line: `stage 4: tasks N, from the cache N, calls N, repairs N, tokens N, cost $X.XX`; `repairs` counts every call after a unit's first, a retry after a refusal included.
+
   - Kept terms (the spec's Design): a cached vocabulary that fails its recheck keeps the terms whose anchors hold, shown to the vocabulary task in a `<kept-terms>` block (`prompts.lock` bumped), which asks only for additions. When the additions fail their last try, the kept terms alone are accepted and cached, with the new warning `Code::TermAdditionUnchecked` (`term-addition-unchecked`, exit 0) naming the cache entry to delete to ask for more (the spec's Decisions).
+
   - Until Tasks 13 to 15, `agent-cli`, `agent` and `api` return a `BackendError` naming the task that builds them, under `shortcut:` notes; `api` checks `ANTHROPIC_API_KEY` first. That is wiring, and Tasks 13 to 15 replace it.
 - Steps:
   1. Write `mentalc/tests/stage4.rs` with a scripted `Backend` that serves answers per (role, subject) from a list, and can fail chosen attempts:
@@ -407,9 +465,13 @@ Dependencies:
      In `mentalc/tests/cli.rs`: `a_cached_answer_failing_on_changed_code_is_noted_and_asked_again`, `a_summary_failing_four_times_writes_stage_three_bare_and_no_terms`, `a_readme_that_is_not_utf8_fails_the_tool_at_stage_4` and `a_readme_that_is_not_utf8_leaves_stage_1_its_diagnostics`. In `mentalc/src/stage4/tests.rs`, for kept terms: `four_failing_additions_settle_the_vocabulary_on_its_kept_terms`, `a_refused_last_try_settles_the_vocabulary_on_its_kept_terms`, `a_cached_answer_that_fails_counts_no_try`, and from the checkpoint review `a_whole_vocabulary_that_fixes_a_kept_vocabulary_is_accepted_whole` and `a_term_with_a_kept_terms_id_and_other_words_fails_the_vocabulary_check`.
 
      Run `cargo test -p mental-mentalc --test stage4`. Expected: fails.
+
   2. Write `Backend`, `Replay`, `rounds::run`, the `build.rs` split, `Env` in `main.rs` (reads `PATH` and `ANTHROPIC_API_KEY`), and the CLI flags. In `lib.rs::run`, stage 4 runs only when stage 3 found no error. Exit 2 writes nothing. Exit 1 from `finish` writes the stage 3 files bare.
+
   3. Write `r5_report_jobs_summaries_pass_their_checks` in `mentalc/tests/report_jobs.rs`: `build --llm replay=answers.jsonl` gives model files equal to the reference, with exit 0. Update `r4_report_jobs_builds_with_no_llm_and_nothing_run` to pass `--llm replay=…` under an empty environment and `PATH=""`; it still predicts the four findings. Make every other report-jobs build pass `--llm replay=…`.
+
   4. Run `cargo test -p mental-mentalc && cargo clippy --all-targets --no-deps -- -D warnings && RUN_SLOW_TESTS=1 cargo test -p mental-mentalc --test report_jobs`. Expected: passes.
+
   5. Update the docs listed above. Commit by the commit skill.
 
 ## Task 12: The k-th call fails
@@ -426,7 +488,9 @@ Dependencies:
      - answered with its round, then a `BackendError` (a results line that does not read): every answer is recorded, and a rerun asks only what follows.
 
      Each case checks that every cache entry has its ledger line. The plan asked only that each build succeed, end in exit 1 with the bare files, or end in exit 2 with the files untouched; review found that let a refused call skip its ledger line, so each case now asserts its own outcome. The last two cases came with Task 14.
+
   2. Run `cargo test -p mental-mentalc --test stage4 r5_every`. Expected: passes. If it fails, fix the root cause in `rounds.rs` in this commit, with a test of its own.
+
   3. Commit by the commit skill.
 
 ## Task 13: The `agent-cli` backend
@@ -462,8 +526,11 @@ Dependencies:
      - in `mentalc/tests/stage4.rs`: `a_packed_call_missing_a_name_repairs_only_that_name` and `an_extra_id_in_a_packed_call_fails_visibly_and_repairs_nothing`.
 
      Run `cargo test -p mental-mentalc --test agent_cli`. Expected: fails.
+
   2. Write `AgentCli`, and replace Task 11's wiring error for `agent-cli`.
+
   3. Run `cargo test -p mental-mentalc`. Expected: passes.
+
   4. Update the docs listed above. Commit by the commit skill.
 
 ## Task 14: The `api` backend
@@ -508,8 +575,11 @@ Dependencies:
      No CLI test drives `--llm api` against the local server, as `lib.rs` fixes `base`; the CLI keeps `r9_api_without_a_key_exits_2_naming_anthropic_api_key` and `an_api_key_that_is_not_utf8_exits_2_naming_it`.
 
      Run `cargo test -p mental-mentalc --test api`. Expected: fails.
+
   2. Write `Api`, and replace Task 11's wiring error for `api`.
+
   3. Run `cargo test -p mental-mentalc && cargo machete`. Expected: passes.
+
   4. Update the docs listed above. Commit by the commit skill.
 
 ## Task 15: The `agent` backend: `task next` and `task submit`
@@ -537,8 +607,11 @@ Dependencies:
      - in `mentalc/tests/report_jobs.rs`, under `RUN_SLOW_TESTS`: `f11_report_jobs_answers_submitted_one_by_one_build_as_replay`, which compares the whole `.mental/` cache too.
 
      Run `cargo test -p mental-mentalc --test agent`. Expected: fails.
+
   2. Write the two commands and the `agent` build path. The state lives only in the cache and the ledger.
+
   3. Run `cargo test -p mental-mentalc`. Expected: passes.
+
   4. Update the docs listed above. Commit by the commit skill.
 
 ## Task 16: The live determinism test

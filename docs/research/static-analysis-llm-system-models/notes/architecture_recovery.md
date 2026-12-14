@@ -149,7 +149,9 @@ Tooling for IaC graphs exists, but it is fragmented and mostly shows resource-de
   | Cloud load balancers | Terraform `aws_lb_listener`/`aws_lb_target_group`, or GCP forwarding rules |
 
   Render engines first: `helm template`, `kustomize build`, `terraform plan -json` / `terraform show -json`. Then parse the resolved output, not raw templates.
+
 - The kernel-level hops (iptables DNAT, veth, bridge) are not written in any repo. They come from Docker and Kubernetes semantics, so they belong in platform behavior packs marked `assumed`. This matches checkpoint-01's "kernel is the floor".
+
 - EDMM and TOSCA are a useful prior-art vocabulary for our physical-facet types (Compute, Container, SoftwareComponent, hostedOn and connectsTo relations). Reusing their relationship types eases interop.
 
 ### Gaps

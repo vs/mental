@@ -12,16 +12,16 @@
 run_auto_install = false
 
 [tools]
-jactionlint = "2.5.0"
-"github:betterleaks/betterleaks" = "1.10.0"
-osv-scanner = "2.7.0"
-typos = "1.52.0"
-rumdl = "0.3.2"
+jactionlint = "2.7.1"
+"github:betterleaks/betterleaks" = "1.10.1"
+osv-scanner = "2.7.1"
+typos = "1.53.0"
+rumdl = "0.4.2"
 lychee = "0.24.2"
-"github:agent-sh/agnix" = "0.61.0"
+"github:agent-sh/agnix" = "0.66.1"
 "cargo:cargo-insta" = "1.49.0"
-uv = "0.13.13"
-"pipx:diff-cover" = "11.0.1"
+uv = "0.13.15"
+"pipx:diff-cover" = "12.0.0"
 
 [tasks]
 

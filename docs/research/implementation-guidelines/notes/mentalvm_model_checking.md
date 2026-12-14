@@ -42,8 +42,11 @@ Stateright's three-method `Model` trait is already Mental's `enabled`/`fire` pai
   - `next_u64() -> u64`
 
   DFS, PCT, random, round-robin, replay and the nondeterminism checker all implement it. Returning `None` ends the execution. — [SH shuttle-engine/src/scheduler/mod.rs L75-L100](https://github.com/awslabs/shuttle/blob/72bdbdb612c2311905c84bbc73d59f12a5b17e43/shuttle-engine/src/scheduler/mod.rs#L75-L100)
+
 - P's `ISchedulingStrategy` splits the choice point into three methods: `GetNextOperation`, `GetNextBooleanChoice` and `GetNextIntegerChoice`, plus iteration control (`PrepareForNextIteration`, `HasReachedMaxSchedulingSteps`, `IsFair`). — [P Src/PChecker/CheckerCore/SystematicTesting/Strategies/ISchedulingStrategy.cs](https://github.com/p-org/P/blob/260da928f67569ca7a8c0039a02d0bad7cde6096/Src/PChecker/CheckerCore/SystematicTesting/Strategies/ISchedulingStrategy.cs)
+
 - Because of that split, P's exhaustive DFS keeps three parallel stacks (`ScheduleStack`, `BoolNondetStack`, `IntNondetStack`) with two indices. Backtracking has to coordinate them. — [P …/Strategies/Exhaustive/DFSStrategy.cs L27-L49, L209-L230](https://github.com/p-org/P/blob/260da928f67569ca7a8c0039a02d0bad7cde6096/Src/PChecker/CheckerCore/SystematicTesting/Strategies/Exhaustive/DFSStrategy.cs)
+
 - Stateright's simulation strategy takes a `Chooser` trait. It is built with `new_state(seed)` and has `choose_initial_state` and `choose_action(&mut state, &M::State, &[Action]) -> usize`, so random search is just "pick an index from the action list". — [SR src/checker/simulation.rs L22-L39](https://github.com/stateright/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/checker/simulation.rs#L22-L39)
 
 #### Schedule representation
@@ -58,13 +61,16 @@ Stateright's three-method `Model` trait is already Mental's `enabled`/`fire` pai
 #### Replay
 
 - Shuttle's `ReplayScheduler::next_task` panics with "schedule ended early" or "scheduled task is not runnable, expected to run {next:?}, but choices were {runnable:?}" unless `allow_incomplete` is set. — [SH shuttle-schedulers/src/replay.rs L82, L122](https://github.com/awslabs/shuttle/blob/72bdbdb612c2311905c84bbc73d59f12a5b17e43/shuttle-schedulers/src/replay.rs)
+
 - Shuttle's replay can also take a `target_clock`. It then skips schedule steps that are not causally before the failure, which is a causal slice of the witness. — [SH shuttle-schedulers/src/replay.rs L64-L115](https://github.com/awslabs/shuttle/blob/72bdbdb612c2311905c84bbc73d59f12a5b17e43/shuttle-schedulers/src/replay.rs#L64-L115)
+
 - P's `ReplayStrategy` names its failure modes:
   - "Trace is not reproducible: execution is longer than trace."
   - "… next step is not a scheduling choice."
   - "… cannot detect id '…'."
 
   — [P …/Strategies/Special/ReplayStrategy.cs L93-L107](https://github.com/p-org/P/blob/260da928f67569ca7a8c0039a02d0bad7cde6096/Src/PChecker/CheckerCore/SystematicTesting/Strategies/Special/ReplayStrategy.cs#L93-L107)
+
 - P's replay takes an optional `SuffixStrategy`. On the first mismatch it sets `IsReplaying = false` and hands control to that strategy, so it replays a prefix and then keeps exploring. — [P …/Strategies/Special/ReplayStrategy.cs](https://github.com/p-org/P/blob/260da928f67569ca7a8c0039a02d0bad7cde6096/Src/PChecker/CheckerCore/SystematicTesting/Strategies/Special/ReplayStrategy.cs)
 
 #### P semantics for unhandled events
@@ -94,8 +100,11 @@ Stateright's three-method `Model` trait is already Mental's `enabled`/`fire` pai
   ```
 
   This is Stateright's trait as free functions over data, with Shuttle's chooser shape. Bool and int choices fold into `Choice::Data`, which avoids P's three parallel DFS stacks.
+
 - **One `Choice` enum.** One enum, one `Vec<Choice>` schedule and one DFS stack is the smallest design that still names every kind of nondeterminism. Shuttle's `Random` step that stores no value does not suit Mental, because a `data` value must survive a model change. Store values, as P does.
+
 - **Index-based witnesses break under model change.** Stateright's `Vec<usize>` witnesses only replay against the exact same model; its own panic text blames HashMap order. Mental's replay on a changed model needs choices named by semantic IDs, matched by equality as in `Path::from_actions`.
+
 - **Replay verdicts follow P's messages.** P's three messages map onto Mental's verdicts:
 
   | P failure | Mental verdict |
@@ -105,7 +114,9 @@ Stateright's three-method `Model` trait is already Mental's `enabled`/`fire` pai
   | Choice found and applied | `matched` |
 
   P's suffix strategy is the right shape for "replay, then search on" after a fix.
+
 - **Outcomes are data.** Model gap, illegal write, deadlock and the rest should come back from `fire`/`run`, never as panics. Shuttle and P detect failures through panics and exceptions because they run real code; Mental runs a model and has no such constraint.
+
 - **Keep reductions out of `fire` and `enabled`.** Stateright's no-op pruning and PEx's create-first rule show that semantics and reduction get mixed up easily. Mental should keep `enabled` complete and do all pruning in strategies, where a test can switch it off.
 
 ### Gaps
@@ -121,16 +132,22 @@ None of the projects uses undo logs. The checkers that own their state (Staterig
 ### Cited Findings
 
 - Stateright's actor system state is `ActorModelState { actor_states: Vec<Arc<A::State>>, network, timers_set, random_choices, crashed: Vec<bool>, history, actor_storages }`. Cloning it copies the vector of `Arc`s, not the actors. — [SR src/actor/model_state.rs L15-L23](https://github.com/stateright/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/actor/model_state.rs#L15-L23)
+
 - On delivery, Stateright runs the actor handler on a `Cow::Borrowed` actor state. It clones the system state (`last_sys_state.clone()`) and replaces only that actor's `Arc` if the handler produced `Cow::Owned`. — [SR src/actor/model.rs L402-L450](https://github.com/stateright/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/actor/model.rs#L402-L450)
+
 - PEx keeps mutable machines. For stateful backtracking it snapshots with `StepState.copyState()` (deep copy of per-machine local state) and restores with `setTo(...)`. When no snapshot exists, it resets to zero and re-executes the prefix. — [P Src/PEx/…/explicit/StepState.java](https://github.com/p-org/P/blob/260da928f67569ca7a8c0039a02d0bad7cde6096/Src/PEx/src/main/java/pex/runtime/scheduler/explicit/StepState.java); [P …/ExplicitSearchScheduler.java L520-L545](https://github.com/p-org/P/blob/260da928f67569ca7a8c0039a02d0bad7cde6096/Src/PEx/src/main/java/pex/runtime/scheduler/explicit/ExplicitSearchScheduler.java)
+
 - Shuttle's DFS is stateless:
   - `levels: Vec<(TaskId, bool /*was last*/)>`, and each execution re-runs the test from scratch.
   - The scheduler keeps the previous choice at each level while deeper levels still have options, and advances the deepest level that has more.
   - The whole scheduler is 106 lines.
 
   — [SH shuttle-schedulers/src/dfs.rs L16, L69-L100](https://github.com/awslabs/shuttle/blob/72bdbdb612c2311905c84bbc73d59f12a5b17e43/shuttle-schedulers/src/dfs.rs)
+
 - loom is stateless as well. `Path::step()` resets `pos = 0` and advances the last branch with an unexplored alternative; each iteration re-runs the closure and follows the recorded branches. — [LO src/rt/path.rs L393](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/src/rt/path.rs#L393)
+
 - loom fails if re-execution leaves the recorded path, using `expect("Reached unexpected exploration state. Is the model fully deterministic?")`. Stateless search depends on the program being deterministic. — [LO src/rt/path.rs](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/src/rt/path.rs)
+
 - TLC keeps a mutable state class (`TLCStateMut`) but generates a fresh successor per transition. Its trace file stores no states at all, only `(predecessorLoc, fingerprint)` pairs of 12 bytes. — [TL src/tlc2/tool/TLCTrace.java L77-L81](https://github.com/tlaplus/tlaplus/blob/d8fb231de4e4b5d02c1b2ed1ac759c086f694021/tlatools/org.lamport.tlatools/src/tlc2/tool/TLCTrace.java#L77-L81)
 
 ### Inferences
@@ -207,15 +224,22 @@ For Mental:
   - Every collection inside `Config` is a `BTreeMap`, `BTreeSet` or `Vec` indexed by IDs derived from the creating step (spec §8.2).
 
   Then no sorting tricks like `HashableHashSet` are needed, and `#[derive(Hash)]` is order-stable.
+
 - **Visited set in v1: exact, not fingerprinted.** Use a `BTreeSet<Config>`, or a `HashSet<Config>` with a fixed-key hasher, since lookup order never leaks. This is PEx's `Exact` mode and is sound by construction. The report-jobs bounds give a tiny state space.
+
 - **If fingerprints are needed later:**
   - Fingerprint a canonical serialization of `Config` with a hash whose output is specified, for example SipHash-1-3 or 2-4 with fixed keys, FNV-1a or xxh3. Never ahash, never `std::collections::hash_map::DefaultHasher` (its algorithm is not guaranteed across Rust releases; this comes from std documentation, not read here).
   - Keep 128 bits, or 64 bits plus TLC-style collision reporting.
   - Keep `Exact` as a test mode and assert that both modes give identical results on the corpus.
+
 - **Bounds must be part of the visited key.** With bounds (dup ≤ 1, preemptions ≤ 1, depth ≤ 40), a configuration reached with budget left is not equivalent to the same configuration reached with the budget spent. Either include the remaining budgets in the visited key, or store, per configuration, the best (largest) remaining budget seen and revisit when a better one arrives. Stateright's DFS keeps depth in the job tuple, not in the state, and still deduplicates by state fingerprint (`dfs.rs` L31, L329), so with `target_max_depth` it can prune a state first reached deep. Inference from code reading; not tested.
+
 - **Zero-time cycles fall out of the visited set.** "Same configuration (excluding the trace) revisited on the current path with `now` unchanged" is PEx's cycle check and Mental's zero-time-cycle outcome. Keep the set of configurations on the current DFS path; a search with a visited set has that path on its stack already.
+
 - **RNG.** Use one named, version-pinned algorithm for sampled search (`rand_pcg::Pcg64Mcg` as in Shuttle, or a hand-written SplitMix64 of about 10 lines, which avoids the `rand` dependency). Put the seed in the run file. Never take it from entropy in the core; the CLI may take it from entropy and must print it.
+
 - **Avoid XOR combining.** PEx's XOR combining loses structure (cancellation, order-insensitivity); avoid it.
+
 - **Symmetry is v2.** Mental's "worker[0]/worker[1]" replicas are symmetric, so Stateright's `representative` approach (sort replicas by state, reindex) is the simple form. Treat it as a later optimisation with a differential test (see Q6).
 
 ### Gaps
@@ -243,14 +267,23 @@ For `mentalvm` v1, bounded DFS with an exact visited set and a preemption bound 
   - If that access does not happen-before the thread's `dpor_vv` vector clock, it calls `path.backtrack(access.path_id(), th_id)`.
 
   — [LO src/rt/execution.rs L134-L160](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/src/rt/execution.rs#L134-L160)
+
 - Dependence in loom is per object and per action kind. For atomics, a load depends on `last_non_load_access`; anything else depends on `last_access`. Each `Access` stores `(path_id, VersionVec)`, and `happens_before` is `dpor_vv <= version`. — [LO src/rt/atomic.rs L828-L847](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/src/rt/atomic.rs#L828-L847); [LO src/rt/access.rs](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/src/rt/access.rs)
+
 - At the backtrack point, loom marks the racing thread for exploration if it is enabled there; otherwise it marks all threads (`for th in &mut self.threads { th.explore(); }`). Under a preemption bound it skips points whose `preemptions == bound`. — [LO src/rt/path.rs L493-L520](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/src/rt/path.rs#L493-L520)
+
 - "Preemption bounded DPOR requires conservatively adding another backtrack point to cover cases missed by the bounds." loom walks back to the most recent schedule point where the active thread changed and adds a backtrack there too. — [LO src/rt/path.rs L336-L385](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/src/rt/path.rs#L336-L385)
+
 - loom keeps preemptions to a minimum by default: the initial choice at each schedule point is the currently active thread, if it is still runnable ("It's important to avoid pre-emption as much as possible"). The `preemptions` count is carried per `Schedule` branch. — [LO src/rt/execution.rs L163-L200](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/src/rt/execution.rs#L163-L200); [LO src/rt/path.rs L241-L330](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/src/rt/path.rs#L241-L330)
+
 - loom's docs claim that "setting the thread pre-emption bound to 2 or 3 is enough to catch most bugs" (an experience claim, not measured in the repo). They credit the CDSChecker paper as the basis of the implementation. — [LO src/lib.rs L271-L291, L339-L347](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/src/lib.rs#L271-L291)
+
 - loom's C11 litmus tests collect every observed outcome into a set and assert it exactly. In `acq_rel`, `seen` must contain 0, 1 and 2 and have length 3. A reduction that dropped a needed interleaving would fail this. `relaxed` is `#[ignore]`d with the note "loom cannot fully model `Ordering::Relaxed`", an incompleteness the test suite records openly. — [LO tests/spec.rs L1-L130](https://github.com/tokio-rs/loom/blob/9d549cd5357a5485900f4c53951fc1726319659f/tests/spec.rs)
+
 - Stateright has no POR. Its reductions are symmetry plus checker-level dedup. `examples/2pc.rs` checks the 5-RM system both ways: unreduced (`unique_state_count() == 8_832`) and with `.symmetry()` (`== 665`). Both call `assert_properties()`. — [SR examples/2pc.rs L183-L198](https://github.com/stateright/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/examples/2pc.rs#L183-L198)
+
 - Shuttle has no POR. Its exhaustive `DfsScheduler` enumerates every interleaving, and its tests pin the exact iteration counts (1, 2, 15, 4, 7, 6, 252, 100, 50050, 20 executions in `tests/basic/dfs.rs`). — [SH shuttle/tests/basic/dfs.rs L30-L279](https://github.com/awslabs/shuttle/blob/72bdbdb612c2311905c84bbc73d59f12a5b17e43/shuttle/tests/basic/dfs.rs)
+
 - PEx prunes with state caching only after the backtrack choice number ("perform state caching only if beyond backtrack choice number") and uses the create-machine-first heuristic. Neither is POR in the textbook sense. — [P …/ExplicitSearchScheduler.java L249-L260, L552-L568](https://github.com/p-org/P/blob/260da928f67569ca7a8c0039a02d0bad7cde6096/Src/PEx/src/main/java/pex/runtime/scheduler/explicit/ExplicitSearchScheduler.java)
 
 ### Inferences
@@ -302,11 +335,13 @@ proptest's `ValueTree` gives the cleanest algorithm to borrow: delete elements o
   4. smallest `Choice` order.
 
   A witness is minimal when no single deletion or replacement keeps the same outcome kind at the same node.
+
 - **Algorithm (about 40 lines).**
   1. Find the witness with search that tries fewer preemptions first. Either run iterative deepening on the preemption bound (0, then 1) and use BFS or depth-ordered DFS inside it, or record the shortest witness per outcome.
   2. Repeat until nothing changes: for each index `i`, try the schedule with choice `i` removed, under a replay that treats `infeasible` choices as skipped and fills any other choice point with the default (the non-preempting choice). Keep the result if the outcome kind and node match.
 
   This is proptest's delete-element phase with a replay oracle. Shuttle's causal slice is an optional pre-pass once activations carry causes (spec §8.6 `causes`).
+
 - **The acceptance test can pin the result.** The report-jobs witness (spec §8.6 schedule, 7 choices) can be snapshot-tested with insta: the minimizer must reproduce exactly that schedule or a shorter one.
 
 ### Gaps
@@ -352,18 +387,24 @@ Six patterns recur:
    - invariant violated
 
    Plus report-jobs before and after the fix, and "correct" models that must report "none within bounds".
+
 2. **Differential checks:**
    - `explore` with POR on and off (and symmetry on and off, later) gives the same set of `(outcome kind, node)`;
    - BFS and DFS find the same violations;
    - every sampled run's outcome is in the exhaustive outcome set for the same bounds.
+
 3. **Replay round-trip:** for every corpus witness, `replay(model, schedule)` gives all `matched` verdicts and the same outcome, and serde round-trip of the run file is identity. Never `#[ignore]`d (the Shuttle lesson).
+
 4. **Determinism:** run each strategy twice in-process and assert byte-identical serialized reports. Add a test that the visited set gives identical results in exact and fingerprint modes, once fingerprints exist.
+
 5. **Changed-model replay:** report-jobs with the CAS fix, where the stored race schedule must give a `diverged` verdict at `worker[1]/n:claim`, and a fresh `explore` must report no violation (spec §8.9, F-S11). A deletion test checks `infeasible`.
+
 6. **proptest properties over generated small models:**
    - `fire` never panics;
    - every element of `enabled(c)` fires;
    - `run` with a replay chooser reproduces any schedule produced by `explore`;
    - the minimizer's output still fails and is no longer than its input.
+
 7. **cargo-mutants** on `fire`, `enabled` and the search loop. It catches assertions that a weak corpus never makes fail.
 
 **No probability-based tests for v1.** Use fixed seeds instead. Shuttle's probability-justified iteration counts suit PCT, which v1 does not need.
