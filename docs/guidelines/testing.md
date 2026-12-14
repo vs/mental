@@ -255,7 +255,7 @@ The alpha kit's coverage step already turns `--branch` output into diff coverage
 [tb-vopr]: https://github.com/tigerbeetle/tigerbeetle/blob/a2a3c7064519e08233abe26c54a43fca2f9ad9bc/docs/internals/vopr.md
 [wt-oracles]: https://github.com/bytecodealliance/wasmtime/blob/c52bc6d8fc7ebf2ba3f7e39ab3203a3c13c1d272/crates/fuzzing/src/oracles.rs#L460-L604
 [wt-oom]: https://github.com/bytecodealliance/wasmtime/blob/c52bc6d8fc7ebf2ba3f7e39ab3203a3c13c1d272/crates/fuzzing/src/oom.rs
-[sr-bfs]: https://github.com/stateright-rs/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/checker/bfs.rs#L442-L475
+[sr-bfs]: https://github.com/stateright/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/checker/bfs.rs#L442-L475
 [sqlite-testing]: https://www.sqlite.org/testing.html
 [sqlite-malloc]: https://github.com/sqlite/sqlite/blob/33fd659df2a4d2f07071ec61b329b4aa6a7377d5/src/test_malloc.c#L65-L86
 [sqlite-int]: https://github.com/sqlite/sqlite/blob/33fd659df2a4d2f07071ec61b329b4aa6a7377d5/src/sqliteInt.h#L492-L563

@@ -188,7 +188,7 @@ Active automata learning (L*, TTT, L#) via LearnLib or AALpy is the gold standar
 #### From RFCs and specs
 
 - RFCNLP (S&P 2022) used NLP (BERT-based tagging) to extract FSMs from RFC text (TCP, DCCP, among others) and synthesize attacks. [K] — [Pacheco et al., arXiv 2202.09470](https://arxiv.org/abs/2202.09470)
-- Hermes extracted FSMs from 4G/5G NAS/RRC specifications. [K] — [Al Ishtiaq et al., USENIX Security 2023](https://www.usenix.org/conference/usenixsecurity23/presentation/al-ishtiaq)
+- Hermes extracted FSMs from 4G/5G NAS/RRC specifications. [K] — [Al Ishtiaq et al., USENIX Security 2024](https://www.usenix.org/conference/usenixsecurity24/presentation/al-ishtiaq)
 - PSMBench / RFC2PSM (NeurIPS 2025 Datasets & Benchmarks) pairs 1,580 pages of RFC text with 108 manually validated states and 297 transitions across 14 protocols. LLM output is scored with fuzzy-matching metrics. [S] — [NeurIPS poster](https://neurips.cc/virtual/2025/loc/san-diego/poster/121835); [paper PDF](https://proceedings.neurips.cc/paper_files/paper/2025/file/521bd9583b3a39e92f662ee57e81e5ce-Paper-Datasets_and_Benchmarks_Track.pdf)
 - FlowFSM (2025) is an agentic prompt-chaining framework for FSM extraction from RFCs (e.g., FTP, RFC 959). [S] — [arXiv 2507.11222](https://arxiv.org/abs/2507.11222). There is also a RAG plus chain-of-thought variant. [S] — [arXiv 2502.15727](https://arxiv.org/pdf/2502.15727)
 - 3GPP spec FSM extraction with domain prompts and LLM ensembles notes that specs use vague state references ("any state"). [S] — [arXiv 2510.14348](https://arxiv.org/pdf/2510.14348)

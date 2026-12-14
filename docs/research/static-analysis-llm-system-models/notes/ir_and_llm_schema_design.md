@@ -42,7 +42,7 @@ For the anchoring problem, the best fit is **SCIP**: a document-oriented Protobu
 
 - Stores facts in predicates (tables of rows) with per-language schemas, plus language-neutral derived views. The schema and query language is Angle, a declarative logic language. Simple lookups take about 1 ms, and the first results of complex inheritance queries take a few ms. Storage is RocksDB — [Meta engineering, Dec 2024](https://engineering.fb.com/2024/12/19/developer-tools/glean-open-source-code-indexing/)
 - Incrementality comes from **stacked immutable databases**. Each layer adds or hides facts below it, so several revisions can be viewed without copies. The goal is cost "O(changes) rather than O(repository)"; in practice it is "O(fanout)" (for example, transitive `#include`-ers), and fanout is computed by a Glean query. Languages named include C++, Python, PHP, JavaScript, Rust, Erlang, Thrift and Haskell. RAG for AI coding assistants is listed as a use, without detail — [Meta engineering](https://engineering.fb.com/2024/12/19/developer-tools/glean-open-source-code-indexing/)
-- Incremental *derivation* is implemented only for some query kinds, and generalizing it is described as hard — [Glean blog via search snippet](https://nodejs2025.netlify.app/host-https-glean.software/blog/incremental) (mirror; verify on glean.software)
+- Incremental *derivation* is implemented only for some query kinds, and generalizing it is described as hard — [Glean blog via search snippet](https://glean.software/blog/incremental/) (mirror; verify on glean.software)
 
 #### GitHub stack graphs, archived
 
@@ -96,7 +96,7 @@ Industry practice anchors to **(commit, path, range)** plus a **semantic key** (
 ### Cited Findings
 
 - GitHub (2018) changed review-comment outdating so a conversation is outdated only if "the exact line of code that anchors the comment" changes — [GitHub changelog](https://github.blog/changelog/2018-09-25-precision-review-comment-outdating/)
-- Forgejo tracks review comments on changed lines with `git blame`, mapping forward through later diffs (`git blame --reverse`) — [Forgejo diff_test.go](https://remotebranch.eu/Stowage/forgejo/src/commit/fcce196fb8df8c7a051df4f375e80b38c33b77c0/modules/git/diff_test.go) (per search summary)
+- Forgejo tracks review comments on changed lines with `git blame`, mapping forward through later diffs (`git blame --reverse`) — [Forgejo diff_test.go](https://codeberg.org/forgejo/forgejo/src/commit/fcce196fb8df8c7a051df4f375e80b38c33b77c0/modules/git/diff_test.go) (per search summary)
 - Long-standing user demand to "anchor pull request comments to content ... not to a fixed line number" (Bitbucket Server) — [Atlassian BSERV-4479](https://jira.atlassian.com/browse/BSERV-4479)
 - GitLab (Aug 12, 2026) uses "scope offset" fingerprinting for vulnerability tracking: location is identified by enclosing scope plus offset rather than line. It reports about 30% less futile re-auditing than line-based tracking — [GitLab blog](https://about.gitlab.com/blog/improved-scope-offset-fingerprinting)
 - Research on re-attaching external annotations to evolving code cites prior "text anchoring" methods that relate metadata in a separate file to code points by text similarity, and proposes an agent that re-tags modified programs — [arXiv 2403.03481](https://arxiv.org/html/2403.03481v1)
@@ -153,7 +153,7 @@ Native schema-enforced output is now standard: OpenAI since Aug 2024, Anthropic 
 #### Format choice (JSON, YAML, XML, other)
 
 - StructEval (TMLR, Jan 2026) benchmarks 18–21 structured formats, both non-renderable (JSON, YAML, CSV ...) and renderable (HTML, React, SVG) — [arXiv 2505.20139](https://arxiv.org/pdf/2505.20139v2)
-- Across 13 open-weight models and 7 SLU/NER benchmarks, the output format requested (JSON, XML or inline key-value) changed performance and reliability — [LREC 2026](https://preview.aclanthology.org/ingest-lrec/2026.lrec-main.593/)
+- Across 13 open-weight models and 7 SLU/NER benchmarks, the output format requested (JSON, XML or inline key-value) changed performance and reliability — [LREC 2026](https://aclanthology.org/2026.lrec-1.593/)
 - Informal nested-data test (GPT-5 Nano, Llama 3.2 3B, Gemini 2.5 Flash Lite): YAML best for 2 of 3 models, XML consistently worst — [ImprovingAgents blog](https://www.improvingagents.com/blog/best-nested-data-format) (blog, small)
 - TOON (a compact format) is compared with JSON, XML and YAML for correctness and energy — [arXiv 2601.12014](https://arxiv.org/html/2601.12014v1)
 - A causal-inference study of output format effects on reasoning across seven datasets — [arXiv 2509.21791](https://arxiv.org/pdf/2509.21791v3) (findings not extracted)

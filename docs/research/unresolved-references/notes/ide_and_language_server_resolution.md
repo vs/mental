@@ -142,7 +142,7 @@ Scala (Metals) and BSP:
 - Could not fetch the vscode-java wiki page on "invisible projects" (folders without build files, where source roots and `lib/*.jar` are inferred). Unverified this session.
 - Did not verify the current Roslyn LSP / C# Dev Kit behaviour outside Visual Studio (automatic `dotnet restore`, MSBuildWorkspace). Unverified this session.
 - Did not verify TypeScript project references, or the state of the native TypeScript 7 (Go port) language service.
-- Did not confirm from a fetched page whether rust-analyzer runs build scripts at project load; the config page documents the setting and a rebuild-on-save option but not the trigger. A search snippet of older source mentions running `cargo check` at launch to find `OUT_DIR` — [rust-analyzer cargo_workspace.rs, old commit](https://git.joshthomas.dev/language-servers/rust-analyzer/src/commit/d387bfdc4abc47ff62f1dffe7d41ce2bb11e7a00/crates/project_model/src/cargo_workspace.rs).
+- Did not confirm from a fetched page whether rust-analyzer runs build scripts at project load; the config page documents the setting and a rebuild-on-save option but not the trigger. A search snippet of older source mentions running `cargo check` at launch to find `OUT_DIR` — [rust-analyzer cargo_workspace.rs, old commit](https://github.com/rust-lang/rust-analyzer/blob/d387bfdc4abc47ff62f1dffe7d41ce2bb11e7a00/crates/project_model/src/cargo_workspace.rs).
 
 ## 4. What interchange points hand a resolved model to an analysis tool without re-running the build?
 

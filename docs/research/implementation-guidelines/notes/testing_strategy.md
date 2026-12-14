@@ -541,7 +541,7 @@ About twenty rules cover the alpha kit's exhaustive-testing principle. Each is e
 [tb-vopr]: https://github.com/tigerbeetle/tigerbeetle/blob/a2a3c7064519e08233abe26c54a43fca2f9ad9bc/docs/internals/vopr.md
 [tb-exh]: https://github.com/tigerbeetle/tigerbeetle/blob/a2a3c7064519e08233abe26c54a43fca2f9ad9bc/src/testing/exhaustigen.zig
 [tb-marks]: https://github.com/tigerbeetle/tigerbeetle/blob/a2a3c7064519e08233abe26c54a43fca2f9ad9bc/src/testing/marks.zig
-[sr-bfs]: https://github.com/stateright-rs/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/checker/bfs.rs#L442-L475
-[sr-dfs]: https://github.com/stateright-rs/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/checker/dfs.rs#L560-L586
+[sr-bfs]: https://github.com/stateright/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/checker/bfs.rs#L442-L475
+[sr-dfs]: https://github.com/stateright/stateright/blob/ab8c8be9341505e0f71edbe5dd88ed275bd976a4/src/checker/dfs.rs#L560-L586
 [turmoil-readme]: https://github.com/tokio-rs/turmoil/blob/720d7bc038d58f3c9340ff62fae992da63195bb4/README.md
 [turmoil-fs]: https://github.com/tokio-rs/turmoil/blob/720d7bc038d58f3c9340ff62fae992da63195bb4/crates/turmoil-fs/src/lib.rs
