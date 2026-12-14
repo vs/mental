@@ -17,8 +17,8 @@ use crate::levels::{CheckReport, LEVELS, check, fold, is_illegal_write, word};
 use crate::load::{FILES, ModelFiles, Program, load};
 use crate::replay::{Replayed, Verdict, replay, run};
 use crate::run::{RunFile, RunResult, from_json, model_hash, to_json, witness_file_name};
-use crate::search::{Bounds, Report, Violation, explore};
-use crate::step::{Cap, Outcome};
+use crate::search::{Bounds, Report, explore};
+use crate::step::Cap;
 use crate::trace::{ending, render};
 
 /// Runs the model `mentalc build` wrote.
@@ -138,9 +138,14 @@ pub fn execute(cli: &Cli, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Sta
     }
 }
 
-/// The files of [`FILES`] in `dir`'s `.mental/`; a missing one is left for
-/// `load` to refuse.
-fn read_model(dir: &Path) -> anyhow::Result<ModelFiles> {
+/// The files of [`FILES`] in `dir`'s `.mental/`, as `mentalvm` reads them;
+/// a missing one is left for [`load`] to refuse.
+///
+/// # Errors
+///
+/// No `.mental/model/` in `dir`, or a file there that cannot be read: each
+/// says to run `mentalc build`.
+pub fn read_model(dir: &Path) -> anyhow::Result<ModelFiles> {
     let mental = dir.join(".mental");
     if !mental.join("model").is_dir() {
         bail!(
@@ -234,13 +239,7 @@ fn ran(
     followed(&render(program, &ran.steps), &ran, text);
     let outcome =
         (ran.outcome.as_ref()).expect("a run goes on until it ends, so it has an outcome");
-    let result = match outcome {
-        Outcome::Normal => RunResult::Normal,
-        Outcome::BoundExceeded { cap } => RunResult::BoundExceeded { cap: *cap },
-        violated => RunResult::Violation(
-            Violation::of(violated).expect("every other outcome is a violation"),
-        ),
-    };
+    let result = RunResult::of(outcome);
     let clean = result == RunResult::Normal && all_matched(&ran);
     let written = RunFile {
         model: model.to_owned(),

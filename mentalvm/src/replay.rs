@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use mental_model::Written;
 
 use crate::load::Program;
-use crate::search::{Bounds, Mode, offered};
+use crate::search::{Bounds, offered};
 use crate::step::{
     ActivationId, Answer, Cap, Choice, Config, Env, Fired, Outcome, Sched, enabled, fire, initial,
 };
@@ -27,13 +27,18 @@ pub enum Verdict {
     Diverged,
 }
 
-/// A schedule followed: a verdict per stored choice, the steps fired, and
-/// how the run ended; `None` when replay's run goes on past the schedule.
+/// A schedule followed: a verdict per stored choice, the steps fired, the
+/// configurations the run passed, and how the run ended; `None` when
+/// replay's run goes on past the schedule.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Replayed {
-    pub(crate) verdicts: Vec<Verdict>,
-    pub(crate) outcome: Option<Outcome>,
-    pub(crate) steps: Vec<Step>,
+pub struct Replayed {
+    pub verdicts: Vec<Verdict>,
+    pub outcome: Option<Outcome>,
+    pub steps: Vec<Step>,
+    /// The initial configuration, then the one after each step; none
+    /// after a step that ends the run (a violation, a zero-time cycle or
+    /// the configurations cap).
+    pub configs: Vec<Config>,
 }
 
 /// Follows `schedule` on `program` within the hard caps of `bounds`, firing
@@ -55,7 +60,7 @@ pub(crate) fn replay(program: &Program, schedule: &[Choice], bounds: &Bounds) ->
 /// `bounds` offer each time, the non-preempting one first, until the run
 /// ends, nothing is offered (a normal end) or a hard cap is hit.
 #[must_use]
-pub(crate) fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed {
+pub fn run(program: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed {
     let mut walk = Walk::new(program, bounds);
     walk.follow(schedule);
     while let Some(choice) = walk.next() {
@@ -96,7 +101,9 @@ pub(crate) fn fill(
 struct Walk<'a> {
     program: &'a Program,
     bounds: &'a Bounds,
-    config: Config,
+    /// The configurations the run stood at, in order; it stands at the
+    /// last.
+    configs: Vec<Config>,
     /// Every configuration the run passed: one it comes back to is a
     /// zero-time cycle.
     passed: BTreeSet<Config>,
@@ -111,14 +118,19 @@ impl<'a> Walk<'a> {
         let mut walk = Walk {
             program,
             bounds,
-            config: config.clone(),
+            configs: vec![config.clone()],
             passed: BTreeSet::new(),
             verdicts: Vec::new(),
             outcome: None,
             steps: Vec::new(),
         };
-        walk.enter(config);
+        walk.pass(config);
         walk
+    }
+
+    /// The configuration the run stands at.
+    fn config(&self) -> &Config {
+        (self.configs.last()).expect("a walk starts at the initial configuration")
     }
 
     fn follow(&mut self, schedule: &[Choice]) {
@@ -147,7 +159,7 @@ impl<'a> Walk<'a> {
         if self.outcome.is_some() {
             return None;
         }
-        let offers = offered(self.program, self.bounds, &self.config, Mode::Search);
+        let offers = offered(self.program, self.bounds, self.config());
         if offers.is_empty() {
             self.outcome = Some(Outcome::Normal);
             return None;
@@ -169,7 +181,7 @@ impl<'a> Walk<'a> {
         if self.outcome.is_some() {
             return Verdict::Diverged;
         }
-        let offers = enabled(self.program, &self.config);
+        let offers = enabled(self.program, self.config());
         if offers.contains(choice) {
             return Verdict::Matched;
         }
@@ -177,11 +189,11 @@ impl<'a> Walk<'a> {
         let decided_otherwise =
             decision.is_some() && (offers.iter()).any(|offer| decision_of(offer) == decision);
         let waits_for_a_lock = activation_of(choice).is_some_and(|activation| {
-            self.config.activations.contains_key(activation)
+            self.config().activations.contains_key(activation)
                 && !(offers.iter()).any(|offer| activation_of(offer) == Some(activation))
         });
         let redelivers_a_held_message = matches!(choice, Choice::Env(Env::Redeliver(message))
-            if (self.config.channels.values()).any(|channel| channel.held.contains_key(message)));
+            if (self.config().channels.values()).any(|channel| channel.held.contains_key(message)));
         if decided_otherwise || waits_for_a_lock || redelivers_a_held_message {
             Verdict::Infeasible
         } else {
@@ -190,7 +202,7 @@ impl<'a> Walk<'a> {
     }
 
     fn fire(&mut self, choice: &Choice) {
-        match fire(self.program, &self.config, choice) {
+        match fire(self.program, self.config(), choice) {
             Fired::End(outcome, step) => {
                 self.steps.push(step);
                 self.outcome = Some(outcome);
@@ -199,23 +211,26 @@ impl<'a> Walk<'a> {
                 if self.passed.contains(&config) {
                     step.events.push(Event::Outcome(Outcome::ZeroTimeCycle));
                     self.outcome = Some(Outcome::ZeroTimeCycle);
-                } else {
-                    self.enter(config);
+                } else if self.pass(config.clone()) {
+                    self.configs.push(config);
                 }
                 self.steps.push(step);
             }
         }
     }
 
-    fn enter(&mut self, config: Config) {
-        if self.passed.len() as u64 == self.bounds.max_configurations {
+    /// Counts `config` as passed, or ends the run as bound exceeded when
+    /// the configurations cap is hit; whether it was counted.
+    fn pass(&mut self, config: Config) -> bool {
+        let room = (self.passed.len() as u64) < self.bounds.max_configurations;
+        if room {
+            self.passed.insert(config);
+        } else {
             self.outcome = Some(Outcome::BoundExceeded {
                 cap: Cap::Configurations,
             });
-        } else {
-            self.passed.insert(config.clone());
-            self.config = config;
         }
+        room
     }
 }
 
@@ -225,6 +240,7 @@ impl From<Walk<'_>> for Replayed {
             verdicts: walk.verdicts,
             outcome: walk.outcome,
             steps: walk.steps,
+            configs: walk.configs,
         }
     }
 }

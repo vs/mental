@@ -190,7 +190,8 @@ impl Cap {
 }
 
 /// What a search found: each violation with the first run that showed it,
-/// minimized and replayed, in violation order.
+/// in violation order; [`explore`] minimizes and replays each run, and
+/// [`explore_from`] keeps it as found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub bounds: Bounds,
@@ -208,6 +209,48 @@ pub struct Report {
 #[must_use]
 pub fn explore(program: &Program, bounds: &Bounds) -> Report {
     walk(program, bounds, Mode::Search).report
+}
+
+/// Searches as [`explore`] does from the configuration `prefix` leads to,
+/// fired from `initial`: the prefix's configurations count as on the
+/// path, so a choice back into one is a zero-time cycle, and its choices
+/// count against `max_depth`. Each witness is `prefix` and the path found,
+/// not minimized, since the minimizer may drop the prefix's choices. A
+/// prefix that ends the run, a choice back into a configuration it passed
+/// included, reports its violation, with the prefix as the witness, and
+/// explores nothing.
+///
+/// # Panics
+///
+/// When a choice of `prefix` is not one `enabled` offers where it fires,
+/// as [`fire`] does.
+#[must_use]
+pub fn explore_from(program: &Program, bounds: &Bounds, prefix: &[Choice]) -> Report {
+    let mut search = Search::new(program, bounds, Mode::Search);
+    let exceeded = 'search: {
+        let mut config = initial(program);
+        for (index, choice) in prefix.iter().enumerate() {
+            let fired = fire(program, &config, choice);
+            search.visited.insert(config, true);
+            let end = match fired {
+                Fired::Next(next, _) if !search.visited.contains_key(&next) => {
+                    config = next;
+                    continue;
+                }
+                Fired::Next(..) => Outcome::ZeroTimeCycle,
+                Fired::End(outcome, _) => outcome,
+            };
+            search.report(&end, &prefix[..index], choice.clone());
+            break 'search None;
+        }
+        search.run(config, prefix.to_vec()).err()
+    };
+    Report {
+        bounds: bounds.clone(),
+        violations: search.found.into_iter().collect(),
+        counts: search.counts,
+        exceeded,
+    }
 }
 
 /// What the explorer does at each step.
@@ -239,17 +282,8 @@ pub(crate) struct Walk {
 /// When a witness does not replay to its violation, which no search does:
 /// replay steps the same `initial`, `enabled` and `fire`.
 pub(crate) fn walk(program: &Program, bounds: &Bounds, mode: Mode) -> Walk {
-    let mut search = Search {
-        program,
-        bounds,
-        mode,
-        visited: BTreeMap::new(),
-        found: BTreeMap::new(),
-        counts: Counts::default(),
-        breach: None,
-        reached: BTreeSet::new(),
-    };
-    let mut exceeded = search.run().err();
+    let mut search = Search::new(program, bounds, mode);
+    let mut exceeded = search.run(initial(program), Vec::new()).err();
     if mode == Mode::Check {
         search.found.clear();
     }
@@ -281,7 +315,8 @@ struct Search<'a> {
     program: &'a Program,
     bounds: &'a Bounds,
     mode: Mode,
-    /// Each configuration explored, and whether it is on the current path.
+    /// Each configuration explored or passed by the prefix the search
+    /// starts after, and whether it is on the current path.
     // shortcut: each configuration is kept whole, about 18 KB, so
     // report-jobs at the acceptance bounds peaks near 11 GB in release; its
     // causal IDs nest, and every `RowId` and `MessageId` copies the chain of
@@ -301,10 +336,23 @@ struct Frame {
     choices: std::vec::IntoIter<Choice>,
 }
 
-impl Search<'_> {
-    fn run(&mut self) -> Result<(), Cap> {
-        let mut path = vec![self.enter(initial(self.program))?];
-        let mut trail: Vec<Choice> = Vec::new();
+impl<'a> Search<'a> {
+    fn new(program: &'a Program, bounds: &'a Bounds, mode: Mode) -> Search<'a> {
+        Search {
+            program,
+            bounds,
+            mode,
+            visited: BTreeMap::new(),
+            found: BTreeMap::new(),
+            counts: Counts::default(),
+            breach: None,
+            reached: BTreeSet::new(),
+        }
+    }
+
+    /// Explores from `start`, which the choices `trail` lead to.
+    fn run(&mut self, start: Config, mut trail: Vec<Choice>) -> Result<(), Cap> {
+        let mut path = vec![self.enter(start)?];
         while let Some(frame) = path.last_mut() {
             let Some(choice) = frame.choices.next() else {
                 let frame = path
@@ -314,8 +362,9 @@ impl Search<'_> {
                 trail.pop();
                 continue;
             };
-            let depth = u32::try_from(trail.len()).expect("a path is no longer than `max_depth`");
-            if depth == self.bounds.max_depth {
+            let depth = u32::try_from(trail.len())
+                .expect("a path is no longer than `max_depth` or its prefix");
+            if depth >= self.bounds.max_depth {
                 return Err(Cap::Depth);
             }
             self.counts.transitions += 1;
@@ -371,9 +420,17 @@ impl Search<'_> {
         }
         self.counts.configurations += 1;
         self.visited.insert(config.clone(), true);
-        let choices = offered(self.program, self.bounds, &config, self.mode).into_iter();
+        let choices = offered_in(self.program, self.bounds, &config, self.mode).into_iter();
         Ok(Frame { config, choices })
     }
+}
+
+/// The choices search tries at `config`, in its order: those `config`
+/// enables that keep within `bounds`, those that preempt last, as
+/// [`offered_in`] gives them in search mode.
+#[must_use]
+pub fn offered(program: &Program, bounds: &Bounds, config: &Config) -> Vec<Choice> {
+    offered_in(program, bounds, config, Mode::Search)
 }
 
 /// The choices `config` enables that keep within the search bounds, those
@@ -383,7 +440,7 @@ impl Search<'_> {
 /// in check mode, also a send while a goal is live: an activation runs or
 /// a message waits in a channel. The turn bound needs the choice fired:
 /// search drops what passes it.
-pub(crate) fn offered(
+pub(crate) fn offered_in(
     program: &Program,
     bounds: &Bounds,
     config: &Config,

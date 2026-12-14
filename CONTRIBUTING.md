@@ -20,6 +20,7 @@ Then set up each component:
 - `extract`: `cd extract && cargo fetch --target host-tuple`
 - `mentalc`: `cd mentalc && cargo fetch --target host-tuple`
 - `mentalvm`: `cd mentalvm && cargo fetch --target host-tuple`
+- `mentaldbg`: `cd mentaldbg && cargo fetch --target host-tuple`
 
 ## Components
 
@@ -31,6 +32,7 @@ Layout: monorepo.
 | extract | extract | library | rust | nontrivial_logic |
 | mentalc | mentalc | cli | rust | network_calls, nontrivial_logic |
 | mentalvm | mentalvm | cli | rust | nontrivial_logic |
+| mentaldbg | mentaldbg | cli | rust | nontrivial_logic |
 
 Components communicate with each other; keep their contract explicit.
 
@@ -64,7 +66,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | review-dates | Suppressions past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
-`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, against origin/main: it runs the coverage of each component the gate covers (`model`, `extract`, `mentalc`, `mentalvm`), then diff-cover on the changed lines. diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.
+`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, against origin/main: it runs the coverage of each component the gate covers (`model`, `extract`, `mentalc`, `mentalvm`, `mentaldbg`), then diff-cover on the changed lines. diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.
 
 ## Commit convention
 
@@ -83,6 +85,7 @@ Conventional commits: `type(scope): description`.
 | extract | unit, contract |
 | mentalc | unit, integration, end-to-end, contract |
 | mentalvm | unit, integration, end-to-end, contract |
+| mentaldbg | unit, integration, end-to-end, contract |
 
 Unit tests sit in a `tests.rs` beside the module they test (`#[cfg(test)] mod tests;`), and behavior through the public API in `<crate>/tests/*.rs`, one file per level or area ([T1](docs/guidelines/testing.md#t1-where-tests-live)); Cargo finds no test in a deeper folder of `tests/`.
 
@@ -115,6 +118,8 @@ alpha's docs (the specification, the principles, the dependency log) live in `do
 | `mentalc/Cargo.toml` | `docs/guidelines/mentalc.md` |
 | `mentalvm/Cargo.toml` | `docs/guidelines/mentalvm.md` |
 | `mentalc/src/build.rs`, `mentalc/src/repo.rs`, `extract/src/python/sites.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
+| `mentaldbg/Cargo.toml` | `docs/guidelines/mentaldbg.md` |
+| `mentaldbg/src/cli.rs`, `mentaldbg/src/command.rs`, `mentaldbg/src/mcp.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 
 The Stop hook blocks a change to these paths that leaves the docs untouched.
 
@@ -136,6 +141,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | extract | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | mentalc | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 | mentalvm | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| mentaldbg | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
 
 ### Artifacts and hosting
 
@@ -145,6 +151,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | extract | none | - |
 | mentalc | binary | - |
 | mentalvm | binary | - |
+| mentaldbg | binary | - |
 
 ### Environments
 
@@ -196,6 +203,11 @@ A check skipped or loosened in one place, or a baseline loosened, needs a row he
 | `mentalvm/src/main.rs` | `clippy::disallowed_methods` | the CLI edge: locks stdout and reads the current directory ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalvm/src/main.rs` | `clippy::print_stderr` | prints the error chain ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
 | `mentalvm/src/cli.rs` | `clippy::disallowed_methods` | reads the model and the run file it is given, and writes `.mental/runs/` ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
+| `mentaldbg/src/main.rs` | `clippy::disallowed_methods` | the CLI edge: stdin, stdout and the current directory ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
+| `mentaldbg/src/main.rs` | `clippy::print_stderr` | prints the error chain ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
+| `mentaldbg/src/cli.rs` | `clippy::disallowed_methods` | reads `.mental/`, the run file it is given and the names in `.mental/runs/`; holds the session lock and appends to the journal; runs `mentalc` for the task tools ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
+| `mentaldbg/src/fixture.rs` | `clippy::disallowed_methods` | compiled only for the unit tests: reads `mentalvm`'s corpus models, as the rows for tests below allow ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
+| `mentaldbg/src/cli.rs` | `clippy::print_stdout` | human and JSON output ([G12](docs/guidelines/README.md#g12-exit-codes-and-a-thin-main)) |
 | `mentalc/src/repo.rs` | `clippy::disallowed_methods` | the file-system edge ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalc/src/store.rs` | `clippy::disallowed_methods` | reads and writes the project store and the user store of packs ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `mentalc/build.rs`, `mentalc/src/source.rs` | `clippy::disallowed_methods` | the build script reads the workspace's Rust source, through `source.rs`, to hash it into a pack's generator ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
@@ -214,4 +226,8 @@ A check skipped or loosened in one place, or a baseline loosened, needs a row he
 | `mentalvm/tests/report_jobs.rs` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | R6's acceptance builds fixed copies of report-jobs with `mentalc` and searches each, so it needs report-jobs' environment, like `mentalc/tests/report_jobs.rs`, and one search takes about 45 s and 10 GB in release; it runs only under `RUN_SLOW_TESTS`, its searches one at a time, on a release build as [T21](docs/guidelines/testing.md#t21-test-what-ships) asks: `cargo build --release --offline -p mental-mentalc`, then `RUN_SLOW_TESTS=1 cargo test --release --offline -p mental-mentalvm --test report_jobs`. A debug build runs it too, several times slower. Lifted with that test's row |
 | `mentalvm/src/levels/tests.rs::l7_static_classes_match_cut_runs` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | F18's acceptance, experiment L7, walks every path of report-jobs under the sequential bounds plus one duplicated delivery, which takes about 19 s on a release build, past T19's 1 s a test; that form runs only under `RUN_SLOW_TESTS`: `RUN_SLOW_TESTS=1 cargo test --release --offline -p mental-mentalvm --lib l7_`. CI runs the fast form, without the duplicate (380 paths, under 0.2 s in debug), which makes the same checks: every instance in a static class, the counts, and the unreached classes ([findings, section V](docs/findings.md#v-cut-runs-against-static-classes-experiment-l7)) |
 | `mentalc/tests/report_jobs.rs::r9_*` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | the check that two builds of report-jobs by the user's `claude` write the same `.mental/` runs only under `RUN_LLM_TESTS`, with `RUN_SLOW_TESTS`: it spends tokens on a real LLM, so it runs by hand with the owner's yes. CI still checks the `agent-cli` backend against a fake `claude` (`mentalc/tests/agent_cli.rs`) |
+| `mentaldbg/tests/cli.rs::the_lock_held_past_its_wait_is_an_error` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | F18's acceptance checks the spec's 5 s wait for the session lock through the built `mentaldbg`, with the lock held by the test, so the test lasts the wait, about 5.5 s with its four actions waiting at once, past T19's 1 s a test. It runs in CI every time, not under `RUN_SLOW_TESTS`, and the wait has no seam to shorten it in tests ([milestone 7 spec](docs/alpha/features/2026-12-12-milestone-7-debugger/specification.md)) |
+| `mentaldbg/src/cli/tests.rs::a_search_s_open_takes_the_lock_again` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | F13's refusal checks that `search --open` takes the session lock again after its search, with the lock held by the test between the search and the open, so the test lasts the spec's 5 s wait, about 5.1 s, past T19's 1 s a test. It is the only check that the open re-takes the lock; it runs in CI every time, not under `RUN_SLOW_TESTS`, and the wait has no seam to shorten it in tests ([milestone 7 spec](docs/alpha/features/2026-12-12-milestone-7-debugger/specification.md)) |
+| `mentaldbg/tests/mcp.rs::a_hanging_mentalc_is_killed_and_reaped`, `mentaldbg/tests/mcp.rs::a_process_holding_mentalc_s_output_is_an_error_result` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | F17's acceptance checks that a `mentalc` past the task tools' limit is killed and reaped, and that one whose output a process it started still holds is refused at the limit, so each test lasts the `--task-timeout-ms` it passes, about 2 s, past T19's 1 s a test. 300 ms killed the fake shell before it wrote its pid files under the parallel load of `mise run check`, so 2 s. They run in CI every time, not under `RUN_SLOW_TESTS` ([milestone 7 spec](docs/alpha/features/2026-12-12-milestone-7-debugger/specification.md)) |
+| `mentaldbg/tests/r8.rs::r8_person_and_agent_step_one_witness` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | R8's acceptance drives the built `mentaldbg` as a terminal and as an MCP server through ten turns on the claim witness, after a search for it, and each of the agent's five turns waits for the terminal's poll, every 200 ms as the plan sets it, to print the move; it takes about 1.8 s, past T19's 1 s a test and under its 5 s for an acceptance test. It runs in CI every time, not under `RUN_SLOW_TESTS`, and the poll has no seam to shorten it in tests ([milestone 7 spec](docs/alpha/features/2026-12-12-milestone-7-debugger/specification.md)) |
 | `**/*.md` | `markdown` (MD013) | headings are not length-checked, so their anchors and the links to them stay stable, and code blocks may run to 120 columns for layouts, JSON examples and formulas (owner choice, 2026-11-18) |

@@ -1916,6 +1916,77 @@ fn pick_says_which_waiter_gets_a_released_lock() {
     ");
 }
 
+/// F1: the view of `initial` holds nothing; along a run that inserts,
+/// queues, delivers, locks, waits on a call and on a lock, and frees the
+/// lock, each part of the view fills at some step, and an activation waits
+/// only on a call's answer or a lock another holds.
+#[test]
+fn view_of_each_field_filled_and_empty() {
+    let mut program = upload();
+    *flow_node(&mut program, "get") = read(true);
+    let mut run = Run::new(&program);
+    let mut views = Vec::new();
+
+    let start = view(&[], &initial(&program));
+    for want in DELIVERED.iter().chain(&[
+        "move port:run",
+        "move port:run",
+        "move port:run",
+        "redeliver n:send",
+        "deliver n:send",
+        "move port:run",
+        "raise Timeout",
+    ]) {
+        run.choose(want);
+        views.push(view(&run.steps, &run.config));
+    }
+
+    let empty = View {
+        stores: BTreeMap::new(),
+        activations: Vec::new(),
+        channels: BTreeMap::new(),
+        locks: Vec::new(),
+    };
+    assert_eq!(start, empty, "a wire with no message is left out");
+    let some = |filled: &dyn Fn(&View) -> bool| views.iter().any(filled);
+    assert!(some(&|view| !view.stores.is_empty()));
+    assert!(some(&|view| !view.activations.is_empty()));
+    assert!(some(&|view| view
+        .activations
+        .iter()
+        .any(|act| !act.pending.is_empty())));
+    assert!(some(&|view| view
+        .channels
+        .values()
+        .any(|ch| !ch.queued.is_empty())));
+    assert!(some(&|view| view
+        .channels
+        .values()
+        .any(|ch| !ch.held.is_empty())));
+    let lock = LockView {
+        row: "r1".to_owned(),
+        holder: "a2".to_owned(),
+    };
+    assert_eq!(views[10].locks, [lock], "a2 holds r1 while a3 waits for it");
+    let waits = |step: usize| -> Vec<(String, bool)> {
+        (views[step - 1].activations.iter())
+            .map(|act| (act.name.clone(), act.waiting))
+            .collect()
+    };
+    assert_eq!(waits(6), [("a2".to_owned(), false)], "at its write");
+    assert_eq!(waits(8), [("a2".to_owned(), true)], "at its call");
+    assert_eq!(
+        waits(11),
+        [("a2".to_owned(), true), ("a3".to_owned(), true)],
+        "a3 waits for the lock a2 holds"
+    );
+    assert_eq!(
+        waits(12),
+        [("a3".to_owned(), false)],
+        "a2 raised and freed the lock: a3 can pick it"
+    );
+}
+
 #[test]
 fn lock_cycle_is_a_deadlock() {
     let program = crossing();

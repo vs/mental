@@ -407,6 +407,21 @@
         "ml": false,
         "nontrivial_logic": true
       }
+    },
+    {
+      "name": "mentaldbg",
+      "path": "mentaldbg",
+      "kind": "cli",
+      "stack": "rust",
+      "run": "cd ../examples/report-jobs && cargo run -p mental-mentaldbg",
+      "traits": {
+        "has_ui": false,
+        "deployed": false,
+        "network_calls": false,
+        "persisted_data": false,
+        "ml": false,
+        "nontrivial_logic": true
+      }
     }
   ],
   "testing": {
@@ -436,6 +451,15 @@
       },
       {
         "name": "mentalvm",
+        "levels": [
+          "unit",
+          "integration",
+          "end-to-end",
+          "contract"
+        ]
+      },
+      {
+        "name": "mentaldbg",
         "levels": [
           "unit",
           "integration",
@@ -538,6 +562,26 @@
           "docs/specification/**",
           "docs/glossary.md"
         ]
+      },
+      {
+        "paths": [
+          "mentaldbg/Cargo.toml"
+        ],
+        "docs": [
+          "docs/guidelines/mentaldbg.md"
+        ]
+      },
+      {
+        "paths": [
+          "mentaldbg/src/cli.rs",
+          "mentaldbg/src/command.rs",
+          "mentaldbg/src/mcp.rs"
+        ],
+        "docs": [
+          "docs/specification.md",
+          "docs/specification/**",
+          "docs/glossary.md"
+        ]
       }
     ],
     "existing": {
@@ -565,6 +609,11 @@
       },
       {
         "name": "mentalvm",
+        "artifact": "binary",
+        "hosting": ""
+      },
+      {
+        "name": "mentaldbg",
         "artifact": "binary",
         "hosting": ""
       }
@@ -691,6 +740,14 @@
         "calls": [
           "model"
         ]
+      },
+      {
+        "name": "mentaldbg",
+        "responsibility": "Steps a run for a person in the terminal and an agent through MCP, on one journaled session per project: reads .mental/ and writes only .mental/session.jsonl, .mental/session.lock and the run files save names.",
+        "calls": [
+          "model",
+          "mentalvm"
+        ]
       }
     ],
     "contracts": {
@@ -756,6 +813,10 @@
       },
       {
         "name": "mentalvm",
+        "format": "message-and-exit-code"
+      },
+      {
+        "name": "mentaldbg",
         "format": "message-and-exit-code"
       }
     ],

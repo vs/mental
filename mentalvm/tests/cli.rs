@@ -886,7 +886,7 @@ fn replay_level_the_model_lacks_exits_2_naming_the_levels_it_has() {
     ----- stdout -----
 
     ----- stderr -----
-    error: .mental/model/level.jsonl: the model has no goal level to fold to, only activation, move; pass `--level` with one of those: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes, as the warning `levels-no-subject` of `mentalc build` says
+    error: .mental/model/level.jsonl: the model has no goal level to fold to, only activation, move; fold to one of those: goals and outcomes need a status field with an enum, such as `status = Column(Enum(JobStatus))`, that the code tests and writes, as the warning `levels-no-subject` of `mentalc build` says
     ");
 }
 

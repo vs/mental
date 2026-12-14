@@ -1,9 +1,11 @@
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use mental_model::{Delivery, EdgeWhen, TransitionFrom};
 use proptest::prelude::*;
 
 use super::*;
+use crate::levels::tests::corpus;
 use crate::load::{ActorKind, Decision, Does};
 use crate::minimize::reproduce;
 use crate::step::tests::{
@@ -65,7 +67,7 @@ fn assert_witnesses(program: &Program, report: &Report) {
         );
         let mut config = initial(program);
         for choice in witness {
-            assert!(offered(program, &report.bounds, &config, Mode::Search).contains(choice));
+            assert!(offered(program, &report.bounds, &config).contains(choice));
             if let Fired::Next(next, _) = fire(program, &config, choice) {
                 config = next;
             }
@@ -218,6 +220,74 @@ fn zero_time_cycle_on_the_current_path() {
     "#);
     assert_witnesses(&program, &report);
     assert_eq!(report.exceeded, None);
+}
+
+/// F2: a prefix whose last choice comes back to a configuration it passed
+/// ends the run in a zero-time cycle, as replay ends it: `explore_from`
+/// reports the prefix as its witness and explores nothing.
+#[test]
+fn explore_from_a_prefix_that_closes_a_zero_time_cycle_explores_nothing() {
+    let (_, program, bounds) = (corpus().into_iter())
+        .find(|(model, _, _)| model == "bug/zero-time-cycle")
+        .expect("the corpus has the zero-time-cycle model");
+    let [(cycle, witness)] = explore(&program, &bounds).violations.try_into().unwrap();
+    assert_eq!(cycle.kind, OutcomeKind::ZeroTimeCycle);
+
+    let report = explore_from(&program, &bounds, &witness);
+
+    assert_eq!(report.violations, [(cycle, witness)]);
+    assert_eq!(report.counts, Counts::default());
+}
+
+/// `asking`, with the loop's `done` edge into `inner`, now a loop of its
+/// own whose `done` edge goes back: each loop's turns predicate, chosen
+/// false, leaves for the other, so the configuration comes back two
+/// choices later.
+fn two_loops() -> Program {
+    let mut program = asking();
+    let flow = program.flows.get_mut(&id(ASK)).unwrap();
+    flow.nodes.get_mut(&at(ASK, "inner")).unwrap().does = Does::Loop {
+        per_row: false,
+        turns: Some(id("t/api/pred:turns2")),
+        forget: BTreeSet::new(),
+    };
+    let out = flow.edges.get_mut(&Some(at(ASK, "loop"))).unwrap();
+    let done = out
+        .iter_mut()
+        .find(|(when, _)| *when == Some(EdgeWhen::Done));
+    done.unwrap().1 = Some(at(ASK, "inner"));
+    flow.edges.insert(
+        Some(at(ASK, "inner")),
+        vec![
+            (Some(EdgeWhen::Iterate), None),
+            (Some(EdgeWhen::Done), Some(at(ASK, "loop"))),
+        ],
+    );
+    program
+}
+
+/// F2: the prefix's configurations are on the path: from a prefix one
+/// choice short of a two-choice zero-time cycle, the choice back into a
+/// configuration the prefix passed closes the cycle.
+#[test]
+fn explore_from_finds_a_cycle_back_into_the_prefix() {
+    let program = two_loops();
+    let bounds = Bounds::acceptance();
+    let report = explore(&program, &bounds);
+    assert_eq!(found(&report), ["ZeroTimeCycle"]);
+    let cycle = witness(&report);
+    assert_eq!(
+        cycle,
+        ["send port:ask", "data true", "data false", "data false"]
+    );
+    let [(_, schedule)] = report.violations.as_slice() else {
+        unreachable!("one violation");
+    };
+
+    let from = explore_from(&program, &bounds, &schedule[..3]);
+
+    assert_eq!(found(&from), ["ZeroTimeCycle"]);
+    assert_eq!(witness(&from), cycle);
 }
 
 const REPORT: &str = "t/api/port:report";
@@ -388,27 +458,22 @@ fn non_preempting_choice_is_tried_first() {
         ["move 0 preempts", "move 1", "send port:create"]
     );
     assert_eq!(
-        marked(offered(&program, &bounds, &config, Mode::Search)),
+        marked(offered(&program, &bounds, &config)),
         ["move 1", "move 0 preempts"]
     );
     assert_eq!(
-        marked(offered(
-            &program,
-            &with("preemptions", 0),
-            &config,
-            Mode::Search
-        )),
+        marked(offered(&program, &with("preemptions", 0), &config)),
         ["move 1"]
     );
 }
 
-/// The labels of what `offered` gives in `mode`, with two requests, once
+/// The labels of what `offered_in` gives in `mode`, with two requests, once
 /// [`pipeline`]'s run has made the choices `chosen`.
 fn offered_after(chosen: &[&str], mode: Mode) -> Vec<String> {
     let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
     let mut run = Run::new(&program);
     run.choose_all(chosen);
-    let offers = offered(&program, &with("requests", 2), &run.config, mode);
+    let offers = offered_in(&program, &with("requests", 2), &run.config, mode);
     offers.iter().map(label).collect()
 }
 
@@ -504,7 +569,7 @@ fn sequential_bounds_offer_one_request() {
     let mut run = Run::new(&program);
     run.choose_all(AT_REST);
 
-    let offers = offered(
+    let offers = offered_in(
         &program,
         &Bounds::sequential(10, 10),
         &run.config,
@@ -766,6 +831,39 @@ fn explored_counts_of_three_tiny_models() {
         ),
     ]
     "#);
+}
+
+/// F2: on each corpus model, from no prefix and from each witness one
+/// choice short, `explore_from` ends within T19's second, and its
+/// witnesses start with the prefix and replay to their violations; from a
+/// witness one choice short, it finds that witness's violation.
+#[test]
+fn explore_from_each_corpus_prefix_within_a_second() {
+    for (model, program, bounds) in corpus() {
+        let mut starts = vec![(Vec::new(), None)];
+        starts.extend((explore(&program, &bounds).violations.into_iter()).map(
+            |(violation, mut witness)| {
+                witness.pop();
+                (witness, Some(violation))
+            },
+        ));
+        for (prefix, violation) in starts {
+            let deadline = Instant::now() + Duration::from_secs(1);
+
+            let report = explore_from(&program, &bounds, &prefix);
+
+            let at = format!("{model} from {} choices", prefix.len());
+            assert!(Instant::now() < deadline, "{at}");
+            for (_, witness) in &report.violations {
+                assert!(witness.starts_with(&prefix), "{at}");
+            }
+            assert_witnesses(&program, &report);
+            if let Some(violation) = violation {
+                let mut found = report.violations.iter().map(|(found, _)| found);
+                assert!(found.any(|found| *found == violation), "{at}");
+            }
+        }
+    }
 }
 
 /// What a path has spent of the bounds, counted from its choices alone.

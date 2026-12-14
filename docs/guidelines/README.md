@@ -26,6 +26,7 @@ A rule that only a reviewer can check is kept only when it prevents real bloat o
 | [extract.md](extract.md) | build files and Python to facts: parser, stages, packs, control flow, fixtures (X1-X22) |
 | [mentalc.md](mentalc.md) | the compiler: pipeline, LLM loop, backends, cache, ledger, MCP, CLI (C1-C25) |
 | [mentalvm.md](mentalvm.md) | the interpreter: step, choices, replay, search, minimizer, WebAssembly (V1-V25) |
+| [mentaldbg.md](mentaldbg.md) | the debugger: its job, module layout and dependency allowlist |
 
 ## The workspace at a glance
 
@@ -36,9 +37,11 @@ model/      library   record format, IDs, guards, JSONL, Diagnostic     deps: se
 extract/    library   build model, facts, mechanical model and its static checks; no LLM   deps: model, ruff, ty, ...
 mentalc/    binary    pipeline, LLM tasks and backends, cache, ledger, LLM checks, MCP; packs/ and prompts/ embedded
 mentalvm/   library + thin binary   step, run, explore, replay; core does no I/O and compiles to WebAssembly
+mentaldbg/  library + thin binary   the session's journal, stepping a run, the terminal and MCP; uses mentalvm as a library
 
 model <- extract <- mentalc
-model <- mentalvm                 mentalc and mentalvm never depend on each other, only on files
+model <- mentalvm <- mentaldbg    mentalc and mentalvm never depend on each other, only on files
+model <- mentaldbg
 ```
 
 Already decided by the owner: no async runtime in version one; clap derive; thiserror in libraries and context in binaries; JSON or JSONL for tool output, TOML for human-written input, no YAML; unit tests in a `tests.rs` beside each module and public-API tests in `tests/`; insta for snapshots; proptest with committed regressions; cargo-mutants on the PR diff; 100% diff line and branch coverage; the hand-written reference model at `examples/report-jobs/model/` as the golden file.
@@ -64,6 +67,7 @@ Decided by the owner on 2026-11-18, in the [milestone 1 plan](../plans/milestone
 | `extract` | none of its own (`mentalc` hands it file contents; ty reads the roots and the environment, read-only) |
 | `mentalc` | `main.rs`, `cli.rs`, `repo.rs`, `store.rs`, `cache.rs`, `ledger.rs`, `backend/api.rs`, and the build script `mentalc/build.rs` with the `source.rs` it compiles |
 | `mentalvm` | `main.rs`, `cli.rs` |
+| `mentaldbg` | `main.rs`, `cli.rs` |
 
 Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixture files.
 
@@ -73,10 +77,10 @@ Test code (`tests/`, `tests.rs`) may also opt out, for temp directories and fixt
 
 #### G1. Fixed crate graph
 
-- **Rule:** the workspace has exactly the edges `model <- extract <- mentalc` and `model <- mentalvm`; `model` depends on no workspace crate, and `mentalc` and `mentalvm` exchange only files in the model format.
+- **Rule:** the workspace has exactly the edges `model <- extract <- mentalc`, `model <- mentalc`, `model <- mentalvm <- mentaldbg` and `model <- mentaldbg`, in `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]`, and the root's `[workspace.dependencies]` names no `path`, which a member's `.workspace = true` would hide; `model` depends on no workspace crate, `mentalc` and `mentalvm` exchange only files in the model format, and `mentaldbg` never depends on `mentalc`.
 - **Why:** each tool can be built, tested and replaced alone (spec 3).
 - **Source:** [rust-analyzer style.md, "scale of changes"][ra-style-scale]; spec 3.
-- **Enforced by:** tidy test `crate_graph`, parsing each member's `Cargo.toml`.
+- **Enforced by:** `mentaldbg/tests/crate_graph.rs`, parsing each member's `Cargo.toml`.
 
 #### G2. Small public surface
 
@@ -294,7 +298,7 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 
 | Principle id | Title | Carries |
 |---|---|---|
-| `fixed-crate-graph` | Four crates, one direction | G1, G2 |
+| `fixed-crate-graph` | Five crates, one direction | G1, G2 |
 | `pure-core` (alpha) | Logic in the middle, side effects at the edges | G4, G5, C2, C4, X5, V1, V16 |
 | `deterministic-output` | Same inputs, same bytes | G6, G7, G8, M7, X16, V6, T18 |
 | `fail-rather-than-degrade` | A partial result is an error | G11, M9, M10, C11, C13 |
@@ -309,7 +313,7 @@ Ten principles carry the rules that are statements of intent; the rest stay as r
 
 | Rule | Goes to | Also |
 |---|---|---|
-| G1 Fixed crate graph | tidy:crate_graph | principle:fixed-crate-graph |
+| G1 Fixed crate graph | test:mentaldbg/tests/crate_graph.rs | principle:fixed-crate-graph |
 | G2 Small public surface | clippy:unreachable_pub | tidy:no_foreign_reexports; reviewer |
 | G3 Functions over frameworks | tidy:traits_have_two_impls | principle:no-bloat; reviewer |
 | G4 I/O only at named edges | clippy:disallowed-methods | tidy:edges_are_listed; principle:pure-core |

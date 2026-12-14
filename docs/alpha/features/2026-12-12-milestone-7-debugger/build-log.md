@@ -1,0 +1,205 @@
+# Build log: Milestone 7: debugger
+
+Plan: plan.md · built by autopilot, in a worktree · 2026-12-13 to 2026-12-14
+
+- Task 4: Ruling: step 1 (`/alpha:update add component mentaldbg`, workspace member) and the files it wrote (`mentaldbg/Cargo.toml`, `mentaldbg/tests/setup.rs`, CLAUDE.md commands, `mise.toml`, CI, CONTRIBUTING's tables, workspace member) are taken as done by 4b43a4f, the run needs' commit; Task 4 changes `mentaldbg/Cargo.toml` and keeps `setup.rs` instead of creating them — the launcher met the run need there — none
+- Task 4: Ruling: 4b43a4f placed mentaldbg by hand in principles.toml's `fixed-crate-graph` (statement naming `model <- mentalvm <- mentaldbg` and `model <- mentaldbg`), `deterministic-output`, `fail-rather-than-degrade` and `no-bloat` — the launcher's choice, the project's own principles — the owner may place it otherwise
+- Q1: Task 4: confirmation: is mentaldbg rightly placed, "4b43a4f placed mentaldbg by hand in principles.toml's `fixed-crate-graph` (statement naming `model <- mentalvm <- mentaldbg` and `model <- mentaldbg`), `deterministic-output`, `fail-rather-than-degrade` and `no-bloat`"? — provisional: those four principles, edited by hand in 4b43a4f — affects: 4b43a4f and Tasks 4 to 15
+- Task 4: Ruling: docs/guidelines/mentaldbg.md waits for Task 4, recorded with untested.py --docs for 4b43a4f's empty mentaldbg/Cargo.toml — the plan's Task 4 creates it — none
+- Task 1: Ruling: `view(steps: &[Step], config: &Config) -> View`, no `program` — nothing in the view reads the model, an unused argument would fail lint — later briefs (Tasks 8, 9) call the two-argument form
+- Task 1: Ruling: the unit test fills `locks` on the locked `upload()` model, the claim witness checked whole in debug_api.rs — the claim corpus never takes a lock — none
+- Task 1: Ruling: `waiting` is true for an activation waiting on an outside call or on a lock another holds — the trace says "waits" for both and `is_preemption` treats both alike — the debugger shows a lock-waiter as blocked
+- Task 1: Ruling: a pending write whose value the model cannot name shows `to: "?"`, as the trace writes it — the plan says values are written as the trace writes them — a later match on `none` misses it
+- Task 1: Ruling: channels with no message are left out of `View.channels` — F1 says every list of `initial`'s view is empty, and `initial` holds a channel per wire — a reader expecting every wire finds empty ones missing
+- Task 2: Ruling: F7's and F19's fork step is 11 (after 11 choices: a3's `condition-report-is-none` false, the witness's, or true), not 13 — the spike offers one choice after 13 and 12 and two after 11, and the plan's step 1 says to take the latest earlier step that offers two — F7 and F19 as the owner approved them name 13
+- Q2: Task 2: deviation: does the fork step move, "F7's and F19's fork step is 11 (after 11 choices: a3's `condition-report-is-none` false, the witness's, or true), not 13"? — provisional: Tasks 10 and 15 test `choices`, `choose`, `flip` and R8's `goto` at 11 — affects: Task 2 (0b6e2c2), Tasks 10 and 15 — spec before: "Given the witness at 13, then `choices` lists the offered choices, a3's commit marked as the run's; `choose` of another fires it as step 14, ... and the position is 14" and F19's "`goto 13`, `flip`" — after: "Given the witness at 11, then `choices` lists the offered choices, a3's `condition-report-is-none` false marked as the run's; `choose` of another fires it as step 12, ... and the position is 12" and "`goto 11`, `flip`"
+- Task 2: Ruling: `levels` of the claim model is `[Outcome, Goal, Activation, Move]`; the plan's later tests that assume the claim model's top is goal and lacks outcome (Task 5's `open_of_the_witness_starts_at_0_at_the_top`, `level_the_model_lacks_names_the_levels_it_has`) take outcome as the top and test a lacking level on the zero-time-cycle corpus model (activation and move only) — the claim corpus's level.jsonl has an outcome level, and F4 says the model's top — none
+- Task 2: Ruling: `read_model` stays in `cli.rs`, made pub, body and errors unchanged — G4 keeps file access in cli.rs and main.rs — none
+- Task 2: Ruling: the internal `offered(…, mode)` is renamed `offered_in`, the public `offered` calls it in search mode, every caller migrated — one copy of the logic — none
+- Task 2: Ruling: private `levels::transitions` renamed `changes`; public `transitions` maps it to `Transition` with the trace's value words — one source for the run check, fold and the API — none
+- Task 2: Ruling: `Folding`'s `lines` split into `instances` and `top`, reused by `instance_line`; fold's output unchanged (snapshots pass) — no duplicated logic — none
+- Task 2: Ruling: `instance_line` returns `None` for an index past the steps as for an unheld step — total, no panic — none
+- Task 2: Ruling: "offered at initial equals what explore tries first" tested as `offers[0] == run(&program, &[], &bounds).steps[0].choice` — explore's order is not observable from outside; `run` takes the first offered as explore does — none
+- Task 2: Ruling: two tests added after the code (`instances_of_a_level_the_model_lacks_are_refused_as_fold_refuses_it`, a `classes` empty check in `fold_shows_an_instance_no_class_fits_as_not_shown`) have no failing run — they pin branches coverage asked for, not new behavior — none
+- Task 2: review round 1 — pass; finding: levels/tests.rs:1273 doc comment names a wrong path — sent to implementer, round 2; spec F7/F19 and plan Task 15's goto 13 follow Q2 in section 4
+- Task 3: Ruling: one `explore_from` fits the 1 s budget — the spike's slowest call is bug/deadlock with no prefix, 175 ms in debug (1580 configurations); every witness starts with its prefix and replays — none
+- Task 3: Ruling: the depth cap check is `depth >= max_depth`, not `==` — a prefix may already be longer than the cap — none for `explore`, whose trail starts empty
+- Task 3: Ruling: `levels/tests.rs`'s `corpus()` is `pub(crate)` (and its module `pub(crate) mod tests`) for the spike in search/tests.rs — one corpus loader, test-only — none
+- Task 3: Ruling: `explore_from` panics on a prefix choice that is not enabled, as `fire` does, documented under `# Panics` — mentaldbg passes only the choices of a replayed run — mentaldbg must replay a journal's schedule before searching from it
+- Task 3: Ruling: a prefix choice back into a configuration the prefix passed ends `explore_from` as `ZeroTimeCycle` with the prefix as witness, as replay's `run` ends it — the review showed the search otherwise ran past the run's end and gave a witness that does not replay — none
+- Checkpoint after Task 3: dispatched principles-reviewer
+- Checkpoint after Task 3: review — F-55a64b — recorded
+- Checkpoint after Task 3: dispatched implementer for F-55a64b (BASE 9a14825)
+- Checkpoint after Task 3: fixed F-55a64b — docs-only title change, no test possible (824b3bb)
+- Task 3: Ruling: README's G1 rule and "workspace at a glance" block (lines 34-42, 76) still describe four crates — Task 4's step 6 owns the crate graph docs, so its brief adds the block to G1's edges — none
+- Checkpoint after Task 3: dispatched principles-reviewer fix check
+- Checkpoint review after Task 3: complete — findings: F-55a64b — fix commits: 824b3bb — open: none
+- Task 4: Ruling: journal::parse takes &[u8], not &str — F3 says any byte string; non-UTF-8 gets a line and column — callers pass as_bytes()
+- Task 4: Ruling: a last line with no newline is refused even when it parses — appending after it would join two entries — one branch
+- Task 4: Ruling: execute has no `by` and no Status yet — nothing journals or exits 1 in Task 4; dead params fail clippy/coverage — Task 5 adds by, Task 6 (or the first exit-1 action) adds Status
+- Task 4: Ruling: journal::line carries cfg_attr(not(test), expect(dead_code)) with a CONTRIBUTING Exceptions row until Task 5 — round-trip test needs the real writer, first non-test caller is Task 5's append — Task 5 must remove the attribute and the row
+- Task 4: Ruling: mentalvm dependency key renamed `mentalvm = { package = "mental-mentalvm" }` — cargo machete looked for mental_mentalvm — none
+- Task 4: Ruling: schemars and mental-model (normal dep) deferred to the task that first uses them — machete fails on unused deps — later tasks add them
+- Task 4: Ruling: history's cursor stays an index into the filtered list; the hint repeats --since — smaller than a seq cursor and needs no page variant — the cursor is only valid with the same --since, said in spec 13 and help
+- Task 4: Ruling: principles.toml fixed-crate-graph checked_by stays ["reviewer"] — G1 now also has a test, but adding a checker is not this task's change — none
+- Task 4: Ruling: crate_graph's check takes the root manifest too (Workspace{root,members}) — the [workspace.dependencies] path ban needs it — none
+- Task 4: Ruling: docs/guidelines/testing.md joins Task 4's files (tidy row narrowed to X2) — G1 now enforced by mentaldbg/tests/crate_graph.rs — none
+- Task 5: Ruling: fold replays only from the last `open` on, after a model-changed check on that open — an earlier open on an older model would refuse with the wrong error — Tasks 7/8/12 must still carry focus, breakpoints (and drop notes) across opens per F4: fold must apply carry-over entries from before the last open
+- Task 5: Ruling: Run has no outcome and Session no entries field yet; the unit test is renamed and "keeps history" moves to tests/cli.rs — dead_code; history reads the journal itself — Task 6 adds outcome
+- Task 5: Ruling: F8's "where at 10 shows the classes it can still become" is checked at the outcome level — the goal class is the port's, so at goal no open tag shows — Q line (spec deviation)
+- Task 5: Ruling: history takes the lock, so outside a project it errors instead of listing nothing — orchestrator ruling to read under the lock — one error case
+- Task 5: Ruling: the 5 s lock test gets a CONTRIBUTING Exceptions row against T19 — the spec's 5 s wait stays under test through the binary; a wait seam would leave the shipped value untested — about 5 s per mentaldbg test run and mutant
+- Task 5: Ruling: the level error's advice becomes tool-neutral in mentalvm (root fix), with mentalvm's tests and snapshot updated — mentalvm's `--level` is wrong advice in mentaldbg — one wording change in mentalvm
+- Task 5: Ruling: the non-WouldBlock try_lock error arm ("cannot lock .mental/session.lock; check ... file locks") stays untested — no test can force it on a local file system; it mirrors mentalvm's lock handling — a badly worded rare error at worst
+- Task 5: Ruling: top() maps mentalvm::levels(program).first() back through kind(level), expect names the invariant — the plan's interface consumes levels; drops the per-level probe — none
+- Checkpoint after Task 5: dispatched principles-reviewer
+- Checkpoint after Task 5: review — F-054bba (lens:bug: session.rs replayed keeps a config after a step mentalvm's run ends on, zero-time cycle and configurations cap) — recorded
+- Checkpoint after Task 5: dispatched implementer for F-054bba (BASE 84c2c27)
+- Checkpoint after Task 5: fixed F-054bba — mentaldbg session/tests.rs a_step_that_ends_the_run_leaves_no_configuration_after_it + mentalvm replay/tests.rs run_passes_no_configuration_after_the_step_that_ends_it (8536adf, 8c43c75; Replayed gains pub configs, listed in guidelines/mentalvm.md)
+- Checkpoint after Task 5: verified 8536adf alone (mentaldbg 26/29/6/3, mentalvm 195/33/4/16/1/4/3, clippy clean) and HEAD (mentaldbg 27/29/6/3, mentalvm 195/..., 0 failed); note: check trees use their own CARGO_TARGET_DIR (a shared one left a stale CORPUS path)
+- Checkpoint after Task 5: dispatched principles-reviewer fix check
+- Checkpoint review after Task 5: complete — findings: F-054bba — fix commits: 8536adf, 8c43c75 — open: none
+- Task 5: Ruling: section 4's docs commit also brings plan Task 2's Interfaces to Replayed's four fields (configs added at the checkpoint) — the plan must say what was built — none
+- Task 6: Ruling: spike — uncached land 1.45 s for 10 000 moves (debug), past 1 s, so Run caches each level's instances and completions per open (2.17 ms) — the plan's own fallback — memory per open grows with levels × steps
+- Task 6: Ruling: the "no holding instance" rows at step 7 are at the move and effect levels — the spec's Design defines the holding instance as one level up, and step 7 is in no activation or move instance; the plan's step 2 said "at activation and move" — section 4 fixes the plan's wording
+- Task 6: Ruling: finish/back-finish "at the top" tested at outcome (the claim model's top), goal in the table — top is outcome by Task 5's ruling — none
+- Task 6: Ruling: only the up-skip past a missing level is tested (zero-time-cycle) — no corpus model lacks a middle level; down-skip shares the code — a down-skip bug could pass
+- Task 6: Ruling: entries before any open change nothing in the fold — only hand-edited journals hold them — Task 8 (break before open carries over per F4) must revisit
+- Task 6: Ruling: Run.outcome is an Outcome with an expect (every run ends) — mentalvm's run always ends with an outcome — a panic if it ever returns None
+- Task 7: Ruling: focus lives in a program-free Setup fold over the whole journal (set_up), not Session.focus — one carry-over place for Task 8's breakpoints, navigation works with no run open — a small move if Task 8 needs it in Session
+- Task 7: Ruling: Indexed has kind and anchor, no nodes; nodes flattened; names as code-name strings or Name objects; summary cases not indexed — the corpus files differ in shape — wrong kind shown for some records
+- Task 7: Ruling: resolve tries focus-relative then absolute; cd journals only when the focus changes, bare cd goes to root; ls/show default to the focus; show of a record-less ID errors and says to ls it — one rule with moves' "already" — none
+- Task 7: Ruling: ls hint uses an absolute path; default-50 test uses a synthetic extra.jsonl — no corpus ID has 51 children — none
+- Task 7: Ruling: ls / lists the system `reports` (Id::root is a system; reports/api, db, worker are its entities) — the plan's step 1 parenthetical is wrong — section 4 fixes the plan's wording
+- Task 7: Ruling: the index keeps its own reader of every record file (read_model reads only the loader's FILES) but takes the format check from mental_model::jsonl::read_format — merging needs a new mentalvm pub API for ~20 lines — two readers to keep in step
+- Task 7: Ruling: Task 8's breakpoints go in Setup.breaks (not Session.breaks) — one carry-over fold — plan interface wording
+- Task 7: Ruling: round 2 in one commit (f5c4b06) — fixes share hunks — coarser history
+- Task 7: Ruling: a record's JSON name holds only text — F10 shows the name's text — show --json lacks call/so_that
+- Task 7: Ruling: a missing format.json is "no model" — mentalc writes .mental/ whole — none
+- Task 7: Ruling: an unknown ID is named as typed only when its nearest share further than the focus path's past the focus; a tie goes to the path — reviewer rejected the tie-to-typed rule — none
+- Task 7: Ruling: a model of a newer format is told to build mentaldbg from mentalc's checkout — mentalvm's check_format does so — none
+- Task 8: Ruling: continue with no break ahead exits 1 at any run end (normal, cap, violation) — F6 and the Global constraints say so literally — a script reading exit 1 as "violation" is misled; one condition to change
+- Task 8: Ruling: back-continue reaching 0 with no break exits 0; continue/back-continue that change nothing say "already" and exit 0 — 0 is no run end; same rule as moves — none
+- Task 8: Ruling: breaks does not page (not named in the Global constraints' listings) — a handful per session — add --limit/--cursor later
+- Task 8: Ruling: break/breaks/delete need no open run and work on a changed model — they read only the index and journal — none
+- Task 8: Ruling: land takes breaks; Rung.holders holds Option<Instance>; a condition never holds at step 0 — land stays pure; node conditions read move classes — none
+- Task 8: Ruling: duplicates allowed, a var condition's ID not checked to be a variable — out of scope — a typo'd non-variable break never fires
+- Task 8: Ruling: a var condition's ID must be a variable, a node condition's a node or move (reverses round 1's ruling 7b) — fail fast — none
+- Task 8: Ruling: the step-1 back-continue test adds a move class at step 1 of the claim run — no real run holds a condition at step 1 (the env send) — an artificial run in one test
+- Task 8: Ruling: "node or move" is an ID directly under a behavior record; a transition's named var is kind-checked too — no kind name covers nodes — a future kind under behaviors would be accepted
+- Task 8: Ruling: from/to not checked against machine states — Program.legal is pub(crate) and untracked vars take any write — a typo'd state never fires
+- Task 8: Ruling: delete prints what it removed then the rest — two sides renumber — none
+- Task 9: Ruling: state at the last step of a normal or depth-capped end shows the plain view, no `ended` — a configuration follows it — a capped end gains an ended line if wrong
+- Task 9: Ruling: two cursors --rows-cursor and --activations-cursor sharing one --limit (plan: one --cursor) — the lists page independently; each hint keeps the other — a flag rename
+- Task 9: Ruling: --store narrows rows, --activation activations; channels and locks always shown, unpaged — spec names no filter for them — one more filter later
+- Task 9: Ruling: mentalvm's `ending` made pub (outside the plan's file list), listed in guidelines/mentalvm.md — Outcome isn't Serialize; one wording of outcomes — an API addition
+- Task 9: Ruling: IdError/typed extracted from condition so --store shares the root and kind checks — one ID check — wording of the root error changed
+- Task 9: Ruling: section 4's docs commit adds `ending` to the feature spec's list of new mentalvm items and the plan's Task 9 two cursors — the reviewer asked these be recorded — none
+- Task 9: Ruling: `ended` stays an English sentence (mentalvm's ending) for now; Task 13 decides whether MCP results carry the structured Violation — one wording — an agent parses text
+- Task 9: Ruling: Task 13 must choose snake_case or kebab-case for two-word MCP property names (rows-cursor) and say it in F14 — first two-word args — carry to Task 13's brief
+- Task 9: Ruling: the activation refusal names the step the view is after (18 at the claim's 19); state reads the index under the lock, only with --store; round 2 in one commit — matches the header; edits interleave — none
+- Task 10: Ruling: a fork's run is named "<name> forked at <n>", appending on each fork — shows it left the witness and where — a format! rename
+- Task 10: Ruling: at the run's end choices/choose/flip refuse whatever the outcome (violation, normal, depth cap), naming mentalvm's ending and saying to go back — no configuration, nothing enabled, or the bounds allow no step — a cap-specific message if wrong
+- Task 10: Ruling: choose/flip landing on a violation exit 1, as moves (through moving()) — one landing rule — a branch
+- Task 10: Ruling: past the fork the run takes the first choice offered, as mentalvm run, not the witness's tail — F7's "as mentalvm run does" — none
+- Task 10: Ruling: fork and offer helpers are private methods on Run (plan: pub(crate) fn fork); offer lines from mentalvm::fire on configs[position] — only session.rs uses them; cheaper than a re-run — none
+- Task 10: Ruling: fix M1, S1-S3, N1, N2 and N3 in round 2 — N3 because an agent reading choices --json can't tell which step it lists, and state's JSON already carries position — cost: one more round
+- Task 10: Ruling: zero-time-cycle check against configs[..=position], not a separate passed set — Walk::pass keeps passed and configs in step — a cycle to an unkept configuration would go unmarked if mentalvm changes
+- Task 11: Ruling: `run` journals its own Action::Run(Opened), not an Open — spec lists run among journaled actions; one Opened shape — one serde variant if folded later
+- Task 11: Ruling: opened_after_search refuses when now.len() != read (shrunk too) — a hand-edited journal also moved the session — none
+- Task 11: Ruling: run, search, search --open and save exit 0 — they land at step 0, never a violation step — none
+- Task 11: Ruling: search text/JSON forms (header with counts, "<k>: <violation>: <m> choices", cap and empty lines, one JSON object), witnesses in explore_from's order, unminimized — wording only — tests and docs
+- Task 11: Ruling: save resolves its path from the project root, create_new, "<path> already exists: save to another path..." — mentalvm's run files sit under the root — a path relative to cwd would be expected by some
+- Task 11: Ruling: RunResult::of moved into mentalvm (pub) so save stores how the run ended — one rule for mentalvm run and mentaldbg save — one more public mentalvm item for section 4's spec list
+- Task 11: Ruling: save does not check its JSON reads back (mentalvm's checked_json) — only a chain >39 deep, retries above 40, fails replay — a saved file mentalvm replay refuses at that depth
+- Task 11: Ruling: fix 1-6 in round 2; (4) by testing the two halves of the edge's search in-process with a journal append between them, untested.py only if no natural split — the principles want failure paths injected, and untested.py is for wiring that needs no test — one more test or one recorded gap
+- Task 11: Ruling: (7) deferred to Task 13, whose MCP `project` argument makes dir differ from cwd; (8) left until a fourth listing — rule of three not yet hit — none
+- Task 11: Ruling: search split into searched_now and started_unless_moved, so a unit test interleaves an action and a held lock — split by job, no test option — one indirection
+- Task 11: Ruling: the release of the lock between the re-read and the append, and the lock held through the search, stay untested (the first recorded with untested.py on cli.rs) — need an action inside one call — a lost-update window or a blocked search would ship unseen
+- Task 11: Ruling: save's too-deep refusal says to step through the run in the session; the call in save is not reached by a test (no deep model in mentaldbg's fixtures), readable_json is tested — wiring only — a removed call ships silently
+- Task 11: Ruling: the model-change CLI test drops the move level instead of renaming an entity, so fold from a stale Open fails — catches the fold mutations — none
+- Checkpoint after Task 11: dispatched principles-reviewer
+- Checkpoint after Task 11: review — F-6f4bda (fix-at-the-root: journal append writes entries past serde_json's recursion limit; search --open of a deep witness breaks the session), F-957f8c (exhaustive-testing: no property tests on condition() and Index::resolve; "A->B->C" accepted) — recorded
+- Checkpoint after Task 11: Ruling: fix both; "A->B->C" is refused (a transition takes one ->), the Display of an accepted condition re-parses to it — a condition that can never hold is a silent no-op breakpoint — one error case
+- Checkpoint after Task 11: dispatched implementer for F-6f4bda, F-957f8c (BASE 73151f1)
+- Checkpoint after Task 11: fixed F-6f4bda — cli/tests.rs an_open_too_deep_for_the_journal_is_refused (31d44c2; append reads its line back; too_deep shared with save)
+- Checkpoint after Task 11: fixed F-957f8c — command/tests.rs a_transition_of_more_than_one_arrow_is_refused + any_text_is_refused_or_a_condition_that_prints_as_break_takes_it, index/tests.rs any_path_names_an_id_the_model_has_or_its_nearest (fcd1082, bf41a66)
+- Checkpoint after Task 11: verified 31d44c2, fcd1082, bf41a66 (mentaldbg 103/104/106 lib, 58 cli, 6, 3; clippy, fmt clean)
+- Task 11: Ruling: save keeps its own read-back beside the journal's — save writes the steps a run or fork went on to, the journal only the opening schedule — none
+- Task 11: Ruling: "A->->B" and "->->" are refused as Arrows, not Form; no CHANGELOG line for the refusal (spec 13 has it) — clearer message — none
+- Task 11: Ruling: conditions print IDs whole without a leading `/`; a `breaks` line re-typed from a focus where a relative path shadows the whole ID would name the other ID — the journal stores resolved IDs, so only re-typing is affected, and no corpus model shadows — a re-typed breakpoint on the wrong ID in a shadowing model
+- Checkpoint after Task 11: dispatched principles-reviewer fix check
+- Checkpoint review after Task 11: complete — findings: F-6f4bda, F-957f8c — fix commits: 31d44c2, fcd1082, bf41a66 — open: none
+- Task 12: Ruling: no Session.notes field; Action::Note{step, text} journals the step and `notes` is a pure fold of the journal (plan: Note{text}, Session.notes) — F18 says notes works after a model change, and folding a session needs the model — plan Task 12's Interfaces updated in section 4
+- Task 12: Ruling: a note word of only white space is refused by clap's value parser (exit 2, nothing journaled); text kept untrimmed — a blank note says nothing — wording only
+- Task 12: Ruling: format `step <n>, by <by>: <text>`, `no notes`; history_since_3 test in tests/cli.rs — history lives in cli.rs — wording only
+- Task 12: Ruling: a fork keeps only the notes at steps up to its position; Choose and Flip journal the fork's step ({"choose":{"k":2,"step":11}}, {"flip":{"step":11}}), the fold refuses a step that is not the position as a journal error naming the line (the journal is outside input) — steps 0..=p are shared by both runs, later ones are not, and notes must not need the model (F18) — Task 10's journal shape changes before any release
+- Task 12: Ruling: a note word holding a control character is refused (one line, no escapes) — the `by` of text output must be trustworthy once agents write notes over MCP — a note cannot hold a line break
+- Task 12: Ruling: N4, N5, N6 fixed in round 2 too — small — none
+- Task 12: Ruling: the fold checks a fork's step on every entry, before any open too — one refusal for a hand-edited journal — such a journal gets the line error instead of "no session"
+- Task 12: Ruling: section 4 updates plan Task 10's Interfaces to Choose{k, step}, Flip{step} — the plan must say what was built — none
+- Task 12: Ruling: (a) reversed — the fork-step check runs only where a run is open (session.run.is_some()), as apply ignores actions before the first open — one rule for pre-open entries — none
+- Task 13: Ruling: tool properties are clap arg ids in snake_case (rows_cursor), tool names kebab-case as the commands — one definition (F14), JSON-style names — rename + reverse map, cheap
+- Task 13: Ruling: `ended` stays text; no structured violation field — F14 wants one result shape for --json and MCP, a structured form needs a new mentalvm type — agents parse text to name the violation
+- Task 13: Ruling: structuredContent adds `exit_code` (0|1) beside the --json object — exit-1 violation must show without isError — a key agents may depend on
+- Task 13: Ruling: reply takes &[u8] and FnMut(Call)->ToolResult; arguments become words parsed by clap, not the plan's (&str,&Map) — -32700 on non-UTF-8, tools refuse exactly what commands refuse (word check, conflicts) — plan interface differs
+- Task 13: Ruling: unknown tool is an isError result; -32602 only for params without a string name — F16 — low
+- Task 13: Ruling: execute gains `input: &mut dyn BufRead`; new Invocation enum keeps `mcp` out of Command and tools; by is Agent for mcp — smallest change — Task 15 may want another entry point
+- Task 13: Ruling: tool descriptions keep doc-comment line wraps — no transform code — cosmetic
+- Task 13: Ruling: id:null is a notification (no reply); blank line -32700 — low
+- Task 13: Ruling: no .mcp.json row in examples/report-jobs/README.md — the README is LLM context for mentalc stage 4 and would change the snapshot and replay keys — README doesn't mention .mcp.json
+- Task 13: Ruling: ruling 8 reversed — a null `id` is a malformed request (-32600), only a missing `id` is a notification — MCP forbids null ids and a client would otherwise wait forever — one check before deserializing
+- Task 13: Ruling: delete the `required: []` cleanup rather than assert it — valid JSON Schema, smaller — tools/list shows `required: []`
+- Task 13: Ruling: `mentaldbg mcp --json` is refused with a message (fail fast) — small, avoids a silently ignored flag — one test
+- Task 14: Ruling: tool names task_next/task_submit keep underscores unlike kebab-case actions — F17 names them so; spec 13 says it — rename touches serde attr and docs
+- Task 14: Ruling: mentalc args `task next --json` and `task submit --json -- <task>`, answer on stdin — checked against mentalc cli.rs; `--` guards a flag-like hash — none
+- Task 14: Ruling: success = content mentalc stdout verbatim, structuredContent its JSON object, no exit_code — task commands exit 0 or 2 only — one-line addition if wanted
+- Task 14: Ruling: errors as isError: not on PATH (install advice), other spawn failure, non-zero exit with stderr, non-JSON stdout, killed at limit, pipes still held after exit — F17/F18 — wording only
+- Task 14: Ruling: stdin written on a detached thread; readers on threads; try_wait every 20 ms to the deadline, then kill+wait, return without joining readers — no deadlock on grandchildren holding pipes — leaked threads until the grandchild exits
+- Task 14: Ruling: --task-timeout-ms 1..=86400000, 0 refused — 0 kills every call, cap avoids Instant overflow — none
+- Task 14: Ruling: task_* calls journal nothing — the session does not change — none
+- Task 14: Ruling: TaskNext {} empty struct variant so deny_unknown_fields applies; schema additionalProperties false — serde ignores it on unit variants of internally tagged enums — none
+- Task 14: Ruling: a pipe read error is an expect, not an isError — unreachable (read_to_end retries EINTR) — a read error would panic the server
+- Task 14: Ruling: timing tests use a 2 s limit, not the plan's 300 ms — 300 ms killed the fake before it wrote its files under mise run check load — tests ~2 s slower
+- Task 14: Ruling: fix all three nits with S1 — each is a one-line fix; the `tool` overwrite is fail-fast — none
+- Task 14: Ruling: no re-review of round 2 — the reviewer's verdict was fix S1, nits optional; I read the diff against each finding and reran the tests — a missed issue would surface at the final review
+- Task 15: Ruling: R8 test uses goto 11 then flip — Q2, the claim witness forks at 11 — spec text fixed in the final docs commit
+- Task 15: Ruling: prompt `<run> <level> <position>/<length> <focus>> `, `mentaldbg> ` when no place can be shown (no model, no run, model rebuilt) — the next action's error says why — prompt text in two tests <!-- rumdl-disable-line MD038 -->
+- Task 15: Ruling: lines split on whitespace, parsed by Typed flattening Command (F14); no quoting, note words joined by one space; mcp/--json/non-actions print clap's error — one parser — small
+- Task 15: Ruling: action error prints `error: ...` and the loop goes on, exit status ignored; quit/EOF/broken pipe exit 0; unreadable input or unwritable output exit 2; `mentaldbg --json` alone refused exit 2 — fail fast at the edges — small
+- Task 15: Ruling: poller prints `<by>: <action> -> step <n>`, step omitted with no open run or unreadable model; own entries recognised by seq not by; output behind a Mutex for a whole action; poller error printed once until it reads again; truncated journal followed from its new end; stops through a channel — two person terminals — a missed or duplicated line
+- Task 15: Ruling: main.rs passes unlocked io::stdout() (locked is not Send), every write flushed — none measured
+- Task 15: Ruling: docs/alpha/specification.md unchanged — its R8 row has no status column — none
+- Task 15: Ruling: send all four findings and the model-rebuild question back as fix round 2 — each is a small test or one line, 3 is a real bug — one round
+- Task 15: Ruling: `seen` starts at usize::MAX when the journal does not read, not Option<usize> — the existing `from..len` range already handles it — readability only
+- Task 15: Ruling: a foreign entry with no run open goes through `current` (one runs/ listing per such entry) — one check shared with the prompt and `where` — a directory read per entry
+- Q2 amended: Task 2: deviation: does the fork step move, "F7's and F19's fork step is 11 (after 11 choices: a3's `condition-report-is-none` false, the witness's, or true), not 13"? — provisional: Tasks 10 and 15 test `choices`, `choose`, `flip` and R8's `goto 11` then `flip` at 11 — affects: Task 2 (0b6e2c2), Task 10 (9d03644..5281e44), Task 15 (d94e1b5..084a9d2) — spec before: "Given the witness at 13, then `choices` lists the offered choices, a3's commit marked as the run's; `choose` of another fires it as step 14, ... and the position is 14" and F19's "`goto 13`, `flip`" — after: "Given the witness at 11, ... a3's `condition-report-is-none` false marked as the run's; `choose` of another fires it as step 12, ... and the position is 12" and "`goto 11`, `flip`"
+- Q3: Task 5: deviation: may F8's "where at 10" check be at the outcome level? — provisional: `where_at_10_tags_what_the_goal_can_still_become` opens at the outcome level and expects the open outcome tagged with its classes; at goal no open tag shows, since the goal class is the port's — affects: Task 5 (771a9ba..84c2c27) — spec before: "`where` at 10 shows it with the classes it can still become and no breach" — after: "`where` at 10, at the outcome level, shows the outcome still open, tagged with the classes it can still become, and no breach"
+- Q4: Task 6: deviation: are step 7's "no holding instance" rows at the move and effect levels? — provisional: tested at move and effect, since the holding instance is one level up and step 7 (a redelivery) is in no activation or move instance — affects: Task 6 (8c43c75..9987808) — spec before: "(step 7, a redelivery, at the activation and move levels)" — after: "(step 7, a redelivery in no activation or move instance, at the move and effect levels)"
+- Q5: Task 12: decision: what does a fork do with the notes? — provisional: a fork by `choose` or `flip` keeps the notes at steps up to its fork step; `choose`, `flip` and `note` journal their step (`{"flip":{"step":11}}`), and a fork whose step is not the position is a journal error naming its line — affects: Tasks 10 and 12 (9d03644..5281e44, bf41a66..7e70bc0) — alternatives: a fork keeps every note of the run; a fork starts with no notes, as `open` does
+- Q6: Task 13: decision: may an MCP result carry `exit_code`, and is a null `id` refused? — provisional: `structuredContent` is the `--json` object plus `exit_code` (0 or 1), `isError` only for exit 2; a null `id` is -32600, a missing one a notification; the task tools carry no `exit_code` (they exit 0 or 2) — affects: Task 13 (7e70bc0..7a85e94), Task 14 — alternatives: `isError` for exit 1 too, no `exit_code`; the `--json` object alone, a violation only in its text — spec before: "a result holds the JSON as `structuredContent` and the terminal's text as `content`" — after: "a result holds the JSON, with the action's `exit_code`, as `structuredContent` and the terminal's text as `content`; a request with a null `id` is -32600, one with no `id` a notification"
+- Q7: Task 14: deviation: is the submit form `mentalc task submit --json -- <task>`? — provisional: that form, `--` guarding a hash that starts with `-`, answer on stdin, checked against mentalc's cli.rs — affects: Task 14 (7a85e94..d94e1b5) — spec before: "`mentalc task submit <task> --json`" — after: "`mentalc task submit --json -- <task>`"
+- Q8: Task 9: deviation: does `state` page its two lists by a cursor each? — provisional: one `limit`, `--rows-cursor` and `--activations-cursor`; `--store` narrows rows and `--activation` activations; channels and locks always shown unpaged — affects: Task 9 (8069e0c..9d03644) — spec before: "`state`'s rows and activations ... takes `limit`, default 50, and gives a `cursor` when more remain" — after: "... `state`'s two lists share the limit and page by a cursor each, `rows-cursor` and `activations-cursor`"
+- Q9: Task 4: confirmation: is `history`'s cursor an index into the list `--since` filtered, its hint repeating `--since`? — provisional: so, said in spec 13 and help; the cursor is only valid with the same `--since` — affects: Task 4 (824b3bb..771a9ba)
+- Q10: Task 11: confirmation: may mentalvm make `ending` and `RunResult::of` public, and `Replayed` hold `configs`, beside the items the spec lists? — provisional: so, for `state` and `save` to say how a run ended as `mentalvm run` does; `run` journals its own `Action::Run` — affects: Task 5 checkpoint (8536adf), Task 9, Task 11 (5281e44..73151f1)
+- Q11: Task 8: confirmation: does `continue` with no breakpoint ahead exit 1 at any run end (normal, depth cap, violation)? — provisional: so, as F6 and the Global constraints say literally; a script reading exit 1 as "violation" is misled — affects: Task 8 (b9b8411..8069e0c), Task 13's `exit_code`
+- Q12: Task 5: confirmation: do breakpoints and focus set before any `open` carry into the first one, and does any other entry before an `open` change nothing? — provisional: so; `Setup` folds the whole journal with no model, the session folds from the last `open` on (`a_move_before_any_open_changes_nothing`) — affects: Tasks 5, 6 and 8 (771a9ba..8069e0c)
+- Docs: cae8539 docs(plans) brings the feature spec (F7, F8, F12, F16, F17, F19, Design journal/notes/step 7/mentalvm items, Decisions) and the plan's interfaces (Tasks 1, 2, 5-10, 12-15) to the build; Q2 amended, Q3-Q12 queued
+- Final: stop_checks tests → tests passed: model, extract, mentalc, mentalvm, mentaldbg
+- Final: dispatched principles-reviewer
+- Final: review — one finding (code-over-comments: mentaldbg/tests/r8.rs:42 says `goto 11`, "not the spec's `goto 13`", stale since cae8539) — recorded
+- Final: dispatched implementer for the r8.rs comment (BASE cae8539)
+- Final: fixed F-480e25 — comment-only, no test possible (untested.py noted) (6c49975); r8 1 passed, fmt, clippy clean
+- Final: dispatched principles-reviewer fix check
+- Q2: answered — Accept step 11 (Recommended): The spec's F7 and F19 say 11 and 12. The tests in Tasks 2, 10 and 15 stay as built. Step 13 offers only one choice, so a fork there can't be tested. — kept
+- Q3: answered — Accept outcome level (Recommended): F8 names the outcome level. The test stays as built (Task 5). — kept
+- Q4: answered — Accept (Recommended): The spec text matches what the model does. The Task 6 tests stay as built. — kept
+- Q7: answered — Accept `--json -- <task>` (Recommended): The spec gets the safer form. Task 14 stays as built. — kept
+- Q8: answered — Accept two cursors (Recommended): Each list pages on its own. F12 names the two cursors. Task 9 stays as built. — kept
+- Q5: answered — Keep notes up to the fork (Recommended): As built in Tasks 10 and 12. Notes about the abandoned future disappear; notes before the fork stay. — kept
+- Q6: answered — JSON plus exit_code (Recommended): As built in Tasks 13 and 14. The agent sees the same exit codes as the terminal; `isError` means a real failure. — kept
+- Q1: answered — keep all five as built and finish the run — kept
+- Q9: answered — keep all five as built and finish the run — kept
+- Q10: answered — keep all five as built and finish the run — kept
+- Q11: answered — keep all five as built and finish the run — kept
+- Q12: answered — keep all five as built and finish the run — kept

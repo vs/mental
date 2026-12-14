@@ -347,7 +347,13 @@ The summary must agree with the full graph; a check enforces it.
 
 ## Showing
 
-**Session.** One loaded model with its runs, breakpoints and focus, held by `mentaldbg`. The viewer, the coding agent and the terminal all attach to the same session.
+**Session.** A project's one shared debugging state in `mentaldbg`: the open run, the position on it and the level, computed from the journal on each action and never stored. The person in the terminal and the coding agent act on the same session and read each other's actions in its history.
+
+**Journal.** The session's history, `.mental/session.jsonl`: one entry a line, each with its `seq`, who acted (`person` or `agent`) and the action that changed the session, such as `open` or `level`. Actions that only show, such as `where` or `history`, are not journaled.
+
+**Position.** The step of the open run a session stands at, from 0, before anything has fired, to the run's length. *Example:* "step 19 of 19" on the duplicate-claim witness is the illegal write `DONE->RUNNING`.
+
+**Instance (at a level).** The one step at a level that a run's lower steps make up: a goal instance, an activation or a move instance, named as folding keys it (`g1`, `a3`, `a3.2`); at the effect level each step is its own. It completes at its last step in the run, and `mentaldbg`'s moves go from completion to completion. *Example:* on the duplicate-claim witness, activation `a3` holds steps 10 to 18 and completes at 18; step 7, a redelivery, is in no activation. Not to be confused with an entity's instance under *Type and instance*.
 
 **Focus.** What is currently selected in a session: an entity, a step, a field. The focus is what the agent receives as context.
 

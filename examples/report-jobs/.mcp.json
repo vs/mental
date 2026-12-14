@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "mentaldbg": {
+      "type": "stdio",
+      "command": "mentaldbg",
+      "args": [
+        "mcp"
+      ],
+      "env": {}
+    }
+  }
+}

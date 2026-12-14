@@ -1079,6 +1079,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mental-mentaldbg"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "mental-mentalvm",
+ "mental-model",
+ "proptest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "mental-mentalvm"
 version = "0.1.0"
 dependencies = [

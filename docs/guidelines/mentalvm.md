@@ -38,8 +38,32 @@ pub fn initial(m: &Model, b: &Binding) -> Config;
 pub fn enabled(m: &Model, c: &Config) -> Vec<Choice>;          // sorted, deduplicated
 pub fn fire(m: &Model, c: &Config, ch: &Choice) -> Fired;      // never panics on model input
 pub enum Fired { Next(Config, Step), End(Outcome, Step) }
+pub fn view(steps: &[Step], c: &Config) -> View;               // rows, activations, messages named as the trace names them
+pub struct View { stores: BTreeMap<Id, Vec<RowView>>, activations: Vec<ActivationView>,
+    channels: BTreeMap<Id, ChannelView>, locks: Vec<LockView> } // a channel with no message left out
+pub struct RowView { row: String, values: BTreeMap<Id, String> }
+pub struct ActivationView { name: String, port: Id, node: Id, pending: Vec<PendingWrite>, waiting: bool }
+pub struct PendingWrite { row: String, var: Id, to: String }  // `?` for a value the model cannot name
+pub struct ChannelView { queued: Vec<String>, held: Vec<String> }
+pub struct LockView { row: String, holder: String }
 pub fn run(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // then the first offered choice
+pub struct Replayed { verdicts: Vec<Verdict>, outcome: Option<Outcome>, steps: Vec<Step>,
+    configs: Vec<Config> }           // the initial configuration, then one a step; none after a step that ends the run
+pub fn ending(o: Option<&Outcome>) -> String;                 // how a run ended, as a sentence; a cap's names its flag
+impl RunResult { pub fn of(o: &Outcome) -> RunResult; }      // how a run that ended in o is stored in its run file
+pub fn offered(m: &Program, bounds: &Bounds, c: &Config) -> Vec<Choice>; // what search tries at c, in its order
+pub fn levels(m: &Program) -> Vec<LevelKind>;                  // the levels the model has, from the top
+pub fn instances(m: &Program, steps: &[Step], level: LevelKind)
+    -> Result<Vec<Option<Instance>>, LoadError>; // each step's instance as fold names it; a level the model lacks refused
+pub struct Instance { name: String, classes: BTreeSet<Id> }
+pub fn instance_line(m: &Program, steps: &[Step], level: LevelKind, index: usize)
+    -> Result<Option<String>, LoadError>; // fold's top line of the instance holding step index, and its run check failures
+pub fn transitions(m: &Program, step: &Step) -> Vec<Transition>; // as the run check reads them
+pub struct Transition { var: Id, from: String, to: String }
+pub fn read_model(dir: &Path) -> anyhow::Result<ModelFiles>;  // the CLI's reader of .mental/  [edge: fs]
 pub fn explore(m: &Model, b: &Binding, bounds: &Bounds) -> Report;
+pub fn explore_from(m: &Program, bounds: &Bounds, prefix: &[Choice])
+    -> Report; // explore after prefix, its configurations on the path; witnesses prefix + path, not minimized
 pub(crate) fn check(m: &Program, max_depth: u32, max_configurations: u64)
     -> CheckReport; // crate-internal: explore's walk, sequential bounds
 pub fn replay(m: &Program, schedule: &[Choice], bounds: &Bounds) -> Replayed; // a verdict per choice

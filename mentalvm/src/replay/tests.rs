@@ -1,6 +1,7 @@
 use mental_model::Delivery;
 
 use super::*;
+use crate::levels::tests::corpus;
 use crate::load::{Decision, Does};
 use crate::minimize::reproduce;
 use crate::search::{Violation, explore};
@@ -469,4 +470,44 @@ fn run_configuration_cap_at_below_and_above_its_value() {
         assert!(ran.steps.len() as u64 <= cap);
     }
     assert_eq!(Violation::of(&exceeded), None);
+}
+
+/// A run passes the initial configuration and one after each step, but
+/// none after a step that ends it: at the configurations cap, the one the
+/// cap refuses; in a zero-time cycle, the one it comes back to.
+#[test]
+fn run_passes_no_configuration_after_the_step_that_ends_it() {
+    let program = pipeline(Delivery::AtMostOnce, &["RUNNING"]).0;
+    let full = run(&program, &[], &Bounds::acceptance());
+    assert_eq!(full.outcome, Some(Outcome::Normal));
+    assert_eq!(full.configs.len(), full.steps.len() + 1);
+    assert_eq!(full.configs[0], initial(&program));
+    let bounds = Bounds {
+        max_configurations: full.steps.len() as u64,
+        ..Bounds::acceptance()
+    };
+
+    let capped = run(&program, &[], &bounds);
+
+    let exceeded = Outcome::BoundExceeded {
+        cap: Cap::Configurations,
+    };
+    assert_eq!(capped.outcome, Some(exceeded));
+    assert_eq!(capped.steps, full.steps);
+    assert_eq!(capped.configs, full.configs[..full.steps.len()]);
+
+    let (_, program, bounds) = (corpus().into_iter())
+        .find(|(model, _, _)| model == "bug/zero-time-cycle")
+        .expect("the corpus has the zero-time-cycle model");
+    let [(_, witness)] = explore(&program, &bounds).violations.try_into().unwrap();
+
+    let cycled = run(&program, &witness, &bounds);
+
+    assert_eq!(cycled.outcome, Some(Outcome::ZeroTimeCycle));
+    assert_eq!(cycled.configs.len(), cycled.steps.len());
+    let (last, before) = (cycled.steps.last().unwrap(), cycled.configs.last().unwrap());
+    let Fired::Next(back, _) = fire(&program, before, &last.choice) else {
+        unreachable!("a zero-time cycle's last step goes on, into a configuration it passed");
+    };
+    assert!(cycled.configs.contains(&back));
 }

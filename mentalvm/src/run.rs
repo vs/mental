@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::load::{FILES, ModelFiles};
 use crate::search::{Bounds, OutcomeKind, Violation};
-use crate::step::{Cap, Choice};
+use crate::step::{Cap, Choice, Outcome};
 use crate::trace;
 
 /// A run, all by full ID (spec 12.6).
@@ -33,6 +33,25 @@ pub enum RunResult {
     Violation(Violation),
     BoundExceeded { cap: Cap },
     Normal,
+}
+
+impl RunResult {
+    /// How a run that ended in `outcome` is stored.
+    ///
+    /// # Panics
+    ///
+    /// Never: every outcome but a normal end and a bound exceeded is a
+    /// violation.
+    #[must_use]
+    pub fn of(outcome: &Outcome) -> RunResult {
+        match outcome {
+            Outcome::Normal => RunResult::Normal,
+            Outcome::BoundExceeded { cap } => RunResult::BoundExceeded { cap: *cap },
+            violated => RunResult::Violation(
+                Violation::of(violated).expect("every other outcome is a violation"),
+            ),
+        }
+    }
 }
 
 /// Why [`from_json`] refused a run file: where, and what.
