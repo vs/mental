@@ -93,7 +93,7 @@ Evidence tags: **[S]** seen in a search result this session, 2026-11-17 (link gi
 
 **BPMN Method and Style.** Silver's method is hierarchical top-down. Each subprocess with several outcomes has one labelled end event per end state, and the gateway after it in the parent diagram has gates with the same labels; the matching labels are what make the hierarchy traceable [S](https://www.trisotech.com/bpmn-style-rules/) [S](https://www.businessprocessincubator.com/?p=64685) [S](https://www.trisotech.com/bpmn-101-what-is-a-process/). That a process diagram must describe one kind of instance (one order, one claim) is from Silver's writing [K].
 
-**IDEF0.** The A-0 diagram is one box with its bounding arrows and states the model's purpose and viewpoint; child diagrams have 3 to 6 boxes; the inputs, controls, outputs and mechanisms (ICOM) entering a child diagram must correspond to the arrows of its parent box [S](https://classes.engr.oregonstate.edu/mime/fall2018/ie545-001/Slides/01-3b%20&%2002-3a%20IDEF0%20(Funk).pdf) [S](https://vitechcorp.com/resources/CORE/onlinehelp/desktop/Views/IDEF0.htm) [S](https://notes-aarongilly.vercel.app/articles/Article---IDEF0-Functional-Modeling). The standard is FIPS 183 (1993) [K].
+**IDEF0.** The A-0 diagram is one box with its bounding arrows and states the model's purpose and viewpoint; child diagrams have 3 to 6 boxes; the inputs, controls, outputs and mechanisms (ICOM) entering a child diagram must correspond to the arrows of its parent box [S](https://vitechcorp.com/resources/CORE/onlinehelp/desktop/Views/IDEF0.htm). The standard is FIPS 183 (1993) [K].
 
 **7PMG.** Mendling, Reijers and van der Aalst, *Information and Software Technology* 52(2), 2010; seven guidelines synthesised from studies relating model structure to errors and comprehension [S](https://www.vdaalst.com/publications/p574.pdf). The specific guidelines used in the report, verb-object labels (G6) and decomposing models above about 50 elements (G7), are from memory of the paper and were not seen in the search results [K].
 
@@ -101,9 +101,9 @@ Evidence tags: **[S]** seen in a search result this session, 2026-11-17 (link gi
 
 **Capabilities and processes.** Capability maps say what the organisation does; process maps say how. BIZBOK names capabilities with nouns and processes with verb-noun forms; the two are complementary and mapped, not equated [S](https://www.boc-group.com/en/?p=132978) [S](https://brcommunity.com/articles.php?id=b927) [S](https://pubs.opengroup.org/togaf-standard/business-architecture/business-capabilities.html).
 
-**Object-centric process mining.** In an OCEL log an event relates to several typed objects. Flattening to one case notion causes convergence (one event copied into several cases) and divergence (independent repetitions within a case look related) [S](https://www.vdaalst.com/publications/p1450.pdf) [S](https://arxiv.org/pdf/2411.10468) [S](https://1login.easychair.org/publications/preprint/L9zW).
+**Object-centric process mining.** In an OCEL log an event relates to several typed objects. Flattening to one case notion causes convergence (one event copied into several cases) and divergence (independent repetitions within a case look related) [S](https://www.vdaalst.com/publications/p1450.pdf) [S](https://arxiv.org/pdf/2411.10468) [S](https://easychair.org/publications/preprint/L9zW).
 
-**Fuzzy Miner.** Günther and van der Aalst (BPM 2007) mine process "maps" at several levels of detail using significance and correlation metrics: significant nodes are kept, less significant but highly correlated ones aggregated into clusters, the rest abstracted away [S](https://www.vdaalst.com/publications/p400.pdf) [S](https://processmining.pads.rwth-aachen.de/old-version/fuzzy.html).
+**Fuzzy Miner.** Günther and van der Aalst (BPM 2007) mine process "maps" at several levels of detail using significance and correlation metrics: significant nodes are kept, less significant but highly correlated ones aggregated into clusters, the rest abstracted away [S](https://www.vdaalst.com/publications/p400.pdf) [S](https://www.processmining.org/old-version/fuzzy.html).
 
 ## Mathematics
 
@@ -149,9 +149,9 @@ Evidence tags: **[S]** seen in a search result this session, 2026-11-17 (link gi
 
 ## Operations, safety and command
 
-**Levels of war.** US doctrine: whether an action is strategic, operational or tactical depends on the nature of its objective, not on the echelon, unit size or equipment; MCDP 1-2 calls defining the operational level by echelon "erroneous"; JP 3-0 says there are no finite boundaries between the levels [S](https://gwern.net/doc/www/old.reddit.com/ac50f6d0260c0ea73815d2769178feff54123ab9.html) [S](https://www.globalsecurity.org/military/library/policy/usmc/mcdp/1-2/mcdp1-2_ch1.pdf) [S](https://smallwarsjournal.com/node/30702).
+**Levels of war.** US doctrine: whether an action is strategic, operational or tactical depends on the nature of its objective, not on the echelon, unit size or equipment; MCDP 1-2 calls defining the operational level by echelon "erroneous"; JP 3-0 says there are no finite boundaries between the levels [S](https://gwern.net/doc/www/old.reddit.com/ac50f6d0260c0ea73815d2769178feff54123ab9.html) [S](https://www.globalsecurity.org/military/library/policy/usmc/mcdp/1-2/mcdp1-2_ch1.pdf) [S](https://archive.smallwarsjournal.com/node/30702).
 
-**Commander's intent.** Intent must be understood two levels down; an order includes the intent of the next higher commander (paragraph 1b in Marine Corps orders), and templates list the unit two levels up under *Situation*; the idea comes from Auftragstaktik, whose officers were trained to act two levels above their post [S](https://www.globalsecurity.org/military/library/policy/army/fm/71-123/Ch1.htm) [S](https://mca-marines.org/gazette/commanders-intent-defined/) [S](https://www.Wikipedia.org/wiki/Auftragstaktik). A 2025 Canadian Army Journal article argues the separate intent statement is redundant [S](https://www.canada.ca/en/army/services/canadian-army-journal/articles/2025/short-bursts-rolls-commanders-intent-redux.html).
+**Commander's intent.** Intent must be understood two levels down; an order includes the intent of the next higher commander (paragraph 1b in Marine Corps orders), and templates list the unit two levels up under *Situation*; the idea comes from Auftragstaktik, whose officers were trained to act two levels above their post [S](https://www.globalsecurity.org/military/library/policy/army/fm/71-123/Ch1.htm) [S](https://mca-marines.org/gazette/commanders-intent-defined/) [S](https://en.wikipedia.org/wiki/Mission-type_tactics). A 2025 Canadian Army Journal article argues the separate intent statement is redundant [S](https://www.canada.ca/en/army/services/canadian-army-journal/articles/2025/short-bursts-rolls-commanders-intent-redux.html).
 
 **Jaques.** Time span of discretion: the longest task assigned to a role; in a requisite organisation each level has its own time-span band, and overlapping bands mean too many levels [S](https://en.wikipedia.org/wiki/Elliott_Jaques) [S](https://ninety.io/founders-framework/articles/the-stratified-systems-theory-sst-and-time-span-of-discretion-framework). Contested; sources disagree on the number of strata.
 
@@ -159,7 +159,7 @@ Evidence tags: **[S]** seen in a search result this session, 2026-11-17 (link gi
 
 **STAMP.** Safety constraints, a hierarchical safety control structure and process models; each level constrains the level beneath it; the STPA handbook gives little guidance on building the structure itself [S](https://ul.com/sis/blog/introduction-to-stamp-stpa-and-cast) [S](https://acris.aalto.fi/ws/portalfiles/portal/45382519/1_s2.0_S0925753520303362_main.pdf).
 
-**FRAM.** Used to compare work-as-imagined with work-as-done; variability between stakeholders drives the differences [S](https://www.york.ac.uk/media/assuring-autonomy/documents/Sujan%20RHC%20VI%20Chapter%2010%20pp101-106%202021%20(1).pdf) [S](https://publications.tno.nl/publication/34645043/LJbq2kcF/luijcks-2025-from.pdf).
+**FRAM.** Used to compare work-as-imagined with work-as-done; variability between stakeholders drives the differences [S](https://www.york.ac.uk/media/assuring-autonomy/documents/Sujan%20RHC%20VI%20Chapter%2010%20pp101-106%202021%20(1).pdf) [S](https://doi.org/10.3390/safety11030066).
 
 ## Explaining and teaching
 
@@ -169,7 +169,7 @@ Evidence tags: **[S]** seen in a search result this session, 2026-11-17 (link gi
 
 **Bret Victor.** *Up and Down the Ladder of Abstraction* (2011): stepping down shows one concrete run over time; stepping up abstracts over time and then over a parameter, showing all trajectories at once and then a summary plot against the parameter [S](https://nohn.bearblog.dev/victors-up-and-down-the-ladder-of-abstraction/) [K](http://worrydream.com/LadderOfAbstraction/).
 
-**RST.** Mann and Thompson 1988: relations are mostly nucleus–satellite; the deletion test, satellites removed leaves a text that can still be understood, the reverse does not [S](https://en.wikipedia.org/wiki/Rhetorical_structure_theory) [S](https://www.ling.uni-potsdam.de/~stede/Papers/nucl08.pdf).
+**RST.** Mann and Thompson 1988: relations are mostly nucleus–satellite; the deletion test, satellites removed leaves a text that can still be understood, the reverse does not [S](https://en.wikipedia.org/wiki/Rhetorical_structure_theory) [S](https://web.archive.org/web/20260125155422/https://www.ling.uni-potsdam.de/~stede/Papers/nucl08.pdf).
 
 ## Music and maps
 
@@ -177,4 +177,4 @@ Evidence tags: **[S]** seen in a search result this session, 2026-11-17 (link gi
 
 **Schenker.** Foreground, middleground, background; each level prolongs the content of the one behind it; analysis removes events subordinate to larger patterns; contested as subjective [S](https://en.wikipedia.org/wiki/Structural_level) [S](https://sfcm.edu/sites/default/files/2024-04/allen_forte_on_schenker.pdf).
 
-**Cartography.** Töpfer and Pillewizer (1966): n_f = n_a √(M_a / M_f); says how many objects to keep, not which; later generalised with a constant and an exponent per object type [S](https://www.spatial-effects.com/papers/jour/GDutton-CAGIS.pdf) [S](https://arxiv.org/pdf/1102.1561). Named generalization operators (McMaster and Shea 1992) [K].
+**Cartography.** Töpfer and Pillewizer (1966): n_f = n_a √(M_a / M_f); says how many objects to keep, not which; later generalised with a constant and an exponent per object type [S](https://web.archive.org/web/20250812153240/https://www.spatial-effects.com/papers/jour/GDutton-CAGIS.pdf) [S](https://arxiv.org/pdf/1102.1561). Named generalization operators (McMaster and Shea 1992) [K].

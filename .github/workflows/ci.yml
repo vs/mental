@@ -55,7 +55,7 @@ jobs:
         if: "github.event_name == 'pull_request'"
         env:
           BASE_REF: "${{ github.base_ref }}"
-        run: 'pipx run diff-cover==11.0.1 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
+        run: 'pipx run diff-cover==12.0.0 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
       - name: "Checks left the tree unchanged"
         run: 'git diff --exit-code && test -z "$(git status --porcelain)"'
   extract:
@@ -102,7 +102,7 @@ jobs:
         if: "github.event_name == 'pull_request'"
         env:
           BASE_REF: "${{ github.base_ref }}"
-        run: 'pipx run diff-cover==11.0.1 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
+        run: 'pipx run diff-cover==12.0.0 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
       - name: "Checks left the tree unchanged"
         run: 'git diff --exit-code && test -z "$(git status --porcelain)"'
   mentalc:
@@ -149,7 +149,7 @@ jobs:
         if: "github.event_name == 'pull_request'"
         env:
           BASE_REF: "${{ github.base_ref }}"
-        run: 'pipx run diff-cover==11.0.1 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
+        run: 'pipx run diff-cover==12.0.0 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
       - name: "Checks left the tree unchanged"
         run: 'git diff --exit-code && test -z "$(git status --porcelain)"'
   mentalvm:
@@ -196,7 +196,7 @@ jobs:
         if: "github.event_name == 'pull_request'"
         env:
           BASE_REF: "${{ github.base_ref }}"
-        run: 'pipx run diff-cover==11.0.1 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
+        run: 'pipx run diff-cover==12.0.0 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
       - name: "Checks left the tree unchanged"
         run: 'git diff --exit-code && test -z "$(git status --porcelain)"'
   mentaldbg:
@@ -243,7 +243,7 @@ jobs:
         if: "github.event_name == 'pull_request'"
         env:
           BASE_REF: "${{ github.base_ref }}"
-        run: 'pipx run diff-cover==11.0.1 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
+        run: 'pipx run diff-cover==12.0.0 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
       - name: "Checks left the tree unchanged"
         run: 'git diff --exit-code && test -z "$(git status --porcelain)"'
   repo:

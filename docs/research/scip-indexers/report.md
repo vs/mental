@@ -109,6 +109,7 @@ A tree-sitter walk listed 21,965 sites in the main sources, with the plan's mapp
   - **Own code, from definitions.** In mockito, own code is told by a definition in the index, not by the package.
 
   Read without either, as this report first did, the count is 1,140.
+
 - **Kinds.** The repository's own symbols carry a kind; dependency symbols carry none (4,621 of 8,701 callees have one).
 
 **What it lacks:**
@@ -200,7 +201,9 @@ scip-java took 78 to 198 s, but on first runs, so the two are not compared.
   - Code that compiles is fully covered, but measure 6 needs a type for 3,607 argument escapes, not a few.
   - Three of the four seeded gaps stop the indexer with javac's message naming them, which the plan's rule accepts. But the message is only in the build log, the stop takes the whole project's answers with it, and the reflective call passes silently as `Method#invoke()`. No gap leaves a diagnostic on a site.
   - Static imports are a hole of their own.
+
 - **After the first run, design C:** the index's targets are right, so nothing pushed toward B on correctness. That left the index for targets, plus a query on the compiler for argument types, static import members and code that does not compile. And since that query has to handle builds that fail, it is the same tool as B.
+
 - **After run 2, the measures point to design B for Java.** The thin javac tool meets the second run's rule:
   - It covers what scip-java covers, except the 60 anonymous classes, which it names by their own class rather than the base type.
   - It agrees with scip-java on what compiles.
@@ -208,6 +211,7 @@ scip-java took 78 to 198 s, but on first runs, so the two are not compared.
   - The fourth, the reflective call, neither tool flags. With javac's element in hand (`Method#invoke()`), `extract` can call it dynamic by rule.
 
   So C reduces to B: the index adds nothing B needs. B costs its own Gradle step, which also runs the build scripts. The Java design itself is the owner's to choose.
+
 - **Python: no change.** ty stays. Pyrefly's index answers 867 `no_type` sites with targets that read right, which is evidence for experiment R2 (a second checker) through a documented format, though Pyrefly marks it experimental. scip-python is not a candidate: wrong targets, broken identities and an outdated checker.
 
 ## Deviations from the plan

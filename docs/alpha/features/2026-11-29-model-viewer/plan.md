@@ -67,6 +67,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
 `feat(mentaldbg): build a snapshot from a model's files`
 
 - Files: create `mentaldbg/src/snapshot.rs`, `mentaldbg/src/snapshot/tests.rs`, `mentaldbg/tests/snapshot.rs`, `mentaldbg/tests/reference/mod.rs`, `mentaldbg/tests/golden/report-jobs.json`, `mentaldbg/tests/golden/report-jobs-java.json`; change `mentaldbg/src/lib.rs`, `mentaldbg/Cargo.toml`, `docs/guidelines/README.md` (crate graph, edge table), `docs/specification.md` (3, 13), `docs/glossary.md` (Snapshot).
+
 - Interfaces: consumes task 2 and 3. Produces, all `Serialize`, `Deserialize`, with `deny_unknown_fields` and `kebab-case` names:
 
   ```rust
@@ -89,6 +90,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
   ```
 
   `Severity` here is `mentaldbg`'s own two-value enum, since `model`'s does not serialize. Nodes are sorted by key, edges by `(from, to)`, sources by path. `files` paths are relative to the project directory: `.mental/model/format.json`, `.mental/anchors.jsonl`, `src/app/tasks.py`. `tests/reference/mod.rs` produces `pub fn project(example: &str) -> Vec<(String, String)>`: an example's sources and its reference model in the `.mental/` layout, as the spec's Requirements describe.
+
 - Steps:
   1. Write in `tests/snapshot.rs`: `f1_report_jobs_snapshot` (1 unit, 40 pin and 140 site nodes; 1 system; 7 file nodes; 133 edges; equals `golden/report-jobs.json` byte for byte, and rewrites the golden when `UPDATE_GOLDEN=1`), `f1_report_jobs_java_snapshot` (1, 130, 251; 12 files; 251 edges), `f1_same_bytes_twice`, `f1_stage_one_only` (no `site.jsonl`: units, pins, diagnostics, no edges), `f3_rejects_non_canonical_line` (message holds `.mental/model/site.jsonl`, the line and "run `mentalc build`"), `f3_rejects_other_format`, and `f3_rejects_missing_file` once for each of the five required files. Run `cargo test -p mental-mentaldbg`. Expected: fails to compile.
   2. Write in `src/snapshot/tests.rs`: `f1_site_lies_under_its_file`, `f1_site_without_anchor_lies_under_its_unit`, `f1_external_target_lies_under_its_pin`, `f1_stdlib_and_module_targets`, `f1_shared_file_has_a_node_per_unit`, `f1_unresolved_site_has_no_edge_and_a_reason`, `f1_diagnostic_goes_to_record_file_or_system` (one diagnostic of each of the three forms; a place in a file no anchor names makes that file's node), `f2_anchor_status_is_carried`, and the property test `f3_any_input_never_panics` over arbitrary paths and bytes.
@@ -146,6 +148,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
 `feat(viewer): index a snapshot and keep the view state`
 
 - Files: create `viewer/src/state/store.ts`, `view.ts`, `search.ts`, `trace.ts`, `history.ts`, `reload.ts`, each with its `.test.ts`.
+
 - Interfaces: consumes `Snapshot`. Produces:
 
   ```ts
@@ -165,6 +168,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
   ```
 
   `problems(key)` counts, in the node and everything under it, unresolved sites, anchors that are not `exact`, and diagnostics. `out` and `into` of a container include the edges of everything under it.
+
 - Steps:
   1. Write the tests on the report-jobs snapshot: `f11_search_finds_commit` (`commit` returns `…callee-s-commit-0` among its first results; matches are case-insensitive on key and label, keys that end with the query first), `f11_focus_opens_ancestors`, `f11_url_round_trips` (a fast-check property over generated view states), `f11_stale_focus_falls_back` (an unknown key gives the nearest ancestor that exists, else the root, and `gone` is the key), `f11_history_back_and_forward`, `f12_upstream_of_sqlalchemy` (every file with a site that resolves into the pin, their sites, the targets and the pin), `f12_downstream_of_a_file`, `f14_reload_keeps_focus`, `f14_reload_moves_focus_to_ancestor`, `f14_bad_reload_keeps_last_snapshot` (a rejected build leaves store and view as they were), `f9_problems_counts_all_three_kinds`. Run. Expected: fails, no modules.
   2. Write the six modules as pure functions over plain data.
@@ -175,6 +179,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
 `feat(viewer): place a snapshot as a map`
 
 - Files: create `viewer/src/stage/scene.ts`, `map.ts`, `layout.ts`, `layout.worker.ts`, `map.test.ts`, `layout.test.ts`; change `viewer/package.json` (`elkjs`), `viewer/THIRD-PARTY.md` (elkjs, EPL-2.0, with its notice).
+
 - Interfaces: consumes `Store`, `ViewState`. Produces:
 
   ```ts
@@ -193,6 +198,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
   ```
 
   A container's coordinates are its own. `mapStage` lays out only the open containers `placed` does not hold, and keeps the rest.
+
 - Steps:
   1. Write, with a fake `Layout` that places boxes in a row, so the tests need no worker: `f8_closed_unit_shows_files_pins_stdlib_modules` with one wire per pair and its count; `f8_opening_a_file_moves_nothing_else` (every box outside the opened file has the same position before and after, and `layout` ran once); `f8_ports_lie_on_boundaries` (a hand-made graph with ports: each port on its box's edge, each wire's ends on its ports); `f8_failed_layout_marks_the_container` (a layout that rejects gives `failed` and the count of boxes); the fast-check properties `f9_folding_keeps_wires_between_visible_boxes`, `f9_folding_keeps_counts` (visible counts add up to the snapshot's edges) and `f9_folding_keeps_problems_visible` (a closed box's `problems` equals the store's), over generated snapshots holding diagnostics of all three forms and generated open sets. In `layout.test.ts`: `f8_elk_lays_out_report_jobs` with the real elkjs, and `layout_times_out` (a layout that never answers rejects after the timeout, and the next one works). Run. Expected: fails.
   2. Write the stage and the layout. ELK options: `elk.algorithm: layered`, `elk.direction: RIGHT`, `elk.edgeRouting: ORTHOGONAL`, `elk.portConstraints: FIXED_SIDE`.
@@ -203,6 +209,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
 `feat(viewer): draw a placed scene in a skin`
 
 - Files: create `viewer/src/skin/skin.ts`, `default.ts`, `viewer/src/render/drawlist.ts`, `hit.ts`, `pixi.ts`, `mount.ts`, with `drawlist.test.ts`, `hit.test.ts`, `pixi.test.ts`, `viewer/tests/skins/test-skin.ts`, `viewer/public/fonts/` (Archivo Bold, Archivo Regular, Cascadia Mono Medium, with their licences); change `viewer/package.json` (`pixi.js`).
+
 - Interfaces: consumes `PlacedScene`, `Store`, `ViewState`. Produces:
 
   ```ts
@@ -224,6 +231,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
   ```
 
   `drawList` holds no color and no font: only style names. A sprite item is added with the first skin that has sprites.
+
 - Steps:
   1. Write `f10_draw_list_names_styles_only`, `f10_focus_and_dimmed_styles` (the focus has `focus`; with `related` given, everything outside it has `dimmed`), `f10_problem_marker_on_closed_box` (a `problem` rect and its count as text), `f10_derived_nodes_use_derived_style`, `f10_skin_changes_looks_only` (the same items through the default and the test skin give Pixi trees with equal positions and sizes, and fills and fonts from each skin), `f10_default_skin_is_the_design_language` (every color of the default skin is in the palette of `docs/alpha/principles.toml`, read by the test; its fonts are Archivo and Cascadia Mono), `hit_returns_innermost_box`, `hit_misses_outside`. Run. Expected: fails.
   2. Write the modules. `mount` picks WebGPU or WebGL through PixiJS, pans and zooms with the pointer and wheel, calls `hit` for picking, and answers `unsupported` when PixiJS finds neither. `mount.ts` cannot run under jsdom: record it with `python3 .claude/alpha/hooks/untested.py`, naming task 13's `f10_default_skin` as what exercises it.
@@ -234,6 +242,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
 `feat(viewer): show the tree, search, details and code`
 
 - Files: create `viewer/src/core/source.ts`, `viewer/src/app/App.tsx`, `viewer/src/app/useModel.ts`, `viewer/src/main.tsx`, `viewer/src/panels/Tree.tsx`, `Search.tsx`, `Breadcrumb.tsx`, `Details.tsx`, `Code.tsx`, `Picture.tsx`, `Notice.tsx`, `viewer/src/panels/highlight.ts`, `viewer/src/app/app.css`, each component with its `.test.tsx`; change `viewer/package.json` (`@lezer/python`, `@lezer/java`, `@lezer/highlight`, `@lezer/common`).
+
 - Interfaces: consumes everything of tasks 8 to 11. Produces:
 
   ```ts
@@ -248,6 +257,7 @@ Order: task 1 adds the components. Tasks 2 and 3 extend `model`. Tasks 4 to 7 bu
   ```
 
   `useModel(source)` loads, builds the snapshot, asks for the revision every 1 s and reloads on a change with `reconcile`.
+
 - Steps:
   1. Write, with Testing Library on the report-jobs snapshot: `f11_tree_lists_children_and_toggles`, `f15_tree_is_a_keyboard_tree` (`role="tree"`; arrows move, Right opens, Left closes, Enter focuses), `f11_search_picks_a_result`, `f11_breadcrumb_focuses_an_ancestor`, `details_shows_fields_and_says_derived`, `f13_code_highlights_anchored_lines` (lines 32 to 32 of `src/app/tasks.py` marked and scrolled into view; status `exact`), `f13_moved_and_broken_are_marked` (warning and danger styles, with the stored quote), `f13_editor_link_only_with_a_directory` (`vscode://file/<dir>/src/app/tasks.py:32` with `dir`; the text `src/app/tasks.py:32` without), `f13_clicking_a_line_focuses_its_record`, `f13_large_file_is_windowed` (a 5,000-line file shows 400 lines around the anchor and "lines 2301 to 2700 of 5000"), `tokens_for_python_and_java`, `tokens_none_for_other_files`, `server_source_times_out` (a fetch that never answers rejects after 5 s, with fake timers), `folder_source_reads_entries`, `folder_without_model_names_mentalc_build`, `notice_shows_core_error_and_keeps_the_picture`, `notice_not_connected_and_retries`, `picture_says_when_unsupported`. Run. Expected: fails.
   2. Write the components and the style sheet from the design language: the tree on the left, the picture in the middle, details and code on the right, search and breadcrumb on top. `Picture.tsx` holds the canvas and calls `mount`; dropping a folder anywhere on the page switches to `folderSource`.

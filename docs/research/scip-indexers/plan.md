@@ -41,7 +41,9 @@ Both sides of this part are built and run, so its results can become findings.
    - a small Spring Boot service with JPA, which is the closest analogue of the version-one stack. Candidate: [spring-petclinic](https://github.com/spring-projects/spring-petclinic), which builds with Maven and with Gradle;
    - a Gradle project with several modules;
    - a project that relies on an annotation processor such as Lombok, so some code exists only after generation.
+
 2. **Indexes.** Run `scip-java index` on each project with the project's own build. This runs the build scripts, so it happens in the experiment's work directory: `mentalc` executes nothing the repository controls ([resolution, R3](../../resolution.md#r3-mentalc-executes-nothing-the-repository-controls)).
+
 3. **Site list.** A walker in research code, on tree-sitter's Java grammar, lists sites with the site kinds of the specification ([6.1](../../specification/06-sites.md#61-parse-and-list-sites)):
 
    | Site kind | Java |
@@ -55,6 +57,7 @@ Both sides of this part are built and run, so its results can become findings.
    | handler type | each type in a `catch`, one per element of `A \| B` |
 
 4. **Pairing.** As in part P, on the last name of each site, with positions converted from the document's stated encoding.
+
 5. **Correctness.** javac is the reference for code that compiles, so a wrong answer can only come from the indexer or from the pairing. A sample of 30 paired sites per site kind and project is checked by hand in an IDE.
 
 ### Seeded gaps (both parts)

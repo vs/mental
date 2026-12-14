@@ -146,9 +146,13 @@ CodeQL's models-as-data is the template for Mental's packs. It uses rows of `(ty
   - `["botocore.client.S3", "boto3", "Member[client].WithArg[0=s3].ReturnValue"]`
 
   `WithArg` is a Mental addition, for boto3's string-dispatched clients.
+
 - Slots need two tokens CodeQL handles in QL code: `Decorates` (the function a decorator call is applied to) and argument capture. For example, `["fastapi.FastAPI", "Member[get,post,put,delete,patch].ReturnValue.Decorates", "slot:http.route", path="Argument[0,path:]", method="Member"]`, and `["celery.Celery", "Member[task].Decorates", "slot:celery.task"]`, which must also match bare `@celery.task` without a call. These are inferences: they are not in CodeQL.
+
 - Keep "effect kind" names generic (CodeQL concepts: `SqlExecution`, `Http::Client::Request`, `FileSystemAccess`). That way `mentalc` reasons about `db.write`, not about `sqlalchemy`.
+
 - Celery beat schedules (`celery.conf.beat_schedule = {...}`) and `celery.conf.task_acks_late = True` are config assignments, not calls. Packs need a "config key" row kind: `["celery.Celery", "Member[conf].Member[beat_schedule]", "schedule"]`. The extractor records the literal value when it is a literal, and an `unresolved` fact otherwise.
+
 - `with Session() as s` needs a `__enter__` rule (`Session.__enter__ returns self`), expressible as a type row `["sqlalchemy.orm.Session", "sqlalchemy.orm.Session", "Member[__enter__].ReturnValue"]` plus a generic with-statement rule in `resolve`.
 
 ### Gaps
@@ -232,6 +236,7 @@ ty's Markdown mdtest is elegant but needs a 1.9k-line harness, which is bloat fo
 How Mental would use these on report-jobs (5 files, about 150 lines):
 
 - **Whole-repo snapshot.** One `insta::assert_json_snapshot!` of the full extract output for `examples/report-jobs/src`, sorted, with paths redacted. Next to it, hard acceptance assertions for the F-S10 numbers: 5 files, 6 entry points (2 routes, 2 tasks, 1 beat schedule, 1 click command), 2 state variables. The "41 call-graph edges" figure needs a precise edge definition first: does it include external and pack calls, and are duplicates counted once?
+
 - **Annotated fixture copy.** Don't edit `examples/report-jobs` itself. Keep an annotated copy as a single fragment file (`tests/fixtures/report_jobs.py` with `# --- path: app/api.py ---` headers) carrying inline expectations, for example:
   - `s.commit()  # $ effect=db.write`
   - `@app.post("/reports", status_code=202)  # $ slot=http.route path=/reports method=POST`
@@ -240,8 +245,11 @@ How Mental would use these on report-jobs (5 files, about 150 lines):
   - `report.status = ReportStatus.RUNNING  # $ state_write=Report.status`
 
   A drift test keeps the copy honest: it strips the annotations and compares the result with the real example files.
+
 - **Micro fixtures by category, PyCG style.** `tests/fixtures/<category>/<case>.py`, one concern per file, discovered by `insta::glob!`. That covers the same ground as `datatest-stable` without another dependency. Categories: imports (relative, aliased, submodule, star), assignments/initializer typing, decorators/slots, classes/methods/`self`, with-statements, control flow (one per obligation kind), exceptions, effects per pack, config (env, conf assignments), dynamic (must yield `unresolved`).
+
 - **Obligation snapshots.** Per function, a compact text rendering (`L22 if (req.end - req.start).days > 366 → [true: raise HTTPException(400)] [false: …]`). This reads better in review than JSON, and it is the same idea as ruff's Mermaid CFG snapshots.
+
 - **Known gaps.** Keep `MISSING:`/`SPURIOUS:` markers so they stay visible and fixing one is detected. CodeQL has 41 files using them; this beats deleting a failing expectation.
 
 ### Gaps

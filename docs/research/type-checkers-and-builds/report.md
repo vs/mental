@@ -89,9 +89,13 @@ Whether a Buck or custom target sees only its declared `deps` is not documented 
   3. **Take a model the build system exports:** `rust-project.json`, `compile_commands.json`, `GOPACKAGESDRIVER`, BSP, Pyrefly's source database.
 
   Where a language has several build systems, the third way wins: each build system writes the model, and the checker reads one format.
+
 - **The exported model is small and much the same everywhere:** a list of units, each with its files (often with module names), its direct dependencies, its language settings (Python version, edition, `cfg`, compile flags, GOOS) and, in some, the build file that declares it.
+
 - **Python checkers have the weakest unit concept.** In Python, a project is one config with one environment and one Python version. Splitting it into units with separate environments comes only from a build system (Pyrefly with Buck, Bazel or Pants) or from running the checker several times.
+
 - **Visibility differs.** A Bazel or BSP target sees only its declared dependencies. A Python checker without a build system sees everything installed in the environment.
+
 - **Execution is common and mostly unguarded.** rust-analyzer runs build scripts and proc macros, the Gradle Tooling API runs the build's configuration scripts, and Pyright, mypy and Pyrefly run the project's interpreter. A `.bsp` file in a repository names a command the client starts. None of the pages read mentions a trust prompt.
 
 ## 5. What this means for Mental's build model

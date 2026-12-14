@@ -89,6 +89,7 @@ Every format listed can be *unpacked and read* without running code. The real qu
 ### Inferences
 
 - **Readable without execution, faithful to what runs:** wheels (once the `.data` merge is applied), Go module zips, real `-sources.jar` files, and `site-packages` minus import-hook editables. Rung 4 (E4 option C) can rely on these.
+
 - **Readable, but incomplete or rearranged:**
   - sdist: which modules exist and where they sit (`src/` or flat, `packages=` lists) is up to the backend (unverified). `_version.py` from setuptools-scm and Cython output are missing (unverified).
   - crate: `build.rs` output is missing.
@@ -96,7 +97,9 @@ Every format listed can be *unpacked and read* without running code. The real qu
   - gem: native extensions are missing.
 
   `mentalc` can read these files, but each such tree should carry a "pre-build" mark, and imports into missing generated modules become gaps with a reason. This fits R3 and R7.
+
 - For sdists, use `PKG-INFO` only when `Metadata-Version` ≥ 2.2 and the field is not in `Dynamic`. Name and version are always safe. `Import-Name` (2.5+) is the first standard way to map an import name to a distribution without running anything. It is better than `top_level.txt` and RECORD heuristics where present (rung 0 / §5.3 of resolution.md).
+
 - **[rule change, small]** resolution.md §6.3 says "`.pth` files are not interpreted". ty shows a middle way: read the path lines of `.pth` as data and ignore the `import` lines. This adds no execution and recovers ordinary path-based editable installs. Proposal: path lines are read and ranked `observed`; an `import` line is a gap.
 
 ### Gaps
@@ -135,18 +138,21 @@ Existing tools converge on a small *read-only VFS*: list a directory, stat a pat
   - `Tree::origin() -> Origin`: `{kind: git-commit | wheel | sdist | go-zip | crate | npm-tgz | jar | dir, locator (URL, path or commit), artifact digest(s), declared-by (lockfile path)}`
 
   Paths are relative, `/`-separated, valid UTF-8, with no `.`, `..`, empty or NUL segment.
+
 - **Backends:**
   - (a) a directory, opened read-only and restricted to an allow-list;
   - (b) a zip, indexed through its central directory with no extraction, as ty does;
   - (c) a tar or tar.gz, read in one sequential pass into an index of offsets or an in-memory or cached blob map; gzip cannot seek, so the first read pays for decompression;
   - (d) git objects, a tree id walked through the object database without running git, in line with §6.1 of resolution.md;
   - (e) nested, for `.gem` = tar inside tar.
+
 - **Mount transforms** applied once, so every tree looks alike:
   - wheel: merge `*.data/purelib` and `*.data/platlib` into the root; keep the rest of `.data` out of the import namespace;
   - Go: strip `module@version/`;
   - npm, crate, sdist: strip the single top directory by position;
   - Bazel style: an optional `strip_prefix` or `subdirectory`, matching pylock's `subdirectory`;
   - `site-packages`: the file set of one distribution = its `RECORD` entries, resolved against the `site-packages` root. This splits one shared directory into one tree per distribution and leaves out stray files.
+
 - Import resolution across trees follows rust-analyzer's rule: each tree is a root, roots never reach each other by path, and "library" roots are immutable. This matches Mental's import roots in §6.1 of resolution.md: a dependency tree is just another import root with an `origin`.
 
 ### Gaps
@@ -259,11 +265,14 @@ The tree digest keys the dependency in the model. It stays the same when the sam
   - (d) It needs no BLAKE3 dependency.
 
   SWHID `dir` would interoperate with Software Heritage, but it is SHA-1 and includes modes, so a wheel and its installed copy could differ. It is better as an *optional* extra identifier for git-sourced trees.
+
 - `Origin` = `{artifact digests as the lockfile spells them (sha256:…, sha512-… SRI, crate cksum, git commit), URL or path, size, lockfile path and line}`.
+
 - **Verification by rung:**
   - Rung 1 + local artifact: recompute the artifact digest → `declared`.
   - Rung 2 site-packages: check each file against RECORD; no archive digest exists, so the TreeId is recorded and ranked `observed`. Files that RECORD lists without a hash (RECORD itself, `.pyc`, entry-point scripts) are excluded from the tree.
   - Go: the TreeId check *is* the `go.sum` check.
+
 - **[rule change]** §7.2 of resolution.md (pins) should gain a `tree` field next to version and source, so packs and gaps can name the exact analysed tree. Today a pin names only a version, a commit or an artifact.
 
 ### Gaps

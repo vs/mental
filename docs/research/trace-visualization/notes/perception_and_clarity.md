@@ -23,7 +23,7 @@ So animation is right for: changing zoom on any axis, switching between views of
 
 ## Limits of attention
 
-People can track roughly four moving objects at once. The exact number depends on the display: with slow speeds and wide spacing it can reach eight, and speed and crowding reduce it ([overview](https://en.wikipedia.org/wiki/Multiple_object_tracking), [Alvarez and Franconeri 2007](https://visualcognition.psych.northwestern.edu/publications/AlvarezTracking2007.pdf)).
+People can track roughly four moving objects at once. The exact number depends on the display: with slow speeds and wide spacing it can reach eight, and speed and crowding reduce it ([overview](https://en.wikipedia.org/wiki/Multiple_object_tracking), [Alvarez and Franconeri 2007](https://doi.org/10.1167/7.13.14)).
 
 Consequences:
 

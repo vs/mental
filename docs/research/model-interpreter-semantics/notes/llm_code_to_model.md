@@ -74,6 +74,7 @@ As of late 2026, code-to-model translation works when it is agentic and has a ch
 #### LLM-simulated services and mocks (service virtualization)
 
 - MIRAGE (2026) has an LLM answer each dependency request online, keeping cross-request state, instead of generating static mocks. It contrasts this with Prism, which builds interface-faithful but not behavior-faithful mocks from OpenAPI (for example, it returns 200 where the real service declines a payment) — [MIRAGE, arXiv 2604.04806](https://arxiv.org/html/2604.04806v3)
+
 - MIRAGE fidelity over 110 scenarios on 3 systems:
 
   | Approach | Status fidelity | Body-shape fidelity |
@@ -84,7 +85,9 @@ As of late 2026, code-to-model translation works when it is agentic and has a ch
   | White-box (adds dependency source) | 99% | 99% |
 
   On error-handling scenarios replay scored 0% and MIRAGE 100%. Values were not checked, only status codes and top-level keys — [MIRAGE](https://arxiv.org/html/2604.04806v3)
+
 - MIRAGE cost: about 3 s per request with Opus 4.6 and 1.5 s with Sonnet 4.6, $0.16–$0.82 per dependency, about $2.24 per CI run with 14 dependencies. Black-box failures cluster in stateful lifecycle and pre-seeded-data assumptions. Only HTTP/JSON was tested; gRPC and queues were not — [MIRAGE](https://arxiv.org/html/2604.04806v3)
+
 - MirrorAPI fine-tunes LLMs on request–response pairs from 7,000+ RapidAPI APIs as tool-environment simulators. Its authors claim results "comparable to real-world APIs" as a StableToolBench environment (Findings of ACL 2025) — [MirrorAPI, arXiv 2503.20527](https://arxiv.org/pdf/2503.20527)
 
 ### Inferences
