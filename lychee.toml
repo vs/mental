@@ -10,4 +10,4 @@ accept = ["100..=103", "200..=299", "403", "429"]
 
 # Project choice (CONTRIBUTING.md, Exceptions): live pages that CI's
 # requests never reach.
-exclude = ["^https://debbugs\\.gnu\\.org/db/60/60656\\.html$", "^https://www\\.canada\\.ca/en/army/services/canadian-army-journal/articles/2025/short-bursts-rolls-commanders-intent-redux\\.html$"]
+exclude = ["^https://debbugs\\.gnu\\.org/db/60/60656\\.html$", "^https://www\\.canada\\.ca/en/army/services/canadian-army-journal/articles/2025/short-bursts-rolls-commanders-intent-redux\\.html$", "^https://www\\.globalsecurity\\.org/military/library/policy/army/fm/71-123/Ch1\\.htm$", "^https://www\\.globalsecurity\\.org/military/library/policy/usmc/mcdp/1-2/mcdp1-2_ch1\\.pdf$", "^https://www\\.uml-diagrams\\.org/composite-structure-diagrams/connector\\.html$", "^https://people\\.cs\\.uchicago\\.edu/~shanlu/paper/ICSE20\\.pdf$"]
