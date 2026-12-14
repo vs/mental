@@ -1,7 +1,7 @@
 # Milestone 7: debugger
 
 Date: 2026-12-13
-Status: approved by the user on 2026-12-13
+Status: approved by the user on 2026-12-13; the changes the build made to F7, F8, F12, F16, F17, F19 and the Design (fork step 11, `where` at 10 at the outcome level, `state`'s two cursors, `exit_code` and null `id`s in MCP results, `task submit --json -- <task>`, steps journaled with `choose`, `flip` and `note`, notes kept up to a fork, step 7's levels, the added mentalvm items) approved by the user on 2026-12-14
 Serves: R8 in docs/alpha/specification.md; keeps R1, R3 to R7 and R9
 Research: research.md · Plan: plan.md
 
@@ -138,12 +138,13 @@ F18's errors, plus: a journal line that does not parse is refused and never trun
 - **`search` journals only `--open`, with the found schedule inline** (my call): a search is too slow to rerun each time the state is computed, and it holds no lock while it runs, since on report-jobs it takes about 45 s.
 - **`search` from a position does not minimize its witnesses** (my call): the minimizer may drop choices of the prefix, which the person is standing on.
 - **`choose` and `flip` replace the next step's choice and land on it** (my call): `choices` lists what is offered for the step after the position, so the fork is where you stand.
-- **Breakpoints and focus carry over a new `open`; notes stay with their run** (my call): breakpoints and focus are the person's setup, a note is about a step of one run. A fork keeps the notes up to its step, which the old and new paths share (autopilot's call, queued for the owner).
+- **Breakpoints and focus carry over a new `open`; notes stay with their run** (my call): breakpoints and focus are the person's setup, a note is about a step of one run. A fork keeps the notes up to its step, which the old and new paths share (owner's call, 2026-12-14).
 - **`where` folds the steps so far; moving reads the whole run** (my call): `where` must not show what has not happened yet, and moving needs to know where an instance completes.
 - **`task_next` and `task_submit` are MCP tools only** (my call): a person runs `mentalc task` directly.
 - **Break conditions use IDs relative to the focus**, one rule for `cd`, `ls`, `show` and `break` (my call); a variable condition holds where it becomes true, so `continue` does not stop on every step after.
-- **An MCP result says its exit code** (autopilot's call, queued for the owner): `structuredContent` holds the action's `--json` object and `exit_code`, so an agent sees a violation's exit 1 without `isError`, which is kept for errors (exit 2); a null `id` is refused as -32600, since MCP forbids it and a client would wait forever for an answer.
+- **An MCP result says its exit code** (owner's call, 2026-12-14): `structuredContent` holds the action's `--json` object and `exit_code`, so an agent sees a violation's exit 1 without `isError`, which is kept for errors (exit 2); a null `id` is refused as -32600, since MCP forbids it and a client would wait forever for an answer.
 - **G1's `crate_graph` test is added** (my call): G1 names it as its enforcement, but it does not exist (no match for `crate_graph` in the repository), and this change is the one that edits G1.
+- **`mentaldbg` keeps the principles its sibling crates keep** (owner's call, 2026-12-14): `docs/alpha/principles.toml` names it in `fixed-crate-graph`, whose statement holds the edges `model <- mentalvm <- mentaldbg` and `model <- mentaldbg`, and in `deterministic-output`, `fail-rather-than-degrade` and `no-bloat`, as 4b43a4f placed it.
 - **`mentaldbg`'s commands in CLAUDE.md come from `/alpha:update`**, adding the component, as the plan's first task, with the owner's yes then.
 
 ## Out of scope
