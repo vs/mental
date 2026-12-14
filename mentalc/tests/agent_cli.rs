@@ -8,6 +8,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::{PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use mental_model::Id;
@@ -35,14 +36,34 @@ fn task() -> Task {
     }
 }
 
+/// Taken alone to write a script, and shared to start a process. On Linux
+/// a process forked while a script is open for writing keeps it open until
+/// it runs its own program, and running the script meanwhile fails with
+/// "Text file busy" (<https://github.com/rust-lang/rust/issues/114554>).
+static SCRIPTS: RwLock<()> = RwLock::new(());
+
+/// Writes `script` as an executable `claude` in `dir` while no process
+/// starts, and returns its path.
+fn write_claude(dir: &Path, script: &str) -> PathBuf {
+    let claude = dir.join("claude");
+    let _alone = SCRIPTS.write().unwrap_or_else(PoisonError::into_inner);
+    fs::write(&claude, script).expect("the folder is writable");
+    let executable = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(&claude, executable).expect("the fake is ours to change");
+    claude
+}
+
+/// What `start` returns; it starts processes while no script is written.
+fn spawning<T>(start: impl FnOnce() -> T) -> T {
+    let _shared = SCRIPTS.read().unwrap_or_else(PoisonError::into_inner);
+    start()
+}
+
 /// The folder of a fake `claude` that runs `body`, and the `PATH` that
 /// finds it, then the system's tools.
 fn fake(body: &str) -> (TempDir, OsString) {
     let dir = TempDir::new().expect("a temporary directory can be made");
-    let claude = dir.path().join("claude");
-    fs::write(&claude, format!("#!/bin/sh\n{body}\n")).expect("the folder is writable");
-    let executable = fs::Permissions::from_mode(0o755);
-    fs::set_permissions(&claude, executable).expect("the fake is ours to change");
+    write_claude(dir.path(), &format!("#!/bin/sh\n{body}\n"));
     let mut path = dir.path().as_os_str().to_owned();
     path.push(":/usr/bin:/bin");
     (dir, path)
@@ -79,7 +100,7 @@ fn result(answer: &Value) -> Value {
 /// The one attempt `path`'s `claude` gives at `task`, or its error.
 fn ask(path: &OsString) -> Result<Attempt, BackendError> {
     let mut backend = AgentCli::new(Some(path)).expect("the fake is on the PATH");
-    let (mut attempts, stopped) = backend.answer(&[task()]);
+    let (mut attempts, stopped) = spawning(|| backend.answer(&[task()]));
     stopped?;
     assert_eq!(attempts.len(), 1);
     Ok(attempts.remove(0))
@@ -106,15 +127,14 @@ fn the_flags_the_empty_directory_and_the_schema_are_as_specified() {
     let (dir, path) = fake("");
     let record = dir.path().display();
     let reply = result(&json!({"names": []}));
-    fs::write(
-        dir.path().join("claude"),
-        format!(
+    write_claude(
+        dir.path(),
+        &format!(
             "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\0' \"$arg\"; done >'{record}/argv'\n\
              pwd >'{record}/cwd'\nls -A >'{record}/listing'\ncat >'{record}/stdin'\n\
              printf '%s' \"$PATH\" >'{record}/path'\nprintf '%s' '{reply}'\n"
         ),
-    )
-    .unwrap();
+    );
     ask(&path).unwrap();
     let task = task();
     let schema = task.schema.to_string();
@@ -165,7 +185,7 @@ fn a_recorded_result_is_parsed_into_an_answer_with_tokens_and_cost() {
     let (_dir, path) = replying(&result(&answer), 0);
     let mut backend = AgentCli::new(Some(&path)).unwrap();
     assert_eq!((backend.name(), backend.pack()), ("agent-cli", 25));
-    let (attempts, stopped) = backend.answer(&[task(), task()]);
+    let (attempts, stopped) = spawning(|| backend.answer(&[task(), task()]));
     stopped.unwrap();
     assert_eq!(attempts.len(), 2, "one attempt per task, one call each");
     let attempt = &attempts[0];
@@ -253,11 +273,11 @@ fn a_run_past_the_limit_is_killed_and_names_the_task() {
     let sleep = dir.path().join("sleep");
     std::os::unix::fs::symlink("/bin/sleep", &sleep).unwrap();
     let script = format!("#!/bin/sh\nexec '{}' 30\n", sleep.display());
-    fs::write(dir.path().join("claude"), script).unwrap();
+    write_claude(dir.path(), &script);
     let limit = Duration::from_millis(300);
     let mut backend = AgentCli::new(Some(&path)).unwrap().with_limit(limit);
     let started = Instant::now();
-    let (attempts, stopped) = backend.answer(&[task()]);
+    let (attempts, stopped) = spawning(|| backend.answer(&[task()]));
     assert!(
         started.elapsed() < Duration::from_secs(10),
         "killed at the limit"
@@ -273,7 +293,7 @@ fn a_run_past_the_limit_is_killed_and_names_the_task() {
         )
     );
     let fake = dir.path().to_str().unwrap();
-    let alive = Command::new("pgrep").args(["-f", fake]).output().unwrap();
+    let alive = spawning(|| Command::new("pgrep").args(["-f", fake]).output()).unwrap();
     let pids = String::from_utf8_lossy(&alive.stdout);
     assert_eq!(alive.status.code(), Some(1), "`claude` is gone: {pids}");
 }
@@ -284,14 +304,11 @@ fn a_run_past_the_limit_is_killed_and_names_the_task() {
 fn a_claude_found_on_a_relative_path_runs_from_any_folder() {
     let answer = json!({"names": []});
     let dir = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let claude = dir.path().join("claude");
     let reply = result(&answer);
-    fs::write(
-        &claude,
-        format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{reply}'\n"),
-    )
-    .unwrap();
-    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    write_claude(
+        dir.path(),
+        &format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{reply}'\n"),
+    );
     let here = std::env::current_dir().unwrap();
     let shared = here
         .components()
@@ -361,8 +378,7 @@ fn a_claude_that_is_not_executable_is_skipped() {
 #[test]
 fn a_claude_that_cannot_be_run_is_a_backend_error_naming_it() {
     let (dir, path) = fake("");
-    let claude = dir.path().join("claude");
-    fs::write(&claude, "#!/no/such/interpreter\n").unwrap();
+    let claude = write_claude(dir.path(), "#!/no/such/interpreter\n");
     let message = error(&path);
     let expected = format!("cannot run `{}` for the name task", claude.display());
     assert!(message.starts_with(&expected), "{message}");
@@ -425,18 +441,17 @@ fn a_stop_partway_keeps_the_attempts_before() {
     let (dir, path) = fake("");
     let reply = result(&json!({"names": []}));
     let calls = dir.path().join("calls");
-    fs::write(
-        dir.path().join("claude"),
-        format!(
+    write_claude(
+        dir.path(),
+        &format!(
             "#!/bin/sh\ncat >/dev/null\necho >>'{}'\n\
              [ \"$(wc -l <'{}')\" -gt 1 ] && exit 1\nprintf '%s' '{reply}'\n",
             calls.display(),
             calls.display()
         ),
-    )
-    .unwrap();
+    );
     let mut backend = AgentCli::new(Some(&path)).unwrap();
-    let (attempts, stopped) = backend.answer(&[task(), task(), task()]);
+    let (attempts, stopped) = spawning(|| backend.answer(&[task(), task(), task()]));
     assert_eq!(attempts.len(), 1);
     assert!(stopped.is_err());
 }
