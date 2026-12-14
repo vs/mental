@@ -7,3 +7,7 @@ exclude_path = ["(?:^|/)\\.claude/alpha/state/", "(?:^|/)\\.claude/alpha/notes/"
 # Publishers and forums answer CI's requests with them; neither says that
 # the page is gone.
 accept = ["100..=103", "200..=299", "403", "429"]
+
+# Project choice (CONTRIBUTING.md, Exceptions): live pages that CI's
+# requests never reach.
+exclude = ["^https://debbugs\\.gnu\\.org/db/60/60656\\.html$", "^https://www\\.canada\\.ca/en/army/services/canadian-army-journal/articles/2025/short-bursts-rolls-commanders-intent-redux\\.html$"]
