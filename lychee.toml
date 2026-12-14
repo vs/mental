@@ -2,3 +2,8 @@
 # searched for in each file's path.
 
 exclude_path = ["(?:^|/)\\.claude/alpha/state/", "(?:^|/)\\.claude/alpha/notes/", "(?:^|/)\\.claude/settings\\.local\\.json(?:$|/)", "(?:^|/)\\.claude/worktrees/", "(?:^|/)\\.DS_Store(?:$|/)", "(?:^|/)\\.claude/alpha/hooks/__pycache__/", "(?:^|/)\\.claude/alpha/checks/__pycache__/", "(?:^|/)\\.env(?:$|/)", "(?:^|/)\\.env\\.[^/]*(?:$|/)", "(?:^|/)(?:.*/)?\\.env(?:$|/)", "(?:^|/)(?:.*/)?\\.env\\.[^/]*(?:$|/)", "^(?:\\./)?target/", "(?:^|/)model/(?:.*/)?coverage\\.xml(?:$|/)", "(?:^|/)extract/(?:.*/)?coverage\\.xml(?:$|/)", "(?:^|/)mentalc/(?:.*/)?coverage\\.xml(?:$|/)", "(?:^|/)mentalvm/(?:.*/)?coverage\\.xml(?:$|/)", "(?:^|/)mentaldbg/(?:.*/)?coverage\\.xml(?:$|/)", "(?:^|/)Cargo\\.lock(?:$|/)", "(?:^|/)docs/research/[^/]+/experiments/results/"]
+
+# Project choice (CONTRIBUTING.md, Exceptions): 403 and 429 count as live.
+# Publishers and forums answer CI's requests with them; neither says that
+# the page is gone.
+accept = ["100..=103", "200..=299", "403", "429"]
