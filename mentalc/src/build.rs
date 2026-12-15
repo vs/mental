@@ -8,6 +8,7 @@
 //! do.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use mental_extract::{
     BuildModel, Facts, Mechanical, PythonFile, RootCause, Sites, check, mechanical,
@@ -17,6 +18,7 @@ use mental_model::{
 };
 
 use crate::Status;
+use crate::duplicates;
 use crate::stage4::{Finished, barrier_words};
 use crate::stage5::{Linked, link_and_close};
 use crate::stage6::{Component, Ladder, derive};
@@ -162,28 +164,31 @@ impl Built {
     /// in place of stage 6's default split, with `term.jsonl` and the terms'
     /// anchors, and adds its warnings; or else adds the diagnostic of each
     /// unit no answer passed and leaves stage 3's and stage 6's records
-    /// unnamed.
+    /// unnamed. Then adds a `duplicate-id` for each ID stage 4 repeats.
     ///
     /// # Panics
     ///
     /// When stage 3 did not run clean, as stage 4 then does not run.
     pub(crate) fn finish(&mut self, stage_four: Result<Finished, Vec<Diagnostic>>) {
-        let (named, added) = match stage_four {
+        let mut added = match stage_four {
             Ok(mut named) => {
                 let warnings = std::mem::take(&mut named.warnings);
-                (Some(named), warnings)
+                self.name(named);
+                warnings
             }
-            Err(unchecked) => (None, unchecked),
+            Err(unchecked) => unchecked,
         };
+        added.extend(duplicates::check(model_texts(&self.files)));
         let sorted = self.diagnostics.len() - self.gaps;
         let count = added.len();
         self.diagnostics.splice(sorted..sorted, added);
         self.diagnostics[..sorted + count].sort();
         let text = jsonl::write(&self.diagnostics);
         self.set("diagnostics.jsonl", text);
-        let Some(mut named) = named else {
-            return;
-        };
+    }
+
+    /// Writes stage 4's records into stage 3's and stage 6's.
+    fn name(&mut self, mut named: Finished) {
         let three = (self.stage_three.as_mut()).expect("stage 4 follows a clean stage 3");
         for level in &mut three.ladder.levels {
             level.charter = named.charters.remove(&level.id);
@@ -233,6 +238,20 @@ impl Built {
     }
 }
 
+/// The path and text of each `.jsonl` file of `files` under `model/`, in
+/// their order.
+fn model_texts<'a>(
+    files: &'a [(&'static str, Option<String>)],
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    (files.iter()).filter_map(|(path, text)| {
+        let model = path.starts_with("model/")
+            && Path::new(path)
+                .extension()
+                .is_some_and(|extension| extension == "jsonl");
+        model.then_some((*path, text.as_deref()?))
+    })
+}
+
 fn failed<'a>(diagnostics: impl IntoIterator<Item = &'a Diagnostic>) -> bool {
     diagnostics
         .into_iter()
@@ -272,10 +291,6 @@ pub(crate) fn build(
         anchors.extend(found.facts.anchors);
         (files, resolution, totals, derived)
     });
-    diagnostics.sort();
-    causes.sort_by(RootCause::order);
-    let gaps = causes.len();
-    diagnostics.extend(causes.into_iter().map(|cause| cause.diagnostic));
     let written = !model.units.is_empty();
     let file = |path, text: String| (path, written.then_some(text));
     let (stage_two_files, resolution, facts, derived) = match found {
@@ -289,7 +304,7 @@ pub(crate) fn build(
             stage_three_files(&derived, &linked.actors, &split(ladder.as_ref())).map(Some),
             stages_five_and_six_files(&linked, ladder.as_ref()),
             Some(totals_of(&derived, &linked, ladder.as_ref())),
-            (ladder.filter(|_| !failed(&diagnostics))).map(|ladder| StageThree {
+            ladder.map(|ladder| StageThree {
                 system,
                 facts,
                 derived,
@@ -309,6 +324,12 @@ pub(crate) fn build(
     files.extend(STAGE_TWO.into_iter().zip(stage_two_files));
     files.extend(STAGE_THREE.into_iter().zip(stage_three_texts));
     files.extend(STAGES_FIVE_AND_SIX.into_iter().zip(linked_texts));
+    diagnostics.extend(duplicates::check(model_texts(&files)));
+    diagnostics.sort();
+    causes.sort_by(RootCause::order);
+    let gaps = causes.len();
+    diagnostics.extend(causes.into_iter().map(|cause| cause.diagnostic));
+    let stage_three = stage_three.filter(|_| !failed(&diagnostics));
     files.extend([
         ("model/term.jsonl", None),
         file("anchors.jsonl", jsonl::write(&anchors)),

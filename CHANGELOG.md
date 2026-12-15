@@ -26,6 +26,7 @@ Nothing is released yet. The first release will hold the following.
 - `mentalc build` prints its diagnostics as text, or as JSON lines with `--json`, and exits 0, 1 or 2.
 - Before the first LLM call, the gate fails a build with a gap an entry point can reach (`pack-missing`, `site-unresolved`, `module-missing` and others) and names each fix.
 - The static checks report `move-race`, `outcome-unhandled` and `state-stranded` as predictions.
+- Two records with one ID fail the build with `duplicate-id`, naming both.
 - Stage 4 names records, summarizes behaviors, writes the vocabulary, names step classes, writes the level charters and groups modules into components.
 - Each stage 4 answer is checked and repaired up to 3 times. Answers are kept in `.mental/answers/` and `.mental/cache/`, and each call is logged in `.mental/calls.jsonl`.
 - `--llm` picks the stage 4 backend: `agent-cli` (the default, the user's Claude Code), `agent` (the coding agent answers through `mentalc task next` and `mentalc task submit`), `api` (Anthropic Message Batches) or `replay=<file>`. `--offline` answers from the cache only.

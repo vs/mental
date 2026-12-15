@@ -24,6 +24,9 @@ pub enum Code {
     /// The pinned version of a package lies outside the versions its
     /// declaration was written for.
     DeclarationVersion,
+    /// Two records of the model have one ID, so a reference to it names
+    /// neither for sure.
+    DuplicateId,
     /// A build unit has code and no entry point, so nothing in it is
     /// reachable and the gate checks nothing.
     EntryMissing,
@@ -124,6 +127,11 @@ pub enum Code {
     TermUnchecked,
 }
 
+/// The end of the message of a diagnostic that only a fault of `mentalc`
+/// makes, saying what the user does about it.
+pub const FAULT: &str = "this is a fault of mentalc, not of the project: report it with the \
+                         project's files";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
     /// Fails the command: it exits 1.
@@ -132,12 +140,13 @@ pub enum Severity {
 }
 
 impl Code {
-    pub const ALL: [Code; 39] = [
+    pub const ALL: [Code; 40] = [
         Code::AnchorBroken,
         Code::CharterUnchecked,
         Code::ConfigOptional,
         Code::DeclarationSymbolMissing,
         Code::DeclarationVersion,
+        Code::DuplicateId,
         Code::EntryMissing,
         Code::EnvironmentMissing,
         Code::GroupUnchecked,
@@ -181,6 +190,7 @@ impl Code {
             | Code::CharterUnchecked
             | Code::DeclarationSymbolMissing
             | Code::DeclarationVersion
+            | Code::DuplicateId
             | Code::EntryMissing
             | Code::EnvironmentMissing
             | Code::GroupUnchecked

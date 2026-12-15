@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use mental_model::{BuildUnit, Code, EntityKind, Id, Name, Source};
+use mental_model::{BuildUnit, Code, EntityKind, FAULT, Id, Name, Source};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -30,16 +30,7 @@ fn cause(slug: &str, sites: usize, entries: usize) -> RootCause {
 #[test]
 fn the_gaps_of_every_unit_print_largest_first_and_are_written_sorted() {
     let model = BuildModel {
-        units: vec![BuildUnit {
-            id: Id::parse("app/unit:app").unwrap(),
-            dir: ".".to_owned(),
-            roots: BTreeSet::from([".".to_owned()]),
-            python: None,
-            requires_python: None,
-            lock: None,
-            environment: None,
-            source: Source::Extractor,
-        }],
+        units: vec![unit()],
         pins: Vec::new(),
         anchors: Vec::new(),
         left_out: Vec::new(),
@@ -90,11 +81,76 @@ fn reference<T: DeserializeOwned + Serialize + Ord>(name: &str) -> Vec<T> {
     jsonl::read(&reference_text(name)).unwrap()
 }
 
-/// Stage 4's records, written into report-jobs' stage 3 records, give the
-/// files of its reference, with stage 5's actors and stage 4's components
-/// among the entities.
+/// One build unit of the system `app`.
+fn unit() -> BuildUnit {
+    BuildUnit {
+        id: Id::parse("app/unit:app").unwrap(),
+        dir: ".".to_owned(),
+        roots: BTreeSet::from([".".to_owned()]),
+        python: None,
+        requires_python: None,
+        lock: None,
+        environment: None,
+        source: Source::Extractor,
+    }
+}
+
+/// Two build units with one ID fail the build, whose files are still
+/// written, and keep stage 4 from running.
 #[test]
-fn a_finished_stage_four_writes_the_reference_files() {
+fn a_duplicate_build_unit_fails_the_build_before_stage_four() {
+    let built_of = |units| {
+        let model = BuildModel {
+            units,
+            pins: Vec::new(),
+            anchors: Vec::new(),
+            left_out: Vec::new(),
+        };
+        let stage_two = StageTwo {
+            files: Vec::new(),
+            sites: Sites {
+                sites: Vec::new(),
+                anchors: Vec::new(),
+            },
+            facts: Facts::default(),
+            packs: Vec::new(),
+            diagnostics: Vec::new(),
+            causes: Vec::new(),
+        };
+        build(model, Vec::new(), Some(stage_two))
+    };
+    assert!(built_of(vec![unit()]).stage_three.is_some());
+
+    let built = built_of(vec![unit(), unit()]);
+
+    let duplicates: Vec<&Diagnostic> = (built.diagnostics.iter())
+        .filter(|diagnostic| diagnostic.code == Code::DuplicateId)
+        .collect();
+    assert_eq!(
+        duplicates,
+        [&Diagnostic {
+            id: Some(Id::parse("app/unit:app").unwrap()),
+            code: Code::DuplicateId,
+            at: None,
+            message: format!(
+                "the build_unit `app/unit:app` has the ID of the build_unit before it: every ID \
+                 names one record; {FAULT}"
+            ),
+        }]
+    );
+    assert!(built.stage_three.is_none());
+    let written = |path| (built.files.iter()).find(|(at, _)| *at == path).unwrap();
+    assert!(written("model/build_unit.jsonl").1.is_some());
+    assert_eq!(
+        written("diagnostics.jsonl").1,
+        Some(jsonl::write(&built.diagnostics))
+    );
+    assert_eq!(built.status(), Status::Failure);
+}
+
+/// Report-jobs' stage 3 records, built and waiting for stage 4, and stage
+/// 4's records taken from its reference, with no warning.
+fn report_jobs() -> (Built, Finished) {
     let (actors, entities): (Vec<Entity>, Vec<Entity>) = reference::<Entity>("entity.jsonl")
         .into_iter()
         .partition(|entity| matches!(entity.kind, EntityKind::Actor { .. }));
@@ -150,7 +206,7 @@ fn a_finished_stage_four_writes_the_reference_files() {
         "anchors.jsonl",
         "diagnostics.jsonl",
     ]);
-    let mut built = Built {
+    let built = Built {
         files: paths.map(|path| (path, None)).collect(),
         units: 1,
         pins: 0,
@@ -173,21 +229,38 @@ fn a_finished_stage_four_writes_the_reference_files() {
         gaps: 0,
         anchors: Vec::new(),
     };
-    let warning = Diagnostic {
-        id: Some(Id::parse("reports").unwrap()),
-        code: Code::TermAdditionUnchecked,
-        at: None,
-        message: "the kept terms stand".to_owned(),
-    };
-    built.finish(Ok(Finished {
+    let stage_four = Finished {
         names,
         summaries,
         steps,
         charters,
         terms,
         components,
-        warnings: vec![warning.clone()],
-    }));
+        warnings: Vec::new(),
+    };
+    (built, stage_four)
+}
+
+fn warning() -> Diagnostic {
+    Diagnostic {
+        id: Some(Id::parse("reports").unwrap()),
+        code: Code::TermAdditionUnchecked,
+        at: None,
+        message: "the kept terms stand".to_owned(),
+    }
+}
+
+/// Stage 4's records, written into report-jobs' stage 3 records, give the
+/// files of its reference, with stage 5's actors and stage 4's components
+/// among the entities.
+#[test]
+fn a_finished_stage_four_writes_the_reference_files() {
+    let (mut built, mut stage_four) = report_jobs();
+    let warning = warning();
+    stage_four.warnings = vec![warning.clone()];
+
+    built.finish(Ok(stage_four));
+
     for (path, text) in &built.files[..11] {
         let name = path.trim_start_matches("model/");
         assert_eq!(text.as_deref(), Some(&*reference_text(name)), "{path}");
@@ -195,4 +268,31 @@ fn a_finished_stage_four_writes_the_reference_files() {
     assert_eq!(built.diagnostics, std::slice::from_ref(&warning));
     assert_eq!(built.files[12].1, Some(jsonl::write(&[warning])));
     assert_eq!(built.status(), Status::Success);
+}
+
+/// A component stage 4 gives an actor's ID fails the build with one
+/// `duplicate-id`, written with stage 4's warning.
+#[test]
+fn a_duplicate_id_fails_the_build() {
+    let (mut built, mut stage_four) = report_jobs();
+    let actor = (built.linked.as_ref().unwrap().actors[0].id).clone();
+    stage_four.components[0].id = actor.clone();
+    stage_four.warnings = vec![warning()];
+
+    built.finish(Ok(stage_four));
+
+    let duplicate = Diagnostic {
+        id: Some(actor.clone()),
+        code: Code::DuplicateId,
+        at: None,
+        message: format!(
+            "the entity `{actor}` has the ID of the entity before it: every ID names one \
+             record; {FAULT}"
+        ),
+    };
+    let mut expected = vec![warning(), duplicate];
+    expected.sort();
+    assert_eq!(built.diagnostics, expected);
+    assert_eq!(built.files[12].1, Some(jsonl::write(&expected)));
+    assert_eq!(built.status(), Status::Failure);
 }

@@ -12,7 +12,7 @@ mod record;
 mod report;
 
 pub use anchor::{Anchor, AnchorStatus, Lines};
-pub use diagnostic::{Code, Diagnostic, Location, Severity};
+pub use diagnostic::{Code, Diagnostic, FAULT, Location, Severity};
 pub use guard::{Guard, GuardError};
 pub use id::{Id, IdError, IdReason, Kind, Slug, slugify};
 pub use record::{
