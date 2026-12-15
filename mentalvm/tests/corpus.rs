@@ -132,7 +132,7 @@ fn the_claim_witness_fails_the_run_check_at_the_goal_level() {
         Some(1)
     );
     let witness = ".mental/runs/illegal-write--status--done--running--app-tasks-generate-report-\
-                   write-receiver-report-status-0--394d23df7d1a913c.json";
+                   write-receiver-report-status-0--3a6a961e851e3b1d.json";
 
     let replayed = project::ran(project.path(), &["replay", witness, "--level", "goal"]);
 

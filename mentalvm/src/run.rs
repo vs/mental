@@ -17,6 +17,7 @@ use crate::trace;
 #[serde(deny_unknown_fields)]
 pub struct RunFile {
     /// The [`model_hash`] of the model it ran on.
+    #[serde(deserialize_with = "model")]
     pub model: String,
     pub bounds: Bounds,
     /// Empty: no fact ties a condition to its configuration read yet.
@@ -78,31 +79,35 @@ impl fmt::Display for RunFileError {
 
 impl std::error::Error for RunFileError {}
 
-/// A hash of the files of [`FILES`], in order; a run file whose `model`
-/// differs ran on another model. A file outside [`FILES`] does not count.
-/// shortcut: not cryptographic; switch to blake3 if run files are shared
-/// between machines.
+/// The blake3 hash of the files of [`FILES`], in order, in hex; a run file
+/// whose `model` differs ran on another model. A file outside [`FILES`]
+/// does not count.
 #[must_use]
 pub fn model_hash(files: &ModelFiles) -> String {
-    let mut bytes = Vec::new();
+    let mut hasher = blake3::Hasher::new();
     for &file in FILES {
         match files.0.get(file) {
             Some(text) => {
-                bytes.push(1);
-                bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
-                bytes.extend_from_slice(text.as_bytes());
+                hasher.update(&[1]);
+                hasher.update(&(text.len() as u64).to_le_bytes());
+                hasher.update(text.as_bytes());
             }
-            None => bytes.push(0),
+            None => {
+                hasher.update(&[0]);
+            }
         }
     }
-    format!("{:016x}", fnv1a(&bytes))
+    hasher.finalize().to_hex().to_string()
 }
 
-/// The 64-bit FNV-1a hash.
-fn fnv1a(bytes: &[u8]) -> u64 {
-    (bytes.iter()).fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
+/// Whether `text` has the form of a [`model_hash`]: 64 lowercase hex digits.
+#[must_use]
+pub fn is_model_hash(text: &str) -> bool {
+    is_lower_hex(text, 64)
+}
+
+fn is_lower_hex(text: &str, digits: usize) -> bool {
+    text.len() == digits && (text.bytes()).all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The run file's text: indented JSON, one field or choice part per line,
@@ -141,6 +146,16 @@ pub fn from_json(text: &str) -> Result<RunFile, RunFileError> {
     })
 }
 
+fn model<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let model = String::deserialize(deserializer)?;
+    if is_model_hash(&model) {
+        return Ok(model);
+    }
+    Err(serde::de::Error::custom(format!(
+        "the model hash `{model}` is not 64 hex digits: the file was written by an older mentalvm"
+    )))
+}
+
 fn empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<Id, Written>, D::Error> {
     let binding = BTreeMap::deserialize(deserializer)?;
     if binding.is_empty() {
@@ -154,6 +169,45 @@ fn empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<Id, Writ
 
 /// The longest file name the common file systems take, in bytes.
 const NAME_MAX: usize = 255;
+
+/// The hex digits of a witness file name's hash, then and now.
+const WITNESS_DIGITS: usize = 16;
+
+/// A run file an older mentalvm wrote: a 16-digit model hash.
+#[derive(Deserialize)]
+struct OldRunFile {
+    #[serde(deserialize_with = "old_model")]
+    model: (),
+    result: RunResult,
+}
+
+fn old_model<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    let model = String::deserialize(deserializer)?;
+    if is_lower_hex(&model, WITNESS_DIGITS) {
+        return Ok(());
+    }
+    Err(serde::de::Error::custom(
+        "not a model hash an older mentalvm wrote",
+    ))
+}
+
+/// Whether `text`, stored as `name`, is a witness an older mentalvm wrote:
+/// a violation with a 16-digit model hash, named as [`witness_file_name`]
+/// names it but for the digits of its hash.
+pub(crate) fn is_old_witness(text: &str, name: &str) -> bool {
+    let Ok(OldRunFile {
+        model: (),
+        result: RunResult::Violation(violation),
+    }) = serde_json::from_str(text)
+    else {
+        return false;
+    };
+    let current = witness_file_name(&violation);
+    let slugs = &current[..current.len() - WITNESS_DIGITS - ".json".len()];
+    (name.strip_prefix(slugs))
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .is_some_and(|digits| is_lower_hex(digits, WITNESS_DIGITS))
+}
 
 /// The file a violation's witness is stored in: one path component, the
 /// slugs of the identity's parts joined by `--`, cut to fit, then a hash of
@@ -190,7 +244,8 @@ pub fn witness_file_name(violation: &Violation) -> String {
         .collect();
     let identity =
         serde_json::to_string(violation).expect("a violation holds no map, so it serializes");
-    let suffix = format!("--{:016x}.json", fnv1a(identity.as_bytes()));
+    let digits = &blake3::hash(identity.as_bytes()).to_hex()[..WITNESS_DIGITS];
+    let suffix = format!("--{digits}.json");
     let mut name = slugs.join("--");
     name.truncate(NAME_MAX - suffix.len());
     name + &suffix

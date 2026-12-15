@@ -5,9 +5,9 @@ $ mentalvm search --activations-per-port 2 --commands 0 --duplicates 1 --max-con
 exit code 1
 bounds: --requests 2 --schedule-firings 1 --commands 0 --activations-per-port 2 --duplicates 1 --preemptions 1 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100
 explored 1580 configurations and 2513 transitions, at most 26 choices deep
-deadlock: 21 choices, .mental/runs/deadlock--96e7094a65d03ab0.json
+deadlock: 21 choices, .mental/runs/deadlock--ddff6699b83009c4.json
 
-$ mentalvm replay .mental/runs/deadlock--96e7094a65d03ab0.json
+$ mentalvm replay .mental/runs/deadlock--ddff6699b83009c4.json
  1 send a1 api create-report: start m1 no row  [outcome report-status-running; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
  2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1  [outcome report-status-running; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
  3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2  [outcome report-status-running; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]

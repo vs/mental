@@ -75,7 +75,7 @@ fn in_time(mut command: Command) -> Output {
 /// A run file of `result` with no choices.
 fn run_file(result: RunResult) -> String {
     to_json(&RunFile {
-        model: "0000000000000000".to_owned(),
+        model: "0".repeat(64),
         bounds: Bounds::acceptance(),
         binding: BTreeMap::new(),
         schedule: Vec::new(),
@@ -493,17 +493,17 @@ fn search_finds_the_claim_race_within_the_acceptance_bounds_and_writes_its_witne
     ----- stdout -----
     bounds: --requests 1 --schedule-firings 1 --commands 0 --activations-per-port 2 --duplicates 1 --preemptions 1 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 100
     explored 224 configurations and 364 transitions, at most 25 choices deep
-    illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 19 choices, .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json
-    illegal write status FAILED->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 20 choices, .mental/runs/illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--73b7b41aa1ebb0d9.json
-    illegal write status RUNNING->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 16 choices, .mental/runs/illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--667db1b50be6afe1.json
+    illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 19 choices, .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--3a6a961e851e3b1d.json
+    illegal write status FAILED->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 20 choices, .mental/runs/illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--24ce8ffab08c083e.json
+    illegal write status RUNNING->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 16 choices, .mental/runs/illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--7a86c7dd98a12592.json
 
     ----- stderr -----
     ");
     insta::assert_debug_snapshot!(runs(project.path()), @r#"
     [
-        "illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json",
-        "illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--73b7b41aa1ebb0d9.json",
-        "illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--667db1b50be6afe1.json",
+        "illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--3a6a961e851e3b1d.json",
+        "illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--24ce8ffab08c083e.json",
+        "illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--7a86c7dd98a12592.json",
     ]
     "#);
 }
@@ -565,9 +565,9 @@ fn search_whose_minimizer_hits_its_round_cap_says_the_witness_is_not_minimal() {
     ----- stdout -----
     bounds: --requests 1 --schedule-firings 1 --commands 0 --activations-per-port 2 --duplicates 1 --preemptions 1 --turns 1 --retries 1 --max-depth 10000 --max-configurations 1000000 --max-rounds 0
     explored 224 configurations and 364 transitions, at most 25 choices deep
-    illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 19 choices, .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json
-    illegal write status FAILED->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 20 choices, .mental/runs/illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--73b7b41aa1ebb0d9.json
-    illegal write status RUNNING->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 16 choices, .mental/runs/illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--667db1b50be6afe1.json
+    illegal write status DONE->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 19 choices, .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--3a6a961e851e3b1d.json
+    illegal write status FAILED->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 20 choices, .mental/runs/illegal-write--status--failed--running--app-tasks-generate-report-write-receiver-report-status-0--24ce8ffab08c083e.json
+    illegal write status RUNNING->RUNNING by app-tasks-generate-report-write-receiver-report-status-0: 16 choices, .mental/runs/illegal-write--status--running--running--app-tasks-generate-report-write-receiver-report-status-0--7a86c7dd98a12592.json
     witness not minimal: minimizer round cap, raise --max-rounds
 
     ----- stderr -----
@@ -602,6 +602,89 @@ fn search_replaces_the_witnesses_of_the_last_search() {
         assert!(after.contains(&kept.to_owned()), "{kept}: {after:?}");
     }
     assert_eq!(after.len(), 4 + 3, "{after:?}");
+}
+
+/// A model hash an older mentalvm wrote: 16 digits of FNV-1a.
+const OLD_MODEL: &str = "0123456789abcdef";
+
+/// `text`, a run file, with the model hash an older mentalvm wrote.
+fn aged(text: &str) -> String {
+    let mut run = from_json(text).expect("search writes run files that read back");
+    OLD_MODEL.clone_into(&mut run.model);
+    to_json(&run)
+}
+
+/// `name`, a witness's file name, with 16 other digits for its hash, as an
+/// older mentalvm named it.
+fn aged_name(name: &str) -> String {
+    format!("{}{OLD_MODEL}.json", &name[..name.len() - 21])
+}
+
+#[test]
+fn replay_refuses_a_run_file_an_older_mentalvm_wrote() {
+    let project = project("bug/claim");
+    let witness = searched(project.path()).remove(0);
+    let file = project.path().join(".mental/runs").join(&witness);
+    fs::write(&file, aged(&fs::read_to_string(&file).unwrap())).unwrap();
+
+    let path = format!(".mental/runs/{witness}");
+    for command in ["replay", "run"] {
+        let output = ran(project.path(), &[command, &path]);
+
+        assert_eq!(output.status.code(), Some(2), "{command}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let problem = "line 2, column 29: the model hash `0123456789abcdef` is not 64 hex digits: the \
+                       file was written by an older mentalvm";
+        assert!(stderr.contains(problem), "{command}: {stderr}");
+        let fix = "write the run file again with `mentalvm search` or `mentalvm run`";
+        assert!(stderr.contains(fix), "{command}: {stderr}");
+    }
+}
+
+/// A witness an older mentalvm wrote is a witness of the last search too:
+/// the next search removes it.
+#[test]
+fn search_removes_witnesses_an_older_mentalvm_wrote() {
+    let project = project("bug/claim");
+    let runs_dir = project.path().join(".mental/runs");
+    let witnesses = searched(project.path());
+    for witness in &witnesses {
+        let text = fs::read_to_string(runs_dir.join(witness)).unwrap();
+        fs::write(runs_dir.join(aged_name(witness)), aged(&text)).unwrap();
+        fs::remove_file(runs_dir.join(witness)).unwrap();
+    }
+
+    assert_eq!(searched(project.path()), witnesses);
+}
+
+/// An old run file that is no witness stays: a run of `mentalvm run`, an
+/// old run that ended normally under a witness's name, and a violation
+/// under a name no violation gives.
+#[test]
+fn search_keeps_old_run_files_that_are_not_witnesses() {
+    let project = project("bug/claim");
+    let runs_dir = project.path().join(".mental/runs");
+    fs::create_dir_all(&runs_dir).unwrap();
+    let normal = aged(&run_file(RunResult::Normal));
+    let witness_like = aged_name(&witness_file_name(&deadlock()));
+    let kept = [
+        ("run.json", normal.clone()),
+        (witness_like.as_str(), normal),
+        (
+            "keep--0123456789abcdef.json",
+            aged(&run_file(RunResult::Violation(deadlock()))),
+        ),
+    ];
+    for (name, text) in &kept {
+        fs::write(runs_dir.join(name), text).unwrap();
+    }
+
+    let after = searched(project.path());
+
+    for (name, _) in kept {
+        assert!(after.contains(&name.to_owned()), "{name}: {after:?}");
+    }
+    assert_eq!(after.len(), 3 + 3, "{after:?}");
 }
 
 /// A search removes only regular files: a link named like a witness of
@@ -734,7 +817,7 @@ fn search_into_a_read_only_runs_folder_exits_2_and_leaves_it_as_it_was() {
         (Some(2), Some(2))
     );
     insta::assert_snapshot!(String::from_utf8(writing.stderr).unwrap(), @"error: cannot write .mental/runs/.lock; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
-    insta::assert_snapshot!(String::from_utf8(replacing.stderr).unwrap(), @"error: cannot write .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
+    insta::assert_snapshot!(String::from_utf8(replacing.stderr).unwrap(), @"error: cannot write .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--3a6a961e851e3b1d.json; make .mental/runs/ writable, then run mentalvm again: Permission denied (os error 13)");
     assert_eq!(runs(empty.path()), Vec::<String>::new());
     assert_eq!(runs(stale.path()), [name]);
 }
@@ -780,7 +863,7 @@ fn replay_or_run_of_a_witness_on_a_changed_model_says_so_and_exits_1() {
     success: false
     exit_code: 1
     ----- stdout -----
-    the model changed since .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--394d23df7d1a913c.json was written: its hash was 269981f4ecd499b4, it is f8d9f1ab0eacd1fd now; the verdicts are on the current model
+    the model changed since .mental/runs/illegal-write--status--done--running--app-tasks-generate-report-write-receiver-report-status-0--3a6a961e851e3b1d.json was written: its hash was 098d20fc0626f33cd0e6ff7d0718d6d1c4306a08e89b4ab80790cf8af6c97073, it is b825bc830dd3df82d97f73fb3668c0b02cac3241263ef4df859d84347bf04a34 now; the verdicts are on the current model
      1 send a1 api create-report: start m1 no row  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
      2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
      3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
@@ -904,14 +987,15 @@ fn replay_level_of_a_witness_from_before_the_rebuild_folds_it() {
     let path = format!(".mental/runs/{witness}");
     let file = project.path().join(&path);
     let mut stored = from_json(&fs::read_to_string(&file).unwrap()).unwrap();
-    stored.model = "0123456789abcdef".to_owned();
+    let old = "0123456789abcdef".repeat(4);
+    stored.model.clone_from(&old);
     fs::write(&file, to_json(&stored)).unwrap();
 
     let output = ran(project.path(), &["replay", &path, "--level", "goal"]);
 
     assert_eq!(output.status.code(), Some(1), "the run check fails");
     let stdout = String::from_utf8(output.stdout).unwrap();
-    let note = format!("the model changed since {path} was written: its hash was 0123456789abcdef");
+    let note = format!("the model changed since {path} was written: its hash was {old}");
     assert!(stdout.starts_with(&note), "{stdout}");
     let goal = "\ngoal g1 client-api-create-report: deliveries: 2; ";
     assert!(stdout.contains(goal), "{stdout}");
@@ -996,7 +1080,7 @@ fn run_that_reaches_its_depth_cap_says_bound_exceeded_and_exits_1() {
     let runs_dir = project.path().join(".mental/runs");
     fs::create_dir_all(&runs_dir).unwrap();
     let capped = RunFile {
-        model: "0000000000000000".to_owned(),
+        model: "0".repeat(64),
         bounds: Bounds {
             max_depth: 3,
             ..Bounds::acceptance()
@@ -1011,7 +1095,7 @@ fn run_that_reaches_its_depth_cap_says_bound_exceeded_and_exits_1() {
     success: false
     exit_code: 1
     ----- stdout -----
-    the model changed since .mental/runs/capped.json was written: its hash was 0000000000000000, it is 269981f4ecd499b4 now; the verdicts are on the current model
+    the model changed since .mental/runs/capped.json was written: its hash was 0000000000000000000000000000000000000000000000000000000000000000, it is 098d20fc0626f33cd0e6ff7d0718d6d1c4306a08e89b4ab80790cf8af6c97073 now; the verdicts are on the current model
      1 send a1 api create-report: start m1 no row  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move not shown]
      2 move a1 api create-report callee-s-add: insert r1 status=PENDING <- order 1  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]
      3 move a1 api create-report callee-s-commit: commit r1 status none->PENDING <- order 2  [outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]

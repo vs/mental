@@ -50,7 +50,8 @@ tempfile = "3.27.0"
 toml = { version = "1.2.1", default-features = false, features = ["std", "serde", "parse"] }
 # The one hash of the workspace (G7): the generator hash of a pack, over its
 # declaration and the source `mentalc` is built from; a pack's digest; the
-# key of a cached LLM answer and of a task template (mentalc).
+# key of a cached LLM answer and of a task template (mentalc); a run file's
+# model hash and a witness file name's suffix (mentalvm).
 blake3 = "1.8.9"
 # Reduced ordered BDDs over a behavior's predicates: the reach conditions
 # that stage 4's summary checks compare guards with (mentalc).

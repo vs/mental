@@ -466,6 +466,29 @@ fn open_of_a_file_that_is_not_a_run_names_it() {
     assert!(error.starts_with("error: other.json, "), "{error}");
 }
 
+/// A run file an older mentalvm wrote, with a 16-digit model hash, is
+/// refused with `mentalvm`'s message, and journals nothing.
+#[test]
+fn open_refuses_a_run_file_an_older_mentalvm_wrote() {
+    let (dir, witness) = claim();
+    let text = fs::read_to_string(dir.path().join(&witness)).expect("reads");
+    let (head, rest) = text.split_once('\n').expect("a run file has lines");
+    let (_, rest) = rest.split_once('\n').expect("a run file has lines");
+    let old = format!("{head}\n  \"model\": \"0123456789abcdef\",\n{rest}");
+    fs::write(dir.path().join("old.json"), old).expect("writable");
+
+    let output = ran(dir.path(), &["open", "old.json"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    let error = stderr(&output).to_owned();
+    assert!(
+        error.starts_with("error: old.json, line 2, column 29: the model hash"),
+        "{error}"
+    );
+    assert!(error.contains("written by an older mentalvm"), "{error}");
+    assert!(!dir.path().join(JOURNAL).exists());
+}
+
 /// F8: a level the model lacks is refused, naming the levels it has, and
 /// journals nothing.
 #[test]

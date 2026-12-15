@@ -20,7 +20,9 @@ use mental_model::LevelKind;
 use crate::levels::{CheckReport, LEVELS, check, fold, is_illegal_write, word};
 use crate::load::{FILES, ModelFiles, Program, load};
 use crate::replay::{Replayed, Verdict, replay, run};
-use crate::run::{RunFile, RunResult, from_json, model_hash, to_json, witness_file_name};
+use crate::run::{
+    RunFile, RunResult, from_json, is_old_witness, model_hash, to_json, witness_file_name,
+};
 use crate::search::{Bounds, Report, explore};
 use crate::step::Cap;
 use crate::trace::{ending, render};
@@ -517,18 +519,19 @@ fn remove_files(runs: &LockedRuns, doomed: impl Fn(&Path, &str) -> bool) -> anyh
     Ok(())
 }
 
-/// Whether the regular file `name` at `path` is a witness a search wrote:
-/// a run file of a violation, under that violation's file name. Nothing
-/// else in `.mental/runs/` is a search's to remove.
+/// Whether the regular file `name` at `path` is a witness a search wrote,
+/// this mentalvm or an older one: a run file of a violation, under that
+/// violation's file name. Nothing else in `.mental/runs/` is a search's to
+/// remove.
 fn is_witness(path: &Path, name: &str) -> bool {
-    let read = fs::read_to_string(path)
-        .ok()
-        .and_then(|text| from_json(&text).ok());
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
     matches!(
-        read,
-        Some(RunFile { result: RunResult::Violation(violation), .. })
+        from_json(&text),
+        Ok(RunFile { result: RunResult::Violation(violation), .. })
             if witness_file_name(&violation) == name
-    )
+    ) || is_old_witness(&text, name)
 }
 
 /// Writes `text` to `runs/name` through a temporary file and a rename, so

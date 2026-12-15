@@ -37,20 +37,32 @@ fn a_witness_reads_back_up_to_a_chain_of_39_activations() {
     let deepest = report(vec![chained(39).schedule]);
     let deeper = report(vec![chained(40).schedule]);
 
-    let written = witnesses("0000000000000000", &deepest).unwrap();
-    let error = witnesses("0000000000000000", &deeper).unwrap_err();
+    let written = witnesses(
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        &deepest,
+    )
+    .unwrap();
+    let error = witnesses(
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        &deeper,
+    )
+    .unwrap_err();
 
     assert_eq!(written.len(), 1);
-    insta::assert_snapshot!(error.to_string(), @".mental/runs/deadlock--96e7094a65d03ab0.json would hold a chain of messages deeper than a run file reads back, 39 activations each sent by the one before (recursion limit exceeded); search again with a lower --retries or --max-depth");
+    insta::assert_snapshot!(error.to_string(), @".mental/runs/deadlock--ddff6699b83009c4.json would hold a chain of messages deeper than a run file reads back, 39 activations each sent by the one before (recursion limit exceeded); search again with a lower --retries or --max-depth");
 }
 
 #[test]
 fn two_witnesses_of_one_name_are_an_internal_error() {
     let twice = report(vec![Vec::new(), Vec::new()]);
 
-    let error = witnesses("0000000000000000", &twice).unwrap_err();
+    let error = witnesses(
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        &twice,
+    )
+    .unwrap_err();
 
-    insta::assert_snapshot!(error.to_string(), @"internal error: two witnesses of this search are both named deadlock--96e7094a65d03ab0.json; report it as a mentalvm bug, with the model and the flags of the search");
+    insta::assert_snapshot!(error.to_string(), @"internal error: two witnesses of this search are both named deadlock--ddff6699b83009c4.json; report it as a mentalvm bug, with the model and the flags of the search");
 }
 
 const AGAIN: &str = "t/worker/port:again";
@@ -73,7 +85,7 @@ fn echoing() -> Program {
 fn run_echoing(retries: u32) -> anyhow::Result<Status> {
     let dir = tempfile::tempdir().expect("a temporary directory can be made");
     let stored = RunFile {
-        model: "0000000000000000".to_owned(),
+        model: "0000000000000000000000000000000000000000000000000000000000000000".to_owned(),
         bounds: Bounds {
             retries,
             ..Bounds::acceptance()
@@ -84,7 +96,7 @@ fn run_echoing(retries: u32) -> anyhow::Result<Status> {
     };
     ran(
         &echoing(),
-        "0000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000",
         dir.path(),
         Some(stored),
         &mut String::new(),

@@ -211,6 +211,36 @@ fn an_unknown_field_is_an_error() {
     );
 }
 
+/// An `open` line an older mentaldbg wrote holds a 16-digit model hash:
+/// it is refused, with how to go on.
+#[test]
+fn a_journal_with_an_old_model_hash_is_refused() {
+    let open = line(&Entry {
+        seq: 1,
+        by: By::Person,
+        action: Action::Open(Opened {
+            name: "claim".to_owned(),
+            model: "0123456789abcdef".to_owned(),
+            bounds: Bounds::acceptance(),
+            schedule: vec![],
+        }),
+    });
+
+    let error = parse(open.as_bytes()).unwrap_err();
+
+    assert_eq!(
+        error.problem,
+        "the model hash `0123456789abcdef` is not 64 hex digits: an older mentaldbg wrote this \
+         line; once it is deleted, open the run again with `mentaldbg open <run file>`"
+    );
+    assert!(
+        error
+            .to_string()
+            .ends_with("delete line 1 of .mental/session.jsonl"),
+        "{error}"
+    );
+}
+
 /// F3: a move is journaled as its name holding its arguments.
 #[test]
 fn a_move_is_its_name_and_its_arguments() {

@@ -81,7 +81,7 @@ model <- mentaldbg
 
 - **Rule:** every hash that is stored, printed or compared across processes is blake3 over canonical bytes, never `std::hash::Hash`, `DefaultHasher` or ahash.
 - **Why:** `Hash` output is not portable across platforms and Rust versions.
-- **Enforced by:** clippy `disallowed-types` in `clippy.toml` (`DefaultHasher`, `RandomState`); the cache key property tests ([C12](mentalc.md#c12-the-cache-key-is-content-never-the-llm)); reviewer.
+- **Enforced by:** clippy `disallowed-types` in `clippy.toml` (`DefaultHasher`, `RandomState`); the cache key property tests ([C12](mentalc.md#c12-the-cache-key-is-content-never-the-llm)); the run-file tests in `mentalvm/src/run/tests.rs` (the model hash and the witness name suffix are blake3); reviewer.
 
 #### G8. Seeds and clocks are parameters
 

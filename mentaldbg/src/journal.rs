@@ -8,7 +8,7 @@ use clap::ValueEnum;
 use mental_model::Id;
 use mentalvm::{Bounds, Choice};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -164,9 +164,21 @@ impl fmt::Display for Condition {
 pub(crate) struct Opened {
     pub(crate) name: String,
     /// The hash of the model the run was made on.
+    #[serde(deserialize_with = "model")]
     pub(crate) model: String,
     pub(crate) bounds: Bounds,
     pub(crate) schedule: Vec<Choice>,
+}
+
+fn model<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let model = String::deserialize(deserializer)?;
+    if mentalvm::is_model_hash(&model) {
+        return Ok(model);
+    }
+    Err(serde::de::Error::custom(format!(
+        "the model hash `{model}` is not 64 hex digits: an older mentaldbg wrote this line; once \
+         it is deleted, open the run again with `mentaldbg open <run file>`"
+    )))
 }
 
 /// The level the run is shown and moved at, from the top down.

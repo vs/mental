@@ -76,7 +76,7 @@ Every result states its extent: the bounds it held within, and the assumptions i
 
 ## 12.6 Files
 
-A **run file** is small indented JSON: the model's hash, the bounds, the binding, the schedule and the result, all by full ID. The trace is recomputed from it. The model's hash is a 64-bit FNV-1a over the model's files (shortcut: not cryptographic, until run files are shared). A witness's file name is the slugs of its violation's identity joined by `--` and cut to fit 255 bytes, then `--`, a hash of the identity, and `.json`.
+A **run file** is small indented JSON: the model's hash, the bounds, the binding, the schedule and the result, all by full ID. The trace is recomputed from it. The model's hash is blake3 over the model's files, its 64 lowercase hex digits. A witness's file name is the slugs of its violation's identity joined by `--` and cut to fit 255 bytes, then `--`, the first 16 hex digits of blake3 over the identity, and `.json`. A run file whose model hash is not 64 hex digits was written by an older mentalvm: `run`, `replay` and `mentaldbg open` refuse it at that hash's line and column, saying to write it again with `mentalvm search` or `mentalvm run`.
 
 A **trace** is one step per line: its kind, activation, instance, node, the state it reads and writes as classes, the steps that caused it, and, per upper level, the step class it belongs to. Causes are typed: program order (`order`), `send->receive`, `write->read`, `write->write`, and `read->overwrite` from a read to the write that overwrites it. They make the trace a partial order (F-Z7).
 
@@ -135,6 +135,7 @@ The bound flags are `--requests`, `--schedule-firings`, `--commands`, `--activat
 - Each run file is written whole, through a temporary file and a rename, and is read back first. A chain of messages deeper than a run file reads back (39 activations, each sent by the one before) is refused.
 - One `mentalvm` writes `.mental/runs/` at a time, holding the lock on `.mental/runs/.lock`. A second exits 2 with "another mentalvm is writing .mental/runs/; wait for it to finish, then run mentalvm again" and never waits.
 - A search removes only regular files: at its start, a temporary file a killed search left, and after writing its own witnesses, the last search's. A search killed partway therefore leaves every witness of the last search or every witness of its own.
+- A search also removes the witnesses an older mentalvm wrote: a run file whose model hash has 16 hex digits, whose result is a violation, and whose name is that violation's slugs, `--`, 16 hex digits and `.json`. Every other old run file is kept.
 - A run file written for another model is still followed, with a note that the model changed and that the verdicts are on the current one.
 - A witness the minimizer's round cap stopped is reported as not minimal, with the flag to raise.
 

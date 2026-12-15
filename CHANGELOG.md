@@ -37,6 +37,7 @@ Nothing is released yet. The first release will hold the following.
 - `mentalvm replay <run file>` replays a run on the current model with a verdict per choice: `matched`, `infeasible` or `diverged`. With `--level`, it folds the trace to that level and applies the run check.
 - `mentalvm run [<run file>]` prints one run's trace, each step tagged with its step class at each level.
 - `mentalvm check` runs the map check over every sequential run.
+- A run file holds the model's blake3 hash (64 hex digits), and a witness's file name ends with 16 hex digits of blake3. `run`, `replay` and `mentaldbg open` refuse a run file an older mentalvm wrote, and `search` removes the witnesses it wrote.
 
 ### `mentaldbg`
 
