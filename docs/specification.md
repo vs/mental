@@ -79,7 +79,7 @@ Sections 1 to 4 are below. Sections 5 to 15 have one file each in [specification
 
 **Status: Built.**
 
-`mentalc` compiles, `mentalvm` interprets and `mentaldbg` debugs. What each reads and writes is in the [responsibilities](alpha/specification.md#responsibilities), and the crates they are built from depend on each other only as the principle `fixed-crate-graph` in [principles.toml](alpha/principles.toml) allows.
+`mentalc` compiles, `mentalvm` interprets and `mentaldbg` debugs. What each reads and writes is in the [responsibilities](alpha/specification.md#responsibilities), and the crates they are built from depend on each other only along the edges of [G1](guidelines/README.md#g1-fixed-crate-graph), which a test enforces.
 
 - The tools talk through files in a specified format ([7.5](specification/07-model.md#75-storage)), so each can be built and tested alone. `mentalc` never runs the model, `mentalvm` never reads source code, and `mentaldbg` never changes the model.
 - Checks that need a run belong to `mentalvm`. `mentalc` runs only static checks and writes them to `diagnostics.jsonl`. `mentalvm check` runs the ones that need the interpreter, prints what it finds and exits 1 on an error; it writes no diagnostics file.
