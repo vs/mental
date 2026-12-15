@@ -2,6 +2,10 @@
 //! `frame` 1.0 is pinned and installed: an app with routes, tasks, commands
 //! and a `conf`, an `environ` and two functions. A declaration of `frame`
 //! gives the rules; the facts are rendered one per line.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

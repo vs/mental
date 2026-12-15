@@ -4,6 +4,10 @@
 //! resolves, each anchored to the dependency it comes through. They need a
 //! JDK 25 and Maven's cache filled by `mvn dependency:go-offline`, so they run
 //! when `RUN_SLOW_TESTS` is set (CONTRIBUTING.md, Exceptions).
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::BTreeMap;
 use std::fs;

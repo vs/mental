@@ -2,6 +2,10 @@
 //! `PATH` of its own that records how it was run and prints what a real
 //! `claude -p --output-format json` would, so no test spends a token.
 #![cfg(unix)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::ffi::OsString;
 use std::fs;

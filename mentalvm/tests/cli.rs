@@ -1,6 +1,10 @@
 //! The `mentalvm` binary as a user runs it in a project's root: its
 //! commands, exit codes and output, and the run files it writes in
 //! `.mental/runs/`.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 mod project;
 

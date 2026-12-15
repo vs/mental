@@ -3,6 +3,10 @@
 //! its `answers.jsonl`, with the cache and the call ledger in a temporary
 //! `.mental/`. An `Err` from `rounds::run` is what `mentalc build` exits 2
 //! with, writing nothing; a diagnostic outcome, exit 1.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

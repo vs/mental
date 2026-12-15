@@ -1,6 +1,10 @@
 //! The call ledger (specification 9.4), the file-system edge of stage 4's
 //! calls: `.mental/calls.jsonl`, one line appended per call, failed calls
 //! and repairs included.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: appends the call ledger under `.mental/`"
+)]
 
 use std::fmt;
 use std::fs::{self, OpenOptions};

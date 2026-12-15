@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;

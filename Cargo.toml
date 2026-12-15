@@ -103,6 +103,11 @@ todo = "warn"
 # A suppression is `#[expect(lint, reason = "…")]`, which fails once it's stale.
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
+# G12: only `main` prints an error and sets the exit code, and only the
+# CLI edges write to stdout.
+print_stdout = "warn"
+print_stderr = "warn"
+exit = "warn"
 
 # Every dependency, ty's crates and proptest included, is built optimized in
 # the dev and test profiles, so a resolver test stays within its 1 s budget;

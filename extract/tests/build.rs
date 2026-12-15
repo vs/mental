@@ -1,6 +1,10 @@
 //! The build model of a project directory: a fixture for each gap in
 //! `tests/data/err/<code>/`, one with no gap in `tests/data/ok/`, and
 //! report-jobs against its hand-written reference.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

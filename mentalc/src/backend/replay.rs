@@ -1,5 +1,6 @@
 //! The `replay` backend (specification 9.3): the answers of a file, for
 //! tests and CI, so a build runs with no LLM.
+#![expect(clippy::disallowed_methods, reason = "G4 edge: reads the replay file")]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

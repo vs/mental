@@ -8,6 +8,10 @@
 //! `RUN_SLOW_TESTS` is set. CI cannot make it yet (CONTRIBUTING.md,
 //! Exceptions). r9's builds by the user's `claude` spend tokens, so it
 //! also needs `RUN_LLM_TESTS`.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

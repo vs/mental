@@ -1,5 +1,9 @@
 //! R8's acceptance: a person at the terminal and a coding agent over MCP
 //! step one witness, a turn each, and see the same step at each point.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 mod console;
 mod project;

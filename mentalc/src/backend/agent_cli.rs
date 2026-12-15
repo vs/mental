@@ -1,6 +1,10 @@
 //! The `agent-cli` backend (specification 9.3): each call a fresh,
 //! headless `claude -p`, with no tools and no saved session, in an empty
 //! folder outside the repository, its answer held to the task's schema.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: spawns `claude` and makes its temp directory"
+)]
 
 use std::collections::BTreeMap;
 use std::env;

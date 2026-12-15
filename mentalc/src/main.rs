@@ -2,6 +2,11 @@
 //! directory with the user's Mental folder (`$MENTAL_HOME`, else
 //! `~/.mental`), `PATH` and `ANTHROPIC_API_KEY`, and reports a failure of
 //! the tool itself with exit code 2.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: the CLI reads stdio, the current directory and the environment"
+)]
+#![expect(clippy::print_stderr, reason = "G12: main prints the error chain")]
 
 use std::ffi::OsString;
 use std::io;

@@ -4,6 +4,10 @@
 //! `.mental/cache/<key>.json`, holds `{"answer":"<hash>"}`. Each file is
 //! written beside its place and renamed in, so a reader never sees half of
 //! one.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: writes the answer cache under `.mental/`"
+)]
 
 use std::fmt;
 use std::fs::{self, File};

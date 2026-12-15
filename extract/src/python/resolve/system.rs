@@ -3,6 +3,10 @@
 //! declaration's symbols, as if on disk; it reads the environment from
 //! disk, and sees no environment variable, command, user configuration,
 //! cache or write (X5).
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: ty's read-only view of the project's files"
+)]
 
 use std::any::Any;
 use std::collections::BTreeMap;

@@ -1,5 +1,9 @@
 //! `mentalc build` and `mentalc task` as a user runs them: the real binary on a copy of a
 //! project, with its exit code, its output and the files it writes.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::fmt::Write as _;
 use std::fs;

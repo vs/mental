@@ -4,6 +4,10 @@
 //! the model, then holds the lock `.mental/session.lock` while it reads the
 //! journal, computes and appends; a task tool runs `mentalc`; the terminal
 //! polls the journal without the lock.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: reads `.mental/` and run files, holds the session lock, appends to the journal and runs `mentalc`"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};

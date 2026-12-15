@@ -1,6 +1,10 @@
 //! The `mentaldbg` binary as a user runs it in a project's root: its
 //! actions, exit codes and output, and the session's journal
 //! `.mental/session.jsonl`.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 mod project;
 

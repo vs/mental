@@ -2,6 +2,10 @@
 //! configuration, the walker, the choices offered, the levels and their
 //! instances, and search from a position, on the claim corpus's
 //! `DONE->RUNNING` witness.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 mod models;
 mod project;

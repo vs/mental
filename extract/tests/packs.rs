@@ -1,6 +1,10 @@
 //! Packs generated from declarations, each symbol checked by ty against
 //! the fixtures' environment: `greet` 1.0 is pinned and installed, `stray`
 //! is installed with no pin.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::BTreeSet;
 use std::fs;

@@ -2,6 +2,10 @@
 //! and `mentalc task submit` on a copy of a project, one process each, with
 //! the state only in the cache and the call ledger, then `mentalc build
 //! --llm agent`.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::BTreeMap;
 use std::fs;

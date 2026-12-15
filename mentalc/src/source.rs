@@ -1,6 +1,10 @@
 //! The hash of the source `mentalc` is built from, which a pack's generator
 //! includes. The build script compiles this file (`build.rs`), and so do
 //! its tests; `mentalc` itself reads the result as `MENTALC_SOURCE`.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: the build script reads the workspace's Rust source to hash it"
+)]
 
 use std::fs;
 use std::io;

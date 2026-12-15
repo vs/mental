@@ -1,6 +1,10 @@
 //! The command line: `mentalvm run`, `search`, `replay` and `check`, each in a
 //! project's root on the model `mentalc build` wrote to `.mental/`, with
 //! the run files in `.mental/runs/`. The file-system and output edge.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: reads the model and the run file it is given, and writes `.mental/runs/`"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

@@ -1,5 +1,9 @@
 //! The same model and bounds give byte-identical run files (V23), as the
 //! witnesses `mentalvm search` writes.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 mod models;
 

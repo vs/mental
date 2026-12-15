@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 use std::fs;
 
 use mental_extract::{Declaration, Declared, Installed, read_declaration};

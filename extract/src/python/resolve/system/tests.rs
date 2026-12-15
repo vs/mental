@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 use super::*;
 
 /// A `ReadOnly` over this crate's directory that holds one file, `held.py`,

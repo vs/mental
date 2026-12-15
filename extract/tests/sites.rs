@@ -6,6 +6,10 @@
 //! give, and stage 3's records derived from them, machines and moves
 //! included, equal to the reference without the names and summaries stage
 //! 4 gives them.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

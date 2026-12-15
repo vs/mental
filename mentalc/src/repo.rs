@@ -1,5 +1,9 @@
 //! The file-system edge: reads a project's build files, its Python files
 //! and its environment's `RECORD`s, and writes `.mental/`.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: the project's files and `.mental/`"
+)]
 
 use std::fs;
 use std::io;

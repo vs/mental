@@ -1,5 +1,9 @@
 //! The declarations that ship in `packs/` hold every rule report-jobs'
 //! reference names; `mentalc`'s tests check that each reads.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::BTreeSet;
 use std::fs;

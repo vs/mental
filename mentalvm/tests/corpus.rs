@@ -2,6 +2,10 @@
 //! within the model's bounds on a copy of its `.mental/`, then every witness
 //! the search wrote read back, checked by replay (V21) and replayed with
 //! `mentalvm replay` (V22).
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 mod models;
 mod project;

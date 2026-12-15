@@ -31,7 +31,7 @@ model <- mentalvm <- mentaldbg    mentalc and mentalvm never depend on each othe
 model <- mentaldbg
 ```
 
-**I/O edges.** Only the files with a `clippy::disallowed_methods` row in the [Exceptions table](../../CONTRIBUTING.md#exceptions) touch the file system, processes, network, environment, clock or stdio ([G4](#g4-io-and-ambient-inputs-only-at-named-edges)). `model` has none. `extract` has none of its own: ty reads the project roots and the environment, read-only, inside `extract/src/python/resolve/`.
+**I/O edges.** Only the files with a `clippy::disallowed_methods` row in the [Exceptions table](../../CONTRIBUTING.md#exceptions) touch the file system, processes, network, environment, clock or stdio ([G4](#g4-io-and-ambient-inputs-only-at-named-edges)). `model` has none. `extract` has one: `extract/src/python/resolve/system.rs`, ty's read-only view of the project's files.
 
 ## Cross-cutting rules
 
@@ -61,7 +61,7 @@ model <- mentaldbg
 
 - **Rule:** only the edge files call the file system, processes, network, environment, clock, threads or stdio. A new edge is a new row in the Exceptions table.
 - **Why:** pure code is reproducible and testable from a string fixture.
-- **Enforced by:** reviewer. No `disallowed-methods` list is configured in `clippy.toml`.
+- **Enforced by:** clippy `disallowed-methods` in `clippy.toml`, with a `#![expect(clippy::disallowed_methods)]` only in the files the Exceptions table names; reviewer for calls the list doesn't name.
 
 #### G5. Input problems are data
 
@@ -87,7 +87,7 @@ model <- mentaldbg
 
 - **Rule:** code that needs time or randomness takes `now` or a `seed` as a parameter. Only an edge reads the clock or entropy, and a command that picks a seed prints it.
 - **Why:** runs and tests reproduce bit for bit.
-- **Enforced by:** reviewer.
+- **Enforced by:** clippy `disallowed-methods` in `clippy.toml` (`SystemTime::now`, `Instant::now`); reviewer for entropy.
 
 ### Errors, diagnostics and exit codes
 
@@ -107,7 +107,7 @@ model <- mentaldbg
 
 - **Rule:** `main.rs` only reads its ambient inputs, calls the library, and writes the error chain to stderr. A broken pipe exits quietly. Otherwise a binary exits with the codes of [specification 4.1](../specification.md#41-commands-and-exit-codes): 0 on success, 1 for error-level problems found, 2 when the tool itself failed.
 - **Why:** scripts and agents branch on exit codes, and the library stays testable without a subprocess.
-- **Enforced by:** `insta_cmd` snapshots record every exit code; the broken-pipe tests in `mentalc/tests/run.rs` and `mentalvm/tests/cli.rs`; reviewer.
+- **Enforced by:** clippy `print_stdout`, `print_stderr` and `exit`, with a `#![expect]` only in each `main.rs` for `print_stderr`; `insta_cmd` snapshots record every exit code; the broken-pipe tests in `mentalc/tests/run.rs` and `mentalvm/tests/cli.rs`; reviewer.
 
 ### Formats
 
