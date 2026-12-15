@@ -1,395 +1,304 @@
 # Glossary
 
-The words Mental uses, with one precise meaning each. The [specification](specification.md) uses them exactly as defined here.
+The words Mental uses, with one precise meaning each. The [specification](specification.md) uses them exactly as defined here. A term marked *Later* names something the specification plans and the code does not have yet.
 
-Most examples come from the sample repository in [`examples/report-jobs`](../examples/report-jobs/). In it, an API accepts report requests, stores a `PENDING` row in Postgres and queues a Celery task through Redis. Workers take tasks, build a CSV, upload it to S3 and mark the row `DONE`.
+Most examples come from [`examples/report-jobs`](../examples/report-jobs/). In it, an API accepts report requests, stores a `PENDING` row in Postgres and queues a Celery task through Redis. Workers take tasks, build a CSV, upload it to S3 and mark the row `DONE`.
 
-**Contents:** [the whole idea](#the-whole-idea) · [structure](#structure) · [ports in depth](#ports-in-depth) · [state](#state) · [behavior](#behavior) · [levels](#levels) · [how a record is known](#how-a-record-is-known) · [building](#building) · [running](#running) · [showing](#showing) · [tools and products](#tools-and-products) · [words with several meanings](#words-with-several-meanings)
+**Contents:** [the whole idea](#the-whole-idea) · [structure](#structure) · [state](#state) · [facts](#facts) · [behavior](#behavior) · [levels](#levels) · [how a record is known](#how-a-record-is-known) · [building](#building) · [running](#running) · [debugging](#debugging) · [tools and products](#tools-and-products) · [words with several meanings](#words-with-several-meanings)
 
 ## The whole idea
 
 | Term | Definition |
 |---|---|
-| **System** | The software being studied, together with the people and outside services it talks to. |
-| **Model** | A description of the system that a program can run. It is a set of records, compiled from a repository. It says what exists (entities, ports, wires), what can be remembered (stores, state variables) and what can happen (behaviors). The model is *not* the code and holds no real values: it holds named conditions and classes of input. |
-| **Record** | One item of the model, one line in a file: an entity, a port, a predicate and so on. Every record has an ID, an anchor and a provenance. |
-| **Run** | One execution of the model by the interpreter. Four things identify it: the model version, the binding, the schedule and the edits. Given those four, a run always produces the same trace. |
-| **Trace** | The output of a run: the ordered list of steps that happened, with what caused each one. It is what you watch and step through. |
-| **Scenario** | A situation in plain language that someone wants to see, such as "the first upload fails, the retry succeeds". A scenario is turned into a binding; it is not a record of the model. |
-| **Finding** | Something the tools report as wrong or unknown: a race, a write the lifecycle forbids, input nothing handles, a gap in the model. A finding of a static check is a **prediction**, and says so, until a run confirms it with a witness. |
+| **System** | The software being studied, with the people and outside services it talks to. |
+| **Model** | A description of the system that a program can run: a set of records compiled from a repository into `.mental/model/`. It says what exists (entities, ports, wires), what is remembered (stores, state variables) and what can happen (behaviors). It holds named conditions and classes of input, never real values. |
+| **Record** | One item of the model, one line of a JSONL file such as `port.jsonl`. Every record has an ID; most have an anchor. |
+| **Run** | One execution of the model by `mentalvm`. The model, the bounds, the binding and the schedule fix it: given those, a run always produces the same trace. |
+| **Trace** | The output of a run: the ordered steps that happened, with what caused each. |
+| **Scenario** | A situation in plain words that someone wants to see, such as "the first upload fails, the retry succeeds". It is no record; a run file plays one. |
+| **Finding** | Something the tools report as wrong: a race, an illegal write, a stranded state. A finding of `mentalc`'s static checks is a **prediction** and says so; a run that reaches it is its witness. |
 
 ## Structure
 
-**Entity.** Anything that has a boundary and can take part in an interaction. An entity has ports on its boundary and, optionally, an interior made of smaller entities.
+**Entity.** Anything with a boundary that takes part in an interaction, one line of `entity.jsonl`. Four kinds: a *service*, an outside *system*, an *actor* and a *component*. *Test:* if you can ask "what goes in and out of it?", it is an entity.
 
-- *Examples:* the `api` service, a worker process, the Postgres server, the `reports` table, the user, the function `create_report`, a lock.
-- *Test:* if you can ask "what goes in and out of it?", it is an entity.
+**Service.** An entity that runs the code. A service holds the entry points of one kind in one build unit, each as a provided port: `api` (routes), `worker` (tasks), `scheduler` (schedules) or `command` (commands), with the unit's slug added when two units have entry points of that kind (`api-web`).
 
-**Service.** *Decided by the owner, 2026-12-08.* An entity that runs the code. In stage 3 a service holds the entry points of one kind in one build unit, each as a provided port: `api` (routes), `worker` (tasks), `scheduler` (schedules) or `command` (commands), with the unit's slug added when two units have entry points of that kind (`api-web`). Its required ports are what its handlers' own effects touch (a store, a configuration read, an entry point it starts, or a literal it names) and each entry point its schedules start.
+**Outside system.** An entity of kind `system` that holds stores the code reaches, such as `reports/db`, which holds the `report` and `order` stores. An outside service that no store stands for, such as S3, is reached by an outside call.
 
-**Boundary and interior.** The boundary is the set of an entity's ports. The interior is what is inside: child entities and the wires between them. A *closed* entity shows only its boundary. An *open* entity shows its interior too. Opening an entity must explain every one of its ports: each port is connected to something inside, or the gap is reported.
+**Actor.** An entity under the system that starts interactions from outside by driving the provided ports no wire reaches: `reports/actor:client` drives the routes, `reports/actor:operator` the commands and `reports/actor:clock` the schedules. A kind with no port left to drive gets no actor.
 
-**Type and instance.** A type is a kind of entity described once, such as "Celery worker". An instance is one concrete copy that exists in a run. Version one runs each entity as one instance, with the entity's ID. Runs act on instances.
+**Component.** A box of a build unit's modules that services use: `{"component": {"unit": …, "modules": […]}}`, as `reports/component:app-models`. A module shared by two services sits in one component both use, so a component is not inside a service. Stage 6 splits a unit into one component per module that holds a flow or a stored class; stage 4's group task merges and names them.
 
-**Port.** A named point on an entity's boundary through which one kind of interaction passes. See [Ports in depth](#ports-in-depth).
+**Instance.** One running copy of an entity. Version one runs each entity as one instance, with the entity's ID; how many activations of a port run at once is a bound of the search. Not to be confused with an instance at a level (see [Debugging](#debugging)).
 
-**Wire.** A connection between two ports. Two kinds:
+**Port.** A named point on an entity's boundary through which one kind of interaction passes. Everything that enters or leaves an entity passes through a port. A *provided* port is where others start interactions and the entity answers: one per entry point. A *required* port is where the entity starts interactions: one per store, configuration read, entry point or named target its handlers' own effects touch, recorded as its `on`. It is not a TCP port number; the word is used as UML and "ports and adapters" use it.
 
-- An **assembly wire** joins a required port of one entity to a provided port of another entity beside it. *Example:* the API's `db` port to Postgres's `sql` port.
-- A **delegation wire** joins a port on an entity's boundary to a port of something inside it. *Example:* host port 8000 to the container's port 8000, and that to the route `POST /reports`.
+| Port | Kind | What it stands for |
+|---|---|---|
+| `reports/api/port:create-report` | provided | the route `POST /reports` |
+| `reports/api/port:store-report` | required, on the store `reports/db/store:report` | `create_report`'s reads and writes of `Report` |
+| `reports/api/port:entry-task-app-tasks-generate-report` | required, on the task's entry point | `generate_report.delay(report.id)` |
+| `reports/worker/port:config-reports-bucket` | required, on a configuration read | the bucket the upload names |
 
-A wire also carries a **channel**: how messages travel on it. A channel is ordered or unordered, may lose messages, may deliver one twice, and may have a size limit. *Example:* the wire from Redis to the workers is at-least-once (it may deliver a task twice) because the code sets `task_acks_late = True`.
+**Wire.** A connection from a required port to a provided port, one line of `wire.jsonl`. Stage 5 writes one per required port on an entry point, to that entry point's provided port: `reports/api/port:entry-task-app-tasks-generate-report/wire:worker-generate-report`. Its match is `exact`.
 
-*Decided for milestone 5:* stage 5 writes one assembly wire per required port on an entry point, from that port to the entry point's provided port, as `reports/api/port:entry-task-app-tasks-generate-report/wire:worker-generate-report`. Its match is `exact`, and its channel is its delivery.
+**Delivery.** How often a wire hands over each message: `at-most-once` (may be lost, never repeated) or `at-least-once` (may arrive twice, never lost). It comes from the packs, never a guess: a Celery task is at-most-once, and the setting `task_acks_late = True` makes it at-least-once; a route is at-most-once, since a client's retry is a new request.
 
-**Delivery.** *Decided for milestone 5.* How often a wire hands over each message: **at-most-once** (a message may be lost, never repeated) or **at-least-once** (a message may arrive twice, never lost). It comes from the packs, never a guess. *Example:* a Celery task is at-most-once, since a worker acknowledges it on receipt; `task_acks_late = True` makes it at-least-once. A route is at-most-once: a client's retry is a new request.
+**Message.** One unit of interaction along a wire: a request to a route, a task, a schedule's firing, a command.
 
-**Message.** One unit of interaction passing through a port and along a wire: an HTTP request, a SQL statement, a task, a function call. A message has a schema (its fields) and may be nested in layers (HTTP inside TLS inside TCP).
+**Channel.** A wire's messages in a run: *queued* until delivered, then *held* until the activation it started ends. Under at-least-once delivery a held message can be redelivered.
 
-**Adapter.** A change of a message's form on a wire that keeps no state and maps one message to one message, such as Docker's port mapping. Anything that keeps state, such as TLS termination, is an entity.
+**Slot.** A place where a framework calls your code, matched by a pack rule. FastAPI owns the router; your handler fills the slot for `POST /reports`. Slots are how entry points are found.
 
-**Boundary entity.** An entity that sits on another entity's edge and stands in front of what is inside: a load balancer, gateway or proxy. It sits on the smallest entity that contains everything it fronts.
-
-**Facet.** One of two containment trees over the same instances. The *logical* facet says what a thing is part of (system → service, and the components a service uses). The *physical* facet says where it runs (host → container → process). **Allocation** links them: "the `api` service runs as the process in container `api`".
-
-**Actor.** An entity outside the code that starts interactions: a user, an operator, a clock. An actor's behavior is not compiled from code; it is a list of what the actor *may* do. *Decided for milestone 5:* an actor is an entity under the system that drives at least one provided port: `reports/actor:client` drives the routes, `reports/actor:operator` the commands and `reports/actor:clock` the schedules.
-
-**Component.** *Decided for milestone 6.* A box of a build unit's modules that services use, stored as an entity `{"component": {"unit": …, "modules": […]}}` under the system, as `reports/component:app-models`. A module shared by two services sits in one component that both use, so a component is not inside a service. Stage 6 splits a unit into one component per module that holds a flow or a stored class, and stage 4's group task merges them and names each.
-
-**External.** An entity outside the repository that the code calls: S3, a payment API. It is modeled by a pack when one exists, otherwise by a stub.
-
-## Ports in depth
-
-**Definition.** A port is a named point on an entity's boundary through which exactly one kind of interaction passes. A port has:
-
-- an **owner**: the entity it belongs to;
-- a **direction**: *provided* (others start interactions here; the entity answers) or *required* (the entity starts interactions here; someone else answers);
-- a **protocol**: the rules of the interaction, such as an HTTP route, SQL, a Celery task, a function call;
-- a **message schema**: what the messages contain.
-
-Everything that enters or leaves an entity passes through one of its ports. There is no other way in or out.
-
-**Why the model needs ports.** Without ports, "the worker talks to the database" is a line between two boxes, and nothing says where that line attaches, what flows through it or what replaces the database when it is missing. Ports give each interaction a fixed attachment point with a name. That makes four things possible:
-
-1. **Behavior has a home.** What an entity does is described per provided port: "when a message arrives *here*, this happens".
-2. **Wiring can be checked.** A required port must be wired to a provided port with a matching protocol, or it is reported as open.
-3. **Parts can be swapped.** Replace Postgres with a stub, or put a load balancer in front of a service: the ports stay, only the wires change.
-4. **Zoom keeps its bearings.** A port keeps its identity when its owner is opened or closed, so a message can be followed from outside to inside.
-
-**Why this word.** The term comes from component models in software and systems engineering: UML 2 and SysML call the interaction points of a component *ports*, hardware modules have ports, and "ports and adapters" (hexagonal architecture) uses the word the same way. It is *not* a network port number. A TCP port such as 5432 is one detail of one protocol; in Mental it would be an attribute of a port, not the port.
-
-**Rules of thumb for what counts as a port.**
-
-- A **provided port** per entry point: one per HTTP route, per task a worker consumes, per CLI command, per scheduled job, per public function of a library.
-- A **required port** per distinct thing the code calls outside itself: one per database, per queue-and-task, per bucket, per external API.
-
-**Examples.**
-
-![Ports on a service. A client reaches the service through its provided port POST /reports. The service reaches the outside only through four required ports: a database port wired to the SQL port of Postgres, a storage port wired to the object API of an S3 bucket, a queue port wired to a Redis queue, and a repository port wired to the files of a Git repository.](images/ports.svg)
-
-| What the code does | Required port (on the caller) | Provided port (on the other side) | Wire | Message |
-|---|---|---|---|---|
-| **Database access.** `s.query(Report)…`, `s.commit()` | `reports/api/port:db`, protocol SQL | `postgres/port:sql` on the Postgres entity. Inside Postgres, the tables `reports` and `orders` are stores | found from the SQLAlchemy pack rows; carries a transaction | one SQL statement: a read or a write of named columns |
-| **Object store access.** `s3.put_object(Bucket, Key, Body)` | `reports/worker/port:storage`, protocol S3 API | `s3/port:objects` on the external S3 entity; the bucket is a store | found from the bucket name; HTTPS underneath | one `PutObject` with a key and a body; the answer is success or `ClientError` |
-| **Queue access.** `generate_report.delay(id)` | `reports/api/port:enqueue-generate-report` | on the worker: the provided port `task:generate_report`. Redis sits between them as an entity with a queue | matched by task name; the channel may duplicate | one task message with the report ID |
-| **Git repository access.** A tool runs `update-ref` or reads `.git/objects` | `tool/port:repo`, protocol "Git repository files" | on the repository entity: `repo/port:refs` and `repo/port:objects`. Refs and objects are stores | file system calls on a directory | "read ref `main`", "write object", "lock, then rename `main.lock`" |
-| **An incoming HTTP request** | on the client: a required port for the call | `reports/api/port:post-reports`, protocol HTTP route | a delegation chain: host port → container port → server → route | `POST /reports` with a JSON body and an `Idempotency-Key` header |
-| **A function call** | the call site | the function's parameters and return value form its provided port | the call | arguments in, a return value or an exception out |
-
-In the Git example the repository is an entity even though it is "just a directory". It has a boundary (the files tools agree to touch), state (refs, objects) and rules (a ref changes through a lock file). Modeling access as a port is what lets two tools writing the same ref show up as a race.
-
-**Related terms.**
-
-- **Open port:** a required port that nothing in the model is wired to. Closing the model gives it a stub.
-- **Exposure:** whether a provided port can be reached from outside the system (`external`) or only from inside (`internal`). It is decided from infrastructure files and framework rules, never guessed.
-- **Trigger:** (decided by the owner, 2026-12-08) what starts a provided port's behavior, from its entry point's kind: a `request` (a route), a `message` (a task), a `schedule` or a `command`. A person or a client can always make a request or run a command, and a schedule always comes again; a message exists only if the system sends it.
-- **Slot:** a place in a framework's model where the framework calls your code. FastAPI owns the socket and the router; your handler fills the slot for `POST /reports`. Slots are how provided ports are found.
-- **Route:** an entry point an HTTP request reaches: its handler, its method, its path as the decorator writes it, and its **router**, the object it is registered on, such as a `FastAPI` app or an `APIRouter`. *Example:* `POST /reports` on the router `app` of `app.api`. The full path, with the router's prefix, is composed only when a client is linked to the route.
+**Trigger.** What starts a provided port's behavior, from its entry point's kind: a `request` (a route), a `message` (a task), a `schedule` or a `command`. A person can always make a request or run a command, and a schedule always comes again; a message exists only if the system sends it.
 
 ## State
 
-**Store.** An entity that holds data which outlives a single interaction: a table, a queue, a bucket, a file, a cache. In stage 3 the stores are the stored classes, as `reports/db/store:report` in the outside system `db`; buckets and queues become stores in stage 5, once the configuration and the broker that name them are bound.
+**Store.** Data that outlives one interaction, one line of `store.jsonl`. In version one the stores are the stored classes, as `reports/db/store:report` in the outside system `db`.
 
-**Stored class, stored field.** *Decided by the owner, 2026-12-08.* A class whose instances an ORM keeps in a store, as `Report` is by SQLAlchemy's declarative base, and the class attributes it keeps. Its `stored` fact names its *unique* fields, which no two rows may share (`id`, `idempotency_key`), and its version column, if it has one.
+**Stored class, stored field.** A class whose instances an ORM keeps in a store, as SQLAlchemy keeps `Report`, and the attributes it keeps (`stored.jsonl`). Its fact names its *unique* fields, which no two rows may share (`id`, `idempotency_key`), and its version column, if any.
 
-**State variable.** A stored field that code tests, in a condition or a query filter, and that changes after its row is created. *Example:* `reports.status`, one value per row, read to decide whether to work and written in four handlers. A field that is only tested is a key, and one that is only written is output; neither is a state variable.
+**State variable.** A stored field that code tests, in a condition or a query filter, and that changes after its row is created (`state_var.jsonl`). *Example:* `reports/db/store:report/var:status`. A field only tested is a key; one only written is output.
 
-**Lifecycle machine.** The legal changes of one state variable: its values, the allowed changes between them, and the write that makes each. It is derived from the write sites and the tests the code makes before them, so it states what the code relies on. *Example:* `PENDING → RUNNING → DONE`, `RUNNING → FAILED`, `RUNNING → PENDING` on retry. A write that is not a legal change is an **illegal write**.
+**Lifecycle machine.** The legal changes of one state variable (`machine.jsonl`): its values, the transitions between them and the write that makes each, derived from the write sites and the tests before them. *Example:* `PENDING → RUNNING → DONE`, `RUNNING → FAILED`, `RUNNING → PENDING` on retry. A write that is no transition is an **illegal write**.
 
-**Transition, way in, exit.** *Decided by the owner, 2026-12-08.* One legal change of a machine: *from* a value, from *any* value when no test before the write established one, or from *no row* for an insert; *to* the value written, or to an unknown value; *by* the write that makes it. The transitions to a state are its *ways in*; those from it, its *exits*; a transition from any value is an exit of every state, and one from a value to that same value is neither an exit nor a way in, though the atomicity check still counts it. *Example:* `create_report`'s insert is the way into `PENDING`; the claim is its only exit.
+**Transition, way in, exit.** One legal change of a machine: *from* a value, from *any* value when no test before the write established one, or from *none* for an insert; *to* the value written, or to an unknown value; *by* the write effect. The transitions to a state are its *ways in*, those from it its *exits*. *Example:* `create_report`'s insert is the way into `PENDING`; the claim is its only exit.
 
-**Stranded state.** *Decided by the owner, 2026-12-08.* A state that a row can enter and never leave: it has exits, and after some way in none of them is sure to happen, because each needs a message the system may never send. *Example:* `create_report` commits a `PENDING` row and then fails to queue its task; only that task's message moves the row on. `FAILED`, whose exit is a command a person runs, is not stranded.
+**Stranded state.** A state a row can enter and never leave: after some way in, no exit is sure to happen, because each needs a message the system may never send. *Example:* `create_report` commits a `PENDING` row and then fails to queue its task. `FAILED`, whose exit is a command a person runs, is not stranded. Reported as `state-stranded`.
 
-**Mechanism.** A recurring arrangement that keeps a promise for other code: a lock, a connection pool, a retry policy. A *known* mechanism comes from a pack (Celery's retry policy). An *improvised* one is built by hand in the code and shows up as a move. *Example:* the worker reads `status`, checks for `PENDING` and writes `RUNNING`; the column is being used as a lock, called a **claim**, and the move's verdict says whether the claim is safe.
+## Facts
 
-**Invariant.** A statement about state that must hold in every reachable state, written in the words of one level. *Example:* "a report is delivered at most once".
+What stage 2 extracts from the code, each a record with an anchor.
+
+**Reference site.** A place where the code names something: an import, a call, a decorator, a base class, the receiver of an attribute write, a function handed to outside code (an *escape*), the type an `except` clause catches (`site.jsonl`). *Example:* the three `s.commit()` calls of `generate_report` are `reports/unit:reports/site:app-tasks-generate-report-callee-s-commit-0` to `-2`.
+
+**Outcome of a site.** *Resolved:* a definition in the repository. *External:* outside the repository, with its package and where the type checker found it, such as `Session.commit` in `sqlalchemy.orm.session`. *Unresolved:* the type checker cannot say, with a reason from a closed list.
+
+**Resolution report.** The count of a build's sites by outcome, per kind, with the unresolved ones by reason, in `.mental/resolution.json`. *Example:* report-jobs' 140 sites: 28 resolved, 105 external, 7 unresolved.
+
+**Entry point.** Where outside code calls the repository, found through slots (`entry.jsonl`): a `route`, a `task`, a `schedule` or a `command`.
+
+**Route.** An entry point an HTTP request reaches: its handler, method, path as the decorator writes it, and **router**, the app or `APIRouter` it is registered on. *Example:* `POST /reports` on the router `app` of `app.api`.
+
+**Effect.** An action that reaches outside the function (`effect.jsonl`): `read`, `write`, `flush`, `send`, `request`, `clock` or `random`, with what it touches, its values, timeout and exceptions.
+
+**Insert.** A write that adds a row: its argument is a call of a stored class, as `session.add(Report(…))`, or a name bound once to one. It carries the value each stored field starts with, by keyword, by position through a constructor of the repository's own, or by the column default.
+
+**Pending write, flush.** The two parts of a write through an ORM. A *pending write* changes an object in memory: an assignment to a mapped attribute, or `session.add`. A *flush* sends the session's pending writes to the store and ends the transaction: `session.commit()`.
+
+**Obligation.** Something in a function's code that a summary must cover (`obligation.jsonl`): each operand of a condition, each loop, each `except` handler, each exit (`return` before the end, `raise`, `break`, `continue`). With the effects, obligations are how the checks know an LLM-written summary left nothing out.
+
+**Comparison.** What a test compares: a stored field, an operator (`eq`, `ne`, `lt` and so on) and the members or literals it compares with. *Example:* `report.status != ReportStatus.PENDING` compares `Report.status` `ne` `PENDING`. A condition has one; each filter of a query has one.
+
+**Flow.** Where each effect, obligation and call of one function sits (`flow.jsonl`): its statements reduced to those facts, nested as the code nests them and in the order they run. A behavior is built from its handler's flow.
+
+**Call.** A call from one of the repository's functions to another (`call.jsonl`).
+
+**Configuration read.** A read of an environment variable or setting the code depends on (`config.jsonl`), as `WEBHOOK_URL`. One with a default everywhere is the warning `config-optional`.
+
+**Setting.** A library option the code fixes to a value and a pack rule gives meaning (`setting.jsonl`). *Example:* `task_acks_late = True` makes delivery at-least-once.
+
+**Tracked field.** The fact a state variable is derived from: the field, every test of it and every write to it (`field.jsonl`).
+
+**Accessor.** A method whose whole body assigns a parameter to a field or returns a field. A write or test through an accessor is recorded at the caller.
 
 ## Behavior
 
-**Behavior.** What one provided port does when a message arrives. Every provided port has exactly one behavior. It exists at two levels of detail:
+**Behavior.** What one provided port does when a message arrives (`behavior.jsonl`): a graph of nodes joined by edges guarded by a condition's outcome, a loop's turn or an exception. It may carry a **summary**, its named cases, which stage 4 writes and checks against the graph.
 
-- **Summary:** a list of cases.
-- **Full:** a graph of nodes joined by guarded edges, close to the statements of the code.
+**Node.** One action inside a behavior, standing for one fact: an effect node (`read`, `write`, `flush`, `send`, `request`, `clock`, `random`), a `call` of a repository function, or an obligation node (`condition`, `loop`, `handler`, `exit`). *Example:* `reports/worker/beh:generate-report/n:callee-s-get`. A node is part of a behavior; a step is an event in a run.
 
-The summary must agree with the full graph; a check enforces it.
+**Predicate.** A named yes-or-no fact tied to a fork in the code (`predicate.jsonl`): an operand of a condition, a comparison in a query's filter, whether an effect raises one exception, or whether a loop takes another turn. *Example:* `reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366` is `(req.end - req.start).days > 366`. Its ID comes from the code's symbols; stage 4 adds a readable name.
 
-**Node.** One action inside a behavior, standing for one fact: an effect (`read`, `write`, `flush`, `send`, `request`, `clock`, `random`), a `call` of a function of the repository, or an obligation (`condition`, `loop`, `handler`, `exit`). A reply is a route's `exit`, and a lock is a `read` that locks. *Example:* `reports/worker/beh:generate-report/n:callee-s-get`, the read on line 28.
+**Decides.** The predicates whose value becomes known at a node: a condition decides its own, a read those of its filters, an effect whether it raises, a loop whether it turns again. The interpreter never uses a predicate before the node that decides it.
 
-**Case.** One named part of a behavior's summary: a name, a *guard* that picks the paths it stands for, and the nodes those paths **reach**. An effect or exit node is in a case's *reaches* when every feasible path the guard allows reaches it, and out of it when none does; a condition, loop or handler node may be in it only when some feasible path the guard allows reaches it. Every node of the behavior is in some case's *reaches*. A case with no guard is the *otherwise* case: it stands for every feasible path that none of the other guards allows, and a summary has at most one. Its ID is `<behavior>/case:<slug>`, the slug made from its name. *Example:* `reports/worker/beh:generate-report/case:upload-fails`, "the report is pending and the upload raises `ClientError`", reaches the upload and the write of `FAILED`, among other nodes.
+**Guard.** The condition on a case, a formula over predicates with `!`, `&`, `|` and parentheses. People read `!range-too-large & key-seen`; the stored form uses full IDs: `!reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366 & reports/api/pred:app-api-create-report-condition-existing`.
 
-**Predicate.** A named yes-or-no fact about one specific thing, tied to a test in the code: an operand of a condition, or a comparison in a query's filter; or to a fork the code takes without a test: whether an effect raises one exception, or whether a loop takes another turn. *Example:* `reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366` is `(req.end - req.start).days > 366` at `api.py:22`; its ID comes from the code's symbols, and a readable name such as `range-too-large` is added later. A predicate is *about* a message field, a stored value, a config value or the answer of a port. Guards, input classes and assumptions are all formulas over predicates. A predicate whose test compares a state variable with values (`report.status != ReportStatus.PENDING`) names the variable, and its fact's comparison says how, so the tools know which values it leaves.
+**Case.** One named part of a behavior's summary: a name, a guard that picks the paths it stands for, and the nodes those paths **reach**. An effect or exit node is in a case's *reaches* when every feasible path the guard allows reaches it; a condition, loop or handler node when some path does. Every node is in some case's *reaches*. The case with no guard is the *otherwise* case: every path no other guard allows. *Example:* `reports/worker/beh:generate-report/case:upload-failed-orders`.
 
-**Guard.** The condition on a case or an edge, written as a formula over predicates with `!`, `&`, `|` and parentheses. People read `!range-too-large & key-seen`; the stored form uses full IDs: `!reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366 & reports/api/pred:app-api-create-report-condition-existing`. A case with no guard is the *otherwise* case.
+**Input class.** A group of input values that behave alike, such as "a range longer than 366 days". The model reasons about classes, never values; in version one a class is a predicate's value, chosen in a run.
 
-**Decides.** The predicates whose value becomes known at a node. *Example:* `reports/worker/pred:app-tasks-generate-report-callee-s3-put-object-raises-clienterror`, whether the upload raises `ClientError`, is decided at the upload node, not before; a condition decides its own predicate, a read those of its filters, and a loop whether it turns again. The interpreter never uses a predicate's value before the node that decides it.
+**Move.** The nodes that make one change to shared state, up to its *closing node*, the node that sends the write to the store: the flush for a pending write (`move.jsonl`). *Example:* in `generate_report`, "read the row, test `PENDING`, write `RUNNING`, commit" is the **claim**, `reports/worker/beh:generate-report/move:callee-s-commit-0`.
 
-**Characteristic and input class.** A characteristic is one way the input of a port can vary, such as "the date range". Its input classes are the groups of values that behave differently: "at most 366 days", "longer than 366 days", "malformed". The model reasons about classes, never about individual values.
+**Verdict.** A move's atomicity, computed from evidence, never declared. *Atomic:* nothing else can enter between its reads and write. *Guarded:* the store refuses a write that would break what was read. *Non-atomic:* it reads, decides in the program, then writes unconditionally; another activation can get in between.
 
-**Obligation.** Something the extractors found in a function's code that a summary must mention: each operand of a condition, each loop, each `except` handler, each exit (`return` before the end, `raise`, `break`, `continue`) and each outside effect. A compiled behavior must mention every obligation; otherwise the coverage check fails. Obligations are how the tools know an LLM-written summary left nothing out.
+**Evidence.** What the code does to make a move atomic, from a closed list: the transaction's *isolation* level, with where it came from (a setting, or the database's default); a *lock* (`with_for_update()`) on a read; a *conditional* update (`UPDATE … WHERE status = 'PENDING'`); a *version* column; a *unique* field a read filters by.
 
-**Effect.** An action that reaches outside the function: a database read or write, a send, an HTTP call, a file access, a clock read.
+**Isolation level.** How much one transaction sees of others: `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable` or `autocommit`. Under `repeatable-read` and `serializable` a transaction guards a move on one row, and the second writer gets a serialization error; under the others it guards nothing. With no setting, the level is the database's default: `read-committed` for Postgres.
 
-**Tracked field.** The stage 2 fact a state variable is derived from: the field, every test of it and every write to it.
-
-**Accessor.** A method whose whole body is one assignment of a parameter to a field, or one return of a field. A write or test through an accessor is recorded in the caller.
-
-**Setting.** A library option that the code fixes to a value and that a pack rule gives meaning. *Example:* `celery.conf.task_acks_late = True` makes delivery at-least-once.
-
-**Flow.** *Decided by the owner, 2026-12-08.* The stage 2 fact that says where each effect and obligation of one function sits: its statements reduced to those facts, nested as the code nests them (`if`, `loop`, `try`, `match`) and in the order they run. A full behavior is built from its handler's flow.
-
-**Comparison.** *Decided by the owner, 2026-12-08.* What a test compares, as a fact records it: a stored field, an operator (`eq`, `ne`, `lt` and so on) and the members or literals it compares with. *Example:* `report.status != ReportStatus.PENDING` compares `Report.status` `ne` `PENDING`. A condition obligation has one; a query's *filters* have one each.
-
-**Insert.** *Decided by the owner, 2026-12-08.* An effect that adds a new row: its argument is a call of the stored class, as in `session.add(Report(…))` or Spring Data's `save(new Report(…))`, or a name bound once to one, as in `session.add(report)`. It carries the value the call gives each stored field, by keyword, by position through the constructor, or by the column default. An insert is the machine's way in from no row.
-
-**Pending write, flush.** The two parts of a write through an ORM. A *pending write* changes an object in memory: an assignment to a mapped attribute, or `session.add`. An assignment in a constructor to the object's own fields builds the object and is none. A *flush* sends the session's pending writes to the store and ends the transaction: `session.commit()`.
-
-**Evidence.** *Decided by the owner, 2026-12-08.* What the code does to make a group of nodes atomic, from a closed list: the *isolation* level of its transaction, with where it came from (a setting, or the database's default); a *lock* (`with_for_update()`) on a read of a store the group writes; a *conditional* update (`UPDATE … WHERE status = 'PENDING'`); a *version* column; a *unique* field that a read in the group filters by, which refuses a second insert. Atomicity is computed from evidence, never declared.
-
-**Isolation level.** *Decided by the owner, 2026-12-08.* How much one transaction sees of others running at once, from a closed list: `read-uncommitted`, `read-committed`, `repeatable-read`, `serializable`, `autocommit`. Under the first, the second and the last a transaction guards nothing; under the other two it guards a move on one row, and the second writer gets a serialization error. With no setting, the level is the database's default: READ COMMITTED for Postgres.
+**Race.** Two activations touch the same state, at least one writes, and no evidence orders them. A non-atomic move another activation can change the state under is the prediction `move-race`.
 
 ## Levels
 
-**Level.** One reader's way of describing the system, with its own steps and its own words. One step at a level stands for several steps at the level below. Going up answers *why*; going down answers *how*. The kinds of level, from the top: *outcome*, *goal*, *activation*, *move*, *effect* (one read, write or send); *stage* and *exchange* are admitted only where they add something. Opening a service to see its components is not a change of level: it is space zoom.
+**Level.** One reader's way of describing a run, with its own steps and words (`level.jsonl`). The levels, from the top: *outcome*, *goal*, *activation*, *move*; `mentaldbg` adds the *effect* level, where each step is its own. One step at a level stands for several below it. Opening an entity to see its parts is not a change of level.
 
-**Closing rule.** The rule that says when one step of a level ends, stated over things the model already has. *Example:* a goal closes when the actor's request is answered and the subject is at rest; an activation closes when its message is handled, and a wait inside it does not split it.
+**Closing rule.** When one step of a level ends, stated over what the model has. *Example:* an activation closes when its message is handled; a move closes at its closing node.
 
-**Move.** A group of nodes that makes one change to shared state; it closes at its *closing node*, the node that sends the write to the store: the flush for a pending write. *Example:* in `generate_report`, "read the row, test `PENDING`, write `RUNNING`, commit" is one move, the claim, `reports/worker/beh:generate-report/move:callee-s-commit-0`. A move is identified by its function and the order of its closing site in it.
+**Subject.** A state variable with a lifecycle machine, such as `reports/db/store:report/var:status`. Outcomes and goals are stated about subjects; a project with none builds only the activation and move levels and warns `levels-no-subject`.
 
-**Verdict of a move.** *Atomic:* its reads and write can be reordered into one block nothing else can enter. *Guarded:* the write is conditional on what was read, inside the store: a conditional update (`UPDATE … WHERE status = 'PENDING'`), a lock, a version column, a unique field, or a transaction at a level that suffices. *Non-atomic:* it reads, decides in the program, then writes unconditionally. Non-atomic moves are where races live.
+**Rest state.** A state of a subject, other than none, that only an actor's request leaves: `DONE`, which nothing leaves, and `FAILED`, which only the operator's retry leaves.
 
-**Subject.** A thing with identity and a lifecycle that the system works on: a report, a job. Outcomes and goals are stated about subjects. *Decided for milestone 6:* a subject is a state variable with a lifecycle machine, `reports/db/store:report/var:status`; a project with none builds no goal or outcome level and warns `levels-no-subject`.
+**Step class.** A kind of step at one level, identified by code names (`step_class.jsonl`). An *outcome* class is a subject and one of its rest states (`reports/level:outcome/class:report-status-done`); a *goal* class is an actor and the port it drives, holding every activation the request causes down the wires (`reports/level:goal/class:client-api-create-report`); an *activation* class is a port and a sequence of moves one path of its behavior closes. Stage 4 names each with a verb-first name and a "so that" sentence.
 
-**Step class.** A kind of step at one level, identified by code names, so that any run can be shown at any level. A goal class is an actor and the provided port it drives, and holds the request with every activation it causes, down the wires; an outcome class is a subject's state variable and one of its rest states, the states other than `none` that only an actor's request leaves, such as `DONE`, which nothing leaves, and `FAILED`, which only the operator's retry leaves; an activation class is a provided port whose behavior runs. *Example:* the goal "request a report" is the actor *client* and the port `POST /reports`, holding the `create-report` and `generate-report` activations, and so both deliveries of one task. Stored as `step_class` under its level: `reports/level:goal/class:client-api-create-report`.
+**Step map.** Which lower classes make up each upper class: each class's `children`. *Example:* the goal "Request a report" holds the activation classes of `create-report` and `generate-report`.
 
-**Step map.** The record of which lower step classes make up each upper step class: each class's `children`, kept on the upper class because one move class can sit in several activation classes. *Example:* the activation "generate the report" is made of the moves "claim", "upload" and "mark done", in closing order.
+**Changes.** The state transitions a class's lower steps may make: a move's come from its machine, an upper class's are the union of its children's. *Example:* `DONE→RUNNING` is in no class's changes, so a run that makes it fails the run check.
 
-**Changes.** The upper-state transitions (state variable, from, to) a step class's lower steps may make: a move's come from its machine's transitions, and an upper class's are the union of its children's. *Example:* the goal "request a report" may make `none→PENDING`, `PENDING→RUNNING`, `RUNNING→DONE`, `RUNNING→FAILED` and `RUNNING→PENDING`; `DONE→RUNNING` is in no class's changes, so a run that makes it fails the run check.
+**Support step.** A move outside the cone of influence of every subject, such as a heartbeat, listed as `support` on the move level. A view folds it behind a count.
 
-**Support step.** A lower step that nothing on the way to the outcome reads, such as a worker's heartbeat. *Decided for milestone 6:* the support steps are the moves outside the cone of influence of every outcome's subject, listed as `support` on the move level. Support steps are folded behind a count, never deleted.
+**Charter.** What a level is for: its readers and its question, which stage 4 writes. *Example:* the move level's readers are "Developers chasing a concurrency problem".
 
-**Charter.** What a level is for: its readers, its question, what one step is, what it hides, and its neighbours above (*why*) and below (*how*). *Decided for milestone 6:* a level stores only its readers and question, which stage 4 writes; the rest follows from the level's kind.
+**Ladder.** The levels of one model with their charters, step classes and step map. A *ladder strategy* is a way of building it; version one builds one, `closing-rules`. The others were measured and not chosen ([findings, section L](findings.md#l-ladder-strategies-on-rq)).
 
-**Cut.** What a view shows of one run: a set of steps that covers the run once, high everywhere and opened where something is wrong. "The goal level" is the cut that takes every goal.
+**Cut.** What a view shows of one run: steps that cover the run once, high everywhere and opened where something is wrong.
 
-**Ladder and ladder strategy.** The ladder is the levels of one model with their charters, step classes and step map. A ladder strategy is a way of building it. Version one builds one strategy, `closing-rules`; the others were measured and not chosen ([ladder strategies](research/multi-level-models/ladder-strategies.md)).
+**Abstraction function.** The rule that computes upper state from lower state. In version one a subject's upper state is its state variable's value.
 
-**Vocabulary.** The words that may be used at one level. *Example:* at the goal level, "report", "requested", "delivered"; never "Redis".
+**Assumed level.** A level below the effect that the repository does not contain: a library's inside, the runtime, the operating system. A pack stands for it.
 
-**Abstraction barrier.** The rule that a name or a step at one level uses only that level's vocabulary. A violation is a finding.
-
-**Abstraction function.** The rule that computes upper-level state from lower-level state. In version one a subject's upper state is its lifecycle state variable.
-
-**Term.** A word of the project's own language, with a definition and links to the code and docs that use it. All terms together are the project's glossary, from which every level takes its names. A term is stored as `{id, sense, call}`: its ID `<system>/term:<slug>`, the slug made from the word, its sense, and the LLM answer it came from; its anchors say where the code uses it. *Example:* `reports/term:report` is "a CSV of orders for a date range", anchored to the `Report` class and the route `POST /reports`.
-
-**Assumed level.** A level beneath the effect that the repository does not contain: the inside of a library, a runtime, the operating system. The model does not discover it. A pack stands for it and states where it leaks. *Example:* "read a file" stands for system calls and page-cache lookups; a cache miss changes only the timing, so the step holds.
+**Term.** A word of the project's own language (`term.jsonl`): `{id, sense, call}`, anchored where the code uses it. All terms together are the project's **vocabulary**, which stage 4's vocabulary task writes and every later name draws on. *Example:* `reports/term:report`, "A request for a CSV of the orders between two dates, and the file built for it."
 
 ## How a record is known
 
-**Anchor.** The link from a record to the code that justifies it: file, line range and the quoted text. A record without an anchor cannot be shown as fact. Checked against the file as it is, an anchor is *exact* (its lines hold the quote), *moved* (the quote stands at other lines) or *broken* (the quote is gone).
+**Anchor.** The link from a record to the code that justifies it: file, line range and the quoted text, in `anchors.jsonl`. Checked against the file, an anchor is *exact*, *moved* (the quote stands at other lines) or *broken* (`anchor-broken`).
 
-**Provenance.** How a record is known. Five values:
+**Grounded.** Anchored to evidence about the real system: source, build files, lockfiles. Where evidence is missing, the model has a gap and says so.
 
-| Value | Meaning | Example |
-|---|---|---|
-| `inferred` | derived from the source at this commit | the route `POST /reports` |
-| `attested` | supported by declarative evidence other than source | an image digest pinned in a manifest |
-| `assumed` | a default standing in for something unknown | "S3 answers within the timeout" |
-| `observed` | seen in a real execution | a log line matched to a step |
-| `hypothetical` | a design idea that is in no code | "add a load balancer in front of the API" |
+**Source.** What made a record. A fact's `source` is the `extractor` or a `pack` rule. An LLM-written name, summary, term or charter carries `call`, the hash of its accepted answer in the call ledger. *Later:* a **provenance** for every record: `inferred`, `attested`, `assumed`, `observed` or `hypothetical`.
 
-**Grounded.** A record is grounded when it is anchored to evidence about the real system: source, build files, lockfiles. The model is a simulation of the running system, and these are the observations that keep it close to it. Where evidence is missing, the model has a gap and says so.
+**Semantic ID.** A record's identity, a path of what the thing is: `reports/worker/beh:generate-report`. Each segment names its kind by a prefix (`beh:`), except an entity directly under the system (`reports/worker`). IDs come from names in the code, never from positions or the LLM, so they stay the same across rebuilds. Stored records always use the full ID.
 
-**Source.** Who produced the record: an extractor, a pack, a person, or an LLM (with a link to the exact call in the call ledger).
-
-**Checks.** The list of checks a record has passed.
-
-**Semantic ID.** A record's identity, written as a path of what the thing is: `reports/worker/beh:generate-report`. Each segment names its kind by a prefix (`beh:`), except an entity directly under the system, which is its name alone (`reports/worker`). IDs are built from names in the code (symbols, routes, task names, tables), never from positions and never by the LLM, so they stay the same across rebuilds. Each ID has exactly one text form, and stored records always use the full ID; short forms such as `beh:generate-report` appear only on screen.
-
-**Assumption.** A record stating that a predicate was given a value by default, with the reason and the alternatives. Flipping an assumption re-runs with the other value.
+**Assumption.** *Later.* A record that a predicate was given a value by default, with the reason and the alternatives; flipping it re-runs with the other value.
 
 ## Building
 
-**Stage.** One of the six parts of a build, in order: build model, facts, mechanical model, LLM, link-load-close, levels.
+**Stage.** One of the six parts of `mentalc build`: build model, facts, mechanical model, LLM, link-load-close, levels. Stages 5 and 6 run right after stage 3, so stage 4 can name what they derive.
 
-**Extractor.** A deterministic program that reads build files, code or infrastructure files and produces facts: the build model, reference sites, the call graph, branch points, effects, entry points. Extractors never guess.
+**Build model.** How a project is built, read before anything else: its build units with their source roots, Python version, pins and environment (`build_unit.jsonl`, `pin.jsonl`).
 
-**Reference site.** A place where the code names something: an import, a call, a decorator, a base class, the receiver of an attribute write, a function handed to outside code (an *escape*), the type an `except` clause catches. Every site gets exactly one outcome. *Example:* the three `s.commit()` calls of `generate_report` are the sites `reports/unit:reports/site:app-tasks-generate-report-callee-s-commit-0` to `-2`.
+**Build unit, pin.** A build unit is one part of a project built on its own: a directory with a `pyproject.toml`, or each member of a uv workspace. A **pin** is a package at an exact version that `uv sync` installs for it: its dependencies and its default groups (`[tool.uv] default-groups`, else `dev`), none of its own extras.
 
-**Outcome of a site.** *Resolved:* the target is a definition in the repository. *External:* the target is outside the repository and has an identity: its package and where the type checker found it, such as `Session.commit` in `sqlalchemy.orm.session` of the pin `sqlalchemy`. *Unresolved:* the type checker cannot say, with a reason from a short closed list.
+**Extractor.** A deterministic program that reads build files and code and writes facts. Extractors never guess.
 
-**Resolution report.** The count of a build's reference sites by outcome, for all sites and for each kind, with the unresolved ones by reason; written to `.mental/resolution.json`. *Example:* report-jobs' 140 sites: 28 resolved, 105 external, 7 unresolved.
+**Gap.** Something unknown that could change the model: an unresolved site, a call into a package with no pack, a missing module. A gap *counts* when an entry point can reach it.
 
-**Gap.** Something unknown that could change the model: an unresolved site, a call into a library with no pack, a missing input such as an environment. A gap *counts* when it lies in code an entry point can reach, or is a decorator, base class or escape. An import of a module that is nowhere follows the same line: an error where an entry point reaches it, a warning elsewhere.
+**Gate.** The check after the facts and before the first LLM call: a build with a counting gap fails, one diagnostic per root cause (`pack-missing`, `site-unresolved`), each with its fix. *Later:* an acceptance in `mentalc.toml` that turns a gap into a visible assumption.
 
-**Gate.** The point after the facts and before the first LLM call where a build with counting gaps fails, one diagnostic per root cause, each with its fix. An *acceptance* in `mentalc.toml` turns a gap into a visible assumption.
+**Mechanical model.** The model after stage 3, from facts alone: entities, ports, behaviors, predicates, machines, moves with verdicts. The interpreter runs it; the LLM only names and summarizes over it.
 
-**Mechanical model.** The model as it stands after stage 3, from facts alone: entities, ports, full behaviors, predicates with the code's own expressions, machines, moves with verdicts. It is complete and hard to read. The interpreter runs it; the LLM only names and summarizes over it.
+**Pack.** A model of a library, framework or database in the model's own format: what `session.commit()` does, how Celery delivers a task, Postgres' default isolation level. Only `mentalc` writes packs; they are data and never execute. The model lists the packs it used in `pack.jsonl`.
 
-**Pack.** A model of a library, framework, runtime or outside system, in the same format as the model of your code. Only `mentalc` writes a pack. A pack says what `session.commit()` does, how Celery retries, how Postgres behaves. Packs are data and never execute.
+**Declaration.** The hand-written file a pack is generated from in version one, one per package in `packs/python/`: its symbols, each with what it is (a slot, an effect, a store, a type, a configuration read), checked against the installed library. A database's declaration, as `postgres.toml`, names only its default isolation level.
 
-**Declaration.** The short hand-written file a pack is generated from in version one: a library's symbols, each with what it is (a slot, an effect, a store, a type, a configuration read), or the statement that the package is inert. `mentalc` checks each symbol against the installed library. *Decided by the owner, 2026-12-08:* a database's declaration names only the isolation level the database takes when the code sets none, as Postgres' names `read-committed`; it has no symbol to check and no version.
+**Pack type.** A type a pack defines because the library builds it at run time, such as what `boto3.client("s3")` returns, with its member `put_object`.
 
-**Pack type.** A type that a pack defines because the library builds it at run time and its code holds no definition. *Example:* what `boto3.client("s3")` returns, with the member `put_object`.
+**Selector.** Where a pack rule takes a value from the code at a site: `arg:0` (the first argument), `kw:timeout` (a keyword argument), `receiver`.
 
-**Selector.** Where a pack rule takes a value from the code at a site it matches, written as text from a closed list. *Example:* `arg:0` (the first argument), `kw:timeout` (a keyword argument), `receiver` (the object the symbol is a member of).
+**Pack store.** A directory of packs laid out by package, exact version, format version and generator hash. The *project store* is `.mental/packs/`; the *user store* is `packs/` in the **Mental folder** (`$MENTAL_HOME`, else `~/.mental`). A stored pack never changes.
 
-**Pack store.** A directory of packs laid out by their *coordinates*: ecosystem, package, exact version, format version and a hash of what generated the pack. The *project store* is `.mental/packs/`; the *user store*, `packs/` in the *Mental folder* (`$MENTAL_HOME`, else `~/.mental`), is shared by all projects on the machine. A stored pack never changes. A pack's *generator* is the hash of the source `mentalc` was built from and of the declaration; its *digest* is the hash of its files.
+**Task, answer, role.** A task is one request to the LLM written by `mentalc`: its role, prompt, inputs and answer schema. Its **role** is one of `vocabulary`, `name`, `summarize`, `step`, `charter`, `group` or `repair`. An answer becomes part of the model only after it passes the checks.
 
-**Compile unit.** The piece of work given to the LLM for a summary: one provided port, with its full behavior, its obligations, pack summaries of what it calls and the relevant glossary terms.
+**Unit.** What one stage 4 answer settles: the vocabulary, one record's name, one behavior's summary, one step class's name, one level's charter or one build unit's group. A unit no answer passes after 3 repairs is **unchecked**, an error such as `summary-unchecked`.
 
-**Task and answer.** A task is one request to the LLM written by `mentalc`: its role, its prompt, its inputs and the exact shape of the expected answer. An answer is the records that come back. An answer becomes part of the model only after it passes the checks.
+**Repair.** The task sent again when an answer fails a check, naming exactly what failed.
 
-**LLM backend.** Whatever turns a task into an answer: the user's coding agent run headless by `mentalc` (*agent-cli*, the default) or pulling tasks itself (*agent*), an API, or *replay*, which answers only from stored answers and is what tests use. The backend is a setting of `mentalc`.
+**Round.** The tasks of a build that are ready at once. The `api` backend sends a round as one batch.
 
-**Round.** The tasks of a build that are ready at once: the units whose callees are summarized, and the repairs of the round before. The `api` backend sends a round as one batch.
+**LLM backend.** What turns a task into an answer, picked with `mentalc build --llm`: `agent-cli` (the default: the user's Claude Code, one headless `claude -p` per call), `agent` (the coding agent pulls tasks with `mentalc task next` and `mentalc task submit`), `api` (Anthropic Message Batches) or `replay=<file>` (answers from a file, as tests use). `--offline` answers from the cache only.
 
-**Call ledger.** The log of every LLM call made during builds: role, model, prompt template with its version and hash, the task and answer hashes, checks passed. Each LLM-written record points to its call.
+**Call ledger.** `.mental/calls.jsonl`: one line per LLM call, with role, model, template hash, task and answer hashes, tokens and cost. Accepted answers are kept in `.mental/answers/` and cached in `.mental/cache/`.
 
-**Repair.** A follow-up task sent when an answer fails a check, naming exactly what failed.
+**Footprint.** The slug words of a record's own ID and of what it touches: its stores with their fields, the ports its nodes use, the values they write. A name may use a term or code name only if the record's footprint holds every word of it, or no record's footprint does. *Example:* while "S3" is a term, the name "Fetch a report from S3" fails for `reports/api/port:get-report`.
 
-**Link, load, close.** *Link* connects required ports to provided ports and fills slots. *Load* creates one instance per entity. *Close* adds actors, drivers and stubs so the model can run on its own.
+**Link, load, close.** Stage 5. *Link* writes the wires. *Load* runs each entity as one instance. *Close* adds the actors, so the model runs on its own. *Later:* drivers with input classes, and **stubs** that answer required ports leading outside.
 
-**Build model.** A small model of how a project is built, made before anything else (like Maven's `pom.xml`): its build units, each with its source roots, Python version, pins and environment. *Example:* report-jobs has one build unit, named after its project, with a pin for each package in `uv.lock` other than the project itself. It is stage 1 of every build and is made by plain readers of build files.
+**Diagnostic.** One reported item from a build, in `.mental/diagnostics.jsonl`: a gap, a failed check, a prediction. Its stable code, such as `module-missing`, fixes whether it is an error or a warning.
 
-**Build unit.** One part of a project that is built on its own: a directory with a `pyproject.toml`. Each of its packages at an exact version is a **pin**: its pins are what `uv sync` installs for it, its dependencies and its **default groups** (`[tool.uv] default-groups`, else `dev`), with none of its own extras. Not to be confused with a *component*, which is a box of one build unit's modules.
-
-**Build-tool model.** *Later.* A pack for the build layer: a model of one build tool at one version (uv, pip), with its concepts and the rules that turn build files into a build model. Written by an LLM from the tool's documentation, and accepted only after it agrees with the real tool's own output on a corpus.
-
-**Deployment space.** *Later.* The ways the same build can be deployed: which services run, how many instances of each, which configuration values are set. A *deployment configuration* picks one of each, and `mentalvm` can run any configuration.
-
-**Driver and stub.** A driver is a generated actor that can send any input class to a port open to the outside. A stub is a generated stand-in that answers a required port leading outside the model with any of its declared outcomes.
-
-**Diagnostic.** One reported item from a build: a failed check, a gap, an assumption made, a finding. Each has a stable code, such as `environment-missing`, and the code fixes whether it is an error or a warning.
-
-**Reference model.** The hand-written records of an example system, in `examples/<system>/model/`, that a build is compared against. It is a specification, never rewritten by a tool, and it grows by milestone: each milestone writes, before its code, the records of the kinds it is the first to produce. *Example:* milestone 1 writes report-jobs' build unit, pins and sites.
+**Reference model.** The records an example system must build to, in `examples/<system>/model/`. Tests compare a build with it and never write it.
 
 ## Running
 
-**Interpreter.** The program that runs the model one step at a time (`mentalvm`). It never reads source code.
+**Interpreter.** `mentalvm`: runs the model one step at a time. It never reads source code.
 
-**Configuration.** The complete state of a run at one moment: which instances exist, the value of every state variable, held locks, the contents of every channel, every activation and where it stands, timers, and the conditions assumed so far.
+**Configuration.** The whole state of a run at one moment: each store's rows, the live activations and where each stands, each wire's channel, the held locks, and the budgets the bounds count.
 
-**Step.** One thing happening in a run: one rule of the interpreter fires once. A step has a kind (deliver, receive, branch, read, write, send, reply, timeout and so on) and becomes one entry in the trace. A *node* is part of a behavior; a *step* is an event in a run.
+**Step.** One thing happening in a run: one choice fired, one line of the trace.
 
-**Activation.** One execution of one behavior, started by one message. It runs until its message is handled; a wait inside it does not split it. Several activations exist at once; in a picture each is a **lane**.
+**Activation.** One execution of one behavior, started by one message. It runs until its message is handled; a wait inside it does not split it.
 
-**Choice.** A point where more than one thing could happen next: which activation moves, whether a message is duplicated or lost, what an outside service answers, which class an unbound input belongs to.
+**Choice.** A point where more than one thing could happen next: which activation moves or which message is delivered (`sched`); an actor's send, a redelivery or an outside call's answer (`env`); a predicate's value or a written value (`data`); which waiting activation gets a free row's lock (`pick`).
 
-**Outside call.** A send that leaves the model and waits for its answer: a `request` node, or an effect on a `named` or `config` target, such as the worker's S3 upload. The answer, a return or one of the call's raises, is a choice of the outside.
+**Outside call.** A send that leaves the model and waits: a `request` node, or an effect on a named or configured target, such as the worker's S3 upload. Its answer, a return or one of its raises, is a choice.
 
-**Schedule point.** A place where a run may switch to another activation: every store read, write and flush, every send and outside call, and every lock request.
+**Schedule point.** Where a run may switch to another activation: every store read, write and flush, every send and outside call, every lock request.
 
-**Preemption.** A switch away from the activation that ran last while it could still step: another activation moves, or a queued message is delivered. A switch while it waits (for an outside call's answer or for a lock) or after it ends is free. Search bounds the number of preemptions in a run. *Example:* the duplicate delivery that starts a second `generate_report` while the first has read `PENDING` and has not yet committed its pending write of `RUNNING` is the claim race's one preemption.
+**Preemption.** A switch away from the activation that ran last while it could still step. A switch while it waits, or after it ends, is free. Search bounds the number. *Example:* the duplicate claim needs one: the second `generate_report` reads `PENDING` before the first commits `RUNNING`.
 
-**Turn.** One pass through a loop's body. A loop whose body writes or sends turns once for each row its activation holds; any other loop's turns are choices, and search bounds them.
+**Turn.** One pass through a loop's body. A loop whose body writes or sends turns once per row its activation holds; any other loop's turns are choices, and search bounds them.
 
-**Scheduler and schedule.** The scheduler makes every choice. The schedule is the recorded list of the choices made. Replaying a schedule reproduces the run.
+**Schedule.** The list of choices a run made. Replaying a schedule reproduces the run.
 
-**Binding.** What a run fixes before it starts: the input classes, the values of predicates the scenario pins down, and the selected variants.
+**Run file.** A run as JSON, in `.mental/runs/`: the model's hash, the bounds, the binding, the schedule and how it ended. `mentalvm search` writes one per witness, `mentalvm run` writes `run.json`, `mentaldbg save` writes one where it is told.
 
-**Edit.** A change made to the model or the state for one run only, such as flipping an assumption, setting a state variable or adding a hypothetical entity. Edits are how "what if" questions are asked.
+**Binding.** What a run fixes before it starts: values of predicates a scenario pins down. Empty in version one: no fact yet ties a condition to its configuration read.
 
-**Strategy.** How the choices of a run are made. *Concrete:* everything is bound, one trace. *Bounded-exhaustive:* every schedule within stated bounds is tried. *Replay:* a stored schedule decides. Symbolic and sampled runs are Later.
+**Bounds.** The limits of a search: requests, schedule firings, commands, activations of a port at once, duplicates, preemptions, turns and retries, with the caps `--max-depth` and `--max-configurations`. Results always state them; the defaults are the *acceptance bounds*.
 
-**Bounds.** The limits of an exhaustive search: number of requests, activations of a port at once, duplicated messages, preemptions, turns, depth. Results always state their bounds.
+**Violation.** How a run can end badly: a **model gap** (a message no wire takes, or a write while the activation holds no row of the store), a **deadlock**, an **illegal write** or a **zero-time cycle**.
 
-**Fork.** A choice shown as a branching point in a trace; the side not taken can be taken later by flipping it.
+**Bound exceeded.** The result when a hard cap is hit (depth, configurations, minimizer rounds). It says nothing about the model and is never reported as "none within these bounds".
 
-**Witness.** A shortest run found by search that reaches a bad state, with its schedule, so it can be replayed. *Example:* the run in which two activations of `generate_report` both read `PENDING` before either writes `RUNNING`.
+**Witness.** A run found by search that ends in a violation, minimized and written to `.mental/runs/`, so it can be replayed. *Example:* two activations of `generate_report` both read `PENDING` before either writes `RUNNING`.
 
-**Stuck outcome.** Why a run cannot continue: a **model gap** (a message nothing handles, or a write to a state variable while the activation holds no row of the write's store), a **deadlock**, an **illegal write**, or a **zero-time cycle**.
+**Replay verdict.** The result of replaying a run file on a changed model, per choice: *matched*; *infeasible*, the run still reaches the choice's place but the model no longer allows it there (after the claim takes a row lock, the second read waits for it); or *diverged*, the choice no longer lines up with the run.
 
-**Bound exceeded.** The result when one of the tool's own hard caps is hit (search depth, minimizer rounds, a fixpoint). It says nothing about the model and is never reported as "none within these bounds".
+**Run check.** Every transition a step makes must be in the changes of a class the step can belong to, at each level; `mentalvm replay --level` names the highest level that fails. The **map check**, `mentalvm check`, runs the run check over every sequential run: one send per actor kind, one activation per port, no redelivery, no preemption, an actor sending only when every goal is at rest.
 
-**Footprint.** What a node or step reads and writes. For the name check, a record's footprint is the slug words of its own ID and of what it touches: the stores, with all their fields, and the ports its nodes read, write or send to, and the values they write. A name may say a term or code name only if the record's footprint holds every word of it, or no record's footprint does ([spec 9.2](specification/09-llm.md#92-checks-and-repair)). *Example:* "s3" is in the footprint of `reports/worker/port:generate-report` but not in that of `reports/api/port:get-report`, so while "S3" is a term, the name "Fetch a report from S3" fails for get-report.
+**Edit.** *Later.* A change to the model or state for one run only, such as flipping an assumption: how "what if" is asked.
 
-**Atomicity.** Whether a group of steps can be treated as one. Computed from footprints and evidence, never declared. For a move it is the move's verdict, *atomic*, *guarded* or *non-atomic* (see *Verdict of a move* above and [spec 8.1](specification/08-mechanical-model.md#81-moves-and-verdicts)); in a non-atomic one, another activation can get in between.
+**Property.** *Later.* A statement about every run, written in one level's words, that search or a prover checks: *safety* ("at most one worker holds a report"; an **invariant** is a safety property about state) or *liveness* ("every requested report ends `DONE` or `FAILED`"). Only an unbounded result resting on records that over-approximate the code is called a **proof**.
 
-**Race.** Two activations touch the same state, at least one writes, and no evidence orders them. A non-atomic check-then-act is the commonest form.
+## Debugging
 
-**Macro step.** One step that stands for several smaller ones: a whole activation, a summary case, a collapsed segment. A macro step must agree with its expansion.
+**Session.** A project's one shared debugging state in `mentaldbg`: the open run, the position, the level, the breakpoints, the notes and the focus, computed from the journal on each action and never stored. The person at the terminal and the coding agent act on the same session.
 
-**Replay verdict.** The result of replaying a stored schedule on a changed model, per choice: *matched*, *infeasible* or *diverged* (the choice no longer lines up with the run: its kind or place is gone, the run ended before it, or it was the last and the run goes on after it).
+**Journal.** `.mental/session.jsonl`: one entry a line, each with its `seq`, who acted (`person` or `agent`) and the action that changed the session, such as `open` or `level`. Actions that only show, such as `where`, are not journaled.
 
-**Infeasible.** The replay verdict of a stored choice whose place the run still reaches, but which the changed model does not allow there: it decides with other values, its activation waits for a lock another one holds, or it redelivers a message still held. *Example:* after the claim takes a row lock, the second activation's read in the stored race schedule is infeasible: it now waits for the lock.
+**Position.** The step of the open run the session stands at, from 0, before anything has fired, to the run's length.
 
-**Property.** *Later.* A statement about every run that a search or a prover checks, written in one level's words. *Safety* says nothing bad happens ("at most one worker holds a report"); *liveness* says something good eventually happens ("every requested report ends `DONE` or `FAILED`"). Some properties follow from the model's form and need nobody to write them: no deadlock, no illegal write, no message nothing handles. The others are `property` records, proposed by the LLM or written by a person, and accepted by a person. An *invariant* is a safety property about state.
+**Instance (at a level).** The one step at a level that a run's lower steps make up: a goal instance `g1`, an activation `a3` or a move instance `a3.2`. It completes at its last step, and `mentaldbg`'s moves go from completion to completion.
 
-**Fairness.** *Later.* An assumption that the scheduler does not starve a step forever, needed to check liveness. *Weak:* a step that stays enabled eventually happens. *Strong:* a step that is enabled again and again eventually happens. *Example:* without weak fairness on the workers, "every report ends" fails because a worker may simply never run.
+**Focus.** The ID the last `cd` went to, which `ls`, `show` and breakpoints read IDs from.
 
-**Over- and under-approximation.** *Later.* The direction in which a record may differ from the code. A record that *over-approximates* allows everything the code can do, and possibly more: a predicate left as a free choice where the code links it to another. One that *under-approximates* may allow less: two code steps fused into one, so that nothing can run between them. A "holds" result carries over to the code only if every record it rests on over-approximates or is exact; a violation carries over only if its steps are possible in the code.
+**Breakpoint.** A condition `continue` stops at: a variable's value, a transition, a node or move, or `violation`.
 
-**Verdict of a property.** *Later.* *Violation*, with a witness that is *model-only* or *reproduced* in the code; or *holds*, with an *extent* (*bounded*, with the bounds, or *unbounded*, with the prover) and a *basis* (*sound* if every record it rests on over-approximates or is exact, otherwise *unsound*, naming the records). Only *holds, unbounded, sound* is called a **proof**, and always with its assumptions.
+**Fork.** A run made by `choose` or `flip`: the open run's choices up to a step, then another choice, then the first choice offered each time.
 
-**Inductive invariant.** *Later.* A property that holds in the initial state and that every step preserves. It is how a property is proved for runs of any length and any number of instances, which no bounded search can do. *Example:* "for each report, at most one activation is between claim and mark", once the claim is a compare-and-set.
-
-**Cutoff.** *Later.* A theorem that checking a small instance of a system settles every size ("two processes suffice"). It holds only for the class of systems the theorem covers.
-
-## Showing
-
-**Session.** A project's one shared debugging state in `mentaldbg`: the open run, the position on it and the level, computed from the journal on each action and never stored. The person in the terminal and the coding agent act on the same session and read each other's actions in its history.
-
-**Journal.** The session's history, `.mental/session.jsonl`: one entry a line, each with its `seq`, who acted (`person` or `agent`) and the action that changed the session, such as `open` or `level`. Actions that only show, such as `where` or `history`, are not journaled.
-
-**Position.** The step of the open run a session stands at, from 0, before anything has fired, to the run's length. *Example:* "step 19 of 19" on the duplicate-claim witness is the illegal write `DONE->RUNNING`.
-
-**Instance (at a level).** The one step at a level that a run's lower steps make up: a goal instance, an activation or a move instance, named as folding keys it (`g1`, `a3`, `a3.2`); at the effect level each step is its own. It completes at its last step in the run, and `mentaldbg`'s moves go from completion to completion. *Example:* on the duplicate-claim witness, activation `a3` holds steps 10 to 18 and completes at 18; step 7, a redelivery, is in no activation. Not to be confused with an entity's instance under *Type and instance*.
-
-**Focus.** What is currently selected in a session: an entity, a step, a field. The focus is what the agent receives as context.
-
-**View state.** Everything about how a run is shown and nothing about what it computes: zoom, collapsed parts, pins, the active lens. View state never changes a model or a run.
-
-**Zoom axes.** Four independent ways to see more detail. *Space:* open an entity. *Time:* expand a macro step. *Layers:* open a message's nesting. *Data:* go deeper into one message's content.
-
-**Collapse.** Hiding a group of steps or entities behind one item. Collapse never deletes anything and may never hide an error, an assumption or a non-atomic group.
-
-**Lens.** A rule that ranks what matters in a view, such as "fields that decide a branch first".
-
-**Skin.** How entities and events look. Layout does not belong to the skin, so changing skins moves nothing.
-
-**Breakpoint and watchpoint.** A breakpoint stops a run when a condition over state becomes true. A watchpoint stops it when a state variable changes.
+**View state, skin, zoom.** *Later*, for the viewer. View state is how a run is shown and never what it computes; the skin is how entities and events look, apart from layout; zoom opens an entity (space), a step (time), a message's nesting (layers) or its content (data).
 
 ## Tools and products
 
 | Term | Definition |
 |---|---|
-| **`mentalc`** | The compiler. Reads a repository and packs, writes a complete model. Asks an LLM backend for judgment and checks every answer. Pronounced "mental-see". |
-| **`mentalvm`** | The interpreter. Reads a model, produces runs: traces and findings. Also the product's primary name, used for its website (`mentalvm.dev`, `mentalvm.app` or `mentalvm.ai`) and wherever it is published. |
-| **`mentaldbg`** | The debugger. Holds sessions and serves the viewer, coding agents (MCP), IDEs (DAP) and the terminal. |
-| **Viewer** | The graphical front end of `mentaldbg`: a web application that draws the model and plays traces. |
-| **Mental** | The product family built on the three tools: *Mental for Claude Code*, *Mental for Codex*, *Mental Desktop*; also the project's name in these docs. It is published under the name `mentalvm`. |
+| **`mentalc`** | The compiler. Reads a repository and packs, writes the model, asks an LLM backend for names and summaries and checks every answer. |
+| **`mentalvm`** | The interpreter. Reads a model and run files, writes run files and traces. Also the product's published name. |
+| **`mentaldbg`** | The debugger. Holds the session for the terminal and, over MCP, the coding agent. |
+| **Mental** | The product family built on the three tools: *Mental for Claude Code*, *Mental for Codex*, *Mental Desktop*; also the project's name in these docs. |
+| **Viewer** | *Later.* A graphical front end of `mentaldbg`. |
 
 ## Words with several meanings
 
 | Word | Meaning in Mental | Not this |
 |---|---|---|
 | **Port** | an interaction point on an entity's boundary | a TCP port number |
-| **Level** | one reader's way of describing the system: outcome, goal, move | a message layer; a box opened inside another (that is space zoom) |
-| **Layer** | one nesting of a message: HTTP in TLS in TCP | a level |
-| **Step** | one event in a run | a node (a part of a behavior) |
-| **Model** | the compiled description of the system | an LLM (always called "LLM" or "LLM model ID") |
-| **Trace** | the output of a run in the interpreter | a distributed-tracing span; a real execution is called an *observed trace* |
-| **`mentalvm`** | the interpreter, in a command or a tool's job; the product, in its website and published name | `mentalc`, the compiler, which is not the product's name |
+| **Level** | one reader's way of describing a run: outcome, goal, activation, move | an isolation level; a message's nesting (a layer) |
+| **Instance** | a running copy of an entity | an instance at a level (`g1`, `a3`) |
+| **Unit** | a build unit | a stage 4 unit, which one answer settles |
+| **Configuration** | the whole state of a run at one moment | a configuration read in the code |
+| **Step** | one event in a run | a node (part of a behavior); a step class |
+| **Model** | the compiled description of the system | an LLM (always "LLM" or "LLM model ID") |
+| **Trace** | the output of a run | a distributed-tracing span; "script", the visual script of a view |
 | **Task** | a request from `mentalc` to an LLM | a Celery task (always "Celery task") |
-| **Check** | a rule that an answer or the model must pass | a test in the repository |
-| **Stage** | one of the six parts of a build | the *stage* kind of level (a subject moving to its next stage) |
+| **Check** | a rule an answer, the model or a run must pass | a test in the repository |
+| **`mentalvm`** | the interpreter, in a command; the product, in its published name | `mentalc`, the compiler |
