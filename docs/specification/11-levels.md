@@ -1,6 +1,6 @@
 # 11. Stage 6: levels
 
-**Status: Proposed.** The rules below were measured against three other ways of building the ladder on rq and report-jobs ([ladder strategies](../research/multi-level-models/ladder-strategies.md), F-L1 to F-L11).
+**Status: Built** (milestone 6; owner's yes 2026-12-12) as a fixed ladder of four levels: outcome, goal, activation, move. The rules were measured against three other ways of building the ladder on rq and report-jobs (F-L1 to F-L11, [research](../findings.md#r-research)). Not built: the stage and exchange levels and the merge test, select-and-guard upper state ([15](15-later.md#15-later-experiments-and-open-questions)).
 
 ## 11.1 Two axes
 
@@ -21,27 +21,30 @@ A **closing rule** says when one step of a level ends. It is stated over things 
 | **Move** | one change to shared state | [8.1](08-mechanical-model.md#81-moves-and-verdicts) | developer on a concurrency problem |
 | **Effect** | one read, write or send | the node fires | developer, coding agent |
 
-Two more kinds, **stage** (a subject moves to its next stage) and **exchange** (one request between two parties with its answer), are candidates. They merged away on both measured subjects and are admitted only where the merge test keeps them.
+`level.jsonl` holds the four levels from outcome to move. The effect is a step of the trace and has no level record or classes.
 
-- **Effect and move** are written in stage 3. **Activation** follows from behaviors. **Goal and outcome** need subjects, which are state variables with a lifecycle machine, and the external ports that drivers call.
-- **Merge test.** Two adjacent levels merge when about four in five upper steps have exactly one lower step (F-L6, F-L11).
+- **Move** classes are stage 3's `move` records. **Activation** classes follow from behaviors. **Goal and outcome** need subjects, which are state variables with a lifecycle machine, and the actors of stage 5.
 - **Outcomes are object-centric:** a goal that changes two subjects is listed under both (F-L5).
-- **Each level has a charter:** its readers, its question, what one step is, what it hides, and its why and how neighbours. The LLM writes the readers and the question; the rest is computed.
+- **Each level has a charter:** its readers and the one question it answers them, which the LLM writes ([9.1](09-llm.md#91-tasks)). The rest of a charter, what one step is and its neighbours, follows from the level's kind and is not stored.
 
 ## 11.3 Step classes and the step map
 
-Each cut is generalized to a **step class**, identified by code names and stored as `step_class` under its level:
+Each cut is generalized to a **step class**, identified by code names and stored in `step_class.jsonl`:
 
 - **Move:** its function and closing site, `reports/worker/beh:generate-report/move:callee-s-commit-0`.
-- **Activation:** its port and the moves one path of its behavior closes, `<entity>-<port>-<moves>` (`-none` when the path closes no move): `reports/level:activation/class:worker-generate-report-callee-s-commit-0-callee-s-commit-1`. It lists its moves in the order a path first closes them, except that the moves first closed inside one loop are listed in the order their closing nodes stand in the behavior, so paths that close the same moves on different turns of the loop are one class (approved by the user on 2026-12-12).
+- **Activation:** its port and the moves one path of its behavior closes, `<entity>-<port>-<moves>` (`-none` when the path closes no move): `reports/level:activation/class:worker-generate-report-callee-s-commit-0-callee-s-commit-1`. It lists its moves in the order a path first closes them, except that the moves first closed inside one loop are listed in the order their closing nodes stand in the behavior, so paths that close the same moves on different turns of the loop are one class. A port whose paths close more than 64 sequences of moves fails the build with `levels-too-many-classes`, which says to split the function or raise an issue.
 - **Goal:** an actor and a port it drives, `<actor>-<entity>-<port>`: `reports/level:goal/class:client-api-create-report`. It holds every activation class of that port and of the ports it reaches through wires, so both deliveries of one task sit in the client's goal.
 - **Outcome:** a subject's state variable and one of its rest states, `<store>-<variable>-<state>`: `reports/level:outcome/class:report-status-done`. It holds every goal class whose changes enter that state; a goal that changes two subjects sits under both.
 
-Each upper class lists the lower classes it is made of as its `children`, and its `changes` are the upper-state transitions (state variable, from, to) they may make: an activation's come from its moves' machine transitions, and a goal's or outcome's are the union of its children's. A lower class can be a child of several upper ones, as one move sits in several activation classes. That is the **step map**, stored in the model, so any run can be shown at any level with no extra data (F-Z8). An activation still open when a run ends can still become each class of its port that holds every move it closed and whose other moves close at nodes a path from where it stands reaches; a test of which classes start with the closed moves would miss a loop's class, which lists its moves in node order ([12.6](12-mentalvm.md#126-files)) (approved by the user on 2026-12-12).
+Two step classes or components that would take one ID fail the build with `levels-class-id-taken`, which names both and says to rename one of the functions or raise an issue.
+
+Each upper class lists the lower classes it is made of as its `children`, and its `changes` are the upper-state transitions (state variable, from, to) they may make: an activation's come from its moves' machine transitions, and a goal's or outcome's are the union of its children's. A lower class can be a child of several upper ones, as one move sits in several activation classes. That is the **step map**, stored in the model, so any run can be shown at any level with no extra data (F-Z8). An activation still open when a run ends can still become each class of its port that holds every move it closed and whose other moves close at nodes a path from where it stands reaches; a test of which classes start with the closed moves would miss a loop's class, which lists its moves in node order ([12.6](12-mentalvm.md#126-files)).
 
 A move that writes nothing in the **cone of influence** of the subjects, by a write or by a transition it makes, is **support**: listed as `support` on the move level and in no activation class. A move that makes a subject's transition is in the cone, as an insert whose status comes from a column default is. The cone is the least set of state variables that holds every subject and each variable a behavior tests when it writes one of the set, or sends, through wires, to a behavior that does. Support never drops a write that matters, as the cone over-approximates. With no subject there is no cone, and no move is support.
 
-Step classes are derived statically from behaviors and machines; `mentalc` does not run the model. Whether the static derivation matches cutting explored runs is experiment L7: on report-jobs, every cut instance falls in a static class, and only the operator's retry commit is unreached ([F-V1, F-V2](../findings.md#v-cut-runs-against-static-classes-experiment-l7)).
+Stage 6 also writes the **default split** into components that stage 4's group task merges and names ([9.1](09-llm.md#91-tasks)): one component per module that holds a flow or a stored class.
+
+Step classes are derived statically from behaviors and machines; `mentalc` does not run the model. Experiment L7 checked that cutting explored runs gives the same classes: on report-jobs every cut instance falls in a static class, and only the operator's retry commit is unreached ([F-V1, F-V2](../findings.md#v-cut-runs-against-static-classes-experiment-l7)).
 
 ## 11.4 The LLM's part and the checks
 
@@ -49,16 +52,16 @@ The LLM names step classes ("claim the report") and writes one sentence beginnin
 
 | Check | Rule | Run by |
 |---|---|---|
-| **Coverage** | every move a path from its port reaches is in an activation class or is support (approved by the user on 2026-12-12) | `mentalc` |
-| **Barrier** | a name uses only its level's words: a goal never says "Redis" | `mentalc` |
-| **Name truth** | a name's nouns match the step's footprint | `mentalc` |
-| **Pair** | running the lower level and projecting upward gives exactly the upper steps the map names | `mentalvm check` |
+| **Coverage** | every move a path from its port reaches is in an activation class or is support; a move no path reaches is in no class | `mentalc`, as an assertion |
+| **Barrier** | a goal's or outcome's name uses only its level's words: a goal never says "Redis" | `mentalc` ([9.2](09-llm.md#92-checks-and-repair)) |
+| **Name truth** | a name's phrases are in the step's footprint | `mentalc` ([9.2](09-llm.md#92-checks-and-repair)) |
+| **Map** | each step of every sequential run, projected upward, gives a step the map names; outcome, goal and move classes no run reaches are listed | `mentalvm check` ([12.7](12-mentalvm.md#127-commands)) |
 
-A failed pair check where another activation got in between is a race shown at the level where the reader thinks: replayed at the goal level, the race shows a report delivered twice under the client's request, the run check fails at the highest level that breaks, and the cause is found by zooming down (approved by the user on 2026-12-12).
+A race is shown at the level where the reader thinks: replayed at the goal level, the report-jobs race shows a report delivered twice under the client's request, and the cause is found by zooming down.
 
 ## 11.5 Upper state
 
-**Status: Experiment (A1).** Version one takes a subject's upper state from its lifecycle state variable. That is known to be blind to races between redundant copies of one fact (F-A1, F-A2). The remedy measured on rq, **select-and-guard** (choose a few named observables, guard the rest with a mined representation invariant), needs runs of the lower level, so it belongs to `mentalvm` and is tried after milestone 5 ([abstraction function](../research/abstraction-function/report.md)).
+**Status: Experiment (A1).** Version one takes a subject's upper state from its lifecycle state variable. That is known to be blind to races between redundant copies of one fact (F-A1). The remedy measured on rq, **select-and-guard** (choose a few named observables, guard the rest with a mined representation invariant), needs runs of the lower level, so it belongs to `mentalvm` (F-A2).
 
 A project where no state variable has a lifecycle machine has no subject. It builds the activation and move levels only, with the warning `levels-no-subject`, which says that goals and outcomes need a status field with an enum that the code tests and writes, such as `status = Column(Enum(JobStatus))`.
 

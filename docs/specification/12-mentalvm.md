@@ -1,6 +1,6 @@
 # 12. `mentalvm`: running the model
 
-**Status: Decided**, except the trace format.
+**Status: Built** (milestones 5 and 6). Not built: edits, symbolic and sampled runs, partial-order and symmetry reduction, proof mode ([15.1](15-later.md#151-later)).
 
 ## 12.1 Configuration and steps
 
@@ -18,6 +18,12 @@ Two functions define everything: `enabled(C)` lists every **choice**; `fire(C, c
 
 The interpreter runs the **full behaviors** of stage 3. Summaries are for reading.
 
+- **Stores** hold rows, each with its state variables' committed values. An insert makes a row, named by its creating step. A message carries the row its sender last touched; a read by key takes the message's row; a read with filters holds the rows whose state-variable filters match.
+- **Activations** hold the port, the current node, the rows held, the view of each (what was read plus its own pending writes), the pending writes, the locks held and the predicates decided, and are named causally by (port, the message that started it). A message is named by (sending activation, send node, occurrence); it is queued, then held by the activation it started, then acknowledged when that activation ends.
+- **Locks and transactions.** A read with `lock` takes the row's lock; a locked read or a flush that touches a row another activation has locked waits. When a locked query gets its lock, it re-checks its filter on the committed row, as Postgres READ COMMITTED does. A `flush` node is one step that writes the activation's pending writes, checks each against its machine (from the row's committed value), commits them and releases its locks. An exception that ends the activation drops its pending writes and releases its locks. The step models READ COMMITTED only.
+- **Predicates** are decided in one of three ways: one that compares a tracked state variable is evaluated on the activation's view of its row; a `raises` predicate is an `env` choice; every other is a `data` choice, decided the first time a node reads it and kept for the activation (and for the turn, inside a loop).
+- **Loops.** A loop whose body writes or sends turns once per row the activation held as it first turned, and a message sent in a turn carries that turn's row; any other loop's turns are `data` choices.
+
 ## 12.2 The scheduler
 
 All nondeterminism is resolved outside the step function and recorded as a **schedule**:
@@ -29,7 +35,7 @@ All nondeterminism is resolved outside the step function and recorded as a **sch
 | `data` | the value of an unbound predicate or input class, and of a write that can store several |
 | `pick` | which waiting activation gets a free row's lock, even when it waits alone, so the grant is its own step |
 
-A run is identified by **(model, binding, schedule, edits)**. There is no clock (F-S5): a filter on an untracked field, such as "stuck for 15 minutes", is a `data` choice for each row it could hold, and a timer is a clock actor's schedule firing.
+A run is identified by **(model, bounds, binding, schedule)**; the binding is empty in version one (10.2), and edits are Later. There is no clock (F-S5): a filter on an untracked field, such as "stuck for 15 minutes", is a `data` choice for each row it could hold, and a timer is a clock actor's schedule firing.
 
 **Outside calls.** A `request` node, and any effect on a `named` or `config` target, sends to the outside and waits. Its answer, a return or one of the call's `raises`, is an `env` choice. A send to a `named` target leaves the model and expects no answer.
 
@@ -43,9 +49,11 @@ A run is identified by **(model, binding, schedule, edits)**. There is no clock 
 | **Bounded-exhaustive** | every outcome within stated **bounds**, a witness per violation, or an honest "none within these bounds" |
 | **Replay** | a stored schedule on a changed model, with a verdict per choice: `matched`, `infeasible`, `diverged` |
 
-Search is a depth-first search with an exact visited set and a preemption bound; the first choice it tries is always the non-preempting one. There is no partial-order reduction in version one: an error in it would hide exactly what search exists to find. Witnesses are minimized. Symbolic and sampled runs are Later.
+Search is a depth-first search with an exact visited set and a preemption bound; the first choice it tries is always the non-preempting one. The visited set keys on the whole configuration, the budgets used and the activation that ran last (whether the next switch is a preemption depends on it); depth is not in the key, since a hard cap ends the whole search. There is no partial-order reduction in version one: an error in it would hide exactly what search exists to find. Witnesses are minimized: one pass per round deletes each choice whose removal still ends in the same violation, its whole identity, until a round deletes nothing or the round cap is hit; a minimized witness is replayed before it is written.
 
-*On report-jobs,* with bounds of 1 request, 2 activations of a port at once, 1 duplicated delivery and 1 preemption, search must find the duplicate claim without being told where to look. After the claim fix, the stored schedules no longer reproduce it and a fresh search in the same bounds reports only the lost update; after both fixes it is clean. A replay alone does not verify a fix (F-S11).
+**Bounds**, each stated in every result: requests, commands and schedule firings per actor; activations of one port at once; duplicate deliveries; preemptions; turns per loop that does not turn once per row; retries per message. A bound removes the choices that would exceed it, which is not a violation. The hard caps, depth and configurations, end the whole search with `bound exceeded`, keeping the violations found so far. The acceptance bounds, the defaults of `mentalvm search`, are 1 request, 1 schedule firing, 0 commands, 2 activations of a port at once, 1 duplicate, 1 preemption, 1 turn and 1 retry.
+
+*On report-jobs,* within the acceptance bounds, search must find the duplicate claim without being told where to look. After the claim fix, the stored schedules no longer reproduce it and a fresh search in the same bounds reports only the lost update; after both fixes it is clean. A replay alone does not verify a fix (F-S11).
 
 ## 12.4 How a run ends
 
@@ -62,11 +70,11 @@ A violation is identified by its outcome, state variable, from, to and the writi
 
 ## 12.5 What a result may claim
 
-Every result states its extent: the bounds it held within, and the assumptions it rests on (accepted gaps, pack rules). Mental never shows "holds" without its bounds. Proof for any size, proof mode and export to TLA+ are an experiment kept out of version one ([verification and proof](../research/verification-and-proof/report.md)).
+Every result states its extent: the bounds it held within, and the assumptions it rests on (accepted gaps, pack rules). Mental never shows "holds" without its bounds. Proof for any size, proof mode and export to TLA+ are an experiment kept out of version one (F-R9 to F-R11, [research](../findings.md#r-research)).
 
 ## 12.6 Files
 
-A **run file** is small JSON: the model's hash, the binding, the bounds, the schedule and the result, all by full ID. The trace is recomputed from it. A **trace** is one step per line: its kind, activation, instance, node, the state it reads and writes as classes, the steps that caused it, and per upper level the step class it belongs to. The causes are typed: program order (`order`), `send->receive`, `write->read`, `write->write` and a read to the write that overwrites it (`read->overwrite`). Causes make the trace a partial order (F-Z7).
+A **run file** is small indented JSON: the model's hash, the bounds, the binding, the schedule and the result, all by full ID. The trace is recomputed from it. The model's hash is a 64-bit FNV-1a over the model's files (shortcut: not cryptographic, until run files are shared). A witness's file name is the slugs of its violation's identity joined by `--`, cut to fit 255 bytes, then `--`, a hash of the identity, and `.json`. A **trace** is one step per line: its kind, activation, instance, node, the state it reads and writes as classes, the steps that caused it, and per upper level the step class it belongs to. The causes are typed: program order (`order`), `send->receive`, `write->read`, `write->write` and a read to the write that overwrites it (`read->overwrite`). Causes make the trace a partial order (F-Z7).
 
 A line's tags close it, after two spaces, from the top level down: `[outcome …; goal …; activation …; move …]`. A class shows as its slug, several classes are joined by `|`, `not shown` stands where no class fits, and a level the model lacks is left out. In report-jobs, the first commit of a report ends with `[outcome report-status-done|report-status-failed; goal client-api-create-report; activation api-create-report-callee-s-commit; move callee-s-commit]`; a model with no goal or outcome level ends its start step with `[activation api-poll-none; move not shown]`.
 
@@ -101,7 +109,7 @@ Under an instance with a step that fails the run check comes a line per failing 
     move a1.2 callee-s-commit "Store a new pending report": deliveries: 1; status none->PENDING <- order 1
 ```
 
-`mentalvm` refuses a model whose levels do not hold together, with exit 2, naming the file, line and field: a class under no level of its kind, a class's subject or child that does not resolve, a level whose ID names another kind, support off the move level or naming no move, a goal's or outcome's children out of order, and a move a path from its behavior's start reaches that neither an activation class nor the support list names.
+`mentalvm` loads `.mental/model/` once and refuses, with exit 2 naming the file, line and field and saying to run `mentalc build`, a missing file, a line that does not read, another format, a dangling reference, a node kind it cannot run, an isolation level other than READ COMMITTED, or a `diagnostics.jsonl` with an error. It refuses as well a model whose levels do not hold together, with exit 2, naming the file, line and field: a class under no level of its kind, a class's subject or child that does not resolve, a level whose ID names another kind, support off the move level or naming no move, a goal's or outcome's children out of order, and a move a path from its behavior's start reaches that neither an activation class nor the support list names.
 
 ## 12.7 Commands
 
