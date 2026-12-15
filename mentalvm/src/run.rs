@@ -195,11 +195,10 @@ fn old_model<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error>
 /// a violation with a 16-digit model hash, named as [`witness_file_name`]
 /// names it but for the digits of its hash.
 pub(crate) fn is_old_witness(text: &str, name: &str) -> bool {
-    let Ok(OldRunFile {
-        model: (),
-        result: RunResult::Violation(violation),
-    }) = serde_json::from_str(text)
-    else {
+    let Ok(OldRunFile { model: (), result }) = serde_json::from_str(text) else {
+        return false;
+    };
+    let RunResult::Violation(violation) = result else {
         return false;
     };
     let current = witness_file_name(&violation);

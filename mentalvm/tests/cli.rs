@@ -594,14 +594,21 @@ fn search_replaces_the_witnesses_of_the_last_search() {
     .unwrap();
     fs::write(runs_dir.join("run.json"), run_file(RunResult::Normal)).unwrap();
     fs::write(runs_dir.join("notes.json"), "not a run file\n").unwrap();
+    fs::write(runs_dir.join("bytes.json"), [0xff, 0xfe]).unwrap();
 
     let after = searched(project.path());
 
     assert!(!after.contains(&stale), "{after:?}");
-    for kept in ["folder.json", "mine.json", "notes.json", "run.json"] {
+    for kept in [
+        "bytes.json",
+        "folder.json",
+        "mine.json",
+        "notes.json",
+        "run.json",
+    ] {
         assert!(after.contains(&kept.to_owned()), "{kept}: {after:?}");
     }
-    assert_eq!(after.len(), 4 + 3, "{after:?}");
+    assert_eq!(after.len(), 5 + 3, "{after:?}");
 }
 
 /// A model hash an older mentalvm wrote: 16 digits of FNV-1a.
