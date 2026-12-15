@@ -933,7 +933,7 @@ impl fmt::Display for Moved {
 
 /// Where `action` takes a session at `position` and `level` on `run`, a
 /// run of `program`, with the breakpoints `breaks`. A move goes by where the
-/// instances at a level complete, over the whole run, as the feature spec's
+/// instances at a level complete, over the whole run, as spec 13.2's
 /// table says; a step no instance at the level holds, a redelivery, is
 /// passed over. Moving up or down skips the levels the model lacks; up from
 /// the top stays there, down from the effect level too. `continue` goes to
@@ -1014,7 +1014,7 @@ fn breaks_at(program: &Program, run: &Run, breaks: &[Condition], step: usize) ->
 }
 
 /// Whether `condition` holds at `step`, from 1, of `run`, a run of
-/// `program`, as the feature spec's table of break conditions says.
+/// `program`, as spec 13.2's table of break conditions says.
 fn holds(program: &Program, run: &Run, condition: &Condition, step: usize) -> bool {
     let fired = &run.steps[step - 1];
     match condition {
