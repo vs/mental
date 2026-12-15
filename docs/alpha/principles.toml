@@ -5,7 +5,7 @@
 schema = 1
 kit_version = "2.13.1"
 dependency_log = "docs/alpha/dependencies.md"
-not_code = ["examples", "docs/research/*/experiments", "extract/tests/fixtures", "extract/tests/data"]
+not_code = ["examples", "extract/tests/fixtures", "extract/tests/data"]
 
 [project]
 name = "Mental"
@@ -21,7 +21,7 @@ extra = []
 [git]
 convention = "conventional"
 types = ["feat", "fix", "docs", "style", "refactor", "test", "build", "chore", "perf", "ci", "revert"]
-scopes = ["model", "extract", "mentalc", "mentalvm", "mentaldbg", "viewer", "spec", "research", "plans", "guidelines", "examples", "resolution", "glossary", "findings", "report-jobs"]
+scopes = ["model", "extract", "mentalc", "mentalvm", "mentaldbg", "spec", "guidelines", "examples", "resolution", "glossary", "findings", "report-jobs"]
 branching = "feature-branches"
 
 [docs_map]
@@ -39,8 +39,6 @@ branching = "feature-branches"
 "extract/src/pack.rs" = ["docs/resolution.md", "docs/specification.md", "docs/specification/**"]
 "extract/src/pack/**" = ["docs/resolution.md", "docs/specification.md", "docs/specification/**"]
 "mentalc/src/cli.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"mentalc/src/mcp.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"mentalc/src/config.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
 "model/Cargo.toml" = ["docs/guidelines/model.md"]
 "extract/Cargo.toml" = ["docs/guidelines/extract.md"]
 "mentalc/Cargo.toml" = ["docs/guidelines/mentalc.md"]

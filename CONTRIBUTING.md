@@ -36,7 +36,7 @@ Layout: monorepo.
 
 Components communicate with each other; keep their contract explicit.
 
-Not code: `examples/`, `docs/research/*/experiments/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
+Not code: `examples/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
 
 ### Tool choices
 
@@ -73,7 +73,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 Conventional commits: `type(scope): description`.
 
 - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `perf`, `ci`, `revert`
-- Scopes: `model`, `extract`, `mentalc`, `mentalvm`, `mentaldbg`, `viewer`, `spec`, `research`, `plans`, `guidelines`, `examples`, `resolution`, `glossary`, `findings`, `report-jobs`, or another area the commit touches
+- Scopes: `model`, `extract`, `mentalc`, `mentalvm`, `mentaldbg`, `spec`, `guidelines`, `examples`, `resolution`, `glossary`, `findings`, `report-jobs`, or another area the commit touches
 - The description is at most 50 characters, imperative, with no trailing period; it may start lowercase, e.g. with the symbol it changes.
 - Body lines wrap at 72 characters.
 
@@ -112,7 +112,7 @@ alpha's docs (the specification, the principles, the dependency log) live in `do
 | `model/src/lib.rs`, `model/src/id.rs`, `model/src/record.rs`, `model/src/record/**`, `model/src/anchor.rs`, `model/src/guard.rs`, `model/src/diagnostic.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 | `extract/src/lib.rs`, `extract/src/build.rs`, `extract/src/build/**` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 | `extract/src/python/resolve.rs`, `extract/src/pack.rs`, `extract/src/pack/**` | `docs/resolution.md`, `docs/specification.md`, `docs/specification/**` |
-| `mentalc/src/cli.rs`, `mentalc/src/mcp.rs`, `mentalc/src/config.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
+| `mentalc/src/cli.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 | `model/Cargo.toml` | `docs/guidelines/model.md` |
 | `extract/Cargo.toml` | `docs/guidelines/extract.md` |
 | `mentalc/Cargo.toml` | `docs/guidelines/mentalc.md` |

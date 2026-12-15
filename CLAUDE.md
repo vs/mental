@@ -149,7 +149,7 @@ Code: `mentaldbg/**/*.rs`. Tests: `mentaldbg/tests/**/*.rs`, `mentaldbg/**/tests
 | structure | `cargo machete` |
 | run | `cd ../examples/report-jobs && cargo run -p mental-mentaldbg` |
 
-Not code: `examples/`, `docs/research/*/experiments/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
+Not code: `examples/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
 
 Run every check: `mise run check` (CI runs the same checks).
 
@@ -165,7 +165,7 @@ The hooks leave the full test suites to one checkpoint: before your work reaches
 
 ## Commits
 
-Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: model, extract, mentalc, mentalvm, mentaldbg, viewer, spec, research, plans, guidelines, examples, resolution, glossary, findings, report-jobs, or another area it touches, enforced by the commit-msg hook. Work on a short-lived branch and open a pull request into main; don't commit to main directly.
+Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: model, extract, mentalc, mentalvm, mentaldbg, spec, guidelines, examples, resolution, glossary, findings, report-jobs, or another area it touches, enforced by the commit-msg hook. Work on a short-lived branch and open a pull request into main; don't commit to main directly.
 
 ## Docs
 
