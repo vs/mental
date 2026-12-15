@@ -3,9 +3,9 @@
 ![Mental](docs/images/logo-small.svg#gh-light-mode-only)
 ![Mental](docs/images/logo-small-dark.svg#gh-dark-mode-only)
 
-Mental compiles a repository into a **model of the system that you can run**. You play a scenario and get a trace, zoom in and out between levels, search for races, and change something to see what changes. A coding agent shares the same view.
+Mental compiles a repository into a model of the system that you can run. You play a scenario and get a trace, zoom in and out between levels, search for races, and change something to see what changes. A coding agent shares the same view.
 
-**Status:** version one is built, all seven milestones, for Python projects that use uv. Nothing is released yet. The graphical viewer comes later.
+**Status:** version one (all seven milestones) is built for Python projects that use uv. Nothing is released yet, and the graphical viewer comes later.
 
 ```text
 repository + packs ─► mentalc ─► model ─► mentalvm ─► runs and traces ─► mentaldbg ─► you and your coding agent
@@ -21,7 +21,7 @@ repository + packs ─► mentalc ─► model ─► mentalvm ─► runs and t
 
 `mentalc build --llm` picks who answers the compiler's questions: your Claude Code (the default), your coding agent through `mentalc task`, the Anthropic API, or a file of recorded answers. Every answer is checked against the code before it enters the model.
 
-The products built on the tools are called Mental: Mental for Claude Code, Mental for Codex, Mental Desktop. The product's published name is `mentalvm`.
+The products built on these tools make up the Mental family (Mental for Claude Code, Mental for Codex, Mental Desktop), published under the name `mentalvm`.
 
 ## Quick start
 
@@ -39,7 +39,7 @@ cargo run -p mental-mentalvm -- search                            # find the rac
 cargo run -p mental-mentaldbg                                     # debug a run
 ```
 
-On [report-jobs](examples/report-jobs/), `mentalvm search` finds the duplicate claim (`DONE -> RUNNING`) and the lost update (`DONE -> PENDING`), among other illegal writes, and writes a witness for each to `.mental/runs/`. `mentalvm replay <run file> --level goal` shows a witness as the client's requests, `mentalvm run` prints one run's trace, and `mentalvm check` checks the levels against every sequential run.
+On [report-jobs](examples/report-jobs/), `mentalvm search` finds the duplicate claim (`DONE -> RUNNING`) and the lost update (`DONE -> PENDING`), among other illegal writes, and writes a witness for each to `.mental/runs/`. `mentalvm replay <run file> --level goal` shows a witness as the client's requests. `mentalvm run` prints one run's trace, and `mentalvm check` checks the levels against every sequential run.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.
 
@@ -47,9 +47,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.
 
 | Document | What it is |
 |---|---|
-| [Specification](docs/specification.md) | What the product does: the six stages of a build, the model, the levels, each tool, version one and what comes later |
+| [Specification](docs/specification.md) | What the product does: the build's six stages, the model, the levels and each tool, in version one and later |
 | [Glossary](docs/glossary.md) | Every term with one definition and an example |
-| [Findings](docs/findings.md) | The evidence behind the decisions: trials, measurements, research |
+| [Findings](docs/findings.md) | The trials, measurements and research behind the decisions |
 | [Guidelines](docs/guidelines/README.md) | Implementation rules per crate, and the testing playbook |
 | [Contributing](CONTRIBUTING.md) | How the project is built, checked and released |
 | [Changelog](CHANGELOG.md) | What has changed |
