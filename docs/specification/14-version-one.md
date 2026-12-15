@@ -16,11 +16,11 @@
 
 ## 14.2 Milestones
 
-**Status: Built.** Each milestone ended with something checkable on report-jobs. The hand-written **reference model** of report-jobs, in `examples/report-jobs/model/`, grew with the milestones: each wrote by hand, before its code, the records of the kinds it was the first to produce, and its acceptance test compares the build against everything written so far.
+**Status: Built.** Each milestone ended with something checkable on report-jobs. The hand-written **reference model** of report-jobs, in `examples/report-jobs/model/`, grew with them. Before writing its code, each milestone wrote by hand the records of the kinds it was first to produce, and its acceptance test compares the build against everything written so far.
 
 | # | Milestone | Done when | LLM | Done |
 |---|---|---|---|---|
-| 1 | **Resolve a simple project:** the workspace, IDs, diagnostics, canonical JSONL, stage 1; sites resolved with ty | one build unit with a pin per package in `uv.lock`; with no environment, that gap with its fix; with it, every site has the reference's outcome and the write receivers resolve to `Report`; a missing module fails the build and names the fix | no | 2026-11-23 |
+| 1 | **Resolve a simple project:** the workspace, IDs, diagnostics, canonical JSONL, stage 1; sites resolved with ty | one build unit with a pin per package in `uv.lock`; with no environment, that gap and its fix; with one, every site has the reference's outcome and the write receivers resolve to `Report`; a missing module fails the build and names the fix | no | 2026-11-23 |
 | 2 | **Facts:** packs, obligations, effects, state variables, entry points, the gate | 6 entry points (2 routes, 2 tasks, 1 schedule, 1 command), 2 state variables, every branch listed, `WEBHOOK_URL` reported as an optional configuration read; the same facts written by hand for report-jobs-java | no | 2026-12-04 |
 | 3 | **Mechanical model:** stage 3 records, moves with verdicts, the static checks | the four findings of report-jobs predicted with no LLM and no interpreter | no | 2026-12-08 |
 | 4 | **LLM:** the task protocol, the four backends, ledger, cache, the vocabulary, name and summarize tasks | every port has a named summary that passes coverage, guard algebra and summary agreement | yes | 2026-12-09 |

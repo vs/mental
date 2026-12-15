@@ -14,7 +14,7 @@ Each section carries a status:
 
 Nothing here is final. A measured result overrules any sentence in this document.
 
-Sections 1 to 4 are below; sections 5 to 15 are one file each in [specification/](specification/), section 6 in three. Read the file a change bears on, not the whole specification.
+Sections 1 to 4 are below. Sections 5 to 15 have one file each in [specification/](specification/), and section 6 has three. Read only the file your change bears on.
 
 ## Contents
 
@@ -38,7 +38,7 @@ Sections 1 to 4 are below; sections 5 to 15 are one file each in [specification/
 
 ## 1. What Mental is
 
-**The problem.** To change a system safely, a person needs a picture of it in their head: what the parts are, how a request moves through them, what can go wrong when two things happen at once. Today that picture is rebuilt by reading code, and a coding agent rebuilds its own in every session. Neither picture can be run, checked or shared.
+**The problem.** To change a system safely, a person needs a picture of it in their head: what the parts are, how a request moves through them, what can go wrong when two things happen at once. Today people rebuild it by reading code, and a coding agent rebuilds its own in every session. Neither picture can be run, checked or shared.
 
 **The answer.** Mental compiles a repository into a **model**: a description of the system that a program can run. On the model you can:
 
@@ -48,11 +48,11 @@ Sections 1 to 4 are below; sections 5 to 15 are one file each in [specification/
 4. **Change something** (a bound, an assumption) and see what changes.
 5. **Share the view** with a coding agent: what you have selected is the agent's context.
 
-**What the model describes.** The model is a simulation of the running system: processes on machines, exchanging messages and changing stored state. Source code is not the thing modelled. It is the main evidence: source, build files and lockfiles are observations of the real system, and the model is **grounded** as far as its records are anchored to them. A place where evidence is missing is a gap ([6.4](specification/06-sites.md#64-gaps-and-the-gate)), and the model says so there. Below the code the model stops at stated assumptions about the interpreter, the libraries and the operating system ([11.6](specification/11-levels.md#116-below-the-code)).
+**What the model describes.** The model simulates the running system: processes on machines that exchange messages and change stored state. It does not model the source code. Source, build files and lockfiles are its main evidence, observations of the real system, and the model is **grounded** as far as its records are anchored to them. Where evidence is missing, the model records a gap ([6.4](specification/06-sites.md#64-gaps-and-the-gate)). Below the code, the model stops at stated assumptions about the interpreter, the libraries and the operating system ([11.6](specification/11-levels.md#116-below-the-code)).
 
-**What Mental is not.** It does not execute your code. It does not prove that code has no bugs: a result holds within the model and within stated bounds, and says so. It is not a diagram generator: every item in the picture is a record the interpreter uses.
+**What Mental is not.** It does not execute your code. It does not prove that code has no bugs: a result holds within the model and its stated bounds, and says so. It is not a diagram generator: every item in the picture is a record the interpreter uses.
 
-**The running example.** [`examples/report-jobs`](../examples/report-jobs/) is the first target. An API (`POST /reports`) stores a `PENDING` row in Postgres and queues a Celery task through Redis. Workers take tasks, build a CSV, upload it to S3 and mark the row `DONE`. It is about 190 lines and contains four real bugs (F-S11), including a race in which the same report is processed twice.
+**The running example.** [`examples/report-jobs`](../examples/report-jobs/) is the first target. An API (`POST /reports`) stores a `PENDING` row in Postgres and queues a Celery task through Redis. Workers take tasks, build a CSV, upload it to S3 and mark the row `DONE`. It is about 190 lines and has four real bugs (F-S11), among them a race in which the same report is processed twice.
 
 ## 2. Principles
 
@@ -68,7 +68,7 @@ Sections 1 to 4 are below; sections 5 to 15 are one file each in [specification/
 | **P6** | Mechanical facts first; the LLM adds readability, never facts | Extractors own structure and completeness. The LLM names things and summarizes. It never removes a branch, decides what is feasible, places a step boundary or writes a trace (F-R1 to F-R3, F-S12, F-A5). *Proposed in this sharper form.* |
 | **P7** | Every claim is anchored and says how it is known | Each record has an **anchor** (file, lines, quote), a provenance, a source and the checks it passed. |
 | **P8** | Identity comes from the code | IDs are built from code names, never from positions or from the LLM. Rebuilds keep IDs stable. |
-| **P9** | Fail rather than degrade | A missing input stops the build with the fix named. Nothing is guessed, and no weaker result is written in place of a full one. |
+| **P9** | Fail rather than degrade | A missing input stops the build and names the fix. Nothing is guessed, and no weaker result is written in place of a full one. |
 | **P10** | `mentalc` runs nothing the repository controls | No build tool, package manager, interpreter or script from the repository, and no network. When a command is needed, `mentalc` names it and the user or their agent runs it (F-U12, F-U14, F-U17). |
 | **P11** | The model and the picture are separate | Model (facts), run (one execution), view state (what is shown), skin (how it looks). Information flows only downward. |
 | **P12** | What you look at is the agent's context | The person and the coding agent share one `mentaldbg` **session**. |
@@ -87,29 +87,29 @@ Sections 1 to 4 are below; sections 5 to 15 are one file each in [specification/
 
 - The tools talk through files in a specified format ([7.5](specification/07-model.md#75-storage)), so each can be built and tested alone.
 - All three are written in Rust in one workspace. `mentalc` and `mentalvm` never depend on each other. `mentaldbg` steps runs through `mentalvm` as a library (`model <- mentaldbg`, `mentalvm <- mentaldbg`) and never depends on `mentalc`.
-- **Checks that need a run belong to `mentalvm`.** `mentalc` runs only static checks and writes them to `diagnostics.jsonl`. `mentalvm check` runs the ones that need the interpreter, prints what it finds and exits 1 on an error; it writes no diagnostics file.
-- The LLM is a setting of the compiler: by default the user's own coding agent, run headless by `mentalc` with a fresh context for each call, answers `mentalc`'s tasks ([9.3](specification/09-llm.md#93-llm-backends)).
-- **The product is published as `mentalvm`** (owner choice, 2026-11-26), at `mentalvm.dev`, `mentalvm.app` or `mentalvm.ai`; which domain is not settled. "Mental" names the product family (Mental for Claude Code, Mental for Codex, Mental Desktop) and the project in these docs; `mentalc` and `mentaldbg` are its tools.
+- Checks that need a run belong to `mentalvm`. `mentalc` runs only static checks and writes them to `diagnostics.jsonl`. `mentalvm check` runs the ones that need the interpreter, prints what it finds and exits 1 on an error; it writes no diagnostics file.
+- The LLM is a compiler setting. By default the user's own coding agent answers `mentalc`'s tasks, run headless by `mentalc` with a fresh context for each call ([9.3](specification/09-llm.md#93-llm-backends)).
+- The product is published as `mentalvm` (owner choice, 2026-11-26), at `mentalvm.dev`, `mentalvm.app` or `mentalvm.ai`; the domain is not settled. "Mental" names the product family (Mental for Claude Code, Mental for Codex, Mental Desktop) and the project in these docs; `mentalc` and `mentaldbg` are its tools.
 
 ## 4. The build at a glance
 
-**Status: Built.** `mentalc build` runs six stages. Stages 1 to 3, 5 and 6 use no LLM. Stages 5 and 6 run right after stage 3, so that stage 4 can name the wires, actors, step classes and levels they derive; the numbering follows the order a reader needs, not the order of execution.
+**Status: Built.** `mentalc build` runs six stages, and only stage 4 uses an LLM. The numbers follow reading order. The stages run in the order 1, 2, 3, 5, 6, 4, so that stage 4 can name the wires, actors, step classes and levels that stages 5 and 6 derive.
 
 | Stage | Question | Produces | LLM | Milestone |
 |---|---|---|---|---|
 | 1. **Build model** | What parts does the project have, and how does each become something that runs? | build units, pins | no | 1 |
 | 2. **Facts** | What does the code refer to, and what does it do? | reference sites with outcomes; the call graph; obligations; effects; state variables; entry points | no | 1, 2 |
-| — **The gate** | Is anything missing that could change the model? | a failed build with fixes, or a go | no | 1, 2 |
+| **Gate** | Is anything missing that could change the model? | a failed build with fixes, or a go | no | 1, 2 |
 | 3. **Mechanical model** | What is the system, stated only from facts? | entities, ports, full behaviors, predicates, machines, moves with verdicts; the first findings | no | 3 |
 | 4. **LLM** | What should things be called, and how do the paths group? | terms, names, summary cases, step class names, level charters, components | yes | 4, 6 |
 | 5. **Link, load, close** | What is connected to what, and what runs? | wires, actors | no | 5 |
 | 6. **Levels** | What does a reader at each level see? | step classes, the step map, levels | no | 6 |
 
-Three properties of this order:
+This order has three properties:
 
-- **Each stage ends with something checkable on report-jobs**, and the first findings arrive at stage 3, before any LLM call. Three of the four report-jobs bugs follow from mechanical facts alone (F-S12).
-- **The gate sits before the first paid call.** A build that will fail does not spend LLM answers.
-- **An LLM answer can change how the model reads, never what it allows.** The interpreter runs the mechanical records; summaries are checked against them.
+- Each stage ends with something you can check on report-jobs. The first findings arrive at stage 3, before any LLM call: three of the four report-jobs bugs follow from mechanical facts alone (F-S12).
+- The gate sits before the first paid call, so a build that will fail spends no LLM answers.
+- An LLM answer can change how the model reads, never what it allows. The interpreter runs the mechanical records, and summaries are checked against them.
 
 ### 4.1 Commands and exit codes
 
@@ -117,12 +117,12 @@ Three properties of this order:
 
 | Command | Does |
 |---|---|
-| `mentalc build [--llm <backend>] [--offline] [--json]` | runs the stages; stops at the first stage that fails; `--llm` picks stage 4's backend: `agent-cli` (the default), `agent`, `api` or `replay=<file>` ([9.3](specification/09-llm.md#93-llm-backends)) |
+| `mentalc build [--llm <backend>] [--offline] [--json]` | runs the stages and stops at the first that fails; `--llm` picks stage 4's backend: `agent-cli` (the default), `agent`, `api` or `replay=<file>` ([9.3](specification/09-llm.md#93-llm-backends)) |
 | `mentalc task next`, `mentalc task submit` | the task protocol of the `agent` backend ([9.3](specification/09-llm.md#93-llm-backends)); also the MCP tools `task_next` and `task_submit` of `mentaldbg mcp` |
 | `mentalvm run`, `search`, `replay`, `check` | one run; a bounded search; a stored run replayed at a level; the checks that need the interpreter ([12.7](specification/12-mentalvm.md#127-commands)) |
 | `mentaldbg [<action>]`, `mentaldbg mcp` | the debugger's terminal and its MCP server ([13](specification/13-mentaldbg.md#13-mentaldbg-and-the-viewer)) |
 
-`mentalc` and `mentaldbg` take `--json`; `mentalvm` prints text only. `--offline` forbids every LLM call, whichever backend `--llm` picks: answers come from the cache only, and a miss, or a cached answer that fails its checks, is an error (exit 2). Human-written input is TOML, tool output is JSON or JSONL.
+`mentalc` and `mentaldbg` take `--json`; `mentalvm` prints text only. `--offline` forbids every LLM call, whatever backend `--llm` picks. Answers then come only from the cache, and a miss, or a cached answer that fails its checks, is an error (exit 2). Human-written input is TOML; tool output is JSON or JSONL.
 
 | Exit code | Means |
 |---|---|

@@ -11,8 +11,8 @@
 | **Properties and proof** | property records, sound and unbounded verdicts, export to TLA+ (F-R9 to F-R11); liveness, which needs a fairness assumption a recorded scheduler lacks (F-R22) |
 | **What-if beyond edits** | variation points and experiment files that add hypothetical records ("put a load balancer in front of the API") |
 | **`mentaldbg`** | a long-lived server that pushes changes; several sessions; a session replayed on a rebuilt model; MCP's newer `server/discover` and transports other than stdio |
-| **The viewer; the desktop product** | the first viewer was deleted (2026-12-08) and is designed again ([13](13-mentaldbg.md#13-mentaldbg-and-the-viewer)); ideas to test with people (experiment L8): show intent two levels up, a way back out after zooming, a status map, a run-set view, a mixed cut (F-R29, F-R30) |
-| **Java** | the checker is decided, a thin tool on javac ([6.7](06-packs.md#67-java-sites)), and not built; how `mentalc` reads a Maven build; stage 3 to 6 records for [`examples/report-jobs-java`](../../examples/report-jobs-java); on-demand and static imports, anonymous and local classes |
+| **The viewer; the desktop product** | the first viewer was deleted (2026-12-08) and is to be designed again ([13](13-mentaldbg.md#13-mentaldbg-and-the-viewer)); ideas to test with people (experiment L8): show intent two levels up, a way back out after zooming, a status map, a run-set view, a mixed cut (F-R29, F-R30) |
+| **Java** | the checker is decided (a thin tool on javac, [6.7](06-packs.md#67-java-sites)) but not built; how `mentalc` reads a Maven build; stage 3 to 6 records for [`examples/report-jobs-java`](../../examples/report-jobs-java); on-demand and static imports, anonymous and local classes |
 | **Full packs** | packs built by `mentalc` from a library's source code and documentation, replacing the hand-written declarations library by library; remote pack stores, signatures and packs for a range of versions ([6.6](06-packs.md#66-packs)) |
 | **Build-tool models** | a model of each build tool written from its documentation and checked against the tool's own output |
 | **Several repositories** | reading commits without a checkout; several repositories; sharing models; a pack registry |
@@ -24,10 +24,10 @@
 
 | # | Question | State |
 |---|---|---|
-| **R1** | Are the checkers' answers right? | open: resolved call sites compared with call edges recorded while the five projects' tests run; counted: wrong targets and missed edges per tool. Needs a recording harness, no Mental code |
-| **R2** | Is a second checker worth it? | open: Pyrefly's answers added to ty's on the five projects: sites gained, disagreements, and what `Never` costs. Coverage is measured (F-R14, F-I1) |
-| **R3** | Is the gate too strict? | measured on rq (62 root causes), the template (7) and Mealie (477, 444 of them bindings), and report-jobs builds ([findings, section G](../findings.md#g-the-gate-on-outside-projects), F-G7, F-G8). Open on Mealie, where 444 bindings put in question what one acceptance covers, and Redash, which stops at `entry-missing` until Flask has a declaration (F-G9) |
-| **M1** | Does a move's verdict point search to the races? | open: on report-jobs and rq, every confirmed race lies in a non-atomic move; counted: non-atomic moves that are not races. `mentalvm` can run it now |
+| **R1** | Are the checkers' answers right? | open: compare resolved call sites with call edges recorded while the five projects' tests run, and count wrong targets and missed edges per tool. Needs a recording harness, no Mental code |
+| **R2** | Is a second checker worth it? | open: add Pyrefly's answers to ty's on the five projects and count sites gained, disagreements and what `Never` costs. Coverage is measured (F-R14, F-I1) |
+| **R3** | Is the gate too strict? | measured on rq (62 root causes), the template (7), Mealie (477, 444 of them bindings) and report-jobs builds ([findings, section G](../findings.md#g-the-gate-on-outside-projects), F-G7, F-G8). Still open on Mealie, where 444 bindings question what one acceptance covers, and on Redash, which stops at `entry-missing` until Flask has a declaration (F-G9) |
+| **M1** | Does a move's verdict point search to the races? | open: on report-jobs and rq, check whether every confirmed race lies in a non-atomic move, and count non-atomic moves that are not races. `mentalvm` can run it now |
 | **L1** | Do the base ladder strategies hold on new subjects? | open: `closing-rules` against `fixed`, `llm-ladder` and `documented` on more subjects; needs an extended corpus |
 | **L6** | Which words belong at the top levels? | open: process-framework terms at outcome level and the `documented` strategy; needs a project with documents |
 | **L7** | Do statically derived step classes match cutting explored runs? | done on report-jobs ([F-V1, F-V2](../findings.md#v-cut-runs-against-static-classes-experiment-l7)); rq waits until it is an example |
@@ -40,7 +40,7 @@ Done: R4 (2026-11-26; decided 2026-12-07: a thin tool on javac for Java, ty kept
 - What the build model should say about build steps that are code (`setup.py`, build scripts).
 - Whether the default component split, and the LLM's grouping of it, matches how developers see their project.
 - How precisely a field can be followed through serialization, and what is shown when the trail is lost.
-- Database isolation below the verdicts of [8.1](08-mechanical-model.md#81-moves-and-verdicts): `mentalvm` models READ COMMITTED, with a locked row re-checked on grant, and refuses other levels ([12.1](12-mentalvm.md#121-configuration-and-steps)); what a snapshot sees under stricter levels, and whether it belongs to the Postgres pack's own lower level, is open (F-Z4).
+- Database isolation below the verdicts of [8.1](08-mechanical-model.md#81-moves-and-verdicts). `mentalvm` models READ COMMITTED, re-checking a locked row on grant, and refuses other levels ([12.1](12-mentalvm.md#121-configuration-and-steps)). Open: what a snapshot sees under stricter levels, and whether that belongs to the Postgres pack's own lower level (F-Z4).
 - Resolution: Django's positional arguments; `TYPE_CHECKING` imports across modules.
 - Packs: FastAPI's `patch` slot; SQLAlchemy 2.1 (Mealie pins 2.1.8, F-G8) and `DeclarativeBase`.
 - Whether the result is easier for a person. Every reader measured so far was an LLM.
