@@ -1,6 +1,6 @@
 # report-jobs-java
 
-The Java twin of [report-jobs](../report-jobs/): the same system, with the same four bugs, as a Spring Boot service of about 430 lines, imports included. The bugs are listed in the [findings](../../docs/findings.md#s-the-hand-compiled-model-of-report-jobs). It exists so that Mental's Java support has a reference to be built against ([plan](../../docs/plans/java-reference.md)).
+The Java twin of [report-jobs](../report-jobs/): the same system, with the same four bugs, as a Spring Boot service of about 430 lines, imports included. The bugs are listed in the [findings](../../docs/findings.md#s-the-hand-compiled-model-of-report-jobs). It exists so that Mental's Java support has a reference to be built against. `mentalc` does not build Java yet.
 
 | Part | File | What it does |
 |---|---|---|
@@ -12,7 +12,7 @@ The Java twin of [report-jobs](../report-jobs/): the same system, with the same 
 | Operator tool | [`ReportCtl.java`](src/main/java/app/ReportCtl.java) | `reportctl retry` re-queues a `FAILED` report. |
 | Data | [`Report.java`](src/main/java/app/Report.java), [`Order.java`](src/main/java/app/Order.java) and their repositories | Tables `reports` (with the `status` column) and `orders`. |
 | Deployment | [`src/docker-compose.yml`](src/docker-compose.yml) | `api`, `worker` ×2, `beat`, RabbitMQ and Postgres, each a profile of one jar. |
-| Reference model | [`model/`](model/) | The hand-written records a build is compared against: the build unit, its 130 pins and 251 sites, the facts of milestone 2 (5 entry points, 23 effects, 26 obligations, 2 tracked fields, 25 calls, 2 configuration reads) and their anchors. Tests only read it. |
+| Reference model | [`model/`](model/) | The hand-written records a build is compared against: the build unit, 130 pins, 251 sites; the facts (5 entry points, 23 effects, 26 obligations, 7 flows, 2 tracked fields, 2 stored classes, 25 calls, 2 configuration reads, no setting); the mechanical model (5 entities, 2 stores, 12 ports, 2 state variables, 1 machine, 21 predicates, 5 behaviors, 6 moves); and 515 anchors. It has no wires, actors, names or levels. Tests only read it: `extract/tests/mechanical.rs` checks that its mechanical model follows from its facts. |
 
 ## Where it differs from report-jobs
 
@@ -23,11 +23,11 @@ The Java twin of [report-jobs](../report-jobs/): the same system, with the same 
 
 ## Building it
 
-`mvn dependency:go-offline` fills Maven's cache, much as `uv sync` makes report-jobs' environment. `mvn compile` builds it. The reference check runs Maven offline after that:
+`mvn dependency:go-offline` fills Maven's cache, much as `uv sync` makes report-jobs' environment. `mvn compile` builds it. The reference check compares the pins and sites with what Maven and `javac` report, running Maven offline after that:
 
 ```sh
 cd examples/report-jobs-java && mvn dependency:go-offline
 cd ../../extract && RUN_SLOW_TESTS=1 cargo test --test java_reference
 ```
 
-It needs a JDK 25 first on `PATH`. Nothing here is run by Mental yet.
+It needs a JDK 25 first on `PATH`.
