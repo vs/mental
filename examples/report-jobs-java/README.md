@@ -1,6 +1,6 @@
 # report-jobs-java
 
-The Java twin of [report-jobs](../report-jobs/): the same system, with the same four bugs, as a Spring Boot service of about 430 lines, imports included. The bugs are listed in the [findings](../../docs/findings.md#s-the-hand-compiled-model-of-report-jobs). It exists so that Mental's Java support has a reference to be built against. `mentalc` does not build Java yet.
+The Java twin of [report-jobs](../report-jobs/): the same system with the same four bugs (listed in the [findings](../../docs/findings.md#s-the-hand-compiled-model-of-report-jobs)), as a Spring Boot service of about 430 lines, imports included. It is the reference for Mental's Java support. `mentalc` does not build Java yet.
 
 | Part | File | What it does |
 |---|---|---|
@@ -12,22 +12,29 @@ The Java twin of [report-jobs](../report-jobs/): the same system, with the same 
 | Operator tool | [`ReportCtl.java`](src/main/java/app/ReportCtl.java) | `reportctl retry` re-queues a `FAILED` report. |
 | Data | [`Report.java`](src/main/java/app/Report.java), [`Order.java`](src/main/java/app/Order.java) and their repositories | Tables `reports` (with the `status` column) and `orders`. |
 | Deployment | [`src/docker-compose.yml`](src/docker-compose.yml) | `api`, `worker` ×2, `beat`, RabbitMQ and Postgres, each a profile of one jar. |
-| Reference model | [`model/`](model/) | The hand-written records a build is compared against: the build unit, 130 pins, 251 sites; the facts (5 entry points, 23 effects, 26 obligations, 7 flows, 2 tracked fields, 2 stored classes, 25 calls, 2 configuration reads, no setting); the mechanical model (5 entities, 2 stores, 12 ports, 2 state variables, 1 machine, 21 predicates, 5 behaviors, 6 moves); and 515 anchors. It has no wires, actors, names or levels. Tests only read it: `extract/tests/mechanical.rs` checks that its mechanical model follows from its facts. |
+| Reference model | [`model/`](model/) | The hand-written records a build is compared against (counts below). Tests only read it. |
+
+The reference model holds:
+
+- the build unit, 130 pins and 251 sites;
+- the facts: 5 entry points, 23 effects, 26 obligations, 7 flows, 2 tracked fields, 2 stored classes, 25 calls, 2 configuration reads, and no setting;
+- the mechanical model: 5 entities, 2 stores, 12 ports, 2 state variables, 1 machine, 21 predicates, 5 behaviors and 6 moves;
+- 515 anchors.
+
+It has no wires, actors, names or levels. `extract/tests/mechanical.rs` checks that its mechanical model follows from its facts.
 
 ## Where it differs from report-jobs
 
-- **The queue is RabbitMQ.** A listener acknowledges a message after `generateReport` returns, which makes delivery at-least-once, like Celery's `task_acks_late`. The duplicate claim needs exactly that.
-- **A retry is queued again at once,** without Celery's 30-second delay.
-- **`requeueStuck` runs in the `beat` process** rather than as a task on a worker.
-- **Each `save` commits on its own,** as Spring Data's repository methods do outside a transaction, just as report-jobs commits after each step.
+- The queue is RabbitMQ. A listener acknowledges a message after `generateReport` returns, so delivery is at-least-once, as with Celery's `task_acks_late`. The duplicate claim depends on that.
+- A retry is queued again at once, without Celery's 30-second delay.
+- `requeueStuck` runs in the `beat` process instead of as a task on a worker.
+- Each `save` commits on its own, as Spring Data's repository methods do outside a transaction. In report-jobs, too, each step commits.
 
 ## Building it
 
-`mvn dependency:go-offline` fills Maven's cache, much as `uv sync` makes report-jobs' environment. `mvn compile` builds it. The reference check compares the pins and sites with what Maven and `javac` report, running Maven offline after that:
+`mvn dependency:go-offline` fills Maven's cache, as `uv sync` sets up report-jobs' environment, and `mvn compile` builds the project. The reference check then runs Maven offline and compares the pins and sites with what Maven and `javac` report. It needs JDK 25 first on `PATH`:
 
 ```sh
 cd examples/report-jobs-java && mvn dependency:go-offline
 cd ../../extract && RUN_SLOW_TESTS=1 cargo test --test java_reference
 ```
-
-It needs a JDK 25 first on `PATH`.
