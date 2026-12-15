@@ -1,3 +1,10 @@
 # Tests may unwrap: a failed unwrap is a failed test.
 allow-unwrap-in-tests = true
 allow-dbg-in-tests = true
+
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "G6: use BTreeMap, whose order is stable" },
+    { path = "std::collections::HashSet", reason = "G6: use BTreeSet, whose order is stable" },
+    { path = "std::hash::DefaultHasher", reason = "G7: stable hashes are blake3" },
+    { path = "std::hash::RandomState", reason = "G7: stable hashes are blake3" },
+]

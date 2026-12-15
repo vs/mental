@@ -2,7 +2,7 @@
 //! the run, and the setup that carries over an `open`, the breakpoints and
 //! the focus, folds of the journal's entries, never stored. Pure.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use clap::ValueEnum;
@@ -314,7 +314,7 @@ struct Rung {
 
 impl Rung {
     fn new(level: Level, holders: Vec<Option<Instance>>) -> Rung {
-        let mut completed = HashSet::new();
+        let mut completed = BTreeSet::new();
         let mut completions: Vec<usize> = (0..holders.len())
             .rev()
             .filter(|&index| {

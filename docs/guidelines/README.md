@@ -75,13 +75,13 @@ model <- mentaldbg
 
 - **Rule:** no `HashMap` or `HashSet`. Use `BTreeMap`, `BTreeSet` or a sorted `Vec`, and sort every list before it reaches output.
 - **Why:** hash iteration order leaks into files, IDs and schedules.
-- **Enforced by:** reviewer; determinism tests ([T18](testing.md#t18-deterministic-and-hermetic)).
+- **Enforced by:** clippy `disallowed-types` in `clippy.toml` (`HashMap`, `HashSet`); determinism tests ([T18](testing.md#t18-deterministic-and-hermetic)); reviewer for sorting.
 
 #### G7. Stable hashes
 
 - **Rule:** every hash that is stored, printed or compared across processes is blake3 over canonical bytes, never `std::hash::Hash`, `DefaultHasher` or ahash.
 - **Why:** `Hash` output is not portable across platforms and Rust versions.
-- **Enforced by:** reviewer; the cache key property tests ([C12](mentalc.md#c12-the-cache-key-is-content-never-the-llm)).
+- **Enforced by:** clippy `disallowed-types` in `clippy.toml` (`DefaultHasher`, `RandomState`); the cache key property tests ([C12](mentalc.md#c12-the-cache-key-is-content-never-the-llm)); reviewer.
 
 #### G8. Seeds and clocks are parameters
 
