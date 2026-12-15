@@ -4,7 +4,7 @@ The cross-cutting rules in [README.md](README.md) and [testing.md](testing.md) a
 
 ## One job
 
-`mentaldbg` steps a run of the model for a person in the terminal and for an agent through MCP, on one journaled session per project (spec 13). The session is the journal `.mental/session.jsonl`; its state is computed from the journal, never stored.
+`mentaldbg` steps a run of the model for a person in the terminal and for an agent through MCP, on one journaled session per project (spec 13). The session is the journal `.mental/session.jsonl`. Its state is computed from the journal and never stored.
 
 **It never:** changes the model; depends on `mentalc` (it spawns `mentalc` for the agent's tasks, as a process); steps or searches a run itself, since `mentalvm` does both as a library; writes outside `.mental/session.jsonl`, `.mental/session.lock` and the run files `save` names.
 
@@ -27,7 +27,7 @@ mentaldbg/
                     console/ (a terminal and an MCP server the tests drive)
 ```
 
-The actions: `history`, `open`, `where`, `level`; the moves `next`, `step`, `finish`, their `back-` forms and `goto`; `cd`, `ls`, `show`; breakpoints `break`, `breaks`, `delete`, `continue`, `back-continue`; `state`; `choices`, `choose`, `flip`; `run`, `search`, `save`; `note`, `notes`. `mentaldbg mcp` serves them over MCP with `mentalc`'s task tools `task_next` and `task_submit` ([C16](mentalc.md#c16-a-hand-written-synchronous-dual-era-mcp-server)); `mentaldbg` alone is the terminal, whose poller reads the journal without the lock.
+The actions are `history`, `open`, `where`, `level`; the moves `next`, `step`, `finish`, their `back-` forms and `goto`; `cd`, `ls`, `show`; breakpoints `break`, `breaks`, `delete`, `continue`, `back-continue`; `state`; `choices`, `choose`, `flip`; `run`, `search`, `save`; `note`, `notes`. `mentaldbg mcp` serves them over MCP, along with `mentalc`'s task tools `task_next` and `task_submit` ([C16](mentalc.md#c16-a-hand-written-synchronous-dual-era-mcp-server)). Plain `mentaldbg` is the terminal; its poller reads the journal without the lock.
 
 ## Dependency allowlist
 
@@ -38,4 +38,4 @@ The actions: `history`, `open`, `where`, `level`; the moves `next`, `step`, `fin
 | normal, used by the binary | `clap` (derive: each action's arguments), `anyhow` (what failed and how to fix it) |
 | dev | `proptest` (the journal reader on any bytes, every entry's round trip), `tempfile` (temporary projects), `toml` (the crate graph test reads each member's `Cargo.toml`) |
 
-No async runtime and no MCP crate ([G16](README.md#g16-banned-weight)): MCP is one JSON message a line over stdio. No `mentalc` dependency, by [G1](README.md#g1-fixed-crate-graph), which `tests/crate_graph.rs` holds.
+There is no async runtime and no MCP crate ([G16](README.md#g16-banned-weight)): MCP is one JSON message a line over stdio. There is no `mentalc` dependency ([G1](README.md#g1-fixed-crate-graph)), and `tests/crate_graph.rs` checks that.

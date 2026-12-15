@@ -1,6 +1,6 @@
 # Mental implementation guidelines
 
-The rules the code of each Rust crate in Mental follows. Each rule is **Rule** (what to check), **Why** and **Enforced by** (a named lint, a test, a CI step, or "reviewer"). The ID prefix names the file: `G` this README, `T` [testing](testing.md), `M` [model](model.md), `X` [extract](extract.md), `C` [mentalc](mentalc.md), `V` [mentalvm](mentalvm.md). IDs are stable, and a dropped rule leaves a gap in the numbering. The evidence behind the rules is summarized in [findings](../findings.md#r-research).
+Rules for the code of each Rust crate in Mental. Each rule has a **Rule** (what to check), a **Why** and an **Enforced by** (a named lint, a test, a CI step, or "reviewer"). The ID prefix names the file: `G` this README, `T` [testing](testing.md), `M` [model](model.md), `X` [extract](extract.md), `C` [mentalc](mentalc.md), `V` [mentalvm](mentalvm.md). IDs are stable; a dropped rule leaves a gap in the numbering. The evidence behind the rules is in [findings](../findings.md#r-research).
 
 ## Files
 
@@ -16,7 +16,7 @@ The rules the code of each Rust crate in Mental follows. Each rule is **Rule** (
 
 ## The workspace at a glance
 
-One Cargo workspace at the repository root, with flat top-level crate folders:
+One Cargo workspace at the repository root, one top-level folder per crate:
 
 ```text
 model/      library               record format, IDs, guards, JSONL, Diagnostic        deps: serde, serde_json
@@ -41,9 +41,9 @@ model <- mentaldbg
 | `mentalvm` | `main.rs`, `cli.rs` |
 | `mentaldbg` | `main.rs`, `cli.rs` |
 
-Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O, for temporary directories and fixture files.
+Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O for temporary directories and fixture files.
 
-**Exceptions.** A check that is wrong in one place gets a row in the Exceptions table of [CONTRIBUTING.md](../../CONTRIBUTING.md#exceptions) naming the path, the rule and why; the suppression in the code is `#[expect(lint, reason = "...")]`.
+**Exceptions.** A check that is wrong in one place gets a row in the Exceptions table of [CONTRIBUTING.md](../../CONTRIBUTING.md#exceptions) naming the path, the rule and why. The code suppresses it with `#[expect(lint, reason = "...")]`.
 
 ## Cross-cutting rules
 
@@ -51,20 +51,20 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O, fo
 
 #### G1. Fixed crate graph
 
-- **Rule:** the workspace has exactly the edges drawn above, in `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]`, and the root's `[workspace.dependencies]` names no `path`. `model` depends on no workspace crate, `mentalc` and `mentalvm` exchange only files in the model format, and `mentaldbg` runs `mentalc` as a process, never as a dependency.
+- **Rule:** the workspace has exactly the edges drawn above, in `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]`, and the root's `[workspace.dependencies]` names no `path`. `model` depends on no workspace crate. `mentalc` and `mentalvm` exchange only files in the model format. `mentaldbg` runs `mentalc` as a process, never as a dependency.
 - **Why:** each tool can be built, tested and replaced alone.
 - **Enforced by:** `mentaldbg/tests/crate_graph.rs`, which parses each member's `Cargo.toml`.
 
 #### G2. Small public surface
 
-- **Rule:** items are private or `pub(crate)` unless another crate or the crate's tests use them; no crate re-exports another crate's items with `pub use`; a new `pub` item or workspace edge is reviewed as an API change.
-- **Why:** a `pub use` quietly breaks encapsulation (rust-analyzer's style guide).
+- **Rule:** items are private or `pub(crate)` unless another crate or the crate's tests use them. No crate re-exports another crate's items with `pub use`. A new `pub` item or workspace edge is reviewed as an API change.
+- **Why:** a `pub use` breaks encapsulation where no one sees it (rust-analyzer's style guide).
 - **Enforced by:** reviewer.
 
 #### G3. Functions over frameworks
 
-- **Rule:** write the flow as plain function calls over typed data: no doer objects (`ThingDoer::new(..).do()`), no pass managers, registries or plugin systems, and no trait with a single implementation.
-- **Why:** the data flow stays visible in one place, and one person can follow it.
+- **Rule:** write the flow as plain function calls over typed data. No doer objects (`ThingDoer::new(..).do()`), no pass managers, registries or plugin systems, and no trait with a single implementation.
+- **Why:** one person can follow the data flow in one place.
 - **Enforced by:** reviewer. The one trait, `mentalc`'s `Backend`, has three implementations (`AgentCli`, `Api`, `Replay`).
 
 ### Side effects
@@ -72,12 +72,12 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O, fo
 #### G4. I/O and ambient inputs only at named edges
 
 - **Rule:** only the edge files listed above call the file system, processes, network, environment, clock, threads or stdio. A new edge is a new row in that list.
-- **Why:** pure code is testable from a string fixture and reproducible.
+- **Why:** pure code is reproducible and testable from a string fixture.
 - **Enforced by:** reviewer. No `disallowed-methods` list is configured in `clippy.toml`.
 
 #### G5. Input problems are data
 
-- **Rule:** analyses return their result with a `Vec<Diagnostic>` and keep going after a problem in their input; `Result` is reserved for failures of the tool itself (I/O, a backend, a cache miss offline).
+- **Rule:** an analysis returns its result with a `Vec<Diagnostic>` and keeps going after a problem in its input. `Result` is for failures of the tool itself (I/O, a backend, a cache miss offline).
 - **Why:** the user sees every problem at once, and the core cannot fail.
 - **Enforced by:** reviewer; G4 keeps I/O errors out of the core.
 
@@ -85,7 +85,7 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O, fo
 
 #### G6. Ordered collections only
 
-- **Rule:** no `HashMap` or `HashSet`; use `BTreeMap`, `BTreeSet` or a sorted `Vec`, and sort every list before it reaches output.
+- **Rule:** no `HashMap` or `HashSet`. Use `BTreeMap`, `BTreeSet` or a sorted `Vec`, and sort every list before it reaches output.
 - **Why:** hash iteration order leaks into files, IDs and schedules.
 - **Enforced by:** reviewer; determinism tests ([T18](testing.md#t18-deterministic-and-hermetic)).
 
@@ -97,7 +97,7 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O, fo
 
 #### G8. Seeds and clocks are parameters
 
-- **Rule:** code that needs time or randomness takes `now` or a `seed` as a parameter; only an edge reads the clock or entropy, and a command that picks a seed prints it.
+- **Rule:** code that needs time or randomness takes `now` or a `seed` as a parameter. Only an edge reads the clock or entropy, and a command that picks a seed prints it.
 - **Why:** runs and tests reproduce bit for bit.
 - **Enforced by:** reviewer.
 
@@ -105,25 +105,28 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O, fo
 
 #### G9. Errors by layer
 
-- **Rule:** a library returns its own hand-written error enum; a binary adds `anyhow` context to each error saying what failed and how to fix it; messages start lowercase and do not end with a period; `unwrap` appears only in tests and `expect` only for an invariant it names.
-- **Why:** errors read as a chain of causes and tell the user what to do next.
+- **Rule:** a library returns its own hand-written error enum. A binary adds `anyhow` context to each error saying what failed and how to fix it. Messages start lowercase and end without a period. `unwrap` appears only in tests, and `expect` only for an invariant it names.
+- **Why:** an error reads as a chain of causes and tells the user what to do next.
 - **Enforced by:** clippy `unwrap_used`; reviewer.
 
 #### G10. One diagnostic type, two renderers
 
-- **Rule:** every problem a tool reports about the model is a `model::Diagnostic` with a stable `Code`, rendered as human text or as `diagnostics.jsonl`, in no other format.
+- **Rule:** every problem a tool reports about the model is a `model::Diagnostic` with a stable `Code`, rendered only as human text or as `diagnostics.jsonl`.
 - **Why:** `mentalvm` and `mentaldbg` read `diagnostics.jsonl`, and one format per direction is enough.
 - **Enforced by:** the exhaustive `match` on `Code` under `#![deny(clippy::wildcard_enum_match_arm)]`; reviewer.
 
 #### G11. Fail rather than degrade
 
-- **Rule:** a missing input or key, an unknown field or format version, a cache miss offline and exhausted repairs end the command with an error that says how to fix it; no code path writes a partial model or falls back silently.
+- **Rule:** a missing input or key, an unknown field or format version, a cache miss offline and exhausted repairs each end the command with an error that says how to fix it. No code path writes a partial model or falls back silently.
 - **Why:** a degraded model is later read as complete.
 - **Enforced by:** one test per failure path ([T12](testing.md#t12-inject-faults-through-seams-that-already-exist)); reviewer.
 
 #### G12. Exit codes and a thin main
 
-- **Rule:** binaries exit 0 on success, 1 when the command ran and found error-level problems (failed checks, repairs exhausted, a violation found by search), and 2 when the tool itself failed (I/O, a backend, an offline cache miss, bad usage); a broken pipe exits quietly. `main.rs` only reads its ambient inputs, calls the library, and writes the error chain to stderr.
+- **Rule:** `main.rs` only reads its ambient inputs, calls the library, and writes the error chain to stderr. A broken pipe exits quietly. Otherwise a binary exits with:
+  - 0 on success;
+  - 1 when the command ran and found error-level problems (failed checks, repairs exhausted, a violation found by search);
+  - 2 when the tool itself failed (I/O, a backend, an offline cache miss, bad usage).
 - **Why:** scripts and agents branch on exit codes, and the library stays testable without a subprocess.
 - **Enforced by:** `insta_cmd` snapshots record every exit code; the broken-pipe tests in `mentalc/tests/run.rs` and `mentalvm/tests/cli.rs`; reviewer.
 
@@ -131,59 +134,62 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O, fo
 
 #### G13. JSON out, TOML in, no YAML
 
-- **Rule:** machine output is JSON or JSONL; human-written input (packs) is TOML; no YAML crate is used. `mentalc`'s commands and `mentaldbg`'s actions have a `--json` form, and `mentaldbg mcp` serves the same results to an agent; `mentalvm`'s interface is its human text and its JSON run files.
+- **Rule:** machine output is JSON or JSONL, human-written input (packs) is TOML, and no YAML crate is used. `mentalc`'s commands and `mentaldbg`'s actions have a `--json` form, and `mentaldbg mcp` serves the same results to an agent. `mentalvm`'s interface is its human text and its JSON run files.
 - **Why:** one format per direction, and the model is JSONL.
 - **Enforced by:** reviewer; `Cargo.lock` holds no YAML crate.
 
 #### G14. Serializable types are contracts
 
-- **Rule:** `Serialize` and `Deserialize` are derived only on file formats and boundary types: model records, run files, the journal, the ledger, cache entries, packs, answer types, and CLI and MCP view structs. Phase-internal types never derive them.
-- **Why:** a serializable type is a compatibility promise; keep the promise small.
+- **Rule:** only file formats and boundary types derive `Serialize` and `Deserialize`: model records, run files, the journal, the ledger, cache entries, packs, answer types, and CLI and MCP view structs. Phase-internal types never do.
+- **Why:** a serializable type is a compatibility promise; keep it small.
 - **Enforced by:** reviewer.
 
 ### Dependencies and size
 
 #### G15. Every dependency justified once
 
-- **Rule:** each dependency appears once in `[workspace.dependencies]` with a comment above it saying why; members name it as `foo.workspace = true`; each crate uses only its allowlist (in its guideline file); a new crate, transitive ones included, is a reviewed change.
-- **Why:** compile time, fewer things to break, and a codebase one person can own.
+- **Rule:** each dependency appears once in `[workspace.dependencies]`, with a comment above it saying why. Members name it as `foo.workspace = true`. Each crate uses only its allowlist (in its guideline file). A new crate, transitive ones included, is a reviewed change.
+- **Why:** shorter compile times, fewer things to break, and a codebase one person can own.
 - **Enforced by:** `cargo machete`; reviewer.
 
 #### G16. Banned weight
 
-- **Rule:** no `async fn` and none of: `tokio` or any async runtime, `salsa`, `comemo`, `rmcp`, `tree-sitter*`, `ruff_python_semantic`, `jsonschema`, `reqwest`, `mockall`, `expect-test`, `serde_yaml`, `rand`, `ahash`. Three exceptions: what the pinned ruff and ty crates pull into `extract` ([X1](extract.md#x1-ruffs-parser-and-tys-crates-pinned-to-one-commit)), salsa, rayon and rand included; `rand` through `proptest`, a dev-dependency [T8](testing.md#t8-property-tests-are-reproducible) requires; and `rand` 0.8 through `biodivine-lib-bdd` in `mentalc`, whose random generators `mentalc` never calls. What `model` and `mentalvm` ship holds none of the list.
-- **Why:** each listed crate solves a problem Mental doesn't have at a cost it can't afford (rmcp: 61 crates and mandatory tokio for a few tools; jsonschema: 64 crates). ty's tree is the price of resolving references with a real type checker, paid in one crate.
+- **Rule:** no `async fn` and none of: `tokio` or any async runtime, `salsa`, `comemo`, `rmcp`, `tree-sitter*`, `ruff_python_semantic`, `jsonschema`, `reqwest`, `mockall`, `expect-test`, `serde_yaml`, `rand`, `ahash`. What `model` and `mentalvm` ship holds none of them; elsewhere there are three exceptions:
+  - whatever the pinned ruff and ty crates pull into `extract` ([X1](extract.md#x1-ruffs-parser-and-tys-crates-pinned-to-one-commit)), salsa, rayon and rand among them;
+  - `rand` through `proptest`, a dev-dependency [T8](testing.md#t8-property-tests-are-reproducible) requires;
+  - `rand` 0.8 through `biodivine-lib-bdd` in `mentalc`, which never calls the random functions of `biodivine-lib-bdd` that use it.
+- **Why:** each listed crate solves a problem Mental doesn't have, at a cost it can't afford (rmcp: 61 crates and mandatory tokio for a few tools; jsonschema: 64 crates). ty's tree is the price of resolving references with a real type checker, paid in one crate.
 - **Enforced by:** reviewer.
 
 #### G17. Size limits
 
 - **Rule:** keep functions short and parameter lists small; split a function by job rather than pass a literal `bool` or `Option` to select behavior.
-- **Why:** small units are what one person can hold in their head.
+- **Why:** one person can hold a small unit in their head.
 - **Enforced by:** clippy pedantic `too_many_lines` (100 lines), `too_many_arguments` (7) and `fn_params_excessive_bools`; reviewer for literal arguments.
 
 #### G18. One lint configuration
 
-- **Rule:** lints are set once in the workspace `Cargo.toml` and `clippy.toml`; crate-specific lints are inner attributes at a crate root; a suppression is `#[expect(lint, reason = "...")]`, never `#[allow]`, with a row in the Exceptions table.
+- **Rule:** lints are set once, in the workspace `Cargo.toml` and `clippy.toml`. Crate-specific lints are inner attributes at a crate root. A suppression is `#[expect(lint, reason = "...")]`, never `#[allow]`, and has a row in the Exceptions table.
 - **Why:** one command checks everything, and a stale suppression fails.
 - **Enforced by:** CI `cargo clippy --all-targets --no-deps -- -D warnings` with `allow_attributes` and `allow_attributes_without_reason`; each crate's `tests/setup.rs`.
 
 #### G19. No non_exhaustive inside the workspace
 
 - **Rule:** no `#[non_exhaustive]` on any type.
-- **Why:** it is for published crates with outside users; inside one workspace it forces `_` arms and hides missing cases.
+- **Why:** it exists for published crates with outside users. Inside one workspace it forces `_` arms and hides missing cases.
 - **Enforced by:** reviewer.
 
 ### Style
 
 #### G20. Plain data and concrete signatures
 
-- **Rule:** a field is public unless an invariant protects it; there are no setters, and getters return borrows; settings travel as explicit parameters, never in long-lived state; functions across crate boundaries take concrete types, not generic parameters or `AsRef` polymorphism.
+- **Rule:** a field is public unless an invariant protects it. There are no setters, and getters return borrows. Settings travel as explicit parameters, never in long-lived state. Functions across crate boundaries take concrete types, never generic parameters or `AsRef` polymorphism.
 - **Why:** less code, local reasoning, and no monomorphization cost at crate edges.
 - **Enforced by:** reviewer.
 
 #### G21. Preconditions in types
 
-- **Rule:** express preconditions as types (`Id`, `Slug`, `Guard`) and parse outside input into them once, at the boundary; push branching up to the caller; inner code does not re-validate.
+- **Rule:** express preconditions as types (`Id`, `Slug`, `Guard`) and parse outside input into them once, at the boundary. Push branching up to the caller. Inner code does not re-validate.
 - **Why:** the compiler carries the proof, and each check exists once.
 - **Enforced by:** reviewer.
 
