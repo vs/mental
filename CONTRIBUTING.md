@@ -87,7 +87,7 @@ Conventional commits: `type(scope): description`.
 | mentalvm | unit, integration, end-to-end, contract |
 | mentaldbg | unit, integration, end-to-end, contract |
 
-Unit tests sit in a `tests.rs` beside the module they test (`#[cfg(test)] mod tests;`), and behavior through the public API in `<crate>/tests/*.rs`, one file per level or area ([T1](docs/guidelines/testing.md#t1-where-tests-live)); Cargo finds no test in a deeper folder of `tests/`.
+Unit tests sit in a `tests.rs` beside the module they test (`#[cfg(test)] mod tests;`), and behavior through the public API in `<crate>/tests/*.rs`, one file per level or area; Cargo finds no test in a deeper folder of `tests/`.
 
 A test that covers an acceptance check names its requirement id (e.g. `R1`) in its name, so each check in docs/alpha/specification.md traces to a test.
 

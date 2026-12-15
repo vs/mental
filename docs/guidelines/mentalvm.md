@@ -46,10 +46,12 @@ The public API, all pure except `cli`'s items:
 
 ## Dependency allowlist
 
+Why each crate is there is in the [dependency log](../alpha/dependencies.md#log).
+
 | Kind | Crates |
 |---|---|
 | workspace | `model` |
-| normal | `serde`, `serde_json` (the model's records, run files, reports), `clap` (derive), `anyhow` |
+| normal | `serde`, `serde_json`, `clap` (derive), `anyhow` |
 | dev | `insta`, `insta-cmd`, `proptest`, `tempfile` |
 
 No `rand`, no hashing crate, no persistent-collection crate (`im`, `rpds`).

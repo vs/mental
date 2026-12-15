@@ -31,11 +31,13 @@ The actions are `history`, `open`, `where`, `level`; the moves `next`, `step`, `
 
 ## Dependency allowlist
 
+Why each crate is there is in the [dependency log](../alpha/dependencies.md#log).
+
 | Kind | Crates |
 |---|---|
 | workspace | `mentalvm` (load, replay, step, levels and search, as a library); `model` (its IDs and level kinds) |
-| normal | `serde`, `serde_json` (the journal's entries, the results as JSON, MCP's messages); `schemars` (each action's input schema for MCP, added with the MCP server) |
-| normal, used by the binary | `clap` (derive: each action's arguments), `anyhow` (what failed and how to fix it) |
-| dev | `proptest` (the journal reader on any bytes, every entry's round trip), `tempfile` (temporary projects), `toml` (the crate graph test reads each member's `Cargo.toml`) |
+| normal | `serde`, `serde_json`, `schemars` |
+| normal, used by the binary | `clap` (derive), `anyhow` |
+| dev | `proptest`, `tempfile`, `toml` |
 
 There is no async runtime and no MCP crate ([G16](README.md#g16-banned-weight)): MCP is one JSON message a line over stdio. There is no `mentalc` dependency ([G1](README.md#g1-fixed-crate-graph)), and `tests/crate_graph.rs` checks that.

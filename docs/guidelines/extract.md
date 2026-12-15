@@ -48,10 +48,12 @@ A second language is a sibling of `python/` that emits the same `model` facts. S
 
 ## Dependency allowlist
 
+Why each crate is there is in the [dependency log](../alpha/dependencies.md#log).
+
 | Kind | Crates |
 |---|---|
 | workspace | `model` |
-| normal | `ruff_python_parser`, `ruff_python_ast`, `ruff_text_size`, ty's crates (`ty_project`, `ty_ide`, `ty_module_resolver`, `ty_python_core`, `ty_python_semantic`) and the ruff crates ty's API takes (`ruff_db`, `ruff_ranged_value`, `ruff_notebook`), all from one pinned commit of the ruff repository, bumped together; `serde` (pack rows); `toml` (`pyproject.toml`, `uv.lock`, pack files) |
+| normal | `ruff_python_parser`, `ruff_python_ast`, `ruff_text_size`, ty's crates (`ty_project`, `ty_ide`, `ty_module_resolver`, `ty_python_core`, `ty_python_semantic`) and the ruff crates ty's API takes (`ruff_db`, `ruff_ranged_value`, `ruff_notebook`), all from one pinned commit of the ruff repository, bumped together; `serde`; `toml` |
 | dev | `proptest`, `tempfile` |
 
 The ruff crates set the minimum Rust version (1.98 at commit `4228f4c`, ty 0.0.105), so the workspace toolchain follows ruff's.

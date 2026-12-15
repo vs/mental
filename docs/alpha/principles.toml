@@ -903,7 +903,7 @@ override = ""
 [[principles]]
 id = "fail-rather-than-degrade"
 title = "A partial result is an error"
-statement = "A missing input or key, an unknown field or format version, a cache miss offline and exhausted repairs end the command with an error naming the fix; no code path writes a partial model or falls back silently (G11, M9, M10, C11, C13)."
+statement = "A missing input or key, an unknown field or format version, a cache miss offline and exhausted repairs end the command with an error naming the fix; no code path writes a partial model or falls back silently (M9, M10, C11, C13)."
 rationale = "A degraded model is later read as complete (spec P9)."
 applies = ["always"]
 core = false

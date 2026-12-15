@@ -1,6 +1,6 @@
 # Testing playbook
 
-How Mental is tested, at a cost a one-person project can carry. Crate-specific tests are in each crate's file: [model](model.md), [extract](extract.md), [mentalc](mentalc.md), [mentalvm](mentalvm.md), [mentaldbg](mentaldbg.md). Snapshots use insta (inline snapshots, `insta_cmd` for the CLI), and expect-test is never added beside it.
+How Mental is tested, at a cost a one-person project can carry, beyond what [CONTRIBUTING.md](../../CONTRIBUTING.md#testing) and the principles already ask (where tests live, and a failing test first for a fix). Crate-specific tests are in each crate's file: [model](model.md), [extract](extract.md), [mentalc](mentalc.md), [mentalvm](mentalvm.md), [mentaldbg](mentaldbg.md). Snapshots use insta (inline snapshots, `insta_cmd` for the CLI), and expect-test is never added beside it.
 
 ## Test layers
 
@@ -17,12 +17,6 @@ How Mental is tested, at a cost a one-person project can carry. Crate-specific t
 Each module with tests has one `#[track_caller] fn check`, or one per output it renders. Only the helper knows the API under test, so an API change touches one function instead of a hundred tests. The expected output, usually an inline snapshot, stays in the test because insta ties each inline snapshot to where its macro is written.
 
 ## Rules
-
-### T1. Where tests live
-
-- **Rule:** unit tests live in a `tests.rs` beside their module (`#[cfg(test)] mod tests;`), never in an inline `mod tests { ... }` block. Public behavior is tested in `<crate>/tests/`.
-- **Why:** one obvious place to look, and production files stay short.
-- **Enforced by:** reviewer.
 
 ### T2. One check helper per module
 
@@ -90,15 +84,9 @@ Each module with tests has one `#[track_caller] fn check`, or one per output it 
 - **Why:** off-by-one bugs live at limits, and caps turn a hang into a fast failure.
 - **Enforced by:** reviewer.
 
-### T14. A fix starts with a failing test
-
-- **Rule:** a bug fix adds, in the same change, a test that fails without the fix.
-- **Why:** a bug is not fixed until a test shows it.
-- **Enforced by:** reviewer.
-
 ### T15. Invariants are asserted in the code
 
-- **Rule:** internal invariants are `assert!` or `.expect("<the invariant>")`, placed where data crosses a boundary (before writing and after reading). No soft assertions, no `catch_unwind`, no panic hook. A branch no test can reach is deleted or replaced by an assertion.
+- **Rule:** internal invariants are `assert!` or `.expect("<the invariant>")`, placed where data crosses a boundary (before writing and after reading). No soft assertions, no `catch_unwind`, no panic hook.
 - **Why:** assertions multiply what tests find. Soft assertions suit long-running servers, and these are batch tools.
 - **Enforced by:** reviewer; tests run on a debug build.
 
@@ -116,7 +104,7 @@ Each module with tests has one `#[track_caller] fn check`, or one per output it 
 
 ### T18. Deterministic and hermetic
 
-- **Rule:** tests never read the clock, the network or a real LLM, and time-dependent code takes `now` as a parameter. Each crate has a test that produces its main output twice and requires identical bytes. CI has no API key and no network beyond fetching crates. Tests that need the report-jobs environment made with `uv` run only under `RUN_SLOW_TESTS`, and the one that calls a real LLM only under `RUN_LLM_TESTS`.
+- **Rule:** tests never read the clock, the network or a real LLM, and time-dependent code takes `now` as a parameter. Each crate has a test that produces its main output twice and requires identical bytes. CI has no API key and no network beyond fetching crates.
 - **Why:** a flaky test breaks trust in every other.
 - **Enforced by:** determinism tests; reviewer.
 

@@ -6,8 +6,8 @@ Rules for the code of each Rust crate in Mental. Each rule has a **Rule** (what 
 
 | File | Covers |
 |---|---|
-| [README.md](README.md) | the workspace, cross-cutting rules G1-G21, project principles |
-| [testing.md](testing.md) | layers, check helpers, fixtures, snapshots, properties, faults, coverage, determinism, speed (T1-T21) |
+| [README.md](README.md) | the workspace and the cross-cutting rules G1-G21 |
+| [testing.md](testing.md) | layers, check helpers, fixtures, snapshots, properties, faults, coverage, determinism, speed (T2-T21) |
 | [model.md](model.md) | record types, IDs, canonical JSONL, guards, diagnostics (M1-M24) |
 | [extract.md](extract.md) | build files and Python to facts, packs, control flow, fixtures (X1-X22) |
 | [mentalc.md](mentalc.md) | the compiler: pipeline, LLM tasks, backends, cache, ledger, CLI (C1-C25) |
@@ -31,19 +31,7 @@ model <- mentalvm <- mentaldbg    mentalc and mentalvm never depend on each othe
 model <- mentaldbg
 ```
 
-**I/O edges.** Only these files touch the file system, processes, network, environment, clock or stdio ([G4](#g4-io-and-ambient-inputs-only-at-named-edges)):
-
-| Crate | Edge files |
-|---|---|
-| `model` | none |
-| `extract` | none of its own; ty reads the project roots and the environment, read-only, inside `extract/src/python/resolve/` |
-| `mentalc` | `main.rs`, `repo.rs`, `store.rs`, `cache.rs`, `ledger.rs`, `backend/api.rs`, `backend/agent_cli.rs`, `backend/replay.rs`, and the build script `build.rs` with the `source.rs` it compiles; `cli.rs` writes only to the `out` it is given |
-| `mentalvm` | `main.rs`, `cli.rs` |
-| `mentaldbg` | `main.rs`, `cli.rs` |
-
-Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O for temporary directories and fixture files.
-
-**Exceptions.** A check that is wrong in one place gets a row in the Exceptions table of [CONTRIBUTING.md](../../CONTRIBUTING.md#exceptions) naming the path, the rule and why. The code suppresses it with `#[expect(lint, reason = "...")]`.
+**I/O edges.** Only the files with a `clippy::disallowed_methods` row in the [Exceptions table](../../CONTRIBUTING.md#exceptions) touch the file system, processes, network, environment, clock or stdio ([G4](#g4-io-and-ambient-inputs-only-at-named-edges)). `model` has none. `extract` has none of its own: ty reads the project roots and the environment, read-only, inside `extract/src/python/resolve/`.
 
 ## Cross-cutting rules
 
@@ -71,7 +59,7 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O for
 
 #### G4. I/O and ambient inputs only at named edges
 
-- **Rule:** only the edge files listed above call the file system, processes, network, environment, clock, threads or stdio. A new edge is a new row in that list.
+- **Rule:** only the edge files call the file system, processes, network, environment, clock, threads or stdio. A new edge is a new row in the Exceptions table.
 - **Why:** pure code is reproducible and testable from a string fixture.
 - **Enforced by:** reviewer. No `disallowed-methods` list is configured in `clippy.toml`.
 
@@ -105,7 +93,7 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O for
 
 #### G9. Errors by layer
 
-- **Rule:** a library returns its own hand-written error enum. A binary adds `anyhow` context to each error saying what failed and how to fix it. Messages start lowercase and end without a period. `unwrap` appears only in tests, and `expect` only for an invariant it names.
+- **Rule:** the stack rule `rust:errors-with-context` in [CLAUDE.md](../../CLAUDE.md#stack-rules), with three additions: a binary adds its context with `anyhow`, messages start lowercase and end without a period, and `unwrap` appears only in tests.
 - **Why:** an error reads as a chain of causes and tells the user what to do next.
 - **Enforced by:** clippy `unwrap_used`; reviewer.
 
@@ -115,18 +103,9 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O for
 - **Why:** `mentalvm` and `mentaldbg` read `diagnostics.jsonl`, and one format per direction is enough.
 - **Enforced by:** the exhaustive `match` on `Code` under `#![deny(clippy::wildcard_enum_match_arm)]`; reviewer.
 
-#### G11. Fail rather than degrade
-
-- **Rule:** a missing input or key, an unknown field or format version, a cache miss offline and exhausted repairs each end the command with an error that says how to fix it. No code path writes a partial model or falls back silently.
-- **Why:** a degraded model is later read as complete.
-- **Enforced by:** one test per failure path ([T12](testing.md#t12-inject-faults-through-seams-that-already-exist)); reviewer.
-
 #### G12. Exit codes and a thin main
 
-- **Rule:** `main.rs` only reads its ambient inputs, calls the library, and writes the error chain to stderr. A broken pipe exits quietly. Otherwise a binary exits with:
-  - 0 on success;
-  - 1 when the command ran and found error-level problems (failed checks, repairs exhausted, a violation found by search);
-  - 2 when the tool itself failed (I/O, a backend, an offline cache miss, bad usage).
+- **Rule:** `main.rs` only reads its ambient inputs, calls the library, and writes the error chain to stderr. A broken pipe exits quietly. Otherwise a binary exits with the codes of [specification 4.1](../specification.md#41-commands-and-exit-codes): 0 on success, 1 for error-level problems found, 2 when the tool itself failed.
 - **Why:** scripts and agents branch on exit codes, and the library stays testable without a subprocess.
 - **Enforced by:** `insta_cmd` snapshots record every exit code; the broken-pipe tests in `mentalc/tests/run.rs` and `mentalvm/tests/cli.rs`; reviewer.
 
@@ -148,7 +127,7 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O for
 
 #### G15. Every dependency justified once
 
-- **Rule:** each dependency appears once in `[workspace.dependencies]`, with a comment above it saying why. Members name it as `foo.workspace = true`. Each crate uses only its allowlist (in its guideline file). A new crate, transitive ones included, is a reviewed change.
+- **Rule:** each dependency is declared as the stack rule `rust:cargo-for-dependencies` in [CLAUDE.md](../../CLAUDE.md#stack-rules) says, with a comment above it saying why, and logged in [dependencies](../alpha/dependencies.md). Each crate uses only its allowlist (in its guideline file). A new crate, transitive ones included, is a reviewed change.
 - **Why:** shorter compile times, fewer things to break, and a codebase one person can own.
 - **Enforced by:** `cargo machete`; reviewer.
 
@@ -189,23 +168,10 @@ Test code (`tests/`, `tests.rs`, `mentaldbg/src/fixture.rs`) may also do I/O for
 
 #### G21. Preconditions in types
 
-- **Rule:** express preconditions as types (`Id`, `Slug`, `Guard`) and parse outside input into them once, at the boundary. Push branching up to the caller. Inner code does not re-validate.
+- **Rule:** the principle "Validate at the edges, trust the inside" in [CLAUDE.md](../../CLAUDE.md#principles), with preconditions expressed as types (`Id`, `Slug`, `Guard`) and branching pushed up to the caller.
 - **Why:** the compiler carries the proof, and each check exists once.
 - **Enforced by:** reviewer.
 
 ## Project principles
 
-[`docs/alpha/principles.toml`](../alpha/principles.toml) registers eight project principles taken from these rules, for alpha's reviewer; two more are alpha's own.
-
-| Principle id | Title | Carries |
-|---|---|---|
-| `fixed-crate-graph` | Five crates, one direction | G1, G2 |
-| `pure-core` (alpha) | Logic in the middle, side effects at the edges | G4, G5, C2, C4, X5, V1, V16 |
-| `deterministic-output` | Same inputs, same bytes | G6, G7, G8, M7, X16, V6, T18 |
-| `fail-rather-than-degrade` | A partial result is an error | G11, M9, M10, C11, C13 |
-| `no-bloat` | Every line and crate earns its place | G3, G15, G16, G17, M20, X17, V18 |
-| `one-canonical-form` | One text form per identity | M1, M2, M3, M7 |
-| `extractors-never-guess` | Unknown is recorded, never guessed or dropped | X7, X8, X9 |
-| `one-judge-for-every-backend` | Every LLM answer passes the same checks | C4, C9, C11 |
-| `semantics-stay-in-the-step` | Reductions live in strategies, never in the step | V3, V5 |
-| `exhaustive-testing` (alpha) | Exhaustive testing | T1-T21 |
+[`docs/alpha/principles.toml`](../alpha/principles.toml) holds the project principles alpha's reviewer checks. Each of the project's own names the rules here that carry it.

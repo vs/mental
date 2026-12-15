@@ -48,14 +48,14 @@ mentalc/
 
 Stages 1 to 3 and the static checks come from `extract` ([M12](model.md#m12-checking-is-one-pure-pass-that-never-stops-early)). `build.rs` returns the model files as bytes and writes nothing; `repo.rs` writes them to `.mental/model/`.
 
-The CLI is `mentalc build [--json] [--llm agent-cli|agent|api|replay=<file>] [--offline]` (`agent-cli` by default), `mentalc task next [--json]` and `mentalc task submit <task> [--json]`.
-
 ## Dependency allowlist
+
+Why each crate is there is in the [dependency log](../alpha/dependencies.md#log).
 
 | Kind | Crates |
 |---|---|
 | workspace | `model`, `extract` |
-| normal | `serde`, `serde_json`, `blake3` (cache keys, prompt hashes, a pack's generator hash and digest), `clap` (derive), `anyhow` (errors with context), `biodivine-lib-bdd` (the reach conditions of [M18](model.md#m18-reach-conditions-as-bdds)), `ureq` (blocking HTTP with rustls, the `api` backend), `schemars` (answer schemas), `tempfile` (atomic writes; the `agent-cli` backend's empty folder and stdio files) |
+| normal | `serde`, `serde_json`, `blake3`, `clap` (derive), `anyhow`, `biodivine-lib-bdd`, `ureq` (with `rustls` only), `schemars`, `tempfile` |
 | build | `blake3` |
 | dev | `insta` (with `json`, `filters`), `insta-cmd`, `proptest` |
 

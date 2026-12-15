@@ -36,10 +36,12 @@ Unit tests sit beside each module (`id/tests.rs`, `guard/tests.rs`, ...).
 
 ## Dependency allowlist
 
+Why each crate is there is in the [dependency log](../alpha/dependencies.md#log).
+
 | Kind | Crates |
 |---|---|
 | normal | `serde` (with `derive`), `serde_json` |
-| dev | `insta` (without its default terminal colors), `proptest` (without its default features, which fork a process for each case) |
+| dev | `insta` (without its default terminal colors), `proptest` (without its default features) |
 
 Its error types (`IdError`, `GuardError`, `ReadError`) implement `Display` and `std::error::Error` by hand ([G9](README.md#g9-errors-by-layer)).
 
