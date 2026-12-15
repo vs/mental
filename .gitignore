@@ -27,3 +27,17 @@ extract/**/coverage.xml
 mentalc/**/coverage.xml
 mentalvm/**/coverage.xml
 mentaldbg/**/coverage.xml
+
+# JetBrains IDEs: per-user files; the shared project files stay tracked
+.idea/**/workspace.xml
+.idea/**/tasks.xml
+.idea/**/usage.statistics.xml
+.idea/**/dictionaries
+.idea/**/shelf
+.idea/**/httpRequests
+.idea/**/dataSources/
+.idea/**/dataSources.ids
+.idea/**/dataSources.local.xml
+.idea/**/sonarlint/
+.idea/caches/
+*.iws
