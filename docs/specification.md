@@ -79,14 +79,9 @@ Sections 1 to 4 are below. Sections 5 to 15 have one file each in [specification
 
 **Status: Built.**
 
-| Tool | One job | Reads | Writes | Never |
-|---|---|---|---|---|
-| **`mentalc`** | compile | a repository, packs, answers from an LLM backend | the model, diagnostics, the call ledger | runs the model |
-| **`mentalvm`** | interpret | a model and a run file (bounds, binding, schedule) | run files, among them witnesses, in `.mental/runs/` | reads source code |
-| **`mentaldbg`** | debug | a model and run files | the session journal `.mental/session.jsonl` and saved run files | changes the model |
+`mentalc` compiles, `mentalvm` interprets and `mentaldbg` debugs. What each reads and writes is in the [responsibilities](alpha/specification.md#responsibilities), and the crates they are built from depend on each other only as the principle `fixed-crate-graph` in [principles.toml](alpha/principles.toml) allows.
 
-- The tools talk through files in a specified format ([7.5](specification/07-model.md#75-storage)), so each can be built and tested alone.
-- All three are written in Rust in one workspace. `mentalc` and `mentalvm` never depend on each other. `mentaldbg` steps runs through `mentalvm` as a library (`model <- mentaldbg`, `mentalvm <- mentaldbg`) and never depends on `mentalc`.
+- The tools talk through files in a specified format ([7.5](specification/07-model.md#75-storage)), so each can be built and tested alone. `mentalc` never runs the model, `mentalvm` never reads source code, and `mentaldbg` never changes the model.
 - Checks that need a run belong to `mentalvm`. `mentalc` runs only static checks and writes them to `diagnostics.jsonl`. `mentalvm check` runs the ones that need the interpreter, prints what it finds and exits 1 on an error; it writes no diagnostics file.
 - The LLM is a compiler setting. By default the user's own coding agent answers `mentalc`'s tasks, run headless by `mentalc` with a fresh context for each call ([9.3](specification/09-llm.md#93-llm-backends)).
 - The product is published as `mentalvm` (owner choice, 2026-11-26), at `mentalvm.dev`, `mentalvm.app` or `mentalvm.ai`; the domain is not settled. "Mental" names the product family (Mental for Claude Code, Mental for Codex, Mental Desktop) and the project in these docs; `mentalc` and `mentaldbg` are its tools.

@@ -18,15 +18,15 @@
 
 **Status: Built.** Each milestone ended with something checkable on report-jobs. The hand-written **reference model** of report-jobs, in `examples/report-jobs/model/`, grew with them. Before writing its code, each milestone wrote by hand the records of the kinds it was first to produce, and its acceptance test compares the build against everything written so far.
 
-| # | Milestone | Done when | LLM | Done |
+| # | Milestone | Acceptance | LLM | Done |
 |---|---|---|---|---|
-| 1 | **Resolve a simple project:** the workspace, IDs, diagnostics, canonical JSONL, stage 1; sites resolved with ty | one build unit with a pin per package in `uv.lock`; with no environment, that gap and its fix; with one, every site has the reference's outcome and the write receivers resolve to `Report`; a missing module fails the build and names the fix | no | 2026-11-23 |
-| 2 | **Facts:** packs, obligations, effects, state variables, entry points, the gate | 6 entry points (2 routes, 2 tasks, 1 schedule, 1 command), 2 state variables, every branch listed, `WEBHOOK_URL` reported as an optional configuration read; the same facts written by hand for report-jobs-java | no | 2026-12-04 |
-| 3 | **Mechanical model:** stage 3 records, moves with verdicts, the static checks | the four findings of report-jobs predicted with no LLM and no interpreter | no | 2026-12-08 |
-| 4 | **LLM:** the task protocol, the four backends, ledger, cache, the vocabulary, name and summarize tasks | every port has a named summary that passes coverage, guard algebra and summary agreement | yes | 2026-12-09 |
-| 5 | **Run:** stage 5, load; `mentalvm` with concrete runs, search, replay, the minimizer | search finds the duplicate claim and the lost update, each with a minimized witness; after the claim fix only the lost update remains, after both fixes a fresh search is clean | no | 2026-12-11 |
-| 6 | **Levels:** step classes, the step map, the step, charter and group tasks, the map check | the map check passes; the duplicate-claim witness replayed at the goal level shows the client's request delivered twice and fails the run check at the outcome level, with its cause at the move level | names, group | 2026-12-12 |
-| 7 | **Debugger:** the session journal, the terminal debugger, the MCP server with `task_next` and `task_submit` | a person and an agent step the witness together | no | 2026-12-13 |
+| 1 | **Resolve a simple project:** the workspace, IDs, diagnostics, canonical JSONL, stage 1; sites resolved with ty | [R1](../alpha/specification.md#requirements) | no | 2026-11-23 |
+| 2 | **Facts:** packs, obligations, effects, state variables, entry points, the gate | [R3](../alpha/specification.md#requirements), with the same facts written by hand for report-jobs-java | no | 2026-12-04 |
+| 3 | **Mechanical model:** stage 3 records, moves with verdicts, the static checks | [R4](../alpha/specification.md#requirements) | no | 2026-12-08 |
+| 4 | **LLM:** the task protocol, the four backends, ledger, cache, the vocabulary, name and summarize tasks | [R5](../alpha/specification.md#requirements) | yes | 2026-12-09 |
+| 5 | **Run:** stage 5, load; `mentalvm` with concrete runs, search, replay, the minimizer | [R6](../alpha/specification.md#requirements), with each witness minimized | no | 2026-12-11 |
+| 6 | **Levels:** step classes, the step map, the step, charter and group tasks, the map check | [R7](../alpha/specification.md#requirements) | names, group | 2026-12-12 |
+| 7 | **Debugger:** the session journal, the terminal debugger, the MCP server with `task_next` and `task_submit` | [R8](../alpha/specification.md#requirements) | no | 2026-12-13 |
 
 ## 14.3 What to measure along the way
 
