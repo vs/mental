@@ -304,7 +304,7 @@ Terms:
 
 | # | Finding | Consequence for the design |
 |---|---|---|
-| **F-V1** | 144,234 paths in 18.6 s at 9 MB peak cut 398,678 goal and 1,029,832 activation instances, none outside the classes `mentalc` derived; no path ended in a violation. 11,726 activations were still open where the turn bound cut their path, counted apart. Without the duplicate: 380 paths, 1,105 goal and 1,964 activation instances, 24 open, same result. | The static classes equal the cut ones on report-jobs under these bounds: the map's static classes miss no behavior a run shows. |
+| **F-V1** | 144,234 paths in 18.6 s at 9 MB peak cut 398,678 goal and 1,029,832 activation instances, none outside the classes `mentalc` derived; no path ended in a violation. 11,726 activations were still open where the turn bound cut their path, counted apart. Without the duplicate: 380 paths, 1,105 goal and 1,964 activation instances, 24 open, same result. | Every instance cut from a run falls in a static class on report-jobs under these bounds: the map's static classes miss no behavior a run shows. |
 | **F-V2** | One class is reached by no path: `command-retry-callee-s-commit`, the operator's retry that commits. The operator reads the report by an argument no run binds to a row, so the retry refuses on both branches. | A limit of the model, not the bounds. |
 
 ## U. Unresolved references and dependencies
