@@ -224,8 +224,8 @@ fn member(name: &str) -> Written {
     })
 }
 
-/// The stage 3 records below are those of the milestone 3 sample
-/// (`docs/plans/milestone-3-sample.md`), with its shortened IDs written out.
+/// The stage 3 records below are those of report-jobs' reference model
+/// (`examples/report-jobs/model/`).
 #[test]
 fn entities_of_report_jobs() {
     let service = |name: &str| Entity {

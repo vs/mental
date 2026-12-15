@@ -517,9 +517,7 @@
       },
       {
         "paths": [
-          "mentalc/src/cli.rs",
-          "mentalc/src/mcp.rs",
-          "mentalc/src/config.rs"
+          "mentalc/src/cli.rs"
         ],
         "docs": [
           "docs/specification.md",
@@ -642,10 +640,7 @@
       "mentalc",
       "mentalvm",
       "mentaldbg",
-      "viewer",
       "spec",
-      "research",
-      "plans",
       "guidelines",
       "examples",
       "resolution",
@@ -1005,7 +1000,6 @@
   },
   "not_code": [
     "examples",
-    "docs/research/*/experiments",
     "extract/tests/fixtures",
     "extract/tests/data"
   ],
