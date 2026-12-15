@@ -1,6 +1,6 @@
 # `mentaldbg`: guidelines
 
-**Status: Built with milestone 7** ([feature spec](../alpha/features/2026-12-12-milestone-7-debugger/specification.md)). The cross-cutting rules in [README.md](README.md) and [testing.md](testing.md) apply too.
+The cross-cutting rules in [README.md](README.md) and [testing.md](testing.md) apply too.
 
 ## One job
 
@@ -27,7 +27,7 @@ mentaldbg/
                     console/ (a terminal and an MCP server the tests drive)
 ```
 
-The layout follows the feature spec's "Where the code goes", milestone 7 built it all: `journal.rs`, `session.rs`, `index.rs`, `command.rs`, `mcp.rs`, `cli.rs` and `main.rs`, with the actions `history`, `open`, `where`, `level`, the moves (`next`, `step`, `finish`, their `back-` forms and `goto`), navigation (`cd`, `ls`, `show`), breakpoints (`break`, `breaks`, `delete`, `continue`, `back-continue`), `state`, flipping (`choices`, `choose`, `flip`), running, searching and saving (`run`, `search`, `save`), and notes (`note`, `notes`), served over MCP by `mentaldbg mcp` with `mentalc`'s task tools (`task_next`, `task_submit`) and at the terminal, `mentaldbg` alone, whose poller reads the journal without the lock; and `fixture.rs`, the unit tests' corpus models.
+The actions: `history`, `open`, `where`, `level`; the moves `next`, `step`, `finish`, their `back-` forms and `goto`; `cd`, `ls`, `show`; breakpoints `break`, `breaks`, `delete`, `continue`, `back-continue`; `state`; `choices`, `choose`, `flip`; `run`, `search`, `save`; `note`, `notes`. `mentaldbg mcp` serves them over MCP with `mentalc`'s task tools `task_next` and `task_submit` ([C16](mentalc.md#c16-a-hand-written-synchronous-dual-era-mcp-server)); `mentaldbg` alone is the terminal, whose poller reads the journal without the lock.
 
 ## Dependency allowlist
 
