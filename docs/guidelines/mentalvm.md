@@ -38,7 +38,7 @@ The public API, all pure except `cli`'s items:
 - search: `explore`, `explore_from`, `offered`, `Bounds`, `Counts`, `OutcomeKind`, `Report`, `Violation`;
 - replay: `run`, `Replayed`, `Verdict`; minimizer: `reproduce`, `MinimizeError`;
 - levels: `levels`, `instances`, `instance_line`, `transitions`, `Instance`, `Transition`;
-- run files: `RunFile`, `RunFileError`, `RunResult`, `from_json`, `to_json`, `model_hash`, `witness_file_name`;
+- run files: `RunFile`, `RunFileError`, `RunResult`, `from_json`, `to_json`, `model_hash`, `is_model_hash`, `witness_file_name`;
 - trace: `Event`, `Step`, `ending`, `render`; load: `load`, `FILES`, `LoadError`, `ModelFiles`, `Program`;
 - cli: `Cli`, `Command`, `Status`, `execute`, `read_model`, `witnesses`.
 
@@ -51,10 +51,10 @@ Why each crate is there is in the [dependency log](../alpha/dependencies.md#log)
 | Kind | Crates |
 |---|---|
 | workspace | `model` |
-| normal | `serde`, `serde_json`, `clap` (derive), `anyhow` |
+| normal | `serde`, `serde_json`, `clap` (derive), `anyhow`, `blake3` ([G7](README.md#g7-stable-hashes)) |
 | dev | `insta`, `insta-cmd`, `proptest`, `tempfile` |
 
-No `rand`, no hashing crate, no persistent-collection crate (`im`, `rpds`).
+No `rand`, no persistent-collection crate (`im`, `rpds`).
 
 ## Rules
 

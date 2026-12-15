@@ -50,7 +50,8 @@ tempfile = "3.27.0"
 toml = { version = "1.2.1", default-features = false, features = ["std", "serde", "parse"] }
 # The one hash of the workspace (G7): the generator hash of a pack, over its
 # declaration and the source `mentalc` is built from; a pack's digest; the
-# key of a cached LLM answer and of a task template (mentalc).
+# key of a cached LLM answer and of a task template (mentalc); a run file's
+# model hash and a witness file name's suffix (mentalvm).
 blake3 = "1.8.9"
 # Reduced ordered BDDs over a behavior's predicates: the reach conditions
 # that stage 4's summary checks compare guards with (mentalc).
@@ -103,6 +104,11 @@ todo = "warn"
 # A suppression is `#[expect(lint, reason = "…")]`, which fails once it's stale.
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
+# G12: only `main` prints an error and sets the exit code, and only the
+# CLI edges write to stdout.
+print_stdout = "warn"
+print_stderr = "warn"
+exit = "warn"
 
 # Every dependency, ty's crates and proptest included, is built optimized in
 # the dev and test profiles, so a resolver test stays within its 1 s budget;

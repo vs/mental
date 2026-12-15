@@ -1,5 +1,9 @@
 //! The failure paths of `run`, each forced on a real temporary directory or
 //! a failing output, as the CLI cannot reach them reliably.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::fs;
 use std::io::{self, Write};

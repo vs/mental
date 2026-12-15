@@ -3,6 +3,11 @@
 //! terminal, in the current directory; exits 1 when a move lands on the
 //! step that ends the run in a violation or a `continue` no breakpoint
 //! stopped, and reports a failure of the tool itself with exit code 2.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: stdin, stdout and the current directory"
+)]
+#![expect(clippy::print_stderr, reason = "G12: main prints the error chain")]
 
 use std::io;
 use std::process::ExitCode;

@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 use std::time::{Duration, Instant};
 
 use mental_model::{Id, Written};

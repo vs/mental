@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 use std::fs::{self, File};
 
 use clap::CommandFactory;
@@ -109,7 +113,7 @@ fn a_run_too_deep_to_read_back_is_refused() {
     let (program, opened) = claim();
     let activation = chained(first_move(&opened), 50);
     let session = fold(&program, vec![next(&[], By::Person, Action::Open(opened))]).unwrap();
-    let mut saved = session.run.unwrap().saved(String::new());
+    let mut saved = session.run.unwrap().saved("0".repeat(64));
     saved.schedule = vec![Choice::Sched(Sched::Move(activation))];
 
     let error = readable_json(&saved).unwrap_err();

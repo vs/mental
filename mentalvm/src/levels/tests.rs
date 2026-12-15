@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 use mental_model::{Change, EdgeWhen, TransitionFrom, Written};
 
 use crate::load::tests::report_jobs;

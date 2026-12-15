@@ -36,7 +36,7 @@ Rules:
 - Slugs carry no counters and no positions; a collision is resolved by adding another code name. The exceptions are counted within a group: reference sites and obligations ([6.1](06-sites.md#61-parse-and-list-sites), [6.5](06-facts.md#65-facts)); the predicates of two filters of one read whose texts give one slug, counted as obligations are; and the slugs stage 3 takes from sites and obligations, which keep their counters ([8.3](08-mechanical-model.md#83-records)).
 - An ID has one canonical text form. A non-canonical ID is rejected, never normalized. Stored references are always full IDs.
 - An ID gives its parent (the ID without its last segment) and its kind (the prefix of that segment). A system has neither. An entity directly under the system is its slug alone, with no prefix, as `reports/worker`; every segment below the second has a prefix.
-- Every ID is unique across the model.
+- Every ID is unique across the model; a repeat is the error `duplicate-id` ([8.2](08-mechanical-model.md#82-static-checks)).
 - **A move is identified** by its function and the order of its closing site in that function, never by a line number (F-L9).
 
 **Stage 3's slugs come from code names alone** (owner choice, 2026-12-08). Names an LLM gives, such as the claim's `n:claim` or a `machine:lifecycle`, are display names that stage 4 adds without changing an ID. Each stage 3 slug comes from a name the code or a fact already has ([8.3](08-mechanical-model.md#83-records)):

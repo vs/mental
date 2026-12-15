@@ -9,6 +9,10 @@
 //! which `uv sync` makes, so these tests run when `RUN_SLOW_TESTS` is set
 //! (CONTRIBUTING.md, Exceptions). One search of report-jobs takes about
 //! 10 GB, so the tests take turns.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::fs;
 use std::os::unix::fs::symlink;

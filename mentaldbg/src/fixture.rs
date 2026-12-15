@@ -1,6 +1,10 @@
 //! Models of `mentalvm`'s corpus and their witnesses, the claim model's
 //! `DONE->RUNNING` one first, and the report-jobs example's model, for the
 //! unit tests.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "compiled only for unit tests: reads mentalvm's corpus models"
+)]
 
 use std::collections::BTreeMap;
 use std::fs;

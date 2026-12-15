@@ -2,6 +2,10 @@
 //! reference: what it derives equals the stage 3 records written beside
 //! them, without the names and summaries stage 4 gives them, byte for
 //! byte. Java's facts feed the same code as Python's.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::BTreeMap;
 use std::fs;

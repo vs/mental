@@ -1,6 +1,10 @@
 //! The `api` backend against a stand-in for the Anthropic API: a local
 //! listener that records each request and answers it from a script, so no
 //! test spends a token or reaches the network.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};

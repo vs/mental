@@ -180,7 +180,7 @@ fn run_file() -> impl Strategy<Value = RunFile> {
         Just(RunResult::Normal),
     ];
     let schedule = proptest::collection::vec(choice(), 0..4);
-    (any::<String>(), bounds(), schedule, result).prop_map(|(model, bounds, schedule, result)| {
+    ("[0-9a-f]{64}", bounds(), schedule, result).prop_map(|(model, bounds, schedule, result)| {
         RunFile {
             model,
             bounds,
@@ -190,6 +190,12 @@ fn run_file() -> impl Strategy<Value = RunFile> {
         }
     })
 }
+
+/// A model hash in the form [`model_hash`] gives.
+const MODEL: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// A model hash an older mentalvm wrote: 16 digits of FNV-1a.
+const OLD_MODEL: &str = "0123456789abcdef";
 
 const CLIENT: &str = "t/actor:client";
 const ADD: &str = "t/api/port:add";
@@ -217,7 +223,7 @@ fn sample() -> RunFile {
         },
     };
     RunFile {
-        model: "0123456789abcdef".to_owned(),
+        model: MODEL.to_owned(),
         bounds: Bounds::acceptance(),
         binding: BTreeMap::new(),
         schedule: vec![
@@ -249,14 +255,33 @@ fn empty_model() -> ModelFiles {
 }
 
 #[test]
-fn fnv1a_gives_the_published_answers() {
-    assert_eq!(format!("{:016x}", fnv1a(b"")), "cbf29ce484222325");
-    assert_eq!(format!("{:016x}", fnv1a(b"a")), "af63dc4c8601ec8c");
+fn model_hash_of_a_known_model_stays_put() {
+    let hash = model_hash(&empty_model());
+
+    assert_eq!(hash.len(), 64);
+    insta::assert_snapshot!(hash, @"30fe823da7666c6ed628902f6db30dffc3aaf011d603648df3458332316b886e");
 }
 
 #[test]
-fn model_hash_of_a_known_model_stays_put() {
-    insta::assert_snapshot!(model_hash(&empty_model()), @"2e8fe49e808e6ea7");
+fn the_model_hash_is_blake3_over_the_framed_files() {
+    let files = ModelFiles(
+        [(FILES[0], "ab"), (FILES[2], "c")]
+            .map(|(file, text)| (file.to_owned(), text.to_owned()))
+            .into(),
+    );
+    let mut framed = Vec::new();
+    for &file in FILES {
+        match files.0.get(file) {
+            Some(text) => {
+                framed.push(1);
+                framed.extend_from_slice(&(text.len() as u64).to_le_bytes());
+                framed.extend_from_slice(text.as_bytes());
+            }
+            None => framed.push(0),
+        }
+    }
+
+    assert_eq!(model_hash(&files), blake3::hash(&framed).to_hex().as_str());
 }
 
 #[test]
@@ -289,7 +314,7 @@ fn model_hash_changes_with_each_file_of_the_model_only() {
 fn a_run_file_reads_as_written() {
     insta::assert_snapshot!(to_json(&sample()), @r#"
     {
-      "model": "0123456789abcdef",
+      "model": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "bounds": {
         "requests": 1,
         "schedule_firings": 1,
@@ -373,7 +398,7 @@ fn a_run_file_reads_as_written() {
 #[test]
 fn from_json_keeps_a_model_hash_other_than_the_model_s_for_the_caller_to_report() {
     let mut run = sample();
-    run.model = "ffffffffffffffff".to_owned();
+    run.model = "f".repeat(64);
 
     let read = from_json(&to_json(&run)).unwrap();
 
@@ -515,13 +540,94 @@ fn witness_file_name_reads_as_the_identity() {
     }));
 
     insta::assert_snapshot!(names.join("\n"), @"
-    illegal-write--status--none--pending--add--8155ca35efc14b05.json
-    model-gap--44411e4fb49f07e1.json
-    deadlock--96e7094a65d03ab0.json
-    illegal-write--b5d6a7984c03c349.json
-    zero-time-cycle--928b396b5d4da176.json
-    illegal-write--status--any--add--c1c920f989012982.json
+    illegal-write--status--none--pending--add--0b173e5885dad987.json
+    model-gap--acd5a1d27b2956c6.json
+    deadlock--ddff6699b83009c4.json
+    illegal-write--0f75f912e76b8dcc.json
+    zero-time-cycle--b754976d541d7803.json
+    illegal-write--status--any--add--708e85398fbb39d0.json
     ");
+}
+
+#[test]
+fn a_run_file_with_an_old_model_hash_is_refused() {
+    let valid = to_json(&sample());
+    let upper = MODEL.to_ascii_uppercase();
+    let (short, long) = (&MODEL[..63], format!("{MODEL}0"));
+    for model in [OLD_MODEL, short, &long, &upper, ""] {
+        let old = valid.replacen(MODEL, model, 1);
+
+        let error = from_json(&old).unwrap_err();
+
+        assert_eq!(error.line, 2, "{error}");
+        assert_eq!(
+            error.problem,
+            format!(
+                "the model hash `{model}` is not 64 hex digits: the file was written by an older \
+                 mentalvm"
+            )
+        );
+        assert!(error.to_string().ends_with(FIX), "{error}");
+    }
+    let error = from_json(&valid.replacen(MODEL, OLD_MODEL, 1)).unwrap_err();
+    assert_eq!(error.column, 29, "{error}");
+}
+
+#[test]
+fn a_witness_name_ends_with_sixteen_digits_of_blake3() {
+    let identity = serde_json::to_string(&lost()).unwrap();
+    let digits = &blake3::hash(identity.as_bytes()).to_hex()[..16];
+
+    assert!(
+        witness_file_name(&lost()).ends_with(&format!("--{digits}.json")),
+        "{}",
+        witness_file_name(&lost())
+    );
+}
+
+/// `violation`'s witness as an older mentalvm wrote it: its text, and its
+/// name with `digits` for the hash.
+fn old_witness(violation: Violation, digits: &str) -> (String, String) {
+    let name = witness_file_name(&violation);
+    let text = to_json(&RunFile {
+        model: OLD_MODEL.to_owned(),
+        result: RunResult::Violation(violation),
+        ..sample()
+    });
+    (text, format!("{}{digits}.json", &name[..name.len() - 21]))
+}
+
+#[test]
+fn an_old_witness_is_known_by_its_violation_and_name() {
+    let fnv = "8155ca35efc14b05";
+    for violation in [lost(), writing(&"a".repeat(300))] {
+        let (text, name) = old_witness(violation, fnv);
+        assert!(is_old_witness(&text, &name), "{name}");
+    }
+
+    let (text, name) = old_witness(lost(), fnv);
+    let current = text.replacen(OLD_MODEL, MODEL, 1);
+    let normal = to_json(&RunFile {
+        model: OLD_MODEL.to_owned(),
+        result: RunResult::Normal,
+        ..sample()
+    });
+    let short_model = text.replacen(OLD_MODEL, &OLD_MODEL[..15], 1);
+    let (_, other_slugs) = old_witness(writing("b"), fnv);
+    let not_witnesses = [
+        (current.as_str(), name.clone()),
+        (&normal, name.clone()),
+        (&short_model, name.clone()),
+        ("garbage", name.clone()),
+        (&text, other_slugs),
+        (&text, name.replacen(fnv, &fnv[..15], 1)),
+        (&text, name.replacen(fnv, &format!("{fnv}0"), 1)),
+        (&text, name.replacen(fnv, &fnv.to_ascii_uppercase(), 1)),
+        (&text, name.replacen(".json", "", 1)),
+    ];
+    for (text, name) in not_witnesses {
+        assert!(!is_old_witness(text, &name), "{name}: {text}");
+    }
 }
 
 /// A name without its hash and extension.

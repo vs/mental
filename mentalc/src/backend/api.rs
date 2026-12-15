@@ -1,6 +1,10 @@
 //! The `api` backend (specification 9.3): each round one Message Batch of
 //! Messages API requests, sent with `ANTHROPIC_API_KEY`, each answer held to
 //! its task's schema by structured outputs.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: the network edge of the `api` backend"
+)]
 
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,10 @@
 //! `mentaldbg` with no arguments, the terminal, as a person runs it in a
 //! project's root: a prompt, a line an action, and the entries another
 //! process appends to the session's journal printed as they land.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 mod console;
 mod project;

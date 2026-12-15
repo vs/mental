@@ -4,6 +4,10 @@
 //! store, from which it is copied to the project store; a generated pack is
 //! kept in both. A pack is written whole beside its place and moved in, and
 //! a pack in place is never rewritten.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "G4 edge: reads and writes the project store and the user store of packs"
+)]
 
 use std::fs;
 use std::io;

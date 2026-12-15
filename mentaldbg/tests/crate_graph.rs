@@ -1,5 +1,9 @@
 //! G1: the workspace's crates depend on each other only along the fixed
 //! edges, read from each member's `Cargo.toml`.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

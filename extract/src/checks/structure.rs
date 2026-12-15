@@ -4,17 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mental_model::{
-    AnchorStatus, Code, Diagnostic, Evidence, Id, IsolationFrom, Location, PortKind, PortOn,
+    AnchorStatus, Code, Diagnostic, Evidence, FAULT, Id, IsolationFrom, Location, PortKind, PortOn,
     PredicateFrom, StandsFor,
 };
 
 use crate::mechanical::Mechanical;
 use crate::python::{Facts, PythonFile, Sites};
-
-/// What the user does about a broken model, which only a fault of the
-/// compiler makes.
-const FAULT: &str = "this is a fault of mentalc, not of the project: report it with the \
-                     project's files";
 
 pub(super) fn check(
     mechanical: &Mechanical,

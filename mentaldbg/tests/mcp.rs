@@ -1,6 +1,10 @@
 //! `mentaldbg mcp` as a coding agent's client runs it: one JSON-RPC
 //! message a line on its stdin, each reply a line on its stdout, until the
 //! input ends.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests make temp directories and read fixture files"
+)]
 
 mod project;
 

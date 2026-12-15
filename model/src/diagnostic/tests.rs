@@ -33,6 +33,7 @@ Error {"code":"charter-unchecked","message":"m"}
 Warning {"code":"config-optional","message":"m"}
 Error {"code":"declaration-symbol-missing","message":"m"}
 Error {"code":"declaration-version","message":"m"}
+Error {"code":"duplicate-id","message":"m"}
 Error {"code":"entry-missing","message":"m"}
 Error {"code":"environment-missing","message":"m"}
 Error {"code":"group-unchecked","message":"m"}

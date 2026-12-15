@@ -10,6 +10,7 @@ pub mod backend;
 mod build;
 pub mod cache;
 mod cli;
+mod duplicates;
 pub mod ledger;
 mod packs;
 mod repo;

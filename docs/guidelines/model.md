@@ -83,7 +83,7 @@ Its error types (`IdError`, `GuardError`, `ReadError`) implement `Display` and `
 
 - **Rule:** two records, cases or classes with the same ID are a `duplicate-id` diagnostic naming both, even when their lines are byte-identical. A node repeated across the cases of one behavior is not a duplicate; every appearance carries the same fields.
 - **Why:** Mental has one writer, so any duplicate is a writer bug.
-- **Enforced by:** not yet. `jsonl::read` rejects only a record sorted before the one above it (`model/src/jsonl.rs:118`), so a repeated line or a second record with the same ID passes, and no check reports `duplicate-id`.
+- **Enforced by:** the duplicate check in `mentalc/src/duplicates.rs`, which every build runs over its `model/` files, and its tests in `mentalc/src/duplicates/tests.rs` and `mentalc/src/build/tests.rs`. `jsonl::read` still reads a repeated line, for the check to report.
 
 ### Format
 
