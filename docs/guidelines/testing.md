@@ -40,7 +40,7 @@ Each module with tests has one `#[track_caller] fn check`, or one per output it 
 
 - **Rule:** snapshot only human-readable renderings (sorted JSONL, rendered diagnostics, traces one step per line), never the `Debug` output of internal types. Prefer inline snapshots (`@"..."`) and use `.snap` files only for large outputs. CLI tests use `insta_cmd` with filters for temporary paths and versions.
 - **Why:** snapshots survive refactors, and changes show up for review in the diff.
-- **Enforced by:** `cargo test` fails on a changed snapshot; CI's "Checks left the tree unchanged" step fails on a pending `.snap.new`; reviewer.
+- **Enforced by:** `cargo test` fails on a changed snapshot; CI's "Checks left the tree unchanged" step fails on a pending snapshot, the new file insta leaves beside the accepted one; reviewer.
 
 ### T6. The golden is never a snapshot
 

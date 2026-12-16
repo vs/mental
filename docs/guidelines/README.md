@@ -61,7 +61,7 @@ model <- mentaldbg
 
 - **Rule:** only the edge files call the file system, processes, network, environment, clock, threads or stdio. A new edge is a new row in the Exceptions table.
 - **Why:** pure code is reproducible and testable from a string fixture.
-- **Enforced by:** clippy `disallowed-methods` in `clippy.toml`, with a `#![expect(clippy::disallowed_methods)]` only in the files the Exceptions table names; reviewer for calls the list doesn't name.
+- **Enforced by:** clippy `disallowed-methods` in `clippy.toml`, with a crate-level `expect` of `clippy::disallowed_methods` only in the files the Exceptions table names; reviewer for calls the list doesn't name.
 
 #### G5. Input problems are data
 
@@ -107,7 +107,7 @@ model <- mentaldbg
 
 - **Rule:** `main.rs` only reads its ambient inputs, calls the library, and writes the error chain to stderr. A broken pipe exits quietly. Otherwise a binary exits with the codes of [specification 4.1](../specification.md#41-commands-and-exit-codes): 0 on success, 1 for error-level problems found, 2 when the tool itself failed.
 - **Why:** scripts and agents branch on exit codes, and the library stays testable without a subprocess.
-- **Enforced by:** clippy `print_stdout`, `print_stderr` and `exit`, with a `#![expect]` only in each `main.rs` for `print_stderr`; `insta_cmd` snapshots record every exit code; the broken-pipe tests in `mentalc/tests/run.rs` and `mentalvm/tests/cli.rs`; reviewer.
+- **Enforced by:** clippy `print_stdout`, `print_stderr` and `exit`, with a crate-level `expect` of `print_stderr` only in each `main.rs`; `insta_cmd` snapshots record every exit code; the broken-pipe tests in `mentalc/tests/run.rs` and `mentalvm/tests/cli.rs`; reviewer.
 
 ### Formats
 

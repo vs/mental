@@ -95,7 +95,7 @@ The ruff crates set the minimum Rust version (1.98 at commit `4228f4c`, ty 0.0.1
   - every setting ty needs (roots, environment, Python version) is passed explicitly in ty's `Options`;
   - `RAYON_NUM_THREADS` and `TY_CONSTRAINT_SET_ORDER` bypass the wrapper, because ty reads them from the process.
 - **Why:** each stage can be tested on its own. ty's `OsSystem` reads `PYTHONPATH`, `VIRTUAL_ENV` and `CONDA_PREFIX`, finds and runs `uv`, and reads a user `ty.toml`. A package on `PYTHONPATH` changed where a call resolved even with the environment given explicitly; behind the wrapper it changes nothing.
-- **Enforced by:** `ambient_variables_change_no_outcome` in `extract/tests/sites.rs`, which resolves in a child process with `PYTHONPATH`, `VIRTUAL_ENV`, `CONDA_PREFIX` and `XDG_CONFIG_HOME` pointing at decoys, `TY_CONSTRAINT_SET_ORDER=reverse` and `RAYON_NUM_THREADS=1`, and requires the same outcomes; reviewer.
+- **Enforced by:** `ambient_variables_change_no_outcome` in `extract/tests/sites.rs`, which resolves in a child process with `PYTHONPATH`, `VIRTUAL_ENV`, `CONDA_PREFIX` and `XDG_CONFIG_HOME` pointing at decoys, `TY_CONSTRAINT_SET_ORDER` set to `reverse` and `RAYON_NUM_THREADS` to `1`, and requires the same outcomes; reviewer.
 
 #### X6. Per-file stages see one file
 

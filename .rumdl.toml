@@ -7,8 +7,8 @@ exclude = [".claude/alpha/state/", ".claude/alpha/notes/", ".claude/settings.loc
 
 [MD013]
 paragraphs = false
-# Project choice (CONTRIBUTING.md, Exceptions): headings are not length-checked,
-# so their anchors and the links to them stay stable, and code blocks may run
-# to 120 columns for layouts, JSON examples and formulas.
+# Project choice for `**/*.md` (CONTRIBUTING.md, Exceptions): headings are not
+# length-checked, so their anchors and the links to them stay stable, and code
+# blocks may run to 120 columns for layouts, JSON examples and formulas.
 headings = false
 line-length = 120

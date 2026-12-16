@@ -65,7 +65,7 @@ Its error types (`IdError`, `GuardError`, `ReadError`) implement `Display` and `
 
 - **Rule:** slugs match `[a-z0-9]+(-[a-z0-9]+)*`, and one function defines that alphabet for `slugify`, the parser and the checker. `slugify(code_name)` is the only path from a code name to a slug.
 - **Why:** Mental builds slugs itself, so escaping would be bloat. Two predicates for one alphabet drift apart.
-- **Enforced by:** `good`/`bad` unit table; property test that `slugify(x)` always parses.
+- **Enforced by:** `good`/`bad` unit table; the property test `a_slug_is_an_id`, that every slug `slugify` returns parses.
 
 #### M4. Kinds are closed and every reference declares one
 
@@ -91,7 +91,7 @@ Its error types (`IdError`, `GuardError`, `ReadError`) implement `Display` and `
 
 - **Rule:** one file per kind, one record per line, lines sorted by ID in byte order, fields in struct declaration order, `None` and empty sets omitted, a final `\n`, nothing else in the file. `write` is a pure function returning a `String`, and the caller rewrites a file only when its bytes changed. `Id`'s `Ord` equals the byte order of its string.
 - **Why:** the model is byte-deterministic, and text tools and LLMs can diff it.
-- **Enforced by:** the golden of [M22](#m22-the-format-is-frozen-by-a-golden); property tests `read(write(m)) == m` and `write(read(b)) == b`; `ReadError::NotCanonical` and `Unsorted`.
+- **Enforced by:** the golden of [M22](#m22-the-format-is-frozen-by-a-golden); the property tests of `model/tests/props.rs`, that records written and read back are the same records, sorted (`reads_back_sorted`), and that an accepted file writes back to its bytes (`writes_back_its_bytes`); `ReadError::NotCanonical` and `Unsorted`.
 
 #### M8. Sets are `BTreeSet`s
 

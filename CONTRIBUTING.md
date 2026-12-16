@@ -63,6 +63,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | links | Relative links in docs resolve (lychee) | pull request, at Stop |
 | links-online | Links to other sites still work (lychee) | weekly |
 | agent-config | CLAUDE.md and .claude/ configuration (agnix) | pull request, at Stop |
+| drift | Exceptions rows, opt-outs, claimed enforcement, the docs map and citations match the code | pull request, at Stop |
 | review-dates | Suppressions past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
@@ -215,6 +216,10 @@ A check skipped or loosened in one place, or a baseline loosened, needs a row he
 | `extract/src/python/resolve/system.rs` | `clippy::disallowed_methods` | ty's read-only view of the project's files ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `**/tests/**` | `clippy::disallowed_methods` | tests make temp directories and read fixture files ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
 | `**/tests.rs` | `clippy::disallowed_methods` | unit tests make temp directories and read fixture files ([G4](docs/guidelines/README.md#g4-io-and-ambient-inputs-only-at-named-edges)) |
+| `mentalc/src/backend/api.rs` | `clippy::cast_precision_loss` | `Rates::cost` turns token counts into dollars as `f64`; a call's token counts stay far below 2^52, where `f64` is exact |
+| `mentalc/src/stage4/tests.rs` | `dead_code` | the test types that derive `JsonSchema` are never built: only their schemas are read |
+| `mentalc/tests/stage4.rs` | `clippy::permissions_set_readonly_false` | the test makes its own temp cache folder read-only to force a failed write, then writable again to show the next build recovers |
+| `model/src/record/fact.rs` | `clippy::trivially_copy_pass_by_ref` | serde calls `skip_serializing_if` with a reference, so `is_false` takes `&bool` |
 | `extract/tests/sites.rs`, `mentalc/tests/report_jobs.rs` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | the tests that need report-jobs' real environment run only under `RUN_SLOW_TESTS`: alpha generates CI from each stack's commands and cannot add `uv sync` to a Cargo workspace member's job without breaking the workspace. CI still checks report-jobs' IDs, kinds and anchors against the fixtures' environment, and every fixture outcome. Lifted when alpha can (owner choice, 2026-11-20) |
 | `extract/tests/java_reference.rs` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | the check of report-jobs-java's reference against javac and Maven runs only under `RUN_SLOW_TESTS`: it needs a JDK 25 and Maven's cache, which alpha's generated Cargo jobs cannot install either. CI still checks the reference's canonical form and anchors (`model/tests/reference.rs`). Lifted with the row above ([6.7](docs/specification/06-packs.md#67-java-sites), owner choice 2026-11-27) |
 | `mentalvm/tests/report_jobs.rs` | heavy tests always in CI ([T19](docs/guidelines/testing.md#t19-a-speed-budget)) | R6's acceptance builds fixed copies of report-jobs with `mentalc` and searches each, so it needs report-jobs' environment, like `mentalc/tests/report_jobs.rs`, and one search takes about 45 s and 10 GB in release; it runs only under `RUN_SLOW_TESTS`, its searches one at a time, on a release build as [T21](docs/guidelines/testing.md#t21-test-what-ships) asks: `cargo build --release --offline -p mental-mentalc`, then `RUN_SLOW_TESTS=1 cargo test --release --offline -p mental-mentalvm --test report_jobs`. A debug build runs it too, several times slower. Lifted with that test's row |

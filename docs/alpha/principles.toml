@@ -3,7 +3,7 @@
 # hooks and reviewers read this file.
 
 schema = 1
-kit_version = "2.13.1"
+kit_version = "2.14.0"
 dependency_log = "docs/alpha/dependencies.md"
 not_code = ["examples", "extract/tests/fixtures", "extract/tests/data"]
 
@@ -1036,6 +1036,12 @@ stop = true
 id = "agent-config"
 command = "mise run check:agent-config"
 globs = ["CLAUDE.md", ".claude/**"]
+stop = true
+
+[[repo_checks]]
+id = "drift"
+command = "mise run check:drift"
+globs = ["**"]
 stop = true
 
 [[repo_checks]]
