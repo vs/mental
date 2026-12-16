@@ -215,7 +215,7 @@ No `rand`, no persistent-collection crate (`im`, `rpds`).
 
 - **Rule:** explore runs twice in-process on every corpus model and writes byte-identical run files. A naive recursive enumerator over `enabled` and `fire` (no visited set, no minimization), `enumerate` in `search/tests.rs`, reaches the same set of `(outcome kind, node)` as `explore` on the tiny and generated models.
 - **Why:** nondeterminism bites every checker, and clever search needs a dumb oracle.
-- **Enforced by:** `explore_twice_writes_byte_identical_run_files_for_each_corpus_model` in `tests/determinism.rs`; the property tests `explore_finds_what_the_oracle_finds_on_the_tiny_models` and `..._on_generated_models`.
+- **Enforced by:** `explore_twice_writes_byte_identical_run_files_for_each_corpus_model` in `tests/determinism.rs`; the property tests `explore_finds_what_the_oracle_finds_on_the_tiny_models` and `explore_finds_what_the_oracle_finds_on_generated_models`.
 
 #### V24. Properties and pinned counts
 
