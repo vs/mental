@@ -12,7 +12,7 @@
 run_auto_install = false
 
 [tools]
-jactionlint = "2.7.1"
+jactionlint = "2.7.2"
 "github:betterleaks/betterleaks" = "1.10.1"
 osv-scanner = "2.7.1"
 typos = "1.53.0"
