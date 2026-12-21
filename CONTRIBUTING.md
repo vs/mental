@@ -117,7 +117,6 @@ alpha's docs (the specification, the principles, the dependency log) live in `do
 | `model/Cargo.toml` | `docs/guidelines/model.md` |
 | `extract/Cargo.toml` | `docs/guidelines/extract.md` |
 | `mentalc/Cargo.toml` | `docs/guidelines/mentalc.md` |
-| `mentalvm/Cargo.toml` | `docs/guidelines/mentalvm.md` |
 | `mentalc/src/build.rs`, `mentalc/src/repo.rs`, `extract/src/python/sites.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 | `mentaldbg/Cargo.toml` | `docs/guidelines/mentaldbg.md` |
 | `mentaldbg/src/cli.rs`, `mentaldbg/src/command.rs`, `mentaldbg/src/mcp.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
