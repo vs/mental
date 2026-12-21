@@ -580,6 +580,25 @@
           "docs/specification/**",
           "docs/glossary.md"
         ]
+      },
+      {
+        "paths": [
+          "mentalvm/Cargo.toml"
+        ],
+        "docs": [
+          "docs/guidelines/mentalvm.md"
+        ]
+      },
+      {
+        "paths": [
+          "mentalvm/src/cli.rs",
+          "mentalvm/src/run.rs"
+        ],
+        "docs": [
+          "docs/specification.md",
+          "docs/specification/**",
+          "docs/glossary.md"
+        ]
       }
     ],
     "existing": {

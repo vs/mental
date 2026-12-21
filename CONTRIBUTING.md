@@ -121,6 +121,8 @@ alpha's docs (the specification, the principles, the dependency log) live in `do
 | `mentalc/src/build.rs`, `mentalc/src/repo.rs`, `extract/src/python/sites.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 | `mentaldbg/Cargo.toml` | `docs/guidelines/mentaldbg.md` |
 | `mentaldbg/src/cli.rs`, `mentaldbg/src/command.rs`, `mentaldbg/src/mcp.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
+| `mentalvm/Cargo.toml` | `docs/guidelines/mentalvm.md` |
+| `mentalvm/src/cli.rs`, `mentalvm/src/run.rs` | `docs/specification.md`, `docs/specification/**`, `docs/glossary.md` |
 
 The Stop hook blocks a change to these paths that leaves the docs untouched.
 
