@@ -1,22 +1,16 @@
-# report-jobs sample system's local dev database URL (reports/reports), fixture data, not a real secret (review 2027-05-18)
-examples/report-jobs/src/docker-compose.yml:generic-credential-uri:8
-# report-jobs sample system's local dev Postgres password, fixture data, not a real secret (review 2027-05-18)
-examples/report-jobs/src/docker-compose.yml:generic-password:34
-# report-jobs-java sample system's local dev database URL (reports/reports), fixture data, not a real secret (review 2027-05-27)
-examples/report-jobs-java/src/docker-compose.yml:generic-password:8
+# the report-jobs and report-jobs-java sample systems' local dev Postgres password, fixture data, not a real secret (review 2027-05-18)
+7f26104f77a7ce477546cd1ea99b6c99b5eb079e3ec9238583314eccea00440a
 # report-jobs-java sample system's local dev RabbitMQ URL (RabbitMQ's default guest/guest), fixture data, not a real secret (review 2027-05-27)
-examples/report-jobs-java/src/docker-compose.yml:generic-credential-uri:9
-# report-jobs-java sample system's local dev Postgres password, fixture data, not a real secret (review 2027-05-27)
-examples/report-jobs-java/src/docker-compose.yml:generic-password:41
-# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-09)
-mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_name_task.snap:generic-api-key:7
-# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-09)
-mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_summary_task_for_generate_report.snap:generic-api-key:7
-# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-09)
-mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_vocabulary_task.snap:generic-api-key:7
-# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-12)
-mentalc/src/stage4/snapshots/mentalc__stage4__tests__charter_task_renders_its_level_s_kind_and_classes.snap:generic-api-key:7
-# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-12)
-mentalc/src/stage4/snapshots/mentalc__stage4__tests__group_task_shows_the_default_split.snap:generic-api-key:7
-# a SHA-256 cache key on the `key:` line of a rendered stage 4 task snapshot, not a secret (review 2027-06-12)
-mentalc/src/stage4/snapshots/mentalc__stage4__tests__step_task_lists_a_class_with_its_children_s_names.snap:generic-api-key:7
+84983c60f7daadc1cb8698621f802c0d9f9a3c3c295c810748fb048115c186ec
+# a SHA-256 cache key on the `key:` line of mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_name_task.snap, not a secret (review 2027-06-09)
+2d45c74d864b748517ba8ab37ab7a8d6955f55d2d4c848d3b66365d0cecac2c4
+# a SHA-256 cache key on the `key:` line of mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_summary_task_for_generate_report.snap, not a secret (review 2027-06-09)
+df552a4df189b15b252ca9a88786288c4764e12e7bbac00fbc10c9640e3b746b
+# a SHA-256 cache key on the `key:` line of mentalc/src/stage4/snapshots/mentalc__stage4__tests__rendered_vocabulary_task.snap, not a secret (review 2027-06-09)
+737e2d48e66b1b48ca306e62144844eb422d524de3e163c53fcf6a16e6900182
+# a SHA-256 cache key on the `key:` line of mentalc/src/stage4/snapshots/mentalc__stage4__tests__charter_task_renders_its_level_s_kind_and_classes.snap, not a secret (review 2027-06-12)
+7b80d28fa3dea02e789b07f332a5e2a1a89edf783d9a190589f262ca7474affe
+# a SHA-256 cache key on the `key:` line of mentalc/src/stage4/snapshots/mentalc__stage4__tests__group_task_shows_the_default_split.snap, not a secret (review 2027-06-12)
+15bf30fef5a516366e9de327c937f87b9d2dc5d1d6349648fd68b11856a72a73
+# a SHA-256 cache key on the `key:` line of mentalc/src/stage4/snapshots/mentalc__stage4__tests__step_task_lists_a_class_with_its_children_s_names.snap, not a secret (review 2027-06-12)
+9ec00e688fc8d9e848c164c42f3db32e1882b2c8b115a0b84eb412e44d6ba493
