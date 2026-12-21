@@ -49,6 +49,9 @@ branching = "feature-branches"
 "mentaldbg/src/cli.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
 "mentaldbg/src/command.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
 "mentaldbg/src/mcp.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
+"mentalvm/Cargo.toml" = ["docs/guidelines/mentalvm.md"]
+"mentalvm/src/cli.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
+"mentalvm/src/run.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
 
 [data]
 migration_paths = []
