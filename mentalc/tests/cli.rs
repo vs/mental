@@ -109,7 +109,7 @@ fn reference(name: &str) -> String {
 /// Goal 1: without `.venv`, the reference without its `environment`, and
 /// the one gap with its fix.
 #[test]
-fn build_without_an_environment() {
+fn test_r1_build_without_an_environment() {
     let dir = report_jobs();
     assert_cmd_snapshot!(mentalc(&dir, &["build"]), @r"
     success: false
@@ -1071,7 +1071,7 @@ fn a_claude_not_signed_in_exits_2_naming_login() {
 /// With no `claude` on `PATH`, the default backend exits 2 naming how to
 /// install it, or what to use instead.
 #[test]
-fn r9_no_claude_on_the_path_exits_2_naming_the_install() {
+fn test_r9_no_claude_on_the_path_exits_2_naming_the_install() {
     let dir = importing_os();
     let empty = TempDir::new().unwrap();
     let output = mentalc(&dir, &["build"])
@@ -1088,7 +1088,7 @@ fn r9_no_claude_on_the_path_exits_2_naming_the_install() {
 
 /// `--llm api` without `ANTHROPIC_API_KEY` exits 2 naming the variable.
 #[test]
-fn r9_api_without_a_key_exits_2_naming_anthropic_api_key() {
+fn test_r9_api_without_a_key_exits_2_naming_anthropic_api_key() {
     let dir = importing_os();
     let output = mentalc(&dir, &["build", "--llm", "api"])
         .env_remove("ANTHROPIC_API_KEY")

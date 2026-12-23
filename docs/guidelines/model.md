@@ -199,7 +199,7 @@ Its error types (`IdError`, `GuardError`, `ReadError`) implement `Display` and `
 
 - **Rule:** the hand-written report-jobs reference model is canonical. Every reference in it resolves to a record of the right kind, every record has one anchor, and every quote stands at its lines. A build of report-jobs reproduces it with exactly its predicted diagnostics.
 - **Why:** a build is compared against the reference model ([C24](mentalc.md#c24-the-golden-report-jobs-build)), so the reference must itself be well formed.
-- **Enforced by:** `model/tests/reference.rs`; `r1_report_jobs_builds_to_its_reference` in `mentalc/tests/report_jobs.rs`.
+- **Enforced by:** `model/tests/reference.rs`; `test_r1_report_jobs_builds_to_its_reference` in `mentalc/tests/report_jobs.rs`.
 
 Property tests of the JSONL reader and the guard parser stand in for fuzz targets ([T11](testing.md#t11-property-test-every-reader-of-outside-input)).
 

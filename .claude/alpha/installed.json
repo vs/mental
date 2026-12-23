@@ -1,0 +1,31 @@
+{
+  "kit_version": "3.0.0",
+  "on": "2026-11-18",
+  "components": [
+    "model",
+    "extract",
+    "mentalc",
+    "mentaldbg",
+    "viewer",
+    "mentalvm"
+  ],
+  "preexisting": [
+    ".gitignore",
+    "README.md"
+  ],
+  "generated": [
+    "Cargo.toml",
+    "clippy.toml",
+    "extract/Cargo.toml",
+    "extract/tests/setup.rs",
+    "mentalc/Cargo.toml",
+    "mentalc/tests/setup.rs",
+    "mentaldbg/Cargo.toml",
+    "mentaldbg/tests/setup.rs",
+    "mentalvm/Cargo.toml",
+    "mentalvm/tests/setup.rs",
+    "model/Cargo.toml",
+    "model/tests/setup.rs",
+    "rust-toolchain.toml"
+  ]
+}

@@ -136,7 +136,7 @@ fn check_stage_3_of(example: &str, (pin, module, name): (&str, &str, &str)) {
 }
 
 #[test]
-fn r4_report_jobs_stage_3_follows_from_its_facts() {
+fn test_r4_report_jobs_stage_3_follows_from_its_facts() {
     check_stage_3_of(
         "report-jobs",
         (
@@ -148,7 +148,7 @@ fn r4_report_jobs_stage_3_follows_from_its_facts() {
 }
 
 #[test]
-fn r4_report_jobs_java_stage_3_follows_from_its_facts() {
+fn test_r4_report_jobs_java_stage_3_follows_from_its_facts() {
     check_stage_3_of(
         "report-jobs-java",
         (

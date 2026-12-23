@@ -719,7 +719,7 @@ fn report_jobs_lists_its_reference_sites_without_its_dependencies() {
 /// anchor, is that of the reference without report-jobs' dependencies;
 /// what a condition compares needs the stored classes their pack gives.
 #[test]
-fn report_jobs_lists_its_reference_obligations_without_its_dependencies() {
+fn test_r3_report_jobs_lists_its_reference_obligations_without_its_dependencies() {
     let project = report_jobs_without_its_dependencies();
     let facts = opened(&project, |analysis| analysis.facts(&[])).unwrap();
     let read = |name: &str| fs::read_to_string(project.dir.join("model").join(name)).unwrap();
@@ -875,7 +875,7 @@ fn every_declaration_checks_against_report_jobs_into_its_pack() {
 /// report-jobs equal the reference, each with its anchor; no setting gives
 /// the isolation level, so none names an unknown one.
 #[test]
-fn report_jobs_facts_equal_the_reference() {
+fn test_r3_report_jobs_facts_equal_the_reference() {
     let Some(project) = report_jobs() else {
         return;
     };
@@ -910,7 +910,7 @@ fn report_jobs_facts_equal_the_reference() {
 /// reference. Every obligation of a handler is a node of its behavior, so
 /// on a branch of it.
 #[test]
-fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
+fn test_r4_every_obligation_of_report_jobs_is_on_a_branch() {
     let Some(project) = report_jobs() else {
         return;
     };
@@ -1018,7 +1018,7 @@ fn r4_every_obligation_of_report_jobs_is_on_a_branch() {
 /// all, `requeue_stuck`'s `PENDING` to `PENDING` among them. It equals the
 /// reference.
 #[test]
-fn r4_status_has_a_transition_per_write_and_its_way_in() {
+fn test_r4_status_has_a_transition_per_write_and_its_way_in() {
     let Some(project) = report_jobs() else {
         return;
     };
@@ -1076,7 +1076,7 @@ fn r4_status_has_a_transition_per_write_and_its_way_in() {
 /// non-atomic. `create_report`'s insert is guarded by the unique
 /// `idempotency_key` its query filters by. They equal the reference.
 #[test]
-fn r4_the_claim_and_requeue_stuck_are_non_atomic_moves() {
+fn test_r4_the_claim_and_requeue_stuck_are_non_atomic_moves() {
     let Some(project) = report_jobs() else {
         return;
     };
@@ -1132,7 +1132,7 @@ fn r4_the_claim_and_requeue_stuck_are_non_atomic_moves() {
 /// and the `PENDING` row left when queueing fails; every reference and
 /// anchor holds.
 #[test]
-fn r4_report_jobs_predicts_its_four_findings() {
+fn test_r4_report_jobs_predicts_its_four_findings() {
     let Some(project) = report_jobs() else {
         return;
     };

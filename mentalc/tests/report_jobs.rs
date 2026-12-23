@@ -217,9 +217,9 @@ fn four_findings() -> Vec<(Code, String)> {
 /// every `report.status = …` resolves to `Report`; with milestone 2's
 /// facts and obligations, and milestone 3's flows, stores and machines,
 /// equal to the reference. The records stage 4 names are
-/// [`r5_report_jobs_summaries_pass_their_checks`]'s.
+/// [`test_r5_report_jobs_summaries_pass_their_checks`]'s.
 #[test]
-fn r1_report_jobs_builds_to_its_reference() {
+fn test_r1_report_jobs_builds_to_its_reference() {
     let Some(venv) = environment() else {
         return;
     };
@@ -321,7 +321,7 @@ fn r1_report_jobs_builds_to_its_reference() {
 /// project store alone (goal 5 of milestone 2) and every answer from the
 /// cache, under `--offline`.
 #[test]
-fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
+fn test_r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
     let Some(venv) = environment() else {
         return;
     };
@@ -392,7 +392,7 @@ fn r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
 /// Goal 3: with one package taken out of the environment, its import is a
 /// `module-missing` that names the fix, and the build fails.
 #[test]
-fn r1_a_package_missing_from_the_environment_fails_the_build() {
+fn test_r1_a_package_missing_from_the_environment_fails_the_build() {
     let Some(venv) = environment() else {
         return;
     };
@@ -424,7 +424,7 @@ fn r1_a_package_missing_from_the_environment_fails_the_build() {
 /// claim's move is guarded and the duplicate claim is no longer predicted;
 /// `requeue_stuck`'s overwrite still is.
 #[test]
-fn r4_with_for_update_guards_the_claim() {
+fn test_r4_with_for_update_guards_the_claim() {
     let Some(venv) = environment() else {
         return;
     };
@@ -492,7 +492,7 @@ const SERIALIZATION_STEP: (&str, &str, &str) = (
 /// behavior with such a move leave that error out, so they fail their
 /// checks.
 #[test]
-fn r4_serializable_guards_the_claim_and_asks_each_move_for_the_error() {
+fn test_r4_serializable_guards_the_claim_and_asks_each_move_for_the_error() {
     let Some(venv) = environment() else {
         return;
     };
@@ -560,7 +560,7 @@ fn r4_serializable_guards_the_claim_and_asks_each_move_for_the_error() {
 /// with no API key and an empty `PATH`, stage 4 answered from a file, it
 /// builds report-jobs and predicts its four findings.
 #[test]
-fn r4_report_jobs_builds_with_no_llm_and_nothing_run() {
+fn test_r4_report_jobs_builds_with_no_llm_and_nothing_run() {
     let Some(venv) = environment() else {
         return;
     };
@@ -577,7 +577,7 @@ fn r4_report_jobs_builds_with_no_llm_and_nothing_run() {
 /// Milestone 4: report-jobs' answers pass every check, and give its records
 /// the reference's names and summaries, and its terms with their anchors.
 #[test]
-fn r5_report_jobs_summaries_pass_their_checks() {
+fn test_r5_report_jobs_summaries_pass_their_checks() {
     let Some(venv) = environment() else {
         return;
     };
@@ -615,7 +615,7 @@ fn r5_report_jobs_summaries_pass_their_checks() {
 /// and the routes, the command and the schedule are each driven by an
 /// actor.
 #[test]
-fn r6_report_jobs_links_and_closes() {
+fn test_r6_report_jobs_links_and_closes() {
     let Some(venv) = environment() else {
         return;
     };
@@ -754,7 +754,7 @@ fn f11_report_jobs_answers_submitted_one_by_one_build_as_replay() {
 /// report-jobs having no support; and F11, F12: the reference's named
 /// components, which the build's last line counts.
 #[test]
-fn r7_report_jobs_builds_its_levels() {
+fn test_r7_report_jobs_builds_its_levels() {
     let Some(venv) = environment() else {
         return;
     };
@@ -818,7 +818,7 @@ fn r7_report_jobs_builds_its_levels() {
 /// build printed, its exit code and its wall time: the measured build of
 /// docs/findings.md.
 #[test]
-fn r9_agent_cli_builds_are_deterministic() {
+fn test_r9_agent_cli_builds_are_deterministic() {
     if std::env::var_os("RUN_LLM_TESTS").is_none() {
         return;
     }

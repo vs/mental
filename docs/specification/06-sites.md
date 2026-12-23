@@ -1,6 +1,6 @@
 # 6. Stage 2: from code to facts
 
-**Status: Built**, with ty, except acceptances (6.4). **Experiment:** how right the checker is, and Pyrefly as a second source (R1, R2 in [15.2](15-later.md#152-experiments)).
+**Status: Built**, with ty, except acceptances (6.4). **Experiment:** how right the checker is, and Pyrefly as a second source (RS1, RS2 in [15.2](15-later.md#152-experiments)).
 
 Stage 2 runs once per build unit, with the roots, Python version and environment that stage 1 gave it.
 
@@ -54,7 +54,7 @@ Mental has no resolver of its own. Measured on five projects, two existing check
 | how it runs | in process, on ruff's own syntax tree | a separate program and an undocumented file format |
 | known danger | no return-type inference; an unstable 0.0.x API | types a receiver `Never` after a legacy SQLAlchemy `Column` test and drops the writes that follow (every `report.status = …` in report-jobs) |
 
-**ty, in process.** `mentalc build` reproduces the ty column on rq, full-stack-fastapi-template, Mealie and Redash, with ty set up from the build model alone (F-B1, F-B7). ty needs nothing installed, shares the site walk's syntax tree so no positions need matching, reads the environment as files, and gets report-jobs' write sites right. Its crates are pinned to one commit and confined to one crate, as ruff's are. What they pull in (salsa, rayon, rand; 242 crates at ty 0.0.105) is accepted there and nowhere else. Pyrefly's export is the second source under test (R2); its extra three points come from return-type inference.
+**ty, in process.** `mentalc build` reproduces the ty column on rq, full-stack-fastapi-template, Mealie and Redash, with ty set up from the build model alone (F-B1, F-B7). ty needs nothing installed, shares the site walk's syntax tree so no positions need matching, reads the environment as files, and gets report-jobs' write sites right. Its crates are pinned to one commit and confined to one crate, as ruff's are. What they pull in (salsa, rayon, rand; 242 crates at ty 0.0.105) is accepted there and nowhere else. Pyrefly's export is the second source under test (RS2); its extra three points come from return-type inference.
 
 What ty is asked depends on the site's kind:
 
@@ -122,11 +122,11 @@ A gap in code no entry point reaches, such as tests and scripts, stays in `site.
 2. A counting gap fails the build.
 3. The resolution rate is reported, in `resolution.json` and the last line `mentalc build` prints ([7.5](07-model.md#75-storage)), and never gates: one unresolved decorator matters more than a hundred unresolved calls in a script (F-U5).
 
-No gap can be accepted yet: there is no `mentalc.toml`. Acceptances come with experiment R3, which measures what real projects need (owner choice, 2026-11-29). An acceptance would let a counting gap enter the model as a visible **assumption** that every result resting on it names, and an acceptance that matches nothing would fail the build.
+No gap can be accepted yet: there is no `mentalc.toml`. Acceptances come with experiment RS3, which measures what real projects need (owner choice, 2026-11-29). An acceptance would let a counting gap enter the model as a visible **assumption** that every result resting on it names, and an acceptance that matches nothing would fail the build.
 
 **A guarded import** of a missing module sits in a `try` whose handler names `ImportError` or `ModuleNotFoundError`, alone or in a tuple. The lock leaves the module out, so the handler's fallback runs. The import keeps `unresolved: missing_module` but gives the warning `module-optional` in place of an error. The guard covers the `try` body and the class bodies in it. It does not cover a `def` there, which runs later, nor the handlers, `else` or `finally`. A bare `except:` or `except Exception:` is no guard (F-B4, owner choice 2026-11-23).
 
-**A unit with no entry point fails** (F-G2, owner choice 2026-12-07). A build unit with sites and no entry point reaches nothing, so none of its gaps count and a passing build would have checked nothing. It gets the error `entry-missing`, which replaces every other root cause of the unit. The error names the packages the unit reaches whose declarations have slots that matched no site, since a missing slot is the usual cause, as `APIRouter` was for full-stack-fastapi-template. A unit with no site has no code to enter and gets no error. A library with no entry point of its own fails too, until acceptances (R3) can name its entry points.
+**A unit with no entry point fails** (F-G2, owner choice 2026-12-07). A build unit with sites and no entry point reaches nothing, so none of its gaps count and a passing build would have checked nothing. It gets the error `entry-missing`, which replaces every other root cause of the unit. The error names the packages the unit reaches whose declarations have slots that matched no site, since a missing slot is the usual cause, as `APIRouter` was for full-stack-fastapi-template. A unit with no site has no code to enter and gets no error. A library with no entry point of its own fails too, until acceptances (RS3) can name its entry points.
 
 **An `unreachable` site counts** (F-G4, owner choice 2026-12-07). The type checker's `Never` rests on its narrowing, which assumes nothing changes a value out of the checker's sight. mypy and TypeScript assume the same and say so ([mypy 11969](https://github.com/python/mypy/issues/11969)), and Pyright reports code unreachable by types only on request ([reachability](https://github.com/microsoft/pyright/blob/main/docs/type-concepts-advanced.md)). In concurrent code the assumption is false where it matters: another activation, a thread or a signal handler changes the value. So the site is a gap. Its fix says the checker narrowed a type and may be wrong, and never says to remove the code. The branch and its obligation stay in the model. An annotation closes such a gap, or later an acceptance.
 
@@ -152,6 +152,6 @@ Each root cause gives one diagnostic:
 
 Each diagnostic names its sites, the entry points it can affect (they stand for ports until stage 3 builds them) and the fix. A failed gate prints them largest effect first, by most sites and then most entry points, while `diagnostics.jsonl` keeps every diagnostic sorted. On report-jobs the gate finds no counting gap. With Celery's declaration left out, it finds one `pack-missing` for `celery`, which three entry points can reach. Under the agent backend the agent sees the same text, can supply the input with its own tools, and builds again.
 
-[Resolution](../resolution.md) holds the package classes, the trust rule and the proposed acceptances. Whether this policy is too strict for real repositories is experiment R3. Neither checker resolves Celery's `.delay` or boto3 clients, so on the first stack packs close those sites.
+[Resolution](../resolution.md) holds the package classes, the trust rule and the proposed acceptances. Whether this policy is too strict for real repositories is experiment RS3. Neither checker resolves Celery's `.delay` or boto3 clients, so on the first stack packs close those sites.
 
 Part of the [specification](../specification.md).

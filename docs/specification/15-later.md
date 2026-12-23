@@ -24,16 +24,16 @@
 
 | # | Question | State |
 |---|---|---|
-| **R1** | Are the checkers' answers right? | open: compare resolved call sites with call edges recorded while the five projects' tests run, and count wrong targets and missed edges per tool. Needs a recording harness, no Mental code |
-| **R2** | Is a second checker worth it? | open: add Pyrefly's answers to ty's on the five projects and count sites gained, disagreements and what `Never` costs. Coverage is measured (F-R14, F-I1) |
-| **R3** | Is the gate too strict? | measured on rq (62 root causes), the template (7), Mealie (477, 444 of them bindings) and report-jobs builds ([findings, section G](../findings.md#g-the-gate-on-outside-projects), F-G7, F-G8). Still open on Mealie, where 444 bindings question what one acceptance covers, and on Redash, which stops at `entry-missing` until Flask has a declaration (F-G9) |
+| **RS1** | Are the checkers' answers right? | open: compare resolved call sites with call edges recorded while the five projects' tests run, and count wrong targets and missed edges per tool. Needs a recording harness, no Mental code |
+| **RS2** | Is a second checker worth it? | open: add Pyrefly's answers to ty's on the five projects and count sites gained, disagreements and what `Never` costs. Coverage is measured (F-R14, F-I1) |
+| **RS3** | Is the gate too strict? | measured on rq (62 root causes), the template (7), Mealie (477, 444 of them bindings) and report-jobs builds ([findings, section G](../findings.md#g-the-gate-on-outside-projects), F-G7, F-G8). Still open on Mealie, where 444 bindings question what one acceptance covers, and on Redash, which stops at `entry-missing` until Flask has a declaration (F-G9) |
 | **M1** | Does a move's verdict point search to the races? | done on report-jobs ([F-N1 to F-N4](../findings.md#n-move-verdicts-against-search-experiment-m1)): 4 of 11 violations lie in a non-atomic move, and 7 lie between two moves of one activation, where no verdict points. Open: what marks such a span; rq waits until it has a stage 3 model |
 | **L1** | Do the base ladder strategies hold on new subjects? | open: `closing-rules` against `fixed`, `llm-ladder` and `documented` on more subjects; needs an extended corpus |
 | **L6** | Which words belong at the top levels? | open: process-framework terms at outcome level and the `documented` strategy; needs a project with documents |
 | **L7** | Do statically derived step classes match cutting explored runs? | done on report-jobs ([F-V1, F-V2](../findings.md#v-cut-runs-against-static-classes-experiment-l7)); rq waits until it is an example |
 | **A1** | Is lifecycle state enough as upper state? | open: pair-check recall on report-jobs and rq against select-and-guard; needs select-and-guard in `mentalvm` |
 
-Done: R4 (2026-11-26; decided 2026-12-07: a thin tool on javac for Java, ty kept for Python; F-I1 to F-I8) and B1 (2026-11-23: the build model sets the checker up as the hand setup did; F-B7).
+Done: RS4 (2026-11-26; decided 2026-12-07: a thin tool on javac for Java, ty kept for Python; F-I1 to F-I8) and B1 (2026-11-23: the build model sets the checker up as the hand setup did; F-B7).
 
 ## 15.3 Open questions
 
