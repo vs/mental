@@ -117,7 +117,7 @@ A database's declaration has only two fields, `database` and `isolation` (the le
 
 ## 6. Gaps and the gate
 
-**Status: Built**, as [specification 6.4](specification/06-sites.md#64-gaps-and-the-gate) says; whether the policy is too strict for real repositories is experiment R3.
+**Status: Built**, as [specification 6.4](specification/06-sites.md#64-gaps-and-the-gate) says; whether the policy is too strict for real repositories is experiment RS3.
 
 A gap is a site no fact closes that is unresolved, or that goes into an `unknown` package. A missing input (no lockfile, an unreadable one, no environment) fails the build in stage 1 before any site is listed. Each gap is reported by what it puts at risk, grouped under its root cause:
 
@@ -137,7 +137,7 @@ The gate runs after stage 2 and before any LLM call, so a build that will fail s
 
 ## 7. Acceptances and assumptions
 
-**Status: Proposed**, with experiment R3. There is no `mentalc.toml`, so no gap can be accepted yet.
+**Status: Proposed**, with experiment RS3. There is no `mentalc.toml`, so no gap can be accepted yet.
 
 An acceptance would be written in `mentalc.toml`, authored and committed, naming a root cause by code names, never by line numbers:
 
@@ -202,7 +202,7 @@ So `mentalc` names the command in the fix and stops. The agent or the user runs 
 - **Closedness.** A closed declaration that misses an effect is a silent gap. Checking its rules against the package's real surface would narrow this; nothing removes it.
 - **Entry points with no site.** A framework that finds handlers by naming convention alone creates entry points with no site. It needs a slot rule keyed on names and paths, which declarations do not have yet.
 - **Conditional imports.** `try: import ujson as json` / `except ImportError: import json`: whether that is a variation point is open.
-- **Acceptances at scale.** If a first build asks for fifty acceptances, the strict policy fails in practice. Experiment R3 measures this on real repositories.
+- **Acceptances at scale.** If a first build asks for fifty acceptances, the strict policy fails in practice. Experiment RS3 measures this on real repositories.
 - **Observed pins in automated runs.** Two developers with different environments and no lockfile would get different models, each labelled `observed`; whether CI should refuse them is undecided.
 
 ## 11. Other ecosystems

@@ -102,7 +102,7 @@ The declarations in `packs/python/`: FastAPI, Celery, SQLAlchemy, boto3 (S3), re
 
 **Status: Decided; not built in `mentalc`** (owner choice, 2026-11-27). Java is not in version one ([14.1](14-version-one.md#141-scope)).
 
-The checker is decided (R4, owner choice 2026-12-07): a thin tool on javac's own API. It answers on code that does not compile, gives a reason per site and agrees with scip-java's index wherever both answer (F-I7, F-I8). What a Java build reads, and a Maven project's build model, are open.
+The checker is decided (RS4, owner choice 2026-12-07): a thin tool on javac's own API. It answers on code that does not compile, gives a reason per site and agrees with scip-java's index wherever both answer (F-I7, F-I8). What a Java build reads, and a Maven project's build model, are open.
 
 The hand-written reference of [`examples/report-jobs-java`](../../examples/report-jobs-java), the Java twin of report-jobs, follows the rules below with the checker `{"name":"javac","version":"25"}`. `extract/tests/java_reference.rs` checks its sites against javac's trees and elements and its pins against Maven's resolution (a slow test: JDK 25, after `mvn dependency:go-offline`). Its pins are Proposed: one per `group:artifact` that Maven resolves, in every scope, with `package` `group:artifact` and origin Maven Central, anchored at the `<artifactId>` line of the direct dependency it comes through. Plugins are not pins.
 
