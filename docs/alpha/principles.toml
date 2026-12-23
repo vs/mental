@@ -3,7 +3,7 @@
 # hooks and reviewers read this file.
 
 schema = 1
-kit_version = "2.14.1"
+kit_version = "3.0.0"
 dependency_log = "docs/alpha/dependencies.md"
 not_code = ["examples", "extract/tests/fixtures", "extract/tests/data"]
 
@@ -91,8 +91,8 @@ workspace = ["Cargo.toml", "clippy.toml", "rust-toolchain.toml"]
 setup = "cargo fetch --target host-tuple"
 format_check = "cargo fmt --check"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
-typecheck = "cargo check --all-targets"
-structure = "cargo machete"
+typecheck = "cargo clippy --all-targets --no-deps -- -D warnings"
+structure = "python3 ../.claude/alpha/checks/crate_edges.py model extract mentalc mentaldbg mentalvm && cargo machete"
 test = "cargo test"
 format = "cargo fmt"
 format_file = "rustfmt --edition 2024 {file}"
@@ -131,8 +131,8 @@ workspace = ["Cargo.toml", "clippy.toml", "rust-toolchain.toml"]
 setup = "cargo fetch --target host-tuple"
 format_check = "cargo fmt --check"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
-typecheck = "cargo check --all-targets"
-structure = "cargo machete"
+typecheck = "cargo clippy --all-targets --no-deps -- -D warnings"
+structure = "python3 ../.claude/alpha/checks/crate_edges.py extract mentalc mentaldbg mentalvm && cargo machete"
 test = "cargo test"
 format = "cargo fmt"
 format_file = "rustfmt --edition 2024 {file}"
@@ -171,8 +171,8 @@ workspace = ["Cargo.toml", "clippy.toml", "rust-toolchain.toml"]
 setup = "cargo fetch --target host-tuple"
 format_check = "cargo fmt --check"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
-typecheck = "cargo check --all-targets"
-structure = "cargo machete"
+typecheck = "cargo clippy --all-targets --no-deps -- -D warnings"
+structure = "python3 ../.claude/alpha/checks/crate_edges.py mentalc mentaldbg mentalvm && cargo machete"
 test = "cargo test"
 format = "cargo fmt"
 format_file = "rustfmt --edition 2024 {file}"
@@ -211,8 +211,8 @@ workspace = ["Cargo.toml", "clippy.toml", "rust-toolchain.toml"]
 setup = "cargo fetch --target host-tuple"
 format_check = "cargo fmt --check"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
-typecheck = "cargo check --all-targets"
-structure = "cargo machete"
+typecheck = "cargo clippy --all-targets --no-deps -- -D warnings"
+structure = "python3 ../.claude/alpha/checks/crate_edges.py mentalvm extract mentalc mentaldbg && cargo machete"
 test = "cargo test"
 format = "cargo fmt"
 format_file = "rustfmt --edition 2024 {file}"
@@ -251,8 +251,8 @@ workspace = ["Cargo.toml", "clippy.toml", "rust-toolchain.toml"]
 setup = "cargo fetch --target host-tuple"
 format_check = "cargo fmt --check"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
-typecheck = "cargo check --all-targets"
-structure = "cargo machete"
+typecheck = "cargo clippy --all-targets --no-deps -- -D warnings"
+structure = "python3 ../.claude/alpha/checks/crate_edges.py mentaldbg extract mentalc && cargo machete"
 test = "cargo test"
 format = "cargo fmt"
 format_file = "rustfmt --edition 2024 {file}"
@@ -487,8 +487,8 @@ override = ""
 [[principles]]
 id = "generated-from-source"
 title = "Generated files come from their source"
-statement = "A generated file changes only by changing its source and regenerating it, never by hand."
-rationale = "A hand edit to generated output is lost on the next regeneration, and the source no longer describes what runs."
+statement = "A generated file changes only by changing its source and running its generator again, never by hand."
+rationale = "A hand edit to generated output is lost the next time its generator runs, and the source no longer describes what runs."
 applies = ["always"]
 core = true
 checked_by = ["reviewer", "ci:tree"]
@@ -827,7 +827,7 @@ statement = "Near-copies that must change together are merged into one. A functi
 rationale = "Copies drift apart when only one changes, and a split by size adds layers between a question and its answer."
 applies = ["always"]
 core = true
-checked_by = ["reviewer"]
+checked_by = ["reviewer", "ci:duplication"]
 active = true
 components = ["model", "extract", "mentalc", "mentalvm", "mentaldbg"]
 override = ""
@@ -1042,10 +1042,16 @@ globs = ["CLAUDE.md", ".claude/**"]
 stop = true
 
 [[repo_checks]]
-id = "drift"
-command = "mise run check:drift"
+id = "consistency"
+command = "mise run check:consistency"
 globs = ["**"]
 stop = true
+
+[[repo_checks]]
+id = "duplication"
+command = "mise run check:duplication"
+globs = []
+stop = false
 
 [[repo_checks]]
 id = "review-dates"

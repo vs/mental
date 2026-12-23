@@ -6,7 +6,7 @@
 - `/alpha:update [request]` keeps it current: with no request it brings alpha's files to the installed kit; with one it adds or changes a component or a setup answer, or settles a product area (`/alpha:update performance`).
 - `/alpha:do <task>` works a task on the light track: by a playbook, straight into the work, with no spec files.
 - `/alpha:brainstorm <task>` starts the full track: research and a design spec the user approves, then `/alpha:plan` writes the plan and `/alpha:execute` builds it and runs the principles review, or `/alpha:autopilot` builds it in the background and asks its questions at the end.
-- `/alpha:uninstall` switches alpha's hooks off and `/alpha:install` switches them back on; `/alpha:purge` removes alpha in one commit.
+- `/alpha:hooks-off` switches alpha's hooks off and `/alpha:install` switches them back on; `/alpha:purge` removes alpha in one commit.
 
 ## One-time setup
 
@@ -36,11 +36,11 @@ Layout: monorepo.
 
 Components communicate with each other; keep their contract explicit.
 
-Not code: `examples/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
+Not code: `examples/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, duplication, dead-code, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
 
 ### Tool choices
 
-- rust: rustfmt, clippy, cargo-llvm-cov, cargo-machete, cargo-insta. Commands: `cargo fetch --target host-tuple`, `cargo test`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo fmt`, `cargo fmt --check`, `cargo check --all-targets`, `cargo machete`. Its components form one workspace at the repository root (`Cargo.toml`, `clippy.toml`, `rust-toolchain.toml`, one lockfile); each command covers the component it runs in
+- rust: rustfmt, clippy, cargo-llvm-cov, cargo-machete, cargo-insta. Commands: `cargo fetch --target host-tuple`, `cargo test`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo fmt`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `python3 ../.claude/alpha/checks/crate_edges.py model extract mentalc mentaldbg mentalvm && cargo machete`, `python3 ../.claude/alpha/checks/crate_edges.py extract mentalc mentaldbg mentalvm && cargo machete`, `python3 ../.claude/alpha/checks/crate_edges.py mentalc mentaldbg mentalvm && cargo machete`, `python3 ../.claude/alpha/checks/crate_edges.py mentalvm extract mentalc mentaldbg && cargo machete`, `python3 ../.claude/alpha/checks/crate_edges.py mentaldbg extract mentalc && cargo machete`. Its components form one workspace at the repository root (`Cargo.toml`, `clippy.toml`, `rust-toolchain.toml`, one lockfile); each command covers the component it runs in
 
 ## Checks
 
@@ -63,8 +63,9 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | links | Relative links in docs resolve (lychee) | pull request, at Stop |
 | links-online | Links to other sites still work (lychee) | weekly |
 | agent-config | CLAUDE.md and .claude/ configuration (agnix) | pull request, at Stop |
-| drift | Exceptions rows, opt-outs, claimed enforcement, the docs map and citations match the code | pull request, at Stop |
-| review-dates | Suppressions past their review date | pull request, weekly |
+| consistency | Exceptions rows, opt-outs, claimed enforcement, the docs map, citations, the glossary's words and requirement ids match the code | pull request, at Stop |
+| duplication | A pull request adds no copy of a block of code (jscpd) | pull request |
+| review-dates | Scanner ignores past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
 `mise run coverage:diff` checks locally what `ci:diff-coverage` checks, against origin/main: it runs the coverage of each component the gate covers (`model`, `extract`, `mentalc`, `mentalvm`, `mentaldbg`), then diff-cover on the changed lines. diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.
@@ -90,7 +91,7 @@ Conventional commits: `type(scope): description`.
 
 Unit tests sit in a `tests.rs` beside the module they test (`#[cfg(test)] mod tests;`), and behavior through the public API in `<crate>/tests/*.rs`, one file per level or area; Cargo finds no test in a deeper folder of `tests/`.
 
-A test that covers an acceptance check names its requirement id (e.g. `R1`) in its name, so each check in docs/alpha/specification.md traces to a test. An `F<n>` or `D<n>` at the start of a test's doc comment cites an acceptance check or decision of the feature spec of the milestone that added the test (`git blame` names it); those specs were folded into the specification, and they are read at commit 25b267c under `docs/alpha/features/`.
+A test that covers an acceptance check is named for its requirement: `test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that starts with `R1` and a space in TypeScript, so each check in docs/alpha/specification.md traces to a test. An `F<n>` or `D<n>` at the start of a test's doc comment cites an acceptance check or decision of the feature spec of the milestone that added the test (`git blame` names it); those specs were folded into the specification, and they are read at commit 25b267c under `docs/alpha/features/`.
 
 ### Exhaustive testing
 
@@ -139,11 +140,11 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 
 | Component | Checks |
 |---|---|
-| model | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
-| extract | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
-| mentalc | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
-| mentalvm | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
-| mentaldbg | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| model | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo clippy --all-targets --no-deps -- -D warnings`, `python3 ../.claude/alpha/checks/crate_edges.py model extract mentalc mentaldbg mentalvm && cargo machete`, `cargo test` |
+| extract | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo clippy --all-targets --no-deps -- -D warnings`, `python3 ../.claude/alpha/checks/crate_edges.py extract mentalc mentaldbg mentalvm && cargo machete`, `cargo test` |
+| mentalc | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo clippy --all-targets --no-deps -- -D warnings`, `python3 ../.claude/alpha/checks/crate_edges.py mentalc mentaldbg mentalvm && cargo machete`, `cargo test` |
+| mentalvm | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo clippy --all-targets --no-deps -- -D warnings`, `python3 ../.claude/alpha/checks/crate_edges.py mentalvm extract mentalc mentaldbg && cargo machete`, `cargo test` |
+| mentaldbg | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo clippy --all-targets --no-deps -- -D warnings`, `python3 ../.claude/alpha/checks/crate_edges.py mentaldbg extract mentalc && cargo machete`, `cargo test` |
 
 ### Artifacts and hosting
 

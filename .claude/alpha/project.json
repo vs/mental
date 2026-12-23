@@ -1,319 +1,7 @@
 {
   "adoption": {
-    "survey": {
-      "git": {
-        "head": "4937916801f1e4f37111d709ed0882808cca284d",
-        "branch": "main",
-        "default_branch": "main",
-        "clean": true,
-        "dirty": [],
-        "commits": 21,
-        "conventional": {
-          "checked": 21,
-          "matching": 21,
-          "others": []
-        },
-        "hooks_path": "/Users/vs/workspace/mental/.claude/alpha/githooks",
-        "hook_managers": []
-      },
-      "components": [
-        {
-          "path": "docs/research/abstraction-function/experiments",
-          "stack": "python",
-          "markers": [
-            "docs/research/abstraction-function/experiments/requirements.txt"
-          ],
-          "sources": 13,
-          "tests": 0
-        },
-        {
-          "path": "docs/research/type-checkers-as-libraries/experiments/tyharness",
-          "stack": "rust",
-          "markers": [
-            "docs/research/type-checkers-as-libraries/experiments/tyharness/Cargo.toml"
-          ],
-          "sources": 1,
-          "tests": 0
-        }
-      ],
-      "files": {
-        "ci": [],
-        "docs": [
-          "README.md",
-          "docs/findings.md",
-          "docs/glossary.md",
-          "docs/guidelines/README.md",
-          "docs/guidelines/extract.md",
-          "docs/guidelines/mentalc.md",
-          "docs/guidelines/mentalvm.md",
-          "docs/guidelines/model.md",
-          "docs/guidelines/testing.md",
-          "docs/plans/milestone-1-build-model.md",
-          "docs/research/abstraction-function/experiments/README.md",
-          "docs/research/abstraction-function/experiments/results/compare.md",
-          "docs/research/abstraction-function/experiments/results/eval-v2.12.md",
-          "docs/research/abstraction-function/experiments/results/versions.md",
-          "docs/research/abstraction-function/notes/experiments.md",
-          "docs/research/abstraction-function/notes/survey.md",
-          "docs/research/abstraction-function/report.md",
-          "docs/research/abstraction-levels/notes/architecture_and_conformance.md",
-          "docs/research/abstraction-levels/notes/compilers_and_computed_abstractions.md",
-          "docs/research/abstraction-levels/notes/formal_refinement_methods.md",
-          "docs/research/abstraction-levels/notes/hardware_simulation_planning.md",
-          "docs/research/abstraction-levels/notes/layered_verified_systems.md",
-          "docs/research/abstraction-levels/report.md",
-          "docs/research/implementation-guidelines/notes/extract_static_analysis.md",
-          "docs/research/implementation-guidelines/notes/mentalc_architecture.md",
-          "docs/research/implementation-guidelines/notes/mentalc_llm_loop_mcp.md",
-          "docs/research/implementation-guidelines/notes/mentalvm_model_checking.md",
-          "docs/research/implementation-guidelines/notes/model_record_format.md",
-          "docs/research/implementation-guidelines/notes/testing_strategy.md",
-          "docs/research/implementation-guidelines/report.md",
-          "docs/research/levels-in-other-domains/notes/sources.md",
-          "docs/research/levels-in-other-domains/report.md",
-          "docs/research/model-interpreter-semantics/notes/cosimulation_mixed_abstraction.md",
-          "docs/research/model-interpreter-semantics/notes/devs_formalisms.md",
-          "docs/research/model-interpreter-semantics/notes/exploration_modes.md",
-          "docs/research/model-interpreter-semantics/notes/llm_code_to_model.md",
-          "docs/research/model-interpreter-semantics/notes/model_debuggers.md",
-          "docs/research/model-interpreter-semantics/notes/operational_semantics.md",
-          "docs/research/model-interpreter-semantics/report.md",
-          "docs/research/multi-level-models/experiments/README.md",
-          "docs/research/multi-level-models/experiments/results/prompt-name.md",
-          "docs/research/multi-level-models/experiments/results/report-jobs/prompt-name-head.md",
-          "docs/research/multi-level-models/experiments/results/report-jobs/prompt-name.md",
-          "docs/research/multi-level-models/ladder-strategies.md",
-          "docs/research/multi-level-models/ladder-walkthrough.md",
-          "docs/research/multi-level-models/notes/sources.md",
-          "docs/research/multi-level-models/report.md",
-          "docs/research/script-rendering/report.md",
-          "docs/research/source-access/notes/dependency_artifacts.md",
-          "docs/research/source-access/notes/general_vfs_abstractions.md"
-        ],
-        "docs_more": 32,
-        "migrations": [],
-        "task_runners": [],
-        "license": [],
-        "env_examples": []
-      },
-      "tracked": 216
-    },
     "git_hooks": "alpha",
-    "baselines": [],
-    "steps": [
-      {
-        "id": "p4-ty-banned-crates",
-        "phase": "P4",
-        "title": "Resolve the ty vs banned-crates conflict",
-        "why": "G16's banned_crates tidy test bans ty_*, salsa and rand, but X1 and the extract allowlist need ty's crates, which pull in salsa, rand and rayon (about 240 crates). Milestone 2 could only pass by weakening the check.",
-        "principles": [
-          "never-weaken-checks",
-          "dependency-reasons"
-        ],
-        "acceptance": [
-          {
-            "confirm": "The owner has decided how G16 and X1 fit together, and docs/guidelines/README.md, docs/guidelines/extract.md and docs/specification.md say the same"
-          },
-          {
-            "run": "! grep -nE 'ty_\\*' docs/guidelines/README.md | grep -i ban"
-          }
-        ],
-        "status": "done",
-        "component": "extract",
-        "branch": "alpha/p4-ty-banned-crates"
-      },
-      {
-        "id": "p4-guidelines-refs",
-        "phase": "P4",
-        "title": "Sync guideline and resolution references with the rewritten spec",
-        "why": "model.md cites old spec sections and plan D7/D9 from the deleted model plan and gives milestone 1 the wrong acceptance; G11, C24 and X22 point at old sections or milestones; resolution.md cites an undefined E4 and skips section 15; mentalvm.md names symbolic runs, which are Later.",
-        "principles": [
-          "docs-with-code",
-          "one-vocabulary"
-        ],
-        "acceptance": [
-          {
-            "run": "! grep -nE 'spec (4\\.4|4\\.8)|plan D[79]|rejects seeded errors|ordered-reads rule' docs/guidelines/model.md && ! grep -nE 'spec 3 and 6\\.5|spec 8\\.2 and 6\\.8' docs/guidelines/*.md && ! grep -n '(E4)' docs/resolution.md && ! grep -n 'concrete or symbolic' docs/guidelines/mentalvm.md"
-          }
-        ],
-        "status": "done",
-        "branch": "alpha/p4-guidelines-refs"
-      },
-      {
-        "id": "p4-plan-layout",
-        "phase": "P4",
-        "title": "Fix the milestone 1 plan layout",
-        "why": "mentalc/src/build.rs writes .mental/ but is not an I/O edge under G4; the plan has no mentalc/src/lib.rs with run() (G12); packs have two homes, extract/packs and mentalc/packs, though extract does no I/O.",
-        "principles": [
-          "pure-core",
-          "lean-structure"
-        ],
-        "acceptance": [
-          {
-            "run": "grep -q 'lib.rs' docs/plans/milestone-1-build-model.md && ! grep -q 'extract/packs' docs/plans/milestone-1-build-model.md && ! grep -nE 'build.rs .*write .mental' docs/plans/milestone-1-build-model.md"
-          }
-        ],
-        "status": "done",
-        "component": "mentalc",
-        "depends_on": [
-          "p4-guidelines-refs"
-        ],
-        "branch": "alpha/p4-plan-layout"
-      },
-      {
-        "id": "p4-timeouts",
-        "phase": "P4",
-        "title": "Add timeouts to the mentalc guidelines",
-        "why": "mentalc makes network calls, but C6 sets retries with no request timeout and docker compose config has no time limit, so a stalled daemon or socket hangs mentalc build instead of exiting 2 with a fix.",
-        "principles": [
-          "timeouts",
-          "fail-helpfully"
-        ],
-        "acceptance": [
-          {
-            "run": "grep -qi 'timeout' docs/guidelines/mentalc.md && grep -n 'docker compose config' docs/guidelines/mentalc.md docs/plans/milestone-1-build-model.md | grep -qi 'time'"
-          }
-        ],
-        "status": "done",
-        "component": "mentalc",
-        "branch": "alpha/p4-timeouts"
-      },
-      {
-        "id": "p4-trim-later",
-        "phase": "P4",
-        "title": "Trim Later items from the mentalc guidelines",
-        "why": "C5 lists the local and agent-cli backends and the layout has backend/agent_cli.rs, which spec 9.3 puts in Later; C17 adds an optional mental_build_status tool nobody asked for.",
-        "principles": [
-          "smallest-change"
-        ],
-        "acceptance": [
-          {
-            "run": "! grep -nE 'agent_cli\\.rs|`local`, `agent-cli`|optionally `mental_build_status`' docs/guidelines/mentalc.md"
-          }
-        ],
-        "status": "done",
-        "component": "mentalc",
-        "branch": "alpha/p4-trim-later"
-      },
-      {
-        "id": "p4-golden-model",
-        "phase": "P4",
-        "title": "Settle the golden reference model",
-        "why": "T6, C24, M22 and M24 name a hand-written reference model at examples/report-jobs/model/, and it is a risk path, but it does not exist, so the tests built on it cannot be written.",
-        "principles": [
-          "tests-first-class"
-        ],
-        "acceptance": [
-          {
-            "confirm": "The owner has decided which milestone writes examples/report-jobs/model/, and the guidelines and the milestone plans say so"
-          }
-        ],
-        "status": "done",
-        "branch": "alpha/p4-golden-model"
-      },
-      {
-        "id": "p4-project-principles",
-        "phase": "P4",
-        "title": "Register the project principles and the exceptions rule",
-        "why": "The guidelines define eight project principles (fixed-crate-graph, deterministic-output, fail-rather-than-degrade, no-bloat, one-canonical-form, extractors-never-guess, one-judge-for-every-backend, semantics-stay-in-the-step) that alpha's reviewer does not check; G4, G18 and T16 allow #[expect] and #[mutants::skip] opt-outs scattered in code rather than as rows of CONTRIBUTING.md's Exceptions table.",
-        "principles": [
-          "simplest-architecture",
-          "never-weaken-checks"
-        ],
-        "acceptance": [
-          {
-            "run": "grep -q 'fixed-crate-graph' docs/alpha/principles.toml && grep -q 'deterministic-output' docs/alpha/principles.toml && grep -q 'Exceptions' docs/guidelines/README.md"
-          }
-        ],
-        "status": "done",
-        "branch": "alpha/p4-project-principles"
-      },
-      {
-        "id": "p4-diagrams",
-        "phase": "P4",
-        "title": "Delete unreferenced diagrams and redraw the rest as SVG",
-        "why": "14 of 18 PNGs in docs/images are referenced nowhere; the 4 linked ones have no source, and components.png uses an off-palette blue, overflows a box and shows backends the spec puts in Later.",
-        "principles": [
-          "generated-from-source",
-          "no-dead-code",
-          "design-language"
-        ],
-        "acceptance": [
-          {
-            "run": "test -z \"$(ls docs/images/*.png 2>/dev/null)\" && for f in docs/images/*.svg; do git grep -q \"$(basename $f)\" -- '*.md' || exit 1; done"
-          }
-        ],
-        "status": "done",
-        "depends_on": [
-          "p4-guidelines-refs"
-        ],
-        "branch": "alpha/p4-diagrams"
-      },
-      {
-        "id": "p4-glossary-verdicts",
-        "phase": "P4",
-        "title": "Make the glossary agree with the spec on move verdicts",
-        "why": "Spec 8.1 and the glossary's Verdict of a move give atomic, guarded, non-atomic; the glossary's Atomicity entry gives stutter, isolated, guarded, non-atomic.",
-        "principles": [
-          "one-vocabulary"
-        ],
-        "acceptance": [
-          {
-            "run": "! grep -qE '\\*Stutter:\\*|\\*Isolated:\\*' docs/glossary.md"
-          }
-        ],
-        "status": "done",
-        "branch": "alpha/p4-glossary-verdicts"
-      },
-      {
-        "id": "p5-baseline-typos",
-        "phase": "P5",
-        "title": "Clear the typos baseline",
-        "why": "Legacy typos findings are baselined (alpha baseline show). Fix them, risk paths first, then remove typos from adoption.baselines so the check runs plain again.",
-        "principles": [
-          "docs-with-code"
-        ],
-        "acceptance": [
-          {
-            "no_baseline": "typos"
-          }
-        ],
-        "status": "done",
-        "branch": "alpha/p5-baseline-typos"
-      },
-      {
-        "id": "p5-baseline-markdown",
-        "phase": "P5",
-        "title": "Clear the markdown baseline",
-        "why": "Legacy markdown findings are baselined (alpha baseline show). Fix them, risk paths first, then remove markdown from adoption.baselines so the check runs plain again.",
-        "principles": [
-          "docs-with-code"
-        ],
-        "acceptance": [
-          {
-            "no_baseline": "markdown"
-          }
-        ],
-        "status": "done",
-        "branch": "alpha/p5-baseline-markdown"
-      },
-      {
-        "id": "p5-baseline-links",
-        "phase": "P5",
-        "title": "Clear the links baseline",
-        "why": "Legacy links findings are baselined (alpha baseline show). Fix them, risk paths first, then remove links from adoption.baselines so the check runs plain again.",
-        "principles": [
-          "docs-with-code"
-        ],
-        "acceptance": [
-          {
-            "no_baseline": "links"
-          }
-        ],
-        "status": "done",
-        "branch": "alpha/p5-baseline-links"
-      }
-    ]
+    "baselines": []
   },
   "schema": 1,
   "areas": {
@@ -685,43 +373,59 @@
     "items": [
       {
         "id": "R1",
+        "name": "site-outcomes",
         "text": "mentalc reads a standard Python project's dependency files into a build model, parses every file and gives every reference site an outcome from a type checker, with no LLM.",
-        "acceptance": "Given examples/report-jobs with no environment, when mentalc build runs, then it writes one build unit with a pin for each package in uv.lock other than the project itself and reports the missing environment with its fix, uv sync; given the environment, then every site has the outcome the reference model gives it and the write receivers resolve to Report; and given a copy with one package removed from the environment, then the build fails and names the fix."
+        "acceptance": "Given examples/report-jobs with no environment, when mentalc build runs, then it writes one build unit with a pin for each package in uv.lock other than the project itself and reports the missing environment with its fix, uv sync; given the environment, then every site has the outcome the reference model gives it and the write receivers resolve to Report; and given a copy with one package removed from the environment, then the build fails and names the fix.",
+        "test": "mentalc/tests/cli.rs, mentalc/tests/report_jobs.rs"
       },
       {
         "id": "R3",
+        "name": "fact-extraction",
         "text": "mentalc extracts facts with packs and static tools only.",
-        "acceptance": "Given report-jobs, when extraction runs, then the facts list 6 entry points (2 routes, 2 tasks, 1 schedule, 1 command) and 2 state variables, list every branch as an obligation, and report WEBHOOK_URL as an optional configuration read, with no LLM call."
+        "acceptance": "Given report-jobs, when extraction runs, then the facts list 6 entry points (2 routes, 2 tasks, 1 schedule, 1 command) and 2 state variables, list every branch as an obligation, and report WEBHOOK_URL as an optional configuration read, with no LLM call.",
+        "test": "extract/tests/sites.rs, model/tests/reference.rs"
       },
       {
         "id": "R4",
+        "name": "predicted-findings",
         "text": "The mechanical model predicts findings with no LLM and no interpreter.",
-        "acceptance": "Given report-jobs, when the mechanical model and its static checks are built, then the four known findings are predicted."
+        "acceptance": "Given report-jobs, when the mechanical model and its static checks are built, then the four known findings are predicted.",
+        "test": "extract/tests/sites.rs, mentalc/tests/report_jobs.rs"
       },
       {
         "id": "R5",
+        "name": "checked-answers",
         "text": "An LLM names and summarizes every port, and every answer is checked before it counts.",
-        "acceptance": "Given report-jobs and recorded answers, when mentalc build runs with the replay backend, then every port has a named summary that passes coverage, guard algebra and summary agreement; and given the k-th call fails, for every k, then the build either succeeds after a repair or exits with a clear error and writes no partial model."
+        "acceptance": "Given report-jobs and recorded answers, when mentalc build runs with the replay backend, then every port has a named summary that passes coverage, guard algebra and summary agreement; and given the k-th call fails, for every k, then the build either succeeds after a repair or exits with a clear error and writes no partial model.",
+        "test": "mentalc/tests/report_jobs.rs, mentalc/tests/stage4.rs"
       },
       {
         "id": "R6",
+        "name": "bounded-search",
         "text": "mentalvm runs the model and searches all orderings within stated bounds.",
-        "acceptance": "Given the report-jobs model, when search runs, then it finds the duplicate claim and the lost update, each with a replayable witness; given the claim fixed in the code, then a rebuild and a fresh search within the same bounds report only the lost update; and given both fixed, they report no violation (owner's call, 2026-12-10)."
+        "acceptance": "Given the report-jobs model, when search runs, then it finds the duplicate claim and the lost update, each with a replayable witness; given the claim fixed in the code, then a rebuild and a fresh search within the same bounds report only the lost update; and given both fixed, they report no violation (owner's call, 2026-12-10).",
+        "test": "mentalvm/tests/report_jobs.rs"
       },
       {
         "id": "R7",
+        "name": "run-levels",
         "text": "A run can be read at several levels.",
-        "acceptance": "Given report-jobs built and searched, when levels are built, then the map check passes; and when the duplicate-claim witness is replayed at the goal level, then it shows the client's request delivered twice and fails the run check (at the outcome level, the highest that breaks), with its cause at the move level (approved by the user on 2026-12-12)."
+        "acceptance": "Given report-jobs built and searched, when levels are built, then the map check passes; and when the duplicate-claim witness is replayed at the goal level, then it shows the client's request delivered twice and fails the run check (at the outcome level, the highest that breaks), with its cause at the move level (approved by the user on 2026-12-12).",
+        "test": "mentalvm/tests/report_jobs.rs, mentalc/tests/report_jobs.rs"
       },
       {
         "id": "R8",
+        "name": "shared-debugging",
         "text": "A person and an agent debug one run together.",
-        "acceptance": "Given the witness, when a person steps it in the terminal debugger and an agent through the MCP tools, then both see the same step at each point."
+        "acceptance": "Given the witness, when a person steps it in the terminal debugger and an agent through the MCP tools, then both see the same step at each point.",
+        "test": "mentaldbg/tests/r8.rs"
       },
       {
         "id": "R9",
+        "name": "local-deterministic-builds",
         "text": "Everything runs locally with the user's own coding agent as the LLM, and output is deterministic.",
-        "acceptance": "Given report-jobs, when mentalc build runs twice with the agent-cli backend and no API key, then both runs succeed and write byte-identical model files; given agent-cli with claude not on the PATH, then it fails with an error naming the fix; and given the api backend with no key, then it fails with an error naming the variable."
+        "acceptance": "Given report-jobs, when mentalc build runs twice with the agent-cli backend and no API key, then both runs succeed and write byte-identical model files; given agent-cli with claude not on the PATH, then it fails with an error naming the fix; and given the api backend with no key, then it fails with an error naming the variable.",
+        "test": "mentalc/tests/cli.rs, mentalc/tests/report_jobs.rs"
       }
     ],
     "domain_jargon": true
@@ -999,23 +703,6 @@
     "source": "",
     "palette_check": "advise",
     "third_party": []
-  },
-  "installed": {
-    "kit_version": "2.14.1",
-    "mode": "adopted",
-    "on": "2026-11-18",
-    "components": {
-      "model": "2026-11-18",
-      "extract": "2026-11-18",
-      "mentalc": "2026-11-18",
-      "mentaldbg": "2026-11-30",
-      "viewer": "2026-11-30",
-      "mentalvm": "2026-12-10"
-    },
-    "preexisting": [
-      ".gitignore",
-      "README.md"
-    ]
   },
   "not_code": [
     "examples",

@@ -16,7 +16,7 @@ Mental compiles a repository into a model of the system that you can run: play a
 - **Logic in the middle, side effects at the edges**: Business logic is kept pure and in the middle; side effects live at the edges.
 - **No dead code**: No commented-out code, no speculative options.
 - **Code over comments**: A comment stays only for what the code can't say: a license header, a rule set by a dependency, platform or protocol we can't change, a public API's contract, an issue link for a constraint, or a `shortcut: <the limit>, <when to upgrade>` note on a deliberate shortcut. Anything surprising in our own code is fixed by renaming, extracting or retyping it until it reads plainly, not explained in prose.
-- **Generated files come from their source**: A generated file changes only by changing its source and regenerating it, never by hand.
+- **Generated files come from their source**: A generated file changes only by changing its source and running its generator again, never by hand.
 - **Contracts are the source of truth**: Interfaces are defined once (OpenAPI/JSON Schema/protobuf). Clients and checks are generated from them.
 - **One vocabulary**: A glossary, and consistent names across code, docs, and UI.
 - **One command each to set up, test, and run**: One command each to set up, test, and run, per component, on a fresh machine.
@@ -48,12 +48,12 @@ Mental compiles a repository into a model of the system that you can run: play a
 - Remove dead code and replaced internal APIs without asking, but ask before removing code or behavior that looks intentional.
 - Commit only the files you changed for the work, staged by path. Other changes in the tree may be the user's or another session's, so don't stage, stash or reset them.
 - Subagents work under the same principles, docs and checks.
-- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.
+- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.
 - Before you report work as done, re-read every changed file top to bottom as a stranger would.
-- Run the principles-reviewer agent when the merge guard asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
+- Run the principles-reviewer agent when the merge gate asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
 - When you add a code generator, add a `generate` task to `mise.toml` and to the `ci` task's `depends`; CI fails when checks change tracked files.
 - Never disable a lint rule to pass; an exception names one path and one rule, and a row in CONTRIBUTING.md's Exceptions table names that path, the rule and the reason.
-- A security suppression (osv-scanner, betterleaks) needs a reason and a review date: in the `osv-scanner.toml` next to the lockfile it applies to, `effectiveUntil` and `reason`; in `.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly above the entry.
+- A scanner ignore (osv-scanner, betterleaks) needs a reason and a review date: in the `osv-scanner.toml` next to the lockfile it applies to, `effectiveUntil` and `reason`; in `.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly above the entry.
 
 ## Communication
 
@@ -85,8 +85,8 @@ Code: `model/**/*.rs`. Tests: `model/tests/**/*.rs`, `model/**/tests.rs`. Not ch
 | lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | format | `cargo fmt` |
 | format_check | `cargo fmt --check` |
-| typecheck | `cargo check --all-targets` |
-| structure | `cargo machete` |
+| typecheck | `cargo clippy --all-targets --no-deps -- -D warnings` |
+| structure | `python3 ../.claude/alpha/checks/crate_edges.py model extract mentalc mentaldbg mentalvm && cargo machete` |
 | run | add when the entry point exists |
 
 ### extract (rust, `extract/`)
@@ -100,8 +100,8 @@ Code: `extract/**/*.rs`. Tests: `extract/tests/**/*.rs`, `extract/**/tests.rs`. 
 | lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | format | `cargo fmt` |
 | format_check | `cargo fmt --check` |
-| typecheck | `cargo check --all-targets` |
-| structure | `cargo machete` |
+| typecheck | `cargo clippy --all-targets --no-deps -- -D warnings` |
+| structure | `python3 ../.claude/alpha/checks/crate_edges.py extract mentalc mentaldbg mentalvm && cargo machete` |
 | run | add when the entry point exists |
 
 ### mentalc (rust, `mentalc/`)
@@ -115,8 +115,8 @@ Code: `mentalc/**/*.rs`. Tests: `mentalc/tests/**/*.rs`, `mentalc/**/tests.rs`. 
 | lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | format | `cargo fmt` |
 | format_check | `cargo fmt --check` |
-| typecheck | `cargo check --all-targets` |
-| structure | `cargo machete` |
+| typecheck | `cargo clippy --all-targets --no-deps -- -D warnings` |
+| structure | `python3 ../.claude/alpha/checks/crate_edges.py mentalc mentaldbg mentalvm && cargo machete` |
 | run | `cd ../examples/report-jobs && uv sync --locked && cargo run -p mental-mentalc -- build --llm replay=answers.jsonl` |
 
 ### mentalvm (rust, `mentalvm/`)
@@ -130,8 +130,8 @@ Code: `mentalvm/**/*.rs`. Tests: `mentalvm/tests/**/*.rs`, `mentalvm/**/tests.rs
 | lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | format | `cargo fmt` |
 | format_check | `cargo fmt --check` |
-| typecheck | `cargo check --all-targets` |
-| structure | `cargo machete` |
+| typecheck | `cargo clippy --all-targets --no-deps -- -D warnings` |
+| structure | `python3 ../.claude/alpha/checks/crate_edges.py mentalvm extract mentalc mentaldbg && cargo machete` |
 | run | `cd ../examples/report-jobs && cargo run -p mental-mentalvm -- search` |
 
 ### mentaldbg (rust, `mentaldbg/`)
@@ -145,15 +145,15 @@ Code: `mentaldbg/**/*.rs`. Tests: `mentaldbg/tests/**/*.rs`, `mentaldbg/**/tests
 | lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | format | `cargo fmt` |
 | format_check | `cargo fmt --check` |
-| typecheck | `cargo check --all-targets` |
-| structure | `cargo machete` |
+| typecheck | `cargo clippy --all-targets --no-deps -- -D warnings` |
+| structure | `python3 ../.claude/alpha/checks/crate_edges.py mentaldbg extract mentalc && cargo machete` |
 | run | `cd ../examples/report-jobs && cargo run -p mental-mentaldbg` |
 
-Not code: `examples/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
+Not code: `examples/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, duplication, dead-code, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
 
 Run every check: `mise run check` (CI runs the same checks).
 
-The hooks leave the full test suites to one checkpoint: before your work reaches main (a push to main, or merging a pull request), run `python3 .claude/alpha/hooks/stop_checks.py tests`. It runs the suite of each component you changed and remembers a pass until those files change. While you work, run the tests your change touches.
+The hooks leave the full test suites to one moment: before your work reaches main (a push to main, or merging a pull request), run `python3 .claude/alpha/hooks/stop_checks.py tests`. It runs the suite of each component you changed and remembers a pass until those files change. While you work, run the tests your change touches.
 
 ## Definition of done
 
@@ -175,4 +175,4 @@ Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs a
 - [Dependencies](docs/alpha/dependencies.md)
 - [Glossary](docs/alpha/glossary.md)
 - [Changelog](CHANGELOG.md)
-- [Adoption plan](docs/alpha/adoption.md): the steps that bring this repo's code up to the principles; `/alpha:install` resumes it
+- [Compliance plan](docs/alpha/adoption.md): the steps that bring this repo's code up to the principles; `/alpha:install` resumes it
