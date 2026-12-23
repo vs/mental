@@ -209,7 +209,7 @@ No `rand`, no persistent-collection crate (`im`, `rpds`).
 
 - **Rule:** for every corpus witness, explore, write the run file, read it and replay it: all choices `matched`, same outcome. On report-jobs after the row-lock fix (`with_for_update=True` on the claim's read), each stored claim-race schedule replays to `infeasible` at the second activation's read, and a fresh `explore` with the same bounds finds no claim race.
 - **Why:** spec 12.3; other checkers lost replay by letting it break unnoticed.
-- **Enforced by:** `each_model_s_search_finds_its_outcome_and_each_witness_replays` in `tests/corpus.rs`; `race_witness_is_infeasible_against_a_locked_claim` in `replay/tests.rs`; `r6_claim_fix_leaves_only_the_lost_update` in `tests/report_jobs.rs` (under `RUN_SLOW_TESTS`, by hand).
+- **Enforced by:** `each_model_s_search_finds_its_outcome_and_each_witness_replays` in `tests/corpus.rs`; `race_witness_is_infeasible_against_a_locked_claim` in `replay/tests.rs`; `test_r6_claim_fix_leaves_only_the_lost_update` in `tests/report_jobs.rs` (under `RUN_SLOW_TESTS`, by hand).
 
 #### V23. Determinism and differential checks
 

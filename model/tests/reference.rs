@@ -610,7 +610,7 @@ fn an_effect_is_named_after_its_site() {
 }
 
 #[test]
-fn report_jobs_has_the_facts_its_milestone_names() {
+fn test_r3_report_jobs_has_the_facts_its_milestone_names() {
     let facts = Facts::read(&REPORT_JOBS);
     let kinds: Vec<&str> = facts
         .entries
@@ -729,7 +729,7 @@ fn unique(record: &Move) -> Vec<(Vec<&str>, &str)> {
 }
 
 #[test]
-fn r4_report_jobs_has_the_records_its_milestone_names() {
+fn test_r4_report_jobs_has_the_records_its_milestone_names() {
     let facts = Facts::read(&REPORT_JOBS);
     let entries: Vec<&Id> = facts.entries.iter().map(|entry| &entry.id).collect();
     let mut provided = provided_entries(&facts);
@@ -791,7 +791,7 @@ fn r4_report_jobs_has_the_records_its_milestone_names() {
 /// Each value each write can write, from the value its paths established: a
 /// write in a loop also from its own value, which an earlier turn wrote.
 #[test]
-fn r4_report_jobs_status_has_the_transitions_the_rules_give() {
+fn test_r4_report_jobs_status_has_the_transitions_the_rules_give() {
     let facts = Facts::read(&REPORT_JOBS);
     let [machine] = &facts.machines[..] else {
         panic!("report-jobs has one machine, of `status`");
@@ -866,7 +866,7 @@ fn r4_report_jobs_status_has_the_transitions_the_rules_give() {
 }
 
 #[test]
-fn r4_report_jobs_java_has_every_stage_3_kind() {
+fn test_r4_report_jobs_java_has_every_stage_3_kind() {
     let facts = Facts::read(&REPORT_JOBS_JAVA);
     let counts = [
         facts.entities.len(),

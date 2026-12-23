@@ -45,7 +45,7 @@ fn last_by(history: &str) -> &str {
 /// `history` shows the other's actions with their `by`, and the terminal
 /// printed each of the agent's as it landed.
 #[test]
-fn r8_person_and_agent_step_one_witness() {
+fn test_r8_person_and_agent_step_one_witness() {
     let deadline = Instant::now() + LIMIT;
     let (dir, witness) = claim();
     let (mut person, _) = Terminal::start(dir.path(), &witness, deadline);

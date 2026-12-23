@@ -446,7 +446,7 @@ fn no_cases() -> Outcome {
 }
 
 #[test]
-fn r5_the_reference_answers_build_the_reference_stage_4() {
+fn test_r5_the_reference_answers_build_the_reference_stage_4() {
     let mental = TempDir::new().unwrap();
     let mut replay = Replay::open(&example().join("answers.jsonl")).unwrap();
     let ran = build(mental.path(), &derived(), Some(&mut replay)).unwrap();
@@ -856,7 +856,7 @@ fn assert_every_entry_logged(mental: &Path) {
 /// the cache and the ledger keep the rest of the round too; one that
 /// answers its whole round but stops after it keeps the whole round.
 #[test]
-fn r5_every_failed_call_is_repaired_or_reported() {
+fn test_r5_every_failed_call_is_repaired_or_reported() {
     let derived = get_report_alone();
     let clean_dir = TempDir::new().unwrap();
     let mut clean_backend = Scripted::right();

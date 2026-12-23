@@ -518,7 +518,7 @@ def undecorated_by_frame():
 }
 
 #[test]
-fn r3_router_slots_register_routes_with_their_router() {
+fn test_r3_router_slots_register_routes_with_their_router() {
     let app = r#"from frame import Router
 
 r = Router()
@@ -545,7 +545,7 @@ def unnamed():
 }
 
 #[test]
-fn r3_a_route_on_an_imported_router_names_its_definition() {
+fn test_r3_a_route_on_an_imported_router_names_its_definition() {
     let routes = "from frame import Router\n\nr = Router()\n";
     let api = "from app.routes import r\n\n\n@r.get(\"/x\")\ndef show():\n    pass\n";
     assert_eq!(
@@ -561,7 +561,7 @@ fn r3_a_route_on_an_imported_router_names_its_definition() {
 /// pack lookup names one: a parameter or an attribute is no definition of
 /// the object.
 #[test]
-fn r3_a_router_that_is_a_parameter_or_an_attribute_is_left_out() {
+fn test_r3_a_router_that_is_a_parameter_or_an_attribute_is_left_out() {
     let app = r#"from frame import Router
 
 
@@ -591,7 +591,7 @@ class Holder:
 }
 
 #[test]
-fn r3_a_router_a_library_defines_is_left_out() {
+fn test_r3_a_router_a_library_defines_is_left_out() {
     let app = "from frame import default\n\n\n@default.get(\"/z\")\ndef show():\n    pass\n";
     assert_eq!(
         facts(&[("app.py", app)]),
@@ -1467,7 +1467,7 @@ fn stored(files: &[(&str, &str)]) -> Vec<String> {
 }
 
 #[test]
-fn r3_a_primary_key_and_a_unique_column_are_unique_fields() {
+fn test_r3_a_primary_key_and_a_unique_column_are_unique_fields() {
     assert_eq!(
         stored(&[("models.py", INSERT_MODELS)]),
         [
@@ -1489,7 +1489,7 @@ fn r3_a_primary_key_and_a_unique_column_are_unique_fields() {
 /// stored class, and its subclasses are; one set otherwise, or twice, is
 /// stored.
 #[test]
-fn r3_an_abstract_class_is_no_stored_class() {
+fn test_r3_an_abstract_class_is_no_stored_class() {
     let models = r"from frame import Column, store
 
 Base = store()
@@ -1528,7 +1528,7 @@ class Twice(Base):
 /// A primary key of one column makes it unique; one over two columns
 /// makes neither unique alone, as a user is in many groups.
 #[test]
-fn r3_a_primary_key_over_two_columns_makes_neither_unique() {
+fn test_r3_a_primary_key_over_two_columns_makes_neither_unique() {
     let models = r"from frame import Column, store
 
 Base = store()
@@ -1559,7 +1559,7 @@ class User(Base):
 /// field, is assigned twice, is no dictionary, has no `version_id_col` or
 /// gives it a string names none.
 #[test]
-fn r3_a_version_id_col_is_the_stored_version() {
+fn test_r3_a_version_id_col_is_the_stored_version() {
     let models = r#"from frame import Column, store
 
 Base = store()
@@ -1616,7 +1616,7 @@ class Named(Base):
 }
 
 #[test]
-fn r3_isolation_level_is_a_setting_from_either_call() {
+fn test_r3_isolation_level_is_a_setting_from_either_call() {
     let made =
         "from frame import make\n\nENGINE = make(\"db\", isolation_level=\"SERIALIZABLE\")\n";
     assert_eq!(
@@ -1642,7 +1642,7 @@ fn r3_isolation_level_is_a_setting_from_either_call() {
 /// meaning has no guard, a store rule that names nothing raised gives the
 /// class none, and the database's default is the build's.
 #[test]
-fn r3_a_stored_class_and_an_isolation_level_carry_what_their_rules_raise() {
+fn test_r3_a_stored_class_and_an_isolation_level_carry_what_their_rules_raise() {
     let app = "from frame import make, store\n\nBase = store()\nENGINE = make(isolation_level=\"SERIALIZABLE\", level=3)\n\n\nclass Item(Base):\n    pass\n";
     let (facts, _) = analysed(&[("app.py", app)]);
     let error = External {
@@ -1682,7 +1682,7 @@ fn r3_a_stored_class_and_an_isolation_level_carry_what_their_rules_raise() {
 /// A level set twice is no setting, so stage 3 takes the database's
 /// default; `isolation-repeated` names each place and starts at the first.
 #[test]
-fn r3_an_isolation_level_set_twice_gives_no_setting() {
+fn test_r3_an_isolation_level_set_twice_gives_no_setting() {
     let app = "from frame import App, make\n\nENGINE = make(isolation_level=\"SERIALIZABLE\")\napp = App(isolation_level=\"READ COMMITTED\")\n";
     let other = "from frame import make\n\nOTHER = make(isolation_level=\"SERIALIZABLE\")\n";
     assert_eq!(
@@ -1730,7 +1730,7 @@ fn routed(level: Option<&str>) -> String {
 /// known, and the fix; an error where an entry point reaches the setting,
 /// and the warning `isolation-unknown-unreached` elsewhere.
 #[test]
-fn r3_an_unknown_isolation_level_is_an_error_where_it_is_reached() {
+fn test_r3_an_unknown_isolation_level_is_an_error_where_it_is_reached() {
     let reached = routed(Some("\"SNAPSHOT\""));
     let (_, problems) = analysed(&[("app.py", &reached)]);
     assert_eq!(
@@ -1874,7 +1874,7 @@ class Item(Base):
 /// values when each is a member or a literal: `not` negates the operator,
 /// a field on the right mirrors it, and `in` takes each item.
 #[test]
-fn r3_a_condition_compares_a_stored_field() {
+fn test_r3_a_condition_compares_a_stored_field() {
     let app = r#"from models import Item, Status
 
 
@@ -1912,7 +1912,7 @@ def work(item: Item, limit):
 /// the right of `in`, a chain of comparisons, and a unary operator other
 /// than `not`, as `-`, compare nothing.
 #[test]
-fn r3_each_operator_compares_from_the_fields_side() {
+fn test_r3_each_operator_compares_from_the_fields_side() {
     let app = r#"from models import Item
 
 
@@ -1964,7 +1964,7 @@ def work(item: Item):
 /// A read has the rows its rule gives, and a lock when the rule's lock
 /// keyword is given a value other than `False` or `None`.
 #[test]
-fn r3_a_read_has_its_rows_and_lock() {
+fn test_r3_a_read_has_its_rows_and_lock() {
     let app = r"from frame import Session
 from models import Item
 
@@ -2001,7 +2001,7 @@ def work(item_id, flag):
 /// each keyword of a `filter_by` tests that field of the class the query
 /// reads for equality; a field called by a member compares by no operator.
 #[test]
-fn r3_a_reads_filters_are_comparisons() {
+fn test_r3_a_reads_filters_are_comparisons() {
     let app = r"from frame import Session
 from models import Item, Status
 
@@ -2029,7 +2029,7 @@ def work(limit):
 /// A filter that tests no stored field, and a keyword that names no field
 /// of the class the query reads, are filters with nothing compared.
 #[test]
-fn r3_a_filter_on_no_stored_field_has_no_compares() {
+fn test_r3_a_filter_on_no_stored_field_has_no_compares() {
     let app = r#"from frame import Session
 from models import Item
 
@@ -2049,7 +2049,7 @@ def work(limit):
 /// value it sets, under the query's filters; an update with no mapping, or
 /// one of more items or of no dict, writes the class with no field.
 #[test]
-fn r3_an_update_writes_the_field_it_sets() {
+fn test_r3_an_update_writes_the_field_it_sets() {
     let app = r"from frame import Session
 from models import Item, Status
 

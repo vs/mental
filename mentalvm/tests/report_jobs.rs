@@ -265,7 +265,7 @@ fn preemptions(dir: &TempDir, witness: &str) -> usize {
 }
 
 #[test]
-fn r6_search_finds_both_races() {
+fn test_r6_search_finds_both_races() {
     let Some(venv) = environment() else {
         return;
     };
@@ -324,7 +324,7 @@ fn r6_search_finds_both_races() {
 }
 
 #[test]
-fn r6_claim_fix_leaves_only_the_lost_update() {
+fn test_r6_claim_fix_leaves_only_the_lost_update() {
     let Some(venv) = environment() else {
         return;
     };
@@ -375,7 +375,7 @@ fn r6_claim_fix_leaves_only_the_lost_update() {
 }
 
 #[test]
-fn r6_both_fixes_are_clean() {
+fn test_r6_both_fixes_are_clean() {
     let Some(venv) = environment() else {
         return;
     };
@@ -391,7 +391,7 @@ fn r6_both_fixes_are_clean() {
 }
 
 #[test]
-fn r7_claim_race_shows_at_the_goal_level() {
+fn test_r7_claim_race_shows_at_the_goal_level() {
     let Some(venv) = environment() else {
         return;
     };

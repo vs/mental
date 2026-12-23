@@ -848,7 +848,7 @@ fn the_second_round_holds_every_name_and_every_summary() {
 /// time, and stage 4 gives the names, summaries, step names, charters and
 /// terms the reference holds, each term with its anchor.
 #[test]
-fn r5_the_reference_answers_pass_and_give_the_reference_records() {
+fn test_r5_the_reference_answers_pass_and_give_the_reference_records() {
     let finished = finish_rightly(stage()).unwrap();
     let reference = reference_records();
     let name_of = |id: &Id, name: &Option<Name>| {
