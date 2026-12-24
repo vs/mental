@@ -11,6 +11,7 @@ import {
   type RefObject,
   type SubmitEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -172,7 +173,12 @@ function WorkspaceDetails(props: {
   useRestoreLostFocusAfter(props.busy, heading);
   return (
     <>
-      <WorkspaceHeader workspace={workspace} headingRef={heading} ask={ask} />
+      <WorkspaceHeader
+        workspace={workspace}
+        folderWanted={repositories.some(({ id }) => id === props.folder)}
+        headingRef={heading}
+        ask={ask}
+      />
       <p className="hint">
         Your folders stay where they are. Nothing is written to them here.
       </p>
@@ -215,14 +221,20 @@ function WorkspaceDetails(props: {
 
 function WorkspaceHeader(props: {
   workspace: Workspace;
+  folderWanted: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
   ask: Ask;
 }) {
-  const { workspace, ask } = props;
+  const { workspace, folderWanted, ask } = props;
   const [renaming, setRenaming] = useState(false);
   const renameButton = useRef<HTMLButtonElement>(null);
   const removal = useRef<HTMLDialogElement>(null);
   useRestoreLostFocusAfter(renaming, renameButton);
+  // Nothing outside an open dialog takes the focus, so it closes before the
+  // folder's effect gives the folder the focus.
+  useLayoutEffect(() => {
+    if (folderWanted) removal.current?.close();
+  }, [folderWanted]);
 
   async function rename(name: string) {
     const params = { workspace: workspace.id, name };

@@ -518,6 +518,16 @@ test("the page opens at the folder asked for, each time it is asked", async () =
   await expect.element(heading("Services")).toBeVisible();
 });
 
+test("a folder asked for closes the confirmation of a removal", async () => {
+  const { asked } = showManage([services]);
+  await button("Remove workspace").click();
+  await expect.element(confirmation).toBeVisible();
+  openAt(missingSvcLive.id);
+  await expect.element(confirmation).not.toBeInTheDocument();
+  await expect.element(folders.getByRole("listitem").nth(1)).toHaveFocus();
+  expect(asked).toEqual([]);
+});
+
 test("a folder asked for that is gone leaves the page as it is", async () => {
   openAt(tools.id);
   showManage([services]);
