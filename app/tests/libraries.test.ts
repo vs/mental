@@ -1289,15 +1289,16 @@ test("a path in a RECORD is as long as the system's at most", async () => {
   expect(named(await libraries(), "tool").files).toHaveLength(3);
 });
 
-test("libraries are refused when a volume doesn't answer", async () => {
+test("libraries that take too long to list are refused, whatever took it", async () => {
   const { ask } = await opened(folder, 200);
   const volume = Promise.withResolvers<never>();
   vi.mocked(fs.readdir).mockReturnValueOnce(volume.promise);
-  expect(await ask("libraries.list", {})).toMatchObject({
+  expect(await ask("libraries.list", {})).toEqual({
     ok: false,
     error: {
       category: "unavailable",
-      message: expect.stringContaining("longer than 0.2 s"),
+      message:
+        "Listing the libraries took longer than 0.2 s, so the app ended it. Try again; if it happens again, connect or eject any network volume that holds them, or restart the app.",
     },
   });
   volume.reject(new Error("ENXIO"));

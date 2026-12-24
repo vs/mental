@@ -53,14 +53,20 @@ export function desktopHandlers(
       if (located) followed.stop(located.id);
       return located;
     },
-    "files.list": ({ repository }) => answerWithin(limitMs, list(repository)),
+    "files.list": ({ repository }) =>
+      answerWithin(limitMs, diskIsSlow, list(repository)),
     "files.read": ({ repository, path }) =>
       answerWithin(
         limitMs,
+        diskIsSlow,
         linked(repository).then((found) => read(found, path)),
       ),
     "libraries.list": ({ repository }) =>
-      answerWithin(limitMs, linked(repository).then(librariesOf)),
+      answerWithin(
+        limitMs,
+        librariesAreSlow,
+        linked(repository).then(librariesOf),
+      ),
   };
   return { handlers, stop: () => followed.stopAll() };
 }
@@ -81,11 +87,21 @@ async function read(
   return readSource(allowed);
 }
 
+const diskIsSlow = (limit: string) =>
+  `Reading the disk took longer than ${limit}. A network volume or a disk may not answer: connect it again or eject it, then try again.`;
+
+const librariesAreSlow = (limit: string) =>
+  `Listing the libraries took longer than ${limit}, so the app ended it. Try again; if it happens again, connect or eject any network volume that holds them, or restart the app.`;
+
 /** The system can wait without end for a network volume whose server is gone. */
-async function answerWithin<T>(limitMs: number, work: Promise<T>): Promise<T> {
+async function answerWithin<T>(
+  limitMs: number,
+  isSlow: (limit: string) => string,
+  work: Promise<T>,
+): Promise<T> {
   const limit = Promise.withResolvers<never>();
   const timer = setTimeout(() => {
-    const message = `Reading the disk took longer than ${limitMs / 1000} s. A network volume or a disk may not answer: connect it again or eject it, then try again.`;
+    const message = isSlow(`${limitMs / 1000} s`);
     limit.reject(new Failure({ category: "unavailable", message }));
   }, limitMs);
   try {
