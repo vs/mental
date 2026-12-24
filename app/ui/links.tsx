@@ -67,7 +67,9 @@ export function RepositoryLinks(props: {
   });
   return (
     <>
-      {open && !answer && <p className="no-files">Finding links</p>}
+      <div role="status">
+        {open && !answer && <p className="no-files">Finding links</p>}
+      </div>
       {open && shown.length > 0 && (
         <ul className="links" aria-label={`Links of ${name}`}>
           {shown.map(({ id, name, path, by }) => (

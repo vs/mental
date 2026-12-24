@@ -65,6 +65,7 @@ const shownLinks = () =>
     .getByRole("listitem")
     .elements()
     .map(({ textContent }) => textContent);
+const waiting = page.getByRole("status").getByText("Finding links");
 const alert = page.getByRole("navigation").getByRole("alert");
 
 test("links are in the order of the repositories, and a guess says so", async () => {
@@ -160,7 +161,7 @@ test("the newest links win, and changes meanwhile are asked for once", async () 
   const { host, asked } = await showLinks(
     () => new Promise((resolve) => replies.push(resolve)),
   );
-  await expect.element(page.getByText("Finding links")).toBeVisible();
+  await expect.element(waiting).toBeVisible();
   expect(asked()).toBe(1);
   for (let turn = 0; turn < 5; turn += 1) tellChanged(host, "uv.lock");
   replies[0]?.(found([to(copy, "path")]));
@@ -168,6 +169,21 @@ test("the newest links win, and changes meanwhile are asked for once", async () 
   replies[1]?.(found([to(missingSvcLive, "name")]));
   await expect.poll(shownLinks).toEqual(["svc-live linked by name"]);
   expect(asked()).toBe(2);
+});
+
+test("the place that says links are awaited is there before it says so", async () => {
+  const answer = Promise.withResolvers<Reply<Links>>();
+  await showLinks(() => answer.promise);
+  await expect.element(waiting).toBeVisible();
+  const place = waiting.element().parentElement;
+  await button("shared").click();
+  await expect.element(waiting).not.toBeInTheDocument();
+  await button("shared").click();
+  await expect.element(waiting).toBeVisible();
+  expect(waiting.element().parentElement).toBe(place);
+  answer.resolve(found(both));
+  await expect.element(links).toBeVisible();
+  await expect.element(waiting).not.toBeInTheDocument();
 });
 
 test("another workspace shows its own links", async () => {
