@@ -1,0 +1,32 @@
+{
+  "ty": {
+    "version": "0.0.105",
+    "builds": {
+      "darwin-arm64": {
+        "url": "https://github.com/astral-sh/ty/releases/download/0.0.105/ty-aarch64-apple-darwin.tar.gz",
+        "bytes": 13968587,
+        "sha256": "f7b022256c037fe3d71884a027bf43537a0bff5996798b7f27f5fc2e90a2e425"
+      },
+      "linux-x64": {
+        "url": "https://github.com/astral-sh/ty/releases/download/0.0.105/ty-x86_64-unknown-linux-gnu.tar.gz",
+        "bytes": 17406972,
+        "sha256": "aeb6f68d306e81e203e160a6ad22292f4cc66f2c9b294c06489528dd362be696"
+      }
+    }
+  },
+  "rust-analyzer": {
+    "version": "2026-12-21",
+    "builds": {
+      "darwin-arm64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-aarch64-apple-darwin.gz",
+        "bytes": 14555362,
+        "sha256": "eb71f5344cb3ab3c91ebd392390388d829c82fe2629a421871cc7247534aad7d"
+      },
+      "linux-x64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-x86_64-unknown-linux-gnu.gz",
+        "bytes": 15782390,
+        "sha256": "bd94a6cf8f3487179a19b5d3f398670ea21054b0e27c75ca69fae6f2dbd6c84c"
+      }
+    }
+  }
+}

@@ -4,12 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { brandBundle } from "../scripts/electron-bundle.ts";
+import { installTool, tools } from "../scripts/tools.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:child_process", { spy: true });
 vi.mock("../scripts/electron-bundle.ts", () => ({ brandBundle: vi.fn() }));
+vi.mock("../scripts/tools.ts", async (original) => ({
+  ...(await original<typeof import("../scripts/tools.ts")>()),
+  installTool: vi.fn(),
+}));
 
 const { platform } = process;
 
@@ -49,7 +54,7 @@ async function postinstall() {
   return readFile(join(programs, "ran"), "utf8");
 }
 
-test("installing downloads Electron and the test browser", async () => {
+test("installing downloads Electron, the test browser and the tools", async () => {
   await standInProgram("install-electron", 0);
   await standInProgram("playwright", 0);
   expect(await postinstall()).toBe(
@@ -59,6 +64,11 @@ test("installing downloads Electron and the test browser", async () => {
     .mocked(execFileSync)
     .mock.calls.map(([, , options]) => options?.timeout);
   expect(limits).toEqual([600_000, 600_000]);
+  const cache = join(app, "node_modules/.cache/mental");
+  expect(vi.mocked(installTool).mock.calls).toEqual([
+    [cache, "ty", tools.ty],
+    [cache, "rust-analyzer", tools["rust-analyzer"]],
+  ]);
   expect(process.exitCode).toBeUndefined();
   expect(printed).toEqual([]);
 });
@@ -73,6 +83,18 @@ test.each([
   expect(process.exitCode).toBe(1);
   expect(printed).toEqual([expect.stringContaining(`Can't download ${name}`)]);
   expect(printed[0]).toContain("pnpm run postinstall");
+});
+
+test("a tool that can't be downloaded is named, and the next is tried", async () => {
+  vi.mocked(installTool).mockRejectedValueOnce(new Error("no network"));
+  await standInProgram("install-electron", 0);
+  await standInProgram("playwright", 0);
+  await postinstall();
+  expect(installTool).toHaveBeenCalledTimes(2);
+  expect(process.exitCode).toBe(1);
+  expect(printed).toEqual([
+    "Can't download ty: Error: no network\nCheck the network, then run `pnpm run postinstall` in app/.",
+  ]);
 });
 
 test("a download program that can't start is named", async () => {
