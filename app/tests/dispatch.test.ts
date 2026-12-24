@@ -39,6 +39,10 @@ test.each([
     "workspace.link",
     { workspace: "0b9f3c52-6a0e-4d0b-9d0e-3f6f3f1f7a10", folder: "/etc" },
   ],
+  [
+    "workspace.locate",
+    { repository: "0b9f3c52-6a0e-4d0b-9d0e-3f6f3f1f7a10", folder: "/etc" },
+  ],
 ])("%s refuses the parameters %j", async (name, params) => {
   expect(await dispatch(handlers, name, params)).toEqual({
     ok: false,

@@ -144,12 +144,22 @@ test("a new repository isn't trusted", async () => {
   expect((await store.link(id, fixture.tool)).trusted).toBe(false);
 });
 
+const notUtf8 = Buffer.from(JSON.stringify(validFile));
+notUtf8[notUtf8.indexOf(validFile.name)] = 0xff;
+
 const unreadable: [string, string | Uint8Array][] = [
   ["isn't JSON", "{"],
-  ["isn't UTF-8", Uint8Array.of(0x22, 0xff, 0x22)],
+  ["isn't UTF-8", notUtf8],
   ["has format 2", JSON.stringify({ ...validFile, format: 2 })],
   ["misses a field", JSON.stringify({ ...validFile, name: undefined })],
   ["has an unknown field", JSON.stringify({ ...validFile, color: "red" })],
+  [
+    "has an unknown field in a folder",
+    JSON.stringify({
+      ...validFile,
+      folders: [{ ...validFile.folders[0], color: "red" }],
+    }),
+  ],
   ["holds another id", JSON.stringify({ ...validFile, id: UNKNOWN_ID })],
   [
     "holds a relative path",
@@ -306,9 +316,28 @@ test("an unknown workspace or repository is not found", async () => {
   await expect(store.link(UNKNOWN_ID, fixture.shared)).rejects.toMatchObject(
     notFound,
   );
-  await expect(store.unlink(UNKNOWN_ID)).rejects.toMatchObject(notFound);
+  const unlinked = {
+    category: "not-found",
+    message: expect.stringMatching(`${UNKNOWN_ID}.*reload the workspace`),
+  };
+  await expect(store.unlink(UNKNOWN_ID)).rejects.toMatchObject(unlinked);
   await expect(store.locate(UNKNOWN_ID, fixture.shared)).rejects.toMatchObject(
-    notFound,
+    unlinked,
+  );
+});
+
+test("a repository in a file that can't be read names the file", async () => {
+  const { id } = await store.create("Work");
+  const { id: repository } = await store.link(id, fixture.shared);
+  await store.create("Other");
+  await writeFile(workspaceFile(id), "{");
+  const unread = {
+    category: "not-found",
+    message: expect.stringContaining(workspaceFile(id)),
+  };
+  await expect(store.unlink(repository)).rejects.toMatchObject(unread);
+  await expect(store.locate(repository, fixture.shared)).rejects.toMatchObject(
+    unread,
   );
 });
 

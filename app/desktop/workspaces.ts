@@ -103,7 +103,7 @@ export class WorkspaceStore {
   }
 
   async #holding(repository: string) {
-    const { stored } = await this.#readAll();
+    const { stored, problems } = await this.#readAll();
     for (const workspace of stored) {
       const linked = workspace.folders.find(({ id }) => id === repository);
       if (linked !== undefined) {
@@ -111,9 +111,13 @@ export class WorkspaceStore {
         return { workspace, linked, others };
       }
     }
+    const reasons =
+      problems.length === 0
+        ? ["It may have been unlinked: reload the workspace."]
+        : problems.map(({ message }) => message);
     throw new Failure({
       category: "not-found",
-      message: `No workspace links a repository with the ID ${repository}. It may have been unlinked: reload the workspace.`,
+      message: `No workspace that can be read links a repository with the ID ${repository}. ${reasons.join("\n")}`,
     });
   }
 
