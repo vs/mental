@@ -17,6 +17,46 @@ test.each([
   ["one with a URL in it", "https://me:p://w@a.dev", "https://***@a.dev"],
   ["a hidden one", "https:/\u200b/me:pw@a.dev", "https://***@a.dev"],
   ["two of them", "a://b:c@d,e://f:g@h", "a://***@h"],
+  ["two addresses", "a://b:c@d and e://f:g@h/x", "a://***@h/x"],
+  [
+    "a password with a space",
+    '"https://me:p w@a.dev/x"',
+    '"https://***@a.dev/x"',
+  ],
+  [
+    "one with a no-break space",
+    "https://me:p\u00a0w@a.dev",
+    "https://***@a.dev",
+  ],
+  ["one of digits", "https://me:1234@a.dev", "https://***@a.dev"],
+  ["one that begins with them", "https://me:12ab@a.dev", "https://***@a.dev"],
+  ["one like a port", "https://me.x:80/p@a.dev", "https://***@a.dev"],
+  ["one like a port, of no host", "https://me:80/p x", "https://*** x"],
+  ["a number too long for a port", "https://a.dev:123456/x", "https://***"],
+  [
+    "a password without an @",
+    "https://me:pw x, a://b:c",
+    "https://*** x, a://***",
+  ],
+  [
+    "one before an address",
+    "https://me:p@w@1.0 a://b:c",
+    "https://***@1.0 a://***",
+  ],
+  ["a user and a port", "ssh://git@a.dev:22/x.git", "ssh://***@a.dev:22/x.git"],
+  ["a port", "at https://a.dev:8443/x, https://b.dev:1", undefined],
+  ["a port and a package", "`https://a.dev:8443/x#dep@1.0.0-rc.1`", undefined],
+  ["a port and a version", "ssh://a.dev:22/x@1", undefined],
+  ["a port, then a password", "a://b.c:1/x d://e:f@g", "a://***@g"],
+  ["a local port", "http://localhost:80: refused", undefined],
+  ["words after a colon", "at https://a.dev: not found", undefined],
+  ["an end that Cargo left out", 'https://me:pwpw...pwpw" }', "https://*** }"],
+  ["one with a space", 'https://me:p w...pw" }', "https://*** }"],
+  ["one with an @", 'https://me:p@w...pw" }', "https://*** }"],
+  ["one like a port, cut", 'https://me.x:80/p...pw" }', "https://*** }"],
+  ["a start that Cargo left out", 'zzz...wpw@a.dev/x"', 'zzz...***@a.dev/x"'],
+  ["a cut written as one character", "z…wpw@a.dev", "z…***@a.dev"],
+  ["a cut line without a URL", 'a = "zzz...zzz"', undefined],
   ["a package's version", "https://a.dev/i#one@1.0.0", undefined],
   ["an address", "git@a.dev:me/x", undefined],
 ])("%s: what is shown of it", (_name, stderr, shown = stderr.trim()) => {
@@ -70,5 +110,53 @@ test("whatever Cargo writes is shown as short, plain text", async () => {
         expect(shown).not.toContain("PASSWORD");
       },
     ),
+  );
+});
+
+/** What stands around a password has none of its capitals and high digits. */
+const around = fc.oneof(
+  fc.stringMatching(/^[a-z0-4 .:/@#"`]{0,30}$/),
+  fc.constantFrom(
+    "https://a.dev:4430/x#dep@1.0.0 ",
+    "ssh://git@a.dev:22/x ",
+    "https://a.dev: not found ",
+    "warning: ",
+    "\n",
+  ),
+);
+const host = fc.constantFrom("a.dev/x", "a.dev:22/x#dep@1.0.0", "10.0.0.1");
+const user = fc.constantFrom("me", "", "me.x", "me@a.dev");
+const password = fc.stringMatching(/^[A-Z5-9 @:/?#.\u00a0-]{1,60}$/);
+const wholeUrl = fc
+  .tuple(user, password, host)
+  .map(([user, password, host]) => ({
+    password,
+    line: `https://${user}:${password}@${host}`,
+  }));
+const cutUrl = fc
+  .tuple(wholeUrl, fc.nat(), fc.nat(), fc.constantFrom("...", "…"))
+  .map(([{ password, line }, one, other, mark]) => {
+    const [from, to] = [one % line.length, other % line.length].sort(
+      (a, b) => a - b,
+    ) as [number, number];
+    return { password, line: `${line.slice(0, from)}${mark}${line.slice(to)}` };
+  });
+
+test("no piece of a password in a URL is shown", async () => {
+  await fc.assert(
+    fc.property(
+      fc.array(around, { maxLength: 4 }),
+      fc.oneof(wholeUrl, cutUrl),
+      fc.array(around, { maxLength: 4 }),
+      (before, { password, line }, after) => {
+        const parts = [...before, " ", line, '" ', ...after];
+        const shown = cargoMessage(parts.join("")) ?? "";
+        const pieces = Array.from(password, (_, at) =>
+          password.slice(at, at + 4).trim(),
+        ).filter((piece) => piece.length > 3 && /[A-Z5-9]/.test(piece));
+        for (const piece of pieces) expect(shown).not.toContain(piece);
+      },
+    ),
+    { numRuns: 2_000 },
   );
 });
