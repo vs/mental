@@ -21,12 +21,10 @@ export async function librariesOf(
   return {
     found: [...python.found, ...rust.found].sort(byName),
     problems: [
-      { problem: python.problem, asksTrust: false },
-      { problem: rust.problem, asksTrust: !trusted },
-    ].flatMap(({ problem, asksTrust }) =>
-      problem
-        ? [{ message: problem.message, command: problem.command, asksTrust }]
-        : [],
+      { problems: python.problems, asksTrust: false },
+      { problems: rust.problems, asksTrust: !trusted },
+    ].flatMap(({ problems, asksTrust }) =>
+      problems.map(({ message, command }) => ({ message, command, asksTrust })),
     ),
   };
 }
@@ -52,7 +50,7 @@ export async function libraryFile(
   return undefined;
 }
 
-const none: LanguageLibraries = { found: [], problem: null };
+const none: LanguageLibraries = { found: [], problems: [] };
 
 async function orProblem(
   listed: Promise<LanguageLibraries>,
@@ -60,7 +58,7 @@ async function orProblem(
   try {
     return await listed;
   } catch (error) {
-    return { found: [], problem: asFailure(error) };
+    return { found: [], problems: [asFailure(error)] };
   }
 }
 

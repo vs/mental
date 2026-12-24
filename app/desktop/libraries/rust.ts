@@ -11,6 +11,8 @@ import {
   filesIn,
   jsonText,
   type LanguageLibraries,
+  type Problem,
+  Unlisted,
   unlessMissing,
 } from "./reading.ts";
 
@@ -62,18 +64,10 @@ const cargoMetadataText = jsonText.pipe(
 
 type CargoMetadata = z.infer<typeof cargoMetadataText>;
 
-interface Crate {
-  name: string;
-  version: string;
-  direct: boolean;
+interface Source
+  extends Pick<Library, "name" | "version" | "direct" | "standard" | "root"> {
   /** Whether it's used from its own folder. */
   local: boolean;
-  root: string;
-}
-
-interface StandardLibrary {
-  version: string;
-  root: string;
 }
 
 /** The libraries' folders in the last list that worked, by repository. */
@@ -83,28 +77,22 @@ export async function rustLibraries(
   repository: Repository,
   signal: AbortSignal,
 ): Promise<LanguageLibraries> {
-  const { crates, standard, problem } = await sourcesOf(repository);
-  const found: Library[] = await Promise.all(
-    crates.map(async ({ local, ...crate }) => ({
-      ...crate,
-      standard: false,
-      files: local
-        ? await listFiles({ path: crate.root }, LIST_LIMIT_MS, signal)
-        : await filesIn(crate.root, [".git"], signal),
-      localPath: local ? crate.root : null,
-    })),
+  const { sources, unlisted, problems } = await sourcesOf(repository);
+  const listed = await Promise.all(
+    sources.map(({ local, ...source }) =>
+      unlisted.unlessFailed(`${source.name} ${source.version}`, async () => ({
+        ...source,
+        files: local
+          ? await listFiles({ path: source.root }, LIST_LIMIT_MS, signal)
+          : await filesIn(source.root, [".git"], signal),
+        localPath: local ? source.root : null,
+      })),
+    ),
   );
-  if (standard) {
-    found.push({
-      ...standard,
-      name: "Rust",
-      direct: false,
-      standard: true,
-      files: await filesIn(standard.root, [], signal),
-      localPath: null,
-    });
-  }
-  return { found, problem };
+  return {
+    found: listed.filter((library) => library !== undefined),
+    problems: [...problems, ...unlisted.problems()],
+  };
 }
 
 /**
@@ -145,25 +133,27 @@ function keyOf({ id, path }: Repository): string {
 
 /** Without a standard library, there is a problem beside the crates. */
 async function sourcesOf(repository: Repository): Promise<{
-  crates: Crate[];
-  standard?: StandardLibrary;
-  problem: Failure | null;
+  sources: Source[];
+  unlisted: Unlisted;
+  problems: Problem[];
 }> {
-  const crates = await cratesOf(repository);
-  const roots = crates.map(({ root }) => root);
-  try {
-    const standard = await standardLibraryOf(repository);
-    lastRoots.set(keyOf(repository), [...roots, standard.root]);
-    return { crates, standard, problem: null };
-  } catch (error) {
-    const problem = asFailure(error);
-    lastRoots.set(keyOf(repository), roots);
-    return { crates, problem };
-  }
+  const unlisted = new Unlisted();
+  const crates = await cratesOf(repository, unlisted);
+  const standard = await standardLibraryOf(repository).catch(asFailure);
+  const isFound = !(standard instanceof Failure);
+  const sources = isFound ? [...crates, standard] : crates;
+  lastRoots.set(
+    keyOf(repository),
+    sources.map(({ root }) => root),
+  );
+  return { sources, unlisted, problems: isFound ? [] : [standard] };
 }
 
 /** What the packages in the repository's folder need, themselves left out. */
-async function cratesOf(repository: Repository): Promise<Crate[]> {
+async function cratesOf(
+  repository: Repository,
+  unlisted: Unlisted,
+): Promise<Source[]> {
   const metadata = await cargoMetadata(repository);
   const { packages, workspace_members, resolve } = metadata;
   const folders = new Map(
@@ -181,20 +171,24 @@ async function cratesOf(repository: Repository): Promise<Crate[]> {
   const direct = new Set([...own].flatMap(needsOf));
   const needed = new Set(own);
   for (const id of needed) for (const need of needsOf(id)) needed.add(need);
-  return Promise.all(
+  const crates = await Promise.all(
     packages
       .filter(({ id }) => needed.has(id) && !own.has(id))
-      .map(async ({ id, name, version, source }) => {
-        const folder = folders.get(id) as string;
-        return {
-          name,
-          version,
-          direct: direct.has(id),
-          local: source === null,
-          root: (await canonicalPath(folder)) ?? folder,
-        };
-      }),
+      .map(({ id, name, version, source }) =>
+        unlisted.unlessFailed(`${name} ${version}`, async () => {
+          const folder = folders.get(id) as string;
+          return {
+            name,
+            version,
+            direct: direct.has(id),
+            standard: false,
+            local: source === null,
+            root: (await canonicalPath(folder)) ?? folder,
+          };
+        }),
+      ),
   );
+  return crates.filter((crate) => crate !== undefined);
 }
 
 /** Neither downloads anything nor changes a file of the repository. */
@@ -266,9 +260,7 @@ async function cargoFailure(folder: string, stderr: string): Promise<Failure> {
   );
 }
 
-async function standardLibraryOf(
-  repository: Repository,
-): Promise<StandardLibrary> {
+async function standardLibraryOf(repository: Repository): Promise<Source> {
   const { path } = repository;
   const [sysroot, version] = await Promise.all([
     askRustc(repository, ["--print", "sysroot"], /^(\/.*)\n$/),
@@ -277,7 +269,16 @@ async function standardLibraryOf(
   const root = await canonicalPath(
     join(sysroot, "lib/rustlib/src/rust/library"),
   );
-  if (root !== undefined) return { version, root };
+  if (root !== undefined) {
+    return {
+      name: "Rust",
+      version,
+      direct: false,
+      standard: true,
+      local: false,
+      root,
+    };
+  }
   throw new Failure(
     {
       category: "not-found",

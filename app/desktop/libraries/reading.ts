@@ -3,13 +3,53 @@ import { join } from "node:path";
 import { parse, type TomlError } from "smol-toml";
 import { z } from "zod";
 import type { Library } from "../../host/contract.ts";
-import { Failure, isMissing } from "../failure.ts";
+import { asFailure, Failure, isMissing } from "../failure.ts";
 import { LARGEST_OPENED_BYTES, readBytes } from "../files/read.ts";
+
+export interface Problem {
+  message: string;
+  command: string | null;
+}
 
 /** What one language gives a repository, in any order. */
 export interface LanguageLibraries {
   found: Library[];
-  problem: { message: string; command: string | null } | null;
+  problems: Problem[];
+}
+
+/** The libraries that can't be listed, so that none holds back another. */
+export class Unlisted {
+  readonly #failures: [library: string, failure: Failure][] = [];
+
+  /** Gives `undefined` for a library whose work fails. */
+  async unlessFailed<T>(
+    library: string,
+    work: () => Promise<T>,
+  ): Promise<T | undefined> {
+    try {
+      return await work();
+    } catch (error) {
+      this.#failures.push([library, asFailure(error)]);
+      return undefined;
+    }
+  }
+
+  get names(): string[] {
+    return this.#failures.map(([library]) => library);
+  }
+
+  /** One for them all: a folder that holds each can be what fails. */
+  problems(): Problem[] {
+    const [first, ...more] = this.#failures.toSorted(([one], [other]) =>
+      one < other ? -1 : 1,
+    );
+    if (!first) return [];
+    const [library, { message, command }] = first;
+    const others = more.length > 0 ? ` (and ${more.length} more)` : "";
+    return [
+      { message: `${library} isn't listed${others}: ${message}`, command },
+    ];
+  }
 }
 
 /** TOML takes the parser several times as long as a list of files. */

@@ -1,10 +1,17 @@
 import { lstat, realpath } from "node:fs/promises";
-import { dirname, join, normalize, relative, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  join,
+  normalize,
+  relative,
+  resolve,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { Library, Repository } from "../../host/contract.ts";
 import { isInside } from "../access.ts";
-import { Failure } from "../failure.ts";
+import { asFailure, Failure } from "../failure.ts";
 import { type Environment, environmentIn } from "./python-environment.ts";
 import { type PythonProject, pythonProject } from "./python-project.ts";
 import {
@@ -14,7 +21,9 @@ import {
   type LanguageLibraries,
   LONGEST_PATH,
   namesIn,
+  type Problem,
   Reader,
+  Unlisted,
   unlessMissing,
 } from "./reading.ts";
 
@@ -43,6 +52,9 @@ const NOT_STANDARD = ["__pycache__", "site-packages"];
 /** Python's folder for its standard library and `site-packages`. */
 const IN_LIBRARIES = /\/lib\/python3\.\d+t?\//;
 
+/** How the folder that describes an installed package ends. */
+const INFO = ".dist-info";
+
 /** The longest part of a message that a repository's files write. */
 const LONGEST_NAMES = 200;
 
@@ -63,25 +75,35 @@ export async function pythonLibraries(
   const project = await pythonProject(folder, reader);
   const { root, environment } = project;
   const venv = join(root, ".venv");
-  if (!environment) return { found: [], problem: await whyNone(venv) };
+  if (!environment) return { found: [], problems: [await whyNone(venv)] };
   const { sitePackages, version, standardLibrary } = environment;
-  const installed = await installedIn(sitePackages, reader);
+  const unlisted = new Unlisted();
+  const installed = await installedIn(sitePackages, reader, unlisted);
   const found = await listed(installed, project, sitePackages);
   if (standardLibrary) {
-    found.push({
-      name: "Python",
-      version,
-      direct: false,
-      standard: true,
-      root: standardLibrary,
-      files: await filesIn(standardLibrary, NOT_STANDARD, signal),
-      localPath: null,
-    });
+    const files = await unlisted.unlessFailed(`Python ${version}`, () =>
+      filesIn(standardLibrary, NOT_STANDARD, signal),
+    );
+    if (files) {
+      found.push({
+        name: "Python",
+        version,
+        direct: false,
+        standard: true,
+        root: standardLibrary,
+        files,
+        localPath: null,
+      });
+    }
   }
-  return { found, problem: problemOf(installed, project) };
+  const mended = uvMends(installed, unlisted, project);
+  return {
+    found,
+    problems: [...(mended ? [mended] : []), ...unlisted.problems()],
+  };
 }
 
-async function whyNone(venv: string): Promise<LanguageLibraries["problem"]> {
+async function whyNone(venv: string): Promise<Problem> {
   if (!(await unlessMissing(venv, lstat(venv)))) {
     return {
       message: `There is no Python environment at ${venv}. Run uv sync to make it.`,
@@ -101,17 +123,24 @@ async function whyNone(venv: string): Promise<LanguageLibraries["problem"]> {
   };
 }
 
-function problemOf(
+/** What is wrong with the environment as a whole, and that uv would mend. */
+function uvMends(
   installed: Installed[],
+  unlisted: Unlisted,
   { folder, root, needed, environment }: PythonProject,
-): LanguageLibraries["problem"] {
+): Problem | undefined {
   if (!environment?.standardLibrary) {
     return {
       message: `The Python that made ${join(root, ".venv")} is gone, so its standard library isn't listed. Run uv sync.`,
       command: "uv sync",
     };
   }
-  const names = new Set(installed.map(({ name }) => normalized(name)));
+  const names = new Set(
+    [
+      ...installed.map(({ name }) => name),
+      ...unlisted.names.map((info) => info.replace(/-.*/s, "")),
+    ].map(normalized),
+  );
   const absent = needed.filter((name) => !names.has(normalized(name)));
   if (absent.length > 0) {
     return {
@@ -120,7 +149,7 @@ function problemOf(
     };
   }
   const broken = installed.find((each) => each.broken)?.broken;
-  if (broken === undefined) return null;
+  if (broken === undefined) return undefined;
   return {
     message: `${broken} is broken. Run uv sync --reinstall to write it again.`,
     command: "uv sync --reinstall",
@@ -221,12 +250,14 @@ async function isRecorded(
 ): Promise<boolean> {
   const infos = await infosIn(sitePackages);
   if (infos.some((info) => file === `${info}/METADATA`)) return true;
+  const refusals: Failure[] = [];
   for (const info of infos) {
-    const record = await reader.text(join(sitePackages, info, "RECORD"));
-    if (record && recordedFiles(record).includes(file)) {
-      return true;
-    }
+    const path = join(sitePackages, info, "RECORD");
+    const record = await reader.text(path).catch(asFailure);
+    if (record instanceof Failure) refusals.push(record);
+    else if (record && recordedFiles(record).includes(file)) return true;
   }
+  if (refusals[0]) throw refusals[0];
   return false;
 }
 
@@ -262,10 +293,13 @@ async function listed(
 async function installedIn(
   sitePackages: string,
   reader: Reader,
+  unlisted: Unlisted,
 ): Promise<Installed[]> {
   const installed: Installed[] = [];
   for (const info of await infosIn(sitePackages)) {
-    const each = await installedAt(sitePackages, info, reader);
+    const each = await unlisted.unlessFailed(basename(info, INFO), () =>
+      installedAt(sitePackages, info, reader),
+    );
     if (each) installed.push(each);
   }
   return installed;
@@ -273,7 +307,7 @@ async function installedIn(
 
 async function infosIn(sitePackages: string): Promise<string[]> {
   const names = await namesIn(sitePackages);
-  return names.filter((name) => name.endsWith(".dist-info")).sort();
+  return names.filter((name) => name.endsWith(INFO)).sort();
 }
 
 /** A folder whose METADATA names no package is what an uninstall left. */

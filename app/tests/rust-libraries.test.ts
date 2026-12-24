@@ -1,4 +1,5 @@
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -238,6 +239,48 @@ test("libraries of one name and version keep their order", async () => {
   expect(await inOrder()).toEqual(roots);
   answer.packages.reverse();
   expect(await inOrder()).toEqual(roots);
+});
+
+test("a library that can't be read holds back no other", async () => {
+  const at = registry("shut");
+  await put(join(at, "Cargo.toml"));
+  await put(join(registry("two"), "Cargo.toml"));
+  await chmod(at, 0);
+  await cargoLists(
+    toolCrate("shut", "two"),
+    { id: "shut", at },
+    { id: "two", at: registry("two") },
+  );
+  const one = await libraries();
+  expect(describe(one)).toEqual(["two 1.0.0 direct", "Rust 1.99.0"]);
+  expect(one.problems).toEqual([
+    {
+      message: expect.stringMatching(
+        `^shut 1.0.0 isn't listed: ${at} can't be opened: `,
+      ),
+      command: null,
+      asksTrust: false,
+    },
+  ]);
+  const inLoop = registry("in-loop");
+  await symlink(inLoop, inLoop);
+  await mkdir(join(fixture.base, "shut"), { mode: 0 });
+  await chmod(standard(), 0);
+  await cargoLists(
+    toolCrate("shut", "two", "in-loop", "base"),
+    { id: "shut", at },
+    { id: "two", at: registry("two") },
+    { id: "in-loop", at: inLoop },
+    { id: "base", at: fixture.base, source: null },
+  );
+  const four = await libraries();
+  for (const each of [at, standard(), join(fixture.base, "shut")]) {
+    await chmod(each, 0o700);
+  }
+  expect(describe(four)).toEqual(["two 1.0.0 direct"]);
+  expect(four.problems.map(({ message }) => message)).toEqual([
+    expect.stringMatching(/^Rust 1\.99\.0 isn't listed \(and 3 more\): /),
+  ]);
 });
 
 test("another member of a workspace around the repository is a library", async () => {

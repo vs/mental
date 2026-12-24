@@ -593,11 +593,12 @@ test("the files a listing reads have a limit in all", async () => {
     expect(await problem()).toBe(undefined);
   }
   await truncate(record("z"), left + 1);
-  expect(await libraries()).toEqual({
-    found: [],
+  const listed = await libraries();
+  expect(indirect(listed)).toEqual(["blib 0.3.1", "x 1.0.0", "y 1.0.0"]);
+  expect(listed).toMatchObject({
     problems: [
       {
-        message: `The files that describe the libraries are over the 50 MB the app reads in all, at ${record("z")}. Take packages that the project doesn't need out of its environment.`,
+        message: `z-1.0.0 isn't listed: The files that describe the libraries are over the 50 MB the app reads in all, at ${record("z")}. Take packages that the project doesn't need out of its environment.`,
         command: null,
         asksTrust: false,
       },
@@ -890,25 +891,74 @@ test("a folder that isn't a Python's can't pass for a standard library", async (
   );
 });
 
-test.each([
-  [".venv/pyvenv.cfg"],
-  [".venv/lib"],
-  [PACKAGES],
-  [`${PACKAGES}/alib-1.2.0.dist-info/METADATA`],
-])("%s that can't be opened is a problem naming it", async (path) => {
-  await chmod(join(folder, path), 0);
-  const listed = await libraries();
-  await chmod(join(folder, path), 0o700);
-  expect(listed).toEqual({
-    found: [],
-    problems: [
-      {
-        message: expect.stringContaining(join(folder, path)),
-        command: null,
-        asksTrust: false,
-      },
-    ],
+test.each([[".venv/pyvenv.cfg"], [".venv/lib"], [PACKAGES]])(
+  "%s that can't be opened is a problem naming it",
+  async (path) => {
+    await chmod(join(folder, path), 0);
+    const listed = await libraries();
+    await chmod(join(folder, path), 0o700);
+    expect(listed).toEqual({
+      found: [],
+      problems: [
+        {
+          message: expect.stringContaining(join(folder, path)),
+          command: null,
+          asksTrust: false,
+        },
+      ],
+    });
+  },
+);
+
+test("a library that can't be read holds back no other", async () => {
+  const info = join(folder, PACKAGES, "alib-1.2.0.dist-info");
+  const standard = join(fixture.root, "python/lib/python3.13");
+  await chmod(join(info, "METADATA"), 0);
+  // The project asks for it, and it is installed.
+  const one = await libraries();
+  expect(one.found.map(describe)).toEqual([
+    "blib 0.3.1",
+    "shared 1.0.0",
+    "Python 3.13.0",
+  ]);
+  expect(one.problems).toEqual([
+    {
+      message: expect.stringMatching(
+        `^alib-1.2.0 isn't listed: ${info}/METADATA can't be read: `,
+      ),
+      command: null,
+      asksTrust: false,
+    },
+  ]);
+  await chmod(standard, 0o300);
+  const both = await libraries();
+  await chmod(standard, 0o700);
+  expect(both.found.map(describe)).toEqual(["blib 0.3.1", "shared 1.0.0"]);
+  expect(both.problems).toEqual([
+    {
+      message: expect.stringMatching(
+        `^Python 3.13.0 isn't listed \\(and 1 more\\): ${standard} can't be opened: `,
+      ),
+      command: null,
+      asksTrust: false,
+    },
+  ]);
+});
+
+test("a library that can't be read stands beside what uv would mend", async () => {
+  await chmod(join(folder, PACKAGES, "alib-1.2.0.dist-info/RECORD"), 0);
+  await rm(join(folder, PACKAGES, "shared-1.0.0.dist-info"), {
+    recursive: true,
   });
+  const { problems } = await libraries();
+  expect(problems).toEqual([
+    expect.objectContaining({
+      message: `${folder} asks for libraries that aren't installed: shared. Run uv sync there.`,
+    }),
+    expect.objectContaining({
+      message: expect.stringMatching(/^alib-1\.2\.0 isn't listed: /),
+    }),
+  ]);
 });
 
 test("a repository without a pyproject.toml has no libraries", async () => {
@@ -966,11 +1016,16 @@ test("a library has a limit on its files and folders", async () => {
     expect(files).toHaveLength(count - 1);
   }
   count = 100_001;
-  expect(await libraries()).toEqual({
-    found: [],
+  const listed = await libraries();
+  expect(listed.found.map(({ name }) => name)).toEqual([
+    "alib",
+    "blib",
+    "shared",
+  ]);
+  expect(listed).toMatchObject({
     problems: [
       {
-        message: `${standard} has more than 100000 files and folders, the most the app lists of one library. Take out what doesn't belong there, or open it in another program.`,
+        message: `Python 3.13.0 isn't listed: ${standard} has more than 100000 files and folders, the most the app lists of one library. Take out what doesn't belong there, or open it in another program.`,
         command: null,
         asksTrust: false,
       },
@@ -1066,6 +1121,27 @@ test("a library's files open, inside the repository or not", async () => {
   expect(await read(join(site, "blib/__init__.py"))).toEqual({
     ok: true,
     value: { kind: "deleted" },
+  });
+});
+
+test("a RECORD that can't be read holds back no other library's files", async () => {
+  await rename(join(folder, ".venv"), join(fixture.root, "environment"));
+  await symlink("../environment", join(folder, ".venv"));
+  const site = join(fixture.root, "environment/lib/python3.13/site-packages");
+  const record = join(site, "alib-1.2.0.dist-info/RECORD");
+  await chmod(record, 0);
+  const { read } = await opened(folder);
+  expect(await read(join(site, "blib/__init__.py"))).toMatchObject({
+    ok: true,
+    value: { kind: "text" },
+  });
+  expect(await read(join(site, "alib/__init__.py"))).toMatchObject({
+    ok: false,
+    error: {
+      message: expect.stringContaining(
+        `alib-1.2.0.dist-info/RECORD can't be read: `,
+      ),
+    },
   });
 });
 

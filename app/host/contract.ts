@@ -56,7 +56,7 @@ const library = z.strictObject({
 
 const libraries = z.strictObject({
   found: z.array(library),
-  /** At most one for each language. */
+  /** One stands for all libraries of a language that can't be read. */
   problems: z.array(
     z.strictObject({
       message: z.string(),
