@@ -50,7 +50,7 @@ export function changesLanguages(path: string): boolean {
 export function changesLibraries(path: string): boolean {
   return (
     /^((pyproject\.toml|uv\.lock|\.venv)?$|\.venv\/)/.test(path) ||
-    /^((.*\/)?Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo(\/.*)?)$/.test(
+    /^((.*\/)?Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo(\/config(\.toml)?)?)$/.test(
       path,
     )
   );

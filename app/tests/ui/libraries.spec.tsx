@@ -329,6 +329,7 @@ const environmentChanges = [
   "rust-toolchain",
   "rust-toolchain.toml",
   ".cargo",
+  ".cargo/config",
   ".cargo/config.toml",
 ];
 
@@ -362,6 +363,10 @@ test("libraries are listed and read again when the environment changes", async (
     ".venvs/x",
     "docs/Cargo.lock",
     "aCargo.toml",
+    ".cargo/registry/index/cache",
+    ".cargo/config.toml.swp",
+    ".cargo/config/x",
+    "crates/one/.cargo/config.toml",
   );
   await section.click();
   tellChanged(host, "uv.lock");
