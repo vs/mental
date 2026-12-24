@@ -161,11 +161,11 @@ test("Manage Workspaces opens at the folder asked for", async () => {
 
 /** A run with two workspaces, the first of them open. */
 async function runWithTwo() {
-  const { handlers, windows } = run();
+  const { handlers, windows, shown } = run();
   const one = await handlers["workspace.create"]({ name: "One" });
   const two = await handlers["workspace.create"]({ name: "Two" });
   await handlers["workspace.open"]({ workspace: one.id });
-  return { handlers, windows, one, two };
+  return { handlers, windows, shown, one, two };
 }
 
 test("removing another workspace leaves the open one open", async () => {
@@ -197,6 +197,22 @@ test("the workspace the app started with is the open one", async () => {
   await handlers["workspace.remove"]({ workspace: one.id });
   expect(windows).toEqual(new Set(["manage"]));
 });
+
+test.each([
+  ["opening a workspace", "workspace.open", "manage"],
+  ["removing the open workspace", "workspace.remove", "main"],
+] as const)(
+  "%s leaves the old window when the new one can't be shown",
+  async (_, request, old) => {
+    const { handlers, windows, shown, one } = await runWithTwo();
+    windows.clear();
+    windows.add(old);
+    shown.mockRejectedValueOnce(new Error("ERR_FAILED"));
+    const asked = handlers[request]({ workspace: one.id });
+    await expect(asked).rejects.toThrow("ERR_FAILED");
+    expect(windows).toEqual(new Set([old]));
+  },
+);
 
 const lastFile = () => join(data, "last-workspace.json");
 
