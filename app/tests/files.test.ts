@@ -527,7 +527,7 @@ interface Opened {
 }
 
 /** The desktop part with one linked repository, as the page reaches it. */
-async function opened(path: string): Promise<Opened> {
+async function opened(path: string, limitMs?: number): Promise<Opened> {
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { id } = await store.create("Work");
   const linked = await store.link(id, path);
@@ -540,6 +540,7 @@ async function opened(path: string): Promise<Opened> {
       expect(events[event].safeParse(payload).error).toBeUndefined();
       sent.push({ event, payload });
     },
+    limitMs,
   );
   onTestFinished(stop);
   return {
@@ -1111,6 +1112,32 @@ test("a request reaches the files of its own repository only", async () => {
     });
   }
 });
+
+test.each(["files.list", "files.read"] as const)(
+  "%s is refused when a volume doesn't answer, and works once it does",
+  async (name) => {
+    await put("a.py");
+    const { ask, repository } = await opened(folder, 200);
+    const params =
+      name === "files.list" ? { repository } : { repository, path: "a.py" };
+    const volume = Promise.withResolvers<string>();
+    vi.mocked(realpath).mockReturnValueOnce(volume.promise);
+    const refused = await ask(name, params);
+    expect(refused).toMatchObject({
+      ok: false,
+      error: {
+        category: "unavailable",
+        message: expect.stringMatching(/longer than 0\.2 s.*try again/s),
+      },
+    });
+    volume.resolve(folder);
+    await vi.waitFor(
+      async () => expect(await ask(name, params)).toMatchObject({ ok: true }),
+      { timeout: 10_000 },
+    );
+  },
+  20_000,
+);
 
 test("a linked repository stays allowed after a restart, and none after its unlink", async () => {
   await put("a.py");
