@@ -1071,20 +1071,68 @@ test("a file of a library stays open while the project's files change", async ()
   const url = join(fixture.root, PACKAGES, "shared-1.0.0.dist-info");
   const { read } = await opened(folder);
   for (const [path, text] of [
-    [join(folder, "pyproject.toml"), "[project"],
+    [join(url, "direct_url.json"), "{"],
     [join(fixture.root, "pyproject.toml"), "[project"],
     [join(fixture.root, "uv.lock"), "version = 2"],
-    [join(url, "direct_url.json"), "{"],
+    [join(folder, "pyproject.toml"), "[project"],
   ] as const) {
     await writeFile(path, text);
     for (const file of files) {
       expect(await read(file)).toMatchObject({ value: { kind: "text" } });
     }
-    await rm(path);
-    for (const file of files) {
-      expect(await read(file)).toMatchObject({ value: { kind: "text" } });
-    }
   }
+});
+
+test("a member's libraries go with the uv.lock around it or its pyproject.toml", async () => {
+  await insideWorkspace();
+  const lock = join(fixture.root, "uv.lock");
+  const file = join(fixture.root, PACKAGES, "blib/__init__.py");
+  const { read } = await opened(folder);
+  await rename(lock, join(fixture.root, "away"));
+  expect(await read(file)).toEqual(unavailable(folder, file));
+  await rename(join(fixture.root, "away"), lock);
+  expect(await read(file)).toMatchObject({ value: { kind: "text" } });
+  await rm(join(folder, "pyproject.toml"));
+  expect(await read(file)).toEqual(refused);
+});
+
+test("an environment around the repository without a uv.lock isn't its own", async () => {
+  await rename(join(fixture.svcCopy, ".venv"), join(fixture.root, ".venv"));
+  const python = join(fixture.root, "other/lib/python3.13");
+  await put(join(python, "os.py"), "");
+  await put(join(fixture.root, "other/bin/python3.13"), "");
+  await writeFile(
+    join(fixture.root, ".venv/pyvenv.cfg"),
+    `home = ${fixture.root}/other/bin\n`,
+  );
+  const packaged = join(fixture.root, PACKAGES, "shared/client.py");
+  const files = [packaged, join(python, "os.py")];
+  const { read } = await opened(folder);
+  for (const file of files) {
+    expect(await read(file)).toEqual(unlisted(folder, file));
+  }
+  await rm(join(folder, ".venv"), { recursive: true });
+  for (const file of files) {
+    expect(await read(file)).toEqual(unavailable(folder, file));
+  }
+  const rust = await opened(fixture.tool);
+  await put(join(fixture.root, "uv.lock"), "");
+  for (const file of files) {
+    expect(await rust.read(file)).toEqual(refused);
+    expect(await read(file)).toMatchObject({ value: { kind: "text" } });
+  }
+});
+
+test("only the nearest uv.lock around the repository counts", async () => {
+  await insideWorkspace();
+  const inner = join(fixture.root, "inner");
+  await put(join(inner, "uv.lock"), "");
+  await rename(folder, join(inner, "svc-live"));
+  const file = join(fixture.root, PACKAGES, "blib/__init__.py");
+  const { read } = await opened(join(inner, "svc-live"));
+  expect(await read(file)).toEqual(unavailable(join(inner, "svc-live"), file));
+  await rm(join(inner, "uv.lock"));
+  expect(await read(file)).toMatchObject({ value: { kind: "text" } });
 });
 
 test("a file of the Python that an environment had says where to look", async () => {

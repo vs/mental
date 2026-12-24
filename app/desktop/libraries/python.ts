@@ -139,9 +139,8 @@ function shortened(names: string): string {
 /**
  * The canonical path of a file that a library of the repository has, or of one
  * that is gone from its environment; `undefined` for a path that can't be a
- * library's. It asks no more than the environment, so an open file stays while
- * `uv.lock` is written. A member of a uv workspace has its environment in a
- * folder around it.
+ * library's. It asks no more than which `uv.lock` there is and the environment,
+ * so an open file stays while `uv.lock` is written.
  */
 export async function pythonLibraryFile(
   { path: repository, languages }: Repository,
@@ -149,8 +148,9 @@ export async function pythonLibraryFile(
 ): Promise<string | undefined> {
   const reader = new Reader();
   const isPython = languages.includes("python");
+  const around = isPython ? await lockedAround(repository) : undefined;
   let isWhole = false;
-  for (const folder of foldersFrom(repository)) {
+  for (const folder of around ? [repository, around] : [repository]) {
     const venv = join(folder, ".venv");
     const environment = await environmentIn(venv, repository, reader);
     if (!environment) continue;
@@ -171,10 +171,16 @@ export async function pythonLibraryFile(
   });
 }
 
-/** The folder and those around it, the nearest first. */
-function foldersFrom(folder: string): string[] {
+/**
+ * The nearest folder around the repository that has a `uv.lock`: the root, if
+ * the repository is a member of a uv workspace, since uv looks no further.
+ */
+async function lockedAround(folder: string): Promise<string | undefined> {
   const around = dirname(folder);
-  return around === folder ? [folder] : [folder, ...foldersFrom(around)];
+  if (around === folder) return undefined;
+  const lock = join(around, "uv.lock");
+  const found = await unlessMissing(lock, lstat(lock));
+  return found ? around : lockedAround(around);
 }
 
 /**
