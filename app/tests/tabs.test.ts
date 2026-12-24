@@ -131,12 +131,12 @@ test("a detail of 32 characters is shown whole, a longer one is not", () => {
   expect(shortDetail(`${longest}b`, ["/c"])).toBe(`/${"a".repeat(14)}/…`);
 });
 
-test("two details never look the same", () => {
+test("two details never look the same", async () => {
   const folder = fc.constantFrom("a", "ab", "b", longName, `${longName}é😀`);
   const path = fc
     .array(folder, { minLength: 1, maxLength: 8 })
     .map((folders) => `/${folders.join("/")}`);
-  fc.assert(
+  await fc.assert(
     fc.property(fc.uniqueArray(path, { minLength: 2 }), (details) => {
       const shown = details.map((detail) =>
         shortDetail(

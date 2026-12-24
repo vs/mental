@@ -41,12 +41,12 @@ test("an emoji is replaced whole", () => {
   });
 });
 
-test("a change gives the new text and never cuts a character", () => {
+test("a change gives the new text and never cuts a character", async () => {
   const letters = ["a", "b", "\n", "\u{1F600}", "\u{1F601}", "\u{1FA00}"];
   const text = fc
     .array(fc.constantFrom(...letters), { maxLength: 12 })
     .map((found) => found.join(""));
-  fc.assert(
+  await fc.assert(
     fc.property(text, text, (before, after) => {
       const change = changed(before, after);
       expect(applied(before, change)).toBe(after);

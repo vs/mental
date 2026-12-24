@@ -73,7 +73,7 @@ test("a folder opened while joined stays open when it is split", () => {
   expect(treeRows(["a/b/x", "a/y"], toggled(open, shown))).toHaveLength(1);
 });
 
-test("an open tree holds every file once, and names each by its path", () => {
+test("an open tree holds every file once, and names each by its path", async () => {
   const name = fc.stringMatching(/^[a-c.-]{1,2}$/);
   const path = fc
     .array(name, { minLength: 1, maxLength: 4 })
@@ -85,7 +85,7 @@ test("an open tree holds every file once, and names each by its path", () => {
         .filter((each) => !found.some((other) => other.startsWith(`${each}/`)))
         .sort(),
     );
-  fc.assert(
+  await fc.assert(
     fc.property(listed, (paths) => {
       const rows = treeRows(paths, all);
       const files = rows.filter(({ kind }) => kind === "file");

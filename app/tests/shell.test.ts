@@ -191,7 +191,7 @@ test.each([
 
 test("a request to any other address is canceled", async () => {
   await start();
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.oneof(
         fc.webUrl(),
