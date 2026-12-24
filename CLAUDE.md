@@ -165,7 +165,7 @@ The hooks leave the full test suites to one moment: before your work reaches mai
 
 ## Commits
 
-Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: model, extract, mentalc, mentalvm, mentaldbg, spec, guidelines, examples, resolution, glossary, findings, report-jobs, or another area it touches, enforced by the commit-msg hook. Work on a short-lived branch and open a pull request into main; don't commit to main directly.
+Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: model, extract, mentalc, mentalvm, mentaldbg, spec, guidelines, examples, glossary, report-jobs, or another area it touches, enforced by the commit-msg hook. Work on a short-lived branch and open a pull request into main; don't commit to main directly.
 
 ## Docs
 

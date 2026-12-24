@@ -165,127 +165,12 @@
     "mappings": [
       {
         "paths": [
-          "model/src/lib.rs",
-          "model/src/id.rs",
-          "model/src/record.rs",
-          "model/src/record/**",
-          "model/src/anchor.rs",
-          "model/src/guard.rs",
-          "model/src/diagnostic.rs"
-        ],
-        "docs": [
-          "docs/specification.md",
-          "docs/specification/**",
-          "docs/glossary.md"
-        ]
-      },
-      {
-        "paths": [
-          "extract/src/lib.rs",
-          "extract/src/build.rs",
-          "extract/src/build/**"
-        ],
-        "docs": [
-          "docs/specification.md",
-          "docs/specification/**",
-          "docs/glossary.md"
-        ]
-      },
-      {
-        "paths": [
-          "extract/src/python/resolve.rs",
-          "extract/src/pack.rs",
-          "extract/src/pack/**"
-        ],
-        "docs": [
-          "docs/resolution.md",
-          "docs/specification.md",
-          "docs/specification/**"
-        ]
-      },
-      {
-        "paths": [
-          "mentalc/src/cli.rs"
-        ],
-        "docs": [
-          "docs/specification.md",
-          "docs/specification/**",
-          "docs/glossary.md"
-        ]
-      },
-      {
-        "paths": [
-          "model/Cargo.toml"
-        ],
-        "docs": [
-          "docs/guidelines/model.md"
-        ]
-      },
-      {
-        "paths": [
-          "extract/Cargo.toml"
-        ],
-        "docs": [
-          "docs/guidelines/extract.md"
-        ]
-      },
-      {
-        "paths": [
-          "mentalc/Cargo.toml"
-        ],
-        "docs": [
-          "docs/guidelines/mentalc.md"
-        ]
-      },
-      {
-        "paths": [
-          "mentalc/src/build.rs",
-          "mentalc/src/repo.rs",
-          "extract/src/python/sites.rs"
-        ],
-        "docs": [
-          "docs/specification.md",
-          "docs/specification/**",
-          "docs/glossary.md"
-        ]
-      },
-      {
-        "paths": [
-          "mentaldbg/Cargo.toml"
-        ],
-        "docs": [
-          "docs/guidelines/mentaldbg.md"
-        ]
-      },
-      {
-        "paths": [
-          "mentaldbg/src/cli.rs",
-          "mentaldbg/src/command.rs",
-          "mentaldbg/src/mcp.rs"
-        ],
-        "docs": [
-          "docs/specification.md",
-          "docs/specification/**",
-          "docs/glossary.md"
-        ]
-      },
-      {
-        "paths": [
-          "mentalvm/Cargo.toml"
-        ],
-        "docs": [
-          "docs/guidelines/mentalvm.md"
-        ]
-      },
-      {
-        "paths": [
+          "mentalc/src/cli.rs",
           "mentalvm/src/cli.rs",
-          "mentalvm/src/run.rs"
+          "mentaldbg/src/cli.rs"
         ],
         "docs": [
-          "docs/specification.md",
-          "docs/specification/**",
-          "docs/glossary.md"
+          "README.md"
         ]
       }
     ],
@@ -350,9 +235,7 @@
       "spec",
       "guidelines",
       "examples",
-      "resolution",
       "glossary",
-      "findings",
       "report-jobs"
     ],
     "branching": "feature-branches"
@@ -363,8 +246,6 @@
       "model/src/record.rs",
       "model/src/record/**",
       "model/src/guard.rs",
-      "docs/specification.md",
-      "docs/specification/**",
       "examples/*/model/**"
     ]
   },
@@ -372,59 +253,45 @@
     "target_users": "Software developers first: people who change concurrent or distributed systems and need a runnable picture of them, and the coding agents working beside them. Later, managers and other roles who need the big picture of what the systems do, with the option to go down into technical detail.",
     "items": [
       {
-        "id": "R1",
-        "name": "site-outcomes",
-        "text": "mentalc reads a standard Python project's dependency files into a build model, parses every file and gives every reference site an outcome from a type checker, with no LLM.",
-        "acceptance": "Given examples/report-jobs with no environment, when mentalc build runs, then it writes one build unit with a pin for each package in uv.lock other than the project itself and reports the missing environment with its fix, uv sync; given the environment, then every site has the outcome the reference model gives it and the write receivers resolve to Report; and given a copy with one package removed from the environment, then the build fails and names the fix.",
-        "test": "mentalc/tests/cli.rs, mentalc/tests/report_jobs.rs"
-      },
-      {
-        "id": "R3",
-        "name": "fact-extraction",
-        "text": "mentalc extracts facts with packs and static tools only.",
-        "acceptance": "Given report-jobs, when extraction runs, then the facts list 6 entry points (2 routes, 2 tasks, 1 schedule, 1 command) and 2 state variables, list every branch as an obligation, and report WEBHOOK_URL as an optional configuration read, with no LLM call.",
-        "test": "extract/tests/sites.rs, model/tests/reference.rs"
-      },
-      {
         "id": "R4",
         "name": "predicted-findings",
-        "text": "The mechanical model predicts findings with no LLM and no interpreter.",
-        "acceptance": "Given report-jobs, when the mechanical model and its static checks are built, then the four known findings are predicted.",
+        "text": "Mental compiles a Python repository into a runnable model and predicts its concurrency bugs, without running the code or using an LLM.",
+        "acceptance": "Given report-jobs, when it is built, then the model matches the reference and its four known bugs are predicted; given a missing dependency, then the build fails and names the fix.",
         "test": "extract/tests/sites.rs, mentalc/tests/report_jobs.rs"
       },
       {
         "id": "R5",
         "name": "checked-answers",
-        "text": "An LLM names and summarizes every port, and every answer is checked before it counts.",
-        "acceptance": "Given report-jobs and recorded answers, when mentalc build runs with the replay backend, then every port has a named summary that passes coverage, guard algebra and summary agreement; and given the k-th call fails, for every k, then the build either succeeds after a repair or exits with a clear error and writes no partial model.",
-        "test": "mentalc/tests/report_jobs.rs, mentalc/tests/stage4.rs"
+        "text": "An LLM only names and summarizes, and every answer is checked against the code.",
+        "acceptance": "Given a wrong or failed answer, when the build runs, then it is repaired or the build fails with a clear error and writes no partial model.",
+        "test": "mentalc/tests/stage4.rs, mentalc/tests/report_jobs.rs"
       },
       {
         "id": "R6",
         "name": "bounded-search",
-        "text": "mentalvm runs the model and searches all orderings within stated bounds.",
-        "acceptance": "Given the report-jobs model, when search runs, then it finds the duplicate claim and the lost update, each with a replayable witness; given the claim fixed in the code, then a rebuild and a fresh search within the same bounds report only the lost update; and given both fixed, they report no violation (owner's call, 2026-12-10).",
+        "text": "Mental searches the orderings of concurrent steps within stated bounds and gives a replayable witness for each bug.",
+        "acceptance": "Given report-jobs, when search runs, then it finds the duplicate claim and the lost update; given both fixed, then it finds neither.",
         "test": "mentalvm/tests/report_jobs.rs"
       },
       {
         "id": "R7",
         "name": "run-levels",
-        "text": "A run can be read at several levels.",
-        "acceptance": "Given report-jobs built and searched, when levels are built, then the map check passes; and when the duplicate-claim witness is replayed at the goal level, then it shows the client's request delivered twice and fails the run check (at the outcome level, the highest that breaks), with its cause at the move level (approved by the user on 2026-12-12).",
+        "text": "A run can be read at several levels, from the user's goal down to single steps.",
+        "acceptance": "Given the duplicate-claim witness, when it is replayed at the goal level, then it shows the request delivered twice.",
         "test": "mentalvm/tests/report_jobs.rs, mentalc/tests/report_jobs.rs"
       },
       {
         "id": "R8",
         "name": "shared-debugging",
-        "text": "A person and an agent debug one run together.",
-        "acceptance": "Given the witness, when a person steps it in the terminal debugger and an agent through the MCP tools, then both see the same step at each point.",
+        "text": "A person and a coding agent debug one run together.",
+        "acceptance": "Given a witness, when either one steps it, then both see the same step.",
         "test": "mentaldbg/tests/r8.rs"
       },
       {
         "id": "R9",
         "name": "local-deterministic-builds",
-        "text": "Everything runs locally with the user's own coding agent as the LLM, and output is deterministic.",
-        "acceptance": "Given report-jobs, when mentalc build runs twice with the agent-cli backend and no API key, then both runs succeed and write byte-identical model files; given agent-cli with claude not on the PATH, then it fails with an error naming the fix; and given the api backend with no key, then it fails with an error naming the variable.",
+        "text": "Everything runs locally with the user's own coding agent, and the same input gives the same model.",
+        "acceptance": "Given report-jobs, when it is built twice, then the model files are byte-identical; given no agent or API key, then the error names the fix.",
         "test": "mentalc/tests/cli.rs, mentalc/tests/report_jobs.rs"
       }
     ],
@@ -434,19 +301,19 @@
     "components": [
       {
         "name": "model",
-        "responsibility": "Owns the record format: IDs, records, guards, the canonical JSONL text, the well-formedness checks and the diagnostic type that every other crate reads and writes.",
+        "responsibility": "Owns the record format that every other crate reads and writes.",
         "calls": []
       },
       {
         "name": "extract",
-        "responsibility": "Turns build files and Python source into the build model and facts (sites and outcomes from ty, call graph, obligations, effects, state variables, entry points), with no I/O of its own (ty reads the roots and the environment) and no LLM.",
+        "responsibility": "Turns build files and source into facts, with no LLM and no writes.",
         "calls": [
           "model"
         ]
       },
       {
         "name": "mentalc",
-        "responsibility": "Owns the build: reads the repository at its one I/O edge, runs the six stages, asks LLM backends for judgment, checks every answer and writes .mental/ with its cache and ledger.",
+        "responsibility": "The compiler: runs the build, asks the LLM, checks its answers and writes the model.",
         "calls": [
           "model",
           "extract"
@@ -454,14 +321,14 @@
       },
       {
         "name": "mentalvm",
-        "responsibility": "Runs the built model: loads .mental/model/ once at its boundary, steps it with a pure step function, and runs it concretely, searches every ordering within stated bounds, replays a stored run and minimizes a witness; reads only files in the model format and writes only .mental/runs/.",
+        "responsibility": "The interpreter: runs, searches and replays a model.",
         "calls": [
           "model"
         ]
       },
       {
         "name": "mentaldbg",
-        "responsibility": "Steps a run for a person in the terminal and an agent through MCP, on one journaled session per project: reads .mental/ and writes only .mental/session.jsonl, .mental/session.lock and the run files save names.",
+        "responsibility": "The debugger: one session shared by the terminal and the coding agent.",
         "calls": [
           "model",
           "mentalvm"
