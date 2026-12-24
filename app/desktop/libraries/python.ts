@@ -1,10 +1,19 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
-import { join, normalize, resolve } from "node:path";
+import { dirname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { Libraries, Library } from "../../host/contract.ts";
+import type { Libraries, Library, Repository } from "../../host/contract.ts";
+import { isInside } from "../access.ts";
+import { Failure } from "../failure.ts";
+import { type Environment, environmentIn } from "./python-environment.ts";
 import { type PythonProject, pythonProject } from "./python-project.ts";
-import { LONGEST_PATH, namesIn, Reader, unlessMissing } from "./reading.ts";
+import {
+  canonicalPath,
+  LONGEST_PATH,
+  namesIn,
+  Reader,
+  unlessMissing,
+} from "./reading.ts";
 
 /** Gives the folder that a library was installed from, if it was from one. */
 const directUrl = z
@@ -124,6 +133,90 @@ function shortened(names: string): string {
     : names;
 }
 
+/**
+ * The canonical path of a file that a library of the repository has, or of one
+ * that is gone from its environment; `undefined` for any other. It asks no more
+ * than the environment, so an open file stays while `uv.lock` is written. A
+ * member of a uv workspace has its environment in a folder around it.
+ */
+export async function pythonLibraryFile(
+  { path: repository, languages }: Repository,
+  path: string,
+): Promise<string | undefined> {
+  const reader = new Reader();
+  let isWhole = false;
+  for (const folder of foldersFrom(repository)) {
+    const venv = join(folder, ".venv");
+    const environment = await environmentIn(venv, repository, reader);
+    if (!environment) continue;
+    const file = await fileIn(environment, path, reader);
+    if (file !== undefined) return file;
+    isWhole ||= environment.standardLibrary !== undefined;
+  }
+  if (isWhole || !languages.includes("python")) return undefined;
+  throw new Failure({
+    category: "unavailable",
+    message: `${path} isn't in a linked repository, and ${repository} has no working Python environment that lists it. Run uv sync there.`,
+  });
+}
+
+/** The folder and those around it, the nearest first. */
+function foldersFrom(folder: string): string[] {
+  const around = dirname(folder);
+  return around === folder ? [folder] : [folder, ...foldersFrom(around)];
+}
+
+/**
+ * The environment's own text says what is listed, so a link leads no further
+ * than the folder of the library or uv's cache of packages.
+ */
+async function fileIn(
+  { folder, sitePackages, standardLibrary }: Environment,
+  path: string,
+  reader: Reader,
+): Promise<string | undefined> {
+  const inStandard = standardLibrary && isInside(standardLibrary, path);
+  const inPackages = isInside(sitePackages, path);
+  if (!inStandard && !inPackages && !isInside(folder, path)) return undefined;
+  const canonical = await canonicalPath(path);
+  if (canonical === undefined) return path;
+  if (inStandard) {
+    return isSource(relative(standardLibrary, path)) ? path : undefined;
+  }
+  const file = relative(sitePackages, path);
+  const isAllowed =
+    inPackages &&
+    (isInside(sitePackages, canonical) || isInCache(canonical, file)) &&
+    (await isRecorded(file, sitePackages, reader));
+  return isAllowed ? canonical : undefined;
+}
+
+/** uv can link each file of a library to its own copy in `archive-v0/<id>`. */
+function isInCache(path: string, file: string): boolean {
+  const end = `/${file}`;
+  return (
+    path.endsWith(end) &&
+    /\/archive-v\d+\/[^/]+$/.test(path.slice(0, -end.length))
+  );
+}
+
+/** Reads no further than the `RECORD` of the package that has the file. */
+async function isRecorded(
+  file: string,
+  sitePackages: string,
+  reader: Reader,
+): Promise<boolean> {
+  const infos = await infosIn(sitePackages);
+  if (infos.some((info) => file === `${info}/METADATA`)) return true;
+  for (const info of infos) {
+    const record = await reader.text(join(sitePackages, info, "RECORD"));
+    if (record && recordedFiles(record).includes(file)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** As PyPI compares names. */
 function normalized(name: string): string {
   return name.toLowerCase().replace(/[-_.]+/g, "-");
@@ -232,6 +325,11 @@ function isCompiled(path: string): boolean {
 async function standing(path: string | undefined): Promise<string | null> {
   if (path === undefined) return null;
   return realpath(path).catch(() => path);
+}
+
+/** Whether `sourcesIn` finds a file of the standard library. */
+function isSource(file: string): boolean {
+  return !file.split("/").some((name) => NOT_STANDARD.includes(name));
 }
 
 /** Links aren't followed, so nothing outside the folder is found. */

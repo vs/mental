@@ -10,6 +10,8 @@ import {
 } from "./reading.ts";
 
 export interface Environment {
+  /** `.venv`, without links, as the paths below are. */
+  folder: string;
   sitePackages: string;
   /** The interpreter's, such as `3.13.7`. */
   version: string;
@@ -41,6 +43,7 @@ export async function environmentIn(
   const standardLibrary = lib && (await libraryFolder(lib, repository));
   const isWhole = standardLibrary && (await isFile(standardLibrary, "os.py"));
   return {
+    folder,
     sitePackages,
     version:
       (program && (await headerVersion(program, python, reader))) ??

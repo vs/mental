@@ -110,6 +110,7 @@ async function opened(path: string, limitMs?: number) {
   return { ask, read: (file: string) => ask("files.read", { path: file }) };
 }
 
+const gone = { ok: true, value: { kind: "deleted" } };
 const refused = {
   ok: false,
   error: {
@@ -117,6 +118,14 @@ const refused = {
     message: expect.stringContaining("outside the linked repositories"),
   },
 };
+
+const unavailable = (repository: string, file: string) => ({
+  ok: false,
+  error: {
+    category: "unavailable",
+    message: `${file} isn't in a linked repository, and ${repository} has no working Python environment that lists it. Run uv sync there.`,
+  },
+});
 
 test("F2 lists libraries", async () => {
   const { ask } = await opened(folder);
@@ -1021,7 +1030,7 @@ test("a repository's libraries go with it when it's unlinked or located", async 
   const { ask, read } = await opened(folder);
   expect(await read(os)).toMatchObject({ ok: true });
   await ask("workspace.locate", {});
-  expect(await read(os)).toEqual(refused);
+  expect(await read(os)).toEqual(unavailable(fixture.svcCopy, os));
   await rename(join(folder, ".venv"), join(fixture.svcCopy, ".venv"));
   expect(await read(os)).toMatchObject({ ok: true });
   await ask("workspace.unlink", {});
@@ -1033,9 +1042,86 @@ test("a repository's libraries go with it when it's unlinked or located", async 
 
 test("a library of one repository isn't opened through another", async () => {
   const { read } = await opened(fixture.shared);
-  expect(await read(join(folder, PACKAGES, "alib/__init__.py"))).toEqual(
-    refused,
+  const file = join(folder, PACKAGES, "alib/__init__.py");
+  expect(await read(file)).toEqual(unavailable(fixture.shared, file));
+});
+
+test("a repository of another language doesn't need an environment", async () => {
+  const { read } = await opened(fixture.tool);
+  expect(await read(join(fixture.root, "x"))).toEqual(refused);
+});
+
+test("a file of a library stays open while the project's files change", async () => {
+  await insideWorkspace();
+  const files = [
+    join(fixture.root, PACKAGES, "blib/__init__.py"),
+    join(fixture.root, PACKAGES, "blib-0.3.1.dist-info/METADATA"),
+    join(fixture.root, "python/lib/python3.13/os.py"),
+  ];
+  const url = join(fixture.root, PACKAGES, "shared-1.0.0.dist-info");
+  const { read } = await opened(folder);
+  for (const [path, text] of [
+    [join(folder, "pyproject.toml"), "[project"],
+    [join(fixture.root, "pyproject.toml"), "[project"],
+    [join(fixture.root, "uv.lock"), "version = 2"],
+    [join(url, "direct_url.json"), "{"],
+  ] as const) {
+    await writeFile(path, text);
+    for (const file of files) {
+      expect(await read(file)).toMatchObject({ value: { kind: "text" } });
+    }
+    await rm(path);
+    for (const file of files) {
+      expect(await read(file)).toMatchObject({ value: { kind: "text" } });
+    }
+  }
+});
+
+test("a library's file is deleted with its package", async () => {
+  await insideWorkspace();
+  const { read } = await opened(folder);
+  const site = join(fixture.root, PACKAGES);
+  await rm(join(site, "blib"), { recursive: true });
+  await rm(join(site, "blib-0.3.1.dist-info"), { recursive: true });
+  expect(await read(join(site, "blib/__init__.py"))).toEqual(gone);
+  const lib = join(fixture.root, "python/lib/python3.13");
+  expect(await read(join(lib, "gone.py"))).toEqual(gone);
+  await rename(
+    join(fixture.root, ".venv/lib/python3.13"),
+    join(fixture.root, ".venv/lib/python3.14"),
   );
+  expect(await read(join(site, "alib/__init__.py"))).toEqual(gone);
+});
+
+test("without the environment, a library's file says what to run", async () => {
+  await insideWorkspace();
+  const os = join(fixture.root, "python/lib/python3.13/os.py");
+  const { read } = await opened(folder);
+  await rename(join(fixture.root, "python/bin"), join(fixture.root, "bin"));
+  expect(await read(os)).toEqual(unavailable(folder, os));
+  await rename(join(fixture.root, "bin"), join(fixture.root, "python/bin"));
+  expect(await read(os)).toMatchObject({ value: { kind: "text" } });
+  await rm(join(fixture.root, ".venv"), { recursive: true });
+  expect(await read(os)).toEqual(unavailable(folder, os));
+});
+
+test("only the source of the standard library is opened from its folder", async () => {
+  const lib = join(fixture.root, "python/lib/python3.13");
+  await put(join(fixture.root, "secret/key"), "secret");
+  await put(join(lib, "json/a.py"), "");
+  await put(join(lib, "site-packages/pip/a.py"), "secret");
+  await put(join(lib, "json/__pycache__/a.pyc"), "secret");
+  await symlink("../../../secret", join(lib, "link"));
+  const { read } = await opened(folder);
+  expect(await read(join(lib, "json/a.py"))).toMatchObject({ ok: true });
+  for (const file of [
+    "site-packages/pip/a.py",
+    "json/__pycache__/a.pyc",
+    "link/key",
+    "link/gone",
+  ]) {
+    expect(await read(join(lib, file))).toEqual(refused);
+  }
 });
 
 test("a path in a RECORD is as long as the system's at most", async () => {
