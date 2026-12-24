@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { FileContent, HostError } from "../../host/contract.ts";
-import type { Answers } from "../support/recorded-host.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
 import { colorOf, edgeColors } from "../support/pixels.ts";
+import type { Answers } from "../support/recorded-host.ts";
 import {
   button,
   type Disk,
@@ -57,6 +57,11 @@ async function scrollToLine(line: number) {
   await expect.poll(firstVisibleLine).toBe(`line_${line} = ${line}`);
 }
 
+/** A click that Playwright has to try again scrolls the line elsewhere. */
+async function clickInPlace(line: string) {
+  await page.getByText(line).click({ scroll: "none" });
+}
+
 test("F13 keeps the scroll position", async () => {
   const disk = { "long.py": fileOf(lines(1, 400)) };
   const host = await showLongFile(disk);
@@ -95,7 +100,7 @@ test("changes on both sides keep the line in sight and the cursor", async () => 
   const disk = { "long.py": fileOf(lines(1, 400)) };
   const host = await showLongFile(disk);
   await scrollToLine(200);
-  await page.getByText("line_205 = 205").click();
+  await clickInPlace("line_205 = 205");
   await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
   const chosen = getSelection()?.toString();
   expect(chosen).toHaveLength(1);
@@ -138,7 +143,7 @@ test("each tab comes back to its line, scroll position and cursor", async () => 
   await showLongFile(disk);
   await tab("long.py").dblClick();
   await scrollToLine(200);
-  await page.getByText("line_205 = 205").click();
+  await clickInPlace("line_205 = 205");
   await row("other.py").click();
   await expect.element(panel).toMatchTextContent("other = 1");
   await tab("long.py").click();
@@ -161,7 +166,7 @@ test("a file changed behind another tab comes back to its line", async () => {
   await row("long.py").dblClick();
   await expect.element(page.getByText("line_3 = 3")).toBeVisible();
   await scrollToLine(200);
-  await page.getByText("line_205 = 205").click();
+  await clickInPlace("line_205 = 205");
   await row("other.py").click();
   await expect.element(panel).toMatchTextContent("other = 1");
   read.length = 0;
@@ -219,7 +224,7 @@ test("a deleted file's tab stays, marked, until the file is back", async () => {
   const disk: Disk = { "long.py": text };
   const host = await showLongFile(disk);
   await scrollToLine(200);
-  await page.getByText("line_205 = 205").click();
+  await clickInPlace("line_205 = 205");
   delete disk["long.py"];
   tellChanged(host, "long.py");
   await expect.element(panel).toMatchTextContent("This file was deleted");
