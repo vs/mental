@@ -117,6 +117,27 @@ test("a trust that can't be stored says why, and can be given again", async () =
   await expect.element(waiting).toHaveTextContent("");
 });
 
+test("trust that was refused can be given again while the workspaces are listed", async () => {
+  let hangs = false;
+  let refused = 0;
+  await showUntrusted({
+    "workspace.list": () =>
+      hangs
+        ? new Promise(() => {})
+        : workspaceList([{ ...services, repositories: [tool] }]),
+    "workspace.trust": () => {
+      hangs = true;
+      refused += 1;
+      const message = `Refused ${refused}.`;
+      return { ok: false, error: { category: "unavailable", message } };
+    },
+  });
+  await trust.click();
+  await expect.element(page.getByText("Refused 1.")).toBeVisible();
+  await trust.click();
+  await expect.element(page.getByText("Refused 2.")).toBeVisible();
+});
+
 test("a trust stored after its request was given up shows the libraries", async () => {
   let trusted = false;
   const message = "The change took too long.";

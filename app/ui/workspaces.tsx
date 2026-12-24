@@ -48,7 +48,8 @@ export function useWorkspaces(host: Host) {
     return runUnlessBusy(async () => {
       const reply = await host.request(name, params).catch(brokenOff);
       setRefusal(reply.ok ? undefined : reply.error);
-      await list();
+      const listing = list();
+      if (reply.ok) await listing;
       return reply;
     });
   }
