@@ -213,6 +213,28 @@ test.each<[string, (id: string) => Promise<unknown>, string]>([
   },
 );
 
+test("a folder where the last workspace is noted is said to be moved away", async () => {
+  const { id } = await store.create("Work");
+  await mkdir(join(lastFile(), "kept"), { recursive: true });
+  const { windows, handlers, showFirst } = run();
+  await showFirst();
+  expect(windows).toEqual(new Set(["manage"]));
+  const { open, problems } = await handlers["workspace.list"]({});
+  expect(open).toBeNull();
+  const inTheWay = {
+    category: "unavailable",
+    message: `${lastFile()} is a folder, and the app needs a file there to note which workspace was open last. Move that folder away, then open a workspace.`,
+  };
+  expect(problems).toEqual([inTheWay]);
+  const opened = handlers["workspace.open"]({ workspace: id });
+  await expect(opened).rejects.toMatchObject(inTheWay);
+  expect(windows).toEqual(new Set(["manage"]));
+
+  await rename(lastFile(), join(data, "moved-away"));
+  await handlers["workspace.open"]({ workspace: id });
+  expect(await store.list()).toMatchObject({ open: id, problems: [] });
+});
+
 test("a last workspace that is gone opens Manage Workspaces without a word", async () => {
   const { id } = await store.create("Work");
   await store.open(id);

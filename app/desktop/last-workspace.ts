@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { Reply } from "../host/contract.ts";
-import { errorCode, folderFailure } from "./failure.ts";
+import type { HostError, Reply } from "../host/contract.ts";
+import { errorCode, Failure, folderFailure } from "./failure.ts";
 import { writeAtomically } from "./files/atomic.ts";
 import { jsonFile } from "./files/json.ts";
 
@@ -26,9 +26,10 @@ export class LastWorkspace {
     try {
       bytes = await readFile(this.#path);
     } catch (error) {
-      return errorCode(error) === "ENOENT"
-        ? { ok: true, value: null }
-        : this.#unreadable("unavailable", String(error));
+      const code = errorCode(error);
+      if (code === "ENOENT") return { ok: true, value: null };
+      if (code === "EISDIR") return { ok: false, error: this.#folderInTheWay };
+      return this.#unreadable("unavailable", String(error));
     }
     const parsed = recordFile.safeParse(bytes);
     return parsed.success
@@ -41,9 +42,19 @@ export class LastWorkspace {
     try {
       await writeAtomically(this.#path, text);
     } catch (error) {
+      if (errorCode(error) === "EISDIR") {
+        throw new Failure(this.#folderInTheWay);
+      }
       const folder = `The app's data folder ${this.#dataFolder}`;
       throw folderFailure(folder, "written", error);
     }
+  }
+
+  get #folderInTheWay(): HostError {
+    return {
+      category: "unavailable",
+      message: `${this.#path} is a folder, and the app needs a file there to note which workspace was open last. Move that folder away, then open a workspace.`,
+    };
   }
 
   #unreadable(
