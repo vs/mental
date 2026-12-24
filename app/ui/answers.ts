@@ -51,7 +51,6 @@ function withReply<T>(
 ): ReadonlyMap<string, Answer<T>> {
   const held = answers.get(key);
   if (!reply.ok) {
-    if (held?.error?.message === reply.error.message) return answers;
     return new Map(answers).set(key, { ...held, error: reply.error });
   }
   if (held?.value && !held.error && same(held.value, reply.value)) {

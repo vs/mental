@@ -56,6 +56,10 @@ test("one path in two repositories is two tabs", () => {
 });
 
 test("closing the selected tab selects the next, or else the one before", () => {
+  const onClient = openTemporary(lasting, client);
+  expect(selected(closeTab(onClient, idOf(onClient, client)))).toMatchObject(
+    report,
+  );
   const onReport = openTemporary(lasting, report);
   const next = closeTab(onReport, idOf(onReport, report));
   expect(selected(next)).toMatchObject(settings);

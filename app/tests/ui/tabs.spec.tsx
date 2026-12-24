@@ -1,4 +1,5 @@
-import { expect, test } from "vitest";
+import { EditorView } from "@codemirror/view";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { App } from "../../ui/app.tsx";
 import {
@@ -275,3 +276,33 @@ test.each(["before", "after"])(
     await expect.element(panel).toMatchTextContent("# new");
   },
 );
+
+test("a file closed and opened again starts at its first line", async () => {
+  const text = Array.from({ length: 400 }, (_, index) => `line ${index}`);
+  await showFiles({ "long.py": text.join("\n") });
+  const scroller = () => document.querySelector(".cm-scroller") as HTMLElement;
+  await row("long.py").click();
+  await expect.element(page.getByText("line 3", { exact: true })).toBeVisible();
+  scroller().scrollTop = 4_000;
+  await expect.element(page.getByText("line 210")).toBeVisible();
+  await button("Close long.py").click();
+  await row("long.py").click();
+  await expect.element(page.getByText("line 3", { exact: true })).toBeVisible();
+  expect(scroller().scrollTop).toBe(0);
+});
+
+test("a source and a tree that are closed leave nothing listening", async () => {
+  await showFiles(disk);
+  await row("a.py").click();
+  await expect.element(panel).toMatchTextContent("# a");
+  const editor = vi.spyOn(EditorView.prototype, "destroy");
+  onTestFinished(() => editor.mockRestore());
+  const sidebar = document.querySelector(".sidebar") as HTMLElement;
+  const stopped = vi.spyOn(sidebar, "removeEventListener");
+  await button("Close a.py").click();
+  await expect.element(panel).not.toBeInTheDocument();
+  expect(editor).toHaveBeenCalledOnce();
+  await button("shared").click();
+  await expect.element(page.getByRole("tree")).not.toBeInTheDocument();
+  expect(stopped.mock.calls.map(([event]) => event)).toEqual(["scroll"]);
+});

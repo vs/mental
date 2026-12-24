@@ -80,3 +80,11 @@ test("a position inside the change keeps its line and column", () => {
   expect(at("a1\nlonger\nb1", "a2\nab\nb2", 7)).toBe(5);
   expect(at("a1\nb1\nc1\nd1", "a2\nd2", 7)).toBe(4);
 });
+
+test("the start of the text stays its start when lines are added there", () => {
+  const change = changed("one\ntwo", "new\none\ntwo");
+  const at = (position: number) =>
+    positionAfter(change, position, lines("one\ntwo"), lines("new\none\ntwo"));
+  expect(at(0)).toBe(0);
+  expect(at(1)).toBe(5);
+});

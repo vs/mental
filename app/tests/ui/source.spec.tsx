@@ -116,11 +116,19 @@ test("Windows line ends are one line end each, before and after a change", async
   const disk = { "long.py": text(lines(1, 400)) };
   const host = await showLongFile(disk);
   await scrollToLine(200);
-  disk["long.py"] = text(lines(1, 299), ["\u{1F600}"], lines(301, 400));
+  const { scrollTop } = scroller();
+  disk["long.py"] = text(["above = 1"], lines(1, 400));
   tellChanged(host, "long.py");
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await expect.poll(() => scroller().scrollTop).toBe(scrollTop + LINE_HEIGHT);
   expect(firstVisibleLine()).toBe("line_200 = 200");
-  await scrollToLine(299);
+  disk["long.py"] = text(
+    ["above = 1"],
+    lines(1, 299),
+    ["\u{1F600}"],
+    lines(301, 400),
+  );
+  tellChanged(host, "long.py");
+  scroller().scrollTop = 299 * LINE_HEIGHT;
   await expect.element(page.getByText("\u{1F600}")).toBeVisible();
   await expect.element(page.getByText("line_301 = 301")).toBeVisible();
 });

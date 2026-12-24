@@ -4,6 +4,7 @@ import type { HostError } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import {
   type Answers,
+  type LiveAnswers,
   missingSvcLive,
   recorded,
   recordedHost,
@@ -243,11 +244,10 @@ test("a repository opened again after it was no longer followed is read again", 
   await expect.element(page.getByText("# newer")).toBeVisible();
 });
 
-test("nothing is kept of a repository that was unlinked", async () => {
+/** Unlinks `shared`, and links it again under the same ID. */
+function linkedAgain(): Partial<LiveAnswers> {
   const found = [services];
-  const lists = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-  let asked = 0;
-  await showFiles(smallDisk(), {
+  return {
     "workspace.list": () => ({ ok: true, value: { found, problems: [] } }),
     "workspace.unlink": () => {
       found[0] = { ...services, repositories: [] };
@@ -257,6 +257,14 @@ test("nothing is kept of a repository that was unlinked", async () => {
       found[0] = services;
       return { ok: true, value: shared };
     },
+  };
+}
+
+test("no list is kept of a repository that was unlinked", async () => {
+  const lists = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let asked = 0;
+  await showFiles(smallDisk(), {
+    ...linkedAgain(),
     "files.list": async () => {
       await lists[asked++]?.promise;
       return { ok: true, value: ["a.py"] };
@@ -274,6 +282,17 @@ test("nothing is kept of a repository that was unlinked", async () => {
   await expect.element(page.getByText("Listing files")).toBeVisible();
   lists[1]?.resolve();
   await expect.element(row("a.py")).toBeVisible();
+});
+
+test("no text is kept of a repository that was unlinked", async () => {
+  await showFiles({ "a.py": "# old" }, linkedAgain());
+  await row("a.py").click();
+  await expect.element(page.getByText("# old")).toBeVisible();
+  await button("Unlink shared").click();
+  await expect.element(button("shared")).not.toBeInTheDocument();
+  await button("Link a folder").click();
+  await expect.element(button("shared")).toBeVisible();
+  await expect.element(page.getByText("# old")).not.toBeInTheDocument();
 });
 
 test("an unlink that is refused keeps the files", async () => {
@@ -363,4 +382,66 @@ test("only a click on a row does something", async () => {
   await row("src/app").dblClick();
   await expect.poll(names).toEqual(["src/app", "uv.lock"]);
   await expect.element(shownTab).not.toBeInTheDocument();
+});
+
+test("only a repository that is open is listed when it changes", async () => {
+  let lists = 0;
+  const host = await showFiles(smallDisk(), {
+    "files.list": () => {
+      lists++;
+      return { ok: true, value: ["a.py"] };
+    },
+  });
+  await expect.element(row("a.py")).toBeVisible();
+  tellChanged(host, "a.py");
+  await expect.poll(() => lists).toBe(2);
+  await button("shared").click();
+  tellChanged(host, "a.py");
+  host.tell("files.changed", { repository: missingSvcLive.id, paths: [""] });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(lists).toBe(2);
+});
+
+test("a host that was replaced isn't heard any more", async () => {
+  let lists = 0;
+  const answers: Answers = {
+    ...recorded,
+    "files.list": () => {
+      lists++;
+      return { ok: true, value: ["a.py"] };
+    },
+  };
+  const [first, second] = [recordedHost(answers), recordedHost(answers)];
+  const showAnew = show(<App host={first} />);
+  await button("shared").click();
+  await expect.poll(() => lists).toBe(1);
+  showAnew(<App host={second} />);
+  await expect
+    .poll(() => {
+      tellChanged(second, "a.py");
+      return lists;
+    })
+    .toBeGreaterThan(1);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const before = lists;
+  tellChanged(first, "a.py");
+  first.tell("files.unwatched", { repository: shared.id, error: refused });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(lists).toBe(before);
+  await expect.element(page.getByText(refused.message)).not.toBeInTheDocument();
+});
+
+test("the active row comes into sight when the tree gets the focus", async () => {
+  const disk = Object.fromEntries(
+    Array.from({ length: 500 }, (_, index) => [`file-${index + 100}.py`, ""]),
+  );
+  await showFiles(disk);
+  await expect.element(row("file-100.py")).toBeVisible();
+  const sidebar = document.querySelector(".sidebar") as HTMLElement;
+  button("Unlink shared").element().focus();
+  sidebar.scrollTop = 6_000;
+  await expect.element(row("file-100.py")).not.toBeInViewport();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(tree).toHaveFocus();
+  await expect.element(row("file-100.py")).toBeInViewport();
 });
