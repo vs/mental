@@ -47,8 +47,8 @@ function copyWhole(bundle: string, copy: string) {
   }
 }
 
-// macOS puts an icon that has an image of 32 pixels or less on a gray tile, and
-// scales the 128 one down cleanly.
+// Has no images of 16 and 32 pixels: macOS scales the 128 one down to them with
+// a cleaner edge.
 function drawIcon(icon: string, staging: string, target: string) {
   const images = join(staging, "icon.iconset");
   mkdirSync(images);
