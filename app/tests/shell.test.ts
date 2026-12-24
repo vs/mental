@@ -245,6 +245,10 @@ test.each([
     "can't be written",
     (path: string) => mkdir(path).then(() => chmod(path, 0o500)),
   ],
+  [
+    "can't be entered",
+    (path: string) => mkdir(path).then(() => chmod(path, 0o600)),
+  ],
 ])("a data folder that %s stops the start", async (_, prepare) => {
   const { app } = electron.parts;
   const folder = join(root, "data");
