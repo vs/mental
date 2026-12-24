@@ -195,7 +195,8 @@ export const requests = {
   },
   /**
    * The links between a workspace's repositories, one for each two at most. A
-   * Rust repository that isn't trusted has none of its own.
+   * Rust repository that isn't trusted has none of its own. The changes of its
+   * repositories arrive as events, until another workspace's links are listed.
    */
   "links.list": {
     params: z.strictObject({ workspace: z.uuid() }),
@@ -223,7 +224,10 @@ export const events = {
     repository: z.uuid(),
     paths: z.array(z.string()),
   }),
-  /** No more changes arrive until the repository's files are listed again. */
+  /**
+   * A repository whose files were listed isn't followed any longer: list them,
+   * or its workspace's links, again.
+   */
   "files.unwatched": z.strictObject({
     repository: z.uuid(),
     error: hostError,

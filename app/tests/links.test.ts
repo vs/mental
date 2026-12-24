@@ -1,18 +1,29 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs/promises";
-import { mkdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import * as fc from "fast-check";
 import {
   afterEach,
   beforeEach,
   expect,
+  type Mock,
   onTestFinished,
   test,
   vi,
 } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
+import { Failure } from "../desktop/failure.ts";
+import { watchRepository } from "../desktop/files/watch.ts";
 import {
   closestRepository,
   dependentsOf,
@@ -29,6 +40,7 @@ import { stayingLinked } from "./support/staying-linked.ts";
 import { untilTold } from "./support/until-told.ts";
 
 vi.mock("node:fs/promises", { spy: true });
+vi.mock("../desktop/files/watch.ts", { spy: true });
 
 let fixture: Fixture;
 
@@ -72,6 +84,7 @@ async function linked(folders: string[], trusted: string[] = []) {
     idOf,
     links,
     send,
+    workspace,
     found: async () =>
       (await links()).found
         .map(({ from, to, by }) => `${nameOf(from)} -> ${nameOf(to)} by ${by}`)
@@ -254,20 +267,136 @@ test("a changed pyproject.toml is told of, and its links are then other ones", a
   expect(await found()).toEqual([]);
   const repository = idOf(user);
   await ask("files.list", { repository });
-  await untilTold(
-    () => put(file, pyproject("user", "shared")),
-    (limit) =>
-      vi.waitFor(
-        () =>
-          expect(send).toHaveBeenCalledWith("files.changed", {
-            repository,
-            paths: expect.arrayContaining(["pyproject.toml"]),
-          }),
-        limit,
-      ),
+  await untilToldOf(send, repository, "pyproject.toml", () =>
+    put(file, pyproject("user", "shared")),
   );
   expect(await found()).toEqual(["user -> shared by name"]);
 }, 30_000);
+
+/** Makes a change to a repository until the app tells of it. */
+const untilToldOf = (
+  send: Mock,
+  repository: string,
+  file: string,
+  change: () => Promise<unknown>,
+) =>
+  untilTold(change, (limit) =>
+    vi.waitFor(
+      () =>
+        expect(send).toHaveBeenCalledWith("files.changed", {
+          repository,
+          paths: expect.arrayContaining([file]),
+        }),
+      limit,
+    ),
+  );
+
+test("a problem that is solved in a repository never opened is told of", async () => {
+  const { base, tool } = fixture;
+  const file = join(tool, "Cargo.lock");
+  const locked = await readFile(file);
+  await rm(file);
+  const { found, idOf, problems, send } = await linked([base, tool], [tool]);
+  expect(await problems()).toMatchObject([
+    { repository: "tool", command: "cargo generate-lockfile" },
+  ]);
+  await untilToldOf(send, idOf(tool), "Cargo.lock", () =>
+    writeFile(file, locked),
+  );
+  expect(await problems()).toEqual([]);
+  expect(await found()).toEqual(["tool -> base by path"]);
+}, 30_000);
+
+test("a package renamed in a repository never opened is told of", async () => {
+  const { shared, svcCopy } = fixture;
+  await rm(join(shared, "uv.lock"));
+  const { found, idOf, send } = await linked([shared, svcCopy]);
+  expect(await found()).toEqual(["svc-copy -> shared by name"]);
+  await untilToldOf(send, idOf(shared), "pyproject.toml", () =>
+    put(join(shared, "pyproject.toml"), pyproject("renamed")),
+  );
+  expect(await found()).toEqual([]);
+}, 30_000);
+
+test("only repositories opened are followed once another workspace is shown", async () => {
+  const { base, shared, svcCopy } = fixture;
+  const { ask, idOf, links, send, workspace } = await linked([shared, svcCopy]);
+  await links();
+  await ask("files.list", { repository: idOf(shared) });
+  const { value: other } = (await ask("workspace.create", {
+    name: "Other",
+  })) as { value: { id: string } };
+  const beside = await new WorkspaceStore(join(fixture.root, "data")).link(
+    other.id,
+    base,
+  );
+  await ask("links.list", { workspace: other.id });
+  send.mockClear();
+  await writeFile(join(svcCopy, "new.py"), "");
+  for (const [repository, folder] of [
+    [idOf(shared), shared],
+    [beside.id, base],
+  ] as const) {
+    await untilToldOf(send, repository, "new.py", () =>
+      writeFile(join(folder, "new.py"), `${Date.now()}`),
+    );
+  }
+  const told = () =>
+    send.mock.calls.map(([, { repository }]) => repository as string);
+  expect(told()).not.toContain(idOf(svcCopy));
+
+  await ask("links.list", { workspace });
+  await untilToldOf(send, idOf(svcCopy), "new.py", () =>
+    writeFile(join(svcCopy, "new.py"), `${Date.now()}`),
+  );
+}, 60_000);
+
+test("a repository that can't be followed says so, and its links show", async () => {
+  const { shared, svcLive } = fixture;
+  const { found, problems } = await linked([svcLive, shared]);
+  vi.mocked(watchRepository).mockImplementationOnce(() => {
+    const message = "No more watches.";
+    throw new Failure({ category: "unavailable", message });
+  });
+  expect(await problems()).toMatchObject([
+    {
+      message: expect.stringMatching(
+        /^Some links of (shared|svc-live) can be out of date: .*No more watches\./,
+      ),
+      command: null,
+    },
+  ]);
+  expect(await found()).toEqual(["svc-live -> shared by path"]);
+});
+
+test("a repository never opened that is moved away tells only of a change", async () => {
+  const { shared, svcLive } = fixture;
+  const { idOf, links, send } = await linked([svcLive, shared]);
+  await links();
+  const repository = idOf(shared);
+  await untilToldOf(send, repository, "new.py", () =>
+    writeFile(join(shared, "new.py"), `${Date.now()}`),
+  );
+  send.mockClear();
+  await rename(shared, `${shared}-moved`);
+  await vi.waitFor(
+    () =>
+      expect(send).toHaveBeenCalledWith("files.changed", {
+        repository,
+        paths: [""],
+      }),
+    { timeout: 10_000 },
+  );
+  await links();
+  await rename(`${shared}-moved`, shared);
+  await links();
+  await untilToldOf(send, repository, "back.py", () =>
+    writeFile(join(shared, "back.py"), `${Date.now()}`),
+  );
+  expect(send.mock.calls.map(([event]) => event)).not.toContain(
+    "files.unwatched",
+  );
+}, 60_000);
 
 const SHARED_INFO =
   ".venv/lib/python3.13/site-packages/shared-1.0.0.dist-info/direct_url.json";

@@ -12,6 +12,7 @@ import {
   vi,
 } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
+import { watchRepository } from "../desktop/files/watch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Workspace } from "../host/contract.ts";
@@ -20,6 +21,11 @@ import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
 vi.mock("node:fs/promises", { spy: true });
+vi.mock("../desktop/files/watch.ts", { spy: true });
+
+const BRIEF_MS = 200;
+/** macOS checks a program that is new before it runs it. */
+const STARTING = { timeout: 5_000 };
 
 const disk = await vi.importActual<typeof fs>("node:fs/promises");
 const silent = new Map<unknown, () => Promise<string>>();
@@ -107,8 +113,8 @@ function silence(folder: string, answered = 0) {
   };
 }
 
-async function opened() {
-  const store = new WorkspaceStore(join(fixture.root, "data"));
+async function opened(folderLimitMs?: number) {
+  const store = new WorkspaceStore(join(fixture.root, "data"), folderLimitMs);
   const { id: workspace } = await store.create("Services");
   const picked = { folder: "" };
   const send = vi.fn();
@@ -189,7 +195,7 @@ test("Cargo doesn't start where trust ended while the shell was asked", async ()
   const { workspace, ask, unlink } = await openedWithTool();
   const release = await hold("shell");
   const links = ask("links.list", { workspace });
-  await expect.poll(marks).toHaveLength(1);
+  await expect.poll(marks, STARTING).toHaveLength(1);
   await unlink();
   await release();
   expect(await links).toMatchObject({ ok: true, value: { found: [] } });
@@ -218,10 +224,39 @@ test.each(["unlink", "locate"] as const)(
     const { ask, repository } = app;
     const release = await hold("cargo");
     const libraries = ask("libraries.list", { repository });
-    await expect.poll(marks).toEqual([`cargo ${fixture.tool}`]);
+    await expect.poll(marks, STARTING).toEqual([`cargo ${fixture.tool}`]);
     await app[change]();
     await release();
     expect(await libraries).toMatchObject({ ok: true });
     expect(await marks()).toEqual([`cargo ${fixture.tool}`]);
   },
 );
+
+test("a folder that doesn't answer is neither followed nor waited for again", async () => {
+  const { shared, tool } = fixture;
+  const { store, workspace, ask } = await opened(BRIEF_MS);
+  await store.link(workspace, shared);
+  await store.link(workspace, tool);
+  vi.mocked(watchRepository).mockClear();
+  silence(shared);
+  expect(await ask("links.list", { workspace })).toEqual(withoutLinks);
+  const watched = vi.mocked(watchRepository).mock.calls.map(([path]) => path);
+  expect(watched).toContain(tool);
+  expect(watched).not.toContain(shared);
+});
+
+test("a search for links that ends late follows nothing for a workspace left", async () => {
+  const { shared, tool } = fixture;
+  const { store, workspace, ask } = await opened();
+  await store.link(workspace, shared);
+  await store.link(workspace, tool);
+  const { id: other } = await store.create("Other");
+  vi.mocked(watchRepository).mockClear();
+  const volume = silence(shared);
+  const late = ask("links.list", { workspace });
+  await expect.poll(volume.asked).toBe(1);
+  await ask("links.list", { workspace: other });
+  volume.answer();
+  expect(await late).toEqual(withoutLinks);
+  expect(watchRepository).not.toHaveBeenCalled();
+});

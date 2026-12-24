@@ -3,11 +3,13 @@ import type {
   EventName,
   FileContent,
   Handlers,
+  Links,
   Payload,
   Repository,
   RequestName,
 } from "../host/contract.ts";
 import { Access } from "./access.ts";
+import { asFailure, type Failure } from "./failure.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { watchRepository } from "./files/watch.ts";
@@ -33,8 +35,9 @@ type WorkspaceRequest = Extract<RequestName, `workspace.${string}`>;
 
 /**
  * Answers every request, and tells the pages what changes: in the workspaces,
- * and in a repository from the first time its files are listed. `stop` ends
- * the latter. `showFirst` opens the window the app starts with. The limit on
+ * in a repository from the first time its files are listed, and in those of the
+ * workspace whose links were asked for last. `stop` ends the latter two.
+ * `showFirst` opens the window the app starts with. The limit on
  * each request is longer than a list's own, which says more.
  */
 export function desktopHandlers(
@@ -50,10 +53,29 @@ export function desktopHandlers(
   async function list(repository: string): Promise<string[]> {
     return listFiles(
       await store.withRepository(repository, (found) => {
-        followed.start(found);
+        followed.open(found);
         return found;
       }),
     );
+  }
+
+  /** Follows what is there before it is read, or a change could be missed. */
+  async function links(workspace: string): Promise<Links> {
+    followed.showLinksOf(workspace);
+    const repositories = await store.repositoriesOf(workspace);
+    const unfollowed = await Promise.all(
+      repositories
+        .filter(({ state }) => state === "present")
+        .map((repository) =>
+          problemOf(repository, () =>
+            store.withRepository(repository.id, (found) =>
+              followed.followForLinks(workspace, found),
+            ),
+          ),
+        ),
+    );
+    const { found, problems } = await linksOf(repositories);
+    return { found, problems: [...unfollowed.flat(), ...problems] };
   }
 
   const handlers: Handlers = {
@@ -69,9 +91,7 @@ export function desktopHandlers(
         librariesOf(await linked(repository), signal),
       ),
     "links.list": ({ workspace }) =>
-      answerWithin(limitMs, diskIsSlow, async () =>
-        linksOf(await store.repositoriesOf(workspace)),
-      ),
+      answerWithin(limitMs, diskIsSlow, () => links(workspace)),
   };
   return {
     handlers,
@@ -192,33 +212,78 @@ const manageIsSlow = (limit: string) =>
 const librariesAreSlow = (limit: string) =>
   `Listing the libraries took longer than ${limit}, so the app ended it. Try again; if it happens again, connect or eject any network volume that holds them, or restart the app.`;
 
+async function problemOf(
+  { id, name }: Repository,
+  follow: () => Promise<void>,
+): Promise<Links["problems"]> {
+  try {
+    await follow();
+    return [];
+  } catch (error) {
+    const { message, command } = asFailure(error);
+    const text = `Some links of ${name} can be out of date: ${message}`;
+    return [{ repository: id, message: text, command }];
+  }
+}
+
+/**
+ * Follows an opened repository until it is unlinked or located, and any other
+ * until the links of another workspace are asked for.
+ */
 class Followed {
   readonly #windows: Windows;
   readonly #watchers = new Map<string, () => void>();
+  readonly #opened = new Set<string>();
+  #linksOf: string | undefined;
 
   constructor(windows: Windows) {
     this.#windows = windows;
   }
 
-  start({ id, path }: Repository): void {
+  open(repository: Repository): void {
+    this.#start(repository);
+    this.#opened.add(repository.id);
+  }
+
+  showLinksOf(workspace: string): void {
+    if (workspace === this.#linksOf) return;
+    this.#linksOf = workspace;
+    for (const repository of this.#watchers.keys()) {
+      if (!this.#opened.has(repository)) this.stop(repository);
+    }
+  }
+
+  /** Follows nothing for a workspace whose links came late. */
+  followForLinks(workspace: string, repository: Repository): void {
+    if (workspace === this.#linksOf) this.#start(repository);
+  }
+
+  #start({ id, path }: Repository): void {
     if (this.#watchers.has(id)) return;
     const stop = watchRepository(
       path,
       (paths) => this.#windows.send("files.changed", { repository: id, paths }),
-      ({ category, message }) => {
-        this.#watchers.delete(id);
-        this.#windows.send("files.unwatched", {
-          repository: id,
-          error: { category, message },
-        });
-      },
+      (failure) => this.#end(id, failure),
     );
     this.#watchers.set(id, stop);
+  }
+
+  /** The files of one never opened aren't shown, so only its links change. */
+  #end(repository: string, { category, message }: Failure): void {
+    const wasOpened = this.#opened.delete(repository);
+    this.#watchers.delete(repository);
+    if (wasOpened) {
+      const error = { category, message };
+      this.#windows.send("files.unwatched", { repository, error });
+    } else {
+      this.#windows.send("files.changed", { repository, paths: [""] });
+    }
   }
 
   stop(repository: string): void {
     this.#watchers.get(repository)?.();
     this.#watchers.delete(repository);
+    this.#opened.delete(repository);
   }
 
   stopAll(): void {
