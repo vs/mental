@@ -6,7 +6,8 @@ import { _electron, type ElectronApplication } from "playwright";
 import { onTestFinished } from "vitest";
 
 const LAUNCH_LIMIT_MS = 20_000;
-const CLOSE_LIMIT_MS = 2_000;
+/** With the whole suite running, a healthy app took up to 8 s to quit. */
+const QUIT_LIMIT_MS = 20_000;
 
 /** The programs that didn't quit in time, which has failed their tests. */
 const killed = new WeakSet<ChildProcess>();
@@ -28,7 +29,7 @@ export async function launchApp(
     timeout: LAUNCH_LIMIT_MS,
   });
   const program = app.process();
-  onTestFinished(() => endApp(app, program));
+  onTestFinished(() => endApp(app, program), QUIT_LIMIT_MS + 5_000);
   await app.firstWindow({ timeout: LAUNCH_LIMIT_MS });
   return app;
 }
@@ -70,6 +71,7 @@ async function programArguments(dataFolder: string): Promise<string[]> {
 export async function endApp(
   app: Pick<ElectronApplication, "close">,
   program: ChildProcess,
+  limitMs = QUIT_LIMIT_MS,
 ): Promise<void> {
   if (killed.has(program)) return;
   if (program.exitCode === null && program.signalCode === null) {
@@ -77,14 +79,14 @@ export async function endApp(
     const limit = setTimeout(() => {
       killed.add(program);
       program.kill("SIGKILL");
-    }, CLOSE_LIMIT_MS);
+    }, limitMs);
     app.close().catch(() => {});
     await ended;
     clearTimeout(limit);
   }
   if (killed.has(program)) {
     throw new Error(
-      `The app didn't quit within ${CLOSE_LIMIT_MS} ms and was killed. Find what keeps it from quitting.`,
+      `The app didn't quit within ${limitMs} ms and was killed. Find what keeps it from quitting.`,
     );
   }
   if (program.exitCode === 0) return;
