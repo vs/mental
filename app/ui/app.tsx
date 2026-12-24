@@ -20,7 +20,8 @@ import { Sidebar } from "./sidebar.tsx";
 import { OpenTabs } from "./tabs.tsx";
 
 export function App({ host }: { host: Host }) {
-  const { listed, found, problems, busy, ask, retry } = useWorkspaces(host);
+  const { listed, found, problems, busy, ask, retry, list } =
+    useWorkspaces(host);
   const [chosen, setChosen] = useState<string>();
   const [naming, setNaming] = useState(false);
   const repositories = useRef<HTMLUListElement>(null);
@@ -28,7 +29,7 @@ export function App({ host }: { host: Host }) {
   useRestoreLostFocusAfter(busy, repositories, nameField);
   useRestoreLostFocusAfter(naming, repositories, nameField);
   const workspace = found.find(({ id }) => id === chosen) ?? found[0];
-  const files = useOpenFiles(host, workspace);
+  const files = useOpenFiles(host, workspace, list);
 
   async function create(name: string) {
     const created = await ask("workspace.create", { name });
@@ -97,8 +98,12 @@ function useWorkspaces(host: Host) {
   const [refusal, setRefusal] = useState<HostError>();
   const [busy, setBusy] = useState(false);
 
+  const newest = useRef(0);
+
   const list = useCallback(async () => {
+    const turn = ++newest.current;
     const reply = await host.request("workspace.list", {});
+    if (turn !== newest.current) return;
     if (reply.ok) setListed(reply.value);
     setUnread(reply.ok ? undefined : reply.error);
   }, [host]);
@@ -137,6 +142,7 @@ function useWorkspaces(host: Host) {
     ),
     busy,
     ask,
+    list,
     retry: unread && (() => runUnlessBusy(list)),
   };
 }

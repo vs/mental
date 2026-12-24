@@ -9,7 +9,7 @@ import type {
 } from "../host/contract.ts";
 import { useAnswers } from "./answers.ts";
 import type { Spot } from "./source.tsx";
-import { changesLibraries } from "./state/libraries.ts";
+import { changesLanguages, changesLibraries } from "./state/libraries.ts";
 import {
   closeTab,
   isLibraryFile,
@@ -30,7 +30,11 @@ const nothingOpen: ReadonlySet<string> = new Set();
 export type OpenFiles = ReturnType<typeof useOpenFiles>;
 
 /** The files in the sidebar and in tabs, kept as they are on disk. */
-export function useOpenFiles(host: Host, shown: Workspace | undefined) {
+export function useOpenFiles(
+  host: Host,
+  shown: Workspace | undefined,
+  listWorkspaces: () => void,
+) {
   const { listings, libraries, listLibrariesIfOpen } = useLists(host);
   const { readChanged, forgetContents, closeLibraryFiles, ...tabs } = useTabs(
     host,
@@ -40,6 +44,7 @@ export function useOpenFiles(host: Host, shown: Workspace | undefined) {
   function followChange(change: Payload<"files.changed">): void {
     const { repository, paths } = change;
     readChanged(change);
+    if (paths.some(changesLanguages)) listWorkspaces();
     if (!listings.isOpen(repository)) return;
     listings.list(repository);
     if (paths.some(changesLibraries)) listLibrariesIfOpen(repository);
@@ -65,6 +70,7 @@ export function useOpenFiles(host: Host, shown: Workspace | undefined) {
     toggleRepository(repository: string): void {
       if (!listings.isOpen(repository)) {
         listAndRead(repository);
+        listWorkspaces();
       }
       listings.toggle(repository);
     },

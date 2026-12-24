@@ -450,6 +450,65 @@ test("a located repository that was never open isn't listed", async () => {
   expect(lists).toBe(1);
 });
 
+test("a repository that becomes a Python one gets its libraries", async () => {
+  let repository: Repository = { ...shared, languages: [] };
+  const host = await showFiles(
+    { "main.py": "" },
+    {
+      "workspace.list": () => ({
+        ok: true,
+        value: {
+          found: [{ ...services, repositories: [repository] }],
+          problems: [],
+        },
+      }),
+    },
+  );
+  await expect.element(row("main.py")).toBeVisible();
+  await expect.element(section).not.toBeInTheDocument();
+  repository = shared;
+  tellChanged(host, "docs/pyproject.toml");
+  tellChanged(host, "pyproject.toml");
+  await expect.element(section).toBeVisible();
+  repository = { ...shared, languages: [] };
+  await button("shared").click();
+  await button("shared").click();
+  await expect.element(row("main.py")).toBeVisible();
+  await expect.element(section).not.toBeInTheDocument();
+});
+
+test("an older list of workspaces doesn't take the place of a newer", async () => {
+  const older = Promise.withResolvers<void>();
+  let lists = 0;
+  const answer = (languages: Repository["languages"]) => ({
+    ok: true as const,
+    value: {
+      found: [{ ...services, repositories: [{ ...shared, languages }] }],
+      problems: [],
+    },
+  });
+  const host = await showFiles(
+    { "main.py": "" },
+    {
+      "workspace.list": async () => {
+        lists++;
+        if (lists !== 3) return answer(lists > 3 ? ["python"] : []);
+        await older.promise;
+        return answer([]);
+      },
+    },
+  );
+  await expect.element(row("main.py")).toBeVisible();
+  await expect.poll(() => lists).toBe(2);
+  tellChanged(host, "pyproject.toml");
+  await expect.poll(() => lists).toBe(3);
+  tellChanged(host, "pyproject.toml");
+  await expect.element(section).toBeVisible();
+  older.resolve();
+  await section.click();
+  await expect.element(section).toHaveAttribute("aria-expanded", "true");
+});
+
 test.each(["light", "dark"])("libraries are readable in %s", async (scheme) => {
   showIn(scheme);
   await showLibraries(() => ({

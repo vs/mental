@@ -37,6 +37,11 @@ function folderOf({ name, version, direct, standard }: Library): string {
   return `${standard ? STANDARD : INDIRECT}/${own}`;
 }
 
+/** Whether a changed path in a repository can change whether it has libraries. */
+export function changesLanguages(path: string): boolean {
+  return path === "" || path === "pyproject.toml";
+}
+
 /** Whether a changed path in a repository can change what its libraries are. */
 export function changesLibraries(path: string): boolean {
   return /^((pyproject\.toml|uv\.lock|\.venv)?$|\.venv\/)/.test(path);
