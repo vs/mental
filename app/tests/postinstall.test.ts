@@ -3,9 +3,14 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { brandBundle } from "../scripts/electron-bundle.ts";
 
 vi.mock("node:child_process", { spy: true });
+vi.mock("../scripts/electron-bundle.ts", () => ({ brandBundle: vi.fn() }));
 
+const { platform } = process;
+
+const app = join(import.meta.dirname, "..");
 let programs: string;
 let printed: string[];
 
@@ -21,10 +26,15 @@ beforeEach(async () => {
 
 afterEach(async () => {
   process.exitCode = undefined;
+  runOn(platform);
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   await rm(programs, { recursive: true });
 });
+
+function runOn(system: NodeJS.Platform) {
+  Object.defineProperty(process, "platform", { value: system });
+}
 
 function standInProgram(name: string, exitCode: number) {
   const script = `#!/bin/sh\necho "${name} $*" >> "${programs}/ran"\nexit ${exitCode}\n`;
@@ -67,4 +77,36 @@ test("a download program that can't start is named", async () => {
   await postinstall();
   expect(process.exitCode).toBe(1);
   expect(printed).toEqual([expect.stringContaining("playwright ENOENT")]);
+});
+
+test.each([
+  ["on macOS, Electron gets the app's icon", "darwin", 0, 1],
+  ["on Linux, Electron is left as it is", "linux", 0, 0],
+  ["an Electron that isn't there gets no icon", "darwin", 1, 0],
+] as const)("%s", async (_, system, download, times) => {
+  runOn(system);
+  await standInProgram("install-electron", download);
+  await standInProgram("playwright", 0);
+  await postinstall();
+  expect(brandBundle).toHaveBeenCalledTimes(times);
+  if (times) {
+    expect(brandBundle).toHaveBeenCalledWith(
+      join(app, "node_modules/electron/dist/Electron.app"),
+      join(app, "../docs/images/icon.svg"),
+    );
+  }
+});
+
+test("a failed change of Electron says what to do", async () => {
+  runOn("darwin");
+  vi.mocked(brandBundle).mockImplementation(() => {
+    throw new Error("no space left");
+  });
+  await standInProgram("install-electron", 0);
+  await standInProgram("playwright", 0);
+  expect(await postinstall()).toContain("playwright install");
+  expect(process.exitCode).toBe(1);
+  expect(printed).toEqual([
+    expect.stringMatching(/Electron.*no space left\n.*pnpm run postinstall/),
+  ]);
 });
