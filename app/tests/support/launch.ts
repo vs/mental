@@ -24,8 +24,8 @@ interface Started {
   errors(): string;
 }
 
-/** The programs that didn't quit in time, which has failed their tests. */
-const killed = new WeakSet<ChildProcess>();
+/** The programs whose end a test has already judged. */
+const settled = new WeakSet<ChildProcess>();
 
 /**
  * Starts the built app with its data in `dataFolder`, until the test ends.
@@ -179,27 +179,51 @@ export async function endApp(
   limitMs = QUIT_LIMIT_MS,
 ): Promise<void> {
   const { program } = started;
-  if (killed.has(program)) return;
-  let refusal = "";
-  if (program.exitCode === null && program.signalCode === null) {
-    const ended = once(program, "exit");
-    const limit = setTimeout(() => {
-      killed.add(program);
-      program.kill("SIGKILL");
-    }, limitMs);
-    app.close().catch((error: unknown) => {
-      refusal = `Closing it failed with ${error}\n`;
-    });
-    await ended;
-    clearTimeout(limit);
+  if (settled.has(program)) return;
+  await close(app, started, limitMs);
+  if (program.exitCode !== 0) throw await endedOtherwise(started, "quitting");
+}
+
+/**
+ * Closes an app that waits for a disk that never answers, which has to end its
+ * own process with SIGKILL.
+ */
+export async function endStuckApp(
+  app: Pick<ElectronApplication, "close">,
+  started: Started,
+  limitMs: number,
+): Promise<void> {
+  await close(app, started, limitMs);
+  if (started.program.signalCode !== "SIGKILL") {
+    throw await endedOtherwise(started, "SIGKILL");
   }
-  if (killed.has(program)) {
+  settled.add(started.program);
+}
+
+async function close(
+  app: Pick<ElectronApplication, "close">,
+  started: Started,
+  limitMs: number,
+): Promise<void> {
+  const { program } = started;
+  if (program.exitCode !== null || program.signalCode !== null) return;
+  let refusal = "";
+  const ended = once(program, "exit");
+  const limit = setTimeout(() => {
+    settled.add(program);
+    program.kill("SIGKILL");
+  }, limitMs);
+  app.close().catch((error: unknown) => {
+    refusal = `Closing it failed with ${error}\n`;
+  });
+  await ended;
+  clearTimeout(limit);
+  if (settled.has(program)) {
     const traces = await tracesOf(started.dataFolder, started.errors());
     throw new Error(
       `${refusal}The app didn't quit within ${limitMs} ms and was killed. Find what keeps it from quitting. ${traces}`,
     );
   }
-  if (program.exitCode !== 0) throw await endedOtherwise(started, "quitting");
 }
 
 async function openVirtualDisplay() {

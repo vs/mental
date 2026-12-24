@@ -14,7 +14,13 @@ import {
   vi,
 } from "vitest";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { endApp, follow, launchApp, runToEnd } from "./support/launch.ts";
+import {
+  endApp,
+  endStuckApp,
+  follow,
+  launchApp,
+  runToEnd,
+} from "./support/launch.ts";
 import { standIn } from "./support/stand-in.ts";
 
 let fixture: Fixture;
@@ -125,6 +131,34 @@ test("an app that doesn't quit in time is killed and fails its test once", async
   );
   expect(hanging.program.signalCode).toBe("SIGKILL");
   await endApp(app, hanging);
+});
+
+test("an app that ends its own process passes only where that is expected", async () => {
+  const stuck = await started();
+  await endStuckApp(
+    closing(() => stuck.program.kill("SIGKILL")),
+    stuck,
+    20_000,
+  );
+  await endApp(
+    closing(() => {}),
+    stuck,
+  );
+  const quitting = await started(
+    'process.on("SIGUSR2", () => process.exit(0))',
+  );
+  const app = closing(() => quitting.program.kill("SIGUSR2"));
+  await expect(endStuckApp(app, quitting, 20_000)).rejects.toThrow(
+    "The app ended with code 0 instead of SIGKILL.",
+  );
+  const hanging = await started();
+  await expect(
+    endStuckApp(
+      closing(() => {}),
+      hanging,
+      100,
+    ),
+  ).rejects.toThrow("didn't quit within 100 ms");
 });
 
 test("an app that can't be told to quit fails its test with the reason", async () => {

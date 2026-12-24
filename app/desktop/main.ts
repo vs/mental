@@ -3,6 +3,7 @@ import { Failure } from "./failure.ts";
 import { reportAllAsChanged } from "./files/watch.ts";
 import { desktopHandlers } from "./handlers.ts";
 import { endPrograms } from "./programs.ts";
+import { quitWithoutDisk } from "./quit.ts";
 import { startShell } from "./shell.ts";
 import { AppWindows } from "./windows.ts";
 import { WorkspaceStore } from "./workspaces.ts";
@@ -16,7 +17,7 @@ const { handlers, showFirst, stop } = desktopHandlers(
 // While other programs write a lot, macOS reports some changes minutes late or
 // never, so what the user comes back to is read again.
 app.on("browser-window-focus", reportAllAsChanged);
-app.on("quit", () => {
+quitWithoutDisk(app, () => {
   stop();
   endPrograms();
 });

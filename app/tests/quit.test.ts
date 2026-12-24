@@ -1,0 +1,114 @@
+import { EventEmitter } from "node:events";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import { isWriting, writeAtomically } from "../desktop/files/atomic.ts";
+import { quitWithoutDisk } from "../desktop/quit.ts";
+import { makeFixture } from "./support/fixture.ts";
+
+const resources = vi.spyOn(process, "getActiveResourcesInfo");
+const kill = vi.spyOn(process, "kill");
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "performance"] });
+  resources.mockReturnValue(["PipeWrap", "Timeout"]);
+  kill.mockReturnValue(true);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.resetAllMocks();
+});
+
+/** An app that quits as Electron does: `will-quit` can hold it back. */
+function quittingApp() {
+  const stop = vi.fn();
+  const quit = vi.fn(() => {
+    const preventDefault = vi.fn();
+    app.emit("will-quit", { preventDefault });
+    if (preventDefault.mock.calls.length === 0) app.emit("quit");
+  });
+  const app = Object.assign(new EventEmitter(), { quit });
+  const ended = vi.fn();
+  app.on("quit", ended);
+  quitWithoutDisk(
+    app as unknown as Parameters<typeof quitWithoutDisk>[0],
+    stop,
+  );
+  return { app, stop, ended };
+}
+
+test("an app that waits for no disk quits at once", async () => {
+  const { app, stop, ended } = quittingApp();
+  app.quit();
+  expect(ended).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(kill).not.toHaveBeenCalled();
+});
+
+test.each(["FSReqPromise", "FSReqCallback"])(
+  "an app whose disk still answers a %s quits by itself then",
+  async (request) => {
+    const { app, stop, ended } = quittingApp();
+    resources.mockReturnValue([request]);
+    app.quit();
+    app.quit();
+    expect(stop).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(ended).not.toHaveBeenCalled();
+    resources.mockReturnValue([]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(ended).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(kill).not.toHaveBeenCalled();
+  },
+);
+
+test("an app whose disk never answers ends itself after 2 s", async () => {
+  const { app, ended } = quittingApp();
+  resources.mockReturnValue(["FSReqPromise"]);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(1_900);
+  expect(kill).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
+  expect(ended).not.toHaveBeenCalled();
+});
+
+test("an app never ends itself while it writes a file", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const path = join(fixture.root, "kept.json");
+  const { app } = quittingApp();
+  resources.mockReturnValue(["FSReqPromise"]);
+  const written = writeAtomically(path, "new");
+  const wrote: boolean[] = [];
+  kill.mockImplementation(() => {
+    wrote.push(isWriting());
+    return true;
+  });
+  app.quit();
+  expect(isWriting()).toBe(true);
+  vi.advanceTimersByTime(10_000);
+  await written;
+  await vi.advanceTimersByTimeAsync(50);
+  expect(wrote).toEqual([false]);
+  expect(await readFile(path, "utf8")).toBe("new");
+});
+
+test("a failed write doesn't keep the app from ending itself", async () => {
+  const { app } = quittingApp();
+  resources.mockReturnValue(["FSReqPromise"]);
+  await expect(writeAtomically("/dev/null/kept.json", "")).rejects.toThrow();
+  app.quit();
+  await vi.advanceTimersByTimeAsync(2_100);
+  expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
+});

@@ -5,7 +5,13 @@ import type * as Electron from "electron";
 import { expect, onTestFinished, test } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
-import { endApp, follow, launchApp, runToEnd } from "./support/launch.ts";
+import {
+  endApp,
+  endStuckApp,
+  follow,
+  launchApp,
+  runToEnd,
+} from "./support/launch.ts";
 import { untilTold } from "./support/until-told.ts";
 
 /** The data of an app whose workspace Services was open last. */
@@ -229,6 +235,19 @@ test("an app that throws while it loads says why on stderr and fails", async () 
   await writeFile(join(broken, "main.js"), 'throw new Error("half an edit");');
   const errors = await runToEnd(join(fixture.root, "data"), 1, broken);
   expect(errors).toContain("Error: half an edit");
+}, 30_000);
+
+test("an app whose disk never answers ends its own process", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const dataFolder = join(fixture.root, "data");
+  const app = await launchApp(dataFolder);
+  const pipe = join(fixture.root, "pipe");
+  execFileSync("mkfifo", [pipe]);
+  await app.evaluate((_, pipe) => {
+    process.getBuiltinModule("node:fs").readFile(pipe, () => {});
+  }, pipe);
+  await endStuckApp(app, follow(app.process(), dataFolder), 10_000);
 }, 30_000);
 
 test("an app that hangs is ended", async () => {
