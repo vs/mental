@@ -1,0 +1,244 @@
+import {
+  ChevronDown,
+  ChevronUp,
+  CircleCheck,
+  Hourglass,
+  TriangleExclamationPoint,
+} from "lucide-react";
+import {
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import type {
+  Host,
+  HostError,
+  Language,
+  Params,
+  Repository,
+  ServerStatus,
+  Workspace,
+} from "../host/contract.ts";
+import { brokenOff } from "./answers.ts";
+import { languageOf } from "./highlight.ts";
+import { useRestoreLostFocusAfter } from "./lost-focus.ts";
+import { Problem } from "./problem.tsx";
+import type { OpenFile } from "./state/tabs.ts";
+
+type Server = Params<"servers.restart">;
+type ServerRequest = "servers.keep" | "servers.restart" | "servers.pick";
+
+interface Refusal {
+  error: HostError;
+  again: () => void;
+}
+
+const LANGUAGE_NAMES: Record<Language, string> = {
+  python: "Python",
+  rust: "Rust",
+};
+
+/** Keeps the servers of the open files running, and follows how they are. */
+export function useServers(
+  host: Host,
+  workspace: Workspace | undefined,
+  files: OpenFile[],
+) {
+  const [statuses, setStatuses] = useState<ServerStatus[]>([]);
+  const [refusal, setRefusal] = useState<Refusal>();
+  const repositories = workspace?.repositories;
+  const needed = JSON.stringify(neededServers(files, repositories ?? []));
+
+  async function ask<N extends ServerRequest>(
+    name: N,
+    params: Params<N>,
+  ): Promise<void> {
+    const reply = await host.request(name, params).catch(brokenOff);
+    const again = () => ask(name, params);
+    setRefusal(reply.ok ? undefined : { error: reply.error, again });
+  }
+
+  useEffect(() => host.on("servers.changed", setStatuses), [host]);
+  const keep = useEffectEvent((servers: Server[]) =>
+    ask("servers.keep", { servers }),
+  );
+  // Asked again with each list: a folder that was located lost its servers.
+  useEffect(() => {
+    if (repositories) keep(JSON.parse(needed));
+  }, [repositories, needed]);
+
+  return { statuses, refusal, ask };
+}
+
+/** Those that the open files need and that may run, each once. */
+function neededServers(files: OpenFile[], repositories: Repository[]) {
+  return repositories.flatMap(({ id, languages, state, trusted }) => {
+    const opened = files
+      .filter(({ repository }) => repository === id)
+      .map(({ path }) => languageOf(path));
+    return languages
+      .filter((language) => opened.includes(language))
+      .filter((language) => language !== "rust" || trusted)
+      .filter(() => state === "present")
+      .map((language) => ({ repository: id, language }));
+  });
+}
+
+interface Shown {
+  status: ServerStatus;
+  language: string;
+  repository: string;
+}
+
+/** How the servers of the shown workspace are, at the window's bottom right. */
+export function Servers(props: {
+  servers: ReturnType<typeof useServers>;
+  repositories: Repository[];
+  /** What takes the focus when the last problem is gone. */
+  focusAfterLast: RefObject<HTMLElement | null>[];
+}) {
+  const { servers, repositories, focusAfterLast } = props;
+  const shown = servers.statuses.flatMap((status): Shown[] => {
+    const repository = repositories.find(({ id }) => id === status.repository);
+    if (!repository) return [];
+    const language = LANGUAGE_NAMES[status.language];
+    return [{ status, language, repository: repository.name }];
+  });
+  const failed = shown.filter(({ status }) => status.state === "failed");
+  return (
+    <div className="servers">
+      <Running shown={shown} />
+      {(failed.length > 0 || servers.refusal) && (
+        <Failures
+          failed={failed}
+          servers={servers}
+          focusAfterLast={focusAfterLast}
+        />
+      )}
+    </div>
+  );
+}
+
+/** There from the start, or a screen reader wouldn't say its first words. */
+function Running({ shown }: { shown: Shown[] }) {
+  const loading = shown.filter(({ status }) => status.state === "loading");
+  const ready = shown.filter(({ status }) => status.state === "ready");
+  const languages = new Set(ready.map(({ language }) => language));
+  const [first] = loading;
+  return (
+    <div role="status" aria-label="Language servers">
+      {first && (
+        <span className="server-state">
+          <Hourglass size={14} />
+          Loading{" "}
+          {loading.length === 1
+            ? `${first.language} in ${first.repository}`
+            : `${loading.length} language servers`}
+        </span>
+      )}
+      {!first && languages.size > 0 && (
+        <span className="server-state">
+          <CircleCheck size={14} />
+          {[...languages].sort().join(" and ")} ready
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Open from the first failure on, until the user puts it away. */
+function Failures(props: {
+  failed: Shown[];
+  servers: ReturnType<typeof useServers>;
+  focusAfterLast: RefObject<HTMLElement | null>[];
+}) {
+  const { failed, servers, focusAfterLast } = props;
+  const { refusal, ask } = servers;
+  const [isOpen, setIsOpen] = useState(true);
+  const toggle = useRef<HTMLButtonElement>(null);
+  useRestoreLostFocusAfter(refusal !== undefined, toggle);
+  useRestoreLostFocusAfter(true, ...focusAfterLast);
+  const Arrow = isOpen ? ChevronDown : ChevronUp;
+  return (
+    <>
+      {isOpen && (
+        <section
+          className="server-problems"
+          aria-label="Failed language servers"
+        >
+          {failed.map((each) => (
+            <FailedServer
+              key={`${each.status.repository} ${each.language}`}
+              failed={each}
+              ask={ask}
+              toggle={toggle}
+            />
+          ))}
+          {refusal && (
+            <Problem
+              message={refusal.error.message}
+              buttons={[{ label: "Try again", onClick: refusal.again }]}
+            />
+          )}
+        </section>
+      )}
+      <button
+        ref={toggle}
+        type="button"
+        className="server-state"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(!isOpen)}
+      >
+        <TriangleExclamationPoint size={14} className="warning" />
+        {titleOf(failed)}
+        <Arrow size={14} />
+      </button>
+    </>
+  );
+}
+
+function titleOf(failed: Shown[]): string {
+  const [first] = failed;
+  if (!first) return "Language servers failed";
+  if (failed.length > 1) return `${failed.length} language servers failed`;
+  return `${first.language} failed in ${first.repository}`;
+}
+
+function FailedServer(props: {
+  failed: Shown;
+  ask: ReturnType<typeof useServers>["ask"];
+  toggle: RefObject<HTMLElement | null>;
+}) {
+  const { failed, ask, toggle } = props;
+  const { repository, language, problem } = failed.status;
+  // The contract gives every failed server its problem.
+  const { message, command, said, asksProgram } = problem as NonNullable<
+    ServerStatus["problem"]
+  >;
+  useRestoreLostFocusAfter(true, toggle);
+  const restart = {
+    label: "Restart",
+    onClick: () => ask("servers.restart", { repository, language }),
+  };
+  const pick = {
+    label: "Pick another program…",
+    onClick: () => ask("servers.pick", {}),
+  };
+  const title = useId();
+  return (
+    <article aria-labelledby={title}>
+      <h2 id={title}>
+        {failed.language} in {failed.repository}
+      </h2>
+      <Problem
+        message={message}
+        command={command}
+        said={said}
+        buttons={asksProgram ? [restart, pick] : [restart]}
+      />
+    </article>
+  );
+}

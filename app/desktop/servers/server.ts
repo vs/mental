@@ -1,0 +1,187 @@
+import { pathToFileURL } from "node:url";
+import { Failure } from "../failure.ts";
+import { cargoMessage } from "../libraries/cargo-message.ts";
+import { answerWithin } from "../limit.ts";
+import { type Connection, connect } from "./connection.ts";
+import { Crash, Gone } from "./failures.ts";
+import type { Launched } from "./launch.ts";
+import {
+  initialized,
+  type Question,
+  readAnswer,
+  serverStatus,
+} from "./messages.ts";
+
+const MOST_CHARACTERS_SAID = 1_900;
+const MOST_LINES_SAID = 20;
+
+export interface ServerLimits {
+  readyMs: number;
+  /** The largest message it may send. */
+  largestBytes: number;
+}
+
+/** One run of a language server, from what its start needs to its end. */
+export class Server {
+  /** Rejects with what `onOver` is told if it ends before it is ready. */
+  readonly ready: Promise<void>;
+  /** Settles when nothing of it runs any longer. */
+  readonly ended: Promise<unknown>;
+  readonly #name: string;
+  readonly #limits: ServerLimits;
+  readonly #onOver: (failure: Failure) => void;
+  /** Aborted once, with the failure that ended it. */
+  readonly #over = new AbortController();
+  readonly #gone = Promise.withResolvers<never>();
+  #launched: Launched | undefined;
+  #connection: Connection | undefined;
+  #said = "";
+
+  /** `onOver` is told first, so what waits for this server finds the next. */
+  constructor(
+    name: string,
+    launch: (signal: AbortSignal) => Promise<Launched>,
+    limits: ServerLimits,
+    onOver: (failure: Failure) => void,
+  ) {
+    this.#name = name;
+    this.#limits = limits;
+    this.#onOver = onOver;
+    const launched = launch(this.#over.signal);
+    const isSlow = (limit: string) =>
+      `${name} wasn't ready within ${limit}. Restart it; if it happens again, look for what keeps the machine busy.`;
+    this.ready = answerWithin(limits.readyMs, isSlow, () =>
+      Promise.race([
+        this.#gone.promise,
+        launched.then((running) => this.#prepare(running)),
+      ]),
+    ).catch((error: unknown) => {
+      this.#finish(asReason(name, error));
+      return this.#gone.promise;
+    });
+    this.ready.catch(() => {});
+    this.ended = launched.then(
+      (running) => {
+        if (this.#over.signal.aborted) running.end();
+        return running.ended;
+      },
+      () => {},
+    );
+  }
+
+  /** Throws a `Gone` if it ends before it has answered. */
+  async ask<T>(question: Question<T>): Promise<T> {
+    await this.ready;
+    const { method, params, answer, limitMs } = question;
+    const connection = this.#connection as Connection;
+    const given = await Promise.race([
+      this.#gone.promise,
+      connection.ask(method, params, limitMs),
+    ]);
+    return readAnswer(this.#name, method, answer, given);
+  }
+
+  end(): void {
+    const message = `The app ended ${this.#name}. Try again.`;
+    this.#finish(new Gone({ category: "unavailable", message }));
+  }
+
+  async #prepare(launched: Launched): Promise<void> {
+    this.#over.signal.throwIfAborted();
+    this.#launched = launched;
+    const { child, root } = launched;
+    child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      this.#said = (this.#said + text).slice(-2 * MOST_CHARACTERS_SAID);
+    });
+    launched.ended.then(([code, signal]) =>
+      this.#crash(`ended by itself (${signal ?? `exit code ${code}`})`),
+    );
+    const connection = connect(
+      this.#name,
+      child,
+      this.#limits.largestBytes,
+      (what) => this.#crash(`${what}, so the app ended it`),
+    );
+    this.#connection = connection;
+    await Promise.all([
+      launched.loads && this.#untilLoaded(connection, root),
+      this.#initialize(connection, launched),
+    ]);
+  }
+
+  async #initialize(
+    connection: Connection,
+    { root, capabilities, initializationOptions }: Launched,
+  ): Promise<void> {
+    const uri = pathToFileURL(root).href;
+    const params = {
+      processId: process.pid,
+      rootUri: uri,
+      workspaceFolders: [{ uri, name: root }],
+      capabilities,
+      initializationOptions,
+    };
+    const { readyMs } = this.#limits;
+    const answer = await connection.ask("initialize", params, readyMs);
+    readAnswer(this.#name, "initialize", initialized, answer);
+    connection.tell("initialized", {});
+  }
+
+  #untilLoaded(connection: Connection, root: string): Promise<void> {
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const method = "experimental/serverStatus";
+    connection.onNotice(method, (params) => {
+      try {
+        const status = readAnswer(this.#name, method, serverStatus, params);
+        if (!status.quiescent) return;
+        if (status.health !== "error") return resolve();
+        throw new Failure({
+          category: "unavailable",
+          message: `${this.#name} can't load ${root}: ${status.message?.slice(0, 500) ?? "it doesn't say why"}. Correct that, then restart it.`,
+        });
+      } catch (error) {
+        reject(error);
+      }
+    });
+    return promise;
+  }
+
+  #crash(what: string): void {
+    const text = lastWords(this.#said);
+    this.#finish(
+      new Crash(
+        {
+          category: "unavailable",
+          message: `${this.#name} ${what}. Restart it to go on.`,
+        },
+        { said: text === null ? null : { by: this.#name, text } },
+      ),
+    );
+  }
+
+  #finish(failure: Failure): void {
+    if (this.#over.signal.aborted) return;
+    this.#over.abort(failure);
+    this.#launched?.end();
+    this.#onOver(failure);
+    this.#gone.reject(failure);
+    this.#connection?.close();
+  }
+}
+
+function asReason(name: string, error: unknown): Failure {
+  if (error instanceof Failure) return error;
+  const message = `${name} can't be started: ${error}. Restart it; if it happens again, restart the app.`;
+  return new Failure({ category: "internal", message });
+}
+
+/** Whole lines only: the rest of one could be a password without its URL. */
+function lastWords(said: string): string | null {
+  const isCut = said.length > MOST_CHARACTERS_SAID;
+  const kept = isCut
+    ? said.slice(-MOST_CHARACTERS_SAID).replace(/^.*\n?/, "")
+    : said;
+  return cargoMessage(
+    kept.trimEnd().split("\n").slice(-MOST_LINES_SAID).join("\n"),
+  );
+}

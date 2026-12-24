@@ -34,6 +34,7 @@ type StoredWorkspace = z.infer<typeof storedWorkspace>;
 
 /** Workspaces and their linked folders, one file each in the data folder. */
 export class WorkspaceStore {
+  readonly dataFolder: string;
   readonly #folder: string;
   readonly #label: string;
   readonly #last: LastWorkspace;
@@ -42,6 +43,7 @@ export class WorkspaceStore {
   #lastChange: Promise<unknown> = Promise.resolve();
 
   constructor(dataFolder: string, folderLimitMs = 5_000) {
+    this.dataFolder = dataFolder;
     this.#folder = join(dataFolder, "workspaces");
     this.#label = `The workspaces folder ${this.#folder}`;
     this.#last = new LastWorkspace(dataFolder);

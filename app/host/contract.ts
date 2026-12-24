@@ -11,11 +11,13 @@ const hostError = z.strictObject({
   message: z.string(),
 });
 
+const language = z.enum(["python", "rust"]);
+
 const repository = z.strictObject({
   id: z.uuid(),
   name: z.string(),
   path: z.string(),
-  languages: z.array(z.enum(["python", "rust"])),
+  languages: z.array(language),
   state: z.enum(["present", "missing"]),
   /** Only in a trusted repository does the app run Cargo or rust-analyzer. */
   trusted: z.boolean(),
@@ -95,6 +97,28 @@ const links = z.strictObject({
       command: z.string().nullable(),
     }),
   ),
+});
+
+/** The language server of a repository. */
+const server = z.strictObject({ repository: z.uuid(), language });
+
+const serverState = z.enum(["stopped", "loading", "ready", "failed"]);
+
+const serverStatus = z.strictObject({
+  ...server.shape,
+  state: serverState,
+  /** Why it failed; `null` in every other state. */
+  problem: z
+    .strictObject({
+      message: z.string(),
+      /** What to run in a terminal to solve it. */
+      command: z.string().nullable(),
+      /** Whether `servers.pick` can solve it. */
+      asksProgram: z.boolean(),
+      /** The last words of a program that failed: short, plain text. */
+      said: z.strictObject({ by: z.string(), text: z.string() }).nullable(),
+    })
+    .nullable(),
 });
 
 /** What the page can ask the desktop part for. */
@@ -202,6 +226,27 @@ export const requests = {
     params: z.strictObject({ workspace: z.uuid() }),
     result: links,
   },
+  /**
+   * Starts the servers of the files that are open, all of them at each request,
+   * and keeps them running. `servers.changed` follows, also if nothing changed.
+   */
+  "servers.keep": {
+    params: z.strictObject({ servers: z.array(server) }),
+    result: z.void(),
+  },
+  /** Starts it anew, also after it failed. */
+  "servers.restart": {
+    params: server,
+    result: z.void(),
+  },
+  /**
+   * The user picks the `rust-analyzer` that the app runs in every repository.
+   * Those that failed start again with it.
+   */
+  "servers.pick": {
+    params: z.strictObject({}),
+    result: z.void(),
+  },
 } satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 /** What the desktop part tells the page without being asked. */
@@ -232,6 +277,8 @@ export const events = {
     repository: z.uuid(),
     error: hostError,
   }),
+  /** Every language server the app has started, or tried to. */
+  "servers.changed": z.array(serverStatus),
 } satisfies Record<string, z.ZodType>;
 
 export type HostError = z.infer<typeof hostError>;
@@ -242,6 +289,10 @@ export type Libraries = z.infer<typeof libraries>;
 export type Link = z.infer<typeof link>;
 export type Links = z.infer<typeof links>;
 export type FileContent = z.infer<typeof fileContent>;
+
+export type Language = z.infer<typeof language>;
+export type ServerState = z.infer<typeof serverState>;
+export type ServerStatus = z.infer<typeof serverStatus>;
 
 export type RequestName = keyof typeof requests;
 export type Params<N extends RequestName> = z.infer<

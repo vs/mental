@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import {
+  type ChildProcess,
+  type ChildProcessWithoutNullStreams,
+  spawn,
+} from "node:child_process";
 import { once } from "node:events";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -84,6 +88,29 @@ export async function run(
   return { code, stdout: stdout(), stderr: stderr() };
 }
 
+export interface LastingProgram {
+  child: ChildProcessWithoutNullStreams;
+  /** Settles when it and what it started have ended. */
+  ended: Promise<[code: number | null, signal: NodeJS.Signals | null]>;
+  end(): void;
+}
+
+/** Starts a program that runs until it is ended, and that is talked with. */
+export async function startLasting(
+  program: string,
+  args: string[],
+  options: Pick<RunOptions, "cwd" | "env" | "repository">,
+): Promise<LastingProgram> {
+  const { child, pid } = await start(program, options, () =>
+    spawn(program, args, { ...options, detached: true, stdio: "pipe" }),
+  );
+  return {
+    child,
+    ended: once(child, "close") as LastingProgram["ended"],
+    end: () => endGroup(pid),
+  };
+}
+
 /** Ends every program that still runs, with the processes it started. */
 export function endPrograms(): void {
   for (const pid of groups.keys()) endGroup(pid);
@@ -114,10 +141,11 @@ async function start<C extends ChildProcess>(
     return { child, pid };
   } catch (error) {
     if (await isFolder(options.cwd)) {
-      throw new Failure({
+      const failure = new Failure({
         category: "unavailable",
         message: `${program} can't be started: ${error}. Install it, or correct the PATH your login shell sets, then restart the app.`,
       });
+      throw Object.assign(failure, { cause: error });
     }
     throw new Failure({
       category: "not-found",

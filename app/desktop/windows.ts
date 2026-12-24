@@ -33,6 +33,9 @@ const pages: Record<
       "files.read",
       "libraries.list",
       "links.list",
+      "servers.keep",
+      "servers.restart",
+      "servers.pick",
     ],
   },
   manage: {
@@ -67,10 +70,15 @@ export class AppWindows implements Windows {
   readonly #open = new Map<PageName, Electron.BrowserWindow>();
   readonly #firstLoads = new WeakMap<Electron.BrowserWindow, Promise<void>>();
   readonly #loading = new Set<Electron.BrowserWindow>();
+  readonly #onMainClosed: (() => void)[] = [];
   #asking: Promise<void> | undefined;
 
   constructor(electron: WindowParts) {
     this.#electron = electron;
+  }
+
+  onMainClosed(listener: () => void): void {
+    this.#onMainClosed.push(listener);
   }
 
   async show(page: PageName, repository?: string): Promise<void> {
@@ -116,21 +124,36 @@ export class AppWindows implements Windows {
     }
   }
 
-  async pickFolder(): Promise<string | null> {
-    const window = this.#open.get("manage");
-    assert(window, "Only Manage Workspaces asks for a folder.");
+  pickFolder(): Promise<string | null> {
+    return this.#pick("manage", "folder", ["openDirectory"]);
+  }
+
+  /** Not what a link leads to: rustup tells by the name what it stands for. */
+  pickProgram(): Promise<string | null> {
+    return this.#pick("main", "program", [
+      "openFile",
+      "showHiddenFiles",
+      "noResolveAliases",
+    ]);
+  }
+
+  async #pick(
+    page: PageName,
+    what: string,
+    properties: Electron.OpenDialogOptions["properties"] & object,
+  ): Promise<string | null> {
+    const window = this.#open.get(page);
+    assert(window, `Only the ${page} page asks for a ${what}.`);
     if (isWindowless(this.#electron)) {
       throw new Failure({
         category: "unavailable",
-        message:
-          "The app can't ask for a folder without showing a window. Start it without --windowless.",
+        message: `The app can't ask for a ${what} without showing a window. Start it without --windowless.`,
       });
     }
-    const { filePaths } = await this.#electron.dialog.showOpenDialog(window, {
-      properties: ["openDirectory"],
-    });
-    // A closing window's picker names the folder it stood on, as if picked.
-    if (this.#open.get("manage") !== window) return null;
+    const { dialog } = this.#electron;
+    const { filePaths } = await dialog.showOpenDialog(window, { properties });
+    // A closing window's picker names what it stood on, as if picked.
+    if (this.#open.get(page) !== window) return null;
     return filePaths[0] ?? null;
   }
 
@@ -153,6 +176,7 @@ export class AppWindows implements Windows {
 
   #forget(page: PageName, window: Electron.BrowserWindow): void {
     this.#open.delete(page);
+    if (page === "main") for (const tell of this.#onMainClosed) tell();
     if (this.#loading.has(window)) this.#askDisk();
   }
 

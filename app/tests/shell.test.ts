@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
   realpath,
   rm,
   writeFile,
@@ -278,6 +279,17 @@ test("only the windows that are open hear of changes", async () => {
     ["event", "workspace.changed", changed],
     ["event", "workspace.changed", changed],
   ]);
+});
+
+test("only the main window tells that it closed, however it did", async () => {
+  const windows = await start();
+  await windows.show("manage");
+  const closed = vi.fn();
+  windows.onMainClosed(closed);
+  windows.close("manage");
+  expect(closed).not.toHaveBeenCalled();
+  electron.windows[0]?.close();
+  expect(closed).toHaveBeenCalledOnce();
 });
 
 test("on macOS the window's own buttons sit in the page's top row", async () => {
@@ -585,6 +597,52 @@ test("a windowless app refuses to ask for a folder", async () => {
   expect(electron.parts.dialog.showOpenDialog).not.toHaveBeenCalled();
 });
 
+/** The main page's window, with a workspace open in it. */
+async function mainWindow(given: Awaited<ReturnType<typeof runMain>>) {
+  const { id } = await given["workspace.create"]({ name: "One" });
+  await given["workspace.open"]({ workspace: id });
+  return electron.windows.at(-1);
+}
+
+const pickedProgram = () =>
+  readFile(join(root, "settings.json"), "utf8").catch(() => null);
+
+test("a windowless app refuses to ask for a program", async () => {
+  startWindowless();
+  const given = await runMain(Promise.resolve());
+  await mainWindow(given);
+  await expect(given["servers.pick"]({})).rejects.toThrow(
+    "can't ask for a program without showing a window",
+  );
+  expect(electron.parts.dialog.showOpenDialog).not.toHaveBeenCalled();
+});
+
+test("a program is picked in the main window, as the link it can be", async () => {
+  const given = await runMain(Promise.resolve());
+  const window = await mainWindow(given);
+  const { showOpenDialog } = electron.parts.dialog;
+  showOpenDialog.mockResolvedValueOnce({ filePaths: [] });
+  await given["servers.pick"]({});
+  expect(await pickedProgram()).toBe(null);
+  showOpenDialog.mockResolvedValueOnce({ filePaths: ["/bin/ra"] });
+  await given["servers.pick"]({});
+  expect(showOpenDialog).toHaveBeenLastCalledWith(window, {
+    properties: ["openFile", "showHiddenFiles", "noResolveAliases"],
+  });
+  expect(await pickedProgram()).toContain('"/bin/ra"');
+});
+
+test("a program the picker names as the window closes isn't taken", async () => {
+  const given = await runMain(Promise.resolve());
+  const window = await mainWindow(given);
+  electron.parts.dialog.showOpenDialog.mockImplementationOnce(async () => {
+    window?.close();
+    return { filePaths: ["/bin/ra"] };
+  });
+  await given["servers.pick"]({});
+  expect(await pickedProgram()).toBe(null);
+});
+
 test("a second copy started before the window exists changes nothing", async () => {
   const { app } = electron.parts;
   const ready = Promise.withResolvers<void>();
@@ -615,6 +673,9 @@ const ofMain = [
   "files.read",
   "libraries.list",
   "links.list",
+  "servers.keep",
+  "servers.pick",
+  "servers.restart",
   "workspace.manage",
   "workspace.switch",
   "workspace.trust",

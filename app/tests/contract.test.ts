@@ -80,6 +80,10 @@ test("both hosts keep the contract", async () => {
     await ask("libraries.list", { repository });
     await ask("links.list", { workspace: workspace.id });
     await ask("workspace.trust", { repository, path: String(located?.path) });
+    const server = { repository, language: "python" } as const;
+    await ask("servers.keep", { servers: [server] });
+    await ask("servers.restart", server);
+    await ask("servers.pick", {});
     await ask("workspace.unlink", { repository });
     await ask("workspace.remove", { workspace: workspace.id });
     expect([...answered].sort()).toEqual(Object.keys(requests).sort());

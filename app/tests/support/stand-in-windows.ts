@@ -4,6 +4,8 @@ import type { Windows } from "../../desktop/handlers.ts";
 export function standInWindows(given: Partial<Windows> = {}): Windows {
   return {
     pickFolder: async () => null,
+    pickProgram: async () => null,
+    onMainClosed: () => {},
     send: () => {},
     show: async () => {},
     isOpen: () => false,

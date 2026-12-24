@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Electron from "electron";
+import type { ElectronApplication } from "playwright";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
@@ -146,6 +147,35 @@ test("the page lists, reads and follows files through the bridge", async () => {
     .evaluate((scroller) => getComputedStyle(scroller).display);
   expect(layout, "the page's policy allows the source's styles").toBe("flex");
 });
+
+test("the built app runs its own ty for an open file, and ends it", async () => {
+  const { fixture, dataFolder, store, id } = await openServices();
+  await store.link(id, fixture.shared);
+
+  const app = await launchApp(dataFolder);
+  const page = await app.firstWindow();
+  await page.getByRole("button", { name: "shared", exact: true }).click();
+  await page.getByRole("treeitem", { name: "pyproject.toml" }).waitFor();
+  expect(serversOf(app)).toEqual([]);
+  await page.getByRole("treeitem", { name: "src/shared" }).click();
+  await page.getByRole("treeitem", { name: "client.py" }).dblclick();
+  await page.getByText("Python ready").waitFor();
+  const servers = serversOf(app);
+  expect(servers).toHaveLength(1);
+  await endApp(app, follow(app.process(), dataFolder));
+  expect(() => process.kill(Number(servers[0]), 0)).toThrow("ESRCH");
+});
+
+/** The process ids of the `ty` servers that the app has started. */
+function serversOf(app: ElectronApplication): string[] {
+  const args = ["-A", "-o", "pid=,ppid=,command="];
+  return execFileSync("ps", args, { encoding: "utf8" })
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([, parent]) => parent === String(app.process().pid))
+    .filter((words) => words.join(" ").endsWith("/ty server"))
+    .map(([pid = ""]) => pid);
+}
 
 test("Manage Workspaces is a second window", async () => {
   const { fixture, dataFolder, store, id } = await openServices();

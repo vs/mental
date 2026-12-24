@@ -130,13 +130,15 @@ function RepositoryFiles(props: RepositoryRowProps) {
       {listing?.error && (
         <Problem
           message={listing.error.message}
-          button={{
-            label: `List ${name} again`,
-            onClick: () => {
-              files.refresh(id);
-              links.find();
+          buttons={[
+            {
+              label: `List ${name} again`,
+              onClick: () => {
+                files.refresh(id);
+                links.find();
+              },
             },
-          }}
+          ]}
         />
       )}
       {open.has("") && !listing && <p className="no-files">Listing files</p>}

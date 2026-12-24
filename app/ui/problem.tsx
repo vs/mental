@@ -6,26 +6,30 @@ export function Problem(props: {
   /** What to run in a terminal. */
   command?: string | null;
   /** Beside the alert, which a screen reader says in one go. */
-  cargoMessage?: string | null;
-  button?: { label: string; onClick: () => void } | undefined;
+  said?: { by: string; text: string } | null;
+  buttons?: { label: string; onClick: () => void }[];
 }) {
-  const { message, command, cargoMessage, button } = props;
+  const { message, command, said, buttons = [] } = props;
   return (
     <>
       <div role="alert" className="unlisted">
         <TriangleExclamationPoint size={15} className="warning" />
         <p>{message}</p>
         {command && <code>{command}</code>}
-        {button && (
-          <button type="button" onClick={button.onClick}>
-            {button.label}
-          </button>
+        {buttons.length > 0 && (
+          <div>
+            {buttons.map(({ label, onClick }) => (
+              <button key={label} type="button" onClick={onClick}>
+                {label}
+              </button>
+            ))}
+          </div>
         )}
       </div>
-      {cargoMessage && (
-        <figure className="cargo-message">
-          <figcaption>Cargo's message</figcaption>
-          <pre>{cargoMessage}</pre>
+      {said && (
+        <figure className="last-words">
+          <figcaption>{said.by}'s message</figcaption>
+          <pre>{said.text}</pre>
         </figure>
       )}
     </>

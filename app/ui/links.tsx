@@ -104,7 +104,7 @@ export function LinksProblem({ links }: { links: WorkspaceLinks }) {
   return (
     <Problem
       message={answer.error.message}
-      button={{ label: "Find links again", onClick: find }}
+      buttons={[{ label: "Find links again", onClick: find }]}
     />
   );
 }

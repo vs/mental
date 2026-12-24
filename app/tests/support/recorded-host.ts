@@ -12,7 +12,7 @@ import type {
 
 /** Whether the page asks for it without a press, so a test of presses leaves it. */
 export function isAskedUnpressed(name: RequestName): boolean {
-  return name === "workspace.list" || name === "links.list";
+  return ["workspace.list", "links.list", "servers.keep"].includes(name);
 }
 
 export type Answers = {
@@ -114,6 +114,9 @@ export const recorded: Answers = {
     ok: true,
     value: { found: [], problems: [] },
   }),
+  "servers.keep": () => ({ ok: true, value: undefined }),
+  "servers.restart": () => ({ ok: true, value: undefined }),
+  "servers.pick": () => ({ ok: true, value: undefined }),
 };
 
 export interface RecordedHost extends Host {

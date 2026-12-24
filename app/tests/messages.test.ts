@@ -1,0 +1,192 @@
+import { PassThrough } from "node:stream";
+import * as fc from "fast-check";
+import { expect, test, vi } from "vitest";
+import { z } from "zod";
+import { asFailure, Failure } from "../desktop/failure.ts";
+import { connect } from "../desktop/servers/connection.ts";
+import {
+  initialized,
+  readAnswer,
+  serverStatus,
+} from "../desktop/servers/messages.ts";
+
+const METHOD = "workspace/symbol";
+
+const place = z.object({
+  uri: z.string(),
+  range: z.object({ line: z.int().min(0), character: z.int().min(0) }),
+});
+
+const nearly = fc.record({
+  uri: fc.oneof(fc.string(), fc.jsonValue()),
+  range: fc.oneof(
+    fc.record({ line: fc.nat(), character: fc.oneof(fc.nat(), fc.float()) }),
+    fc.jsonValue(),
+  ),
+});
+
+test("any JSON as an answer gives a value or an error with the method", () => {
+  const answers = fc.oneof(
+    fc.jsonValue(),
+    fc.array(nearly),
+    fc.record({ health: fc.constantFrom("ok", 1), quiescent: fc.boolean() }),
+  );
+  fc.assert(
+    fc.property(
+      fc.constantFrom<z.ZodType>(z.array(place), initialized, serverStatus),
+      answers,
+      (schema, answer) => {
+        try {
+          readAnswer("ty", METHOD, schema, answer);
+          expect(schema.safeParse(answer).success).toBe(true);
+        } catch (error) {
+          expect(error).toBeInstanceOf(Failure);
+          const { message } = asFailure(error);
+          expect(message).toContain(`ty answers ${METHOD} in a way`);
+          expect(message.length).toBeLessThan(500);
+        }
+      },
+    ),
+  );
+});
+
+test("a large answer is read in time that grows as it does", () => {
+  const list = (length: number) =>
+    Array.from({ length }, (_, line) => ({
+      uri: "file:///a.py",
+      range: { line, character: 0 },
+    }));
+  const longest = (answer: unknown) => {
+    const started = performance.now();
+    readAnswer("ty", METHOD, z.array(place), answer);
+    return performance.now() - started;
+  };
+  longest(list(20_000));
+  expect(longest(list(200_000))).toBeLessThan(2_000);
+});
+
+const frame = (body: string, length = Buffer.byteLength(body)) =>
+  `Content-Length: ${length}\r\n\r\n${body}`;
+
+/** Connects to a server whose bytes the test writes. */
+function connected(largestBytes = 1_000) {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const broken = vi.fn();
+  stdin.resume();
+  const connection = connect("ty", { stdin, stdout }, largestBytes, broken);
+  const heard: unknown[] = [];
+  const waiting: (() => void)[] = [];
+  connection.onNotice("said", (params) => {
+    heard.push(params);
+    waiting.shift()?.();
+  });
+  return {
+    connection,
+    stdout,
+    broken,
+    heard,
+    /** Settles with the next message the connection gives on. */
+    next: () => new Promise<void>((resolve) => waiting.push(resolve)),
+  };
+}
+
+const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test("messages are the same however their bytes arrive", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(fc.string({ unit: "grapheme" }), { minLength: 1, maxLength: 4 }),
+      fc.array(fc.integer({ min: 1, max: 40 }), { minLength: 1 }),
+      async (texts, sizes) => {
+        const { connection, stdout, broken, heard, next } = connected();
+        const all = Promise.all(texts.map(next));
+        const bytes = Buffer.from(
+          texts
+            .map((text) =>
+              frame(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  method: "said",
+                  params: [text],
+                }),
+              ),
+            )
+            .join(""),
+        );
+        let at = 0;
+        for (const size of sizes) {
+          stdout.write(bytes.subarray(at, at + size));
+          at += size;
+        }
+        stdout.write(bytes.subarray(at));
+        await all;
+        expect(heard).toEqual(texts);
+        expect(broken).not.toHaveBeenCalled();
+        connection.close();
+      },
+    ),
+  );
+});
+
+test("any JSON as a message, or any bytes, throw nothing", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.oneof(
+        fc.json().map((text) => frame(text)),
+        fc
+          .record(
+            {
+              jsonrpc: fc.constant("2.0"),
+              id: fc.oneof(fc.nat(), fc.jsonValue()),
+              method: fc.oneof(fc.constant("said"), fc.jsonValue()),
+              result: fc.jsonValue(),
+              error: fc.jsonValue(),
+            },
+            { requiredKeys: ["jsonrpc"] },
+          )
+          .map((message) => frame(JSON.stringify(message))),
+        fc.string(),
+      ),
+      async (text) => {
+        const { connection, stdout } = connected();
+        stdout.write(text);
+        await settled();
+        connection.close();
+      },
+    ),
+  );
+});
+
+test.each([
+  [999, 0],
+  [1_000, 0],
+  [1_001, 1],
+])(
+  "of messages up to 1000 bytes, one of %i breaks %i",
+  async (bytes, times) => {
+    const { stdout, broken, heard } = connected();
+    const empty = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "said",
+      params: [""],
+    });
+    const text = "x".repeat(bytes - empty.length);
+    stdout.write(frame(empty.replace('""', `"${text}"`)));
+    await vi.waitFor(() =>
+      expect(heard.length + broken.mock.calls.length).toBe(1),
+    );
+    expect(broken).toHaveBeenCalledTimes(times);
+  },
+);
+
+test.each([
+  [999, 0],
+  [1_000, 0],
+  [1_001, 1],
+])("a header of %i bytes breaks %i", async (bytes, times) => {
+  const { stdout, broken } = connected();
+  stdout.write("x".repeat(bytes));
+  await settled();
+  expect(broken).toHaveBeenCalledTimes(times);
+});

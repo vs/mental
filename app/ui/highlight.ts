@@ -3,6 +3,7 @@ import { rustLanguage } from "@codemirror/lang-rust";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 import { styleTags, tags } from "@lezer/highlight";
+import type { Language } from "../host/contract.ts";
 
 const colors = HighlightStyle.define([
   {
@@ -26,9 +27,16 @@ const python = pythonLanguage.configure({
   ],
 });
 
+const parsers: Record<Language, Extension> = { python, rust: rustLanguage };
+
+export function languageOf(path: string): Language | undefined {
+  if (/\.pyi?$/.test(path)) return "python";
+  if (/\.rs$/.test(path)) return "rust";
+  return undefined;
+}
+
 /** The colors of a Python or Rust file; none for any other. */
 export function highlighting(path: string): Extension {
-  if (/\.pyi?$/.test(path)) return [python, syntaxHighlighting(colors)];
-  if (/\.rs$/.test(path)) return [rustLanguage, syntaxHighlighting(colors)];
-  return [];
+  const language = languageOf(path);
+  return language ? [parsers[language], syntaxHighlighting(colors)] : [];
 }

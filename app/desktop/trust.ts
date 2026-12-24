@@ -26,6 +26,23 @@ export function requireTrust({
   });
 }
 
+/** For Cargo, and for what runs it: nothing is downloaded, and no file changes. */
+export async function trustedEnvironment(): Promise<NodeJS.ProcessEnv> {
+  return {
+    ...process.env,
+    PATH: await userPath(),
+    // rust-analyzer runs Cargo on the standard library with no arguments of ours.
+    CARGO_NET_OFFLINE: "true",
+    // rustup would download a toolchain that the repository names.
+    RUSTUP_AUTO_INSTALL: "0",
+    // It would count for more than the repository's `rust-toolchain.toml`.
+    RUSTUP_TOOLCHAIN: undefined,
+    // Cargo would write what it learns of rustc to an existing `target`.
+    CARGO_CACHE_RUSTC_INFO: "0",
+    CARGO_TERM_COLOR: "never",
+  };
+}
+
 /**
  * Runs a program that follows a Rust repository's settings: Cargo, or what
  * rustup starts there by the name of `rustc`.
@@ -36,17 +53,7 @@ export async function runTrusted(
   args: string[],
   timeoutMs: number,
 ): Promise<RunResult> {
-  const env = {
-    ...process.env,
-    PATH: await userPath(),
-    // rustup would download a toolchain that the repository names.
-    RUSTUP_AUTO_INSTALL: "0",
-    // It would count for more than the repository's `rust-toolchain.toml`.
-    RUSTUP_TOOLCHAIN: undefined,
-    // Cargo would write what it learns of rustc to an existing `target`.
-    CARGO_CACHE_RUSTC_INFO: "0",
-    CARGO_TERM_COLOR: "never",
-  };
+  const env = await trustedEnvironment();
   const { result } = await repository.whileTrusted(() => ({
     result: run(program, args, {
       cwd: repository.path,

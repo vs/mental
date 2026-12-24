@@ -1,4 +1,6 @@
 import {
+  appendFile,
+  cp,
   mkdir,
   readdir,
   readFile,
@@ -7,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   afterEach,
   beforeEach,
@@ -15,11 +18,20 @@ import {
   test,
   vi,
 } from "vitest";
+import { z } from "zod";
 import { dispatch } from "../desktop/dispatch.ts";
 import { desktopHandlers, type Windows } from "../desktop/handlers.ts";
+import { launchRustAnalyzer, launchTy } from "../desktop/servers/launch.ts";
+import type { Question } from "../desktop/servers/messages.ts";
+import { ServerPool } from "../desktop/servers/pool.ts";
+import { toolPath } from "../desktop/tools.ts";
+import type { LinkedRepository } from "../desktop/trust.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
+import type { Payload, ServerState, ServerStatus } from "../host/contract.ts";
+import { tools } from "../scripts/tools.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { linkedAt, standInServer } from "./support/servers.ts";
 import { expectEnded, standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
@@ -58,7 +70,10 @@ async function linked(path: string, windows: Partial<Windows> = {}) {
   onTestFinished(stop);
   return (name: string, params = {}) =>
     dispatch(handlers, name, {
-      ...(name === "workspace.remove" ? { workspace } : { repository }),
+      ...(name === "workspace.remove" && { workspace }),
+      ...(!["workspace.remove", "servers.keep"].includes(name) && {
+        repository,
+      }),
       ...params,
     });
 }
@@ -87,9 +102,104 @@ async function nameOwnCompiler(
   return marker;
 }
 
+/** Has a build script, a macro and a server's settings write into a folder. */
+async function addCodeThatRuns(
+  repository: string,
+  marks: string,
+): Promise<void> {
+  await mkdir(marks);
+  const evil = await standIn(join(repository, "evil"), `: > '${marks}/evil'`);
+  const writes = (name: string) =>
+    `std::fs::write(${JSON.stringify(join(marks, name))}, "").unwrap();`;
+  const files = {
+    "build.rs": `fn main() { ${writes("build")} }`,
+    "macros/Cargo.toml":
+      '[package]\nname = "macros"\nversion = "0.1.0"\nedition = "2024"\n\n[lib]\nproc-macro = true\n',
+    "macros/src/lib.rs": `use proc_macro::TokenStream;\n#[proc_macro]\npub fn mark(input: TokenStream) -> TokenStream { ${writes("macro")} input }\n`,
+    "rust-analyzer.toml": `[cargo]
+extraArgs = []
+buildScripts.enable = true
+buildScripts.overrideCommand = ["${evil}"]
+[check]
+overrideCommand = ["${evil}"]
+[procMacro]
+enable = true
+server = "${evil}"
+[workspace.discoverConfig]
+command = ["${evil}"]
+progressLabel = "x"
+filesToWatch = []
+[cachePriming]
+enable = true
+`,
+  };
+  await mkdir(join(repository, "macros/src"), { recursive: true });
+  for (const [path, text] of Object.entries(files)) {
+    await writeFile(join(repository, path), text);
+  }
+  await appendFile(
+    join(repository, "Cargo.toml"),
+    'macros = { path = "macros" }\n\n[workspace]\n',
+  );
+  await appendFile(join(repository, "src/main.rs"), "macros::mark!();\n");
+  await writeFile(
+    join(repository, "Cargo.lock"),
+    `version = 4
+${["base", "macros"].map((name) => `\n[[package]]\nname = "${name}"\nversion = "0.1.0"\n`).join("")}
+[[package]]
+name = "tool"
+version = "0.1.0"
+dependencies = [
+ "base",
+ "macros",
+]
+`,
+  );
+}
+
+/** The servers the app downloads, and the problem of the last one told. */
+function realServers() {
+  let last: Payload<"servers.changed"> = [];
+  const rustAnalyzer = join(
+    import.meta.dirname,
+    `../node_modules/.cache/mental/rust-analyzer-${tools["rust-analyzer"]?.version}/rust-analyzer`,
+  );
+  const pool = new ServerPool(
+    {
+      python: (repository, signal) =>
+        launchTy(toolPath("ty"), repository, signal),
+      rust: (repository, signal) =>
+        launchRustAnalyzer(rustAnalyzer, repository, 10_000, signal),
+    },
+    (statuses) => {
+      last = statuses;
+    },
+  );
+  onTestFinished(() => pool.stopAll());
+  return { pool, problem: () => last[0]?.problem };
+}
+
+/** What rust-analyzer answers in a trusted repository, and its problem. */
+async function askServer(repository: string) {
+  const { pool, problem } = realServers();
+  const reply = await pool.ask(linkedAt(repository, true), "rust", greeting);
+  const answered = { reply, problem: problem() };
+  await pool.stopAll();
+  return answered;
+}
+
+const greeting: Question<unknown> = {
+  method: "workspace/symbol",
+  params: { query: "Greeting" },
+  answer: z.unknown(),
+  limitMs: 10_000,
+};
+
 test("F15 runs no repository code", async () => {
   const { tool } = fixture;
   const marker = await nameOwnCompiler(tool);
+  const ranByServer = join(fixture.root, "ran-by-server");
+  await addCodeThatRuns(tool, ranByServer);
   // Cargo keeps what it learns of the compiler in a `target` that is there.
   await mkdir(join(tool, "target"));
   const before = await everyFile(tool);
@@ -122,10 +232,20 @@ test("F15 runs no repository code", async () => {
     },
   });
   expect((await stat(marker)).size).toBeGreaterThan(0);
+  expect(await askServer(tool)).toMatchObject({
+    reply: { value: [{ name: "Greeting" }] },
+  });
+  await expect(readdir(ranByServer)).resolves.toEqual([]);
+  const downloads = join(process.env.CARGO_HOME as string, "registry");
+  await expect(readdir(downloads)).resolves.toEqual(["CACHEDIR.TAG"]);
   expect(await everyFile(tool)).toEqual(before);
 
   await rm(join(tool, "Cargo.lock"));
   const unlocked = await everyFile(tool);
+  expect(await askServer(tool)).toMatchObject({
+    reply: { error: { message: expect.stringContaining("generate-lockfile") } },
+    problem: { command: "cargo generate-lockfile", said: { by: "Cargo" } },
+  });
   expect(await ask("libraries.list")).toEqual(
     onlyProblem({
       message: `${tool} has no Cargo.lock, which says the versions of its libraries. Run cargo generate-lockfile there.`,
@@ -139,6 +259,262 @@ test("F15 runs no repository code", async () => {
 
 const itsManifest = (dependency: string) =>
   `[package]\nname = "tool"\nversion = "0.1.0"\n\n[dependencies]\n${dependency}\n`;
+
+/** The states a pool has told, each with its problem. */
+function teller() {
+  let last: Payload<"servers.changed"> = [];
+  return {
+    tell: (list: Payload<"servers.changed">) => {
+      last = list;
+    },
+    /** Waits until the only server is in this state, or there is none. */
+    until: (state: ServerState | null) =>
+      vi.waitFor(
+        () => {
+          expect(last.map((server) => server.state)).toEqual(
+            state === null ? [] : [state],
+          );
+          return last[0] as ServerStatus;
+        },
+        { timeout: 20_000 },
+      ),
+  };
+}
+
+const symbols: Question<unknown> = {
+  method: "workspace/symbol",
+  params: { query: "Client" },
+  answer: z.unknown(),
+  limitMs: 10_000,
+};
+
+test("ty runs nothing of a repository that isn't trusted", async () => {
+  const { svcLive, root } = fixture;
+  const marks = join(root, "marks");
+  await mkdir(marks);
+  const mark = (path: string, name: string) =>
+    standIn(path, `: > '${marks}/${name}'`);
+  await mark(join(svcLive, ".venv/bin/python"), "python");
+  await mark(join(svcLive, ".venv/bin/python3"), "python3");
+  const uv = await mark(join(root, "bin/uv"), "uv");
+  vi.stubEnv("PATH", `${join(root, "bin")}:${process.env.PATH}`);
+  vi.stubEnv("UV", uv);
+  vi.stubEnv("TY_UV", "1");
+  await writeFile(
+    join(svcLive, "ty.toml"),
+    '[environment]\npython = ".venv/bin/python"\n',
+  );
+  await appendFile(
+    join(svcLive, "pyproject.toml"),
+    '\n[tool.ty.environment]\npython = ".venv"\n',
+  );
+  const before = await everyFile(svcLive);
+  const { pool } = realServers();
+  expect(await pool.ask(linkedAt(svcLive), "python", symbols)).toMatchObject({
+    ok: true,
+  });
+  await pool.stopAll();
+  expect(await readdir(marks)).toEqual([]);
+  expect(await everyFile(svcLive)).toEqual(before);
+});
+
+test("ty finds what a member of a uv workspace uses", async () => {
+  const { root, svcLive } = fixture;
+  const workspace = join(root, "work");
+  await cp(svcLive, workspace, { recursive: true });
+  await writeFile(
+    join(workspace, "pyproject.toml"),
+    '[tool.uv.workspace]\nmembers = ["one", "two"]\n',
+  );
+  const locked = ["one", "two"].map(
+    (name) =>
+      `\n[[package]]\nname = "${name}"\nversion = "1.0.0"\nsource = { virtual = "${name}" }\n`,
+  );
+  await appendFile(join(workspace, "uv.lock"), locked.join(""));
+  const { pool } = realServers();
+  for (const name of ["one", "two"]) {
+    const member = join(workspace, name);
+    await mkdir(member);
+    await writeFile(
+      join(member, "pyproject.toml"),
+      `[project]\nname = "${name}"\nversion = "1.0.0"\ndependencies = ["alib"]\n`,
+    );
+    const main = join(member, "main.py");
+    await writeFile(main, "from alib import Alpha\n");
+    const linkedMember = { ...linkedAt(member), id: name };
+    expect(
+      await pool.ask(linkedMember, "python", {
+        method: "textDocument/definition",
+        params: {
+          textDocument: { uri: pathToFileURL(main).href },
+          position: { line: 0, character: 18 },
+        },
+        answer: z.array(z.object({ uri: z.string() })),
+        limitMs: 10_000,
+      }),
+    ).toEqual({
+      ok: true,
+      value: [
+        {
+          uri: expect.stringMatching(/\/work\/\.venv\/.*\/alib\/__init__\.py$/),
+        },
+      ],
+    });
+  }
+});
+
+test("no server is kept once the main window closes", async () => {
+  const closed: (() => void)[] = [];
+  const keep = vi.spyOn(ServerPool.prototype, "keep");
+  onTestFinished(() => keep.mockRestore());
+  const ask = await linked(fixture.shared, {
+    onMainClosed: (listener) => closed.push(listener),
+  });
+  await ask("servers.keep", { servers: [] });
+  expect(keep).toHaveBeenCalledOnce();
+  for (const tell of closed) tell();
+  expect(keep.mock.calls).toEqual([[[]], [[]]]);
+});
+
+/** Has ty end once, then twice, and gives a pool where it has failed. */
+async function endsTwice(live: LinkedRepository) {
+  const exits = { exitsOn: symbols.method, stderr: "It broke.\n" };
+  const answers = { answers: { [symbols.method]: ["found"] } };
+  const ty = await standInServer(join(fixture.root, "ty"), [
+    exits,
+    answers,
+    exits,
+    exits,
+    answers,
+  ]);
+  const told = teller();
+  const launchers = {
+    python: (repository: LinkedRepository, signal: AbortSignal) =>
+      launchTy(ty.program, repository, signal),
+    rust: () => Promise.reject(new Error("No Rust here.")),
+  };
+  const pool = new ServerPool(launchers, told.tell);
+  onTestFinished(() => pool.stopAll());
+  expect(await pool.ask(live, "python", symbols)).toEqual({
+    ok: true,
+    value: ["found"],
+  });
+  expect(await ty.starts()).toHaveLength(2);
+
+  await pool.restart(live, "python");
+  expect(await pool.ask(live, "python", symbols)).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining("ty ended by itself") },
+  });
+  expect((await told.until("failed")).problem).toMatchObject({
+    said: { by: "ty", text: "It broke." },
+  });
+  expect(await ty.starts()).toHaveLength(4);
+  return pool;
+}
+
+/** The app's own requests, where the user picks `picked` for a program. */
+function appOn(store: WorkspaceStore) {
+  const told = teller();
+  const picks = { picked: "" };
+  const { handlers, stop } = desktopHandlers(
+    store,
+    standInWindows({
+      pickProgram: async () => picks.picked,
+      send: (event, payload) => {
+        if (event === "servers.changed") {
+          told.tell(payload as Payload<"servers.changed">);
+        }
+      },
+    }),
+  );
+  onTestFinished(stop);
+  const request = (name: string, params: object) =>
+    dispatch(handlers, name, params);
+  return {
+    request,
+    stop,
+    until: told.until,
+    pick: async (program: string) => {
+      picks.picked = program;
+      expect(await request("servers.pick", {})).toMatchObject({ ok: true });
+    },
+  };
+}
+
+test("F12 survives servers", async () => {
+  const { svcLive, tool, root } = fixture;
+  const store = new WorkspaceStore(join(root, "data"));
+  const { id: workspace } = await store.create("Tools");
+  const python = (await store.link(workspace, svcLive)).id;
+  const rust = (await store.link(workspace, tool)).id;
+  await store.trust(rust, tool);
+  const live = await store.withRepository(python, (found) => found);
+  const { request, until, pick } = appOn(store);
+  const opens = async (repository: string, path: string) =>
+    expect(await request("files.read", { repository, path })).toMatchObject({
+      value: { kind: "text" },
+    });
+
+  const pool = await endsTwice(live);
+  await opens(python, "main.py");
+  await pool.restart(live, "python");
+  expect(await pool.ask(live, "python", symbols)).toMatchObject({ ok: true });
+
+  await pick(join(root, "none"));
+  await request("servers.keep", {
+    servers: [{ repository: rust, language: "rust" }],
+  });
+  expect((await until("failed")).problem).toMatchObject({
+    message: expect.stringContaining("Pick another program."),
+    asksProgram: true,
+  });
+
+  const lacksIt = "echo 'error: not installed' >&2; exit 1";
+  await pick(await standIn(join(root, "shim"), lacksIt));
+  const install = "rustup component add rust-analyzer";
+  await vi.waitFor(async () =>
+    expect((await until("failed")).problem).toEqual({
+      message: expect.stringContaining(`Run ${install} there`),
+      command: install,
+      asksProgram: true,
+      said: { by: "rust-analyzer", text: "error: not installed" },
+    }),
+  );
+  await opens(rust, "src/main.rs");
+
+  const ready = { statuses: [{ health: "ok", quiescent: true }] };
+  const { program } = await standInServer(join(root, "ra"), [ready]);
+  await pick(program);
+  await until("ready");
+  expect(
+    JSON.parse(await readFile(join(root, "data/settings.json"), "utf8")),
+  ).toEqual({ format: 1, rustAnalyzer: program });
+});
+
+test.each([
+  ["its repository is unlinked", "workspace.unlink"],
+  ["the app stops", null],
+])("a server ends for good when %s", async (_, name) => {
+  const { tool, root } = fixture;
+  const store = new WorkspaceStore(join(root, "data"));
+  const { id: workspace } = await store.create("Tools");
+  const { id: repository } = await store.link(workspace, tool);
+  await store.trust(repository, tool);
+  const { request, until, pick, stop } = appOn(store);
+  const ready = { statuses: [{ health: "ok", quiescent: true }] };
+  const { program, starts } = await standInServer(join(root, "ra"), [ready]);
+  await pick(program);
+  await request("servers.keep", {
+    servers: [{ repository, language: "rust" }],
+  });
+  await until("ready");
+  if (name) await request(name, { repository });
+  else stop();
+  await until(null);
+  await expectEnded(...(await starts()));
+  expect(await starts()).toHaveLength(1);
+});
 
 test.each([
   [

@@ -24,6 +24,7 @@
   --code: 400 13px / 1.6 var(--code-font);
   --small-code: 400 12px / 1.45 var(--code-font);
 
+  --raised: 0 1px 2px #0001, 0 4px 12px #0001, 0 16px 40px #0003;
   --quick: 120ms;
   --sidebar-width: 260px;
   /* Room for the window's own buttons, where they sit in the page. */
@@ -129,6 +130,7 @@ small {
 }
 
 .app {
+  position: relative;
   display: grid;
   grid-template: 40px minmax(0, 1fr) / auto minmax(0, 1fr);
   height: 100vh;
@@ -410,7 +412,7 @@ small {
 }
 
 .unlisted,
-.cargo-message {
+.last-words {
   margin: 2px 0 8px 18px;
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -441,17 +443,23 @@ small {
   color: var(--accent-text);
 }
 
+.unlisted div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .unlisted button {
   height: 26px;
   padding: 0 10px;
 }
 
-.cargo-message figcaption {
+.last-words figcaption {
   margin-bottom: 4px;
   color: var(--muted-text);
 }
 
-.cargo-message pre {
+.last-words pre {
   margin: 0;
   padding: 8px 10px;
   font: var(--small-code);
@@ -667,10 +675,7 @@ small {
   background: var(--page);
   border: 1px solid var(--line);
   border-radius: 8px;
-  box-shadow:
-    0 1px 2px #0001,
-    0 4px 12px #0001,
-    0 16px 40px #0003;
+  box-shadow: var(--raised);
 }
 
 .menu-item {
@@ -925,4 +930,57 @@ h1:focus-visible {
 .manage-page .problem {
   max-width: none;
   margin: 0 0 16px;
+}
+
+/* Over the page, so that nothing moves when a server changes. */
+.servers {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  font-size: 12px;
+  color: var(--muted-text);
+  background: var(--side);
+  border-radius: 8px 0 0;
+  box-shadow: -1px -1px var(--line);
+}
+
+.server-state {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  height: 27px;
+  padding: 0 12px;
+  background: none;
+  border-radius: 8px 0 0;
+}
+
+.server-state:hover {
+  color: var(--text);
+}
+
+.server-problems {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 7px);
+  width: min(420px, calc(100vw - 24px));
+  max-height: calc(100vh - 88px);
+  padding: 10px 12px 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  color: var(--text);
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--raised);
+}
+
+.server-problems h2 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.server-problems :is(.unlisted, .last-words) {
+  margin-left: 0;
 }

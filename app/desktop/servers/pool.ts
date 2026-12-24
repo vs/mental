@@ -1,0 +1,281 @@
+import type {
+  Language,
+  Payload,
+  Reply,
+  ServerState,
+} from "../../host/contract.ts";
+import { asFailure, Failure } from "../failure.ts";
+import { type LinkedRepository, requireTrust } from "../trust.ts";
+import { Crash, Gone, problemOf } from "./failures.ts";
+import type { Launched } from "./launch.ts";
+import type { Question } from "./messages.ts";
+import { Server, type ServerLimits } from "./server.ts";
+
+type Statuses = Payload<"servers.changed">;
+
+type ServerKey = Pick<Statuses[number], "repository" | "language">;
+
+type Launchers = Record<
+  Language,
+  (repository: LinkedRepository, signal: AbortSignal) => Promise<Launched>
+>;
+
+const NAMES = { python: "ty", rust: "rust-analyzer" } as const;
+
+const LIMITS = {
+  readyMs: 120_000,
+  idleMs: 600_000,
+  /** A list of every use of a common name in a large repository fits. */
+  largestBytes: 50_000_000,
+};
+
+/** The place of one repository's server for one language, running or not. */
+interface Seat extends ServerKey {
+  state: ServerState;
+  /** Why it failed, until it is restarted. */
+  failure: Failure | null;
+  server: Server | undefined;
+  /** What the server was started for last. */
+  startedFor: LinkedRepository | undefined;
+  crashedAt: number | undefined;
+  /** How many questions and restarts wait for it. */
+  waiting: number;
+  idle: NodeJS.Timeout | undefined;
+}
+
+/**
+ * The language servers of all linked repositories. One starts when it is first
+ * needed, and ends when it wasn't for `idleMs`. If it ends by itself, it starts
+ * again once; it fails if that was already so less than `idleMs` ago.
+ */
+export class ServerPool {
+  readonly #launchers: Launchers;
+  readonly #onChanged: (statuses: Statuses) => void;
+  readonly #limits: ServerLimits & { idleMs: number };
+  readonly #seats = new Map<string, Seat>();
+  readonly #servers = new Set<Server>();
+  #kept = new Set<string>();
+  #isClosed = false;
+
+  constructor(
+    launchers: Launchers,
+    onChanged: (statuses: Statuses) => void,
+    limits: Partial<ServerLimits & { idleMs: number }> = {},
+  ) {
+    this.#launchers = launchers;
+    this.#onChanged = onChanged;
+    this.#limits = { ...LIMITS, ...limits };
+  }
+
+  /**
+   * Asks the server of a repository, which starts first if it doesn't run. If it
+   * ends meanwhile, the next one is asked. Call it between two changes of the
+   * workspaces, so that an unlink ends what it starts.
+   */
+  async ask<T>(
+    repository: LinkedRepository,
+    language: Language,
+    question: Question<T>,
+  ): Promise<Reply<T>> {
+    const seat = this.#seat({ repository: repository.id, language });
+    try {
+      const value = await this.#whileWaiting(seat, () =>
+        this.#answer(seat, repository, question),
+      );
+      return { ok: true, value };
+    } catch (error) {
+      const { category, message } = asFailure(error);
+      return { ok: false, error: { category, message } };
+    }
+  }
+
+  /** Starts it anew, unless it is starting. Settles once it is ready or failed. */
+  async restart(
+    repository: LinkedRepository,
+    language: Language,
+  ): Promise<void> {
+    const seat = this.#seat({ repository: repository.id, language });
+    await this.#whileWaiting(seat, async () => {
+      if (seat.state !== "loading") this.#clear(seat);
+      await this.#running(seat, repository).ready.catch(asFailure);
+    });
+  }
+
+  /** Tries those again that failed, once what they need has changed. */
+  restartFailed(language: Language): void {
+    for (const seat of this.#seats.values()) {
+      if (seat.language !== language || seat.state !== "failed") continue;
+      this.#clear(seat);
+      this.#start(seat, seat.startedFor as LinkedRepository);
+      this.#restIfIdle(seat);
+    }
+  }
+
+  /** Lets these servers run on without a question, and no others. */
+  keep(servers: ServerKey[]): void {
+    this.#kept = new Set(servers.map(keyOf));
+    for (const seat of this.#seats.values()) this.#restIfIdle(seat);
+    this.#tell();
+  }
+
+  /** Starts a server that is kept and doesn't run, but not one that failed. */
+  startKept(repository: LinkedRepository, language: Language): void {
+    const key = { repository: repository.id, language };
+    if (!this.#kept.has(keyOf(key))) return;
+    const seat = this.#seat(key);
+    if (seat.state === "stopped") this.#running(seat, repository);
+  }
+
+  /** Ends the servers of a repository that is unlinked or located. */
+  forget(repository: string): void {
+    for (const [key, seat] of this.#seats) {
+      if (seat.repository !== repository) continue;
+      this.#seats.delete(key);
+      clearTimeout(seat.idle);
+      seat.server?.end();
+      this.#tell();
+    }
+  }
+
+  /** Ends every server for good, and settles when none runs. */
+  async stopAll(): Promise<void> {
+    this.#isClosed = true;
+    for (const { repository } of this.#seats.values()) this.forget(repository);
+    await Promise.all([...this.#servers].map(({ ended }) => ended));
+  }
+
+  async #answer<T>(
+    seat: Seat,
+    repository: LinkedRepository,
+    question: Question<T>,
+  ): Promise<T> {
+    for (;;) {
+      const server = this.#running(seat, repository);
+      try {
+        return await server.ask(question);
+      } catch (error) {
+        if (!(error instanceof Gone)) throw error;
+      }
+    }
+  }
+
+  async #whileWaiting<T>(seat: Seat, work: () => Promise<T>): Promise<T> {
+    seat.waiting += 1;
+    clearTimeout(seat.idle);
+    try {
+      return await work();
+    } finally {
+      seat.waiting -= 1;
+      this.#restIfIdle(seat);
+    }
+  }
+
+  #restIfIdle(seat: Seat): void {
+    clearTimeout(seat.idle);
+    const isNeeded = seat.waiting > 0 || this.#kept.has(keyOf(seat));
+    if (isNeeded || this.#isForgotten(seat)) return;
+    seat.idle = setTimeout(() => seat.server?.end(), this.#limits.idleMs);
+  }
+
+  #seat(key: ServerKey): Seat {
+    const found = this.#seats.get(keyOf(key));
+    if (found) return found;
+    const { repository, language } = key;
+    const seat: Seat = {
+      repository,
+      language,
+      state: "stopped",
+      failure: null,
+      server: undefined,
+      startedFor: undefined,
+      crashedAt: undefined,
+      waiting: 0,
+      idle: undefined,
+    };
+    if (!this.#isClosed) this.#seats.set(keyOf(key), seat);
+    return seat;
+  }
+
+  #isForgotten(seat: Seat): boolean {
+    return this.#seats.get(keyOf(seat)) !== seat;
+  }
+
+  #running(seat: Seat, repository: LinkedRepository): Server {
+    if (this.#isForgotten(seat)) {
+      throw new Failure({
+        category: "unavailable",
+        message: `${NAMES[seat.language]} was ended in ${repository.path}, which was unlinked or located, or the app quits. Open the file again.`,
+      });
+    }
+    if (seat.failure) throw seat.failure;
+    if (seat.server) return seat.server;
+    if (seat.language === "rust") requireTrust(repository);
+    return this.#start(seat, repository);
+  }
+
+  #start(seat: Seat, repository: LinkedRepository): Server {
+    const server = new Server(
+      NAMES[seat.language],
+      (signal) => this.#launchers[seat.language](repository, signal),
+      this.#limits,
+      (failure) => this.#ended(seat, repository, failure),
+    );
+    this.#servers.add(server);
+    server.ended.then(() => this.#servers.delete(server));
+    server.ready.then(
+      () => this.#change(seat, "ready"),
+      () => {},
+    );
+    seat.server = server;
+    seat.startedFor = repository;
+    this.#change(seat, "loading");
+    return server;
+  }
+
+  #ended(seat: Seat, repository: LinkedRepository, failure: Failure): void {
+    seat.server = undefined;
+    if (failure instanceof Crash) {
+      const now = performance.now();
+      const last = seat.crashedAt;
+      seat.crashedAt = now;
+      if (last === undefined || now - last >= this.#limits.idleMs) {
+        this.#start(seat, repository);
+        return;
+      }
+    } else if (failure instanceof Gone) {
+      this.#change(seat, "stopped");
+      return;
+    }
+    seat.failure = failure;
+    this.#change(seat, "failed");
+  }
+
+  /** Ends its server, and has nothing count of what happened to it. */
+  #clear(seat: Seat): void {
+    seat.server?.end();
+    seat.failure = null;
+    seat.crashedAt = undefined;
+  }
+
+  #change(seat: Seat, state: ServerState): void {
+    seat.state = state;
+    if (!this.#isForgotten(seat)) this.#tell();
+  }
+
+  #tell(): void {
+    this.#onChanged(
+      [...this.#seats.values()].map(
+        ({ repository, language, state, failure }) => ({
+          repository,
+          language,
+          state,
+          problem: failure && problemOf(failure),
+        }),
+      ),
+    );
+  }
+}
+
+function keyOf({ repository, language }: ServerKey): string {
+  return `${repository} ${language}`;
+}

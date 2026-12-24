@@ -5,6 +5,7 @@ import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { type OpenFiles, useOpenFiles } from "./open-files.ts";
 import { Sidebar } from "./sidebar.tsx";
+import { Servers, useServers } from "./servers.tsx";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
 import { Switcher } from "./switcher.tsx";
@@ -20,6 +21,7 @@ export function App({ host }: { host: Host }) {
   const workspace = found.find(({ id }) => id === open);
   const files = useOpenFiles(host, workspace, list);
   const links = useLinks(host, workspace);
+  const servers = useServers(host, workspace, files.tabs.tabs);
   const manage = () => ask("workspace.manage", {});
 
   return (
@@ -71,6 +73,11 @@ export function App({ host }: { host: Host }) {
           </EmptyPage>
         )}
       </main>
+      <Servers
+        servers={servers}
+        repositories={workspace?.repositories ?? []}
+        focusAfterLast={besidePage}
+      />
     </div>
   );
 }

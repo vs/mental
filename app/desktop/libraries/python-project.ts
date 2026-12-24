@@ -119,6 +119,15 @@ export async function pythonProject(
   };
 }
 
+/** The folder with the `uv.lock` and `.venv` of a Python repository. */
+export async function pythonRoot(
+  folder: string,
+  reader: Reader,
+): Promise<string> {
+  const pyproject = await readPyproject(folder, reader);
+  return (await rootOf(folder, pyproject, reader)).root;
+}
+
 /**
  * The nearest folder that has a uv workspace, if its `uv.lock` has the folder
  * as a member. uv locks every member, so the members' patterns aren't needed.

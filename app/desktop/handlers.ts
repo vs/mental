@@ -17,6 +17,10 @@ import { librariesOf, libraryFile } from "./libraries/index.ts";
 import { answerWithin } from "./limit.ts";
 import { endProgramsOf } from "./programs.ts";
 import { linksOf } from "./repository-links.ts";
+import { launchRustAnalyzer, launchTy } from "./servers/launch.ts";
+import { ServerPool } from "./servers/pool.ts";
+import { Settings } from "./settings.ts";
+import { toolPath } from "./tools.ts";
 import type { LinkedRepository } from "./trust.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
@@ -26,6 +30,9 @@ export type PageName = "main" | "manage";
 export interface Windows {
   /** Asks the user for a folder and gives `null` on cancel. */
   pickFolder(): Promise<string | null>;
+  /** Asks for a program in the main window, as `pickFolder` does. */
+  pickProgram(): Promise<string | null>;
+  onMainClosed(listener: () => void): void;
   send<E extends EventName>(event: E, payload: Payload<E>): void;
   /** Opens the page's window or brings it to the front, at a linked folder. */
   show(page: PageName, repository?: string): Promise<void>;
@@ -36,12 +43,16 @@ export interface Windows {
 /** With 24 apps starting at once, the first window was there within 2 s. */
 const START_LIMIT_MS = 30_000;
 
+const VERSION_LIMIT_MS = 10_000;
+
 type WorkspaceRequest = Extract<RequestName, `workspace.${string}`>;
+type ServerRequest = Extract<RequestName, `servers.${string}`>;
 
 /**
  * Answers every request, and tells the pages what changes: in the workspaces,
  * in a repository from the first time its files are listed, and in those of the
- * workspace whose links were asked for last. `stop` ends the latter two.
+ * workspace whose links were asked for last. `stop` ends the latter two, and
+ * the language servers.
  * `showFirst` opens the window the app starts with. The limit on each request is
  * longer than a list's own, which says more.
  */
@@ -56,6 +67,8 @@ export function desktopHandlers(
   stop(): void;
 } {
   const followed = new Followed(windows);
+  const settings = new Settings(store.dataFolder);
+  const servers = serversFor(windows, settings);
 
   const linked = (repository: string) =>
     store.withRepository(repository, (found) => found);
@@ -69,28 +82,9 @@ export function desktopHandlers(
     return listFiles(opened);
   }
 
-  /** Follows what is there before it is read, or a change could be missed. */
-  async function links(workspace: string): Promise<Links> {
-    followed.showLinksOf(workspace);
-    const repositories = await store.repositoriesOf(workspace);
-    const unfollowed = await Promise.all(
-      repositories
-        .filter(({ state }) => state === "present")
-        .map((repository) =>
-          problemOf(repository, () =>
-            store.withRepository(repository.id, (found) =>
-              followed.followForLinks(workspace, found),
-            ),
-          ),
-        ),
-    );
-    awaitWatches();
-    const { found, problems } = await linksOf(repositories);
-    return { found, problems: [...unfollowed.flat(), ...problems] };
-  }
-
   const handlers: Handlers = {
-    ...workspaceHandlers(store, windows, followed, limitMs),
+    ...workspaceHandlers(store, windows, { followed, servers }, limitMs),
+    ...serverHandlers(store, windows, { servers, settings }, limitMs),
     "files.list": ({ repository }) =>
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
     "files.read": ({ repository, path }) =>
@@ -102,13 +96,42 @@ export function desktopHandlers(
         librariesOf(await linked(repository), signal),
       ),
     "links.list": ({ workspace }) =>
-      answerWithin(limitMs, diskIsSlow, () => links(workspace)),
+      answerWithin(limitMs, diskIsSlow, () =>
+        followedLinks(store, followed, workspace),
+      ),
   };
   return {
     handlers,
     showFirst: () => openFirst(store, windows, startLimitMs),
-    stop: () => followed.stopAll(),
+    stop: () => {
+      followed.stopAll();
+      servers.stopAll();
+    },
   };
+}
+
+/** Follows what is there before it is read, or a change could be missed. */
+async function followedLinks(
+  store: WorkspaceStore,
+  followed: Followed,
+  workspace: string,
+): Promise<Links> {
+  followed.showLinksOf(workspace);
+  const repositories = await store.repositoriesOf(workspace);
+  const unfollowed = await Promise.all(
+    repositories
+      .filter(({ state }) => state === "present")
+      .map((repository) =>
+        problemOf(repository, () =>
+          store.withRepository(repository.id, (found) =>
+            followed.followForLinks(workspace, found),
+          ),
+        ),
+      ),
+  );
+  awaitWatches();
+  const { found, problems } = await linksOf(repositories);
+  return { found, problems: [...unfollowed.flat(), ...problems] };
 }
 
 /** A start that was given up opens no window later. */
@@ -123,17 +146,44 @@ function openFirst(
   });
 }
 
+/** Only the main window keeps servers, so none is kept without it. */
+function serversFor(windows: Windows, settings: Settings): ServerPool {
+  const servers = new ServerPool(
+    {
+      python: (repository, signal) =>
+        launchTy(toolPath("ty"), repository, signal),
+      rust: async (repository, signal) =>
+        launchRustAnalyzer(
+          await settings.rustAnalyzer(),
+          repository,
+          VERSION_LIMIT_MS,
+          signal,
+        ),
+    },
+    (statuses) => windows.send("servers.changed", statuses),
+  );
+  windows.onMainClosed(() => servers.keep([]));
+  return servers;
+}
+
+/** What goes on for a repository until it is unlinked or located. */
+interface Running {
+  followed: Followed;
+  servers: ServerPool;
+}
+
 /**
  * Tells every window of a change. A folder that is gone is followed no more, and
  * what runs there ends.
  */
-function changeTeller(windows: Windows, followed: Followed) {
+function changeTeller(windows: Windows, { followed, servers }: Running) {
   function changed({
     unlinked = [],
     located = [],
   }: Partial<Payload<"workspace.changed">> = {}): void {
     for (const repository of [...unlinked, ...located]) {
       followed.stop(repository);
+      servers.forget(repository);
       endProgramsOf(repository);
     }
     windows.send("workspace.changed", { unlinked, located });
@@ -152,10 +202,10 @@ function changeTeller(windows: Windows, followed: Followed) {
 function workspaceHandlers(
   store: WorkspaceStore,
   windows: Windows,
-  followed: Followed,
+  running: Running,
   limitMs: number,
 ): Pick<Handlers, WorkspaceRequest> {
-  const { changed, changedBy } = changeTeller(windows, followed);
+  const { changed, changedBy } = changeTeller(windows, running);
   const change = <T>(work: (signal: AbortSignal) => Promise<T>) =>
     answerWithin(limitMs, changeIsSlow, work);
 
@@ -208,6 +258,45 @@ function workspaceHandlers(
       ),
     "workspace.trust": ({ repository, path }) =>
       change(() => changedBy(store.trust(repository, path))),
+  };
+}
+
+/** A server starts between two changes, so that an unlink ends it. */
+function serverHandlers(
+  store: WorkspaceStore,
+  windows: Windows,
+  { servers, settings }: { servers: ServerPool; settings: Settings },
+  limitMs: number,
+): Pick<Handlers, ServerRequest> {
+  return {
+    "servers.keep": async ({ servers: kept }) => {
+      servers.keep(kept);
+      await answerWithin(limitMs, diskIsSlow, () =>
+        Promise.all(
+          kept.map(({ repository, language }) =>
+            store.withRepository(repository, (found) =>
+              servers.startKept(found, language),
+            ),
+          ),
+        ),
+      );
+    },
+    "servers.restart": async ({ repository, language }) => {
+      const { restarted } = await answerWithin(limitMs, diskIsSlow, () =>
+        store.withRepository(repository, (found) => ({
+          restarted: servers.restart(found, language),
+        })),
+      );
+      await restarted;
+    },
+    "servers.pick": async () => {
+      const program = await windows.pickProgram();
+      if (program === null) return;
+      await answerWithin(limitMs, changeIsSlow, () =>
+        settings.setRustAnalyzer(program),
+      );
+      servers.restartFailed("rust");
+    },
   };
 }
 

@@ -92,7 +92,7 @@ async function rustcSays(sysroot: string, version = "rustc 1.99.0 (abc 2026)") {
 
 /** Those of `cargo` that the app sets: a failed test prints what is recorded. */
 const RECORDED =
-  "PATH|RUSTUP_AUTO_INSTALL|RUSTUP_TOOLCHAIN|CARGO_CACHE_RUSTC_INFO|CARGO_TERM_COLOR";
+  "PATH|RUSTUP_AUTO_INSTALL|RUSTUP_TOOLCHAIN|CARGO_CACHE_RUSTC_INFO|CARGO_NET_OFFLINE|CARGO_TERM_COLOR";
 
 /** Has `cargo` answer with a text, or fail with a message. */
 async function cargoSays(stdout: string, stderr?: string): Promise<void> {
@@ -183,6 +183,7 @@ test("Cargo runs in the repository, and may change and download nothing", async 
   expect(run.trimEnd().split("\n")).toEqual([
     `${fixture.tool} metadata --format-version 1 --locked --offline`,
     "CARGO_CACHE_RUSTC_INFO=0",
+    "CARGO_NET_OFFLINE=true",
     "CARGO_TERM_COLOR=never",
     `PATH=${programs}:/usr/bin:/bin`,
     "RUSTUP_AUTO_INSTALL=0",

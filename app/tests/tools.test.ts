@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { toolPath } from "../desktop/tools.ts";
 import { installTool, type Tool, tools } from "../scripts/tools.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 
@@ -147,4 +148,6 @@ test("the tools the tests run are there, for both systems of CI", async () => {
     );
     await expect(access(path, constants.X_OK)).resolves.toBeUndefined();
   }
+  const ty = join("mental", `ty-${tools.ty?.version}`, "ty");
+  expect(toolPath("ty").endsWith(ty), `the app runs ${ty}`).toBe(true);
 });
