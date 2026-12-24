@@ -15,7 +15,7 @@ Nothing is released yet. The first release will hold the following.
 ### `extract`
 
 - The build readers of `pyproject.toml`, `uv.lock`, `.python-version` and `pyvenv.cfg`, for one project or a uv workspace. A unit's pins are what `uv sync` installs for it.
-- Reference sites from ruff's parser, each resolved with ty to `resolved`, `external` or `unresolved` with a reason. A package installed as editable, as uv installs a workspace's members, is `external` like one installed as a copy.
+- Reference sites from ruff's parser, each resolved with ty to `resolved`, `external` or `unresolved` with a reason. A package installed as editable, as uv installs a workspace's members, is `external` like one installed as a copy, unless its files are the unit's own, which are `resolved`.
 - The facts: entry points, effects, obligations, flows, calls, configuration reads, settings, stored classes and tracked fields, each anchored.
 - The mechanical model, from the facts alone: entities, stores, ports, state variables, predicates, behaviors, lifecycle machines and moves with their evidence and verdict.
 - Packs generated from the declarations in `packs/python/`, each checked against the installed library.
