@@ -22,12 +22,14 @@ const HALF_CHARACTER = /\p{Cs}$/u;
  * whoever wrote them have a part in it. `null` when Cargo says nothing.
  */
 export function cargoMessage(stderr: string): string | null {
-  const message = stderr
+  const text = stderr
     .replaceAll(LINE_ENDS, "\n")
     .replaceAll("\t", " ")
     .replaceAll(UNSEEN, "")
     .replaceAll(/.+/g, withoutCredentials)
     .trim();
+  // Warnings come first, and enough of them would leave no line for the error.
+  const message = text.slice(Math.max(0, text.search(/^error/m)));
   const [lines] = FIRST_LINES.exec(message) as RegExpExecArray;
   if (lines === message && message.length <= MOST_CHARACTERS) {
     return message || null;

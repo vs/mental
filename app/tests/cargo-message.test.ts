@@ -67,6 +67,16 @@ test.each(["", " \n\t", "\u0000"])("%j says nothing", (stderr) => {
   expect(cargoMessage(stderr)).toBeNull();
 });
 
+const warnings = "warning: unused key `error`\n".repeat(30);
+
+test.each([
+  ["error: no", `${warnings}error: no\nerror: more`, "error: no\nerror: more"],
+  ["error[E1]: no", `${warnings}\r\nerror[E1]: no`, "error[E1]: no"],
+  ["the start without an error", "warning: a\n  error", "warning: a\n  error"],
+])("a message starts at %s", (_name, stderr, shown) => {
+  expect(cargoMessage(stderr)).toBe(shown);
+});
+
 const linesOf = (count: number) => Array(count).fill("a").join("\n");
 
 test.each([
