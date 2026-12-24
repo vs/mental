@@ -13,7 +13,14 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { Failure } from "../desktop/failure.ts";
 import type { PageName } from "../desktop/handlers.ts";
 import { startShell } from "../desktop/shell.ts";
@@ -36,14 +43,6 @@ type WindowParts = ConstructorParameters<typeof AppWindows>[0];
 type Options = Electron.BrowserWindowConstructorOptions;
 type Listener = (...values: unknown[]) => unknown;
 
-/** A display whose top 40 points the menu bar takes. */
-function display(x: number, width: number, height: number) {
-  return {
-    size: { width, height },
-    workArea: { x, y: 40, width, height: height - 40 },
-  };
-}
-
 function standInElectron(dataFolder: string) {
   const app = Object.assign(new EventEmitter(), {
     whenReady: vi.fn(async () => {}),
@@ -53,7 +52,6 @@ function standInElectron(dataFolder: string) {
     requestSingleInstanceLock: vi.fn(() => true),
     focus: vi.fn(),
     commandLine: { hasSwitch: vi.fn((_name: string) => false) },
-    dock: { hide: vi.fn() } as { hide(): void } | undefined,
   });
   const kept: Record<string, Listener> = {};
   const windows: StandInWindow[] = [];
@@ -61,7 +59,6 @@ function standInElectron(dataFolder: string) {
     isMinimized = vi.fn(() => false);
     restore = vi.fn();
     show = vi.fn();
-    showInactive = vi.fn();
     close = vi.fn(() => void this.emit("close"));
     destroy = vi.fn();
     guardsAtLoad: unknown[] = [];
@@ -93,14 +90,13 @@ function standInElectron(dataFolder: string) {
     })),
     showErrorBox: vi.fn(),
   };
-  const screen = { getAllDisplays: vi.fn(() => [display(0, 1920, 1080)]) };
   const parts = {
     app,
     BrowserWindow: StandInWindow,
     session: standInSession(kept),
     ipcMain,
     dialog,
-    screen,
+    crashReporter: { start: vi.fn() },
   };
   const call = (name: string, ...values: unknown[]) => kept[name]?.(...values);
   return { parts, windows, call };
@@ -480,68 +476,107 @@ test("a second copy shows Manage Workspaces when nothing else is open", async ()
   expect(electron.windows[1]?.show).toHaveBeenCalledOnce();
 });
 
-test("a normal start opens the window in front, where the system puts it", async () => {
-  const { app, screen } = electron.parts;
-  screen.getAllDisplays.mockReturnValue([
-    display(0, 2560, 1440),
-    display(-1700, 1700, 1100),
-  ]);
-  await start();
-  const [window] = electron.windows;
-  expect(window?.options.show).toBe(true);
-  expect(window?.options).toMatchObject({ width: 1280, height: 800 });
-  expect(window?.options).not.toHaveProperty("x");
-  expect(window?.options).not.toHaveProperty("y");
-  expect(window?.showInactive).not.toHaveBeenCalled();
-  expect(app.dock?.hide).not.toHaveBeenCalled();
-});
-
 test.each([
-  ["with a dock", { hide: vi.fn() }],
-  ["without one", undefined],
-])(
-  "started without focus %s, the app takes it from no other",
-  async (_, dock) => {
-    const { app } = electron.parts;
-    app.dock = dock;
-    app.commandLine.hasSwitch.mockImplementation(
-      (name) => name === "without-focus",
-    );
-    const started = start();
-    // Another app stays in front only if this comes before Electron is ready.
-    if (dock) expect(dock.hide).toHaveBeenCalledOnce();
-    await started;
+  ["the main window", "main", { width: 1280, height: 800 }],
+  ["Manage Workspaces", "manage", { width: 820, height: 540 }],
+] as const)(
+  "a normal start opens %s in front, where the system puts it",
+  async (_, page, size) => {
+    const windows = await start(page);
     const [window] = electron.windows;
-    expect(window?.options.show).toBe(false);
-    expect(window?.showInactive).toHaveBeenCalledOnce();
-    app.emit("second-instance");
-    expect(window?.showInactive).toHaveBeenCalledTimes(2);
-    expect(window?.show).not.toHaveBeenCalled();
-    expect(app.focus).not.toHaveBeenCalled();
+    expect(window?.options).toMatchObject({ show: true, ...size });
+    expect(window?.options).not.toHaveProperty("x");
+    expect(window?.options).not.toHaveProperty("y");
+    await windows.show(page);
+    expect(window?.show).toHaveBeenCalledOnce();
+    expect(electron.parts.app.focus).toHaveBeenCalledWith({ steal: true });
   },
 );
 
-test("started without focus, Manage Workspaces takes it from no other app", async () => {
-  const { app, screen } = electron.parts;
-  app.commandLine.hasSwitch.mockReturnValue(true);
-  screen.getAllDisplays.mockReturnValue([
-    display(0, 2560, 1440),
-    display(-1700, 1700, 1100),
-  ]);
+function startWindowless() {
+  const before = process.listeners("uncaughtException");
+  onTestFinished(() => {
+    for (const listener of process.listeners("uncaughtException")) {
+      if (!before.includes(listener))
+        process.off("uncaughtException", listener);
+    }
+  });
+  electron.parts.app.commandLine.hasSwitch.mockImplementation(
+    (name) => name === "windowless",
+  );
+}
+
+test("a windowless app shows no window, however it is asked", async () => {
+  startWindowless();
   const windows = await start();
   await windows.show("manage");
-  await windows.show("manage");
-  const manage = electron.windows[1];
-  expect(manage?.options).toMatchObject({
-    show: false,
-    x: -1260,
-    y: 300,
-    width: 820,
-    height: 540,
+  expect(electron.windows).toHaveLength(2);
+  for (const window of electron.windows) {
+    window.isMinimized.mockReturnValue(true);
+  }
+  await windows.show("main");
+  await windows.show("manage", "folder");
+  electron.parts.app.emit("second-instance");
+  for (const window of electron.windows) {
+    expect(window.options.show).toBe(false);
+    expect(window.show).not.toHaveBeenCalled();
+    expect(window.restore).not.toHaveBeenCalled();
+  }
+  expect(electron.windows[1]?.loadFile).toHaveBeenCalledTimes(2);
+  expect(electron.parts.app.focus).not.toHaveBeenCalled();
+});
+
+test("a windowless app refuses to ask for a folder", async () => {
+  startWindowless();
+  const given = await runMain(Promise.resolve());
+  const link = await linkingTo(given);
+  await expect(link()).rejects.toThrow("Start it without --windowless");
+  expect(electron.parts.dialog.showOpenDialog).not.toHaveBeenCalled();
+});
+
+/** What the program prints on stderr until the test ends. */
+function errorsPrinted() {
+  const printed = vi.spyOn(console, "error").mockReturnValue();
+  onTestFinished(() => printed.mockRestore());
+  return printed;
+}
+
+test("a windowless app that can't start says why on stderr and exits", async () => {
+  startWindowless();
+  const printed = errorsPrinted();
+  await runMain(Promise.reject(new Error("no page")));
+  await vi.waitFor(() =>
+    expect(electron.parts.app.exit).toHaveBeenCalledWith(1),
+  );
+  expect(printed).toHaveBeenCalledExactlyOnceWith(
+    "Mental can't start\nError: no page\nStart the app again; if it fails again, reinstall it.",
+  );
+  expect(electron.parts.dialog.showErrorBox).not.toHaveBeenCalled();
+});
+
+test("a windowless app ends on an error nobody caught, without a dialog", async () => {
+  startWindowless();
+  const printed = errorsPrinted();
+  const before = process.listeners("uncaughtException");
+  await runMain(Promise.resolve());
+  const [listener] = process
+    .listeners("uncaughtException")
+    .filter((each) => !before.includes(each));
+  const error = new Error("a mistake");
+  listener?.(error, "uncaughtException");
+  expect(printed).toHaveBeenCalledExactlyOnceWith(error);
+  expect(electron.parts.app.exit).toHaveBeenCalledWith(1);
+  expect(electron.parts.crashReporter.start).toHaveBeenCalledWith({
+    uploadToServer: false,
+    ignoreSystemCrashHandler: true,
   });
-  expect(manage?.showInactive).toHaveBeenCalledTimes(2);
-  expect(manage?.show).not.toHaveBeenCalled();
-  expect(app.focus).not.toHaveBeenCalled();
+});
+
+test("a normal start leaves errors and crashes to the system's dialogs", async () => {
+  const before = process.listeners("uncaughtException");
+  await runMain(Promise.resolve());
+  expect(process.listeners("uncaughtException")).toEqual(before);
+  expect(electron.parts.crashReporter.start).not.toHaveBeenCalled();
 });
 
 test("a second copy started before the window exists changes nothing", async () => {
@@ -554,30 +589,6 @@ test("a second copy started before the window exists changes nothing", async () 
   ready.resolve();
   await started;
   expect(electron.windows).toHaveLength(1);
-});
-
-test.each([
-  [
-    "in the middle of the smaller display",
-    [display(0, 2560, 1440), display(-1701, 1701, 1100)],
-    { x: -1490, y: 170, width: 1280, height: 800 },
-  ],
-  [
-    "on the only display",
-    [display(0, 2560, 1440)],
-    { x: 640, y: 340, width: 1280, height: 800 },
-  ],
-  [
-    "within a display smaller than the window",
-    [display(2560, 1024, 768), display(0, 2560, 1440)],
-    { x: 2560, y: 40, width: 1024, height: 728 },
-  ],
-])("started without focus, the window opens %s", async (_, displays, place) => {
-  const { app, screen } = electron.parts;
-  app.commandLine.hasSwitch.mockReturnValue(true);
-  screen.getAllDisplays.mockReturnValue(displays);
-  await start();
-  expect(electron.windows[0]?.options).toMatchObject(place);
 });
 
 const appFrame = { parent: null, url: pageUrl };
@@ -699,6 +710,13 @@ async function runMain(started: Promise<void>) {
   return startShell.mock.calls[0]?.[2] as Handlers;
 }
 
+/** Links a folder to a new workspace, each time, from Manage Workspaces. */
+async function linkingTo(given: Handlers) {
+  const { id } = await given["workspace.create"]({ name: "One" });
+  await given["workspace.manage"]({});
+  return () => given["workspace.link"]({ workspace: id });
+}
+
 test("the program answers from its data folder and the folder picked", async () => {
   const given = await runMain(Promise.resolve());
   expect(electron.parts.app.getPath).toHaveBeenCalledWith("userData");
@@ -775,15 +793,10 @@ test("a picker that fails says so, and can be asked again", async () => {
   const given = await runMain(Promise.resolve());
   const picked = electron.parts.dialog.showOpenDialog;
   picked.mockRejectedValueOnce(new Error("no picker"));
-  const { id } = await given["workspace.create"]({ name: "One" });
-  await given["workspace.manage"]({});
-  await expect(given["workspace.link"]({ workspace: id })).rejects.toThrow(
-    "no picker",
-  );
+  const link = await linkingTo(given);
+  await expect(link()).rejects.toThrow("no picker");
   picked.mockResolvedValue({ filePaths: [await realpath(root)] });
-  expect(await given["workspace.link"]({ workspace: id })).toMatchObject({
-    path: await realpath(root),
-  });
+  expect(await link()).toMatchObject({ path: await realpath(root) });
 });
 
 test("a program that can't start says why and exits", async () => {

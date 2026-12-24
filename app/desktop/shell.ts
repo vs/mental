@@ -4,13 +4,7 @@ import type * as Electron from "electron";
 import type { Handlers } from "../host/contract.ts";
 import { dispatch } from "./dispatch.ts";
 import { Failure } from "./failure.ts";
-import {
-  type AppWindows,
-  filePath,
-  isQuiet,
-  mayAsk,
-  uiFolder,
-} from "./windows.ts";
+import { type AppWindows, filePath, mayAsk, uiFolder } from "./windows.ts";
 
 type ElectronParts = Pick<typeof Electron, "app" | "ipcMain" | "session">;
 
@@ -26,8 +20,6 @@ export async function startShell(
   handlers: Handlers,
   showFirst: () => Promise<void>,
 ): Promise<void> {
-  // macOS activates an app that has a place in the Dock when it starts.
-  if (isQuiet({ app })) app.dock?.hide();
   prepareDataFolder(app.getPath("userData"));
   if (!app.requestSingleInstanceLock()) {
     app.quit();

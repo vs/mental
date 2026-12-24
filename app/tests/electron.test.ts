@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Electron from "electron";
 import { expect, onTestFinished, test } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
-import { endApp, launchApp, runSecondCopy } from "./support/launch.ts";
+import { endApp, launchApp, runToEnd } from "./support/launch.ts";
 import { untilTold } from "./support/until-told.ts";
 
 /** The data of an app whose workspace Services was open last. */
@@ -138,7 +138,7 @@ test("the page lists, reads and follows files through the bridge", async () => {
   expect(layout, "the page's policy allows the source's styles").toBe("flex");
 }, 30_000);
 
-test("Manage Workspaces is a second window that takes no focus", async () => {
+test("Manage Workspaces is a second window", async () => {
   const { fixture, dataFolder, store, id } = await openServices();
   await store.link(id, fixture.shared);
   await store.link(id, fixture.svcLive);
@@ -160,9 +160,11 @@ test("Manage Workspaces is a second window that takes no focus", async () => {
   await mark("svc-live").click();
   await focused("svc-live").waitFor();
   expect(app.windows()).toHaveLength(2);
-  expect(await app.evaluate(windowsShown)).toEqual({
-    focused: false,
-    onSmallest: [true, true],
+  const onOwnDisplay = process.platform === "linux";
+  expect(await app.evaluate(shown)).toEqual({
+    windows: [onOwnDisplay, onOwnDisplay],
+    focused: onOwnDisplay ? expect.any(Boolean) : false,
+    inDock: false,
   });
 
   await manage.getByRole("button", { name: "Rename", exact: true }).click();
@@ -185,15 +187,11 @@ test("Manage Workspaces is a second window that takes no focus", async () => {
   await expect.poll(() => app.windows()).toEqual([await reopened]);
 }, 30_000);
 
-function windowsShown({ BrowserWindow, screen }: typeof Electron) {
-  const area = ({ size }: Electron.Display) => size.width * size.height;
-  const smallest = Math.min(...screen.getAllDisplays().map(area));
+function shown({ app, BrowserWindow }: typeof Electron) {
   return {
+    windows: BrowserWindow.getAllWindows().map((window) => window.isVisible()),
     focused: BrowserWindow.getFocusedWindow() !== null,
-    onSmallest: BrowserWindow.getAllWindows().map(
-      (window) =>
-        area(screen.getDisplayMatching(window.getBounds())) === smallest,
-    ),
+    inDock: app.dock?.isVisible() ?? false,
   };
 }
 
@@ -203,9 +201,24 @@ test("a second copy on the same data ends, and the first stays", async () => {
   const dataFolder = join(fixture.root, "data");
   const app = await launchApp(dataFolder);
   const window = await app.firstWindow();
-  expect(await runSecondCopy(app, dataFolder)).toBe(0);
+  expect(await runToEnd(dataFolder)).toMatchObject({ code: 0 });
   expect(app.windows()).toEqual([window]);
   expect(await window.title()).toBe("Manage Workspaces");
+}, 30_000);
+
+test("a windowless app that can't start says why and fails", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const dataFolder = join(fixture.root, "data");
+  // Electron's crash handler keeps its own files there, before the app starts.
+  await mkdir(join(dataFolder, "Crashpad"), { recursive: true });
+  await chmod(dataFolder, 0o500);
+  onTestFinished(() => chmod(dataFolder, 0o700));
+  const { code, errors } = await runToEnd(dataFolder, ["--windowless"]);
+  expect(errors).toContain(
+    `Mental can't start\nThe app's data folder ${dataFolder} can't be written`,
+  );
+  expect(code).toBe(1);
 }, 30_000);
 
 test("an app that hangs is ended", async () => {

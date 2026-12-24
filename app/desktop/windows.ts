@@ -3,12 +3,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type * as Electron from "electron";
 import type { EventName, Payload, RequestName } from "../host/contract.ts";
+import { Failure } from "./failure.ts";
 import type { PageName, Windows } from "./handlers.ts";
 
-type WindowParts = Pick<
-  typeof Electron,
-  "app" | "BrowserWindow" | "dialog" | "screen"
->;
+type WindowParts = Pick<typeof Electron, "app" | "BrowserWindow" | "dialog">;
 
 interface Size {
   width: number;
@@ -60,9 +58,8 @@ const buttonsInTopRow = {
 } as const;
 
 /**
- * The app's windows, at most one for each page. Started with `--without-focus`,
- * as tests do, the app never takes the focus from another app and opens its
- * windows on the smallest display.
+ * The app's windows, at most one for each page. Started with `--windowless`, as
+ * tests do on macOS, the app has its windows but never shows them.
  */
 export class AppWindows implements Windows {
   readonly #electron: WindowParts;
@@ -107,6 +104,13 @@ export class AppWindows implements Windows {
   async pickFolder(): Promise<string | null> {
     const window = this.#open.get("manage");
     assert(window, "Only Manage Workspaces asks for a folder.");
+    if (isWindowless(this.#electron)) {
+      throw new Failure({
+        category: "unavailable",
+        message:
+          "The app can't ask for a folder without showing a window. Start it without --windowless.",
+      });
+    }
     const { filePaths } = await this.#electron.dialog.showOpenDialog(window, {
       properties: ["openDirectory"],
     });
@@ -142,12 +146,9 @@ export class AppWindows implements Windows {
   }
 
   #create(page: PageName): Electron.BrowserWindow {
-    const { BrowserWindow, screen } = this.#electron;
-    const quiet = isQuiet(this.#electron);
-    const { size } = pages[page];
-    const window = new BrowserWindow({
-      ...(quiet ? placeOnSmallest(screen.getAllDisplays(), size) : size),
-      show: !quiet,
+    const window = new this.#electron.BrowserWindow({
+      ...pages[page].size,
+      show: !isWindowless(this.#electron),
       ...(process.platform === "darwin" && buttonsInTopRow),
       webPreferences: {
         preload: join(import.meta.dirname, "preload.cjs"),
@@ -158,7 +159,6 @@ export class AppWindows implements Windows {
     });
     this.#open.set(page, window);
     window.once("close", () => this.#open.delete(page));
-    if (quiet) window.showInactive();
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-frame-navigate", (event) =>
       event.preventDefault(),
@@ -167,19 +167,16 @@ export class AppWindows implements Windows {
   }
 
   #bringToFront(window: Electron.BrowserWindow): void {
+    if (isWindowless(this.#electron)) return;
     if (window.isMinimized()) window.restore();
-    if (isQuiet(this.#electron)) {
-      window.showInactive();
-      return;
-    }
     window.show();
     // macOS keeps another app in front unless the focus is taken from it.
     this.#electron.app.focus({ steal: true });
   }
 }
 
-export function isQuiet({ app }: Pick<typeof Electron, "app">): boolean {
-  return app.commandLine.hasSwitch("without-focus");
+export function isWindowless({ app }: Pick<typeof Electron, "app">): boolean {
+  return app.commandLine.hasSwitch("windowless");
 }
 
 export function mayAsk(
@@ -199,22 +196,4 @@ export function filePath(url: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function placeOnSmallest(
-  displays: Electron.Display[],
-  wanted: Size,
-): Electron.Rectangle {
-  const area = ({ size }: Electron.Display) => size.width * size.height;
-  const { workArea } = displays.reduce((smallest, display) =>
-    area(display) < area(smallest) ? display : smallest,
-  );
-  const width = Math.min(wanted.width, workArea.width);
-  const height = Math.min(wanted.height, workArea.height);
-  return {
-    x: Math.round(workArea.x + (workArea.width - width) / 2),
-    y: Math.round(workArea.y + (workArea.height - height) / 2),
-    width,
-    height,
-  };
 }

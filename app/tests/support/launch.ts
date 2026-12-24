@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
+import { text } from "node:stream/consumers";
 import { _electron, type ElectronApplication } from "playwright";
 import { onTestFinished } from "vitest";
 
@@ -35,38 +37,48 @@ export async function launchApp(
   return app;
 }
 
-/** Starts the program of `first` once more, and gives the code it ends with. */
-export async function runSecondCopy(
-  first: ElectronApplication,
+/** Starts an app that ends by itself, and gives its code and what it printed. */
+export async function runToEnd(
   dataFolder: string,
-): Promise<number | null> {
+  switches: string[] = [],
+): Promise<{ code: number | null; errors: string }> {
   const args = await programArguments(dataFolder);
-  const second = spawn(first.process().spawnfile, args, { stdio: "ignore" });
-  onTestFinished(() => void second.kill("SIGKILL"));
-  const [code] = await once(second, "exit");
-  return code;
+  const electron: string = createRequire(import.meta.url)("electron");
+  const program = spawn(electron, [...args, ...switches], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  onTestFinished(() => void program.kill("SIGKILL"));
+  const [errors, [code]] = await Promise.all([
+    text(program.stderr),
+    once(program, "exit"),
+  ]);
+  return { code, errors };
 }
 
+/**
+ * On macOS a test shows nothing on the screen someone works at. On Linux the app
+ * gets a display of its own, so there it starts as it does for a user.
+ */
 async function programArguments(dataFolder: string): Promise<string[]> {
   const args = [
     join(import.meta.dirname, "../.."),
     `--user-data-dir=${dataFolder}`,
-    "--without-focus",
   ];
   if (process.platform === "darwin") {
     assert(
       process.env.ELECTRON_OVERRIDE_DIST_PATH,
       "Start Electron with the desktop project's global setup, which makes the copy that stays out of the Dock.",
     );
+    args.push("--windowless");
+    // After a killed app, macOS offers to open its windows again in a dialog.
+    args.push("-ApplePersistenceIgnoreState", "YES");
   }
   if (process.platform === "linux") {
     // Electron's sandbox needs a helper program owned by root on Linux.
     args.push("--no-sandbox");
-    if (process.env.DISPLAY === undefined) {
-      const display = await openVirtualDisplay();
-      onTestFinished(display.close);
-      args.push(`--display=${display.name}`);
-    }
+    const display = await openVirtualDisplay();
+    onTestFinished(display.close);
+    args.push("--ozone-platform=x11", `--display=${display.name}`);
   }
   return args;
 }
@@ -101,9 +113,7 @@ export async function endApp(
   }
   if (program.exitCode === 0) return;
   const how = program.signalCode ?? `code ${program.exitCode}`;
-  throw new Error(
-    `The app ended with ${how} instead of quitting. On macOS a crash leaves a report in ~/Library/Logs/DiagnosticReports.${refusal}`,
-  );
+  throw new Error(`The app ended with ${how} instead of quitting.${refusal}`);
 }
 
 async function openVirtualDisplay() {
