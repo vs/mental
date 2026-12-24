@@ -53,6 +53,7 @@ export async function runTrusted(
       timeoutMs,
       largestBytes: LARGEST_OUTPUT_BYTES,
       env,
+      repository: repository.id,
     }),
   }));
   return result;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -20,10 +20,12 @@ interface RunOptions {
   largestBytes?: number;
   /** All of the program's environment; the app's own when it's left out. */
   env?: NodeJS.ProcessEnv;
+  /** The ID of the repository it runs for, and ends with. */
+  repository?: string;
 }
 
 /** Each program that runs leads a process group, which has its ID. */
-const groups = new Set<number>();
+const groups = new Map<number, string | undefined>();
 
 /**
  * Runs a program to its end. Every process it started ends with it, except one
@@ -38,9 +40,13 @@ export async function run(
     ...options
   }: RunOptions,
 ): Promise<RunResult> {
-  const { child, pid } = await start(program, args, options);
-  groups.add(pid);
-  child.once("exit", () => endGroup(pid));
+  const { child, pid } = await start(program, options, () =>
+    spawn(program, args, {
+      ...options,
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+  );
   let excess: string | undefined;
   const endFor = (reason: string) => {
     excess = reason;
@@ -80,22 +86,30 @@ export async function run(
 
 /** Ends every program that still runs, with the processes it started. */
 export function endPrograms(): void {
-  for (const pid of groups) endGroup(pid);
+  for (const pid of groups.keys()) endGroup(pid);
 }
 
-async function start(
+/** Ends those that run for a repository, as `endPrograms` does. */
+export function endProgramsOf(repository: string): void {
+  for (const [pid, runsFor] of groups) {
+    if (runsFor === repository) endGroup(pid);
+  }
+}
+
+async function start<C extends ChildProcess>(
   program: string,
-  args: string[],
-  options: Pick<RunOptions, "cwd" | "env">,
-) {
+  options: Pick<RunOptions, "cwd" | "repository">,
+  begin: () => C,
+): Promise<{ child: C; pid: number }> {
   try {
-    const child = spawn(program, args, {
-      ...options,
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    await once(child, "spawn");
+    const child = begin();
     const { pid } = child;
+    if (pid !== undefined) {
+      // At once: what ends programs can come before the "spawn" event.
+      groups.set(pid, options.repository);
+      child.once("exit", () => endGroup(pid));
+    }
+    await once(child, "spawn");
     assert(pid !== undefined, "A program that started has an ID.");
     return { child, pid };
   } catch (error) {

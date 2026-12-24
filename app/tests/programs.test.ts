@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   askShellForPath,
   endPrograms,
+  endProgramsOf,
   run,
   userPath,
 } from "../desktop/programs.ts";
@@ -176,6 +177,32 @@ test("quitting ends every program that runs", async () => {
   await expectEnded(...pids);
   for (const { status } of await ended) expect(status).toBe("rejected");
   expect(() => endPrograms()).not.toThrow();
+});
+
+test("a program ends even in the moment it starts", async () => {
+  const started = sh("sleep 60");
+  endPrograms();
+  await expect(started).rejects.toMatchObject({
+    message: expect.stringContaining("SIGKILL"),
+  });
+});
+
+test("the programs of one repository end without those of another", async () => {
+  const start = (repository: string) =>
+    run("/bin/sh", ["-c", `echo $$ > ${repository}; sleep 60`], {
+      cwd: folder,
+      timeoutMs: 10_000,
+      repository,
+    });
+  const ended = Promise.allSettled([start("one"), start("other")]);
+  const [one] = await pidsIn("one", 1);
+  const [other] = await pidsIn("other", 1);
+  endProgramsOf("one");
+  await expectEnded(one as number);
+  expect(() => process.kill(other as number, 0)).not.toThrow();
+  endProgramsOf("other");
+  await expectEnded(other as number);
+  await ended;
 });
 
 const fallback = ["/opt/homebrew/bin", "/usr/local/bin"].concat(

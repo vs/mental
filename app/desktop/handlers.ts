@@ -15,6 +15,7 @@ import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { awaitWatches, watchRepository } from "./files/watch.ts";
 import { librariesOf, libraryFile } from "./libraries/index.ts";
 import { answerWithin } from "./limit.ts";
+import { endProgramsOf } from "./programs.ts";
 import { linksOf } from "./repository-links.ts";
 import type { LinkedRepository } from "./trust.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
@@ -122,7 +123,10 @@ function openFirst(
   });
 }
 
-/** Tells every window of a change, and follows no folder that is gone. */
+/**
+ * Tells every window of a change. A folder that is gone is followed no more, and
+ * what runs there ends.
+ */
 function changeTeller(windows: Windows, followed: Followed) {
   function changed({
     unlinked = [],
@@ -130,6 +134,7 @@ function changeTeller(windows: Windows, followed: Followed) {
   }: Partial<Payload<"workspace.changed">> = {}): void {
     for (const repository of [...unlinked, ...located]) {
       followed.stop(repository);
+      endProgramsOf(repository);
     }
     windows.send("workspace.changed", { unlinked, located });
   }
