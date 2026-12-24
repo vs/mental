@@ -244,7 +244,7 @@ function EmptyPage({ hasFolders }: { hasFolders: boolean }) {
       <p>
         {hasFolders
           ? "Choose a file in the sidebar to read its source."
-          : "Link a folder at the bottom of the sidebar to browse its files."}
+          : "Link a folder from the sidebar to browse its files."}
       </p>
     </div>
   );

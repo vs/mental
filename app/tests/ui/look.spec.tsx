@@ -336,7 +336,12 @@ test("a workspace with no folder says how to link one", async () => {
       })}
     />,
   );
-  await expect.element(page.getByText(/^Link a folder at/)).toBeVisible();
+  const how = page.getByText(
+    "Link a folder from the sidebar to browse its files.",
+  );
+  await expect.element(how).toBeVisible();
+  await sidebar.click();
+  await expect.element(how).toBeVisible();
   await expect
     .element(page.getByText(/^Choose a file/))
     .not.toBeInTheDocument();
