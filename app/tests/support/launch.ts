@@ -40,11 +40,11 @@ export async function launchApp(
 /** Starts an app that ends by itself, and gives its code and what it printed. */
 export async function runToEnd(
   dataFolder: string,
-  switches: string[] = [],
+  app?: string,
 ): Promise<{ code: number | null; errors: string }> {
-  const args = await programArguments(dataFolder);
+  const args = await programArguments(dataFolder, app);
   const electron: string = createRequire(import.meta.url)("electron");
-  const program = spawn(electron, [...args, ...switches], {
+  const program = spawn(electron, args, {
     stdio: ["ignore", "ignore", "pipe"],
   });
   onTestFinished(() => void program.kill("SIGKILL"));
@@ -59,9 +59,14 @@ export async function runToEnd(
  * On macOS a test shows nothing on the screen someone works at. On Linux the app
  * gets a display of its own, so there it starts as it does for a user.
  */
-async function programArguments(dataFolder: string): Promise<string[]> {
+async function programArguments(
+  dataFolder: string,
+  app = join(import.meta.dirname, "../.."),
+): Promise<string[]> {
   const args = [
-    join(import.meta.dirname, "../.."),
+    "--require",
+    join(import.meta.dirname, "without-dialogs.ts"),
+    app,
     `--user-data-dir=${dataFolder}`,
   ];
   if (process.platform === "darwin") {

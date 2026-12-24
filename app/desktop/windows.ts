@@ -175,7 +175,7 @@ export class AppWindows implements Windows {
   }
 }
 
-export function isWindowless({ app }: Pick<typeof Electron, "app">): boolean {
+function isWindowless({ app }: Pick<typeof Electron, "app">): boolean {
   return app.commandLine.hasSwitch("windowless");
 }
 

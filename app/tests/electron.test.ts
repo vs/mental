@@ -206,7 +206,7 @@ test("a second copy on the same data ends, and the first stays", async () => {
   expect(await window.title()).toBe("Manage Workspaces");
 }, 30_000);
 
-test("a windowless app that can't start says why and fails", async () => {
+test("an app that can't start says why on stderr and fails", async () => {
   const fixture = await makeFixture();
   onTestFinished(() => fixture.remove());
   const dataFolder = join(fixture.root, "data");
@@ -214,10 +214,22 @@ test("a windowless app that can't start says why and fails", async () => {
   await mkdir(join(dataFolder, "Crashpad"), { recursive: true });
   await chmod(dataFolder, 0o500);
   onTestFinished(() => chmod(dataFolder, 0o700));
-  const { code, errors } = await runToEnd(dataFolder, ["--windowless"]);
+  const { code, errors } = await runToEnd(dataFolder);
   expect(errors).toContain(
     `Mental can't start\nThe app's data folder ${dataFolder} can't be written`,
   );
+  expect(code).toBe(1);
+}, 30_000);
+
+test("an app that throws while it loads says why on stderr and fails", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const broken = join(fixture.root, "broken");
+  await mkdir(broken);
+  await writeFile(join(broken, "package.json"), '{ "main": "main.js" }');
+  await writeFile(join(broken, "main.js"), 'throw new Error("half an edit");');
+  const { code, errors } = await runToEnd(join(fixture.root, "data"), broken);
+  expect(errors).toContain("Error: half an edit");
   expect(code).toBe(1);
 }, 30_000);
 

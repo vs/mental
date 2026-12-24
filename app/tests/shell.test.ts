@@ -13,14 +13,7 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
-import {
-  afterEach,
-  beforeEach,
-  expect,
-  onTestFinished,
-  test,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Failure } from "../desktop/failure.ts";
 import type { PageName } from "../desktop/handlers.ts";
 import { startShell } from "../desktop/shell.ts";
@@ -96,7 +89,6 @@ function standInElectron(dataFolder: string) {
     session: standInSession(kept),
     ipcMain,
     dialog,
-    crashReporter: { start: vi.fn() },
   };
   const call = (name: string, ...values: unknown[]) => kept[name]?.(...values);
   return { parts, windows, call };
@@ -494,13 +486,6 @@ test.each([
 );
 
 function startWindowless() {
-  const before = process.listeners("uncaughtException");
-  onTestFinished(() => {
-    for (const listener of process.listeners("uncaughtException")) {
-      if (!before.includes(listener))
-        process.off("uncaughtException", listener);
-    }
-  });
   electron.parts.app.commandLine.hasSwitch.mockImplementation(
     (name) => name === "windowless",
   );
@@ -532,51 +517,6 @@ test("a windowless app refuses to ask for a folder", async () => {
   const link = await linkingTo(given);
   await expect(link()).rejects.toThrow("Start it without --windowless");
   expect(electron.parts.dialog.showOpenDialog).not.toHaveBeenCalled();
-});
-
-/** What the program prints on stderr until the test ends. */
-function errorsPrinted() {
-  const printed = vi.spyOn(console, "error").mockReturnValue();
-  onTestFinished(() => printed.mockRestore());
-  return printed;
-}
-
-test("a windowless app that can't start says why on stderr and exits", async () => {
-  startWindowless();
-  const printed = errorsPrinted();
-  await runMain(Promise.reject(new Error("no page")));
-  await vi.waitFor(() =>
-    expect(electron.parts.app.exit).toHaveBeenCalledWith(1),
-  );
-  expect(printed).toHaveBeenCalledExactlyOnceWith(
-    "Mental can't start\nError: no page\nStart the app again; if it fails again, reinstall it.",
-  );
-  expect(electron.parts.dialog.showErrorBox).not.toHaveBeenCalled();
-});
-
-test("a windowless app ends on an error nobody caught, without a dialog", async () => {
-  startWindowless();
-  const printed = errorsPrinted();
-  const before = process.listeners("uncaughtException");
-  await runMain(Promise.resolve());
-  const [listener] = process
-    .listeners("uncaughtException")
-    .filter((each) => !before.includes(each));
-  const error = new Error("a mistake");
-  listener?.(error, "uncaughtException");
-  expect(printed).toHaveBeenCalledExactlyOnceWith(error);
-  expect(electron.parts.app.exit).toHaveBeenCalledWith(1);
-  expect(electron.parts.crashReporter.start).toHaveBeenCalledWith({
-    uploadToServer: false,
-    ignoreSystemCrashHandler: true,
-  });
-});
-
-test("a normal start leaves errors and crashes to the system's dialogs", async () => {
-  const before = process.listeners("uncaughtException");
-  await runMain(Promise.resolve());
-  expect(process.listeners("uncaughtException")).toEqual(before);
-  expect(electron.parts.crashReporter.start).not.toHaveBeenCalled();
 });
 
 test("a second copy started before the window exists changes nothing", async () => {
