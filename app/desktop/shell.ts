@@ -1,8 +1,10 @@
+import { accessSync, constants, mkdirSync } from "node:fs";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type * as Electron from "electron";
 import type { Handlers } from "../host/contract.ts";
 import { dispatch } from "./dispatch.ts";
+import { Failure } from "./failure.ts";
 
 export type ElectronParts = Pick<
   typeof Electron,
@@ -20,6 +22,7 @@ export async function startShell(
   { app, BrowserWindow, ipcMain, session }: ElectronParts,
   handlers: Handlers,
 ): Promise<void> {
+  prepareDataFolder(app.getPath("userData"));
   if (!app.requestSingleInstanceLock()) {
     app.quit();
     return;
@@ -62,6 +65,19 @@ export async function startShell(
   await window.loadFile(page).catch((error: unknown) => {
     if (!closing) throw error;
   });
+}
+
+/** Electron refuses its lock without a reason in a folder it can't write. */
+function prepareDataFolder(folder: string): void {
+  try {
+    mkdirSync(folder, { recursive: true });
+    accessSync(folder, constants.W_OK | constants.X_OK);
+  } catch (error) {
+    throw new Failure({
+      category: "unavailable",
+      message: `The app's data folder ${folder} can't be written: ${error}. Make it a folder you can write to, then start the app again.`,
+    });
+  }
 }
 
 /** Leaves the page the app's own files, and no permission. */

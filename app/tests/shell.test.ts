@@ -1,8 +1,18 @@
 import { EventEmitter } from "node:events";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Failure } from "../desktop/failure.ts";
 import { type ElectronParts, startShell } from "../desktop/shell.ts";
 import { workspaceHandlers } from "../desktop/workspaces.ts";
 import type { Handlers, Host, HostError } from "../host/contract.ts";
@@ -15,10 +25,10 @@ type Options = Electron.BrowserWindowConstructorOptions;
 type Listener = (...values: unknown[]) => unknown;
 
 /** Electron as far as the app uses it: it keeps what it is given. */
-function standInElectron() {
+function standInElectron(dataFolder: string) {
   const app = Object.assign(new EventEmitter(), {
     whenReady: vi.fn(async () => {}),
-    getPath: vi.fn(() => "/data"),
+    getPath: vi.fn(() => dataFolder),
     quit: vi.fn(),
     exit: vi.fn(),
     requestSingleInstanceLock: vi.fn(() => true),
@@ -90,13 +100,16 @@ const handlers = Object.fromEntries(
 ) as unknown as Handlers;
 
 let electron: ReturnType<typeof standInElectron>;
+let root: string;
 
-beforeEach(() => {
-  electron = standInElectron();
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "mental-shell-"));
+  electron = standInElectron(root);
   vi.resetModules();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await rm(root, { recursive: true });
   vi.doUnmock("electron");
   vi.doUnmock("../desktop/shell.ts");
 });
@@ -208,6 +221,43 @@ test("closing the last window quits", async () => {
   expect(electron.parts.app.quit).not.toHaveBeenCalled();
   electron.parts.app.emit("window-all-closed");
   expect(electron.parts.app.quit).toHaveBeenCalledOnce();
+});
+
+test("a data folder that doesn't exist yet is created", async () => {
+  const folder = join(root, "not/yet");
+  electron.parts.app.getPath.mockReturnValue(folder);
+  await start();
+  expect(electron.parts.app.getPath).toHaveBeenCalledWith("userData");
+  expect(await readdir(folder)).toEqual([]);
+  expect(electron.windows).toHaveLength(1);
+});
+
+test("a data folder in use is left as it is", async () => {
+  await writeFile(join(root, "kept"), "kept");
+  await start();
+  expect(await readdir(root)).toEqual(["kept"]);
+  expect(electron.windows).toHaveLength(1);
+});
+
+test.each([
+  ["is a file", (path: string) => writeFile(path, "")],
+  [
+    "can't be written",
+    (path: string) => mkdir(path).then(() => chmod(path, 0o500)),
+  ],
+])("a data folder that %s stops the start", async (_, prepare) => {
+  const { app } = electron.parts;
+  const folder = join(root, "data");
+  await prepare(folder);
+  app.getPath.mockReturnValue(folder);
+  const failure = await start().catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(Failure);
+  expect((failure as Failure).message).toMatch(
+    `The app's data folder ${folder} can't be written: `,
+  );
+  expect((failure as Failure).message).toMatch(/Make it a folder .* again\.$/);
+  expect(app.requestSingleInstanceLock).not.toHaveBeenCalled();
+  expect(electron.windows).toEqual([]);
 });
 
 test("a second copy quits before it opens a window or answers", async () => {
@@ -342,10 +392,25 @@ test("the program answers from its data folder and the folder picked", async () 
 
 test("a program that can't start says why and exits", async () => {
   await runMain(Promise.reject(new Error("no page")));
+  await expectBox(
+    "Error: no page\nStart the app again; if it fails again, reinstall it.",
+  );
+});
+
+test("a failure that says how to fix it is shown as it is", async () => {
+  const { Failure } = await import("../desktop/failure.ts");
+  const message = "No access. Allow it.";
+  await runMain(
+    Promise.reject(new Failure({ category: "unavailable", message })),
+  );
+  await expectBox(message);
+});
+
+async function expectBox(shown: string) {
   await vi.waitFor(() => expect(electron.parts.app.exit).toHaveBeenCalled());
   expect(electron.parts.dialog.showErrorBox).toHaveBeenCalledWith(
     "Mental can't start",
-    expect.stringContaining("no page"),
+    shown,
   );
   expect(electron.parts.app.exit).toHaveBeenCalledWith(1);
-});
+}

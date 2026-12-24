@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
+import { Failure } from "./failure.ts";
 import { startShell } from "./shell.ts";
 import { WorkspaceStore, workspaceHandlers } from "./workspaces.ts";
 
@@ -18,7 +19,9 @@ startShell(
 ).catch((error: unknown) => {
   dialog.showErrorBox(
     "Mental can't start",
-    `${error}\nStart the app again; if it fails again, reinstall it.`,
+    error instanceof Failure
+      ? error.message
+      : `${error}\nStart the app again; if it fails again, reinstall it.`,
   );
   app.exit(1);
 });
