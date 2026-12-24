@@ -1,19 +1,21 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { setTimeout as wait } from "node:timers/promises";
+import { promisify } from "node:util";
 import { _electron, type ElectronApplication } from "playwright";
 import { onTestFinished } from "vitest";
 
 const LAUNCH_LIMIT_MS = 20_000;
 /** With the whole suite running, a healthy app took up to 8 s to quit. */
 const QUIT_LIMIT_MS = 20_000;
+const SAMPLE_LIMIT_MS = 10_000;
 const KEPT_REPORTS = 5;
 
 /** The app's process, with what a failed test tells about it. */
@@ -47,7 +49,10 @@ export async function launchApp(
     });
     const running = follow(app.process(), dataFolder);
     started = running;
-    onTestFinished(() => endApp(app, running), QUIT_LIMIT_MS + 5_000);
+    onTestFinished(
+      () => endApp(app, running),
+      QUIT_LIMIT_MS + SAMPLE_LIMIT_MS + 5_000,
+    );
     await app.firstWindow({ timeout: LAUNCH_LIMIT_MS });
     return app;
   } catch (error) {
@@ -115,8 +120,7 @@ async function keepReports(folder: string): Promise<string[]> {
   const files = await readdir(folder, { recursive: true }).catch(() => []);
   const reports = files.filter((name) => name.endsWith(".dmp"));
   if (reports.length === 0) return [];
-  const kept = join(tmpdir(), "mental-crash-reports");
-  await mkdir(kept, { recursive: true });
+  const kept = await keptFolder();
   const copies: string[] = [];
   for (const file of reports) {
     const copy = join(kept, basename(file));
@@ -125,6 +129,28 @@ async function keepReports(folder: string): Promise<string[]> {
   }
   await keepNewest(kept);
   return copies;
+}
+
+/** Keeps what the program's threads do now, which only macOS can tell. */
+async function sampleOf({ pid }: ChildProcess): Promise<string> {
+  if (process.platform !== "darwin") return "";
+  try {
+    const file = join(await keptFolder(), `sample-${pid}-${Date.now()}.txt`);
+    const args = [String(pid), "1", "-file", file];
+    await promisify(execFile)("/usr/bin/sample", args, {
+      timeout: SAMPLE_LIMIT_MS,
+    });
+    await keepNewest(dirname(file));
+    return `What it did then is kept as ${file}. `;
+  } catch (error) {
+    return `What it did then is unknown: ${error}. `;
+  }
+}
+
+async function keptFolder(): Promise<string> {
+  const kept = join(tmpdir(), "mental-crash-reports");
+  await mkdir(kept, { recursive: true });
+  return kept;
 }
 
 async function keepNewest(folder: string): Promise<void> {
@@ -209,8 +235,11 @@ async function close(
   if (program.exitCode !== null || program.signalCode !== null) return;
   let refusal = "";
   const ended = once(program, "exit");
-  const limit = setTimeout(() => {
+  let stack = Promise.resolve("");
+  const limit = setTimeout(async () => {
     settled.add(program);
+    stack = sampleOf(program);
+    await stack;
     program.kill("SIGKILL");
   }, limitMs);
   app.close().catch((error: unknown) => {
@@ -221,7 +250,7 @@ async function close(
   if (settled.has(program)) {
     const traces = await tracesOf(started.dataFolder, started.errors());
     throw new Error(
-      `${refusal}The app didn't quit within ${limitMs} ms and was killed. Find what keeps it from quitting. ${traces}`,
+      `${refusal}The app didn't quit within ${limitMs} ms and was killed. Find what keeps it from quitting. ${await stack}${traces}`,
     );
   }
 }

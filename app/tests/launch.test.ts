@@ -129,9 +129,15 @@ test("an app that quits by itself is fine", async () => {
 test("an app that doesn't quit in time is killed and fails its test once", async () => {
   const hanging = await started('console.error("still here")');
   const app = closing(() => {});
-  await expect(endApp(app, hanging, 100)).rejects.toThrow(
-    /didn't quit within 100 ms.*still here/s,
-  );
+  const error = await endApp(app, hanging, 100).catch((error) => error);
+  expect(error.message).toMatch(/didn't quit within 100 ms.*still here/s);
+  if (process.platform === "darwin") {
+    const [stack] = await readdir(kept());
+    expect(error.message).toContain(`kept as ${join(kept(), String(stack))}.`);
+    expect(await readFile(join(kept(), String(stack)), "utf8")).toContain(
+      "Call graph",
+    );
+  }
   expect(hanging.program.signalCode).toBe("SIGKILL");
   await endApp(app, hanging);
 });
