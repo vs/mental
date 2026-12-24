@@ -1,5 +1,12 @@
-import { realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { lstat, realpath } from "node:fs/promises";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { Failure, isMissing } from "./failure.ts";
 
 /** The folders the page may read in, and nothing outside them. */
@@ -11,10 +18,13 @@ export class Access {
     this.#roots.add(root);
   }
 
-  /** Gives the canonical path, also of a file that's missing. */
+  /**
+   * Gives the canonical path, also of a file that's missing. A `..` takes back
+   * the part before it, even a link, and a link that leads nowhere is refused.
+   */
   async check(path: string): Promise<string> {
     if (isAbsolute(path)) {
-      const canonical = await canonicalPath(path);
+      const canonical = await canonicalPath(resolve(path));
       for (const root of this.#roots) {
         if (isInside(root, canonical)) return canonical;
       }
@@ -30,14 +40,31 @@ async function canonicalPath(path: string): Promise<string> {
   try {
     return await realpath(path);
   } catch (error) {
-    if (isMissing(error)) {
-      return join(await canonicalPath(dirname(path)), basename(path));
-    }
+    if (!isMissing(error)) throw unopened(path, error);
+  }
+  if (await isLink(path)) {
     throw new Failure({
-      category: "unavailable",
-      message: `${path} can't be opened: ${error}. Make every folder and link on its way one you can open, then try again.`,
+      category: "not-found",
+      message: `${path} is a link to something that doesn't exist, so there is nothing to open. Put back what it leads to, or correct the link.`,
     });
   }
+  return join(await canonicalPath(dirname(path)), basename(path));
+}
+
+async function isLink(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isSymbolicLink();
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw unopened(path, error);
+  }
+}
+
+function unopened(path: string, error: unknown): Failure {
+  return new Failure({
+    category: "unavailable",
+    message: `${path} can't be opened: ${error}. Make every folder and link on its way one you can open, then try again.`,
+  });
 }
 
 function isInside(root: string, path: string): boolean {

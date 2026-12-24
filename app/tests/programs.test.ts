@@ -184,6 +184,7 @@ test.each([
 test.each([
   ["hangs", "sleep 60"],
   ["fails", "echo broken >&2; exit 1"],
+  ["prints a PATH, then fails", `${asShell}; eval "$last"; exit 1`],
   ["prints no PATH", "echo hello"],
 ])("a login shell that %s gives the usual folders", async (_, body) => {
   vi.stubEnv("SHELL", await standIn(join(folder, "shell"), body));

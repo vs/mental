@@ -800,7 +800,48 @@ test("no path made of parts leaves an allowed folder", async () => {
       expect(`${passed}/`.startsWith(`${folder}/`)).toBe(true);
       expect(await realpath(passed).catch(() => passed)).toBe(passed);
     }),
+    { examples: [[["work", "..", "a", "out"]]] },
   );
+});
+
+test("a missing folder on the way hides no link that leaves", async () => {
+  await symlink(join(fixture.shared, "pyproject.toml"), join(folder, "link"));
+  const access = new Access();
+  access.allow(folder);
+  await expect(access.check(`${folder}/missing/../link`)).rejects.toMatchObject(
+    { category: "validation" },
+  );
+});
+
+test.each(["dangling", "dangling/below"])(
+  "a link that leads nowhere is refused: %s",
+  async (path) => {
+    await symlink(join(fixture.root, "later"), join(folder, "dangling"));
+    const access = new Access();
+    access.allow(folder);
+    await expect(access.check(join(folder, path))).rejects.toMatchObject({
+      category: "not-found",
+      message: expect.stringContaining(join(folder, "dangling")),
+    });
+  },
+);
+
+test("an error in looking for a link isn't taken for none", async () => {
+  const access = new Access();
+  access.allow(folder);
+  vi.mocked(lstat).mockRejectedValueOnce(systemError("EIO"));
+  await expect(access.check(join(folder, "gone"))).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining("EIO"),
+  });
+});
+
+test("a relative path is refused, also where it leads into an allowed folder", async () => {
+  const access = new Access();
+  access.allow(await realpath("."));
+  await expect(access.check("package.json")).rejects.toMatchObject({
+    category: "validation",
+  });
 });
 
 test("a request reaches the files of its own repository only", async () => {
