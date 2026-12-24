@@ -583,6 +583,102 @@ test("only files in the libraries' own folders open", async () => {
   expect(await read(file)).toMatchObject(outside);
 });
 
+/** Makes a home folder with a secret in it, for the app and what it runs. */
+async function homeAt(home: string): Promise<string> {
+  await put(join(home, "secret"), "secret");
+  vi.stubEnv("HOME", home);
+  return home;
+}
+
+const takesInHome = (root: string) =>
+  `${root} takes in your whole home folder, so the app doesn't list it as a library. Keep the library in a folder of its own, and correct the path that leads to it.`;
+
+test.each<[string, (home: string) => string]>([
+  ["the home folder", (home) => home],
+  ["a folder around it", (home) => dirname(home)],
+  ["the top folder", () => "/"],
+  ["the volume macOS keeps it on", () => "/System/Volumes/Data"],
+  ["its path on that volume", (home) => `/System/Volumes/Data${home}`],
+])("a library at %s is a problem, and opens no file", async (_name, at) => {
+  const home = await homeAt(join(fixture.root, "users/me"));
+  await cargoLists(
+    toolCrate("wide", "two"),
+    { id: "wide", at: at(home), source: null },
+    { id: "two", at: registry("two") },
+  );
+  const { ask, read } = await trusted();
+  expect(await ask("libraries.list")).toMatchObject({
+    value: {
+      found: [{ name: "two" }, { name: "Rust" }],
+      problems: [
+        { message: `wide 1.0.0 isn't listed: ${takesInHome(at(home))}` },
+      ],
+    },
+  });
+  for (const path of [join(at(home), "secret"), join(home, "secret")]) {
+    expect(await read(path)).toMatchObject(outside);
+  }
+});
+
+test("a link can't pass the home folder off as a library", async () => {
+  const home = await homeAt(join(fixture.root, "users/me"));
+  const link = registry("link");
+  await mkdir(dirname(link), { recursive: true });
+  await symlink(home, link);
+  await rm(standard(), { recursive: true });
+  await symlink(dirname(home), standard());
+  await cargoLists(toolCrate("link"), { id: "link", at: link });
+  const { ask, read } = await trusted();
+  expect(await ask("libraries.list")).toMatchObject({
+    value: {
+      found: [],
+      problems: [
+        {
+          message: `Rust 1.99.0 isn't listed (and 1 more): ${takesInHome(dirname(home))}`,
+        },
+      ],
+    },
+  });
+  for (const path of [
+    join(link, "secret"),
+    join(standard(), "me/secret"),
+    join(home, "secret"),
+  ]) {
+    expect(await read(path)).not.toMatchObject({ ok: true });
+  }
+});
+
+test("libraries in the home folder and beside it are listed", async () => {
+  const home = await homeAt(join(fixture.root, "users/me"));
+  const crates = [join(home, "one"), `${home}-too/two`].map((at) => ({
+    id: basename(at),
+    at,
+    source: null,
+  }));
+  for (const { at } of crates) await put(join(at, "Cargo.toml"));
+  await cargoLists(toolCrate("one", "two"), ...crates);
+  expect(await libraries()).toMatchObject({
+    found: [{ files: ["Cargo.toml"] }, { files: ["Cargo.toml"] }, {}],
+    problems: [],
+  });
+});
+
+test("a workspace may take in the home folder, and its own package not", async () => {
+  await homeAt(fixture.root);
+  const crates = [
+    toolCrate("base", "around"),
+    { id: "base", at: fixture.base, source: null, member: true },
+    { id: "around", at: fixture.root, source: null, member: true },
+  ];
+  await cargoSays(JSON.stringify(metadataOf(crates, fixture.root)));
+  expect(await libraries()).toMatchObject({
+    found: [{ name: "base" }, { name: "Rust" }],
+    problems: [
+      { message: `around 1.0.0 isn't listed: ${takesInHome(fixture.root)}` },
+    ],
+  });
+});
+
 test("a problem of one language doesn't hold back the other's files", async () => {
   await put(join(fixture.tool, "pyproject.toml"));
   await put(join(fixture.tool, ".venv/pyvenv.cfg/not-a-file"));

@@ -1,4 +1,5 @@
 import { lstat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { Library, Repository } from "../../host/contract.ts";
@@ -64,6 +65,9 @@ const cargoMetadataText = jsonText.pipe(
 
 type CargoMetadata = z.infer<typeof cargoMetadataText>;
 
+/** Where macOS keeps `/Users`, which can be reached by both paths. */
+const DATA_VOLUME = "/System/Volumes/Data";
+
 interface Source
   extends Pick<Library, "name" | "version" | "direct" | "standard" | "root"> {
   /** Whether it's used from its own folder. */
@@ -79,14 +83,18 @@ export async function rustLibraries(
 ): Promise<LanguageLibraries> {
   const { sources, unlisted, problems } = await sourcesOf(repository);
   const listed = await Promise.all(
-    sources.map(({ local, ...source }) =>
-      unlisted.unlessFailed(`${source.name} ${source.version}`, async () => ({
-        ...source,
-        files: local
-          ? await listFiles({ path: source.root }, LIST_LIMIT_MS, signal)
-          : await filesIn(source.root, [".git"], signal),
-        localPath: local ? source.root : null,
-      })),
+    sources.map((source) =>
+      unlisted.unlessFailed(nameOf(source), async () => {
+        const { local, ...library } = source;
+        const { root } = library;
+        return {
+          ...library,
+          files: local
+            ? await listFiles({ path: root }, LIST_LIMIT_MS, signal)
+            : await filesIn(root, [".git"], signal),
+          localPath: local ? root : null,
+        };
+      }),
     ),
   );
   return {
@@ -137,11 +145,19 @@ async function sourcesOf(repository: Repository): Promise<{
   unlisted: Unlisted;
   problems: Problem[];
 }> {
-  const unlisted = new Unlisted();
-  const crates = await cratesOf(repository, unlisted);
+  const crates = await cratesOf(repository);
   const standard = await standardLibraryOf(repository).catch(asFailure);
   const isFound = !(standard instanceof Failure);
-  const sources = isFound ? [...crates, standard] : crates;
+  const unlisted = new Unlisted();
+  const located = await Promise.all(
+    [...crates, ...(isFound ? [standard] : [])].map((source) =>
+      unlisted.unlessFailed(nameOf(source), async () => ({
+        ...source,
+        root: await libraryRoot(source.root),
+      })),
+    ),
+  );
+  const sources = located.filter((source) => source !== undefined);
   lastRoots.set(
     keyOf(repository),
     sources.map(({ root }) => root),
@@ -149,11 +165,32 @@ async function sourcesOf(repository: Repository): Promise<{
   return { sources, unlisted, problems: isFound ? [] : [standard] };
 }
 
+function nameOf({ name, version }: Source): string {
+  return `${name} ${version}`;
+}
+
+/**
+ * The canonical path of a library's folder. A repository's files name it, and
+ * every file in it opens, so the user's home folder is never all in one.
+ */
+async function libraryRoot(folder: string): Promise<string> {
+  const root = await standing(folder);
+  const home = await standing(homedir());
+  const paths = [home, join(DATA_VOLUME, home)];
+  if (!paths.some((path) => isInside(root, path))) return root;
+  throw new Failure({
+    category: "validation",
+    message: `${root} takes in your whole home folder, so the app doesn't list it as a library. Keep the library in a folder of its own, and correct the path that leads to it.`,
+  });
+}
+
+/** The path without links. One that leads to nothing stands as it is written. */
+async function standing(path: string): Promise<string> {
+  return (await canonicalPath(path)) ?? path;
+}
+
 /** What the packages in the repository's folder need, themselves left out. */
-async function cratesOf(
-  repository: Repository,
-  unlisted: Unlisted,
-): Promise<Source[]> {
+async function cratesOf(repository: Repository): Promise<Source[]> {
   const metadata = await cargoMetadata(repository);
   const { packages, workspace_members, resolve } = metadata;
   const folders = new Map(
@@ -171,24 +208,16 @@ async function cratesOf(
   const direct = new Set([...own].flatMap(needsOf));
   const needed = new Set(own);
   for (const id of needed) for (const need of needsOf(id)) needed.add(need);
-  const crates = await Promise.all(
-    packages
-      .filter(({ id }) => needed.has(id) && !own.has(id))
-      .map(({ id, name, version, source }) =>
-        unlisted.unlessFailed(`${name} ${version}`, async () => {
-          const folder = folders.get(id) as string;
-          return {
-            name,
-            version,
-            direct: direct.has(id),
-            standard: false,
-            local: source === null,
-            root: (await canonicalPath(folder)) ?? folder,
-          };
-        }),
-      ),
-  );
-  return crates.filter((crate) => crate !== undefined);
+  return packages
+    .filter(({ id }) => needed.has(id) && !own.has(id))
+    .map(({ id, name, version, source }) => ({
+      name,
+      version,
+      direct: direct.has(id),
+      standard: false,
+      local: source === null,
+      root: folders.get(id) as string,
+    }));
 }
 
 /** Neither downloads anything nor changes a file of the repository. */
