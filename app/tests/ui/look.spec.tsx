@@ -155,6 +155,27 @@ test.each([
   await expect.element(repositories).not.toBeInTheDocument();
 });
 
+test("the keyboard goes from the sidebar to the tabs, and then to the page", async () => {
+  await showOpenFiles();
+  const inOrder = [
+    button("New workspace"),
+    shownTab,
+    page.getByRole("textbox", { name: "Source of api.py" }),
+  ];
+  sidebar.element().focus();
+  await userEvent.tab();
+  await expect.element(button("shared")).toHaveFocus();
+  button("New workspace").element().focus();
+  for (const next of inOrder.slice(1)) {
+    await userEvent.tab();
+    await expect.element(next).toHaveFocus();
+  }
+  for (const before of inOrder.slice(0, -1).reverse()) {
+    await userEvent.tab({ shift: true });
+    await expect.element(before).toHaveFocus();
+  }
+});
+
 test("a sidebar that comes back is as it was left", async () => {
   await page.viewport(1280, 800);
   const names = Array.from({ length: 200 }, (_, index) => `f${index + 100}.py`);

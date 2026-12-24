@@ -1,7 +1,6 @@
 import { FileText } from "lucide-react";
 import {
   Activity,
-  type ReactNode,
   type Ref,
   type SubmitEvent,
   useCallback,
@@ -47,15 +46,7 @@ export function App({ host }: { host: Host }) {
 
   return (
     <div className="app" aria-busy={busy}>
-      <TopRow sidebar={workspace && sidebar}>
-        {workspace && !naming && (
-          <SourceTabs
-            files={files}
-            repositories={workspace.repositories}
-            focusAfterLast={besidePage}
-          />
-        )}
-      </TopRow>
+      <WindowCorner sidebar={workspace && sidebar} />
       {workspace && (
         <Activity mode={sidebar.shown ? "visible" : "hidden"}>
           <Sidebar
@@ -72,6 +63,15 @@ export function App({ host }: { host: Host }) {
           />
         </Activity>
       )}
+      <div className="top-row">
+        {workspace && !naming && (
+          <SourceTabs
+            files={files}
+            repositories={workspace.repositories}
+            focusAfterLast={besidePage}
+          />
+        )}
+      </div>
       <main>
         <Problems problems={problems} onRetry={retry} />
         {workspace && !naming && (
@@ -104,24 +104,20 @@ function useSidebar() {
   return { shown, whole, toggleButton, toggle };
 }
 
-/** In place of a title bar: the tabs, beside the window's own buttons. */
-function TopRow(props: {
+/** Where the window's own buttons are, in place of a title bar. */
+function WindowCorner(props: {
   sidebar: ReturnType<typeof useSidebar> | undefined;
-  children: ReactNode;
 }) {
-  const { sidebar, children } = props;
+  const { sidebar } = props;
   return (
-    <header className="top-row">
-      <div className="window-corner">
-        {sidebar && (
-          <SidebarToggle
-            buttonRef={sidebar.toggleButton}
-            shown={sidebar.shown}
-            onToggle={sidebar.toggle}
-          />
-        )}
-      </div>
-      {children}
+    <header className="top-row window-corner">
+      {sidebar && (
+        <SidebarToggle
+          buttonRef={sidebar.toggleButton}
+          shown={sidebar.shown}
+          onToggle={sidebar.toggle}
+        />
+      )}
     </header>
   );
 }

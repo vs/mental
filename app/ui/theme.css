@@ -132,7 +132,7 @@ input {
 
 /* The window has no title bar of its own: this row moves it. */
 .top-row {
-  grid-column: 1 / -1;
+  grid-row: 1;
   display: flex;
   min-width: 0;
   background:
@@ -147,8 +147,6 @@ input {
 }
 
 .window-corner {
-  flex: none;
-  display: flex;
   align-items: center;
   justify-content: end;
   padding-left: max(8px, var(--window-buttons));
@@ -286,6 +284,7 @@ input {
 }
 
 .sidebar {
+  grid-row: 2;
   display: flex;
   flex-direction: column;
   width: var(--sidebar-width);
@@ -570,12 +569,17 @@ input {
 }
 
 main {
-  grid-column: 2;
+  grid-row: 2;
+  grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   align-items: center;
   min-width: 0;
   overflow: auto;
+}
+
+.window-corner:has([aria-expanded="true"]) ~ main {
+  grid-column: 2;
 }
 
 .problem {
