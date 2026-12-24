@@ -1,6 +1,12 @@
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { Link, Links, Reply, Repository } from "../../host/contract.ts";
+import type {
+  HostError,
+  Link,
+  Links,
+  Reply,
+  Repository,
+} from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
 import {
   type LiveAnswers,
@@ -262,24 +268,48 @@ test("a search for links that fails can be tried again, and keeps the old", asyn
     .toHaveFocus();
 });
 
-test("a Rust repository says that its links wait for trust", async () => {
-  let trusted = false;
+test("an open Rust repository says that its links wait for trust", async () => {
+  let repository: Repository = { ...shared, languages: ["rust"] };
   const { host } = await showLinks(() => found([]), {
     "workspace.list": () =>
-      workspaceList([
-        {
-          ...services,
-          repositories: [{ ...shared, languages: ["rust"], trusted }],
-        },
-      ]),
+      workspaceList([{ ...services, repositories: [repository] }]),
   });
   const note = page.getByText(
     "Its Rust links show once you trust it, under Libraries.",
   );
+  const becomes = (change: Partial<Repository>) => {
+    repository = { ...repository, ...change };
+    host.tell("workspace.changed", { unlinked: [], located: [] });
+  };
   await expect.element(note).toBeVisible();
-  trusted = true;
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  await button("shared").click();
   await expect.element(note).not.toBeInTheDocument();
+  await button("shared").click();
+  await expect.element(note).toBeVisible();
+  becomes({ state: "missing" });
+  await expect.element(note).not.toBeInTheDocument();
+  becomes({ state: "present" });
+  await expect.element(note).toBeVisible();
+  becomes({ trusted: true });
+  await expect.element(note).not.toBeInTheDocument();
+});
+
+test("closing a repository or listing the same workspaces finds no links", async () => {
+  let problems: HostError[] = [];
+  const { host, asked } = await showLinks(() => found(both), {
+    "workspace.list": () => workspaceList([workspace], problems),
+  });
+  await expect.element(links).toBeVisible();
+  await expect.poll(asked).toBe(2);
+  problems = [{ category: "unavailable", message: "A folder is silent." }];
+  host.tell("workspace.changed", { unlinked: [], located: [] });
+  await expect.element(page.getByText("A folder is silent.")).toBeVisible();
+  await button("shared").click();
+  await expect.element(links).not.toBeInTheDocument();
+  await button("shared").click();
+  await expect.element(links).toBeVisible();
+  await expect.poll(asked).toBeGreaterThan(2);
+  expect(asked()).toBe(3);
 });
 
 test.each(["light", "dark"])(

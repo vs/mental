@@ -1,6 +1,12 @@
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { Libraries, Library, Params, Reply } from "../../host/contract.ts";
+import type {
+  HostError,
+  Libraries,
+  Library,
+  Params,
+  Reply,
+} from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
 import {
   type LiveAnswers,
@@ -161,6 +167,34 @@ test("a trust stored after its request was given up shows the libraries", async 
   host.tell("workspace.changed", { unlinked: [], located: [] });
   await expect.element(row("serde 1.0.0")).toBeVisible();
   await expect.element(trust).not.toBeInTheDocument();
+});
+
+test("a repository trusted before isn't listed again with the workspaces", async () => {
+  let problems: HostError[] = [];
+  let asked = 0;
+  const host = await showFiles(
+    { "src/main.rs": "" },
+    {
+      "workspace.list": () =>
+        workspaceList(
+          [{ ...services, repositories: [{ ...tool, trusted: true }] }],
+          problems,
+        ),
+      "libraries.list": () => {
+        asked += 1;
+        return listed({ found: [serde], problems: [] });
+      },
+    },
+  );
+  await section.click();
+  await expect.element(row("serde 1.0.0")).toBeVisible();
+  expect(asked).toBe(1);
+  problems = [{ category: "unavailable", message: "A folder is silent." }];
+  host.tell("workspace.changed", { unlinked: [], located: [] });
+  await expect.element(page.getByText("A folder is silent.")).toBeVisible();
+  await section.click();
+  await expect.element(row("serde 1.0.0")).not.toBeInTheDocument();
+  expect(asked).toBe(1);
 });
 
 test("an answer from before the trust is left", async () => {
