@@ -169,6 +169,10 @@ async function openedWithTool() {
   const { id: repository } = await store.link(workspace, fixture.tool);
   await store.trust(repository, fixture.tool);
   const unlink = () => ask("workspace.unlink", { repository });
+  const locateAt = async (folder: string) => {
+    pick(folder);
+    await ask("workspace.locate", { repository });
+  };
   return {
     ...app,
     repository,
@@ -178,9 +182,14 @@ async function openedWithTool() {
       pick(fixture.tool);
       await ask("workspace.link", { workspace });
     },
-    locate: async () => {
-      pick(fixture.base);
-      await ask("workspace.locate", { repository });
+    locate: () => locateAt(fixture.base),
+    "locate and trust": async () => {
+      await locateAt(fixture.base);
+      await ask("workspace.trust", { repository, path: fixture.base });
+    },
+    "locate away and back": async () => {
+      await locateAt(fixture.base);
+      await locateAt(fixture.tool);
     },
   };
 }
@@ -214,7 +223,12 @@ test.each(["unlink", "relink", "locate"] as const)(
   },
 );
 
-test.each(["unlink", "locate"] as const)(
+test.each([
+  "unlink",
+  "locate",
+  "locate and trust",
+  "locate away and back",
+] as const)(
   "no rustc runs in a repository after %s while Cargo ran",
   async (change) => {
     const app = await openedWithTool();
@@ -228,6 +242,18 @@ test.each(["unlink", "locate"] as const)(
     expect(await marks()).toEqual([`cargo ${fixture.tool}`]);
   },
 );
+
+test("a repository located while its folder was asked has no links from there", async () => {
+  const { base, shared } = fixture;
+  const { store, workspace } = await opened();
+  const { id } = await store.link(workspace, shared);
+  const volume = silence(shared);
+  const found = store.repositoriesOf(workspace);
+  await expect.poll(volume.asked).toBe(1);
+  await store.locate(id, base, () => {});
+  volume.answer();
+  expect(await found).toEqual([]);
+});
 
 test("a folder that doesn't answer is neither followed nor waited for again", async () => {
   const { shared, tool } = fixture;

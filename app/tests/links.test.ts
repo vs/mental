@@ -275,7 +275,7 @@ test("a path in pyproject.toml links before anything is locked or installed", as
     join(user, "pyproject.toml"),
     pyproject("user", "Other_Name", "marked", "elsewhere") +
       sources(
-        'other-name = { path = "../base/python" }',
+        'Other-Name = { path = "../base/python" }',
         "marked = [",
         '  { path = "../tool", marker = "sys_platform == \'darwin\'" },',
         '  { index = "pypi", marker = "sys_platform != \'darwin\'" },',

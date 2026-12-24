@@ -994,8 +994,8 @@ test("a folder that doesn't answer is checked again only once it does", async ()
   const checked = await openCheck();
   await pause(200);
   expect(lstat).toHaveBeenCalledTimes(1);
+  checked.resolve((await stat(folder)) as never);
   await rm(folder, { recursive: true });
-  checked.resolve((await stat(fixture.root)) as never);
   await vi.waitFor(() => expect(ended).toHaveBeenCalled(), { timeout: 2_000 });
 });
 
