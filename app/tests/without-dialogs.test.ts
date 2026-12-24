@@ -33,13 +33,13 @@ test("an error nobody caught ends the app with its text on stderr", async () => 
   expect(electron.app.exit).toHaveBeenCalledExactlyOnceWith(1);
 });
 
-test("an error box ends the app with its text on stderr", async () => {
+test("an error box puts its text on stderr, and the app goes on", async () => {
   const { electron, printed } = await withoutDialogs();
   electron.dialog.showErrorBox("Mental can't start", "The disk is full.");
   expect(printed).toHaveBeenCalledExactlyOnceWith(
     "Mental can't start\nThe disk is full.",
   );
-  expect(electron.app.exit).toHaveBeenCalledExactlyOnceWith(1);
+  expect(electron.app.exit).not.toHaveBeenCalled();
 });
 
 test("a crash is kept from macOS and sent nowhere", async () => {

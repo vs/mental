@@ -10,8 +10,16 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import * as fc from "fast-check";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { desktopHandlers, type PageName } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
@@ -110,7 +118,7 @@ test("F1 remembers linked folders", async () => {
 });
 
 /** One run of the app, with the windows it has open. */
-function run() {
+function run(startLimitMs?: number) {
   const windows = new Set<PageName>();
   const shown = vi.fn(async (page: PageName) => void windows.add(page));
   const { handlers, showFirst } = desktopHandlers(
@@ -120,6 +128,8 @@ function run() {
       isOpen: (page) => windows.has(page),
       close: (page) => void windows.delete(page),
     }),
+    undefined,
+    startLimitMs,
   );
   return { windows, shown, handlers, showFirst };
 }
@@ -225,6 +235,22 @@ test.each([
     ]);
   },
 );
+
+test("a start whose disk doesn't answer in time says so and opens nothing later", async () => {
+  const { shown, showFirst } = run(50);
+  const { promise: held, resolve: answer } = Promise.withResolvers<false>();
+  const openLast = vi
+    .spyOn(WorkspaceStore.prototype, "openLast")
+    .mockReturnValue(held);
+  onTestFinished(() => openLast.mockRestore());
+  await expect(showFirst()).rejects.toThrow(
+    "The first window didn't open within 0.05 s. The disk that holds the app or its data folder may not answer: connect it again or eject it, then start the app again.",
+  );
+  answer(false);
+  await held;
+  await setImmediate();
+  expect(shown).not.toHaveBeenCalled();
+});
 
 test("a workspace removed while it is opened leaves Manage Workspaces", async () => {
   const { handlers, windows, shown, two } = await runWithTwo();

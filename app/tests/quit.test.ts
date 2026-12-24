@@ -12,7 +12,7 @@ import {
   vi,
 } from "vitest";
 import { isWriting, writeAtomically } from "../desktop/files/atomic.ts";
-import { quitWithoutDisk } from "../desktop/quit.ts";
+import { exitWithoutDisk, quitWithoutDisk } from "../desktop/quit.ts";
 import { makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 
@@ -173,4 +173,33 @@ test("a failed write doesn't keep the app from ending itself", async () => {
   app.quit();
   await vi.advanceTimersByTimeAsync(2_100);
   expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
+});
+
+/** An app that couldn't start, whose box the user has read. */
+function failedApp() {
+  const app = { exit: vi.fn() };
+  const stop = vi.fn();
+  const ended = exitWithoutDisk(
+    app as unknown as Parameters<typeof exitWithoutDisk>[0],
+    stop,
+  );
+  return { app, stop, ended };
+}
+
+test("a failed app that waits for no disk ends at once", async () => {
+  const { app, ended } = failedApp();
+  await ended;
+  expect(app.exit).toHaveBeenCalledExactlyOnceWith(1);
+  expect(kill).not.toHaveBeenCalled();
+});
+
+test("a failed app whose disk never answers ends its own process", async () => {
+  resources.mockReturnValue(["FSReqPromise"]);
+  const { app, stop } = failedApp();
+  expect(stop).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1_950);
+  expect(kill).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
+  expect(app.exit).not.toHaveBeenCalled();
 });

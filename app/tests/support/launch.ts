@@ -30,15 +30,24 @@ interface Started {
 const settled = new WeakSet<ChildProcess>();
 
 /**
- * Starts the built app with its data in `dataFolder`, until the test ends.
+ * Starts the built app with its data in `dataFolder`, until the test ends. The
+ * app is this checkout's unless `folder` holds another. Playwright counts no
+ * window whose page never answers, so a test of one gives its own `hasWindow`.
  * Playwright's quit can interrupt any script of the app, and Electron 45
  * crashes on one that comes while it constructs a window, so a test gets the
  * app once its first window is there.
  */
 export async function launchApp(
   dataFolder: string,
+  {
+    folder,
+    hasWindow = (app) => app.firstWindow({ timeout: LAUNCH_LIMIT_MS }),
+  }: {
+    folder?: string;
+    hasWindow?: (app: ElectronApplication) => Promise<unknown>;
+  } = {},
 ): Promise<ElectronApplication> {
-  const args = await programArguments(dataFolder);
+  const args = await programArguments(dataFolder, folder);
   let started: Started | undefined;
   try {
     const app = await _electron.launch({
@@ -53,7 +62,7 @@ export async function launchApp(
       () => endApp(app, running),
       QUIT_LIMIT_MS + SAMPLE_LIMIT_MS + 5_000,
     );
-    await app.firstWindow({ timeout: LAUNCH_LIMIT_MS });
+    await hasWindow(app);
     return app;
   } catch (error) {
     const traces = await tracesOf(dataFolder, started?.errors());

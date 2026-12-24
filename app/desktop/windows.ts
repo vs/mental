@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type * as Electron from "electron";
@@ -65,6 +66,7 @@ export class AppWindows implements Windows {
   readonly #electron: WindowParts;
   readonly #open = new Map<PageName, Electron.BrowserWindow>();
   readonly #firstLoads = new WeakMap<Electron.BrowserWindow, Promise<void>>();
+  readonly #loading = new Set<Electron.BrowserWindow>();
 
   constructor(electron: WindowParts) {
     this.#electron = electron;
@@ -99,6 +101,14 @@ export class AppWindows implements Windows {
     this.#open.get(page)?.close();
   }
 
+  /** Unlike `close`, this needs no answer from the pages. */
+  destroyAll(): void {
+    for (const [page, window] of this.#open) {
+      this.#forget(page, window);
+      window.destroy();
+    }
+  }
+
   send<E extends EventName>(event: E, payload: Payload<E>): void {
     for (const { webContents } of this.#open.values()) {
       webContents.send("event", event, payload);
@@ -128,13 +138,21 @@ export class AppWindows implements Windows {
     page: PageName,
     repository: string | undefined,
   ): Promise<void> {
+    this.#loading.add(window);
     try {
       await this.#load(window, page, repository);
     } catch (error) {
       this.#open.delete(page);
       window.destroy();
       throw error;
+    } finally {
+      this.#loading.delete(window);
     }
+  }
+
+  #forget(page: PageName, window: Electron.BrowserWindow): void {
+    this.#open.delete(page);
+    if (this.#loading.has(window)) void readPageFiles().catch(() => {});
   }
 
   /** The page finds the repository it opens at after the `#` of its address. */
@@ -162,7 +180,7 @@ export class AppWindows implements Windows {
       },
     });
     this.#open.set(page, window);
-    window.once("close", () => this.#open.delete(page));
+    window.once("close", () => this.#forget(page, window));
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-frame-navigate", (event) =>
       event.preventDefault(),
@@ -176,6 +194,17 @@ export class AppWindows implements Windows {
     window.show();
     // macOS keeps another app in front unless the focus is taken from it.
     this.#electron.app.focus({ steal: true });
+  }
+}
+
+/**
+ * Chromium goes on reading the files of a page whose window is gone, and a quit
+ * waits for it without a word. The same reads by Node tell the quit whether the
+ * disk answers. They go one by one: Node has few threads for the disk.
+ */
+async function readPageFiles(): Promise<void> {
+  for (const name of await readdir(uiFolder, { recursive: true })) {
+    await readFile(join(uiFolder, name)).catch(() => {});
   }
 }
 

@@ -318,6 +318,48 @@ test.each([
   expect(electron.parts.app.quit).toHaveBeenCalledTimes(closed ? 1 : 0);
 });
 
+test("a start that is given up while the page loads leaves no window", async () => {
+  const { app } = electron.parts;
+  const windows = new AppWindows(electron.parts as unknown as WindowParts);
+  const parts = electron.parts as unknown as ShellParts;
+  const load = holdNextLoad();
+  const started = startShell(parts, windows, handlers, async () => {
+    void windows.show("main");
+    throw new Error("too slow");
+  });
+  await expect(started).rejects.toThrow("too slow");
+  const [window] = electron.windows;
+  expect(window?.destroy).toHaveBeenCalledOnce();
+  expect(windows.isOpen("main")).toBe(false);
+  app.emit("second-instance");
+  expect(window?.show).not.toHaveBeenCalled();
+  app.emit("window-all-closed");
+  load.resolve();
+  await setImmediate();
+  expect(app.quit).not.toHaveBeenCalled();
+});
+
+/** What Node still waits for on the disk. */
+const diskRequests = () =>
+  process.getActiveResourcesInfo().filter((name) => name.startsWith("FSReq"));
+
+test.each([
+  ["is asked for the page's files when the window closes", true],
+  ["isn't asked again for a page that is there", false],
+])("the disk %s", async (_, loading) => {
+  const windows = await start();
+  await expect.poll(diskRequests).toEqual([]);
+  const load = holdNextLoad();
+  const shown = windows.show("manage");
+  if (!loading) load.resolve();
+  if (!loading) await shown;
+  windows.close("manage");
+  expect(diskRequests()).toHaveLength(loading ? 1 : 0);
+  load.resolve();
+  await shown;
+  await expect.poll(diskRequests).toEqual([]);
+});
+
 test("the page is loaded once every guard is set", async () => {
   await start();
   expect(electron.windows[0]?.guardsAtLoad.sort()).toEqual([

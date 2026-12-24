@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Electron from "electron";
 import { expect, onTestFinished, test, vi } from "vitest";
@@ -250,6 +250,29 @@ test("an app whose disk never answers ends its own process", async () => {
   await app.evaluate((_, pipe) => {
     process.getBuiltinModule("node:fs").readFile(pipe, () => {});
   }, pipe);
+  await endStuckApp(app, follow(app.process(), dataFolder), 10_000);
+});
+
+const isLoading = ({ BrowserWindow }: typeof Electron) =>
+  BrowserWindow.getAllWindows().some(({ webContents }) =>
+    webContents.isLoading(),
+  );
+
+test("an app whose page never loads ends its own process", async () => {
+  const { fixture, dataFolder } = await openServices();
+  const copy = join(fixture.root, "app");
+  await mkdir(copy);
+  for (const name of ["dist", "package.json"]) {
+    const from = join(import.meta.dirname, "..", name);
+    await cp(from, join(copy, name), { recursive: true });
+  }
+  const page = join(copy, "dist/ui/index.html");
+  await rm(page);
+  execFileSync("mkfifo", [page]);
+  const app = await launchApp(dataFolder, {
+    folder: copy,
+    hasWindow: (app) => expect.poll(() => app.evaluate(isLoading)).toBe(true),
+  });
   await endStuckApp(app, follow(app.process(), dataFolder), 10_000);
 });
 

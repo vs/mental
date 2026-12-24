@@ -2,6 +2,7 @@ import type * as Electron from "electron";
 import { isWriting } from "./files/atomic.ts";
 
 const CHECK_MS = 50;
+const DISK_LIMIT_MS = 2_000;
 
 /** What Node calls the requests of `node:fs`. A file handle's close has its own. */
 const DISK_REQUEST = /^FSReq|^CloseReq$/;
@@ -15,7 +16,7 @@ const DISK_REQUEST = /^FSReq|^CloseReq$/;
 export function quitWithoutDisk(
   app: Pick<Electron.App, "on" | "quit">,
   stop: () => void,
-  limitMs = 2_000,
+  limitMs = DISK_LIMIT_MS,
 ): void {
   app.on("quit", stop);
   let waiting = false;
@@ -24,19 +25,34 @@ export function quitWithoutDisk(
     event.preventDefault();
     if (waiting) return;
     waiting = true;
-    stop();
-    const start = performance.now();
-    while (isBusy()) {
-      if (performance.now() - start >= limitMs && !isWriting()) {
-        // Work still going on can have started a program meanwhile.
-        stop();
-        process.kill(process.pid, "SIGKILL");
-      }
-      await new Promise((resolve) => setTimeout(resolve, CHECK_MS));
-    }
+    await stopWithDisk(stop, limitMs);
     waiting = false;
     app.quit();
   });
+}
+
+/** Ends an app that can't start, which waits for the disk as a quit does. */
+export async function exitWithoutDisk(
+  app: Pick<Electron.App, "exit">,
+  stop: () => void,
+  limitMs = DISK_LIMIT_MS,
+): Promise<void> {
+  await stopWithDisk(stop, limitMs);
+  app.exit(1);
+}
+
+/** Returns once no disk request is left, or ends the process. */
+async function stopWithDisk(stop: () => void, limitMs: number): Promise<void> {
+  stop();
+  const start = performance.now();
+  while (isBusy()) {
+    if (performance.now() - start >= limitMs && !isWriting()) {
+      // Work still going on can have started a program meanwhile.
+      stop();
+      process.kill(process.pid, "SIGKILL");
+    }
+    await new Promise((resolve) => setTimeout(resolve, CHECK_MS));
+  }
 }
 
 function isBusy(): boolean {

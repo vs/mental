@@ -32,20 +32,28 @@ export interface Windows {
   close(page: PageName): void;
 }
 
+/** With 24 apps starting at once, the first window was there within 2 s. */
+const START_LIMIT_MS = 30_000;
+
 type WorkspaceRequest = Extract<RequestName, `workspace.${string}`>;
 
 /**
  * Answers every request, and tells the pages what changes: in the workspaces,
  * in a repository from the first time its files are listed, and in those of the
  * workspace whose links were asked for last. `stop` ends the latter two.
- * `showFirst` opens the window the app starts with. The limit on
- * each request is longer than a list's own, which says more.
+ * `showFirst` opens the window the app starts with. The limit on each request is
+ * longer than a list's own, which says more.
  */
 export function desktopHandlers(
   store: WorkspaceStore,
   windows: Windows,
   limitMs = LIST_LIMIT_MS + 5_000,
-): { handlers: Handlers; showFirst(): Promise<void>; stop(): void } {
+  startLimitMs = START_LIMIT_MS,
+): {
+  handlers: Handlers;
+  showFirst(): Promise<void>;
+  stop(): void;
+} {
   const followed = new Followed(windows);
 
   const linked = (repository: string) =>
@@ -97,10 +105,21 @@ export function desktopHandlers(
   };
   return {
     handlers,
-    showFirst: async () =>
-      windows.show((await store.openLast()) ? "main" : "manage"),
+    showFirst: () => openFirst(store, windows, startLimitMs),
     stop: () => followed.stopAll(),
   };
+}
+
+/** A start that was given up opens no window later. */
+function openFirst(
+  store: WorkspaceStore,
+  windows: Windows,
+  limitMs: number,
+): Promise<void> {
+  return answerWithin(limitMs, startIsSlow, async (signal) => {
+    const page = (await store.openLast()) ? "main" : "manage";
+    if (!signal.aborted) await windows.show(page);
+  });
 }
 
 /** Tells every window of a change, and follows no folder that is gone. */
@@ -202,6 +221,9 @@ async function read(
   });
   return readSource(allowed);
 }
+
+const startIsSlow = (limit: string) =>
+  `The first window didn't open within ${limit}. The disk that holds the app or its data folder may not answer: connect it again or eject it, then start the app again.`;
 
 const diskIsSlow = (limit: string) =>
   `Reading the disk took longer than ${limit}. A network volume or a disk may not answer: connect it again or eject it, then try again.`;

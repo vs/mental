@@ -11,8 +11,8 @@ type ElectronParts = Pick<typeof Electron, "app" | "ipcMain" | "session">;
 /**
  * Starts the app, whose pages reach nothing but `handlers`, and opens its first
  * window with `showFirst`. A second copy on the same data folder quits, and the
- * first shows its window. After a failed start the caller ends the app, so that
- * it can say why first.
+ * first shows its window. After a failed start no window is left, and the caller
+ * ends the app, so that it can say why first.
  */
 export async function startShell(
   { app, ipcMain, session }: ElectronParts,
@@ -33,7 +33,10 @@ export async function startShell(
       ? dispatch(handlers, String(name), params)
       : refuse(String(name)),
   );
-  const started = showFirst();
+  const started = showFirst().catch((error) => {
+    windows.destroyAll();
+    throw error;
+  });
   app.on("window-all-closed", async () => {
     if (await succeeded(started)) app.quit();
   });
