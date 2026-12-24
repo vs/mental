@@ -83,7 +83,7 @@ module.exports = {
     // and no rule on packages sees it.
     enhancedResolveOptions: {
       exportsFields: ["exports"],
-      conditionNames: ["import", "require", "node", "default", "types"],
+      conditionNames: ["import", "types"],
     },
     // dependency-cruiser reads TypeScript through the typescript package only
     // up to 6.x; swc reads every version, so no import goes unseen.
