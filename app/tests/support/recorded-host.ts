@@ -10,6 +10,11 @@ import type {
   Workspace,
 } from "../../host/contract.ts";
 
+/** Whether the page asks for it without a press, so a test of presses leaves it. */
+export function isAskedUnpressed(name: RequestName): boolean {
+  return name === "workspace.list" || name === "links.list";
+}
+
 export type Answers = {
   [N in RequestName]: (params: Params<N>) => Reply<Result<N>>;
 };

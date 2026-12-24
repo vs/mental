@@ -19,6 +19,7 @@ import {
   unreadable,
 } from "../support/failing-host.ts";
 import {
+  isAskedUnpressed,
   type LiveAnswers,
   missingSvcLive,
   recorded,
@@ -54,7 +55,7 @@ function showApp(found: Workspace[], changed: Partial<LiveAnswers> = {}) {
   });
   const host = {
     request: <N extends RequestName>(name: N, params: Params<N>) => {
-      if (!name.endsWith(".list")) asked.push([name, params]);
+      if (!isAskedUnpressed(name)) asked.push([name, params]);
       return request(name, params);
     },
     on,
