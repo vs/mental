@@ -32,7 +32,11 @@ import { dispatch } from "../desktop/dispatch.ts";
 import { Failure } from "../desktop/failure.ts";
 import { readSource } from "../desktop/files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "../desktop/files/tree.ts";
-import { reportAllAsChanged, watchRepository } from "../desktop/files/watch.ts";
+import {
+  awaitWatches,
+  reportAllAsChanged,
+  watchRepository,
+} from "../desktop/files/watch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { run, userPath } from "../desktop/programs.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
@@ -764,8 +768,14 @@ test("new, replaced and deleted files are reported by their paths", async () => 
 
 /** A watcher whose events the test sends itself. */
 function sentByHand(checkMs = 60_000) {
-  vi.useFakeTimers();
-  onTestFinished(() => void vi.useRealTimers());
+  if (!vi.isFakeTimers()) {
+    vi.useFakeTimers();
+    // Runs last, so the watchers that every one here stopped are closed.
+    onTestFinished(() => {
+      vi.advanceTimersByTime(100);
+      vi.useRealTimers();
+    });
+  }
   const source = Object.assign(new EventEmitter(), { close: vi.fn() });
   let listener: (event: string, name: string | null) => void = () => {};
   vi.mocked(fs.watch).mockImplementationOnce(((
@@ -860,7 +870,11 @@ test("a burst in one repository is reported for each", () => {
 
 test("a watcher that starts or stops makes the others report everything", () => {
   const first = sentByHand();
+  awaitWatches();
+  vi.advanceTimersByTime(100);
+  expect(first.calls).toEqual([]);
   const second = sentByHand();
+  awaitWatches();
   vi.advanceTimersByTime(100);
   expect(first.calls).toEqual([[""]]);
   expect(second.calls).toEqual([]);
@@ -878,36 +892,64 @@ test("everything can be reported as changed at any time", () => {
   expect(calls).toEqual([[""]]);
 });
 
-test("a watcher is given once another one started and stopped after it", () => {
-  const source = Object.assign(new EventEmitter(), { close: vi.fn() });
+test("watches are waited for once, together", () => {
+  const first = sentByHand();
+  const second = sentByHand();
   const later = { close: vi.fn() };
-  vi.mocked(fs.watch).mockReturnValueOnce(source as never);
+  vi.mocked(fs.watch).mockClear();
   vi.mocked(fs.watch).mockReturnValueOnce(later as never);
-  watched(folder);
+  awaitWatches();
+  awaitWatches();
+  expect(fs.watch).toHaveBeenCalledOnce();
   expect(later.close).toHaveBeenCalledOnce();
-  expect(source.close).not.toHaveBeenCalled();
+  for (const { ended } of [first, second]) {
+    expect(ended).not.toHaveBeenCalled();
+  }
 });
 
-test("a watcher that can't be made sure of is closed", () => {
-  const source = Object.assign(new EventEmitter(), { close: vi.fn() });
-  vi.mocked(fs.watch).mockReturnValueOnce(source as never);
+test("watches that can't be waited for end, and the ones before report everything", () => {
+  const before = sentByHand();
+  awaitWatches();
+  const unsure = [sentByHand(), sentByHand()];
   vi.mocked(fs.watch).mockImplementationOnce(() => {
     throw systemError("EMFILE");
   });
-  expect(() => watched(folder)).toThrow(/EMFILE/);
-  expect(source.close).toHaveBeenCalledOnce();
-});
-
-test("a watcher that can't be made sure of makes the others report everything", () => {
-  const { calls } = sentByHand();
-  const source = Object.assign(new EventEmitter(), { close: vi.fn() });
-  vi.mocked(fs.watch).mockReturnValueOnce(source as never);
-  vi.mocked(fs.watch).mockImplementationOnce(() => {
-    throw systemError("EMFILE");
-  });
-  expect(() => watched(folder)).toThrow(/EMFILE/);
+  awaitWatches();
   vi.advanceTimersByTime(100);
-  expect(calls).toEqual([[""]]);
+  for (const { ended, source } of unsure) {
+    expect(ended).toHaveBeenCalledOnce();
+    expect(ended.mock.calls[0]?.[0].message).toMatch(/EMFILE/);
+    expect(source.close).toHaveBeenCalledOnce();
+  }
+  expect(before.ended).not.toHaveBeenCalled();
+  expect(before.calls).toEqual([[""]]);
+});
+
+test("a watch that stopped before it was waited for is left out", () => {
+  const { ended, stop } = sentByHand();
+  stop();
+  vi.mocked(fs.watch).mockClear();
+  awaitWatches();
+  expect(fs.watch).not.toHaveBeenCalled();
+  expect(ended).not.toHaveBeenCalled();
+});
+
+test("watchers are closed one at a time, with other work between", () => {
+  const watchers = [sentByHand(), sentByHand(), sentByHand()];
+  const last = sentByHand();
+  const order: string[] = [];
+  for (const { source, stop } of watchers) {
+    source.close.mockImplementation(() => {
+      order.push("closed");
+      setImmediate(() => order.push("other work"));
+    });
+    stop();
+  }
+  expect(order).toEqual([]);
+  vi.advanceTimersByTime(200);
+  const [closed, work] = ["closed", "other work"];
+  expect(order).toEqual([closed, work, closed, work, closed, work]);
+  expect(last.calls).toEqual([[""]]);
 });
 
 test("a burst that ends with the last watcher doesn't count for the next", () => {
@@ -917,16 +959,16 @@ test("a burst that ends with the last watcher doesn't count for the next", () =>
   const { calls, send } = sentByHand();
   send("b");
   vi.advanceTimersByTime(100);
-  expect(calls).toEqual([["b"]]);
+  expect(calls).toEqual([["", "b"]]);
 });
 
 test("a watcher the system ends says so once", async () => {
   const { calls, ended, send, source } = sentByHand();
   send("a");
   source.emit("error", systemError("EMFILE"));
-  source.emit("error", systemError("EMFILE"));
   send("b");
   vi.advanceTimersByTime(200);
+  source.emit("error", systemError("EMFILE"));
   expect(calls).toEqual([]);
   expect(source.close).toHaveBeenCalledOnce();
   expect(ended).toHaveBeenCalledOnce();
@@ -1374,7 +1416,7 @@ test("a repository listed again is watched once", async () => {
   await ask("files.list", { repository });
   await ask("files.list", { repository });
   const watching = vi.mocked(fs.watch).mock.calls.map(([path]) => path);
-  expect(watching.filter((path) => path === folder)).toHaveLength(1);
+  expect(watching).toEqual([folder, "/"]);
 });
 
 test("a locate that is canceled leaves the repository followed", async () => {

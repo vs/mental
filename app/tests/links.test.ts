@@ -23,7 +23,7 @@ import {
 import { dispatch } from "../desktop/dispatch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { Failure } from "../desktop/failure.ts";
-import { watchRepository } from "../desktop/files/watch.ts";
+import { awaitWatches, watchRepository } from "../desktop/files/watch.ts";
 import {
   closestRepository,
   dependentsOf,
@@ -418,6 +418,19 @@ test("a repository that can't be followed says so, and its links show", async ()
     },
   ]);
   expect(await found()).toEqual(["svc-live -> shared by path"]);
+});
+
+test("a search for links waits once for the watches it starts, and a second starts none", async () => {
+  const { shared, svcLive } = fixture;
+  const { links } = await linked([svcLive, shared]);
+  vi.mocked(watchRepository).mockClear();
+  vi.mocked(awaitWatches).mockClear();
+  await links();
+  expect(watchRepository).toHaveBeenCalledTimes(2);
+  expect(awaitWatches).toHaveBeenCalledOnce();
+  expect(awaitWatches).toHaveBeenCalledAfter(vi.mocked(watchRepository));
+  await links();
+  expect(watchRepository).toHaveBeenCalledTimes(2);
 });
 
 test("a repository never opened that is moved away tells only of a change", async () => {

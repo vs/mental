@@ -12,7 +12,7 @@ import { Access } from "./access.ts";
 import { asFailure, type Failure } from "./failure.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
-import { watchRepository } from "./files/watch.ts";
+import { awaitWatches, watchRepository } from "./files/watch.ts";
 import { librariesOf, libraryFile } from "./libraries/index.ts";
 import { answerWithin } from "./limit.ts";
 import { linksOf } from "./repository-links.ts";
@@ -51,12 +51,12 @@ export function desktopHandlers(
     store.withRepository(repository, (found) => found);
 
   async function list(repository: string): Promise<string[]> {
-    return listFiles(
-      await store.withRepository(repository, (found) => {
-        followed.open(found);
-        return found;
-      }),
-    );
+    const opened = await store.withRepository(repository, (found) => {
+      followed.open(found);
+      return found;
+    });
+    awaitWatches();
+    return listFiles(opened);
   }
 
   /** Follows what is there before it is read, or a change could be missed. */
@@ -74,6 +74,7 @@ export function desktopHandlers(
           ),
         ),
     );
+    awaitWatches();
     const { found, problems } = await linksOf(repositories);
     return { found, problems: [...unfollowed.flat(), ...problems] };
   }

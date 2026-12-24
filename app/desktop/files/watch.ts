@@ -14,9 +14,14 @@ const MOST_CHANGES_NAMED = 100;
 interface Watch {
   changed: Set<string>;
   onChange(paths: string[]): void;
+  /** Ends it because the system can't follow the folder. */
+  fail(error: unknown): void;
 }
 
 const watches = new Set<Watch>();
+/** Those started since the last wait. */
+const starting = new Set<Watch>();
+const closing: FSWatcher[] = [];
 let changes = 0;
 let afterBurst = false;
 let gathering: NodeJS.Timeout | undefined;
@@ -24,9 +29,9 @@ let gathering: NodeJS.Timeout | undefined;
 /**
  * Reports changes as paths relative to `path`, a folder for everything below
  * it, and leaves out Git's own files. `""` is the whole repository: changes can
- * have been lost. The watch is at work when this returns. When the folder is
- * gone, or the system ends the watch, `onEnd` is told why and nothing more is
- * reported. Returns the function that stops watching.
+ * have been lost. The watch is at work once `awaitWatches` was called. When the
+ * folder is gone, or the system ends the watch, `onEnd` is told why and nothing
+ * more is reported. Returns the function that stops watching.
  */
 export function watchRepository(
   path: string,
@@ -34,15 +39,12 @@ export function watchRepository(
   onEnd: (failure: Failure) => void,
   checkMs = 2_000,
 ): () => void {
-  const watched: Watch = { changed: new Set(), onChange };
   const { watcher, folder } = open(path, (_, name) => {
     const file = (name ?? "").normalize("NFC");
     if (!file.split("/").includes(".git")) watched.changed.add(file);
     changes += 1;
     gather();
   });
-  reportAllAsChanged();
-  watches.add(watched);
   // The system doesn't tell of a folder that moves with one above it.
   let isAnswered = true;
   const checks = setInterval(async () => {
@@ -52,19 +54,54 @@ export function watchRepository(
     isAnswered = true;
     if (failure) end(failure);
   }, checkMs);
-  const close = () => {
+  const stop = () => {
     if (!watches.delete(watched)) return;
+    starting.delete(watched);
     clearInterval(checks);
-    watcher.close();
-    reportAllAsChanged();
+    if (watches.size === 0) forgetChanges();
+    closeSoon(watcher);
   };
   const end = (failure: Failure) => {
     if (!watches.has(watched)) return;
-    close();
+    stop();
     onEnd(failure);
   };
-  watcher.on("error", (error) => end(unwatchable(path, error)));
-  return close;
+  const fail = (error: unknown) => end(unwatchable(path, error));
+  const watched: Watch = { changed: new Set(), onChange, fail };
+  watches.add(watched);
+  starting.add(watched);
+  watcher.on("error", fail);
+  return stop;
+}
+
+/**
+ * Waits until every watch is at work. A watch starts in the background and
+ * misses what changes before that; closing a later one waits until all have
+ * started. That blocks the program, so call it once for many watches.
+ */
+export function awaitWatches(): void {
+  if (starting.size === 0) return;
+  const started = [...starting];
+  starting.clear();
+  try {
+    watch("/").close();
+  } catch (error) {
+    for (const { fail } of started) fail(error);
+  }
+  reportAsChanged([...watches].filter((each) => !started.includes(each)));
+}
+
+/** Closing a watcher blocks the program, so other work runs between two. */
+function closeSoon(watcher: FSWatcher): void {
+  closing.push(watcher);
+  if (closing.length === 1) setImmediate(closeNext);
+}
+
+function closeNext(): void {
+  closing[0]?.close();
+  closing.shift();
+  if (closing.length > 0) setImmediate(closeNext);
+  else reportAllAsChanged();
 }
 
 /**
@@ -73,15 +110,19 @@ export function watchRepository(
  * and what the old one still held is lost.
  */
 export function reportAllAsChanged(): void {
-  if (watches.size === 0) {
-    clearTimeout(gathering);
-    gathering = undefined;
-    changes = 0;
-    afterBurst = false;
-    return;
-  }
-  for (const { changed } of watches) changed.add("");
-  gather();
+  reportAsChanged([...watches]);
+}
+
+function reportAsChanged(lossy: Watch[]): void {
+  for (const { changed } of lossy) changed.add("");
+  if (lossy.length > 0) gather();
+}
+
+function forgetChanges(): void {
+  clearTimeout(gathering);
+  gathering = undefined;
+  changes = 0;
+  afterBurst = false;
 }
 
 function gather(): void {
@@ -108,19 +149,10 @@ function open(
   path: string,
   listener: (event: string, name: string | null) => void,
 ): { watcher: FSWatcher; folder: Stats } {
-  let watcher: FSWatcher | undefined;
   try {
     const folder = lstatSync(path);
-    watcher = watch(path, { recursive: true }, listener);
-    // A watch starts in the background and misses what changes before that.
-    // Closing a later one waits until both have started.
-    watch("/").close();
-    return { watcher, folder };
+    return { folder, watcher: watch(path, { recursive: true }, listener) };
   } catch (error) {
-    if (watcher) {
-      watcher.close();
-      reportAllAsChanged();
-    }
     throw unwatchable(path, error);
   }
 }
