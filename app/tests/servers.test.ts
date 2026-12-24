@@ -146,7 +146,7 @@ test.each([
     const { tool } = fixture;
     // A download that starts all the same reaches no server.
     vi.stubEnv("RUSTUP_DIST_SERVER", "http://127.0.0.1:9");
-    vi.stubEnv("RUSTUP_TOOLCHAIN", undefined);
+    vi.stubEnv("RUSTUP_TOOLCHAIN", "stable");
     await writeFile(join(tool, file), text);
     const ask = await linked(tool);
     await ask("workspace.trust");

@@ -29,6 +29,8 @@ export async function runTrusted(
     PATH: await userPath(),
     // rustup would download a toolchain that the repository names.
     RUSTUP_AUTO_INSTALL: "0",
+    // It would count for more than the repository's `rust-toolchain.toml`.
+    RUSTUP_TOOLCHAIN: undefined,
     // Cargo would write what it learns of rustc to an existing `target`.
     CARGO_CACHE_RUSTC_INFO: "0",
     CARGO_TERM_COLOR: "never",

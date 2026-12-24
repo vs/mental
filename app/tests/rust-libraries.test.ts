@@ -80,13 +80,17 @@ async function rustcSays(sysroot: string, version = "rustc 1.99.0 (abc 2026)") {
   await standIn(join(programs, "rustc"), script);
 }
 
+/** Those of `cargo` that the app sets: a failed test prints what is recorded. */
+const RECORDED =
+  "PATH|RUSTUP_AUTO_INSTALL|RUSTUP_TOOLCHAIN|CARGO_CACHE_RUSTC_INFO|CARGO_TERM_COLOR";
+
 /** Has `cargo` answer with a text, or fail with a message. */
 async function cargoSays(stdout: string, stderr?: string): Promise<void> {
   await put(join(fixture.root, "stdout"), stdout);
   await put(join(fixture.root, "stderr"), stderr);
   await standIn(
     join(programs, "cargo"),
-    `cd '${fixture.root}'; echo . >> runs; { echo "$OLDPWD $*"; env; } > run
+    `cd '${fixture.root}'; echo . >> runs; { echo "$OLDPWD $*"; env | grep -E '^(${RECORDED})=' | sort; } > run
 cat stdout; cat stderr >&2; exit ${stderr === undefined ? 0 : 101}`,
   );
 }
@@ -159,17 +163,18 @@ async function trusted() {
 }
 
 test("Cargo runs in the repository, and may change and download nothing", async () => {
+  vi.stubEnv("CARGO_TERM_COLOR", "always");
+  vi.stubEnv("RUSTUP_TOOLCHAIN", "nightly");
   await cargoLists(toolCrate());
   await cargoMetadata(repository);
   const run = await readFile(join(fixture.root, "run"), "utf8");
-  expect(run.split("\n")).toEqual(
-    expect.arrayContaining([
-      `${fixture.tool} metadata --format-version 1 --locked --offline`,
-      "RUSTUP_AUTO_INSTALL=0",
-      "CARGO_CACHE_RUSTC_INFO=0",
-      `PATH=${programs}:/usr/bin:/bin`,
-    ]),
-  );
+  expect(run.trimEnd().split("\n")).toEqual([
+    `${fixture.tool} metadata --format-version 1 --locked --offline`,
+    "CARGO_CACHE_RUSTC_INFO=0",
+    "CARGO_TERM_COLOR=never",
+    `PATH=${programs}:/usr/bin:/bin`,
+    "RUSTUP_AUTO_INSTALL=0",
+  ]);
 });
 
 test("libraries are what the repository's members need", async () => {
