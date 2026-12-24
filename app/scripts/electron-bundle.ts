@@ -25,12 +25,28 @@ export function brandBundle(bundle: string, icon: string) {
       run("plutil", ["-replace", key, "-string", NAME, properties]);
     }
     drawIcon(icon, staging, join(copy, "Contents/Resources/electron.icns"));
-    run("codesign", ["--force", "--sign", "-", copy]);
+    sign(copy);
     swap(copy, bundle, replaced);
   } finally {
     const isOnlyBundle = existsSync(replaced) && !existsSync(bundle);
     if (!isOnlyBundle) rmSync(staging, { recursive: true });
   }
+}
+
+/**
+ * Copies the bundle to `copy`, as an app that macOS gives no place in the Dock
+ * and doesn't bring to the front when it starts.
+ */
+export function copyWithoutDock(bundle: string, copy: string) {
+  copyWhole(bundle, copy);
+  const properties = join(copy, "Contents/Info.plist");
+  for (const [key, type, value] of [
+    ["LSUIElement", "-bool", "true"],
+    ["CFBundleIdentifier", "-string", "dev.mentalvm.mental.test"],
+  ] as const) {
+    run("plutil", ["-replace", key, type, value, properties]);
+  }
+  sign(copy);
 }
 
 // A folder that is deleted while it is copied gives a part of its files and no
@@ -73,6 +89,10 @@ function drawIcon(icon: string, staging: string, target: string) {
     }
   }
   run("iconutil", ["-c", "icns", images, "-o", target]);
+}
+
+function sign(bundle: string) {
+  run("codesign", ["--force", "--sign", "-", bundle]);
 }
 
 function run(program: string, args: string[]) {

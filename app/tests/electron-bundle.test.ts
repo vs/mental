@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { brandBundle } from "../scripts/electron-bundle.ts";
+import { brandBundle, copyWithoutDock } from "../scripts/electron-bundle.ts";
 import { standIn } from "./support/stand-in.ts";
 
 vi.mock("node:child_process", { spy: true });
@@ -185,10 +185,27 @@ test.each([
   expect(await readdir(dist)).toEqual(["Electron.app"]);
 });
 
+test("a copy without a place in the Dock leaves the bundle as it was", async () => {
+  const copy = join(root, "copy.app");
+  copyWithoutDock(bundle, copy);
+  expect(await readFile(join(copy, "Contents/Info.plist"), "utf8")).toBe(
+    "Electron's\nLSUIElement=true\nCFBundleIdentifier=dev.mentalvm.mental.test\n",
+  );
+  expect(await readFile(join(copy, "Contents/signed"), "utf8")).toBe(
+    `--force --sign - ${copy}\n`,
+  );
+  expect(await readFile(join(copy, "Contents/MacOS/Electron"), "utf8")).toBe(
+    "program",
+  );
+  expect(await read("Contents/Info.plist")).toBe("Electron's\n");
+  expect(await readdir(join(bundle, "Contents"))).not.toContain("signed");
+});
+
 test("no program runs without a time limit", () => {
   brandBundle(bundle, "icon.svg");
+  copyWithoutDock(bundle, join(root, "copy.app"));
   const limits = vi
     .mocked(execFileSync)
     .mock.calls.map(([, , options]) => options?.timeout);
-  expect(limits).toEqual(Array(10).fill(60_000));
+  expect(limits).toEqual(Array(13).fill(60_000));
 });

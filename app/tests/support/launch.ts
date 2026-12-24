@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
@@ -52,6 +53,12 @@ async function programArguments(dataFolder: string): Promise<string[]> {
     `--user-data-dir=${dataFolder}`,
     "--without-focus",
   ];
+  if (process.platform === "darwin") {
+    assert(
+      process.env.ELECTRON_OVERRIDE_DIST_PATH,
+      "Start Electron with the desktop project's global setup, which makes the copy that stays out of the Dock.",
+    );
+  }
   if (process.platform === "linux") {
     // Electron's sandbox needs a helper program owned by root on Linux.
     args.push("--no-sandbox");
