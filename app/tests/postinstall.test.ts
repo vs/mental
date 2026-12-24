@@ -1,7 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+vi.mock("node:child_process", { spy: true });
 
 let programs: string;
 let printed: string[];
@@ -40,6 +43,10 @@ test("installing downloads Electron and the test browser", async () => {
   expect(await postinstall()).toBe(
     "install-electron \nplaywright install --only-shell chromium\n",
   );
+  const limits = vi
+    .mocked(execFileSync)
+    .mock.calls.map(([, , options]) => options?.timeout);
+  expect(limits).toEqual([600_000, 600_000]);
   expect(process.exitCode).toBeUndefined();
   expect(printed).toEqual([]);
 });
