@@ -29,6 +29,7 @@ export function quitWithoutDisk(
       }
       await new Promise((resolve) => setTimeout(resolve, CHECK_MS));
     }
+    waiting = false;
     app.quit();
   });
 }

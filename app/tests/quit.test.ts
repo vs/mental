@@ -72,6 +72,18 @@ test.each(["FSReqPromise", "FSReqCallback"])(
   },
 );
 
+test("an app that asks the disk again as it quits is waited for again", async () => {
+  const { app, ended } = quittingApp();
+  const asked = ["FSReqPromise"];
+  resources.mockReturnValueOnce(asked).mockReturnValueOnce(asked);
+  resources.mockReturnValueOnce([]).mockReturnValueOnce(asked);
+  resources.mockReturnValue([]);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(ended).toHaveBeenCalledOnce();
+  expect(kill).not.toHaveBeenCalled();
+});
+
 test("an app whose disk never answers ends itself after 2 s", async () => {
   const { app, ended } = quittingApp();
   resources.mockReturnValue(["FSReqPromise"]);
