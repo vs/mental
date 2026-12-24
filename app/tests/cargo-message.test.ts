@@ -28,7 +28,7 @@ test.each([
     "https://me:p\u00a0/w@a.dev",
     "https://***@a.dev",
   ],
-  ["one of digits", "https://me:1@a.dev", "https://***@a.dev"],
+  ["one of digits", "a://b:1@d", "a://***@d"],
   ["one that begins with them", "https://me:1@w@a.dev", "https://***@a.dev"],
   ["one like a port", "https://me.x:80/p@a.dev", "https://***@a.dev"],
   ["one like a port, of no host", "https://me:80/p x", "https://*** x"],
