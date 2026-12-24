@@ -110,6 +110,21 @@
         "ml": false,
         "nontrivial_logic": true
       }
+    },
+    {
+      "name": "app",
+      "path": "app",
+      "kind": "frontend",
+      "stack": "typescript",
+      "run": "pnpm start",
+      "traits": {
+        "has_ui": true,
+        "deployed": false,
+        "network_calls": true,
+        "persisted_data": true,
+        "ml": false,
+        "nontrivial_logic": true
+      }
     }
   ],
   "testing": {
@@ -148,6 +163,15 @@
       },
       {
         "name": "mentaldbg",
+        "levels": [
+          "unit",
+          "integration",
+          "end-to-end",
+          "contract"
+        ]
+      },
+      {
+        "name": "app",
         "levels": [
           "unit",
           "integration",
@@ -206,6 +230,11 @@
         "name": "mentaldbg",
         "artifact": "binary",
         "hosting": ""
+      },
+      {
+        "name": "app",
+        "artifact": "binary",
+        "hosting": ""
       }
     ]
   },
@@ -236,7 +265,8 @@
       "guidelines",
       "examples",
       "glossary",
-      "report-jobs"
+      "report-jobs",
+      "app"
     ],
     "branching": "feature-branches"
   },
@@ -293,6 +323,12 @@
         "text": "Everything runs locally with the user's own coding agent, and the same input gives the same model.",
         "acceptance": "Given report-jobs, when it is built twice, then the model files are byte-identical; given no agent or API key, then the error names the fix.",
         "test": "mentalc/tests/cli.rs, mentalc/tests/report_jobs.rs"
+      },
+      {
+        "id": "R10",
+        "name": "source-navigation",
+        "text": "A developer links repositories into a workspace and follows declarations and usages across them and into their libraries, without running their code or writing to them.",
+        "acceptance": "Given a repository that uses a linked one, when the user jumps from a use and goes back, then the linked repository's own file opens at the declaration, and back returns to the use."
       }
     ],
     "domain_jargon": true
@@ -332,6 +368,13 @@
         "calls": [
           "model",
           "mentalvm"
+        ]
+      },
+      {
+        "name": "app",
+        "responsibility": "The desktop app: links repositories into a workspace, navigates their source and runs mentalc on them.",
+        "calls": [
+          "mentalc"
         ]
       }
     ],
@@ -403,6 +446,10 @@
       {
         "name": "mentaldbg",
         "format": "message-and-exit-code"
+      },
+      {
+        "name": "app",
+        "format": "user-message"
       }
     ],
     "categories": [
@@ -577,6 +624,16 @@
     "extract/tests/data"
   ],
   "ui": {
-    "components": []
+    "components": [
+      {
+        "name": "app",
+        "library": "none",
+        "tokens": "app/ui/theme.css",
+        "icons": "Remix Icon",
+        "typography": "Archivo for the interface, Cascadia Mono for code, bundled with the app",
+        "theming": "light-dark",
+        "visual_regression": "none"
+      }
+    ]
   }
 }

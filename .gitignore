@@ -27,6 +27,9 @@ extract/**/coverage.xml
 mentalc/**/coverage.xml
 mentalvm/**/coverage.xml
 mentaldbg/**/coverage.xml
+app/**/node_modules/
+app/**/dist/
+app/**/coverage/
 
 # JetBrains IDEs: per-user files; the shared project files stay tracked
 .idea/**/workspace.xml

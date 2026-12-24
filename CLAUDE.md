@@ -8,6 +8,7 @@ Mental compiles a repository into a model of the system that you can run: play a
 - **Fail fast, fail helpfully**: Detect errors as early as possible. Every error message describes the problem and tells the user how to proceed.
 - **Tests are as important as the core**: Test design and writing get the same effort and intensity as the logic. Tests trace back to acceptance checks. Risky logic (a branch, a parser, money, security, data writes, a bug fix) gets a test that fails when it breaks: one good test, not coverage. A trivial change (a rename, a constant, wiring) may go without one, with the reason recorded.
 - **Exhaustive testing**: Tests take every branch both ways: a change's lines and branches are all covered, and a branch no test can reach is deleted or replaced by an assertion. Every failure path is forced in a test by injecting the failure (a failed allocation, read or write, a timeout, a crash between two writes). Everything that reads outside input has a fuzz or property-based test, and every limit is tested at, just below and just above its value. A bug fix starts with a test that fails without it. Invariants are asserted in the code, and the tests run on the build that ships.
+- **A deliberate visual system**: The UI is built from the declared set of visual tools, not ad-hoc styles.
 - **One design language**: Every visual the project makes (a diagram, a chart, an image, the UI) is built from the design language in docs/alpha/design-language.md: read it before making or changing one. A visual may step outside it for a stated reason; it may not drift from it.
 - **Docs move with the code**: A change to public behavior updates the docs in the same change.
 - **Build and hosting are decided up front**: Build and hosting are decided up front and runnable in CI.
@@ -71,6 +72,12 @@ Mental compiles a repository into a model of the system that you can run: play a
 - **rust:typed-boundaries**: Parse external input (arguments, environment, files, JSON) into typed structs at the boundary (clap and serde derives); don't pass `serde_json::Value` or raw strings inward.
 - **rust:errors-with-context**: A library returns its own error enum; a binary adds context to each error it passes up, saying what failed and how to fix it. `expect()` only for an invariant, with a message naming it.
 - **rust:tests-beside-code**: Put a module's unit tests in a `tests.rs` file beside it (`#[cfg(test)] mod tests;`), not inline, and behavior through the public API in `tests/`.
+
+### typescript (app)
+
+- **typescript:top-level-imports**: Import at the top of the file only: no `await import()` and no `import("pkg").Type` in types.
+- **typescript:unknown-at-boundaries**: External data (JSON, request bodies, environment) enters as `unknown` and is narrowed by a schema or a type guard, never by `as`.
+- **typescript:pnpm-for-dependencies**: Add and remove dependencies with `pnpm add` and `pnpm remove`, and don't approve a dependency's install scripts (`pnpm approve-builds`) without asking the user.
 
 ## Commands
 
@@ -149,6 +156,21 @@ Code: `mentaldbg/**/*.rs`. Tests: `mentaldbg/tests/**/*.rs`, `mentaldbg/**/tests
 | structure | `python3 ../.claude/alpha/checks/crate_edges.py mentaldbg extract mentalc && cargo machete` |
 | run | `cd ../examples/report-jobs && cargo run -p mental-mentaldbg` |
 
+### app (typescript, `app/`)
+
+Code: `app/**/*.ts`, `app/**/*.tsx`. Tests: `app/tests/**/*.ts`, `app/tests/**/*.tsx`, `app/**/*.test.ts`, `app/**/*.test.tsx`. Not checked: `app/**/.*/**`, `app/**/node_modules/**`, `app/**/dist/**`, `app/**/build/**`, `app/**/coverage/**`, `app/**/*.config.ts`, `app/**/*.config.mts`.
+
+| Step | Command |
+|---|---|
+| setup | `pnpm install` |
+| test | `pnpm vitest run` |
+| lint | `pnpm biome lint --error-on-warnings .` |
+| format | `pnpm biome format --write .` |
+| format_check | `pnpm biome format .` |
+| typecheck | `pnpm tsc --noEmit` |
+| structure | `pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .` |
+| run | `pnpm start` |
+
 Not code: `examples/`, `extract/tests/fixtures/`, `extract/tests/data/`: examples, fixtures and reference data. No format, lint, duplication, dead-code, test or docs rule and no principles review applies there; the secrets scan and the repository's text checks (spelling, Markdown, links) still do.
 
 Run every check: `mise run check` (CI runs the same checks).
@@ -165,7 +187,7 @@ The hooks leave the full test suites to one moment: before your work reaches mai
 
 ## Commits
 
-Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: model, extract, mentalc, mentalvm, mentaldbg, spec, guidelines, examples, glossary, report-jobs, or another area it touches, enforced by the commit-msg hook. Work on a short-lived branch and open a pull request into main; don't commit to main directly.
+Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: model, extract, mentalc, mentalvm, mentaldbg, spec, guidelines, examples, glossary, report-jobs, app, or another area it touches, enforced by the commit-msg hook. Work on a short-lived branch and open a pull request into main; don't commit to main directly.
 
 ## Docs
 

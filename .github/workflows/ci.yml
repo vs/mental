@@ -246,6 +246,48 @@ jobs:
         run: 'pipx run diff-cover==12.0.0 --compare-branch="origin/${BASE_REF}" coverage.xml --fail-under=100 --branch-coverage'
       - name: "Checks left the tree unchanged"
         run: 'git diff --exit-code && test -z "$(git status --porcelain)"'
+  app:
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: "app"
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115" # v6.1.1
+        with:
+          package_json_file: "app/package.json"
+      - uses: "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce" # v7.2.0
+        with:
+          node-version-file: "app/.node-version"
+          cache: "pnpm"
+          cache-dependency-path: "app/pnpm-lock.yaml"
+      - name: "setup"
+        run: "pnpm install"
+      - name: "format_check"
+        run: "pnpm biome format ."
+      - name: "lint"
+        run: "pnpm biome lint --error-on-warnings ."
+      - name: "typecheck"
+        run: "pnpm tsc --noEmit"
+      - name: "structure"
+        run: "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs ."
+      - name: "test"
+        run: "pnpm vitest run"
+        if: "github.event_name != 'pull_request'"
+      - name: "test with coverage"
+        if: "github.event_name == 'pull_request'"
+        run: "pnpm vitest run --coverage --coverage.reporter=cobertura --coverage.include='**/*.{ts,tsx}' --coverage.exclude='**/*.config.{ts,mts}' --coverage.exclude='**/*.test.{ts,tsx}' --coverage.exclude='tests/**'"
+      - name: "diff coverage"
+        if: "github.event_name == 'pull_request'"
+        env:
+          BASE_REF: "${{ github.base_ref }}"
+        run: 'pipx run diff-cover==11.0.1 --compare-branch="origin/${BASE_REF}" coverage/cobertura-coverage.xml --fail-under=100 --branch-coverage'
+      - name: "Checks left the tree unchanged"
+        run: 'git diff --exit-code && test -z "$(git status --porcelain)"'
   repo:
     runs-on: "ubuntu-latest"
     timeout-minutes: 30

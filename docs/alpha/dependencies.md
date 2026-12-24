@@ -81,3 +81,11 @@ Log every dependency added, with the reason.
 | proptest | mentaldbg (dev) | The property tests that every journal entry round-trips and that any bytes parse or fail with a line and column, never a panic; already a dev dependency of model, extract, mentalc and mentalvm | 2026-12-13 |
 | tempfile | mentaldbg (dev) | Temporary projects for the CLI tests; already a dependency of mentalc and a dev dependency of mentalvm and extract | 2026-12-13 |
 | toml | mentaldbg (dev) | The crate graph test reads each member's `Cargo.toml` ([G1](../guidelines.md)); already a dependency of extract | 2026-12-13 |
+| typescript | app | Type checking and compilation | 2026-12-24 |
+| vitest | app | Test runner | 2026-12-24 |
+| @vitest/coverage-v8 | app | Coverage of the lines a pull request changes | 2026-12-24 |
+| @biomejs/biome | app | Linting and formatting | 2026-12-24 |
+| @types/node | app | Node.js type definitions | 2026-12-24 |
+| knip | app | Unused files, exports and dependencies | 2026-12-24 |
+| dependency-cruiser | app | Circular and undeclared imports | 2026-12-24 |
+| @swc/core | app | Parses TypeScript sources for dependency-cruiser | 2026-12-24 |

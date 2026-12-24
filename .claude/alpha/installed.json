@@ -7,7 +7,8 @@
     "mentalc",
     "mentaldbg",
     "viewer",
-    "mentalvm"
+    "mentalvm",
+    "app"
   ],
   "preexisting": [
     ".gitignore",
@@ -15,6 +16,14 @@
   ],
   "generated": [
     "Cargo.toml",
+    "app/.dependency-cruiser.cjs",
+    "app/.node-version",
+    "app/biome.json",
+    "app/knip.jsonc",
+    "app/package.json",
+    "app/pnpm-workspace.yaml",
+    "app/tests/setup.test.ts",
+    "app/tsconfig.json",
     "clippy.toml",
     "extract/Cargo.toml",
     "extract/tests/setup.rs",

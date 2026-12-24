@@ -21,6 +21,7 @@ Then set up each component:
 - `mentalc`: `cd mentalc && cargo fetch --target host-tuple`
 - `mentalvm`: `cd mentalvm && cargo fetch --target host-tuple`
 - `mentaldbg`: `cd mentaldbg && cargo fetch --target host-tuple`
+- `app`: `cd app && pnpm install`
 
 ## Components
 
@@ -33,6 +34,7 @@ Layout: monorepo.
 | mentalc | mentalc | cli | rust | network_calls, nontrivial_logic |
 | mentalvm | mentalvm | cli | rust | nontrivial_logic |
 | mentaldbg | mentaldbg | cli | rust | nontrivial_logic |
+| app | app | frontend | typescript | has_ui, network_calls, persisted_data, nontrivial_logic |
 
 Components communicate with each other; keep their contract explicit.
 
@@ -41,6 +43,7 @@ Not code: `examples/`, `extract/tests/fixtures/`, `extract/tests/data/`: example
 ### Tool choices
 
 - rust: rustfmt, clippy, cargo-llvm-cov, cargo-machete, cargo-insta. Commands: `cargo fetch --target host-tuple`, `cargo test`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo fmt`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `python3 ../.claude/alpha/checks/crate_edges.py model extract mentalc mentaldbg mentalvm && cargo machete`, `python3 ../.claude/alpha/checks/crate_edges.py extract mentalc mentaldbg mentalvm && cargo machete`, `python3 ../.claude/alpha/checks/crate_edges.py mentalc mentaldbg mentalvm && cargo machete`, `python3 ../.claude/alpha/checks/crate_edges.py mentalvm extract mentalc mentaldbg && cargo machete`, `python3 ../.claude/alpha/checks/crate_edges.py mentaldbg extract mentalc && cargo machete`. Its components form one workspace at the repository root (`Cargo.toml`, `clippy.toml`, `rust-toolchain.toml`, one lockfile); each command covers the component it runs in
+- typescript: typescript, vitest, @vitest/coverage-v8, @biomejs/biome, @types/node, knip, dependency-cruiser, @swc/core. Commands: `pnpm install`, `pnpm vitest run`, `pnpm biome lint --error-on-warnings .`, `pnpm biome format --write .`, `pnpm biome format .`, `pnpm tsc --noEmit`, `pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .`
 
 ## Checks
 
@@ -68,14 +71,14 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | review-dates | Scanner ignores past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
-`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, against origin/main: it runs the coverage of each component the gate covers (`model`, `extract`, `mentalc`, `mentalvm`, `mentaldbg`), then diff-cover on the changed lines. diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.
+`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, against origin/main: it runs the coverage of each component the gate covers (`model`, `extract`, `mentalc`, `mentalvm`, `mentaldbg`, `app`), then diff-cover on the changed lines. diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.
 
 ## Commit convention
 
 Conventional commits: `type(scope): description`.
 
 - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `perf`, `ci`, `revert`
-- Scopes: `model`, `extract`, `mentalc`, `mentalvm`, `mentaldbg`, `spec`, `guidelines`, `examples`, `glossary`, `report-jobs`, or another area the commit touches
+- Scopes: `model`, `extract`, `mentalc`, `mentalvm`, `mentaldbg`, `spec`, `guidelines`, `examples`, `glossary`, `report-jobs`, `app`, or another area the commit touches
 - The description is at most 50 characters, imperative, with no trailing period; it may start lowercase, e.g. with the symbol it changes.
 - Body lines wrap at 72 characters.
 
@@ -88,6 +91,7 @@ Conventional commits: `type(scope): description`.
 | mentalc | unit, integration, end-to-end, contract |
 | mentalvm | unit, integration, end-to-end, contract |
 | mentaldbg | unit, integration, end-to-end, contract |
+| app | unit, integration, end-to-end, contract |
 
 Unit tests sit in a `tests.rs` beside the module they test (`#[cfg(test)] mod tests;`), and behavior through the public API in `<crate>/tests/*.rs`, one file per level or area; Cargo finds no test in a deeper folder of `tests/`.
 
@@ -134,6 +138,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | mentalc | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo clippy --all-targets --no-deps -- -D warnings`, `python3 ../.claude/alpha/checks/crate_edges.py mentalc mentaldbg mentalvm && cargo machete`, `cargo test` |
 | mentalvm | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo clippy --all-targets --no-deps -- -D warnings`, `python3 ../.claude/alpha/checks/crate_edges.py mentalvm extract mentalc mentaldbg && cargo machete`, `cargo test` |
 | mentaldbg | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo clippy --all-targets --no-deps -- -D warnings`, `python3 ../.claude/alpha/checks/crate_edges.py mentaldbg extract mentalc && cargo machete`, `cargo test` |
+| app | `pnpm install`, `pnpm biome format .`, `pnpm biome lint --error-on-warnings .`, `pnpm tsc --noEmit`, `pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs .`, `pnpm vitest run` |
 
 ### Artifacts and hosting
 
@@ -144,6 +149,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 | mentalc | binary | - |
 | mentalvm | binary | - |
 | mentaldbg | binary | - |
+| app | binary | - |
 
 ### Environments
 
@@ -180,6 +186,7 @@ Claude can't edit these. Lockfiles change only through the package manager; chan
 - `**/*.pem`
 - `**/*.key`
 - `Cargo.lock`
+- `app/pnpm-lock.yaml`
 
 ## Exceptions
 

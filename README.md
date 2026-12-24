@@ -39,6 +39,14 @@ cargo run -p mental-mentalvm -- search                            # find the rac
 cargo run -p mental-mentaldbg                                     # debug a run
 ```
 
+The desktop app in `app/` is being built; it needs Node and [pnpm](https://pnpm.io/):
+
+```sh
+cd app
+pnpm install
+pnpm vitest run
+```
+
 On [report-jobs](examples/report-jobs/), `mentalvm search` finds the duplicate claim (`DONE -> RUNNING`) and the lost update (`DONE -> PENDING`), among other illegal writes, and writes a witness for each to `.mental/runs/`. `mentalvm replay <run file> --level goal` shows a witness as the client's requests. `mentalvm run` prints one run's trace, and `mentalvm check` checks the levels against every sequential run.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.

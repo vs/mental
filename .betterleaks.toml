@@ -2,7 +2,7 @@
 # lockfiles, which prefilter skips by path. The secrets check scans only the
 # files git doesn't ignore (local secrets belong in .env files).
 
-prefilter = '''matchesAny(attributes["path"], [`(?:^|/)Cargo\.lock$`])'''
+prefilter = '''matchesAny(attributes["path"], [`(?:^|/)Cargo\.lock$`, `(?:^|/)app/pnpm-lock\.yaml$`])'''
 
 [extend]
 useDefault = true
