@@ -354,6 +354,15 @@ test("a workspace that can't be noted as the last one stays closed", async () =>
   expect(await openAfterRestart()).toBe(one.id);
 });
 
+test("removing a workspace that couldn't be opened leaves the open one", async () => {
+  const { handlers, windows, two } = await runWithTwo();
+  vi.mocked(writeFile).mockRejectedValueOnce(systemError("ENOSPC"));
+  const switched = handlers["workspace.switch"]({ workspace: two.id });
+  await expect(switched).rejects.toMatchObject({ category: "unavailable" });
+  await handlers["workspace.remove"]({ workspace: two.id });
+  expect(windows).toEqual(new Set(["main"]));
+});
+
 test("a workspace is renamed in its own file, and keeps the rest", async () => {
   const { id } = await store.create("Work");
   const { id: repository } = await store.link(id, fixture.shared);
