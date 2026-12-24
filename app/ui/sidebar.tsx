@@ -3,6 +3,7 @@ import {
   RiFolder3Line,
   RiFolderWarningLine,
 } from "@remixicon/react";
+import type { Ref } from "react";
 import type { Repository, Workspace } from "../host/contract.ts";
 
 interface RepositoryActions {
@@ -16,10 +17,12 @@ interface SidebarProps extends RepositoryActions {
   workspace: Workspace;
   onChoose: (workspace: string) => void;
   onNew: () => void;
+  /** The list of repositories, which can take the focus. */
+  listRef: Ref<HTMLUListElement>;
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { workspaces, workspace, onChoose, onNew, ...actions } = props;
+  const { workspaces, workspace, onChoose, onNew, listRef, ...actions } = props;
   return (
     <nav className="sidebar">
       <div className="workspace-choice">
@@ -38,7 +41,7 @@ export function Sidebar(props: SidebarProps) {
           <RiAddLine size={16} aria-hidden />
         </button>
       </div>
-      <ul aria-label="Repositories">
+      <ul aria-label="Repositories" ref={listRef} tabIndex={-1}>
         {workspace.repositories.map((repository) => (
           <RepositoryRow
             key={repository.id}

@@ -145,8 +145,7 @@ select:hover {
   white-space: nowrap;
 }
 
-.missing svg,
-.missing-path {
+.missing svg {
   color: var(--warning);
 }
 

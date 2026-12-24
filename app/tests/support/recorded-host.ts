@@ -58,10 +58,13 @@ export const recorded: Answers = {
   }),
 };
 
-/** A host with no desktop part behind it, which sends no events. */
+/**
+ * A host with no desktop part behind it, which sends no events. Its answers are
+ * copies, as they are between the desktop part and the page.
+ */
 export function recordedHost(answers: Answers): Host {
   return {
-    request: async (name, params) => answers[name](params),
+    request: async (name, params) => structuredClone(answers[name](params)),
     on: () => () => {},
   };
 }

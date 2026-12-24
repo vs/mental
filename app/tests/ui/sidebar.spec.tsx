@@ -1,11 +1,14 @@
-import { expect, test } from "vitest";
-import { page } from "vitest/browser";
+/// <reference types="vite/client" />
+import { expect, onTestFinished, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import type {
+  Host,
   HostError,
   Params,
   RequestName,
   Workspace,
 } from "../../host/contract.ts";
+import { App } from "../../ui/app.tsx";
 import {
   type Answers,
   missingSvcLive,
@@ -15,7 +18,7 @@ import {
   shared,
 } from "../support/recorded-host.ts";
 import { show } from "../support/show.ts";
-import { App } from "../../ui/app.tsx";
+import "../../ui/theme.css";
 
 const tools: Workspace = {
   id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c005",
@@ -73,6 +76,7 @@ test("a missing repository is located", async () => {
   });
   await button("Locate svc-live").click();
   await expect.element(button("Locate svc-live")).not.toBeInTheDocument();
+  await expect.element(repositories).toHaveFocus();
   expect(asked).toEqual([
     ["workspace.locate", { repository: missingSvcLive.id }],
   ]);
@@ -88,6 +92,7 @@ test("a repository is unlinked", async () => {
   });
   await button("Unlink svc-live").click();
   await expect.element(button("Unlink svc-live")).not.toBeInTheDocument();
+  await expect.element(repositories).toHaveFocus();
   await expect.element(repositories).toMatchTextContent("shared");
   expect(asked).toEqual([
     ["workspace.unlink", { repository: missingSvcLive.id }],
@@ -142,7 +147,10 @@ test("the first workspace is named and then shown", async () => {
 });
 
 test("a workspace that can't be created keeps the name typed", async () => {
-  showApp([], { "workspace.create": () => ({ ok: false, error: refused }) });
+  showApp([services], {
+    "workspace.create": () => ({ ok: false, error: refused }),
+  });
+  await button("New workspace").click();
   const name = page.getByLabelText("Name the workspace");
   await name.fill("Tools");
   await button("Create workspace").click();
@@ -170,6 +178,25 @@ test("another workspace is chosen, and naming one is called off", async () => {
   await button("Cancel").click();
   await expect.element(button("Link a folder")).toBeVisible();
   await expect.element(choice).toHaveDisplayValue("Tools");
+  await expect.element(repositories).toHaveFocus();
+});
+
+test("another workspace is created and shown", async () => {
+  const found = [services];
+  showApp(found, {
+    "workspace.create": () => {
+      found.push(tools);
+      return { ok: true, value: tools };
+    },
+  });
+  await button("New workspace").click();
+  await page.getByLabelText("Name the workspace").fill("Tools");
+  await button("Create workspace").click();
+  await expect
+    .element(page.getByRole("combobox", { name: "Workspace" }))
+    .toHaveDisplayValue("Tools");
+  await expect.element(button("Create workspace")).not.toBeInTheDocument();
+  await expect.element(repositories).toHaveFocus();
 });
 
 test("a workspace that can't be read is reported beside the others", async () => {
@@ -179,19 +206,116 @@ test("a workspace that can't be read is reported beside the others", async () =>
       ok: true,
       value: { found: [services], problems },
     }),
+    "workspace.link": () => ({ ok: false, error: refused }),
   });
+  const alert = page.getByRole("alert");
   await expect
-    .element(page.getByRole("alert"))
+    .element(alert)
     .toMatchTextContent("Can't read /data/broken.json.");
   await expect.element(repositories).toMatchTextContent("shared");
+  await button("Link a folder").click();
+  await expect.element(alert).toMatchTextContent(refused.message);
+  await expect
+    .element(alert)
+    .toMatchTextContent("Can't read /data/broken.json.");
 });
 
-test("a list that can't be read says why", async () => {
+test("a list that can't be read says why until it is read again", async () => {
+  const unread: HostError = { category: "unavailable", message: "No access." };
+  const replies: ReturnType<Answers["workspace.list"]>[] = [
+    { ok: false, error: refused },
+    { ok: false, error: unread },
+    { ok: true, value: { found: [services], problems: [] } },
+  ];
   showApp([], {
-    "workspace.list": () => ({ ok: false, error: refused }),
+    "workspace.list": () => replies.shift() ?? { ok: false, error: refused },
   });
   await expect
     .element(page.getByRole("alert"))
     .toMatchTextContent(refused.message);
   await expect.element(button("Create workspace")).not.toBeInTheDocument();
+  await button("Try again").click();
+  await expect.element(page.getByText(unread.message)).toBeVisible();
+  await expect.element(page.getByText(refused.message)).not.toBeInTheDocument();
+  await expect.element(button("Try again")).toHaveFocus();
+  await button("Try again").click();
+  await expect.element(repositories).toHaveFocus();
+  await expect.element(page.getByText(unread.message)).not.toBeInTheDocument();
+  await expect.element(button("Try again")).not.toBeInTheDocument();
 });
+
+test("a request keeps the focus, and no other is sent meanwhile", async () => {
+  const picked = Promise.withResolvers<void>();
+  const asked: RequestName[] = [];
+  const { request, on } = recordedHost({
+    ...recorded,
+    "workspace.link": () => ({ ok: true, value: null }),
+  });
+  const host: Host = {
+    request: async (name, params) => {
+      asked.push(name);
+      if (name === "workspace.link") await picked.promise;
+      return request(name, params);
+    },
+    on,
+  };
+  show(<App host={host} />);
+  const link = button("Link a folder");
+  await link.click();
+  const app = document.querySelector<HTMLElement>("[aria-busy]");
+  await expect.element(app).toHaveAttribute("aria-busy", "true");
+  await expect.element(link).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await button("Unlink shared").click();
+  await link.click();
+  picked.resolve();
+  await expect.element(app).toHaveAttribute("aria-busy", "false");
+  await expect.element(link).toHaveFocus();
+  expect(asked).toEqual(["workspace.list", "workspace.link", "workspace.list"]);
+});
+
+test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
+  document.documentElement.style.colorScheme = scheme;
+  onTestFinished(() => {
+    document.documentElement.style.colorScheme = "";
+  });
+  showApp([services], {
+    "workspace.link": () => ({ ok: false, error: refused }),
+  });
+  await button("Link a folder").click();
+  await expect.element(page.getByText(refused.message)).toBeVisible();
+  await button("New workspace").click();
+  await expect.element(button("Create workspace")).toBeVisible();
+  const texts = [...document.querySelectorAll<HTMLElement>("body *")].filter(
+    ({ childNodes }) =>
+      [...childNodes].some(
+        (node) => node instanceof Text && node.data.trim() !== "",
+      ),
+  );
+  const faint = texts
+    .map((element) => [element.textContent, contrast(element)] as const)
+    .filter(([, ratio]) => ratio < 4.5);
+  expect(texts.length).toBeGreaterThan(8);
+  expect(faint).toEqual([]);
+});
+
+/** The WCAG contrast ratio of an element's text on what is behind it. */
+function contrast(element: HTMLElement): number {
+  let behind: Element | null = element;
+  while (behind && getComputedStyle(behind).backgroundColor.endsWith(", 0)")) {
+    behind = behind.parentElement;
+  }
+  const [dark, light] = [
+    luminance(getComputedStyle(element).color),
+    luminance(getComputedStyle(behind ?? element).backgroundColor),
+  ].sort((one, other) => one - other) as [number, number];
+  return (light + 0.05) / (dark + 0.05);
+}
+
+function luminance(color: string): number {
+  const [red, green, blue] = (color.match(/\d+/g) ?? []).map((part) => {
+    const value = Number(part) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
