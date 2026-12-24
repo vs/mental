@@ -100,5 +100,5 @@ async function headerVersion(
 ): Promise<string | undefined> {
   const include = join(dirname(program), "../include", python);
   const header = await reader.text(join(include, "patchlevel.h"));
-  return /^#define PY_VERSION\s+"([\w.+]{1,40})"/m.exec(header ?? "")?.[1];
+  return /^#define PY_VERSION\s+"([\w.+]+)"/m.exec(header ?? "")?.[1];
 }

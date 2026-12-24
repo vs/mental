@@ -35,11 +35,15 @@ export function useOpenFiles(
   shown: Workspace | undefined,
   listWorkspaces: () => void,
 ) {
-  const { listings, libraries, listLibrariesIfOpen } = useLists(host);
-  const { readChanged, forgetContents, closeLibraryFiles, ...tabs } = useTabs(
-    host,
-    shown,
+  const listings = useFolders(
+    (repository) => host.request("files.list", { repository }),
+    sameList,
   );
+  const libraries = useFolders(
+    (repository) => host.request("libraries.list", { repository }),
+    sameLibraries,
+  );
+  const { readChanged, forgetContents, ...tabs } = useTabs(host, shown);
 
   function followChange(change: Payload<"files.changed">): void {
     const { repository, paths } = change;
@@ -47,7 +51,7 @@ export function useOpenFiles(
     if (paths.some(changesLanguages)) listWorkspaces();
     if (!listings.isOpen(repository)) return;
     listings.list(repository);
-    if (paths.some(changesLibraries)) listLibrariesIfOpen(repository);
+    if (paths.some(changesLibraries)) libraries.listIfOpen(repository);
   }
 
   /** Asked in turn, or a list on its way would hide the error. */
@@ -59,7 +63,7 @@ export function useOpenFiles(
 
   function listAndRead(repository: string): void {
     listings.list(repository);
-    listLibrariesIfOpen(repository);
+    libraries.listIfOpen(repository);
     readChanged({ repository, paths: [""] });
   }
 
@@ -80,30 +84,11 @@ export function useOpenFiles(
       libraries.dropAnswer(repository);
       if (listings.answers.has(repository)) listAndRead(repository);
     },
-    closeLibraryFiles,
     /** For a repository that was unlinked. */
     forget(repository: string): void {
       listings.forget(repository);
       libraries.forget(repository);
       forgetContents(repository);
-    },
-  };
-}
-
-function useLists(host: Host) {
-  const listings = useFolders(
-    (repository) => host.request("files.list", { repository }),
-    sameList,
-  );
-  const libraries = useFolders(
-    (repository) => host.request("libraries.list", { repository }),
-    sameLibraries,
-  );
-  return {
-    listings,
-    libraries,
-    listLibrariesIfOpen(repository: string): void {
-      if (libraries.isOpen(repository)) libraries.list(repository);
     },
   };
 }
@@ -150,6 +135,10 @@ function useFolders<T>(
     setFoldersOf(new Map(foldersOf).set(repository, open));
   }
 
+  function list(repository: string, answer = () => request(repository)): void {
+    ask(repository, answer);
+  }
+
   function dropAnswer(repository: string): void {
     keepOnly((id) => id !== repository);
   }
@@ -163,8 +152,9 @@ function useFolders<T>(
       const open = isOpen(repository);
       toggleFolder(repository, { path: "", name: "", open });
     },
-    list(repository: string, answer = () => request(repository)): void {
-      ask(repository, answer);
+    list,
+    listIfOpen(repository: string): void {
+      if (isOpen(repository)) list(repository);
     },
     dropAnswer,
     forget(repository: string): void {
@@ -221,14 +211,13 @@ function useTabs(host: Host, shown: Workspace | undefined) {
   };
 }
 
-/** What the open files hold, by tab id. */
+/** What each open tab holds and where its view was left, by tab id. */
 function useContents(host: Host) {
   const contents = useAnswers<FileContent>(sameContent);
   const [spots] = useState(() => new Map<string, Spot>());
 
   return {
     contents: contents.answers,
-    /** Where each tab's view was left. */
     spots,
     read({ repository, path }: OpenFile): void {
       contents.ask(tabId({ repository, path }), () =>

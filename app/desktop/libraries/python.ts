@@ -202,7 +202,6 @@ async function fileIn(
   }
   const file = relative(sitePackages, path);
   const isAllowed =
-    inPackages &&
     (isInside(sitePackages, canonical) || isInCache(canonical, file)) &&
     (await isRecorded(file, sitePackages, reader));
   return isAllowed ? canonical : undefined;
