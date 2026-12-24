@@ -5,7 +5,7 @@ Spec: specification.md · Research: research.md
 
 Build version one of the macOS app: link repositories, read their source, follow declarations and usages across them, and build each one's model. The contract, the store and the window come first. Every later task adds one capability through all three parts, so the app runs after each task.
 
-Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8 to 12 add navigation and need all of the earlier ones. Tasks 13 and 14 add builds and need only tasks 1 to 5. Tasks 15 and 16 finish the keyboard and the package.
+Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8 to 12 add navigation and need all of the earlier ones. Tasks 13 and 14 add builds and need only tasks 1 to 5. Tasks 15 and 16 finish the keyboard and the package. Tasks 17 and 18, added on 2026-12-24, give the app its approved look and are built after Task 6 and before Task 7.
 
 ## Global constraints
 
@@ -20,6 +20,7 @@ Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8
 - An error is `{ category, message }`, the category one of `validation`, `not-found`, `unavailable`, `check-failed`, `internal`; the message says what failed and how to fix it.
 - `ty` is 0.0.105, the version `extract` is built with. The two change together.
 - Colors, type, corners and icons come from `docs/alpha/design-language.md`, in light and dark.
+- A tab holds a view, and only the source view knows about places. A control ships with the task that makes it work.
 - Tests use no network. A wait has a time limit of at least 2 s, or waits on an event. Time limits in the code are parameters, so tests pass short ones.
 - `mentalc`'s editable-install bug is fixed in its own pull request, which reaches `main` before this branch does.
 
@@ -42,7 +43,8 @@ Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8
 - config: the component `app` (path `app`, TypeScript, kind `frontend`, has an interface, stores data, run `pnpm start`; test levels unit, integration, end-to-end, contract; it calls `mentalc`), written through alpha's answers, which also adds its CI job and tools — all tasks — changes generated project files — instead: none — approved by the user on 2026-12-24
 - config: the product requirement R10 (source-navigation): "A developer links repositories into a workspace and follows declarations and usages across them and into their libraries, without running their code or writing to them." Acceptance: "Given a repository that uses a linked one, when the user jumps from a use and goes back, then the linked repository's own file opens at the declaration, and back returns to the use." In `.claude/alpha/project.json` and `docs/alpha/specification.md` — Task 16 (packaged-app) — one requirement — instead: leave the app outside the product's requirements — approved by the user on 2026-12-24
 - config: rows in the Exceptions table of `CONTRIBUTING.md` for tests over 1 s: those that start `ty`, `rust-analyzer` or Electron run always, and the one that builds `examples/report-jobs` with the real `mentalc` runs only under `RUN_SLOW_TESTS` — tasks 2, 6, 8, 9, 13, 14 — slower test runs — instead: run all of them only under `RUN_SLOW_TESTS`, so CI wouldn't check navigation — approved by the user on 2026-12-24
-- dependency: `zod` 4.6.7 (contract schemas), `react` and `react-dom` 19.3.1 with their types, `@codemirror/state`, `view`, `language`, `search`, `lang-python`, `lang-rust` and `@lezer/highlight` (source view), `smol-toml` 1.9.1 (reads `uv.lock`), `vscode-jsonrpc` 10.0.2 (language server messages), `@remixicon/react` 4.9.0, `@fontsource-variable/archivo` and `@fontsource/cascadia-mono` 5.3.1 (the design language's icons and fonts, without network) — tasks 1 to 8 — shipped in the app — instead: none — approved by the user on 2026-12-24
+- dependency: `zod` 4.6.7 (contract schemas), `react` and `react-dom` 19.3.1 with their types, `@codemirror/state`, `view`, `language`, `search`, `lang-python`, `lang-rust` and `@lezer/highlight` (source view), `smol-toml` 1.9.1 (reads `uv.lock`), `vscode-jsonrpc` 10.0.2 (language server messages) — tasks 1 to 8 — shipped in the app — instead: none — approved by the user on 2026-12-24
+- dependency: `lucide-react` 1.96.0 (the design language's icons in the app), in place of `@remixicon/react` and the two font packages, which go — Task 17 (app-look) — shipped in the app, with its ISC and MIT notices — instead: keep the packages it replaces — approved by the user on 2026-12-24
 - dependency: for development, `electron` 45.8.2, `vite` 8.4.5, `@vitejs/plugin-react` 6.4.0, `playwright` 1.66.1, `@vitest/browser-playwright` 5.1.2, `fast-check` 5.0.1, `@electron/packager` 20.3.1 — tasks 1, 2, 4, 16 — not shipped, except Electron itself — instead: none — approved by the user on 2026-12-24
 - install: an install script of our own that downloads pinned programs with their checksums into `app/node_modules/.cache/`: `ty` 0.0.105 (14 MB) and `rust-analyzer` 2026-12-21 (15 MB, for tests only) from their GitHub releases, Electron (121 MB) and Playwright's headless Chrome (108 MB) with their own installers — tasks 2, 4, 8 — about 260 MB once per machine, and per CI run — instead: none — approved by the user on 2026-12-24
 - install: the Docker image `ubuntu:24.04` with Node, Electron for Linux and `xvfb` inside it, to try Electron under a virtual display before CI does — Task 2 (electron-shell) — about 300 MB, removed afterwards — instead: find out from the pull request's first CI run — approved by the user on 2026-12-24
@@ -134,6 +136,38 @@ Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8
   4. Write `cargoMetadata` with a schema of `packages` (`id`, `name`, `version`, `source`, `manifest_path`), `workspace_members`, `workspace_root` and `resolve.nodes` (`id`, `deps`) (verified: `cargo metadata --format-version 1` on this repository). Direct libraries are the dependencies of the workspace's members; `source: null` is a local path. The standard library is under `lib/rustlib/src/rust/library` of `rustc --print sysroot`; without it, say `rustup component add rust-src`.
   5. Add `F2 lists Rust libraries` for `tool` and a property test that any JSON as Cargo's output gives metadata or an error. Add the exception row for tests that start Cargo. Run the suite. Expected: passes. Commit by the commit skill.
 
+## Task 17 (app-look): Give the app its look
+
+`feat(app): Give the window its approved look`
+
+Built after Task 6 (rust-trust) and before Task 7 (repository-links).
+
+- Files: create `app/tests/ui/look.spec.tsx`; change `app/ui/app.tsx`, `app/ui/sidebar.tsx`, `app/ui/tabs.tsx`, `app/ui/tree.tsx`, `app/ui/libraries.tsx`, `app/ui/source.tsx`, `app/ui/problem.tsx`, `app/ui/highlight.ts`, `app/ui/theme.css`, `app/desktop/shell.ts`, `app/scripts/electron-bundle.ts`, `app/package.json`, `app/knip.jsonc`, `CONTRIBUTING.md`, `docs/alpha/dependencies.md`; test `app/tests/electron-bundle.test.ts`, `app/tests/shell.test.ts`, `app/tests/electron.test.ts`.
+- Interfaces: consumes `App` from Task 2 (electron-shell), `SourceView`, `openTemporary` from Task 4 (source-tabs); produces the window's regions (top row, sidebar, tabs, page) and a tab whose content is a view: only the source view knows about places.
+- Steps:
+  1. Write `app/tests/ui/look.spec.tsx`: the top row is 40 px high and drags the window except on its controls; the sidebar collapses and comes back, by pointer and keyboard; tree rows are 25 px high and 27 px apart; the open tab has the page's color; interface and code use the system's fonts at 13 px; both themes pass the contrast checks; nothing moves under reduced motion. Run it. Expected: fails.
+  2. Replace `@remixicon/react` by `lucide-react` 1.96.0, imported by name, and remove both font packages everywhere they are named. Test that the built page holds only the icons used.
+  3. Build the layout with the design language's values in `theme.css`. The window has no title bar; its own buttons sit in the top row, on macOS only. A tab's header shows the file's path. Creating, linking, locating and unlinking keep their place until Task 18 (manage-workspaces) moves them.
+  4. Leave out each control that does nothing yet. The task that makes it work adds it: the strip and its search in Task 12 (name-search), back and forward in Task 10 (jump-history), the status piece in Task 8 (language-servers).
+  5. Draw the app icon from `docs/images/icon.svg` with its own margin, so the script adds none. Expected: clean at 32 and 16 px.
+  6. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 18 (manage-workspaces): Manage workspaces in their own window
+
+`feat(app): Manage workspaces in a window of their own`
+
+Built after Task 17 (app-look) and before Task 7 (repository-links).
+
+- Files: create `app/ui/manage.html`, `app/ui/manage-main.tsx`, `app/ui/manage.tsx`, `app/ui/switcher.tsx`, `app/desktop/last-workspace.ts`, `app/tests/ui/manage.spec.tsx`; change `app/host/contract.ts`, `app/desktop/workspaces.ts`, `app/desktop/handlers.ts`, `app/desktop/main.ts`, `app/desktop/shell.ts`, `app/ui/app.tsx`, `app/ui/sidebar.tsx`, `app/ui/theme.css`, `app/vite.config.ts`; test `app/tests/workspace.test.ts`, `app/tests/shell.test.ts`, `app/tests/contract.test.ts`, `app/tests/electron.test.ts`, `app/tests/ui/sidebar.spec.tsx`.
+- Interfaces: consumes `WorkspaceStore`, `writeAtomically` from Task 1 (workspace-store), the window's regions from Task 17 (app-look); produces `rename(workspace, name)` and `remove(workspace)` on `WorkspaceStore`, the requests `workspace.rename`, `workspace.remove`, `workspace.open` and `workspace.manage`, and the event `workspace.changed`, sent to every open window.
+- Steps:
+  1. Write `F16 manages workspaces` and `F17 opens the last workspace`. Run them. Expected: both fail.
+  2. Write tests for the failures: a rename or remove whose write fails changes nothing and says so; a record of the last workspace that is unreadable, or names one that is gone, opens Manage Workspaces, the first with its message; a workspace removed while it is open closes its tabs and opens Manage Workspaces; Manage Workspaces asked for twice gives one window; a request from any page but the app's two is refused.
+  3. Write `rename` and `remove` in the store. Removing deletes only the app's record, after a confirmation in the window.
+  4. Write the second window with the first one's isolation, and the event to all windows. In tests it takes no focus and opens on the smallest display, as the first does.
+  5. Write the page, the switcher and the mark on a missing folder, which opens Manage Workspaces at that folder. Remove creating, linking, locating and unlinking from the main window.
+  6. Run the suite. Expected: passes. Commit by the commit skill.
+
 ## Task 7 (repository-links): Link repositories
 
 `feat(app): Show links between repositories`
@@ -144,7 +178,7 @@ Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8
   1. Write `F3 derives links`: `svc-live` to `shared` and `tool` to `base` by path, `svc-copy` to `shared` by name; with `shared` unlinked, only `tool` to `base` is left.
   2. Write unit tests: a path inside a linked repository links to the closest one; a path wins over a name; a Python and a Rust package with the same name don't link; a repository never links to itself; a cycle of links ends, and `dependentsOf` gives each repository once, the nearest first.
   3. Write the three functions, pure, over facts gathered in `main.ts`. Links are derived again when a repository is linked, unlinked or trusted, or when its `pyproject.toml`, `uv.lock`, `Cargo.toml`, `Cargo.lock` or `.venv` changes; test one of those.
-  4. Show a repository's links in the sidebar, with "linked by name" on the second kind. Run the suite. Expected: passes. Commit by the commit skill.
+  4. Show a repository's links under it in the sidebar's tree, with "linked by name" on the second kind. Run the suite. Expected: passes. Commit by the commit skill.
 
 ## Task 8 (language-servers): Run language servers
 
@@ -159,7 +193,7 @@ Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8
   4. Write tests for time, with short limits: not ready in time, a question with no answer, and an idle stop that a new question undoes. A question that arrives while the server loads waits for it. An open tab keeps a server running.
   5. Write the rest of `F15 runs no repository code` with the real `rust-analyzer`: a trusted repository with a build script that writes a marker is opened and asked for a symbol; there is no marker, and every file's path, size and time are the same. Without `Cargo.lock`, `rust-analyzer` isn't started.
   6. Write `ServerPool`. Each server runs in its own process group, in the repository's root, or the uv workspace's root for a member. `rust-analyzer` starts through `runTrusted`'s rule, after `cargoMetadata` succeeds, with `checkOnSave: false`, `cargo.buildScripts.enable: false`, `cargo.extraArgs: ["--locked"]`, `procMacro.enable: false` and `cachePriming.enable: false`, and is ready at `experimental/serverStatus` with `quiescent: true` (verified: all of these on 0.3.3162). `ty` is ready after `initialize`.
-  7. Write schemas in `messages.ts` for the answers used so far, with a property test: any JSON gives a value or an error naming the method. Show the state in the status bar and failures with `Problem`. Add the exception row for tests that start servers.
+  7. Write schemas in `messages.ts` for the answers used so far, with a property test: any JSON gives a value or an error naming the method. Show the state in the status piece at the bottom right, which this task adds, and failures with `Problem`. Add the exception row for tests that start servers.
   8. Run the suite. Expected: passes, and `pgrep -f node_modules/.cache` prints nothing afterwards. Commit by the commit skill.
 
 ## Task 9 (declaration-jumps): Jump to declarations
@@ -185,7 +219,7 @@ Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8
 - Steps:
   1. Write `F7 goes back and forward`: jump A to B to C, go back twice and forward once, and expect B at the same line and scroll position; jump to D, and expect Forward to be disabled. Run it. Expected: fails, no history.
   2. Write unit tests for the three functions: back at the start and forward at the end change nothing; a jump to the current place adds nothing; the history keeps the last 200 places, tested at 199, 200 and 201.
-  3. Write the jump: ⌘-click and F12 on a name. One answer opens it; several show a list; none shows "No declaration found for `<name>`" and stays in place. A place matched by name says so in the tab, with a button that opens the installed copy. While a server loads, the status bar says so, and a second jump replaces the first.
+  3. Write the jump: ⌘-click and F12 on a name. One answer opens it; several show a list; none shows "No declaration found for `<name>`" and stays in place. A place matched by name says so in the tab, with a button that opens the installed copy. The tab's header gets the back and forward buttons. While a server loads, the status piece says so, and a second jump replaces the first.
   4. Write `F8 shows the signature on hover` in `app/tests/navigation.test.ts` for `Client`, and a page test that the hover appears after 300 ms and closes on Escape. The answer is shown as text, never as HTML (verified: ty answers `plaintext` when the client doesn't ask for Markdown).
   5. Run the suite. Expected: passes. Commit by the commit skill.
 
@@ -212,7 +246,7 @@ Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8
   1. Write `F8 searches by name` with no file open: `Client` in symbol search lists `shared`'s class with its repository, once; `client.py` in file search lists the file.
   2. Write unit tests for `rankFiles`: letters in order, ignoring case; a match in the file's name before one in its folders; then the shorter path; then by path. Test it on 100,000 names within 200 ms, on a worst case where every name matches.
   3. Write symbol search: each repository's own server gets `workspace/symbol`; results outside that repository are dropped; results show as they arrive, with the repositories still loading named. An empty query asks nothing. An untrusted Rust repository is named with its trust button.
-  4. Write `Picker`, with ⌘P for files and ⌘T for symbols. Run the suite. Expected: passes. Commit by the commit skill.
+  4. Write `Picker`, with ⌘P for files and ⌘T for symbols, and the strip of icons at the left, with a button for each. Run the suite. Expected: passes. Commit by the commit skill.
 
 ## Task 13 (model-builds): Build a model
 
@@ -225,7 +259,7 @@ Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8
   2. Write `F10 builds a model` with a stand-in `mentalc` that prints that recording: five problems in the same order, four with a place and one without; the state is running until it ends; exit 2 gives its message from stderr; exit 1 with no records in `.mental/model/` gives `hasModel: false` and "no model"; a Rust repository has no button. A second start while one runs is refused. A missing `mentalc` or `claude` is named with how to install it.
   3. Write `F10 builds report-jobs with the real mentalc`, under `RUN_SLOW_TESTS`: a copy of the example, built once with `--llm replay=answers.jsonl` and then by the app with no `claude` on `PATH`; expect the same five problems (verified: the second build succeeds from the cache). Add its exception row.
   4. Write tests for `diagnostics.ts`: the diagnostic's own `at` wins over its record's anchor in `.mental/anchors.jsonl`; `mentalc`'s lines count from 1 and a place's from 0; a path that leaves the repository gives no place. Property: any output gives problems or an error naming the line.
-  5. Write `Builds`, which runs `mentalc build --json` in the repository's folder, and the panel: Build model, the running time, then the problems, headed "Errors in the project" for exit 1. During development `mentalc` is the workspace's own `target/debug/mentalc`; the message for a missing one names `cargo build -p mental-mentalc`.
+  5. Write `Builds`, which runs `mentalc build --json` in the repository's folder, a Build model button in the strip and on the repository, and the right panel: the running time, then the problems, headed "Errors in the project" for exit 1. During development `mentalc` is the workspace's own `target/debug/mentalc`; the message for a missing one names `cargo build -p mental-mentalc`.
   6. Run the suite, then once with `RUN_SLOW_TESTS=1`. Expected: both pass. Commit by the commit skill.
 
 ## Task 14 (build-marks): Cancel builds and mark models
@@ -239,16 +273,16 @@ Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8
   2. Write unit tests for `modelState`, one for each row: no records in `.mental/model/`; the inputs equal; the inputs differ; the record says canceled, failed or still running; model files newer than the record's end, or no record at all, which give `built-outside` with the model's date. "May be incomplete" wins over "out of date".
   3. Write `leaves no process and a mark after quitting`: quit during a build with a server running; no process of either group is left, and a new start gives `may-be-incomplete`.
   4. Write the record, `<data folder>/builds/<sha256 of the path>.json`: `{ format: 1, startedAt, endedAt, outcome, inputs }`, written as `running` when the build starts, so a crash of the app leaves a mark too. Inputs are those the specification lists, with the workspace root's files for a member. An unreadable record counts as none.
-  5. Make quitting wait for `stopAll` and the builds' cancel, with a 5 s limit and then a kill. Show the mark beside the Build button. Add the exception row for the test that starts a server. Run the suite. Expected: passes. Commit by the commit skill.
+  5. Make quitting wait for `stopAll` and the builds' cancel, with a 5 s limit and then a kill. Show the mark beside the Build button and the model's state in the status piece. Add the exception row for the test that starts a server. Run the suite. Expected: passes. Commit by the commit skill.
 
 ## Task 15 (command-palette): Work by keyboard
 
 `feat(app): Run every action from the keyboard`
 
-- Files: create `app/ui/commands.ts`, `app/ui/palette.tsx`, `app/tests/commands.test.ts`, `app/tests/ui/keyboard.spec.tsx`; change `app/ui/app.tsx`, `app/ui/sidebar.tsx`, `app/ui/tree.tsx`, `app/ui/tabs.tsx`, `app/ui/usages.tsx`, `app/ui/problems.tsx`, `app/ui/build.tsx`, `app/desktop/shell.ts`.
+- Files: create `app/ui/commands.ts`, `app/ui/palette.tsx`, `app/tests/commands.test.ts`, `app/tests/ui/keyboard.spec.tsx`; change `app/ui/app.tsx`, `app/ui/sidebar.tsx`, `app/ui/tree.tsx`, `app/ui/tabs.tsx`, `app/ui/usages.tsx`, `app/ui/problems.tsx`, `app/ui/build.tsx`, `app/ui/manage.tsx`, `app/ui/switcher.tsx`, `app/desktop/shell.ts`.
 - Interfaces: consumes `Picker` from Task 12 (name-search), `goTo` from Task 10 (jump-history), `App` from Task 2 (electron-shell); produces `Command` = `{ id: string, title: string, keys: string | null, enabled(state: AppState): boolean, run(): void }`, `commands: Command[]`.
 - Steps:
-  1. Write `F9 works by keyboard`: with key presses only, link a folder, open a file, jump, ask for usages, go back and build a model; each succeeds. The palette (⇧⌘P) lists each with its shortcut.
+  1. Write `F9 works by keyboard`: with key presses only, open Manage Workspaces, link a folder there, switch the workspace, open a file, jump, ask for usages, go back and build a model; each succeeds. The palette (⇧⌘P) lists each with its shortcut, and has a button in the strip.
   2. Write unit tests: no two commands share a shortcut, and every button's action is a command's `run`, so none is missing from the palette.
   3. Move every action into `commands`; buttons, shortcuts and the application menu all use it. Back is ⌃- and Forward ⌃⇧-.
   4. Make the tree, tabs, lists and panels follow the WAI-ARIA patterns for their roles: arrow keys move, Enter opens, Escape closes and returns the focus. Test that the focus is always visible and that each control has a name.
@@ -264,6 +298,6 @@ Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8
   1. Write `R10 follows source across repositories` in `app/tests/electron.test.ts`: start Electron on the fixture, open `svc-live`'s file, jump from `Client`, and expect `shared`'s own file at the class; go back, and expect the use. Fill in R10's Test cell through alpha's answers, as step 7 of the Feature playbook says.
   2. Write a test that `ty`'s version in `app/scripts/tools.json` is the one the comment above the ruff packages in `Cargo.toml` names, so the two can't drift.
   3. Write `toolPath`: inside the package, the app's resources; in development, the downloaded `ty` and `target/debug/mentalc`. Test both.
-  4. Write `app/scripts/package.ts` with `@electron/packager`: build `mentalc` in release mode, bundle it, `ty`, the page and `docs/images/icon.svg` as the icon, and sign for this machine only. Make the `.icns` with macOS's own `sips` and `iconutil` (verified: `sips -s format png -z 1024 1024` read the SVG and wrote a 1024-pixel PNG; both tools are in `/usr/bin`).
-  5. Run `pnpm package` and open the app from the Dock. By hand, in light and dark: link this repository and `examples/report-jobs`, trust the first, jump, find usages, build, cancel, quit. Expected: each works, and `ps` shows no process left. Record what happened, with the time to the first window, in the build's ledger.
+  4. Write `app/scripts/package.ts` with `@electron/packager`: build `mentalc` in release mode, bundle it, `ty`, the page and `docs/images/icon.svg` as the icon, and sign for this machine only. Name it Mental, with the identifier `dev.mentalvm.mental`, and ship the notices of `lucide-react`. Make the `.icns` as `app/scripts/electron-bundle.ts` does, with macOS's own `sips` and `iconutil` (verified: `sips -s format png -z 1024 1024` read the SVG and wrote a 1024-pixel PNG; both tools are in `/usr/bin`).
+  5. Run `pnpm package` and open the app from the Dock. By hand, in light and dark: link this repository and `examples/report-jobs` in Manage Workspaces, trust the first, jump, find usages, build, cancel, quit. Expected: each works, and `ps` shows no process left. If macOS puts its own tile behind the icon, record it as a question with a picture. Record what happened, with the time to the first window, in the build's ledger.
   6. Update the README's quick start, the changelog and CONTRIBUTING.md's artifacts. Run `mise run check`. Expected: exit 0. Commit by the commit skill.
