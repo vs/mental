@@ -166,6 +166,15 @@ test("a library's file opens as read-only library code", async () => {
   await expect.element(shownTab).toHaveAccessibleName("main.py");
 });
 
+test("the header above a library's file outside the repository is its path", async () => {
+  await showLibraries(() => listed(python));
+  await row("Standard library").click();
+  await row("Python 3.13.0").click();
+  await row("os.py").click();
+  const path = "uv / python / cpython-3.13 / lib / python3.13 / os.py";
+  await expect.element(page.getByText(path, { exact: true })).toBeVisible();
+});
+
 test("the libraries are used from the keyboard", async () => {
   await showLibraries(() => listed(...everyKind));
   await expect.element(tree).toBeVisible();

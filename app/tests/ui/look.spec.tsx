@@ -47,6 +47,9 @@ function drags(element: Element): boolean {
   return element.parentElement !== null && drags(element.parentElement);
 }
 
+const opacityOf = (locator: { element(): Element }) =>
+  getComputedStyle(locator.element()).opacity;
+
 async function showOpenFiles() {
   await page.viewport(1280, 800);
   await showFiles(disk);
@@ -290,6 +293,60 @@ test("tabs are narrower when they are many, and keep where they differ", async (
   for (const name of names) await row(name).dblClick();
   await expect.poll(() => page.getByRole("tab").elements()).toHaveLength(9);
   expect(width()).toBeLessThan(120);
+});
+
+test("a tab that says where its file is keeps its width among many", async () => {
+  await page.viewport(1280, 800);
+  const names = Array.from({ length: 12 }, (_, index) => `module_${index}.py`);
+  const disk = ["one/same.py", "two/same.py", ...names];
+  await showFiles(Object.fromEntries(disk.map((path) => [path, ""])));
+  await row("one").click();
+  await row("two").click();
+  for (const each of row("same.py").elements()) await userEvent.dblClick(each);
+  const first = page.getByRole("tab").first();
+  const { width } = boxOf(first);
+  for (const name of names) await row(name).dblClick();
+  await expect.poll(() => page.getByRole("tab").elements()).toHaveLength(14);
+  expect(boxOf(first).width).toBe(width);
+});
+
+test("the selected tab and the one under the pointer show how to close them", async () => {
+  await showOpenFiles();
+  const closers = () =>
+    ["api.py", "cli.py"].map((name) => opacityOf(button(`Close ${name}`)));
+  await panel.hover();
+  expect(closers()).toEqual(["1", "0"]);
+  await tab("cli.py").hover();
+  expect(closers()).toEqual(["1", "1"]);
+  await panel.hover();
+  tab("api.py").element().focus();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(tab("cli.py")).toHaveFocus();
+  expect(closers()).toEqual(["0", "1"]);
+});
+
+test("Unlink shows under the pointer, and when the keyboard reaches it", async () => {
+  await showOpenFiles();
+  const unlink = button("Unlink shared");
+  await panel.hover();
+  expect(opacityOf(unlink)).toBe("0");
+  await button("shared").hover();
+  expect(opacityOf(unlink)).toBe("1");
+  await panel.hover();
+  button("shared").element().focus();
+  await userEvent.tab();
+  await expect.element(unlink).toHaveFocus();
+  expect(opacityOf(unlink)).toBe("1");
+});
+
+test("the arrow of an open folder is turned", async () => {
+  await reduceMotion();
+  await showOpenFiles();
+  const turn = (folder: Element) =>
+    getComputedStyle(folder.querySelector(".chevron") as Element).transform;
+  expect(turn(row("app").element())).toBe("matrix(0, 1, -1, 0, 0, 0)");
+  await row("app").click();
+  expect(turn(row("app").element())).toBe("none");
 });
 
 test("the header above a file says where it is", async () => {
