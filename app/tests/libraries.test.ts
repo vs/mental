@@ -173,6 +173,7 @@ test("F2 lists libraries", async () => {
           message: expect.stringContaining(join(folder, ".venv")),
           command: "uv sync",
           asksTrust: false,
+          cargoMessage: null,
         },
       ],
     },
@@ -515,6 +516,7 @@ test.each([
           message: `${join(folder, file)} can't be read: ${why}. Correct the file.`,
           command: null,
           asksTrust: false,
+          cargoMessage: null,
         },
       ],
     });
@@ -529,6 +531,7 @@ test("a uv.lock that isn't a file is a problem that says what mends it", async (
     message: `${lock} isn't a file. Put a file in its place, or remove it.`,
     command: null,
     asksTrust: false,
+    cargoMessage: null,
   });
 });
 
@@ -601,6 +604,7 @@ test("the files a listing reads have a limit in all", async () => {
         message: `z-1.0.0 isn't listed: The files that describe the libraries are over the 50 MB the app reads in all, at ${record("z")}. Take packages that the project doesn't need out of its environment.`,
         command: null,
         asksTrust: false,
+        cargoMessage: null,
       },
     ],
   });
@@ -627,6 +631,7 @@ test("a direct_url.json with an error leaves the packages listed", async () => {
       message: `${file} is broken. Run uv sync --reinstall to write it again.`,
       command: "uv sync --reinstall",
       asksTrust: false,
+      cargoMessage: null,
     });
   }
 });
@@ -656,6 +661,7 @@ dev = ["grouped"]
     message: `${folder} asks for libraries that aren't installed: absent, O.ne. Run uv sync there.`,
     command: "uv sync",
     asksTrust: false,
+    cargoMessage: null,
   });
   await ask("ALIB", "s.hared");
   expect((await problem())?.message).toContain(": s.hared.");
@@ -682,6 +688,7 @@ test("without a .venv, the problem says so", async () => {
         message: `There is no Python environment at ${folder}/.venv. Run uv sync to make it.`,
         command: "uv sync",
         asksTrust: false,
+        cargoMessage: null,
       },
     ],
   });
@@ -697,6 +704,7 @@ test("an environment of another Python than CPython isn't read", async () => {
         message: `The app lists the libraries of CPython environments only, and ${folder}/.venv is one of PyPy.`,
         command: null,
         asksTrust: false,
+        cargoMessage: null,
       },
     ],
   });
@@ -730,6 +738,7 @@ test.each([
         message: `The Python environment at ${folder}/.venv is broken. Move it away, then run uv sync.`,
         command: "uv sync",
         asksTrust: false,
+        cargoMessage: null,
       },
     ],
   });
@@ -862,6 +871,7 @@ test("without its interpreter, an environment has its packages only", async () =
         message: `The Python that made ${folder}/.venv is gone, so its standard library isn't listed. Run uv sync.`,
         command: "uv sync",
         asksTrust: false,
+        cargoMessage: null,
       },
     ],
   };
@@ -904,6 +914,7 @@ test.each([[".venv/pyvenv.cfg"], [".venv/lib"], [PACKAGES]])(
           message: expect.stringContaining(join(folder, path)),
           command: null,
           asksTrust: false,
+          cargoMessage: null,
         },
       ],
     });
@@ -928,6 +939,7 @@ test("a library that can't be read holds back no other", async () => {
       ),
       command: null,
       asksTrust: false,
+      cargoMessage: null,
     },
   ]);
   await chmod(standard, 0o300);
@@ -941,6 +953,7 @@ test("a library that can't be read holds back no other", async () => {
       ),
       command: null,
       asksTrust: false,
+      cargoMessage: null,
     },
   ]);
 });
@@ -1028,6 +1041,7 @@ test("a library has a limit on its files and folders", async () => {
         message: `Python 3.13.0 isn't listed: ${standard} has more than 100000 files and folders, the most the app lists of one library. Take out what doesn't belong there, or open it in another program.`,
         command: null,
         asksTrust: false,
+        cargoMessage: null,
       },
     ],
   });

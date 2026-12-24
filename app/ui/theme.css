@@ -224,6 +224,28 @@ select:hover {
   font: 500 12px var(--code-font);
 }
 
+.cargo-message {
+  margin: 0;
+  padding: 0 0 8px 24px;
+  font-size: 12px;
+}
+
+.cargo-message figcaption {
+  margin-bottom: 4px;
+  color: var(--muted-text);
+}
+
+.cargo-message pre {
+  margin: 0;
+  padding: 6px 8px;
+  font: 500 12px / 1.45 var(--code-font);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--inset);
+  border: 1px solid var(--line);
+  border-radius: var(--small-radius);
+}
+
 .no-files {
   margin: 4px 0 4px 24px;
   font-size: 12px;

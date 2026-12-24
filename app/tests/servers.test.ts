@@ -92,6 +92,7 @@ test("F15 runs no repository code", async () => {
       message: expect.stringContaining(`${tool} only once you trust it`),
       command: null,
       asksTrust: true,
+      cargoMessage: null,
     }),
   );
   await expect(stat(marker)).rejects.toThrow("ENOENT");
@@ -116,6 +117,7 @@ test("F15 runs no repository code", async () => {
       message: `${tool} has no Cargo.lock, which says the versions of its libraries. Run cargo generate-lockfile there.`,
       command: "cargo generate-lockfile",
       asksTrust: false,
+      cargoMessage: expect.stringMatching(/^error: .*Cargo\.lock/),
     }),
   );
   expect(await everyFile(tool)).toEqual(unlocked);
@@ -165,6 +167,7 @@ test.each([
         message: expect.stringContaining(`Run ${command} `),
         command,
         asksTrust: false,
+        cargoMessage: expect.stringMatching(/^error: /),
       }),
     );
     expect(await everyFile(tool)).toEqual(before);

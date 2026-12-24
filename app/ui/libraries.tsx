@@ -99,14 +99,17 @@ function LibraryProblems(props: {
       {answer?.error && (
         <Problem message={answer.error.message} button={list} />
       )}
-      {answer?.value?.problems.map(({ message, command, asksTrust }) => (
-        <Problem
-          key={message}
-          message={message}
-          command={command}
-          button={asksTrust ? trust : undefined}
-        />
-      ))}
+      {answer?.value?.problems.map(
+        ({ message, command, cargoMessage, asksTrust }) => (
+          <Problem
+            key={message}
+            message={message}
+            command={command}
+            cargoMessage={cargoMessage}
+            button={asksTrust ? trust : undefined}
+          />
+        ),
+      )}
     </>
   );
 }

@@ -260,6 +260,7 @@ test("a library that can't be read holds back no other", async () => {
       ),
       command: null,
       asksTrust: false,
+      cargoMessage: null,
     },
   ]);
   const inLoop = registry("in-loop");
@@ -326,6 +327,7 @@ test("each language's libraries are listed beside the other's problem", async ()
       message: expect.stringContaining("once you trust it"),
       command: null,
       asksTrust: true,
+      cargoMessage: null,
     },
   ]);
   await rm(join(fixture.svcLive, ".venv"), { recursive: true });
@@ -334,6 +336,7 @@ test("each language's libraries are listed beside the other's problem", async ()
       message: expect.stringContaining("no Python environment"),
       command: "uv sync",
       asksTrust: false,
+      cargoMessage: null,
     },
     expect.objectContaining({ asksTrust: true }),
   ]);
@@ -414,7 +417,37 @@ note: offline mode (via \`--offline\`) can sometimes cause surprising resolution
   await cargoSays("", stderr(fixture.tool));
   expect(await libraries()).toMatchObject({
     found: [],
-    problems: [{ ...problem(fixture.tool), asksTrust: false }],
+    problems: [
+      {
+        ...problem(fixture.tool),
+        cargoMessage: stderr(fixture.tool).trim(),
+        asksTrust: false,
+      },
+    ],
+  });
+});
+
+test("a Cargo that fails is quoted without a password, and only in the list", async () => {
+  await cargoSays("", "error: no answer from https://me:PASSWORD@a.dev/\n");
+  const { ask, read } = await trusted();
+  expect(await ask("libraries.list")).toMatchObject({
+    value: {
+      problems: [{ cargoMessage: "error: no answer from https://***@a.dev/" }],
+    },
+  });
+  expect(await read(join(registry("one"), "src/lib.rs"))).toEqual({
+    ok: false,
+    error: {
+      category: "unavailable",
+      message: expect.stringContaining("Run cargo tree --locked --offline"),
+    },
+  });
+});
+
+test("a Cargo that fails without a word has no message", async () => {
+  await cargoSays("", "\n");
+  expect(await libraries()).toMatchObject({
+    problems: [{ cargoMessage: null }],
   });
 });
 
@@ -433,6 +466,7 @@ test.each([
       ),
       command,
       asksTrust: false,
+      cargoMessage: null,
     },
   ]);
 });
@@ -453,6 +487,7 @@ test("without a cargo on the user's PATH, the problem says so", async () => {
           "cargo can't be started: Error: spawn cargo ENOENT. Install it, or correct the PATH your login shell sets, then restart the app.",
         command: null,
         asksTrust: false,
+        cargoMessage: null,
       },
     ],
   });

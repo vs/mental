@@ -2,11 +2,12 @@ import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
-import type { Library, Repository } from "../../host/contract.ts";
+import type { HostError, Library, Repository } from "../../host/contract.ts";
 import { isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { LIST_LIMIT_MS, listFiles } from "../files/tree.ts";
 import { runTrusted } from "../trust.ts";
+import { cargoMessage } from "./cargo-message.ts";
 import {
   canonicalPath,
   filesIn,
@@ -231,7 +232,10 @@ export async function cargoMetadata(
     ["metadata", "--format-version", "1", "--locked", "--offline"],
     timeoutMs,
   );
-  if (code !== 0) throw await cargoFailure(repository.path, stderr);
+  if (code !== 0) {
+    const [error, command] = await whyCargoFailed(repository.path, stderr);
+    throw new Failure(error, command, cargoMessage(stderr));
+  }
   const read = cargoMetadataText.safeParse(stdout);
   if (read.success) return read.data;
   const issue = read.error.issues[0] as z.core.$ZodIssue;
@@ -241,53 +245,56 @@ export async function cargoMetadata(
   });
 }
 
-/** Cargo's own words can quote a file, which can hold a secret. */
-async function cargoFailure(folder: string, stderr: string): Promise<Failure> {
+/** What Cargo's words come down to, and the command that solves it. */
+async function whyCargoFailed(
+  folder: string,
+  stderr: string,
+): Promise<[error: HostError, command: string]> {
   const [, lock] =
     /^error: .*lock file (\/.*\/Cargo\.lock) .*--locked/m.exec(stderr) ?? [];
   if (lock !== undefined) {
     return (await unlessMissing(lock, lstat(lock)))
-      ? new Failure(
+      ? [
           {
             category: "check-failed",
             message: `${lock} doesn't match what the Cargo.toml files ask for. Run cargo fetch in ${folder} to update it.`,
           },
           "cargo fetch",
-        )
-      : new Failure(
+        ]
+      : [
           {
             category: "check-failed",
             message: `${dirname(lock)} has no Cargo.lock, which says the versions of its libraries. Run cargo generate-lockfile there.`,
           },
           "cargo generate-lockfile",
-        );
+        ];
   }
   const missesFolder = /^location searched: \//m.test(stderr);
   if (!missesFolder && /--offline|offline mode/.test(stderr)) {
-    return new Failure(
+    return [
       {
         category: "unavailable",
         message: `Some libraries of ${folder} aren't downloaded. Run cargo fetch there.`,
       },
       "cargo fetch",
-    );
+    ];
   }
   if (/^error: toolchain '.*' is not installed/m.test(stderr)) {
-    return new Failure(
+    return [
       {
         category: "unavailable",
         message: `The Rust toolchain that ${folder} asks for isn't installed. Run rustup toolchain install there.`,
       },
       "rustup toolchain install",
-    );
+    ];
   }
-  return new Failure(
+  return [
     {
       category: "unavailable",
       message: `Cargo can't list the libraries of ${folder}. Run cargo tree --locked --offline there to see why, then correct what it names.`,
     },
     "cargo tree --locked --offline",
-  );
+  ];
 }
 
 async function standardLibraryOf(repository: Repository): Promise<Source> {

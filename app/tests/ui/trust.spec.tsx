@@ -20,11 +20,19 @@ const untrusted = {
   message: "The app runs Cargo in /code/shared only once you trust it.",
   command: null,
   asksTrust: true,
+  cargoMessage: null,
 };
 const unsynced = {
   message: "There is no environment.",
   command: "uv sync",
   asksTrust: false,
+  cargoMessage: null,
+};
+const failed = {
+  message: "Cargo can't list the libraries of /code/shared.",
+  command: "cargo tree --locked --offline",
+  asksTrust: false,
+  cargoMessage: `error: no answer from https://${"a".repeat(200)}.dev\n\nCaused by:\n  no network`,
 };
 const serde: Library = {
   name: "serde",
@@ -145,14 +153,45 @@ test("the problem of each language is shown beside the libraries", async () => {
   await expect.element(row("serde 1.0.0")).toBeVisible();
 });
 
+test("Cargo's message is shown whole beside the alert, not in it", async () => {
+  await showUntrusted({
+    "libraries.list": () =>
+      listed({ found: [], problems: [failed, untrusted] }),
+  });
+  const said = page.getByRole("figure", { name: "Cargo's message" });
+  await expect.element(said).toBeVisible();
+  const lines = said.getByText(/no network/).element();
+  expect(lines.textContent).toBe(failed.cargoMessage);
+  await expect
+    .element(alerts.filter({ hasText: failed.message }))
+    .toHaveTextContent(`${failed.message}${failed.command}`);
+  expect(getComputedStyle(lines).whiteSpaceCollapse).toBe("preserve");
+  const sidebar = lines.closest(".sidebar") as HTMLElement;
+  expect(sidebar.scrollWidth).toBe(sidebar.clientWidth);
+  expect(lines.scrollWidth).toBe(lines.clientWidth);
+});
+
+test("a problem that Cargo said nothing of has no message", async () => {
+  await showUntrusted();
+  await expect.element(page.getByRole("figure")).not.toBeInTheDocument();
+});
+
 test.each(["light", "dark"])(
-  "the question is readable in %s",
+  "the question and Cargo's message are readable in %s",
   async (scheme) => {
     showIn(scheme);
-    await showUntrusted();
+    await showUntrusted({
+      "libraries.list": () =>
+        listed({ found: [], problems: [failed, untrusted] }),
+    });
     const texts = textsInSight();
     expect(texts.map(({ text }) => text)).toEqual(
-      expect.arrayContaining([untrusted.message, "Trust shared"]),
+      expect.arrayContaining([
+        untrusted.message,
+        "Trust shared",
+        "Cargo's message",
+        failed.cargoMessage,
+      ]),
     );
     expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
   },

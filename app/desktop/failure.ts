@@ -5,11 +5,18 @@ export class Failure extends Error {
   readonly category: HostError["category"];
   /** What to run in a terminal to fix it. */
   readonly command: string | null;
+  /** What Cargo said, when it is what failed. */
+  readonly cargoMessage: string | null;
 
-  constructor({ category, message }: HostError, command: string | null = null) {
+  constructor(
+    { category, message }: HostError,
+    command: string | null = null,
+    cargoMessage: string | null = null,
+  ) {
     super(message);
     this.category = category;
     this.command = command;
+    this.cargoMessage = cargoMessage;
   }
 }
 

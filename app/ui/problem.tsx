@@ -3,18 +3,28 @@ export function Problem(props: {
   message: string;
   /** What to run in a terminal. */
   command?: string | null;
+  /** Beside the alert, which a screen reader says in one go. */
+  cargoMessage?: string | null;
   button?: { label: string; onClick: () => void } | undefined;
 }) {
-  const { message, command, button } = props;
+  const { message, command, cargoMessage, button } = props;
   return (
-    <div role="alert" className="unlisted">
-      <p>{message}</p>
-      {command && <code>{command}</code>}
-      {button && (
-        <button type="button" onClick={button.onClick}>
-          {button.label}
-        </button>
+    <>
+      <div role="alert" className="unlisted">
+        <p>{message}</p>
+        {command && <code>{command}</code>}
+        {button && (
+          <button type="button" onClick={button.onClick}>
+            {button.label}
+          </button>
+        )}
+      </div>
+      {cargoMessage && (
+        <figure className="cargo-message">
+          <figcaption>Cargo's message</figcaption>
+          <pre>{cargoMessage}</pre>
+        </figure>
       )}
-    </div>
+    </>
   );
 }

@@ -9,6 +9,7 @@ import { LARGEST_OPENED_BYTES, readBytes } from "../files/read.ts";
 export interface Problem {
   message: string;
   command: string | null;
+  cargoMessage?: string | null;
 }
 
 /** What one language gives a repository, in any order. */

@@ -24,7 +24,12 @@ export async function librariesOf(
       { problems: python.problems, asksTrust: false },
       { problems: rust.problems, asksTrust: !trusted },
     ].flatMap(({ problems, asksTrust }) =>
-      problems.map(({ message, command }) => ({ message, command, asksTrust })),
+      problems.map(({ message, command, cargoMessage = null }) => ({
+        message,
+        command,
+        asksTrust,
+        cargoMessage,
+      })),
     ),
   };
 }

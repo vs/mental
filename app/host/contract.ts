@@ -64,6 +64,8 @@ const libraries = z.strictObject({
       command: z.string().nullable(),
       /** Whether `workspace.trust` solves it. */
       asksTrust: z.boolean(),
+      /** What Cargo said, when it is what failed: short, plain text. */
+      cargoMessage: z.string().nullable(),
     }),
   ),
 });

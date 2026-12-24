@@ -31,6 +31,7 @@ const unsynced = {
   message: "There is no environment.",
   command: "uv sync",
   asksTrust: false,
+  cargoMessage: null,
 };
 
 function library(name: string, more: Partial<Library> = {}): Library {
@@ -228,6 +229,7 @@ test("what was found is listed beside a problem without a command", async () => 
     message: "uv.lock can't be read.",
     command: null,
     asksTrust: false,
+    cargoMessage: null,
   };
   await showLibraries(() => ({
     ok: true,
