@@ -52,3 +52,13 @@ test("an app that doesn't quit in time is killed and fails its test once", async
   expect(hanging.signalCode).toBe("SIGKILL");
   await endApp(app, hanging);
 });
+
+test("an app that can't be told to quit fails its test with the reason", async () => {
+  const hanging = await program();
+  const app = closing(() => {
+    throw new Error("The connection is gone.");
+  });
+  await expect(endApp(app, hanging, 100)).rejects.toThrow(
+    "Closing it failed with Error: The connection is gone.",
+  );
+});

@@ -74,25 +74,28 @@ export async function endApp(
   limitMs = QUIT_LIMIT_MS,
 ): Promise<void> {
   if (killed.has(program)) return;
+  let refusal = "";
   if (program.exitCode === null && program.signalCode === null) {
     const ended = once(program, "exit");
     const limit = setTimeout(() => {
       killed.add(program);
       program.kill("SIGKILL");
     }, limitMs);
-    app.close().catch(() => {});
+    app.close().catch((error: unknown) => {
+      refusal = ` Closing it failed with ${error}`;
+    });
     await ended;
     clearTimeout(limit);
   }
   if (killed.has(program)) {
     throw new Error(
-      `The app didn't quit within ${limitMs} ms and was killed. Find what keeps it from quitting.`,
+      `The app didn't quit within ${limitMs} ms and was killed. Find what keeps it from quitting.${refusal}`,
     );
   }
   if (program.exitCode === 0) return;
   const how = program.signalCode ?? `code ${program.exitCode}`;
   throw new Error(
-    `The app ended with ${how} instead of quitting. On macOS a crash leaves a report in ~/Library/Logs/DiagnosticReports.`,
+    `The app ended with ${how} instead of quitting. On macOS a crash leaves a report in ~/Library/Logs/DiagnosticReports.${refusal}`,
   );
 }
 
