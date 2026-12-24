@@ -55,11 +55,9 @@ export function RepositoryLibraries(props: {
         <RiBookShelfLine size={14} aria-hidden />
         Libraries
       </button>
-      {open && (
-        <div role="status">
-          {!answer && <p className="no-files">Listing libraries</p>}
-        </div>
-      )}
+      <div role="status">
+        {open && !answer && <p className="no-files">Listing libraries</p>}
+      </div>
       <LibraryProblems
         answer={answer}
         name={name}

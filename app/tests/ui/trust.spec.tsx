@@ -176,6 +176,23 @@ test("a problem that Cargo said nothing of has no message", async () => {
   await expect.element(page.getByRole("figure")).not.toBeInTheDocument();
 });
 
+test("the place that says what is awaited is there before it says so", async () => {
+  const answer = Promise.withResolvers<Reply<Libraries>>();
+  await showFiles(
+    { "src/main.rs": "" },
+    { "libraries.list": () => answer.promise },
+  );
+  await expect.element(waiting).toBeInTheDocument();
+  const place = waiting.element();
+  expect(place.textContent).toBe("");
+  await section.click();
+  await expect.element(waiting).toHaveTextContent("Listing libraries");
+  expect(waiting.element()).toBe(place);
+  answer.resolve(listed({ found: [serde], problems: [] }));
+  await expect.element(waiting).toHaveTextContent("");
+  expect(waiting.element()).toBe(place);
+});
+
 test.each(["light", "dark"])(
   "the question and Cargo's message are readable in %s",
   async (scheme) => {
