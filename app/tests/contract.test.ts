@@ -70,6 +70,7 @@ test("both hosts keep the contract", async () => {
     const file = await ask("files.read", { repository, path: String(path) });
     expect(file.kind).toBe("text");
     await ask("libraries.list", { repository });
+    await ask("workspace.trust", { repository });
     await ask("workspace.unlink", { repository });
     expect([...answered].sort()).toEqual(Object.keys(requests).sort());
   }

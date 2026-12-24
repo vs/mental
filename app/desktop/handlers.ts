@@ -11,8 +11,7 @@ import { Failure } from "./failure.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { watchRepository } from "./files/watch.ts";
-import { librariesOf } from "./libraries/index.ts";
-import { pythonLibraryFile } from "./libraries/python.ts";
+import { librariesOf, libraryFile } from "./libraries/index.ts";
 import { type WorkspaceStore, workspaceHandlers } from "./workspaces.ts";
 
 type Send = <E extends EventName>(event: E, payload: Payload<E>) => void;
@@ -74,7 +73,7 @@ async function read(
   const access = new Access();
   access.allow(repository.path);
   const allowed = await access.check(file).catch(async (refusal: unknown) => {
-    const inLibrary = await pythonLibraryFile(repository, file);
+    const inLibrary = await libraryFile(repository, file);
     if (inLibrary === undefined) throw refusal;
     access.allow(inLibrary);
     return access.check(inLibrary);

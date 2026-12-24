@@ -1,8 +1,16 @@
 import { readdir, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { parse, type TomlError } from "smol-toml";
 import { z } from "zod";
+import type { Library } from "../../host/contract.ts";
 import { Failure, isMissing } from "../failure.ts";
 import { LARGEST_OPENED_BYTES, readBytes } from "../files/read.ts";
+
+/** What one language gives a repository, in any order. */
+export interface LanguageLibraries {
+  found: Library[];
+  problem: { message: string; command: string | null } | null;
+}
 
 /** TOML takes the parser several times as long as a list of files. */
 const LARGEST_TOML_BYTES = 10_000_000;
@@ -67,6 +75,38 @@ const tomlText = z.string().transform((text, context): unknown => {
     return z.NEVER;
   }
 });
+
+/** The parser's own message quotes the text. */
+export const jsonText = z.string().transform((text, context): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    context.addIssue("Expected JSON");
+    return z.NEVER;
+  }
+});
+
+/**
+ * The files below a folder as sorted paths relative to it, without what has a
+ * name in `skipped`. Links aren't followed, so nothing outside is found.
+ */
+export async function filesIn(
+  folder: string,
+  skipped: string[],
+): Promise<string[]> {
+  const read = readdir(folder, { withFileTypes: true });
+  const entries = (await unlessMissing(folder, read)) ?? [];
+  const files = await Promise.all(
+    entries.map(async (entry) => {
+      const { name } = entry;
+      if (entry.isFile()) return [name];
+      if (!entry.isDirectory() || skipped.includes(name)) return [];
+      const below = await filesIn(join(folder, name), skipped);
+      return below.map((file) => join(name, file));
+    }),
+  );
+  return files.flat().sort();
+}
 
 /** The names in a folder, in no order; none if it's missing. */
 export async function namesIn(folder: string): Promise<string[]> {

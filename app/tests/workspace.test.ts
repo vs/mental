@@ -541,3 +541,32 @@ test("any JSON gives a workspace or a validation error", async () => {
     { numRuns: 300 },
   );
 });
+
+test("only the user's yes trusts a repository, and it lasts", async () => {
+  const { id } = await store.create("Work");
+  const linked = await store.link(id, fixture.tool);
+  const other = await store.link(id, fixture.base);
+  expect([linked.trusted, other.trusted]).toEqual([false, false]);
+  const trusted = { ...linked, trusted: true };
+  expect(await store.trust(linked.id)).toEqual(trusted);
+  expect(await onlyWorkspace(new WorkspaceStore(data))).toMatchObject({
+    repositories: [trusted, other],
+  });
+  await expect(store.trust(UNKNOWN_ID)).rejects.toMatchObject({
+    category: "not-found",
+  });
+});
+
+test("trust ends with the folder it was given to", async () => {
+  const { id } = await store.create("Work");
+  const { id: tool } = await store.link(id, fixture.tool);
+  await store.trust(tool);
+  const located = await store.locate(tool, fixture.base);
+  expect(located).toMatchObject({ path: fixture.base, trusted: false });
+  expect(await store.locate(tool, fixture.tool)).toMatchObject({
+    trusted: false,
+  });
+  await store.trust(tool);
+  await store.unlink(tool);
+  expect(await store.link(id, fixture.tool)).toMatchObject({ trusted: false });
+});

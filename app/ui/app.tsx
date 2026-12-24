@@ -89,6 +89,10 @@ function repositoryActions(
       const unlinked = await ask("workspace.unlink", { repository });
       if (unlinked?.ok) files.forget(repository);
     },
+    async onTrust(repository: string) {
+      const trusted = await ask("workspace.trust", { repository });
+      if (trusted?.ok) files.relist(repository);
+    },
   };
 }
 

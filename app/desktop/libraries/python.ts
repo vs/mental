@@ -1,14 +1,17 @@
-import { lstat, readdir, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { dirname, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { Libraries, Library, Repository } from "../../host/contract.ts";
+import type { Library, Repository } from "../../host/contract.ts";
 import { isInside } from "../access.ts";
 import { Failure } from "../failure.ts";
 import { type Environment, environmentIn } from "./python-environment.ts";
 import { type PythonProject, pythonProject } from "./python-project.ts";
 import {
   canonicalPath,
+  filesIn,
+  jsonText,
+  type LanguageLibraries,
   LONGEST_PATH,
   namesIn,
   Reader,
@@ -16,16 +19,7 @@ import {
 } from "./reading.ts";
 
 /** Gives the folder that a library was installed from, if it was from one. */
-const directUrl = z
-  .string()
-  .transform((text, context): unknown => {
-    try {
-      return JSON.parse(text);
-    } catch {
-      context.addIssue("Expected JSON");
-      return z.NEVER;
-    }
-  })
+const directUrl = jsonText
   .pipe(
     z.object({
       url: z.string(),
@@ -61,7 +55,9 @@ interface Installed {
   broken: string | undefined;
 }
 
-export async function pythonLibraries(folder: string): Promise<Libraries> {
+export async function pythonLibraries(
+  folder: string,
+): Promise<LanguageLibraries> {
   const reader = new Reader();
   const project = await pythonProject(folder, reader);
   const { root, environment } = project;
@@ -77,14 +73,14 @@ export async function pythonLibraries(folder: string): Promise<Libraries> {
       direct: false,
       standard: true,
       root: standardLibrary,
-      files: (await sourcesIn(standardLibrary)).sort(),
+      files: await filesIn(standardLibrary, NOT_STANDARD),
       localPath: null,
     });
   }
   return { found, problem: problemOf(installed, project) };
 }
 
-async function whyNone(venv: string): Promise<Libraries["problem"]> {
+async function whyNone(venv: string): Promise<LanguageLibraries["problem"]> {
   if (!(await unlessMissing(venv, lstat(venv)))) {
     return {
       message: `There is no Python environment at ${venv}. Run uv sync to make it.`,
@@ -107,7 +103,7 @@ async function whyNone(venv: string): Promise<Libraries["problem"]> {
 function problemOf(
   installed: Installed[],
   { folder, root, needed, environment }: PythonProject,
-): Libraries["problem"] {
+): LanguageLibraries["problem"] {
   if (!environment?.standardLibrary) {
     return {
       message: `The Python that made ${join(root, ".venv")} is gone, so its standard library isn't listed. Run uv sync.`,
@@ -234,7 +230,7 @@ async function isRecorded(
 }
 
 /** As PyPI compares names. */
-function normalized(name: string): string {
+export function normalized(name: string): string {
   return name.toLowerCase().replace(/[-_.]+/g, "-");
 }
 
@@ -259,9 +255,7 @@ async function listed(
       localPath: local,
     });
   }
-  return [...byKey]
-    .sort(([one], [other]) => (one < other ? -1 : 1))
-    .map(([, library]) => library);
+  return [...byKey.values()];
 }
 
 async function installedIn(
@@ -343,23 +337,7 @@ async function standing(path: string | undefined): Promise<string | null> {
   return realpath(path).catch(() => path);
 }
 
-/** Whether `sourcesIn` finds a file of the standard library. */
+/** Whether `filesIn` finds a file of the standard library. */
 function isSource(file: string): boolean {
   return !file.split("/").some((name) => NOT_STANDARD.includes(name));
-}
-
-/** Links aren't followed, so nothing outside the folder is found. */
-async function sourcesIn(folder: string): Promise<string[]> {
-  const read = readdir(folder, { withFileTypes: true });
-  const entries = (await unlessMissing(folder, read)) ?? [];
-  const files = await Promise.all(
-    entries.map(async (entry) => {
-      const { name } = entry;
-      if (entry.isFile()) return [name];
-      if (!entry.isDirectory() || NOT_STANDARD.includes(name)) return [];
-      const below = await sourcesIn(join(folder, name));
-      return below.map((file) => join(name, file));
-    }),
-  );
-  return files.flat();
 }

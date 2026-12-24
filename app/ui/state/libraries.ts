@@ -18,8 +18,12 @@ export interface LibraryFiles {
 export function libraryFiles(found: Library[]): LibraryFiles {
   const direct = found.filter((each) => each.direct);
   const others = found.filter((each) => !each.direct);
+  const timesNamed = new Map<string, number>();
   const shown = [...direct, ...others].flatMap((library) => {
-    const folder = folderOf(library);
+    const name = folderOf(library);
+    const times = (timesNamed.get(name) ?? 0) + 1;
+    timesNamed.set(name, times);
+    const folder = times === 1 ? name : `${name} (${times})`;
     return library.files.map((file) => ({
       path: `${folder}/${file}`,
       file: `${library.root}/${file}`,
@@ -39,10 +43,15 @@ function folderOf({ name, version, direct, standard }: Library): string {
 
 /** Whether a changed path in a repository can change whether it has libraries. */
 export function changesLanguages(path: string): boolean {
-  return path === "" || path === "pyproject.toml";
+  return ["", "pyproject.toml", "Cargo.toml"].includes(path);
 }
 
 /** Whether a changed path in a repository can change what its libraries are. */
 export function changesLibraries(path: string): boolean {
-  return /^((pyproject\.toml|uv\.lock|\.venv)?$|\.venv\/)/.test(path);
+  return (
+    /^((pyproject\.toml|uv\.lock|\.venv)?$|\.venv\/)/.test(path) ||
+    /^((.*\/)?Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo(\/.*)?)$/.test(
+      path,
+    )
+  );
 }

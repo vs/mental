@@ -1,17 +1,66 @@
-import type { Libraries, Repository } from "../../host/contract.ts";
-import { Failure } from "../failure.ts";
-import { pythonLibraries } from "./python.ts";
+import type { Libraries, Library, Repository } from "../../host/contract.ts";
+import { asFailure } from "../failure.ts";
+import { normalized, pythonLibraries, pythonLibraryFile } from "./python.ts";
+import type { LanguageLibraries } from "./reading.ts";
+import { rustLibraries, rustLibraryFile } from "./rust.ts";
 
 /** What can't be read in the repository is a problem, never an error. */
-export async function librariesOf({
-  languages,
-  path,
-}: Repository): Promise<Libraries> {
-  if (!languages.includes("python")) return { found: [], problem: null };
-  try {
-    return await pythonLibraries(path);
-  } catch (error) {
-    if (!(error instanceof Failure)) throw error;
-    return { found: [], problem: { message: error.message, command: null } };
+export async function librariesOf(repository: Repository): Promise<Libraries> {
+  const { languages, path, trusted } = repository;
+  const [python, rust] = await Promise.all([
+    languages.includes("python") ? orProblem(pythonLibraries(path)) : none,
+    languages.includes("rust") ? orProblem(rustLibraries(repository)) : none,
+  ]);
+  return {
+    found: [...python.found, ...rust.found].sort(byName),
+    problems: [
+      { problem: python.problem, asksTrust: false },
+      { problem: rust.problem, asksTrust: !trusted },
+    ].flatMap(({ problem, asksTrust }) =>
+      problem
+        ? [{ message: problem.message, command: problem.command, asksTrust }]
+        : [],
+    ),
+  };
+}
+
+/**
+ * The canonical path of a file in a library of the repository, or of one that
+ * is gone; `undefined` for a path that can't be a library's.
+ */
+export async function libraryFile(
+  repository: Repository,
+  path: string,
+): Promise<string | undefined> {
+  const refusals: unknown[] = [];
+  for (const find of [pythonLibraryFile, rustLibraryFile]) {
+    try {
+      const file = await find(repository, path);
+      if (file !== undefined) return file;
+    } catch (error) {
+      refusals.push(error);
+    }
   }
+  if (refusals.length > 0) throw refusals[0];
+  return undefined;
+}
+
+const none: LanguageLibraries = { found: [], problem: null };
+
+async function orProblem(
+  listed: Promise<LanguageLibraries>,
+): Promise<LanguageLibraries> {
+  try {
+    return await listed;
+  } catch (error) {
+    return { found: [], problem: asFailure(error) };
+  }
+}
+
+function byName(one: Library, other: Library): number {
+  return sortKey(one) < sortKey(other) ? -1 : 1;
+}
+
+function sortKey({ name, version, standard, root }: Library): string {
+  return `${standard ? 1 : 0} ${normalized(name)} ${version} ${root}`;
 }

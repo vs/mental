@@ -1,0 +1,163 @@
+import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import { dispatch } from "../desktop/dispatch.ts";
+import { desktopHandlers } from "../desktop/handlers.ts";
+import { WorkspaceStore } from "../desktop/workspaces.ts";
+import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { standIn } from "./support/stand-in.ts";
+
+let fixture: Fixture;
+
+beforeEach(async () => {
+  fixture = await makeFixture();
+  vi.stubEnv("SHELL", "/usr/bin/false");
+  vi.stubEnv("CARGO_HOME", join(fixture.root, "cargo-home"));
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await fixture.remove();
+});
+
+/** Every path in a folder, with its size and the time it was changed. */
+async function everyFile(folder: string): Promise<string[]> {
+  const paths = await readdir(folder, { recursive: true });
+  return Promise.all(
+    [".", ...paths.sort()].map(async (path) => {
+      const { size, mtimeMs, ctimeMs } = await stat(join(folder, path));
+      return `${path} ${size} ${mtimeMs} ${ctimeMs}`;
+    }),
+  );
+}
+
+async function linked(path: string) {
+  const store = new WorkspaceStore(join(fixture.root, "data"));
+  const { id } = await store.create("Tools");
+  const { id: repository } = await store.link(id, path);
+  const { handlers, stop } = desktopHandlers(
+    store,
+    async () => null,
+    () => {},
+  );
+  onTestFinished(stop);
+  return (name: string, params = {}) =>
+    dispatch(handlers, name, { repository, ...params });
+}
+
+/** What `libraries.list` answers when the repository has only a problem. */
+const onlyProblem = (problem: object) => ({
+  ok: true,
+  value: { found: [], problems: [problem] },
+});
+
+/** Has Cargo's configuration name a script, and gives the file it writes. */
+async function nameOwnCompiler(repository: string): Promise<string> {
+  const marker = join(fixture.root, "marker");
+  const compiler = await standIn(
+    join(repository, "compiler"),
+    `echo ran >> '${marker}'\nexec rustc "$@"`,
+  );
+  await mkdir(join(repository, ".cargo"));
+  await writeFile(
+    join(repository, ".cargo/config.toml"),
+    `[build]\nrustc = "${compiler}"\n`,
+  );
+  return marker;
+}
+
+test("F15 runs no repository code", async () => {
+  const { tool } = fixture;
+  const marker = await nameOwnCompiler(tool);
+  // Cargo keeps what it learns of the compiler in a `target` that is there.
+  await mkdir(join(tool, "target"));
+  const before = await everyFile(tool);
+  const ask = await linked(tool);
+
+  expect(await ask("files.list")).toMatchObject({
+    value: expect.arrayContaining(["src/main.rs"]),
+  });
+  expect(await ask("files.read", { path: "src/main.rs" })).toMatchObject({
+    value: { kind: "text" },
+  });
+  expect(await ask("libraries.list")).toEqual(
+    onlyProblem({
+      message: expect.stringContaining(`${tool} only once you trust it`),
+      command: null,
+      asksTrust: true,
+    }),
+  );
+  await expect(stat(marker)).rejects.toThrow("ENOENT");
+
+  expect(await ask("workspace.trust")).toMatchObject({
+    value: { path: tool, trusted: true },
+  });
+  expect(await ask("libraries.list")).toMatchObject({
+    value: {
+      found: expect.arrayContaining([
+        expect.objectContaining({ name: "base" }),
+      ]),
+    },
+  });
+  expect((await stat(marker)).size).toBeGreaterThan(0);
+  expect(await everyFile(tool)).toEqual(before);
+
+  await rm(join(tool, "Cargo.lock"));
+  const unlocked = await everyFile(tool);
+  expect(await ask("libraries.list")).toEqual(
+    onlyProblem({
+      message: `${tool} has no Cargo.lock, which says the versions of its libraries. Run cargo generate-lockfile there.`,
+      command: "cargo generate-lockfile",
+      asksTrust: false,
+    }),
+  );
+  expect(await everyFile(tool)).toEqual(unlocked);
+});
+
+test.each([
+  [
+    "a library that isn't downloaded",
+    "cargo fetch",
+    "Cargo.toml",
+    '[package]\nname = "tool"\nversion = "0.1.0"\n\n[dependencies]\nitoa = "1"\n',
+  ],
+  [
+    "a lockfile that doesn't match",
+    "cargo fetch",
+    "Cargo.lock",
+    'version = 4\n\n[[package]]\nname = "tool"\nversion = "0.0.9"\n',
+  ],
+  [
+    "a toolchain that isn't installed",
+    "rustup toolchain install",
+    "rust-toolchain.toml",
+    '[toolchain]\nchannel = "1.2.0"\n',
+  ],
+])(
+  "%s is a problem, and nothing is downloaded or changed",
+  async (_name, command, file, text) => {
+    const { tool } = fixture;
+    // A download that starts all the same reaches no server.
+    vi.stubEnv("RUSTUP_DIST_SERVER", "http://127.0.0.1:9");
+    vi.stubEnv("RUSTUP_TOOLCHAIN", undefined);
+    await writeFile(join(tool, file), text);
+    const ask = await linked(tool);
+    await ask("workspace.trust");
+    const before = await everyFile(tool);
+    expect(await ask("libraries.list")).toEqual(
+      onlyProblem({
+        message: expect.stringContaining(`Run ${command} `),
+        command,
+        asksTrust: false,
+      }),
+    );
+    expect(await everyFile(tool)).toEqual(before);
+  },
+);

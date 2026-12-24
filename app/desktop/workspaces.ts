@@ -103,17 +103,15 @@ export class WorkspaceStore {
   }
 
   locate(repository: string, folder: string): Promise<Repository> {
-    return this.#afterLastChange(async () => {
-      const { workspace, linked, others } = await this.#holding(repository);
+    return this.#change(repository, async (others) => {
       const path = await canonicalFolder(folder);
       refuseLinked(path, others);
-      const located = { ...linked, path };
-      const folders = workspace.folders.map((each) =>
-        each === linked ? located : each,
-      );
-      await this.#write({ ...workspace, folders });
-      return describeFolder(located);
+      return { path, trusted: false };
     });
+  }
+
+  trust(repository: string): Promise<Repository> {
+    return this.#change(repository, async () => ({ trusted: true }));
   }
 
   /**
@@ -134,6 +132,21 @@ export class WorkspaceStore {
         });
       }
       return use(found);
+    });
+  }
+
+  #change(
+    repository: string,
+    change: (others: StoredFolder[]) => Promise<Partial<StoredFolder>>,
+  ): Promise<Repository> {
+    return this.#afterLastChange(async () => {
+      const { workspace, linked, others } = await this.#holding(repository);
+      const changed = { ...linked, ...(await change(others)) };
+      const folders = workspace.folders.map((each) =>
+        each === linked ? changed : each,
+      );
+      await this.#write({ ...workspace, folders });
+      return describeFolder(changed);
     });
   }
 
@@ -266,6 +279,7 @@ export function workspaceHandlers(
       const folder = await pickFolder();
       return folder === null ? null : store.locate(repository, folder);
     },
+    "workspace.trust": ({ repository }) => store.trust(repository),
   };
 }
 

@@ -58,6 +58,7 @@ function repositoryAt(path: string): Repository {
 }
 
 const libraries = (path = folder) => librariesOf(repositoryAt(path));
+const problem = async () => (await libraries()).problems[0];
 
 async function put(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
@@ -154,7 +155,7 @@ test("F2 lists libraries", async () => {
         expect.objectContaining({ name: "shared", direct: true }),
         expect.objectContaining({ name: "Python", standard: true }),
       ],
-      problem: null,
+      problems: [],
     },
   });
   await rm(join(folder, ".venv"), { recursive: true });
@@ -166,11 +167,39 @@ test("F2 lists libraries", async () => {
     ok: true,
     value: {
       found: [],
-      problem: {
-        message: expect.stringContaining(join(folder, ".venv")),
-        command: "uv sync",
-      },
+      problems: [
+        {
+          message: expect.stringContaining(join(folder, ".venv")),
+          command: "uv sync",
+          asksTrust: false,
+        },
+      ],
     },
+  });
+});
+
+test("F2 lists Rust libraries", async () => {
+  const { base, root, tool } = fixture;
+  vi.stubEnv("CARGO_HOME", join(root, "cargo-home"));
+  const { ask, read } = await opened(tool);
+  await ask("workspace.trust", {});
+  const { value } = (await ask("libraries.list", {})) as { value: Libraries };
+  expect(value.found[0]).toEqual({
+    name: "base",
+    version: "0.1.0",
+    direct: true,
+    standard: false,
+    root: base,
+    files: ["Cargo.lock", "Cargo.toml", "src/lib.rs"],
+    localPath: base,
+  });
+  expect(value.found.map(({ name }) => name)).not.toContain("tool");
+  // A toolchain has the standard library's sources only when asked for them.
+  expect(
+    value.found.some(({ name, standard }) => name === "Rust" && standard),
+  ).toBe(value.problems.length === 0);
+  expect(await read(join(base, "src/lib.rs"))).toMatchObject({
+    value: { text: expect.stringContaining("pub fn greet") },
   });
 });
 
@@ -334,7 +363,7 @@ dev-dependencies = ["older"]
   );
   const found = await libraries();
   expect(direct(found)).toEqual(["A_b.c", "extra", "grouped", "older"]);
-  expect(found.problem).toBe(null);
+  expect(found.problems).toEqual([]);
 });
 
 test("a uv.lock that doesn't have the repository leaves it to pyproject.toml", async () => {
@@ -425,14 +454,14 @@ test("a folder in a uv workspace that isn't its member stands alone", async () =
   await insideWorkspace("svc-other");
   expect(await libraries()).toMatchObject({
     found: [],
-    problem: { message: expect.stringContaining(join(folder, ".venv")) },
+    problems: [{ message: expect.stringContaining(join(folder, ".venv")) }],
   });
 });
 
 test("a workspace without a uv.lock has no members yet", async () => {
   await insideWorkspace();
   await rm(join(fixture.root, "uv.lock"));
-  expect((await libraries()).problem?.command).toBe("uv sync");
+  expect((await problem())?.command).toBe("uv sync");
 });
 
 test("the root of a uv workspace is its own root", async () => {
@@ -480,10 +509,13 @@ test.each([
     await writeFile(join(folder, file), text);
     expect(await libraries()).toEqual({
       found: [],
-      problem: {
-        message: `${join(folder, file)} can't be read: ${why}. Correct the file.`,
-        command: null,
-      },
+      problems: [
+        {
+          message: `${join(folder, file)} can't be read: ${why}. Correct the file.`,
+          command: null,
+          asksTrust: false,
+        },
+      ],
     });
   },
 );
@@ -492,9 +524,10 @@ test("a uv.lock that isn't a file is a problem that says what mends it", async (
   const lock = join(folder, "uv.lock");
   await rm(lock);
   await mkdir(lock);
-  expect((await libraries()).problem).toEqual({
+  expect(await problem()).toEqual({
     message: `${lock} isn't a file. Put a file in its place, or remove it.`,
     command: null,
+    asksTrust: false,
   });
 });
 
@@ -503,10 +536,10 @@ test("a uv.lock over the limit is a problem, one at it isn't", async () => {
   const text = await readFile(lock, "utf8");
   for (const size of [9_999_999, 10_000_000]) {
     await writeFile(lock, text + "#".repeat(size - text.length));
-    expect((await libraries()).problem).toBe(null);
+    expect(await problem()).toBe(undefined);
   }
   await truncate(lock, 10_000_001);
-  expect((await libraries()).problem?.message).toBe(
+  expect((await problem())?.message).toBe(
     `${lock} has 10000001 bytes, more than the 10 MB the app reads. Make it smaller, or put back the file its tool writes.`,
   );
 });
@@ -515,10 +548,10 @@ test("a RECORD over the limit is a problem, one at it isn't", async () => {
   const record = join(folder, PACKAGES, "alib-1.2.0.dist-info/RECORD");
   for (const size of [19_999_999, 20_000_000]) {
     await truncate(record, size);
-    expect((await libraries()).problem).toBe(null);
+    expect(await problem()).toBe(undefined);
   }
   await truncate(record, 20_000_001);
-  expect((await libraries()).problem?.message).toContain(
+  expect((await problem())?.message).toContain(
     `${record} has 20000001 bytes, more than the 20 MB the app reads.`,
   );
 });
@@ -556,15 +589,18 @@ test("the files a listing reads have a limit in all", async () => {
   const left = 50_000_000 - (await bytesRead());
   for (const size of [left - 1, left]) {
     await truncate(record("z"), size);
-    expect((await libraries()).problem).toBe(null);
+    expect(await problem()).toBe(undefined);
   }
   await truncate(record("z"), left + 1);
   expect(await libraries()).toEqual({
     found: [],
-    problem: {
-      message: `The files that describe the libraries are over the 50 MB the app reads in all, at ${record("z")}. Take packages that the project doesn't need out of its environment.`,
-      command: null,
-    },
+    problems: [
+      {
+        message: `The files that describe the libraries are over the 50 MB the app reads in all, at ${record("z")}. Take packages that the project doesn't need out of its environment.`,
+        command: null,
+        asksTrust: false,
+      },
+    ],
   });
 });
 
@@ -585,9 +621,10 @@ test("a direct_url.json with an error leaves the packages listed", async () => {
       "Python",
     ]);
     expect(named(found, "shared").localPath).toBe(null);
-    expect(found.problem).toEqual({
+    expect(found.problems[0]).toEqual({
       message: `${file} is broken. Run uv sync --reinstall to write it again.`,
       command: "uv sync --reinstall",
+      asksTrust: false,
     });
   }
 });
@@ -611,22 +648,23 @@ dev = ["grouped"]
     "?",
     "O.ne",
   );
-  const { found, problem } = await libraries();
+  const { found, problems } = await libraries();
   expect(found).toHaveLength(4);
-  expect(problem).toEqual({
+  expect(problems[0]).toEqual({
     message: `${folder} asks for libraries that aren't installed: absent, O.ne. Run uv sync there.`,
     command: "uv sync",
+    asksTrust: false,
   });
   await ask("ALIB", "s.hared");
-  expect((await libraries()).problem?.message).toContain(": s.hared.");
+  expect((await problem())?.message).toContain(": s.hared.");
   await ask("ALIB", "Shared");
-  expect((await libraries()).problem).toBe(null);
+  expect(await problem()).toBe(undefined);
   await install({ name: "Foo_Bar" });
   await ask("foo-bar");
-  expect((await libraries()).problem).toBe(null);
+  expect(await problem()).toBe(undefined);
   const said = async (name: string) => {
     await ask(name);
-    const message = (await libraries()).problem?.message ?? "";
+    const message = (await problem())?.message ?? "";
     return /: (.*)\. Run/.exec(message)?.[1];
   };
   expect(await said("n".repeat(200))).toBe("n".repeat(200));
@@ -637,10 +675,13 @@ test("without a .venv, the problem says so", async () => {
   await rm(join(folder, ".venv"), { recursive: true });
   expect(await libraries()).toEqual({
     found: [],
-    problem: {
-      message: `There is no Python environment at ${folder}/.venv. Run uv sync to make it.`,
-      command: "uv sync",
-    },
+    problems: [
+      {
+        message: `There is no Python environment at ${folder}/.venv. Run uv sync to make it.`,
+        command: "uv sync",
+        asksTrust: false,
+      },
+    ],
   });
 });
 
@@ -649,10 +690,13 @@ test("an environment of another Python than CPython isn't read", async () => {
   await rename(join(lib, "python3.13"), join(lib, "pypy3.10"));
   expect(await libraries()).toEqual({
     found: [],
-    problem: {
-      message: `The app lists the libraries of CPython environments only, and ${folder}/.venv is one of PyPy.`,
-      command: null,
-    },
+    problems: [
+      {
+        message: `The app lists the libraries of CPython environments only, and ${folder}/.venv is one of PyPy.`,
+        command: null,
+        asksTrust: false,
+      },
+    ],
   });
 });
 
@@ -679,10 +723,13 @@ test.each([
   await breakIt(join(folder, ".venv"));
   expect(await libraries()).toEqual({
     found: [],
-    problem: {
-      message: `The Python environment at ${folder}/.venv is broken. Move it away, then run uv sync.`,
-      command: "uv sync",
-    },
+    problems: [
+      {
+        message: `The Python environment at ${folder}/.venv is broken. Move it away, then run uv sync.`,
+        command: "uv sync",
+        asksTrust: false,
+      },
+    ],
   });
 });
 
@@ -716,9 +763,9 @@ test("a folder named os.py doesn't make a standard library", async () => {
   const os = join(fixture.root, "python/lib/python3.13/os.py");
   await rm(os);
   await mkdir(os);
-  const { found, problem } = await libraries();
+  const { found, problems } = await libraries();
   expect(found.map(({ name }) => name)).not.toContain("Python");
-  expect(problem?.message).toContain("is gone");
+  expect(problems[0]?.message).toContain("is gone");
 });
 
 test.each([
@@ -808,10 +855,13 @@ test("without its interpreter, an environment has its packages only", async () =
       expect.objectContaining({ name: "blib" }),
       expect.objectContaining({ name: "shared" }),
     ],
-    problem: {
-      message: `The Python that made ${folder}/.venv is gone, so its standard library isn't listed. Run uv sync.`,
-      command: "uv sync",
-    },
+    problems: [
+      {
+        message: `The Python that made ${folder}/.venv is gone, so its standard library isn't listed. Run uv sync.`,
+        command: "uv sync",
+        asksTrust: false,
+      },
+    ],
   };
   await writeFile(join(folder, ".venv/pyvenv.cfg"), "");
   expect(await libraries()).toEqual(gone);
@@ -850,16 +900,19 @@ test.each([
   await chmod(join(folder, path), 0o700);
   expect(listed).toEqual({
     found: [],
-    problem: {
-      message: expect.stringContaining(join(folder, path)),
-      command: null,
-    },
+    problems: [
+      {
+        message: expect.stringContaining(join(folder, path)),
+        command: null,
+        asksTrust: false,
+      },
+    ],
   });
 });
 
 test("a repository without a pyproject.toml has no libraries", async () => {
   const repository = { ...repositoryAt(folder), languages: [] };
-  expect(await librariesOf(repository)).toEqual({ found: [], problem: null });
+  expect(await librariesOf(repository)).toEqual({ found: [], problems: [] });
 });
 
 test("a pyproject.toml deleted while the libraries are listed is no error", async () => {
@@ -880,9 +933,9 @@ test("a standard library deleted while it's listed is no error", async () => {
   onTestFinished(() => {
     vi.mocked(fs.readdir).mockReset();
   });
-  const { found, problem } = await libraries();
+  const { found, problems } = await libraries();
   expect(found.at(-1)).toMatchObject({ name: "Python", files: [] });
-  expect(problem).toBe(null);
+  expect(problems).toEqual([]);
 });
 
 test("an error in the app itself isn't shown as the repository's problem", async () => {
@@ -942,9 +995,9 @@ test("any text in an environment's files gives libraries or a problem", async ()
       const target = join(folder, path);
       const before = await readFile(target).catch(() => undefined);
       await writeFile(target, content);
-      const { found, problem } = await libraries();
-      expect(found.length > 0 || problem !== null).toBe(true);
-      expect((problem?.message ?? "").length).toBeLessThan(1_000);
+      const { found, problems } = await libraries();
+      expect(found.length > 0 || problems.length > 0).toBe(true);
+      expect((problems[0]?.message ?? "").length).toBeLessThan(1_000);
       for (const { files } of found) {
         for (const each of files) {
           expect(each).not.toMatch(/^\/|^\.\.(\/|$)|\/\.\.(\/|$)/);

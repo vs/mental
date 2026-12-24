@@ -56,13 +56,16 @@ const library = z.strictObject({
 
 const libraries = z.strictObject({
   found: z.array(library),
-  problem: z
-    .strictObject({
+  /** At most one for each language. */
+  problems: z.array(
+    z.strictObject({
       message: z.string(),
       /** What to run in a terminal to solve it. */
       command: z.string().nullable(),
-    })
-    .nullable(),
+      /** Whether `workspace.trust` solves it. */
+      asksTrust: z.boolean(),
+    }),
+  ),
 });
 
 /** What the page can ask the desktop part for. */
@@ -90,10 +93,18 @@ export const requests = {
     params: z.strictObject({ repository: z.uuid() }),
     result: z.void(),
   },
-  /** The user picks the folder; `null` when they cancel. */
+  /**
+   * The user picks the folder; `null` when they cancel. The repository is no
+   * longer trusted, since the folder can be another one.
+   */
   "workspace.locate": {
     params: z.strictObject({ repository: z.uuid() }),
     result: repository.nullable(),
+  },
+  /** The user allows the app to run Cargo and rust-analyzer there. */
+  "workspace.trust": {
+    params: z.strictObject({ repository: z.uuid() }),
+    result: repository,
   },
   /**
    * The paths of a repository's files, relative to it and sorted. From the

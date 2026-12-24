@@ -1,0 +1,159 @@
+import { expect, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import type { Libraries, Library, Reply } from "../../host/contract.ts";
+import { showIn, textsInSight } from "../support/contrast.ts";
+import {
+  type LiveAnswers,
+  services,
+  shared,
+} from "../support/recorded-host.ts";
+import {
+  button,
+  row,
+  showFiles,
+  tellChanged,
+} from "../support/shown-files.tsx";
+
+const tool = { ...shared, languages: ["rust" as const] };
+
+const untrusted = {
+  message: "The app runs Cargo in /code/shared only once you trust it.",
+  command: null,
+  asksTrust: true,
+};
+const unsynced = {
+  message: "There is no environment.",
+  command: "uv sync",
+  asksTrust: false,
+};
+const serde: Library = {
+  name: "serde",
+  version: "1.0.0",
+  direct: true,
+  standard: false,
+  root: "/cargo/registry/src/serde-1.0.0",
+  files: ["Cargo.toml", "src/lib.rs"],
+  localPath: null,
+};
+
+const trustsAsked: string[] = [];
+const section = button("Libraries of shared");
+const trust = button("Trust shared");
+const waiting = page.getByRole("status");
+const alerts = page.getByRole("alert");
+
+const listed = (value: Libraries): Reply<Libraries> => ({ ok: true, value });
+
+/** Shows a Rust repository that isn't trusted, with its libraries open. */
+async function showUntrusted(answers: Partial<LiveAnswers> = {}) {
+  trustsAsked.length = 0;
+  let trusted = false;
+  const host = await showFiles(
+    { "src/main.rs": "" },
+    {
+      "workspace.list": () => ({
+        ok: true,
+        value: {
+          found: [{ ...services, repositories: [{ ...tool, trusted }] }],
+          problems: [],
+        },
+      }),
+      "workspace.trust": ({ repository }) => {
+        trustsAsked.push(repository);
+        trusted = true;
+        return { ok: true, value: { ...tool, trusted } };
+      },
+      "libraries.list": () =>
+        listed(
+          trusted
+            ? { found: [serde], problems: [] }
+            : { found: [], problems: [untrusted] },
+        ),
+      ...answers,
+    },
+  );
+  await section.click();
+  await expect.element(trust).toBeVisible();
+  return host;
+}
+
+test("trust is asked once, and the libraries follow without a click", async () => {
+  const answer = Promise.withResolvers<Reply<Libraries>>();
+  const answers = [
+    () => listed({ found: [], problems: [untrusted] }),
+    () => answer.promise,
+  ];
+  await showUntrusted({ "libraries.list": () => answers.shift()?.() as never });
+  await expect
+    .element(alerts.filter({ hasText: untrusted.message }))
+    .toBeVisible();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(trust).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(waiting).toHaveTextContent("Listing libraries");
+  await expect.element(trust).not.toBeInTheDocument();
+  await expect.element(section).toHaveFocus();
+  answer.resolve(listed({ found: [serde], problems: [] }));
+  await expect.element(row("serde 1.0.0")).toBeVisible();
+  await expect.element(waiting).toHaveTextContent("");
+  expect(trustsAsked).toEqual([shared.id]);
+});
+
+test("a trust that can't be stored says why, and can be given again", async () => {
+  const message = "The disk is full.";
+  await showUntrusted({
+    "workspace.trust": () => ({
+      ok: false,
+      error: { category: "unavailable", message },
+    }),
+  });
+  await trust.click();
+  await expect.element(page.getByText(message)).toBeVisible();
+  await expect.element(trust).toBeEnabled();
+  await expect.element(waiting).toHaveTextContent("");
+});
+
+test("an answer from before the trust is left", async () => {
+  const before = Promise.withResolvers<Reply<Libraries>>();
+  const after = Promise.withResolvers<Reply<Libraries>>();
+  const answers = [
+    () => listed({ found: [], problems: [untrusted] }),
+    () => before.promise,
+    () => after.promise,
+  ];
+  const host = await showUntrusted({
+    "libraries.list": () => answers.shift()?.() as never,
+  });
+  tellChanged(host, "Cargo.toml");
+  await trust.click();
+  await expect.element(waiting).toHaveTextContent("Listing libraries");
+  before.resolve(listed({ found: [], problems: [untrusted] }));
+  await expect.poll(() => answers).toHaveLength(0);
+  await expect.element(trust).not.toBeInTheDocument();
+  after.resolve(listed({ found: [serde], problems: [] }));
+  await expect.element(row("serde 1.0.0")).toBeVisible();
+});
+
+test("the problem of each language is shown beside the libraries", async () => {
+  await showUntrusted({
+    "libraries.list": () =>
+      listed({ found: [serde], problems: [unsynced, untrusted] }),
+  });
+  const synced = alerts.filter({ hasText: unsynced.message });
+  await expect.element(synced.getByText("uv sync")).toBeVisible();
+  await expect.element(synced.getByRole("button")).not.toBeInTheDocument();
+  await expect.element(row("serde 1.0.0")).toBeVisible();
+});
+
+test.each(["light", "dark"])(
+  "the question is readable in %s",
+  async (scheme) => {
+    showIn(scheme);
+    await showUntrusted();
+    const texts = textsInSight();
+    expect(texts.map(({ text }) => text)).toEqual(
+      expect.arrayContaining([untrusted.message, "Trust shared"]),
+    );
+    expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
+  },
+);

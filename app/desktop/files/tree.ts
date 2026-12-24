@@ -30,7 +30,7 @@ interface Listing {
  * link is listed as a file and not followed.
  */
 export async function listFiles(
-  { path }: Repository,
+  { path }: Pick<Repository, "path">,
   limitMs = LIST_LIMIT_MS,
 ): Promise<string[]> {
   const env = await gitEnvironment();

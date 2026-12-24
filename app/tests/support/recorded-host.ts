@@ -65,6 +65,7 @@ export const recorded: Answers = {
     ok: true,
     value: { ...missingSvcLive, languages: ["python"], state: "present" },
   }),
+  "workspace.trust": () => ({ ok: true, value: { ...shared, trusted: true } }),
   "files.list": () => ({
     ok: true,
     value: ["pyproject.toml", "src/shared/client.py"],
@@ -87,7 +88,7 @@ export const recorded: Answers = {
           localPath: null,
         },
       ],
-      problem: null,
+      problems: [],
     },
   }),
 };

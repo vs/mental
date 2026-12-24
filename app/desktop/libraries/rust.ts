@@ -1,0 +1,310 @@
+import { lstat } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
+import { z } from "zod";
+import type { Library, Repository } from "../../host/contract.ts";
+import { isInside } from "../access.ts";
+import { asFailure, Failure } from "../failure.ts";
+import { listFiles } from "../files/tree.ts";
+import { runTrusted } from "../trust.ts";
+import {
+  canonicalPath,
+  filesIn,
+  jsonText,
+  type LanguageLibraries,
+  unlessMissing,
+} from "./reading.ts";
+
+const CARGO_LIMIT_MS = 20_000;
+const RUSTC_LIMIT_MS = 5_000;
+
+/** Where Cargo and rustup keep the sources of libraries. */
+const IN_LIBRARIES =
+  /\/registry\/src\/|\/git\/checkouts\/|\/lib\/rustlib\/src\/rust\//;
+
+const absolutePath = z.string().refine(isAbsolute, "Expected a full path");
+
+/** The name of a folder in the list of libraries. */
+const word = z.string().regex(/^[^\s/]+$/, "Expected one word");
+
+const cargoMetadataText = jsonText.pipe(
+  z
+    .object({
+      packages: z.array(
+        z.object({
+          id: z.string(),
+          name: word,
+          version: word,
+          /** `null` for a package that is used from its own folder. */
+          source: z.string().nullable(),
+          manifest_path: absolutePath,
+        }),
+      ),
+      workspace_members: z.array(z.string()),
+      workspace_root: absolutePath,
+      resolve: z.object({
+        nodes: z.array(
+          z.object({
+            id: z.string(),
+            deps: z.array(z.object({ pkg: z.string() })),
+          }),
+        ),
+      }),
+    })
+    .refine(({ packages, workspace_members, resolve: { nodes } }) => {
+      const described = new Set(packages.map(({ id }) => id));
+      const resolved = new Set(nodes.map(({ id }) => id));
+      const named = nodes.flatMap(({ deps }) => deps.map(({ pkg }) => pkg));
+      return [...workspace_members, ...named].every(
+        (id) => described.has(id) && resolved.has(id),
+      );
+    }, "Expected a package for each ID"),
+);
+
+type CargoMetadata = z.infer<typeof cargoMetadataText>;
+
+interface Crate {
+  name: string;
+  version: string;
+  direct: boolean;
+  /** Whether it's used from its own folder. */
+  local: boolean;
+  root: string;
+}
+
+interface StandardLibrary {
+  version: string;
+  root: string;
+}
+
+/** The libraries' folders in the last list that worked, by repository. */
+const lastRoots = new Map<string, string[]>();
+
+export async function rustLibraries(
+  repository: Repository,
+): Promise<LanguageLibraries> {
+  const { crates, standard, problem } = await sourcesOf(repository);
+  const found: Library[] = await Promise.all(
+    crates.map(async ({ local, ...crate }) => ({
+      ...crate,
+      standard: false,
+      files: local
+        ? await listFiles({ path: crate.root })
+        : await filesIn(crate.root, [".git"]),
+      localPath: local ? crate.root : null,
+    })),
+  );
+  if (standard) {
+    found.push({
+      ...standard,
+      name: "Rust",
+      direct: false,
+      standard: true,
+      files: await filesIn(standard.root, []),
+      localPath: null,
+    });
+  }
+  return { found, problem };
+}
+
+/**
+ * The canonical path of a file in a library's folder, or of one that is gone;
+ * `undefined` for a path that can't be a library's. Cargo runs only for a file
+ * outside the folders last listed, so an open file stays while a manifest is
+ * written.
+ */
+export async function rustLibraryFile(
+  repository: Repository,
+  path: string,
+): Promise<string | undefined> {
+  if (!repository.languages.includes("rust") || !repository.trusted) {
+    return undefined;
+  }
+  const holds = (roots: string[], file: string) =>
+    roots.some((root) => isInside(root, file));
+  let roots = lastRoots.get(keyOf(repository)) ?? [];
+  if (!holds(roots, path)) {
+    await sourcesOf(repository);
+    roots = lastRoots.get(keyOf(repository)) as string[];
+  }
+  if (holds(roots, path)) {
+    const canonical = await canonicalPath(path);
+    if (canonical === undefined) return path;
+    return holds(roots, canonical) ? canonical : undefined;
+  }
+  if (!IN_LIBRARIES.test(path)) return undefined;
+  throw new Failure({
+    category: "not-found",
+    message: `${path} isn't a file that the libraries of ${repository.path} have now. Open the one you need from the list of them.`,
+  });
+}
+
+function keyOf({ id, path }: Repository): string {
+  return `${id} ${path}`;
+}
+
+/** Without a standard library, there is a problem beside the crates. */
+async function sourcesOf(repository: Repository): Promise<{
+  crates: Crate[];
+  standard?: StandardLibrary;
+  problem: Failure | null;
+}> {
+  const crates = await cratesOf(repository);
+  const roots = crates.map(({ root }) => root);
+  try {
+    const standard = await standardLibraryOf(repository);
+    lastRoots.set(keyOf(repository), [...roots, standard.root]);
+    return { crates, standard, problem: null };
+  } catch (error) {
+    const problem = asFailure(error);
+    lastRoots.set(keyOf(repository), roots);
+    return { crates, problem };
+  }
+}
+
+/** What the packages in the repository's folder need, themselves left out. */
+async function cratesOf(repository: Repository): Promise<Crate[]> {
+  const metadata = await cargoMetadata(repository);
+  const { packages, workspace_members, resolve } = metadata;
+  const folders = new Map(
+    packages.map(({ id, manifest_path }) => [id, dirname(manifest_path)]),
+  );
+  const own = new Set(
+    workspace_members.filter((id) =>
+      isInside(repository.path, folders.get(id) as string),
+    ),
+  );
+  const needs = new Map(
+    resolve.nodes.map(({ id, deps }) => [id, deps.map(({ pkg }) => pkg)]),
+  );
+  const needsOf = (id: string) => needs.get(id) as string[];
+  const direct = new Set([...own].flatMap(needsOf));
+  const needed = new Set(own);
+  for (const id of needed) for (const need of needsOf(id)) needed.add(need);
+  return Promise.all(
+    packages
+      .filter(({ id }) => needed.has(id) && !own.has(id))
+      .map(async ({ id, name, version, source }) => {
+        const folder = folders.get(id) as string;
+        return {
+          name,
+          version,
+          direct: direct.has(id),
+          local: source === null,
+          root: (await canonicalPath(folder)) ?? folder,
+        };
+      }),
+  );
+}
+
+/** Neither downloads anything nor changes a file of the repository. */
+export async function cargoMetadata(
+  repository: Repository,
+  timeoutMs = CARGO_LIMIT_MS,
+): Promise<CargoMetadata> {
+  const { code, stdout, stderr } = await runTrusted(
+    repository,
+    "cargo",
+    ["metadata", "--format-version", "1", "--locked", "--offline"],
+    timeoutMs,
+  );
+  if (code !== 0) throw await cargoFailure(repository.path, stderr);
+  const read = cargoMetadataText.safeParse(stdout);
+  if (read.success) return read.data;
+  const issue = read.error.issues[0] as z.core.$ZodIssue;
+  throw new Failure({
+    category: "unavailable",
+    message: `Cargo describes the libraries of ${repository.path} in a way the app can't read, at ${issue.path.join(".") || "the start"}: ${issue.message}. Install a newer Rust toolchain or a newer version of the app.`,
+  });
+}
+
+/** Cargo's own words can quote a file, which can hold a secret. */
+async function cargoFailure(folder: string, stderr: string): Promise<Failure> {
+  const [, lock] =
+    /^error: .*lock file (\/.*\/Cargo\.lock) .*--locked/m.exec(stderr) ?? [];
+  if (lock !== undefined) {
+    return (await unlessMissing(lock, lstat(lock)))
+      ? new Failure(
+          {
+            category: "check-failed",
+            message: `${lock} doesn't match what the Cargo.toml files ask for. Run cargo fetch in ${folder} to update it.`,
+          },
+          "cargo fetch",
+        )
+      : new Failure(
+          {
+            category: "check-failed",
+            message: `${dirname(lock)} has no Cargo.lock, which says the versions of its libraries. Run cargo generate-lockfile there.`,
+          },
+          "cargo generate-lockfile",
+        );
+  }
+  if (/--offline|offline mode/.test(stderr)) {
+    return new Failure(
+      {
+        category: "unavailable",
+        message: `Some libraries of ${folder} aren't downloaded. Run cargo fetch there.`,
+      },
+      "cargo fetch",
+    );
+  }
+  if (/^error: toolchain '.*' is not installed/m.test(stderr)) {
+    return new Failure(
+      {
+        category: "unavailable",
+        message: `The Rust toolchain that ${folder} asks for isn't installed. Run rustup toolchain install there.`,
+      },
+      "rustup toolchain install",
+    );
+  }
+  return new Failure(
+    {
+      category: "unavailable",
+      message: `Cargo can't list the libraries of ${folder}. Run cargo tree --locked --offline there to see why, then correct what it names.`,
+    },
+    "cargo tree --locked --offline",
+  );
+}
+
+async function standardLibraryOf(
+  repository: Repository,
+): Promise<StandardLibrary> {
+  const { path } = repository;
+  const [sysroot, version] = await Promise.all([
+    askRustc(repository, ["--print", "sysroot"], /^(\/.*)\n$/),
+    askRustc(repository, ["--version"], /^rustc ([^\s/]+)/),
+  ]);
+  const root = await canonicalPath(
+    join(sysroot, "lib/rustlib/src/rust/library"),
+  );
+  if (root !== undefined) return { version, root };
+  throw new Failure(
+    {
+      category: "not-found",
+      message: `The Rust toolchain of ${path} has no sources of the standard library, so it isn't listed. Run rustup component add rust-src there.`,
+    },
+    "rustup component add rust-src",
+  );
+}
+
+async function askRustc(
+  repository: Repository,
+  args: string[],
+  expected: RegExp,
+): Promise<string> {
+  const { code, stdout } = await runTrusted(
+    repository,
+    "rustc",
+    args,
+    RUSTC_LIMIT_MS,
+  );
+  const [, answer] = expected.exec(stdout) ?? [];
+  if (code === 0 && answer !== undefined) return answer;
+  const command = ["rustc", ...args].join(" ");
+  throw new Failure(
+    {
+      category: "unavailable",
+      message: `rustc doesn't say where the standard library of ${repository.path} is, so it isn't listed. Run ${command} there to see why.`,
+    },
+    command,
+  );
+}

@@ -27,7 +27,11 @@ import {
 const SITE = "/code/shared/.venv/lib/python3.13/site-packages";
 const STANDARD = "/uv/python/cpython-3.13/lib/python3.13";
 const refused: HostError = { category: "unavailable", message: "No access." };
-const unsynced = { message: "There is no environment.", command: "uv sync" };
+const unsynced = {
+  message: "There is no environment.",
+  command: "uv sync",
+  asksTrust: false,
+};
 
 function library(name: string, more: Partial<Library> = {}): Library {
   return {
@@ -58,11 +62,11 @@ const everyKind = [
 
 const listed = (...found: Library[]): Reply<Libraries> => ({
   ok: true,
-  value: { found, problem: null },
+  value: { found, problems: [] },
 });
 const troubled: Reply<Libraries> = {
   ok: true,
-  value: { found: [], problem: unsynced },
+  value: { found: [], problems: [unsynced] },
 };
 const linked = (...repositories: Repository[]): Partial<LiveAnswers> => ({
   "workspace.list": () => ({
@@ -117,6 +121,17 @@ test("a repository's libraries are listed below its files", async () => {
   await expect.element(tree).not.toBeInTheDocument();
 });
 
+test("two libraries with one name and version have a folder each", async () => {
+  const regex = (root: string, file: string) =>
+    library("regex", { version: "1.0.0", root, files: [file] });
+  const found = [regex("/py", "one.py"), regex("/rs", "two.rs")];
+  await showLibraries(() => listed(...found));
+  await expect.poll(names).toEqual(["regex 1.0.0", "regex 1.0.0 (2)"]);
+  await row("regex 1.0.0 (2)").click();
+  await row("two.rs").click();
+  await expect.element(panel).toMatchTextContent("# /rs/two.rs");
+});
+
 test("a section of one library is a section still", async () => {
   await showLibraries(() => listed(library("blib", { direct: false }), python));
   await expect.poll(names).toEqual(["Indirect", "Standard library"]);
@@ -165,7 +180,7 @@ test("the libraries are used from the keyboard", async () => {
   await expect.element(tree).toHaveFocus();
 });
 
-test("only a Python repository has libraries", async () => {
+test("a repository in no language has no libraries", async () => {
   await showFiles({ "a.txt": "" }, linked({ ...shared, languages: [] }));
   await expect.element(row("a.txt")).toBeVisible();
   await expect.element(section).not.toBeInTheDocument();
@@ -209,10 +224,14 @@ test("a missing environment says what to run, until it is there", async () => {
 });
 
 test("what was found is listed beside a problem without a command", async () => {
-  const problem = { message: "uv.lock can't be read.", command: null };
+  const problem = {
+    message: "uv.lock can't be read.",
+    command: null,
+    asksTrust: false,
+  };
   await showLibraries(() => ({
     ok: true,
-    value: { found: [library("alib")], problem },
+    value: { found: [library("alib")], problems: [problem] },
   }));
   await expect.element(page.getByText(problem.message)).toBeVisible();
   await expect.element(row("alib 1.0.0")).toBeVisible();
@@ -298,6 +317,21 @@ test("an answer that comes after its repository was located is left", async () =
   await expect.element(row("new 1.0.0")).toBeVisible();
 });
 
+const environmentChanges = [
+  "",
+  "pyproject.toml",
+  "uv.lock",
+  ".venv",
+  ".venv/x",
+  "Cargo.toml",
+  "crates/one/Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain",
+  "rust-toolchain.toml",
+  ".cargo",
+  ".cargo/config.toml",
+];
+
 test("libraries are listed and read again when the environment changes", async () => {
   let lists = 0;
   const read: string[] = [];
@@ -316,24 +350,31 @@ test("libraries are listed and read again when the environment changes", async (
   await row("os.py").click();
   const os = `${STANDARD}/os.py`;
   await expect.poll(() => read).toEqual([os]);
-  const changes = ["", "pyproject.toml", "uv.lock", ".venv", ".venv/x"];
-  for (const [index, path] of changes.entries()) {
+  for (const [index, path] of environmentChanges.entries()) {
     tellChanged(host, path);
     await expect.poll(() => lists).toBe(index + 2);
     await expect.poll(() => read).toHaveLength(index + 2);
   }
-  tellChanged(host, "main.py", "docs/uv.lock", ".venvs/x");
+  tellChanged(
+    host,
+    "main.py",
+    "docs/uv.lock",
+    ".venvs/x",
+    "docs/Cargo.lock",
+    "aCargo.toml",
+  );
   await section.click();
   tellChanged(host, "uv.lock");
-  await expect.poll(() => read).toHaveLength(7);
+  const asked = environmentChanges.length + 2;
+  await expect.poll(() => read).toHaveLength(asked);
   await section.click();
-  await expect.poll(() => lists).toBe(7);
+  await expect.poll(() => lists).toBe(asked);
   await button("shared").click();
   tellChanged(host, "uv.lock");
-  await expect.poll(() => read).toHaveLength(8);
-  expect(lists).toBe(7);
+  await expect.poll(() => read).toHaveLength(asked + 1);
+  expect(lists).toBe(asked);
   await button("shared").click();
-  await expect.poll(() => lists).toBe(8);
+  await expect.poll(() => lists).toBe(asked + 1);
 });
 
 test("files of the same name say which library they are from", async () => {
@@ -461,8 +502,8 @@ test("a located repository that was never open isn't listed", async () => {
   expect(lists).toBe(1);
 });
 
-test.each(["pyproject.toml", ""])(
-  "a change of %j can make a repository a Python one",
+test.each(["pyproject.toml", "Cargo.toml", ""])(
+  "a change of %j can give a repository a language",
   async (changed) => {
     let repository: Repository = { ...shared, languages: [] };
     const host = await showFiles(
@@ -527,7 +568,7 @@ test.each(["light", "dark"])("libraries are readable in %s", async (scheme) => {
   showIn(scheme);
   await showLibraries(() => ({
     ok: true,
-    value: { found: [library("alib")], problem: unsynced },
+    value: { found: [library("alib")], problems: [unsynced] },
   }));
   await row("alib 1.0.0").click();
   await row("alib").click();

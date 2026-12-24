@@ -10,12 +10,14 @@ import type { Repository, Workspace } from "../host/contract.ts";
 import { RepositoryLibraries } from "./libraries.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
+import { Problem } from "./problem.tsx";
 import { FileTree } from "./tree.tsx";
 
 interface RepositoryActions {
   files: OpenFiles;
   onLocate: (repository: string) => void;
   onUnlink: (repository: string) => void;
+  onTrust: (repository: string) => void;
 }
 
 interface SidebarProps extends RepositoryActions {
@@ -73,8 +75,7 @@ function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
   const { files } = props;
   const { id, name, path, state, languages } = props.repository;
   const open = files.listings.openFolders(id).has("");
-  const hasLibraries =
-    open && state === "present" && languages.includes("python");
+  const hasLibraries = open && state === "present" && languages.length > 0;
   const toggle = useRef<HTMLButtonElement>(null);
   const unlisted = files.listings.answers.get(id)?.error !== undefined;
   useRestoreLostFocusAfter(unlisted, toggle);
@@ -116,9 +117,7 @@ function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
       ) : (
         <RepositoryFiles {...props} />
       )}
-      {hasLibraries && (
-        <RepositoryLibraries files={files} repository={props.repository} />
-      )}
+      {hasLibraries && <RepositoryLibraries {...props} />}
     </li>
   );
 }
@@ -155,12 +154,13 @@ function RepositoryFiles(props: { files: OpenFiles; repository: Repository }) {
   return (
     <>
       {listing?.error && (
-        <div role="alert" className="unlisted">
-          <p>{listing.error.message}</p>
-          <button type="button" onClick={() => files.refresh(id)}>
-            List {name} again
-          </button>
-        </div>
+        <Problem
+          message={listing.error.message}
+          button={{
+            label: `List ${name} again`,
+            onClick: () => files.refresh(id),
+          }}
+        />
       )}
       {open.has("") && !listing && <p className="no-files">Listing files</p>}
       {paths?.length === 0 && <p className="no-files">No files</p>}

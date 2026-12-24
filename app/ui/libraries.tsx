@@ -4,9 +4,11 @@ import {
   RiBookShelfLine,
 } from "@remixicon/react";
 import { useMemo, useRef } from "react";
-import type { Repository } from "../host/contract.ts";
+import type { Libraries, Repository } from "../host/contract.ts";
+import type { Answer } from "./answers.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
+import { Problem } from "./problem.tsx";
 import {
   type LibraryFiles,
   libraryFiles,
@@ -19,18 +21,20 @@ import { FileTree } from "./tree.tsx";
 export function RepositoryLibraries(props: {
   files: OpenFiles;
   repository: Repository;
+  onTrust: (repository: string) => void;
 }) {
-  const { files, repository } = props;
+  const { files, repository, onTrust } = props;
   const { libraries } = files;
   const { id, name } = repository;
   const label = `Libraries of ${name}`;
   const open = libraries.openFolders(id).has("");
   const answer = open ? libraries.answers.get(id) : undefined;
-  const { found, problem } = answer?.value ?? {};
+  const found = answer?.value?.found;
   const shown = useMemo(() => libraryFiles(found ?? []), [found]);
   const selected = useSelectedPath(files.tabs, id, shown);
   const toggle = useRef<HTMLButtonElement>(null);
   useRestoreLostFocusAfter(answer?.error !== undefined, toggle);
+  useRestoreLostFocusAfter((answer?.value?.problems ?? []).length > 0, toggle);
   useRestoreLostFocusAfter(shown.paths.length > 0, toggle);
   const Arrow = open ? RiArrowDownSLine : RiArrowRightSLine;
 
@@ -51,21 +55,17 @@ export function RepositoryLibraries(props: {
         <RiBookShelfLine size={14} aria-hidden />
         Libraries
       </button>
-      {open && !answer && <p className="no-files">Listing libraries</p>}
-      {answer?.error && (
-        <div role="alert" className="unlisted">
-          <p>{answer.error.message}</p>
-          <button type="button" onClick={() => libraries.list(id)}>
-            List libraries of {name} again
-          </button>
+      {open && (
+        <div role="status">
+          {!answer && <p className="no-files">Listing libraries</p>}
         </div>
       )}
-      {problem && (
-        <div role="alert" className="unlisted">
-          <p>{problem.message}</p>
-          {problem.command && <code>{problem.command}</code>}
-        </div>
-      )}
+      <LibraryProblems
+        answer={answer}
+        name={name}
+        onList={() => libraries.list(id)}
+        onTrust={() => onTrust(id)}
+      />
       {shown.paths.length > 0 && (
         <FileTree
           label={label}
@@ -82,6 +82,32 @@ export function RepositoryLibraries(props: {
         />
       )}
     </div>
+  );
+}
+
+function LibraryProblems(props: {
+  answer: Answer<Libraries> | undefined;
+  name: string;
+  onList: () => void;
+  onTrust: () => void;
+}) {
+  const { answer, name, onList, onTrust } = props;
+  const list = { label: `List libraries of ${name} again`, onClick: onList };
+  const trust = { label: `Trust ${name}`, onClick: onTrust };
+  return (
+    <>
+      {answer?.error && (
+        <Problem message={answer.error.message} button={list} />
+      )}
+      {answer?.value?.problems.map(({ message, command, asksTrust }) => (
+        <Problem
+          key={message}
+          message={message}
+          command={command}
+          button={asksTrust ? trust : undefined}
+        />
+      ))}
+    </>
   );
 }
 

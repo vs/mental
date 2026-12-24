@@ -79,7 +79,7 @@ export function useOpenFiles(
       listings.toggle(repository);
     },
     refresh: listAndRead,
-    /** For a repository whose folder can be another one now. */
+    /** For a repository whose folder or trust can be another one now. */
     relist(repository: string): void {
       libraries.dropAnswer(repository);
       if (listings.answers.has(repository)) listAndRead(repository);

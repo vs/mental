@@ -1,0 +1,538 @@
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import * as fc from "fast-check";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import { dispatch } from "../desktop/dispatch.ts";
+import { Failure } from "../desktop/failure.ts";
+import { desktopHandlers } from "../desktop/handlers.ts";
+import { librariesOf } from "../desktop/libraries/index.ts";
+import { cargoMetadata } from "../desktop/libraries/rust.ts";
+import { WorkspaceStore } from "../desktop/workspaces.ts";
+import type { Libraries, Repository } from "../host/contract.ts";
+import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { standIn } from "./support/stand-in.ts";
+
+/** Holds the stand-ins for `cargo` and `rustc`: the app asks for PATH once. */
+let programs: string;
+let fixture: Fixture;
+let repository: Repository;
+
+beforeAll(async () => {
+  programs = await realpath(await mkdtemp(join(tmpdir(), "mental-programs-")));
+  await standIn(
+    join(programs, "shell"),
+    `printf '\\0PATH=%s\\0' '${programs}:/usr/bin:/bin'`,
+  );
+});
+
+afterAll(() => rm(programs, { recursive: true }));
+
+beforeEach(async () => {
+  fixture = await makeFixture();
+  vi.stubEnv("SHELL", join(programs, "shell"));
+  repository = {
+    id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001",
+    name: basename(fixture.tool),
+    path: fixture.tool,
+    languages: ["rust"],
+    state: "present",
+    trusted: true,
+  };
+  await put(join(standard(), "core/src/lib.rs"));
+  await rustcSays(`${sysroot()}\n`);
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await fixture.remove();
+});
+
+const sysroot = () => join(fixture.root, "toolchain");
+const standard = () => join(sysroot(), "lib/rustlib/src/rust/library");
+const registry = (name: string) =>
+  join(fixture.root, "cargo/registry/src/index", name);
+
+async function put(path: string, text = ""): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, text);
+}
+
+async function rustcSays(sysroot: string, version = "rustc 1.99.0 (abc 2026)") {
+  const script = `[ "$1" = --version ] && echo '${version}' || printf %s '${sysroot}'`;
+  await standIn(join(programs, "rustc"), script);
+}
+
+/** Has `cargo` answer with a text, or fail with a message. */
+async function cargoSays(stdout: string, stderr?: string): Promise<void> {
+  await put(join(fixture.root, "stdout"), stdout);
+  await put(join(fixture.root, "stderr"), stderr);
+  await standIn(
+    join(programs, "cargo"),
+    `cd '${fixture.root}'; echo . >> runs; { echo "$OLDPWD $*"; env; } > run
+cat stdout; cat stderr >&2; exit ${stderr === undefined ? 0 : 101}`,
+  );
+}
+
+interface Crate {
+  id: string;
+  /** Its folder. */
+  at: string;
+  version?: string;
+  source?: string | null;
+  needs?: string[];
+  member?: boolean;
+}
+
+function metadataOf(crates: Crate[], workspaceRoot = fixture.tool) {
+  return {
+    packages: crates.map(({ id, at, version = "1.0.0", source }) => ({
+      id,
+      name: id.replace(/@.*/, ""),
+      version,
+      source: source === undefined ? "registry+https://index" : source,
+      manifest_path: join(at, "Cargo.toml"),
+    })),
+    workspace_members: crates.filter((each) => each.member).map(({ id }) => id),
+    workspace_root: workspaceRoot,
+    resolve: {
+      nodes: crates.map(({ id, needs = [] }) => ({
+        id,
+        deps: needs.map((pkg) => ({ name: "renamed", pkg })),
+      })),
+    },
+  };
+}
+
+const toolCrate = (...needs: string[]): Crate => ({
+  id: "tool",
+  at: fixture.tool,
+  source: null,
+  needs,
+  member: true,
+});
+
+const cargoLists = (...crates: Crate[]) =>
+  cargoSays(JSON.stringify(metadataOf(crates)));
+
+/** How many times `cargo` ran. */
+const runs = async () =>
+  (await readFile(join(fixture.root, "runs"), "utf8")).length / 2;
+
+const libraries = () => librariesOf(repository);
+const describe = ({ found }: Libraries) =>
+  found.map(({ name, version, direct }) =>
+    [name, version, ...(direct ? ["direct"] : [])].join(" "),
+  );
+
+async function trusted() {
+  const store = new WorkspaceStore(join(fixture.root, "data"));
+  const { id } = await store.create("Tools");
+  const { id: repository } = await store.link(id, fixture.tool);
+  await store.trust(repository);
+  const { handlers, stop } = desktopHandlers(
+    store,
+    async () => fixture.tool,
+    () => {},
+  );
+  onTestFinished(stop);
+  const ask = (name: string, params: object = {}) =>
+    dispatch(handlers, name, { repository, ...params });
+  return { ask, read: (path: string) => ask("files.read", { path }) };
+}
+
+test("Cargo runs in the repository, and may change and download nothing", async () => {
+  await cargoLists(toolCrate());
+  await cargoMetadata(repository);
+  const run = await readFile(join(fixture.root, "run"), "utf8");
+  expect(run.split("\n")).toEqual(
+    expect.arrayContaining([
+      `${fixture.tool} metadata --format-version 1 --locked --offline`,
+      "RUSTUP_AUTO_INSTALL=0",
+      "CARGO_CACHE_RUSTC_INFO=0",
+      `PATH=${programs}:/usr/bin:/bin`,
+    ]),
+  );
+});
+
+test("libraries are what the repository's members need", async () => {
+  const { base, tool } = fixture;
+  await put(join(registry("rand-1"), "src/lib.rs"));
+  await put(join(registry("rand-1"), "Cargo.toml"));
+  await put(join(registry("rand-1"), ".git/config"));
+  await symlink(base, join(registry("rand-1"), "linked"));
+  await cargoLists(
+    { ...toolCrate("part", "rand@1", "Dev_dep"), needs: ["part", "Dev_dep"] },
+    { ...toolCrate("rand@1", "base"), id: "part", at: join(tool, "part") },
+    { ...toolCrate("apart-needs"), id: "apart", at: join(tool, "../apart") },
+    { id: "rand@1", at: registry("rand-1"), needs: ["rand@0"] },
+    { id: "rand@0", at: registry("rand-0"), version: "0.9.0" },
+    { id: "Dev_dep", at: registry("dev-dep") },
+    { id: "base", at: base, source: null, needs: ["rand@1"] },
+    { id: "apart-needs", at: registry("apart-needs") },
+  );
+  const { found, problems } = await libraries();
+  expect(problems).toEqual([]);
+  expect(describe({ found, problems })).toEqual([
+    "base 1.0.0 direct",
+    "Dev_dep 1.0.0 direct",
+    "rand 0.9.0",
+    "rand 1.0.0 direct",
+    "Rust 1.99.0",
+  ]);
+  expect(found[0]).toMatchObject({
+    root: base,
+    files: ["Cargo.lock", "Cargo.toml", "src/lib.rs"],
+    localPath: base,
+  });
+  expect(found[3]).toMatchObject({
+    root: registry("rand-1"),
+    files: ["Cargo.toml", "src/lib.rs"],
+    localPath: null,
+  });
+  expect(found[4]).toEqual({
+    name: "Rust",
+    version: "1.99.0",
+    direct: false,
+    standard: true,
+    root: standard(),
+    files: ["core/src/lib.rs"],
+    localPath: null,
+  });
+});
+
+test("libraries of one name and version keep their order", async () => {
+  const twins = ["b", "a"].map((id) => ({ id, at: registry(id) }));
+  await cargoLists(toolCrate("a", "b"), ...twins);
+  const answer = JSON.parse(
+    await readFile(join(fixture.root, "stdout"), "utf8"),
+  );
+  for (const each of answer.packages) each.name = "one";
+  const inOrder = async () => {
+    await cargoSays(JSON.stringify(answer));
+    return (await libraries()).found.map(({ root }) => root);
+  };
+  const roots = [registry("a"), registry("b"), standard()];
+  expect(await inOrder()).toEqual(roots);
+  answer.packages.reverse();
+  expect(await inOrder()).toEqual(roots);
+});
+
+test("another member of a workspace around the repository is a library", async () => {
+  await cargoLists(toolCrate("base"), {
+    id: "base",
+    at: fixture.base,
+    source: null,
+    member: true,
+  });
+  expect((await libraries()).found[0]).toMatchObject({
+    name: "base",
+    direct: true,
+    localPath: fixture.base,
+  });
+});
+
+const listsBoth = ["alib 1.2.0 direct", "blib 0.3.1", "shared 1.0.0 direct"];
+
+test("each language's libraries are listed beside the other's problem", async () => {
+  repository = {
+    ...repository,
+    path: fixture.svcLive,
+    languages: ["python", "rust"],
+  };
+  const own = { ...toolCrate("blib-rs"), at: fixture.svcLive };
+  await cargoLists(own, { id: "blib-rs", at: registry("blib-rs") });
+  const both = await libraries();
+  expect(both.problems).toEqual([]);
+  expect(describe(both).slice(0, 4)).toEqual([
+    ...listsBoth.slice(0, 2),
+    "blib-rs 1.0.0 direct",
+    ...listsBoth.slice(2),
+  ]);
+  expect(both.found.slice(4).map(({ name }) => name)).toEqual([
+    "Python",
+    "Rust",
+  ]);
+  repository = { ...repository, trusted: false };
+  const untrusted = await libraries();
+  expect(describe(untrusted).slice(0, 3)).toEqual(listsBoth);
+  expect(untrusted.problems).toEqual([
+    {
+      message: expect.stringContaining("once you trust it"),
+      command: null,
+      asksTrust: true,
+    },
+  ]);
+  await rm(join(fixture.svcLive, ".venv"), { recursive: true });
+  expect((await libraries()).problems).toEqual([
+    {
+      message: expect.stringContaining("no Python environment"),
+      command: "uv sync",
+      asksTrust: false,
+    },
+    expect.objectContaining({ asksTrust: true }),
+  ]);
+});
+
+const cannotLock = (lock: string) =>
+  `error: cannot update the lock file ${lock} because --locked was passed to prevent this\n`;
+
+test.each<[string, (tool: string) => string, (tool: string) => object]>([
+  [
+    "a stale lockfile",
+    (tool) => cannotLock(`${tool}/Cargo.lock`),
+    (tool) => ({
+      message: `${tool}/Cargo.lock doesn't match what the Cargo.toml files ask for. Run cargo fetch in ${tool} to update it.`,
+      command: "cargo fetch",
+    }),
+  ],
+  [
+    "a stale lockfile, as an older Cargo says it",
+    (tool) =>
+      `error: the lock file ${tool}/Cargo.lock needs to be updated but --locked was passed to prevent this\n`,
+    () => ({ command: "cargo fetch" }),
+  ],
+  [
+    "no lockfile in the workspace around it",
+    (tool) =>
+      `${cannotLock(`${dirname(tool)}/Cargo.lock`)}help: to generate the lock file without accessing the network, remove the --locked flag and use --offline instead.\n`,
+    (tool) => ({
+      message: `${dirname(tool)} has no Cargo.lock, which says the versions of its libraries. Run cargo generate-lockfile there.`,
+      command: "cargo generate-lockfile",
+    }),
+  ],
+  [
+    "a Git library that isn't downloaded",
+    () => "error: you are in the offline mode (--offline)\n",
+    (tool) => ({
+      message: `Some libraries of ${tool} aren't downloaded. Run cargo fetch there.`,
+      command: "cargo fetch",
+    }),
+  ],
+  [
+    "a toolchain that isn't installed",
+    () => "error: toolchain '1.80.0-aarch64-apple-darwin' is not installed\n",
+    (tool) => ({
+      message: `The Rust toolchain that ${tool} asks for isn't installed. Run rustup toolchain install there.`,
+      command: "rustup toolchain install",
+    }),
+  ],
+  [
+    "a manifest with an error",
+    () => 'error: invalid key\n1 | token = "SECRET"\n',
+    (tool) => ({
+      message: `Cargo can't list the libraries of ${tool}. Run cargo tree --locked --offline there to see why, then correct what it names.`,
+      command: "cargo tree --locked --offline",
+    }),
+  ],
+])("%s is a problem with its command", async (_name, stderr, problem) => {
+  await cargoSays("", stderr(fixture.tool));
+  expect(await libraries()).toMatchObject({
+    found: [],
+    problems: [{ ...problem(fixture.tool), asksTrust: false }],
+  });
+});
+
+test.each([
+  ["rustc without sources", "", "rustup component add rust-src"],
+  ["a rustc that prints no folder", "nowhere", "rustc --print sysroot"],
+])("%s leaves the crates listed", async (_name, printed, command) => {
+  await cargoLists(toolCrate("one"), { id: "one", at: registry("one") });
+  await rustcSays(printed || `${fixture.root}\n`);
+  const listed = await libraries();
+  expect(describe(listed)).toEqual(["one 1.0.0 direct"]);
+  expect(listed.problems).toEqual([
+    {
+      message: expect.stringMatching(
+        new RegExp(`${fixture.tool}.* so it isn't listed\\. Run ${command} `),
+      ),
+      command,
+      asksTrust: false,
+    },
+  ]);
+});
+
+test("a rustc that fails has no answer, whatever it prints", async () => {
+  await cargoLists(toolCrate());
+  await standIn(join(programs, "rustc"), "echo /; exit 1");
+  expect((await libraries()).problems).toHaveLength(1);
+});
+
+test("without a cargo on the user's PATH, the problem says so", async () => {
+  await rm(join(programs, "cargo"), { force: true });
+  expect(await libraries()).toEqual({
+    found: [],
+    problems: [
+      {
+        message:
+          "cargo can't be started: Error: spawn cargo ENOENT. Install it, or correct the PATH your login shell sets, then restart the app.",
+        command: null,
+        asksTrust: false,
+      },
+    ],
+  });
+});
+
+test("a cargo that hangs or writes without end is ended", async () => {
+  await standIn(join(programs, "cargo"), "sleep 60");
+  await expect(cargoMetadata(repository, 300)).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining("cargo didn't finish within 0.3 s"),
+  });
+  await standIn(
+    join(programs, "cargo"),
+    "head -c 50000001 /dev/zero; sleep 60",
+  );
+  await expect(cargoMetadata(repository)).rejects.toMatchObject({
+    message: expect.stringContaining("cargo wrote more than 50 MB"),
+  });
+});
+
+const crate = fc.record({
+  id: fc.constantFrom("one", "two", "three"),
+  at: fc.constantFrom("/one", "relative"),
+  version: fc.constantFrom("1.0.0", "", "1 0"),
+  source: fc.constantFrom(null, "registry"),
+  needs: fc.array(fc.constantFrom("one", "two", "missing"), { maxLength: 2 }),
+  member: fc.boolean(),
+});
+
+test("any answer of Cargo's gives metadata or an error", async () => {
+  await cargoSays("");
+  const kinds = new Set<string>();
+  const answers = fc.oneof(
+    fc.string(),
+    fc.json(),
+    fc
+      .array(crate, { maxLength: 3 })
+      .map((crates) => JSON.stringify(metadataOf(crates, "/one"))),
+  );
+  await fc.assert(
+    fc.asyncProperty(answers, async (answer) => {
+      await put(join(fixture.root, "stdout"), answer);
+      const read = await cargoMetadata(repository).catch((error) => error);
+      if (read instanceof Error) {
+        expect(read).toBeInstanceOf(Failure);
+        expect(read.message.length).toBeLessThan(1_000);
+      } else {
+        const ids = read.packages.map(({ id }: { id: string }) => id);
+        expect(ids).toEqual(expect.arrayContaining(read.workspace_members));
+      }
+      kinds.add(read instanceof Error ? "error" : "metadata");
+    }),
+    {
+      numRuns: 50,
+      examples: [["{}"], [JSON.stringify(metadataOf([toolCrate()]))]],
+    },
+  );
+  expect([...kinds].sort()).toEqual(["error", "metadata"]);
+});
+
+test("metadata without its resolved packages is an error that says where", async () => {
+  const { resolve: _, ...unresolved } = metadataOf([toolCrate()]);
+  await cargoSays(JSON.stringify(unresolved));
+  await expect(cargoMetadata(repository)).rejects.toThrow(
+    `Cargo describes the libraries of ${fixture.tool} in a way the app can't read, at resolve: `,
+  );
+  await cargoSays("SECRET");
+  await expect(cargoMetadata(repository)).rejects.toThrow(
+    "at the start: Expected JSON. Install a newer Rust toolchain",
+  );
+});
+
+test("a library's file opens without Cargo, also while a manifest is broken", async () => {
+  const file = join(registry("one"), "src/lib.rs");
+  await put(file, "pub fn one() {}");
+  await cargoLists(toolCrate("one"), { id: "one", at: registry("one") });
+  const { ask, read } = await trusted();
+  await ask("libraries.list");
+  await cargoSays("", "error: half a manifest\n");
+  const text = { value: { kind: "text", text: "pub fn one() {}" } };
+  expect(await read(file)).toMatchObject(text);
+  expect(await read(join(standard(), "core/src/lib.rs"))).toMatchObject({
+    value: { kind: "text" },
+  });
+  await rm(file);
+  expect(await read(file)).toEqual({ ok: true, value: { kind: "deleted" } });
+  expect(await ask("libraries.list")).toMatchObject({ value: { found: [] } });
+  await put(file, "pub fn one() {}");
+  expect(await read(file)).toMatchObject(text);
+  expect(await runs()).toBe(2);
+});
+
+test("a file outside the libraries last listed is looked for once more", async () => {
+  const { read } = await trusted();
+  const file = join(registry("one"), "src/lib.rs");
+  await put(file, "one");
+  await cargoLists(toolCrate("one"), { id: "one", at: registry("one") });
+  expect(await read(file)).toMatchObject({ value: { text: "one" } });
+  const next = join(registry("two"), "src/lib.rs");
+  await put(next, "two");
+  await cargoLists(toolCrate("two"), { id: "two", at: registry("two") });
+  expect(await read(next)).toMatchObject({ value: { text: "two" } });
+  expect(await read(file)).toEqual({
+    ok: false,
+    error: {
+      category: "not-found",
+      message: `${file} isn't a file that the libraries of ${fixture.tool} have now. Open the one you need from the list of them.`,
+    },
+  });
+  expect(await runs()).toBe(3);
+});
+
+const outside = {
+  ok: false,
+  error: {
+    message: expect.stringContaining("outside the linked repositories"),
+  },
+};
+
+test("only files in the libraries' own folders open", async () => {
+  const secret = join(fixture.root, "secret");
+  await put(secret, "secret");
+  await put(join(registry("one"), "Cargo.toml"));
+  await symlink(secret, join(registry("one"), "link"));
+  await cargoLists(toolCrate("one"), { id: "one", at: registry("one") });
+  const { ask, read } = await trusted();
+  expect(await read(secret)).toMatchObject(outside);
+  expect(await read(join(registry("one"), "link"))).toMatchObject(outside);
+  await cargoSays("", "error: half a manifest\n");
+  expect(await read(secret)).toMatchObject({
+    error: { message: expect.stringContaining("Cargo can't list") },
+  });
+  const file = join(registry("one"), "Cargo.toml");
+  expect(await read(file)).toMatchObject({ ok: true });
+  // Locating ends trust, also when it is at the same folder.
+  await ask("workspace.locate");
+  expect(await read(file)).toMatchObject(outside);
+});
+
+test("a problem of one language doesn't hold back the other's files", async () => {
+  await put(join(fixture.tool, "pyproject.toml"));
+  await put(join(fixture.tool, ".venv/pyvenv.cfg/not-a-file"));
+  const file = join(registry("one"), "src/lib.rs");
+  await put(file, "one");
+  await cargoLists(toolCrate("one"), { id: "one", at: registry("one") });
+  const { read } = await trusted();
+  expect(await read(file)).toMatchObject({ value: { text: "one" } });
+  expect(await read("/etc/hosts")).toMatchObject({
+    error: { message: expect.stringContaining("pyvenv.cfg") },
+  });
+});
