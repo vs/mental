@@ -13,6 +13,7 @@ import {
   showFiles,
   tellChanged,
 } from "../support/shown-files.tsx";
+import { workspaceList } from "../support/workspace-list.ts";
 
 const tool = { ...shared, languages: ["rust" as const] };
 
@@ -59,13 +60,8 @@ async function showUntrusted(answers: Partial<LiveAnswers> = {}) {
   const host = await showFiles(
     { "src/main.rs": "" },
     {
-      "workspace.list": () => ({
-        ok: true,
-        value: {
-          found: [{ ...services, repositories: [{ ...tool, trusted }] }],
-          problems: [],
-        },
-      }),
+      "workspace.list": () =>
+        workspaceList([{ ...services, repositories: [{ ...tool, trusted }] }]),
       "workspace.trust": ({ repository }) => {
         trustsAsked.push(repository);
         trusted = true;

@@ -5,6 +5,7 @@ import type {
   Handlers,
   Payload,
   Repository,
+  RequestName,
 } from "../host/contract.ts";
 import { Access } from "./access.ts";
 import { Failure } from "./failure.ts";
@@ -12,23 +13,34 @@ import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { watchRepository } from "./files/watch.ts";
 import { librariesOf, libraryFile } from "./libraries/index.ts";
-import { type WorkspaceStore, workspaceHandlers } from "./workspaces.ts";
+import type { WorkspaceStore } from "./workspaces.ts";
 
-type Send = <E extends EventName>(event: E, payload: Payload<E>) => void;
+export type PageName = "main" | "manage";
+
+/** The app's windows, one for each of its pages. */
+export interface Windows {
+  /** Asks the user for a folder and gives `null` on cancel. */
+  pickFolder(): Promise<string | null>;
+  send<E extends EventName>(event: E, payload: Payload<E>): void;
+  /** Opens the page's window or brings it to the front, at a linked folder. */
+  show(page: PageName, repository?: string): Promise<void>;
+  close(page: PageName): void;
+}
+
+type WorkspaceRequest = Extract<RequestName, `workspace.${string}`>;
 
 /**
- * Answers every request, and tells the page through `send` what changes in a
- * repository from the first time its files are listed. `stop` ends that. The
- * limit on a request for files is longer than a list's own, which says more.
+ * Answers every request, and tells the pages what changes: in the workspaces,
+ * and in a repository from the first time its files are listed. `stop` ends
+ * the latter. `showFirst` opens the window the app starts with. The limit on a
+ * request for files is longer than a list's own, which says more.
  */
 export function desktopHandlers(
   store: WorkspaceStore,
-  pickFolder: () => Promise<string | null>,
-  send: Send,
+  windows: Windows,
   limitMs = LIST_LIMIT_MS + 5_000,
-): { handlers: Handlers; stop(): void } {
-  const workspaces = workspaceHandlers(store, pickFolder);
-  const followed = new Followed(send);
+): { handlers: Handlers; showFirst(): Promise<void>; stop(): void } {
+  const followed = new Followed(windows);
 
   const linked = (repository: string) =>
     store.withRepository(repository, (found) => found);
@@ -43,16 +55,7 @@ export function desktopHandlers(
   }
 
   const handlers: Handlers = {
-    ...workspaces,
-    "workspace.unlink": async (params) => {
-      await workspaces["workspace.unlink"](params);
-      followed.stop(params.repository);
-    },
-    "workspace.locate": async (params) => {
-      const located = await workspaces["workspace.locate"](params);
-      if (located) followed.stop(located.id);
-      return located;
-    },
+    ...workspaceHandlers(store, windows, followed),
     "files.list": ({ repository }) =>
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
     "files.read": ({ repository, path }) =>
@@ -64,7 +67,69 @@ export function desktopHandlers(
         librariesOf(await linked(repository), signal),
       ),
   };
-  return { handlers, stop: () => followed.stopAll() };
+  return {
+    handlers,
+    showFirst: async () =>
+      windows.show((await store.last()) === null ? "manage" : "main"),
+    stop: () => followed.stopAll(),
+  };
+}
+
+function workspaceHandlers(
+  store: WorkspaceStore,
+  windows: Windows,
+  followed: Followed,
+): Pick<Handlers, WorkspaceRequest> {
+  function changed({
+    unlinked = [],
+    located = [],
+  }: Partial<Payload<"workspace.changed">> = {}): void {
+    for (const repository of [...unlinked, ...located]) {
+      followed.stop(repository);
+    }
+    windows.send("workspace.changed", { unlinked, located });
+  }
+
+  async function changedBy<T>(change: Promise<T>): Promise<T> {
+    const result = await change;
+    changed();
+    return result;
+  }
+
+  return {
+    "workspace.list": () => store.list(),
+    "workspace.create": ({ name }) => changedBy(store.create(name)),
+    "workspace.rename": ({ workspace, name }) =>
+      changedBy(store.rename(workspace, name)),
+    "workspace.remove": async ({ workspace }) => {
+      changed({ unlinked: await store.remove(workspace) });
+      if ((await store.last()) !== null) return;
+      await windows.show("manage");
+      windows.close("main");
+    },
+    "workspace.open": async ({ workspace }) => {
+      await changedBy(store.open(workspace));
+      await windows.show("main");
+      windows.close("manage");
+    },
+    "workspace.manage": ({ repository }) => windows.show("manage", repository),
+    "workspace.link": async ({ workspace }) => {
+      const folder = await windows.pickFolder();
+      return folder === null ? null : changedBy(store.link(workspace, folder));
+    },
+    "workspace.unlink": async ({ repository }) => {
+      await store.unlink(repository);
+      changed({ unlinked: [repository] });
+    },
+    "workspace.locate": async ({ repository }) => {
+      const folder = await windows.pickFolder();
+      if (folder === null) return null;
+      const located = await store.locate(repository, folder);
+      changed({ located: [repository] });
+      return located;
+    },
+    "workspace.trust": ({ repository }) => changedBy(store.trust(repository)),
+  };
 }
 
 async function read(
@@ -113,21 +178,21 @@ async function answerWithin<T>(
 }
 
 class Followed {
-  readonly #send: Send;
+  readonly #windows: Windows;
   readonly #watchers = new Map<string, () => void>();
 
-  constructor(send: Send) {
-    this.#send = send;
+  constructor(windows: Windows) {
+    this.#windows = windows;
   }
 
   start({ id, path }: Repository): void {
     if (this.#watchers.has(id)) return;
     const stop = watchRepository(
       path,
-      (paths) => this.#send("files.changed", { repository: id, paths }),
+      (paths) => this.#windows.send("files.changed", { repository: id, paths }),
       ({ category, message }) => {
         this.#watchers.delete(id);
-        this.#send("files.unwatched", {
+        this.#windows.send("files.unwatched", {
           repository: id,
           error: { category, message },
         });

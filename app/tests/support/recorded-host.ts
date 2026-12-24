@@ -45,11 +45,17 @@ export const services: Workspace = {
   repositories: [shared, missingSvcLive],
 };
 
+export const tools: Workspace = {
+  id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c005",
+  name: "Tools",
+  repositories: [],
+};
+
 /** One recorded answer to every request. */
 export const recorded: Answers = {
   "workspace.list": () => ({
     ok: true,
-    value: { found: [services], problems: [] },
+    value: { found: [services], open: services.id, problems: [] },
   }),
   "workspace.create": ({ name }) => ({
     ok: true,
@@ -59,6 +65,13 @@ export const recorded: Answers = {
       repositories: [],
     },
   }),
+  "workspace.rename": ({ name }) => ({
+    ok: true,
+    value: { ...services, name },
+  }),
+  "workspace.remove": () => ({ ok: true, value: undefined }),
+  "workspace.open": () => ({ ok: true, value: undefined }),
+  "workspace.manage": () => ({ ok: true, value: undefined }),
   "workspace.link": () => ({ ok: true, value: shared }),
   "workspace.unlink": () => ({ ok: true, value: undefined }),
   "workspace.locate": () => ({

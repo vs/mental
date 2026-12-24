@@ -27,6 +27,7 @@ import { librariesOf } from "../desktop/libraries/index.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Library, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { standInWindows } from "./support/stand-in-windows.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -102,8 +103,7 @@ async function opened(path: string, limitMs?: number) {
   const { id: repository } = await store.link(id, path);
   const { handlers, stop } = desktopHandlers(
     store,
-    async () => fixture.svcCopy,
-    () => {},
+    standInWindows({ pickFolder: async () => fixture.svcCopy }),
     limitMs,
   );
   onTestFinished(stop);

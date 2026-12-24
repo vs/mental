@@ -9,5 +9,6 @@ export default defineConfig({
     outDir: "../dist/ui",
     emptyOutDir: true,
     target: "chrome156",
+    rolldownOptions: { input: ["ui/index.html", "ui/manage.html"] },
   },
 });

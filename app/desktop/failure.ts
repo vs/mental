@@ -34,3 +34,29 @@ export function isMissing(error: unknown): boolean {
 export function errorCode(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : undefined;
 }
+
+const folderFix = "Make it a folder you can read and write to";
+const spaceFix = "Free some space on its disk";
+const fixes = new Map<unknown, string>([
+  ["EACCES", folderFix],
+  ["EPERM", folderFix],
+  ["EROFS", folderFix],
+  ["EEXIST", folderFix],
+  ["ENOTDIR", folderFix],
+  ["ENOSPC", spaceFix],
+  ["EDQUOT", spaceFix],
+]);
+
+/** An error without a known fix is given back as it is. */
+export function folderFailure(
+  folder: string,
+  action: "read" | "written",
+  error: unknown,
+): unknown {
+  const fix = fixes.get(errorCode(error));
+  if (fix === undefined) return error;
+  return new Failure({
+    category: "unavailable",
+    message: `${folder} can't be ${action}: ${error}. ${fix}, then try again.`,
+  });
+}

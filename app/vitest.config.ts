@@ -16,7 +16,7 @@ export default defineConfig({
       {
         plugins: [react()],
         // Found late, a dependency reloads the page under a running test.
-        optimizeDeps: { entries: ["ui/main.tsx", "tests/ui/**/*.spec.*"] },
+        optimizeDeps: { entries: ["ui/*main.tsx", "tests/ui/**/*.spec.*"] },
         test: {
           name: "ui",
           include: ["tests/ui/**/*.spec.{ts,tsx}"],

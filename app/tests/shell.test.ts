@@ -14,7 +14,9 @@ import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Failure } from "../desktop/failure.ts";
-import { type ElectronParts, startShell } from "../desktop/shell.ts";
+import type { PageName } from "../desktop/handlers.ts";
+import { startShell } from "../desktop/shell.ts";
+import { AppWindows } from "../desktop/windows.ts";
 import {
   type Handlers,
   type Host,
@@ -26,7 +28,10 @@ import { untilTold } from "./support/until-told.ts";
 
 const uiFolder = join(import.meta.dirname, "../ui");
 const pageUrl = pathToFileURL(join(uiFolder, "index.html")).href;
+const manageUrl = pathToFileURL(join(uiFolder, "manage.html")).href;
 
+type ShellParts = Parameters<typeof startShell>[0];
+type WindowParts = ConstructorParameters<typeof AppWindows>[0];
 type Options = Electron.BrowserWindowConstructorOptions;
 type Listener = (...values: unknown[]) => unknown;
 
@@ -52,13 +57,13 @@ function standInElectron(dataFolder: string) {
   const kept: Record<string, Listener> = {};
   const windows: StandInWindow[] = [];
   class StandInWindow extends EventEmitter {
-    static getAllWindows = () => windows;
     isMinimized = vi.fn(() => false);
     restore = vi.fn();
     show = vi.fn();
     showInactive = vi.fn();
+    close = vi.fn(() => void this.emit("close"));
     guardsAtLoad: unknown[] = [];
-    loadFile = vi.fn(async (_path: string) => {
+    loadFile = vi.fn(async (_path: string, _at: object) => {
       const listened = this.webContents.eventNames();
       this.guardsAtLoad = [...Object.keys(kept), ...listened];
     });
@@ -150,8 +155,13 @@ afterEach(async () => {
   vi.doUnmock("../desktop/shell.ts");
 });
 
-const start = () =>
-  startShell(electron.parts as unknown as ElectronParts, handlers);
+/** Starts the app with the window of one page. */
+async function start(page: PageName = "main"): Promise<AppWindows> {
+  const windows = new AppWindows(electron.parts as unknown as WindowParts);
+  const parts = electron.parts as unknown as ShellParts;
+  await startShell(parts, windows, handlers, () => windows.show(page));
+  return windows;
+}
 
 test("the window shows the page without Node", async () => {
   await start();
@@ -163,7 +173,67 @@ test("the window shows the page without Node", async () => {
     sandbox: true,
     nodeIntegration: false,
   });
-  expect(window?.loadFile).toHaveBeenCalledWith(join(uiFolder, "index.html"));
+  expect(window?.loadFile).toHaveBeenCalledWith(
+    join(uiFolder, "index.html"),
+    {},
+  );
+});
+
+test("Manage Workspaces has a window of its own, as closed as the first", async () => {
+  const windows = await start();
+  await windows.show("manage");
+  const [main, manage] = electron.windows;
+  expect(manage?.loadFile).toHaveBeenCalledExactlyOnceWith(
+    join(uiFolder, "manage.html"),
+    {},
+  );
+  expect(manage?.options).toEqual({
+    ...main?.options,
+    width: 820,
+    height: 540,
+  });
+  expect(manage?.guardsAtLoad).toEqual(main?.guardsAtLoad);
+});
+
+test("Manage Workspaces asked for twice is one window, brought to the front", async () => {
+  const windows = await start();
+  const repository = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001";
+  await Promise.all([windows.show("manage"), windows.show("manage")]);
+  expect(electron.windows).toHaveLength(2);
+  const manage = electron.windows[1];
+  expect(manage?.show).toHaveBeenCalledOnce();
+  manage?.isMinimized.mockReturnValue(true);
+  await windows.show("manage", repository);
+  expect(electron.windows).toHaveLength(2);
+  expect(manage?.restore).toHaveBeenCalledOnce();
+  expect(manage?.show).toHaveBeenCalledTimes(2);
+  expect(manage?.loadFile.mock.calls.slice(1)).toEqual([
+    [join(uiFolder, "manage.html"), { hash: repository }],
+  ]);
+
+  manage?.close();
+  await windows.show("manage", repository);
+  expect(electron.windows).toHaveLength(3);
+  expect(electron.windows[2]?.loadFile.mock.calls).toEqual([
+    [join(uiFolder, "manage.html"), { hash: repository }],
+  ]);
+});
+
+test("only the windows that are open hear of changes", async () => {
+  const windows = await start();
+  await windows.show("manage");
+  const [main, manage] = electron.windows;
+  const changed = { unlinked: [], located: [] };
+  windows.send("workspace.changed", changed);
+  windows.close("main");
+  windows.close("main");
+  expect(main?.close).toHaveBeenCalledOnce();
+  windows.send("workspace.changed", changed);
+  expect(main?.webContents.send).toHaveBeenCalledTimes(1);
+  expect(manage?.webContents.send.mock.calls).toEqual([
+    ["event", "workspace.changed", changed],
+    ["event", "workspace.changed", changed],
+  ]);
 });
 
 test("on macOS the window's own buttons sit in the page's top row", async () => {
@@ -192,12 +262,12 @@ test.each([
   const { BrowserWindow } = electron.parts;
   electron.parts.BrowserWindow = class extends BrowserWindow {
     override loadFile = vi.fn(async () => {
-      if (closed) this.emit("close");
+      if (closed) this.close();
       throw new Error("ERR_FAILED");
     });
   };
   const started = start();
-  if (closed) await expect(started).resolves.toBeUndefined();
+  if (closed) await started;
   else await expect(started).rejects.toThrow("ERR_FAILED");
 });
 
@@ -343,6 +413,17 @@ test.each([
   expect(electron.parts.app.focus).toHaveBeenCalledWith({ steal: true });
 });
 
+test("a second copy shows Manage Workspaces when nothing else is open", async () => {
+  const windows = await start("manage");
+  electron.parts.app.emit("second-instance");
+  const [manage] = electron.windows;
+  expect(manage?.show).toHaveBeenCalledOnce();
+  await windows.show("main");
+  electron.parts.app.emit("second-instance");
+  expect(manage?.show).toHaveBeenCalledOnce();
+  expect(electron.windows[1]?.show).toHaveBeenCalledOnce();
+});
+
 test("a normal start opens the window in front, where the system puts it", async () => {
   const { app, screen } = electron.parts;
   screen.getAllDisplays.mockReturnValue([
@@ -383,6 +464,29 @@ test.each([
     expect(app.focus).not.toHaveBeenCalled();
   },
 );
+
+test("started without focus, Manage Workspaces takes it from no other app", async () => {
+  const { app, screen } = electron.parts;
+  app.commandLine.hasSwitch.mockReturnValue(true);
+  screen.getAllDisplays.mockReturnValue([
+    display(0, 2560, 1440),
+    display(-1700, 1700, 1100),
+  ]);
+  const windows = await start();
+  await windows.show("manage");
+  await windows.show("manage");
+  const manage = electron.windows[1];
+  expect(manage?.options).toMatchObject({
+    show: false,
+    x: -1260,
+    y: 300,
+    width: 820,
+    height: 540,
+  });
+  expect(manage?.showInactive).toHaveBeenCalledTimes(2);
+  expect(manage?.show).not.toHaveBeenCalled();
+  expect(app.focus).not.toHaveBeenCalled();
+});
 
 test("a second copy started before the window exists changes nothing", async () => {
   const { app } = electron.parts;
@@ -431,6 +535,45 @@ test("the app's page gets an answer to its request", async () => {
   expect(
     await electron.call("request", event, "workspace.destroy", {}),
   ).toMatchObject({ ok: false, error: { category: "validation" } });
+});
+
+const ofMain = [
+  "files.list",
+  "files.read",
+  "libraries.list",
+  "workspace.manage",
+  "workspace.trust",
+];
+const ofManage = [
+  "workspace.create",
+  "workspace.link",
+  "workspace.locate",
+  "workspace.remove",
+  "workspace.rename",
+  "workspace.unlink",
+];
+const ofBoth = ["workspace.list", "workspace.open"];
+
+test.each([
+  ["the main page", pageUrl, [...ofMain, ...ofBoth]],
+  ["the page of Manage Workspaces", manageUrl, [...ofManage, ...ofBoth]],
+  ["that page at a folder", `${manageUrl}#folder`, [...ofManage, ...ofBoth]],
+])("%s may ask for what it shows or does only", async (_, url, allowed) => {
+  await start();
+  expect([...ofMain, ...ofManage, ...ofBoth].sort()).toEqual(
+    Object.keys(requests).sort(),
+  );
+  const event = { senderFrame: { parent: null, url } };
+  const answered = [];
+  for (const name of Object.keys(requests)) {
+    const reply = (await electron.call("request", event, name, {})) as {
+      error?: HostError;
+    };
+    if (!reply.error?.message.includes(`may not ask for ${name}`)) {
+      answered.push(name);
+    }
+  }
+  expect(answered.sort()).toEqual(allowed.sort());
 });
 
 test.each([
@@ -490,27 +633,26 @@ test("the preload script exposes request and on, and nothing else", async () => 
 });
 
 async function runMain(started: Promise<void>) {
-  const startShell = vi.fn(
-    (_electron: ElectronParts, _handlers: Handlers) => started,
-  );
+  const startShell = vi.fn((..._given: unknown[]) => started);
   vi.doMock("electron", () => electron.parts);
   vi.doMock("../desktop/shell.ts", () => ({ startShell }));
   await import("../desktop/main.ts");
-  return startShell.mock.calls[0]?.[1];
+  return startShell.mock.calls[0]?.[2] as Handlers;
 }
 
 test("the program answers from its data folder and the folder picked", async () => {
   const given = await runMain(Promise.resolve());
   expect(electron.parts.app.getPath).toHaveBeenCalledWith("userData");
-  expect(Object.keys(given ?? {}).sort()).toEqual(Object.keys(requests).sort());
+  expect(Object.keys(given).sort()).toEqual(Object.keys(requests).sort());
   const workspace = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c003";
-  const window = new electron.parts.BrowserWindow({});
-  await expect(given?.["workspace.link"]({ workspace })).rejects.toThrow();
+  await given["workspace.manage"]({});
+  const [window] = electron.windows;
+  await expect(given["workspace.link"]({ workspace })).rejects.toThrow();
   expect(electron.parts.dialog.showOpenDialog).toHaveBeenCalledWith(window, {
     properties: ["openDirectory"],
   });
   electron.parts.dialog.showOpenDialog.mockResolvedValue({ filePaths: [] });
-  expect(await given?.["workspace.link"]({ workspace })).toBeNull();
+  expect(await given["workspace.link"]({ workspace })).toBeNull();
 });
 
 test.each([
@@ -518,18 +660,18 @@ test.each([
   ["a folder the picker names as the window closes is not linked", true],
 ])("%s", async (_, closes) => {
   const folder = await realpath(await mkdtemp(join(root, "picked-")));
-  const given = (await runMain(Promise.resolve())) as Handlers;
+  const given = await runMain(Promise.resolve());
   const { id } = await given["workspace.create"]({ name: "One" });
-  const window = new electron.parts.BrowserWindow({});
+  await given["workspace.manage"]({});
+  const [window] = electron.windows;
   electron.parts.dialog.showOpenDialog.mockImplementation(async () => {
-    if (closes) window.emit("close");
+    if (closes) window?.close();
     return { filePaths: [folder] };
   });
   const linked = await given["workspace.link"]({ workspace: id });
   expect(linked?.path).toBe(closes ? undefined : folder);
   const { found } = await given["workspace.list"]({});
   expect(found[0]?.repositories).toEqual(linked ? [linked] : []);
-  expect(window.listenerCount("close")).toBe(0);
 });
 
 test("the window hears of changes until the program quits", async () => {
@@ -538,8 +680,9 @@ test("the window hears of changes until the program quits", async () => {
   electron.parts.dialog.showOpenDialog.mockResolvedValue({
     filePaths: [folder],
   });
-  const given = (await runMain(Promise.resolve())) as Handlers;
-  const { send } = new electron.parts.BrowserWindow({}).webContents;
+  const given = await runMain(Promise.resolve());
+  await given["workspace.manage"]({});
+  const send = electron.windows[0]?.webContents.send;
   const { id } = await given["workspace.create"]({ name: "One" });
   const linked = await given["workspace.link"]({ workspace: id });
   const repository = String(linked?.id);
@@ -563,23 +706,25 @@ test("the window hears of changes until the program quits", async () => {
   await new Promise((resolve) => setTimeout(resolve, 200));
   electron.parts.app.emit("quit");
   await ended;
-  send.mockClear();
+  send?.mockClear();
   await writeFile(join(folder, "b.py"), "");
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(send).not.toHaveBeenCalled();
 }, 30_000);
 
-test("a picker that fails leaves no listener on the window", async () => {
-  const given = (await runMain(Promise.resolve())) as Handlers;
-  const window = new electron.parts.BrowserWindow({});
-  electron.parts.dialog.showOpenDialog.mockImplementation(async () => {
-    expect(window.listenerCount("close")).toBe(1);
-    throw new Error("no picker");
-  });
-  await expect(given["workspace.link"]({ workspace: "any" })).rejects.toThrow(
+test("a picker that fails says so, and can be asked again", async () => {
+  const given = await runMain(Promise.resolve());
+  const picked = electron.parts.dialog.showOpenDialog;
+  picked.mockRejectedValueOnce(new Error("no picker"));
+  const { id } = await given["workspace.create"]({ name: "One" });
+  await given["workspace.manage"]({});
+  await expect(given["workspace.link"]({ workspace: id })).rejects.toThrow(
     "no picker",
   );
-  expect(window.listenerCount("close")).toBe(0);
+  picked.mockResolvedValue({ filePaths: [await realpath(root)] });
+  expect(await given["workspace.link"]({ workspace: id })).toMatchObject({
+    path: await realpath(root),
+  });
 });
 
 test("a program that can't start says why and exits", async () => {

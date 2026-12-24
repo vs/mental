@@ -27,6 +27,11 @@ const workspace = z.strictObject({
   repositories: z.array(repository),
 });
 
+const workspaceName = z
+  .string()
+  .trim()
+  .min(1, "Type a name for the workspace.");
+
 const fileContent = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("text"),
@@ -72,19 +77,40 @@ const libraries = z.strictObject({
 
 /** What the page can ask the desktop part for. */
 export const requests = {
-  /** A workspace file that can't be read is a problem beside the others. */
+  /**
+   * A workspace file that can't be read is a problem beside the others. `open`
+   * is the workspace the main window shows, or `null` if none can be shown.
+   */
   "workspace.list": {
     params: z.strictObject({}),
     result: z.strictObject({
       found: z.array(workspace),
+      open: z.uuid().nullable(),
       problems: z.array(hostError),
     }),
   },
   "workspace.create": {
-    params: z.strictObject({
-      name: z.string().trim().min(1, "Type a name for the workspace."),
-    }),
+    params: z.strictObject({ name: workspaceName }),
     result: workspace,
+  },
+  "workspace.rename": {
+    params: z.strictObject({ workspace: z.uuid(), name: workspaceName }),
+    result: workspace,
+  },
+  /** The app forgets the workspace, and no file in its folders changes. */
+  "workspace.remove": {
+    params: z.strictObject({ workspace: z.uuid() }),
+    result: z.void(),
+  },
+  /** Shows the workspace in the main window, and again at the next start. */
+  "workspace.open": {
+    params: z.strictObject({ workspace: z.uuid() }),
+    result: z.void(),
+  },
+  /** Opens Manage Workspaces, at a linked folder if one is given. */
+  "workspace.manage": {
+    params: z.strictObject({ repository: z.uuid().optional() }),
+    result: z.void(),
   },
   /** The user picks the folder; `null` when they cancel. */
   "workspace.link": {
@@ -138,6 +164,15 @@ export const requests = {
 
 /** What the desktop part tells the page without being asked. */
 export const events = {
+  /**
+   * The workspaces are no longer what was listed: list them again. The
+   * repositories it names are no longer followed: those unlinked are gone, and
+   * the files of those located have to be listed again.
+   */
+  "workspace.changed": z.strictObject({
+    unlinked: z.array(z.uuid()),
+    located: z.array(z.uuid()),
+  }),
   /**
    * Files and folders that were added, changed or deleted, as paths relative to
    * the repository. A folder stands for everything below it, and `""` for the

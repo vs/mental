@@ -19,6 +19,7 @@ import {
 } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { recorded, recordedHost } from "./support/recorded-host.ts";
+import { standInWindows } from "./support/stand-in-windows.ts";
 
 let fixture: Fixture;
 
@@ -36,8 +37,7 @@ function desktopHost(): Host {
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { handlers, stop } = desktopHandlers(
     store,
-    async () => fixture.shared,
-    () => {},
+    standInWindows({ pickFolder: async () => fixture.shared }),
   );
   onTestFinished(stop);
   return {
@@ -64,7 +64,11 @@ test("both hosts keep the contract", async () => {
     const workspace = await ask("workspace.create", { name: "Services" });
     const linked = await ask("workspace.link", { workspace: workspace.id });
     const repository = linked?.id ?? "nothing linked";
+    const renamed = { workspace: workspace.id, name: "Work" };
+    await ask("workspace.rename", renamed);
+    await ask("workspace.open", { workspace: workspace.id });
     await ask("workspace.list", {});
+    await ask("workspace.manage", { repository });
     await ask("workspace.locate", { repository });
     const [path] = await ask("files.list", { repository });
     const file = await ask("files.read", { repository, path: String(path) });
@@ -72,6 +76,7 @@ test("both hosts keep the contract", async () => {
     await ask("libraries.list", { repository });
     await ask("workspace.trust", { repository });
     await ask("workspace.unlink", { repository });
+    await ask("workspace.remove", { workspace: workspace.id });
     expect([...answered].sort()).toEqual(Object.keys(requests).sort());
   }
 });

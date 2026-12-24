@@ -62,8 +62,7 @@ svg {
 }
 
 button,
-input,
-select {
+input {
   height: 30px;
   padding: 0 13px;
   font: inherit;
@@ -85,6 +84,11 @@ button:hover {
 input {
   border: 1px solid var(--line);
   background: var(--page);
+}
+
+small {
+  font-size: 11.5px;
+  color: var(--muted-text);
 }
 
 :focus-visible {
@@ -360,16 +364,6 @@ input {
   height: 21px;
 }
 
-.repository > [aria-label^="Unlink"] {
-  opacity: 0;
-}
-
-.missing [aria-label^="Unlink"],
-.repository:hover > [aria-label^="Unlink"],
-.repository:focus-within > [aria-label^="Unlink"] {
-  opacity: 1;
-}
-
 .chevron {
   color: var(--muted-text);
   opacity: 0.7;
@@ -395,19 +389,6 @@ input {
   padding: 0 8px 0 4px;
   color: var(--muted-text);
   background: none;
-}
-
-.missing-path {
-  display: block;
-  margin-bottom: 6px;
-  padding-left: 25px;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.missing-path code {
-  font: var(--small-code);
-  color: var(--muted-text);
 }
 
 .unlisted,
@@ -535,40 +516,7 @@ input {
   border-top: 1px solid var(--line);
 }
 
-.workspace-choice {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-}
-
-.workspace-choice select {
-  appearance: none;
-  width: 100%;
-  padding: 0 8px 0 27px;
-  text-overflow: ellipsis;
-  font-weight: 600;
-  background: none;
-  border-radius: 5px;
-}
-
-.workspace-choice select:hover {
-  background: var(--hovered);
-}
-
-.workspace-choice option {
-  color: var(--text);
-  background: var(--page);
-}
-
-.workspace-choice svg {
-  position: absolute;
-  top: 8px;
-  left: 6px;
-  color: var(--muted-text);
-  pointer-events: none;
-}
-
-main {
+.app > main {
   grid-row: 2;
   grid-column: 1 / -1;
   display: flex;
@@ -673,21 +621,290 @@ main {
   margin: 0;
 }
 
+.switcher,
+.menu-item {
+  display: flex;
+  align-items: center;
+  background: none;
+  border-radius: 5px;
+}
+
+.switcher {
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 7px;
+  font-weight: 600;
+}
+
+.menu {
+  position-area: top span-right;
+  width: 250px;
+  max-height: calc(100vh - 100px);
+  margin: 0 0 6px;
+  padding: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  color: var(--text);
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow:
+    0 1px 2px #0001,
+    0 4px 12px #0001,
+    0 16px 40px #0003;
+}
+
+.menu-item {
+  gap: 8px;
+  width: 100%;
+  height: 29px;
+  padding: 0 8px;
+  text-align: left;
+}
+
+.menu hr {
+  margin: 6px;
+  border: none;
+  border-top: 1px solid var(--line);
+}
+
+.switcher svg,
+.menu-item svg {
+  color: var(--muted-text);
+}
+
+.switcher span,
+.menu-item span {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.switcher:hover,
+.menu-item:hover,
+.switcher:has(+ :popover-open) {
+  background: var(--hovered);
+}
+
+.menu-item[aria-checked="false"] svg {
+  visibility: hidden;
+}
+
+.manage {
+  display: grid;
+  grid-template: minmax(0, 1fr) / min(260px, 40%) minmax(0, 1fr);
+  height: 100vh;
+}
+
+/* The window has no title bar of its own: this strip moves it. */
+.manage::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 30px;
+  app-region: drag;
+}
+
+.manage-list {
+  display: flex;
+  flex-direction: column;
+  padding: 44px 0 10px;
+  background: var(--side);
+  border-right: 1px solid var(--line);
+}
+
+.workspace-entries,
+.folders {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace-entries {
+  flex: 1;
+  min-height: 0;
+  padding: 0 10px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.workspace-entry {
+  display: grid;
+  width: 100%;
+  height: auto;
+  margin-bottom: 2px;
+  padding: 8px 10px;
+  text-align: left;
+  background: none;
+}
+
+.workspace-entry:hover {
+  background: var(--hovered);
+}
+
+.workspace-entry[aria-current] {
+  background: var(--chosen);
+}
+
+.workspace-entry[aria-current] small {
+  color: color-mix(in srgb, var(--muted-text) 80%, var(--text));
+}
+
+.workspace-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
 .new-workspace {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 32px;
+  margin: 8px 10px 0;
+  color: var(--muted-text);
+  background: none;
+}
+
+.new-workspace:hover {
+  color: var(--text);
+  background: var(--hovered);
+}
+
+.manage-page {
+  padding: 30px clamp(16px, 4vw, 32px);
+  overflow: auto;
+}
+
+.workspace-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 22px;
+  line-height: 1.3;
+}
+
+/* It takes the focus for a screen reader, and has nothing to press. */
+h1:focus-visible {
+  outline: none;
+}
+
+.hint {
+  margin: 0 0 20px;
+  color: var(--muted-text);
+}
+
+.folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 0;
+  color: var(--muted-text);
+  border-top: 1px solid var(--line);
+}
+
+.link-folder {
+  border-bottom: 1px solid var(--line);
+}
+
+.folder-text {
+  flex: 1 1 140px;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.folder-name {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.folder-path {
+  font: 400 11.5px / 1.45 var(--code-font);
+}
+
+.folder-button {
+  color: var(--text);
+}
+
+.open-workspace {
+  display: block;
+  margin: 13px 0 0 auto;
+}
+
+.name-form {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
   gap: 8px;
-  margin: auto;
-  padding: 24px 24px 60px;
+  margin: 12px 0 16px;
 }
 
-.new-workspace label {
+.name-form label {
+  flex: 1 1 200px;
   display: grid;
   gap: 5px;
+  min-width: 0;
   color: var(--muted-text);
 }
 
-.new-workspace input {
+.name-form input {
+  width: 100%;
   color: var(--text);
+}
+
+.removal {
+  width: min(400px, calc(100vw - 32px));
+  padding: 20px 22px;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.removal::backdrop {
+  background: #0006;
+}
+
+.removal h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.removal p {
+  margin: 0 0 18px;
+}
+
+.removal form {
+  display: flex;
+  justify-content: end;
+  gap: 8px;
+}
+
+.manage button,
+.manage input {
+  app-region: no-drag;
+}
+
+.manage-page .problem {
+  max-width: none;
+  margin: 0 0 16px;
 }

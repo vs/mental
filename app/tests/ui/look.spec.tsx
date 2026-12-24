@@ -8,12 +8,7 @@ import {
   showIn,
   textsInSight,
 } from "../support/contrast.ts";
-import {
-  missingSvcLive,
-  recorded,
-  recordedHost,
-  services,
-} from "../support/recorded-host.ts";
+import { recorded, recordedHost, services } from "../support/recorded-host.ts";
 import { show } from "../support/show.ts";
 import {
   button,
@@ -24,6 +19,7 @@ import {
   shownTab,
   tab,
 } from "../support/shown-files.tsx";
+import { workspaceList } from "../support/workspace-list.ts";
 
 const disk: Disk = {
   "README.md": "",
@@ -162,14 +158,14 @@ test.each([
 test("the keyboard goes from the sidebar to the tabs, and then to the page", async () => {
   await showOpenFiles();
   const inOrder = [
-    button("New workspace"),
+    button("Workspace: Services"),
     shownTab,
     page.getByRole("textbox", { name: "Source of api.py" }),
   ];
   sidebar.element().focus();
   await userEvent.tab();
   await expect.element(button("shared")).toHaveFocus();
-  button("New workspace").element().focus();
+  button("Workspace: Services").element().focus();
   for (const next of inOrder.slice(1)) {
     await userEvent.tab();
     await expect.element(next).toHaveFocus();
@@ -217,19 +213,24 @@ test("closing the last tab beside a collapsed sidebar keeps a focus", async () =
 });
 
 test("with no workspace there is no sidebar to show", async () => {
-  const none = { found: [], problems: [] };
+  const asked: unknown[] = [];
   show(
     <App
       host={recordedHost({
         ...recorded,
-        "workspace.list": () => ({ ok: true, value: none }),
+        "workspace.list": () => workspaceList([services], [], null),
+        "workspace.manage": (params) => {
+          asked.push(params);
+          return { ok: true, value: undefined };
+        },
       })}
     />,
   );
-  await expect.element(page.getByLabelText("Name the workspace")).toBeVisible();
+  await button("Manage workspaces…").click();
+  expect(asked).toEqual([{}]);
   await expect.element(sidebar).not.toBeInTheDocument();
   await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
-  await expect.element(page.getByLabelText("Name the workspace")).toBeVisible();
+  await expect.element(page.getByText("No workspace is open")).toBeVisible();
 });
 
 test("the rows of the tree are 25 px high and 27 px apart", async () => {
@@ -336,20 +337,6 @@ test("the selected tab and the one under the pointer show how to close them", as
   expect(closers()).toEqual(["0", "1"]);
 });
 
-test("Unlink shows under the pointer, and when the keyboard reaches it", async () => {
-  await showOpenFiles();
-  const unlink = button("Unlink shared");
-  await panel.hover();
-  expect(opacityOf(unlink)).toBe("0");
-  await button("shared").hover();
-  expect(opacityOf(unlink)).toBe("1");
-  await panel.hover();
-  button("shared").element().focus();
-  await userEvent.tab();
-  await expect.element(unlink).toHaveFocus();
-  expect(opacityOf(unlink)).toBe("1");
-});
-
 test("the arrow of an open folder is turned", async () => {
   await reduceMotion();
   await showOpenFiles();
@@ -397,19 +384,17 @@ test("a workspace with no folder says how to link one", async () => {
     <App
       host={recordedHost({
         ...recorded,
-        "workspace.list": () => ({
-          ok: true,
-          value: { found: [empty], problems: [] },
-        }),
+        "workspace.list": () => workspaceList([empty]),
       })}
     />,
   );
   const how = page.getByText(
-    "Link a folder from the sidebar to browse its files.",
+    "Link a folder in Manage Workspaces to browse its files.",
   );
   await expect.element(how).toBeVisible();
   await sidebar.click();
   await expect.element(how).toBeVisible();
+  await expect.element(button("Manage workspaces…")).toBeVisible();
   await expect
     .element(page.getByText(/^Choose a file/))
     .not.toBeInTheDocument();
@@ -421,11 +406,10 @@ test.each(["light", "dark"])(
     showIn(scheme);
     await reduceMotion();
     await page.viewport(1280, 800);
-    const { path } = missingSvcLive;
     await showOpenFiles();
     const unreadable = () =>
       textsInSight().filter(({ contrast }) => contrast < 4.5);
-    expect(textsInSight().map(({ text }) => text)).toContain(`Missing ${path}`);
+    expect(textsInSight().map(({ text }) => text)).toContain("svc-live");
     for (const under of [
       row("api.py"),
       row("db.py"),
@@ -434,7 +418,8 @@ test.each(["light", "dark"])(
       tab("api.py"),
       tab("cli.py"),
       sidebar,
-      button("Unlink shared"),
+      button("svc-live is missing: locate or unlink it"),
+      button("Workspace: Services"),
       page.getByText("def"),
     ]) {
       await under.hover();

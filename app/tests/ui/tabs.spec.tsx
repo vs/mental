@@ -8,6 +8,7 @@ import {
   recordedHost,
   services,
   shared,
+  tools,
 } from "../support/recorded-host.ts";
 import { show } from "../support/show.ts";
 import {
@@ -18,6 +19,7 @@ import {
   shownTab,
   tab,
 } from "../support/shown-files.tsx";
+import { switchable, workspaceList } from "../support/workspace-list.ts";
 
 const disk = { "a.py": "# a", "b.py": "# b", "c.py": "# c" };
 const tabs = page.getByRole("tab");
@@ -104,10 +106,7 @@ async function openOfBoth(one: string, two: string) {
   await showFiles(
     { "src/a.py": "" },
     {
-      "workspace.list": () => ({
-        ok: true,
-        value: { found: [{ ...services, repositories }], problems: [] },
-      }),
+      "workspace.list": () => workspaceList([{ ...services, repositories }]),
     },
   );
   await button("shared").last().click();
@@ -172,21 +171,11 @@ test("the tab shown is in sight, with the button that closes it", async () => {
 
 const present = { ...missingSvcLive, state: "present" as const };
 const both = { ...services, repositories: [shared, present] };
-const tools = {
-  ...services,
-  id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c005",
-  name: "Tools",
-  repositories: [],
-};
 
 test("a path in two repositories opens twice, until one is unlinked", async () => {
   const found = [both];
-  await showFiles(disk, {
-    "workspace.list": () => ({ ok: true, value: { found, problems: [] } }),
-    "workspace.unlink": () => {
-      found[0] = { ...both, repositories: [present] };
-      return { ok: true, value: undefined };
-    },
+  const host = await showFiles(disk, {
+    "workspace.list": () => workspaceList(found),
     "files.read": ({ repository }) => ({
       ok: true,
       value: { kind: "text", text: `in ${repository}`, highlight: true },
@@ -200,29 +189,26 @@ test("a path in two repositories opens twice, until one is unlinked", async () =
   await expect.element(panel).toMatchTextContent(`in ${present.id}`);
   await tabs.first().click();
   await expect.element(panel).toMatchTextContent(`in ${shared.id}`);
-  await button("Unlink shared").click();
+  found[0] = { ...both, repositories: [present] };
+  host.tell("workspace.changed", { unlinked: [shared.id], located: [] });
   await expect.poll(names).toEqual(["a.py"]);
   await expect.element(panel).toMatchTextContent(`in ${present.id}`);
 });
 
-test("each workspace keeps its own tabs, also while one is named", async () => {
-  await showFiles(disk, {
-    "workspace.list": () => ({
-      ok: true,
-      value: { found: [services, tools], problems: [] },
-    }),
-  });
+test("each workspace keeps its own tabs", async () => {
+  await showFiles(disk, switchable([services, tools]));
+  const choose = async (from: string, to: string) => {
+    await button(`Workspace: ${from}`).click();
+    await page
+      .getByRole("menuitemradio", { name: new RegExp(`^${to}`) })
+      .click();
+  };
   await openLasting("a.py");
-  const choice = page.getByRole("combobox", { name: "Workspace" });
-  await choice.selectOptions("Tools");
+  await choose("Services", "Tools");
   await expect.element(tabs).not.toBeInTheDocument();
-  await choice.selectOptions("Services");
+  await choose("Tools", "Services");
   await expect.element(panel).toMatchTextContent("# a");
   await expect.element(row("a.py")).toBeVisible();
-  await button("New workspace").click();
-  await expect.element(tabs).not.toBeInTheDocument();
-  await button("Cancel").click();
-  await expect.element(panel).toMatchTextContent("# a");
 });
 
 test("an answer that comes after its tab was replaced or closed is left", async () => {
@@ -336,4 +322,21 @@ test("a source and a tree that are closed leave nothing listening", async () => 
   await button("shared").click();
   await expect.element(page.getByRole("tree")).not.toBeInTheDocument();
   expect(stopped.mock.calls.map(([event]) => event)).toEqual(["scroll"]);
+});
+
+test("files stay open when another folder is unlinked", async () => {
+  const found = [services];
+  const host = await showFiles(
+    { "a.py": "one\n" },
+    { "workspace.list": () => workspaceList(found) },
+  );
+  await row("a.py").click();
+  await expect.element(tab("a.py")).toBeVisible();
+  found[0] = { ...services, repositories: [shared] };
+  host.tell("workspace.changed", {
+    unlinked: [missingSvcLive.id],
+    located: [],
+  });
+  await expect.element(page.getByText("svc-live")).not.toBeInTheDocument();
+  await expect.element(tab("a.py")).toBeVisible();
 });

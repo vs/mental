@@ -13,6 +13,7 @@ import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { standIn } from "./support/stand-in.ts";
+import { standInWindows } from "./support/stand-in-windows.ts";
 
 let fixture: Fixture;
 
@@ -42,11 +43,7 @@ async function linked(path: string) {
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { id } = await store.create("Tools");
   const { id: repository } = await store.link(id, path);
-  const { handlers, stop } = desktopHandlers(
-    store,
-    async () => null,
-    () => {},
-  );
+  const { handlers, stop } = desktopHandlers(store, standInWindows());
   onTestFinished(stop);
   return (name: string, params = {}) =>
     dispatch(handlers, name, { repository, ...params });

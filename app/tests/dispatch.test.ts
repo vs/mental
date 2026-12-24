@@ -5,6 +5,9 @@ import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Handlers } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { standInWindows } from "./support/stand-in-windows.ts";
+
+const WORKSPACE_ID = "0b9f3c52-6a0e-4d0b-9d0e-3f6f3f1f7a10";
 
 let fixture: Fixture;
 let store: WorkspaceStore;
@@ -16,8 +19,7 @@ beforeEach(async () => {
   store = new WorkspaceStore(join(fixture.root, "data"));
   ({ handlers } = desktopHandlers(
     store,
-    async () => picked,
-    () => {},
+    standInWindows({ pickFolder: async () => picked }),
   ));
 });
 
@@ -39,11 +41,14 @@ test.each(["workspace.destroy", "toString", "__proto__"])(
 test.each([
   ["workspace.create", { name: " " }],
   ["workspace.create", undefined],
+  ["workspace.rename", { workspace: WORKSPACE_ID, name: "" }],
+  ["workspace.rename", { workspace: WORKSPACE_ID, name: " \n\t" }],
+  ["workspace.rename", { workspace: "../Work", name: "Work" }],
+  ["workspace.remove", { workspace: "../../elsewhere" }],
+  ["workspace.open", { workspace: "../../elsewhere" }],
+  ["workspace.manage", { repository: "#elsewhere" }],
   ["workspace.link", { workspace: "../../elsewhere" }],
-  [
-    "workspace.link",
-    { workspace: "0b9f3c52-6a0e-4d0b-9d0e-3f6f3f1f7a10", folder: "/etc" },
-  ],
+  ["workspace.link", { workspace: WORKSPACE_ID, folder: "/etc" }],
   [
     "workspace.locate",
     { repository: "0b9f3c52-6a0e-4d0b-9d0e-3f6f3f1f7a10", folder: "/etc" },
@@ -134,9 +139,26 @@ test("the workspace requests answer from the store and the picker", async () => 
     ok: true,
     value: {
       found: [{ id: workspace?.id, name: "Work", repositories: [] }],
+      open: null,
       problems: [],
     },
   });
+});
+
+test("a workspace is renamed by the rule it is named by", async () => {
+  const { id } = await store.create("Work");
+  const rename = (name: string) =>
+    dispatch(handlers, "workspace.rename", { workspace: id, name });
+  const named = (name: string) => ({
+    ok: true,
+    value: { id, name, repositories: [] },
+  });
+  expect(await rename(" x ")).toEqual(named("x"));
+  expect(await rename("x")).toEqual(named("x"));
+  const { id: other } = await store.create("Other");
+  expect(await rename("Other")).toEqual(named("Other"));
+  const { found } = await store.list();
+  expect(found.map((each) => each.id).sort()).toEqual([id, other].sort());
 });
 
 test("an error the store names reaches the page unchanged", async () => {

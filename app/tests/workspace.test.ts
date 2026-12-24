@@ -12,8 +12,10 @@ import {
 import { basename, join } from "node:path";
 import * as fc from "fast-check";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { desktopHandlers, type PageName } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { standInWindows } from "./support/stand-in-windows.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -103,8 +105,202 @@ test("F1 remembers linked folders", async () => {
   ]);
 });
 
+/** One run of the app, with the windows it has open. */
+function run() {
+  const windows = new Set<PageName>();
+  const shown = vi.fn(async (page: PageName) => void windows.add(page));
+  const { handlers, showFirst } = desktopHandlers(
+    new WorkspaceStore(data),
+    standInWindows({ show: shown, close: (page) => void windows.delete(page) }),
+  );
+  return { windows, shown, handlers, showFirst };
+}
+
+test("F17 opens the last workspace", async () => {
+  const first = run();
+  await first.showFirst();
+  expect(first.windows).toEqual(new Set(["manage"]));
+  const one = await first.handlers["workspace.create"]({ name: "One" });
+  const two = await first.handlers["workspace.create"]({ name: "Two" });
+  await first.handlers["workspace.open"]({ workspace: one.id });
+  expect(first.windows).toEqual(new Set(["main"]));
+  expect(await first.handlers["workspace.list"]({})).toEqual({
+    found: [one, two],
+    open: one.id,
+    problems: [],
+  });
+  await first.handlers["workspace.open"]({ workspace: two.id });
+
+  const second = run();
+  await second.showFirst();
+  expect(second.windows).toEqual(new Set(["main"]));
+  expect((await second.handlers["workspace.list"]({})).open).toBe(two.id);
+  await second.handlers["workspace.manage"]({});
+  await second.handlers["workspace.remove"]({ workspace: two.id });
+  expect(second.windows).toEqual(new Set(["manage"]));
+
+  const third = run();
+  await third.showFirst();
+  expect(third.windows).toEqual(new Set(["manage"]));
+  expect(await third.handlers["workspace.list"]({})).toEqual({
+    found: [one],
+    open: null,
+    problems: [],
+  });
+});
+
+test("Manage Workspaces opens at the folder asked for", async () => {
+  const { handlers, shown } = run();
+  await handlers["workspace.manage"]({ repository: FOLDER_ID });
+  await handlers["workspace.manage"]({});
+  expect(shown.mock.calls).toEqual([
+    ["manage", FOLDER_ID],
+    ["manage", undefined],
+  ]);
+});
+
+/** A run with two workspaces, the first of them open. */
+async function runWithTwo() {
+  const { handlers, windows } = run();
+  const one = await handlers["workspace.create"]({ name: "One" });
+  const two = await handlers["workspace.create"]({ name: "Two" });
+  await handlers["workspace.open"]({ workspace: one.id });
+  return { handlers, windows, one, two };
+}
+
+test("removing another workspace leaves the open one open", async () => {
+  const { handlers, windows, two } = await runWithTwo();
+  await handlers["workspace.manage"]({});
+  await handlers["workspace.remove"]({ workspace: two.id });
+  expect(windows).toEqual(new Set(["main", "manage"]));
+});
+
+const lastFile = () => join(data, "last-workspace.json");
+
+test.each<[string, (id: string) => Promise<unknown>, string]>([
+  ["isn't JSON", () => writeFile(lastFile(), "{"), "validation"],
+  ["isn't UTF-8", () => writeFile(lastFile(), notUtf8), "validation"],
+  [
+    "names no ID",
+    () => writeFile(lastFile(), '{"format":1,"workspace":"../x"}'),
+    "validation",
+  ],
+  [
+    "has format 2",
+    (id) => writeFile(lastFile(), JSON.stringify({ format: 2, workspace: id })),
+    "validation",
+  ],
+  ["can't be opened", () => chmod(lastFile(), 0), "unavailable"],
+])(
+  "a record of the last workspace that %s opens Manage Workspaces and says so",
+  async (_, spoil, category) => {
+    const { id } = await store.create("Work");
+    await store.open(id);
+    await spoil(id);
+    const { windows, handlers, showFirst } = run();
+    await showFirst();
+    expect(windows).toEqual(new Set(["manage"]));
+    const { found, open, problems } = await handlers["workspace.list"]({});
+    expect(found).toHaveLength(1);
+    expect(open).toBeNull();
+    expect(problems).toEqual([
+      { category, message: expect.stringContaining(lastFile()) },
+    ]);
+    expect(problems[0]?.message).toMatch(/Open a workspace/);
+
+    await handlers["workspace.open"]({ workspace: id });
+    expect(await store.list()).toEqual({ found, open: id, problems: [] });
+  },
+);
+
+test("a last workspace that is gone opens Manage Workspaces without a word", async () => {
+  const { id } = await store.create("Work");
+  await store.open(id);
+  await rm(workspaceFile(id));
+  const { windows, handlers, showFirst } = run();
+  await showFirst();
+  expect(windows).toEqual(new Set(["manage"]));
+  expect(await handlers["workspace.list"]({})).toEqual({
+    found: [],
+    open: null,
+    problems: [],
+  });
+});
+
+test("a last workspace whose file can't be read opens Manage Workspaces", async () => {
+  const { id } = await store.create("Work");
+  await store.open(id);
+  await storeFile(id, "{");
+  const { windows, handlers, showFirst } = run();
+  await showFirst();
+  expect(windows).toEqual(new Set(["manage"]));
+  expect(await handlers["workspace.list"]({})).toMatchObject({
+    open: null,
+    problems: [{ message: expect.stringContaining(workspaceFile(id)) }],
+  });
+});
+
+test("a workspace that can't be noted as the last one stays closed", async () => {
+  const { handlers, windows, one, two } = await runWithTwo();
+  windows.clear();
+  vi.mocked(writeFile).mockRejectedValueOnce(systemError("ENOSPC"));
+  await expect(
+    handlers["workspace.open"]({ workspace: two.id }),
+  ).rejects.toMatchObject({
+    category: "unavailable",
+    message: `The app's data folder ${data} can't be written: Error: ENOSPC: injected. ${spaceAdvice}`,
+  });
+  expect(windows).toEqual(new Set());
+  expect((await store.list()).open).toBe(one.id);
+  await expect(
+    handlers["workspace.open"]({ workspace: UNKNOWN_ID }),
+  ).rejects.toMatchObject({ category: "not-found" });
+  expect((await store.list()).open).toBe(one.id);
+});
+
+test("a workspace is renamed in its own file, and keeps the rest", async () => {
+  const { id } = await store.create("Work");
+  const { id: repository } = await store.link(id, fixture.shared);
+  const linked = await store.trust(repository);
+  await store.open(id);
+  const renamed = { id, name: "Play", repositories: [linked] };
+  expect(await store.rename(id, "Play")).toEqual(renamed);
+  expect(await new WorkspaceStore(data).list()).toEqual({
+    found: [renamed],
+    open: id,
+    problems: [],
+  });
+  expect(await readdir(join(data, "workspaces"))).toEqual([`${id}.json`]);
+});
+
+test("removing a workspace deletes the app's record of it and no file of its folders", async () => {
+  const folders = [fixture.svcLive, fixture.shared];
+  const before = await Promise.all(folders.map(listing));
+  const { id } = await store.create("Work");
+  const other = await store.create("Other");
+  const linked = [];
+  for (const folder of folders) linked.push((await store.link(id, folder)).id);
+  await store.trust(String(linked[0]));
+  expect(await store.remove(id)).toEqual(linked);
+  expect(await store.list()).toEqual({
+    found: [other],
+    open: null,
+    problems: [],
+  });
+  expect(await readdir(join(data, "workspaces"))).toEqual([`${other.id}.json`]);
+  expect(await Promise.all(folders.map(listing))).toEqual(before);
+  const again = await store.link(other.id, fixture.svcLive);
+  expect(again.trusted).toBe(false);
+  for (const change of [store.remove(id), store.rename(id, "Work")]) {
+    await expect(change).rejects.toMatchObject({
+      category: "not-found",
+      message: expect.stringContaining(id),
+    });
+  }
+});
+
 test("a new data folder holds no workspaces", async () => {
-  expect(await store.list()).toEqual({ found: [], problems: [] });
+  expect(await store.list()).toEqual({ found: [], open: null, problems: [] });
 });
 
 async function requestsOnLinkedFolder() {
@@ -113,8 +309,10 @@ async function requestsOnLinkedFolder() {
   const changes = {
     create: () => store.create("Other"),
     link: () => store.link(id, fixture.base),
+    rename: () => store.rename(id, "Renamed"),
     locate: () => store.locate(repository, fixture.tool),
     unlink: () => store.unlink(repository),
+    remove: () => store.remove(id),
   };
   return { list: () => store.list(), ...changes };
 }
@@ -207,8 +405,9 @@ test.each([
   async (code, advice) => {
     const { list, ...changes } = await requestsOnLinkedFolder();
     const before = await list();
-    for (const change of Object.values(changes)) {
-      vi.mocked(writeFile).mockRejectedValueOnce(systemError(code));
+    for (const [name, change] of Object.entries(changes)) {
+      const step = name === "remove" ? rm : writeFile;
+      vi.mocked(step).mockRejectedValueOnce(systemError(code));
       await expect(change()).rejects.toMatchObject(
         folderFailure("written", code, advice),
       );
@@ -296,7 +495,11 @@ test.each(unreadable)(
       category: "validation",
       message: expect.stringContaining(path),
     };
-    expect(await store.list()).toEqual({ found: [], problems: [problem] });
+    expect(await store.list()).toEqual({
+      found: [],
+      open: null,
+      problems: [problem],
+    });
     await expect(
       store.link(WORKSPACE_ID, fixture.shared),
     ).rejects.toMatchObject(problem);

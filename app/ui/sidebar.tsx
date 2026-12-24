@@ -1,14 +1,7 @@
-import {
-  ChevronRight,
-  ChevronsUpDown,
-  FolderPlus,
-  FolderSearch,
-  LinkBroken,
-  Plus,
-  TriangleExclamationPoint,
-} from "lucide-react";
+import { ChevronRight, TriangleExclamationPoint } from "lucide-react";
 import { type ReactNode, type Ref, useRef } from "react";
 import type { Repository, Workspace } from "../host/contract.ts";
+import { IconButton } from "./icon-button.tsx";
 import { RepositoryLibraries } from "./libraries.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
@@ -17,26 +10,20 @@ import { FileTree } from "./tree.tsx";
 
 interface RepositoryActions {
   files: OpenFiles;
-  onLocate: (repository: string) => void;
-  onUnlink: (repository: string) => void;
   onTrust: (repository: string) => void;
+  onMissing: (repository: string) => void;
 }
 
 interface SidebarProps extends RepositoryActions {
   ref: Ref<HTMLElement>;
-  workspaces: Workspace[];
   shown: Workspace;
-  onChoose: (workspace: string) => void;
-  onNew: () => void;
-  naming: boolean;
-  onLink: () => void;
   repositoriesRef: Ref<HTMLUListElement>;
+  /** What stands below the repositories. */
+  children: ReactNode;
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { workspaces, shown, onChoose, onNew, repositoriesRef, ...rest } =
-    props;
-  const { ref, naming, onLink, ...actions } = rest;
+  const { ref, shown, repositoriesRef, children, ...actions } = props;
   return (
     <nav ref={ref} className="sidebar">
       <div className="sidebar-trees">
@@ -50,49 +37,8 @@ export function Sidebar(props: SidebarProps) {
           ))}
         </ul>
       </div>
-      <div className="sidebar-foot">
-        <div className="workspace-choice">
-          <select
-            aria-label="Workspace"
-            value={shown.id}
-            onChange={(event) => onChoose(event.target.value)}
-          >
-            {workspaces.map(({ id, name }) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-          <ChevronsUpDown size={15} />
-        </div>
-        {!naming && (
-          <IconButton label="Link a folder" onClick={onLink}>
-            <FolderPlus size={18} />
-          </IconButton>
-        )}
-        <IconButton label="New workspace" onClick={onNew}>
-          <Plus size={18} />
-        </IconButton>
-      </div>
+      <div className="sidebar-foot">{children}</div>
     </nav>
-  );
-}
-
-function IconButton(props: {
-  label: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className="icon-button"
-      aria-label={props.label}
-      title={props.label}
-      onClick={props.onClick}
-    >
-      {props.children}
-    </button>
   );
 }
 
@@ -110,12 +56,11 @@ function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
         {state === "missing" ? (
           <>
             <span className="repository-name">{name}</span>
-            <TriangleExclamationPoint size={15} className="warning" />
             <IconButton
-              label={`Locate ${name}`}
-              onClick={() => props.onLocate(id)}
+              label={`${name} is missing: locate or unlink it`}
+              onClick={() => props.onMissing(id)}
             >
-              <FolderSearch size={16} />
+              <TriangleExclamationPoint size={15} className="warning" />
             </IconButton>
           </>
         ) : (
@@ -126,17 +71,8 @@ function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
             onToggle={() => files.toggleRepository(id)}
           />
         )}
-        <IconButton label={`Unlink ${name}`} onClick={() => props.onUnlink(id)}>
-          <LinkBroken size={16} />
-        </IconButton>
       </div>
-      {state === "missing" ? (
-        <span className="missing-path">
-          Missing <code>{path}</code>
-        </span>
-      ) : (
-        <RepositoryFiles {...props} />
-      )}
+      {state === "present" && <RepositoryFiles {...props} />}
       {hasLibraries && <RepositoryLibraries {...props} />}
     </li>
   );

@@ -38,6 +38,7 @@ import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { events, type Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { standIn } from "./support/stand-in.ts";
+import { standInWindows } from "./support/stand-in-windows.ts";
 import { untilTold } from "./support/until-told.ts";
 
 vi.mock("node:fs", { spy: true });
@@ -533,7 +534,7 @@ async function sized(name: string, bytes: number): Promise<string> {
 interface Opened {
   store: WorkspaceStore;
   repository: string;
-  sent: { event: string; payload: { repository: string; paths?: string[] } }[];
+  sent: { event: string; payload: object }[];
   ask(name: string, params: object): Promise<unknown>;
   pick(path: string | null): void;
   stop(): void;
@@ -548,11 +549,13 @@ async function opened(path: string, limitMs?: number): Promise<Opened> {
   const sent: Opened["sent"] = [];
   const { handlers, stop } = desktopHandlers(
     store,
-    async () => picked,
-    (event, payload) => {
-      expect(events[event].safeParse(payload).error).toBeUndefined();
-      sent.push({ event, payload });
-    },
+    standInWindows({
+      pickFolder: async () => picked,
+      send: (event, payload) => {
+        expect(events[event].safeParse(payload).error).toBeUndefined();
+        sent.push({ event, payload });
+      },
+    }),
     limitMs,
   );
   onTestFinished(stop);
@@ -1189,8 +1192,9 @@ test("a linked repository stays allowed after a restart, and none after its unli
   stop();
   const restarted = desktopHandlers(
     new WorkspaceStore(join(fixture.root, "data")),
-    async () => null,
-    (event, payload) => sent.push({ event, payload }),
+    standInWindows({
+      send: (event, payload) => sent.push({ event, payload }),
+    }),
   );
   onTestFinished(restarted.stop);
   const asked = ["files.list", { repository }] as const;
@@ -1232,6 +1236,73 @@ test("a repository unlinked as its files are listed isn't watched", async () => 
   expect(sent).toEqual([]);
 });
 
+test("a workspace removed as its files are listed leaves no watch behind", async () => {
+  await put("a.py");
+  const { ask, repository, sent, store } = await opened(folder);
+  const [workspace] = (await store.list()).found;
+  const beside = await store.link(String(workspace?.id), fixture.shared);
+  await ask("files.list", { repository: beside.id });
+  const [listed, removed, late, libraries] = await Promise.all([
+    ask("files.list", { repository }),
+    ask("workspace.remove", { workspace: workspace?.id }),
+    ask("files.list", { repository }),
+    ask("libraries.list", { repository }),
+  ]);
+  expect(listed).toEqual({ ok: true, value: ["a.py"] });
+  expect(removed).toEqual({ ok: true, value: undefined });
+  const gone = { ok: false, error: { category: "not-found" } };
+  expect([late, libraries]).toMatchObject([gone, gone]);
+  expect(sent).toContainEqual({
+    event: "workspace.changed",
+    payload: { unlinked: [repository, beside.id], located: [] },
+  });
+  sent.length = 0;
+  await put("b.py");
+  await writeFile(join(fixture.shared, "b.py"), "");
+  await pause(300);
+  expect(sent).toEqual([]);
+});
+
+test("each change to a workspace is told to the windows, and no refusal is", async () => {
+  const { ask, repository, sent, store, pick } = await opened(folder);
+  const workspace = String((await store.list()).found[0]?.id);
+  const told = async (name: string, params: object) => {
+    sent.length = 0;
+    await ask(name, params);
+    return sent;
+  };
+  const changed = (what: object = {}) => [
+    {
+      event: "workspace.changed",
+      payload: { unlinked: [], located: [], ...what },
+    },
+  ];
+  expect(await told("workspace.create", { name: "Two" })).toEqual(changed());
+  expect(await told("workspace.rename", { workspace, name: "One" })).toEqual(
+    changed(),
+  );
+  expect(await told("workspace.open", { workspace })).toEqual(changed());
+  expect(await told("workspace.trust", { repository })).toEqual(changed());
+  expect(await told("workspace.locate", { repository })).toEqual(
+    changed({ located: [repository] }),
+  );
+  expect(await told("workspace.link", { workspace })).toEqual([]);
+  pick(null);
+  expect(await told("workspace.locate", { repository })).toEqual([]);
+  expect(await told("workspace.link", { workspace })).toEqual([]);
+  pick(fixture.shared);
+  expect(await told("workspace.link", { workspace })).toEqual(changed());
+  expect(await told("workspace.unlink", { repository })).toEqual(
+    changed({ unlinked: [repository] }),
+  );
+  expect(await told("workspace.unlink", { repository })).toEqual([]);
+  const gone = { workspace: repository, name: "Gone" };
+  expect(await told("workspace.rename", gone)).toEqual([]);
+  expect(await told("workspace.open", { workspace: repository })).toEqual([]);
+  expect(await told("workspace.remove", { workspace: repository })).toEqual([]);
+  expect(await told("workspace.manage", {})).toEqual([]);
+});
+
 test("a repository that is located is followed in its new folder", async () => {
   await put("a.py");
   const { ask, repository, sent, pick } = await opened(folder);
@@ -1242,7 +1313,7 @@ test("a repository that is located is followed in its new folder", async () => {
     ok: false,
     error: {
       category: "not-found",
-      message: expect.stringMatching(/work.*Locate/s),
+      message: expect.stringMatching(/work.*Locate.*Manage Workspaces/s),
     },
   });
   pick(moved);

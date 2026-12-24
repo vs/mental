@@ -1,0 +1,590 @@
+/// <reference types="vite/client" />
+import { expect, onTestFinished, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import type {
+  HostError,
+  Params,
+  Repository,
+  RequestName,
+  Workspace,
+} from "../../host/contract.ts";
+import { App } from "../../ui/app.tsx";
+import { ManageWorkspaces } from "../../ui/manage.tsx";
+import { reduceMotion, showIn, textsInSight } from "../support/contrast.ts";
+import {
+  breakOff,
+  expectListRefused,
+  expectReadAgain,
+  expectReportedBeside,
+  expectUsable,
+  listUnreadTwice,
+  unreadable,
+} from "../support/failing-host.ts";
+import {
+  type LiveAnswers,
+  missingSvcLive,
+  type RecordedHost,
+  recorded,
+  recordedHost,
+  services,
+  shared,
+  tools,
+} from "../support/recorded-host.ts";
+import { show } from "../support/show.ts";
+import { workspaceList } from "../support/workspace-list.ts";
+import "../../ui/theme.css";
+
+const refused: HostError = {
+  category: "validation",
+  message: "Another repository holds that folder. Pick a different one.",
+};
+const unread: HostError = { category: "unavailable", message: "No access." };
+const nothing = { unlinked: [], located: [] };
+
+const button = (name: string) =>
+  page.getByRole("button", { name, exact: true });
+const heading = (name: string) =>
+  page.getByRole("heading", { name, level: 1, exact: true });
+const workspaces = page.getByRole("list", { name: "Workspaces" });
+const entry = (name: string) =>
+  workspaces.getByRole("button", { name: new RegExp(`^${name}\\b`) });
+const folders = page.getByRole("list", { name: "Folders" });
+const nameField = page.getByLabelText("Name the workspace");
+const newName = page.getByLabelText("Rename the workspace");
+const confirmation = page.getByRole("dialog");
+const alert = page.getByRole("alert");
+const whole = () => document.querySelector<HTMLElement>(".manage");
+
+interface Shown extends RecordedHost {
+  asked: [RequestName, unknown][];
+}
+
+/** A host whose workspaces a test changes, and which tells of each change. */
+function hostOf(found: Workspace[], answers: Partial<LiveAnswers> = {}): Shown {
+  const asked: [RequestName, unknown][] = [];
+  const host = recordedHost({
+    ...recorded,
+    "workspace.list": () => workspaceList(found),
+    ...answers,
+  });
+  return {
+    ...host,
+    asked,
+    request: <N extends RequestName>(name: N, params: Params<N>) => {
+      if (name !== "workspace.list") asked.push([name, params]);
+      return host.request(name, params);
+    },
+  };
+}
+
+function showManage(
+  found: Workspace[],
+  answers: Partial<LiveAnswers> = {},
+): Shown {
+  const host = hostOf(found, answers);
+  show(<ManageWorkspaces host={host} />);
+  return host;
+}
+
+/** Opens the page as the mark on a missing folder does. */
+function openAt(repository: string): void {
+  window.location.hash = repository;
+  onTestFinished(() => {
+    window.location.hash = "";
+  });
+}
+
+test("F16 manages workspaces", async () => {
+  const found = [services, tools];
+  const host: Shown = hostOf(found, {
+    "workspace.rename": ({ name }) => {
+      found[0] = { ...(found[0] as Workspace), name };
+      host.tell("workspace.changed", nothing);
+      return { ok: true, value: found[0] };
+    },
+    "workspace.unlink": ({ repository }) => {
+      const { repositories, ...rest } = found[0] as Workspace;
+      const left = repositories.filter(({ id }) => id !== repository);
+      found[0] = { ...rest, repositories: left };
+      host.tell("workspace.changed", { ...nothing, unlinked: [repository] });
+      return { ok: true, value: undefined };
+    },
+    "workspace.remove": () => {
+      found.shift();
+      host.tell("workspace.changed", { ...nothing, unlinked: [shared.id] });
+      return { ok: true, value: undefined };
+    },
+  });
+  show(<App host={host} />);
+  show(<ManageWorkspaces host={host} />);
+  const repositories = page.getByRole("list", { name: "Repositories" });
+  await expect.element(repositories).toMatchTextContent("svc-live");
+
+  await button("Rename").click();
+  await newName.fill("Reports");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(button("Workspace: Reports")).toBeVisible();
+  await button("Unlink svc-live").click();
+  await expect.element(repositories).not.toMatchTextContent("svc-live");
+  await expect.element(repositories).toMatchTextContent("shared");
+
+  await button("Remove workspace").click();
+  await expect.element(confirmation).toMatchTextContent("Reports");
+  await expect
+    .element(confirmation)
+    .toMatchTextContent("folders stay where they are");
+  await confirmation.getByRole("button", { name: "Remove" }).click();
+  await expect.element(workspaces).not.toMatchTextContent("Reports");
+  await expect.element(heading("Tools")).toHaveFocus();
+  expect(host.asked).toEqual([
+    ["workspace.rename", { workspace: services.id, name: "Reports" }],
+    ["workspace.unlink", { repository: missingSvcLive.id }],
+    ["workspace.remove", { workspace: services.id }],
+  ]);
+});
+
+test("the workspace that is open is the one shown first", async () => {
+  showManage([], {
+    "workspace.list": () => workspaceList([services, tools], [], tools.id),
+  });
+  await expect.element(heading("Tools")).toBeVisible();
+  const entries = workspaces.getByRole("button");
+  expect(entries.elements().map(({ textContent }) => textContent)).toEqual([
+    "Services2 folders",
+    "Tools0 folders",
+  ]);
+  await expect.element(entries.nth(1)).toHaveAttribute("aria-current", "true");
+  await entries.nth(0).click();
+  await expect.element(heading("Services")).toBeVisible();
+  await expect.element(entries.nth(0)).toHaveAttribute("aria-current", "true");
+  await expect.element(entries.nth(1)).not.toHaveAttribute("aria-current");
+});
+
+test("the workspace shown is opened", async () => {
+  const { asked } = showManage([services, tools]);
+  await entry("Tools").click();
+  await button("Open workspace").click();
+  expect(asked).toEqual([["workspace.open", { workspace: tools.id }]]);
+});
+
+test("only a missing folder is located, and both are unlinked", async () => {
+  showManage([services]);
+  await expect.element(button("Locate svc-live")).toBeVisible();
+  const [first, second] = folders.getByRole("listitem").elements();
+  expect(first?.textContent).toContain("shared/code/shared");
+  expect(second?.textContent).toContain(
+    "svc-live/code/svc-live was moved or deleted",
+  );
+  await expect.element(button("Unlink svc-live")).toBeVisible();
+  await expect.element(button("Unlink shared")).toBeVisible();
+  await expect.element(button("Locate shared")).not.toBeInTheDocument();
+});
+
+test("a missing repository is located", async () => {
+  const found = [services];
+  const { asked } = showManage(found, {
+    "workspace.locate": () => {
+      const located: typeof shared = { ...missingSvcLive, state: "present" };
+      found[0] = { ...services, repositories: [shared, located] };
+      return { ok: true, value: located };
+    },
+  });
+  await button("Locate svc-live").click();
+  await expect.element(button("Locate svc-live")).not.toBeInTheDocument();
+  await expect.element(heading("Services")).toHaveFocus();
+  expect(asked).toEqual([
+    ["workspace.locate", { repository: missingSvcLive.id }],
+  ]);
+});
+
+test("a repository is unlinked", async () => {
+  const found = [services];
+  const { asked } = showManage(found, {
+    "workspace.unlink": () => {
+      found[0] = { ...services, repositories: [shared] };
+      return { ok: true, value: undefined };
+    },
+  });
+  await button("Unlink svc-live").click();
+  await expect.element(button("Unlink svc-live")).not.toBeInTheDocument();
+  await expect.element(heading("Services")).toHaveFocus();
+  await expect.element(folders).toMatchTextContent("shared");
+  expect(asked).toEqual([
+    ["workspace.unlink", { repository: missingSvcLive.id }],
+  ]);
+});
+
+test("a folder is linked into the workspace shown", async () => {
+  const found = [tools];
+  const { asked } = showManage(found, {
+    "workspace.link": () => {
+      found[0] = { ...tools, repositories: [shared] };
+      return { ok: true, value: shared };
+    },
+  });
+  await button("Choose a folder to link").click();
+  await expect.element(folders).toMatchTextContent("shared");
+  expect(asked).toEqual([["workspace.link", { workspace: tools.id }]]);
+});
+
+test("a refused request says why until the next one works", async () => {
+  const replies: ReturnType<LiveAnswers["workspace.link"]>[] = [
+    { ok: false, error: refused },
+    { ok: true, value: null },
+  ];
+  showManage([services], {
+    "workspace.link": () => replies.shift() ?? { ok: true, value: null },
+  });
+  await button("Choose a folder to link").click();
+  await expect.element(alert).toMatchTextContent(refused.message);
+  await button("Choose a folder to link").click();
+  await expect.element(page.getByText(refused.message)).not.toBeInTheDocument();
+});
+
+test("the first workspace is named and then shown", async () => {
+  const found: Workspace[] = [];
+  const { asked } = showManage(found, {
+    "workspace.create": () => {
+      found.push(services, tools);
+      return { ok: true, value: tools };
+    },
+  });
+  await expect.element(nameField).toHaveFocus();
+  await expect.element(alert).toBeEmptyDOMElement();
+  await expect.element(button("Cancel")).not.toBeInTheDocument();
+  await expect.element(button("New workspace")).not.toBeInTheDocument();
+  await userEvent.keyboard("Tools{Enter}");
+  await expect.element(heading("Tools")).toHaveFocus();
+  await expect.element(button("Choose a folder to link")).toBeVisible();
+  expect(asked).toEqual([["workspace.create", { name: "Tools" }]]);
+});
+
+test("a workspace that can't be created keeps the name typed", async () => {
+  showManage([services], {
+    "workspace.create": () => ({ ok: false, error: refused }),
+  });
+  await button("New workspace").click();
+  await nameField.fill("Tools");
+  await button("Create workspace").click();
+  await expect.element(alert).toMatchTextContent(refused.message);
+  await expect.element(nameField).toHaveValue("Tools");
+});
+
+test("a blank name is not sent", async () => {
+  const first = showManage([]);
+  await nameField.fill("  ");
+  await button("Create workspace").click();
+  expect(first.asked).toEqual([]);
+});
+
+test("a blank new name is not sent", async () => {
+  const { asked } = showManage([services]);
+  await button("Rename").click();
+  await newName.fill("  ");
+  await button("Save").click();
+  expect(asked).toEqual([]);
+});
+
+test("another workspace is chosen, and naming one is called off", async () => {
+  showManage([services, tools]);
+  await expect.element(folders).toMatchTextContent("shared");
+  await entry("Tools").click();
+  await expect.element(page.getByText("shared")).not.toBeInTheDocument();
+  await button("New workspace").click();
+  await expect.element(nameField).toHaveFocus();
+  await expect
+    .element(button("Choose a folder to link"))
+    .not.toBeInTheDocument();
+  await button("Cancel").click();
+  await expect.element(heading("Tools")).toHaveFocus();
+  await button("New workspace").click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(heading("Tools")).toHaveFocus();
+  await button("New workspace").click();
+  await entry("Services").click();
+  await expect.element(heading("Services")).toBeVisible();
+});
+
+test("another workspace is created and shown", async () => {
+  const found = [services];
+  showManage(found, {
+    "workspace.create": () => {
+      found.push(tools);
+      return { ok: true, value: tools };
+    },
+  });
+  await button("New workspace").click();
+  await nameField.fill("Tools");
+  await button("Create workspace").click();
+  await expect.element(heading("Tools")).toHaveFocus();
+  await expect.element(button("Create workspace")).not.toBeInTheDocument();
+});
+
+test("a workspace that can't be read is reported beside the others", async () => {
+  showManage([], {
+    "workspace.list": () => workspaceList([services], unreadable),
+    "workspace.link": () => ({ ok: false, error: refused }),
+  });
+  await expectReportedBeside(folders);
+  await button("Choose a folder to link").click();
+  await expect.element(alert).toMatchTextContent(refused.message);
+  await expectReportedBeside(folders);
+});
+
+test("a list that can't be read says why until it is read again", async () => {
+  showManage([], listUnreadTwice());
+  await expectListRefused();
+  await expect.element(button("Create workspace")).not.toBeInTheDocument();
+  await expect.element(button("New workspace")).not.toBeInTheDocument();
+  await expectReadAgain(heading("Services"));
+});
+
+test("a refusal and a list that fails after it are both shown", async () => {
+  const replies = [workspaceList([services])];
+  showManage([], {
+    "workspace.list": () => replies.shift() ?? { ok: false, error: unread },
+    "workspace.link": () => ({ ok: false, error: refused }),
+  });
+  await button("Choose a folder to link").click();
+  await expect.element(button("Try again")).toBeVisible();
+  await expect.element(page.getByText(refused.message)).toBeVisible();
+  await expect.element(page.getByText(unread.message)).toBeVisible();
+  await expect.element(folders).toMatchTextContent("shared");
+});
+
+test("a refusal that a workspace's problem already says shows once", async () => {
+  showManage([], {
+    "workspace.list": () => workspaceList([services], [refused]),
+    "workspace.link": () => ({ ok: false, error: refused }),
+    "workspace.unlink": () => ({
+      ok: false,
+      error: { ...refused, message: "Not linked." },
+    }),
+  });
+  await button("Unlink shared").click();
+  await expect.element(page.getByText("Not linked.")).toBeVisible();
+  await button("Choose a folder to link").click();
+  await expect.element(page.getByText("Not linked.")).not.toBeInTheDocument();
+  expect(page.getByText(refused.message).elements()).toHaveLength(1);
+});
+
+test("the name field is next once a list read again is empty", async () => {
+  const replies = [{ ok: false, error: refused } as const];
+  showManage([], {
+    "workspace.list": () => replies.shift() ?? workspaceList([]),
+  });
+  await button("Try again").click();
+  await expect.element(nameField).toHaveFocus();
+});
+
+test("a request keeps the focus, and no other is sent meanwhile", async () => {
+  const picked = Promise.withResolvers<void>();
+  const { asked } = showManage([services], {
+    "workspace.link": async () => {
+      await picked.promise;
+      return { ok: true, value: null };
+    },
+  });
+  const link = button("Choose a folder to link");
+  await link.click();
+  await expect.element(whole()).toHaveAttribute("aria-busy", "true");
+  await expect.element(link).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await button("Unlink shared").click();
+  await link.click();
+  picked.resolve();
+  await expect.element(whole()).toHaveAttribute("aria-busy", "false");
+  await expect.element(link).toHaveFocus();
+  expect(asked).toEqual([["workspace.link", { workspace: services.id }]]);
+});
+
+test("a request that breaks off says so and leaves the page usable", async () => {
+  const { asked } = showManage([services], { "workspace.link": breakOff });
+  await expectUsable(button("Choose a folder to link"), asked);
+});
+
+test("a list that breaks off says so and is read again", async () => {
+  let broken = true;
+  showManage([], {
+    "workspace.list": () => {
+      if (broken) throw new Error("no answer");
+      return workspaceList([services]);
+    },
+  });
+  await expect.element(alert).toMatchTextContent("no answer");
+  broken = false;
+  await button("Try again").click();
+  await expect.element(heading("Services")).toBeVisible();
+});
+
+test("a rename that fails keeps the name typed, and can be called off", async () => {
+  showManage([services], {
+    "workspace.rename": () => ({ ok: false, error: unread }),
+  });
+  await button("Rename").click();
+  await expect.element(newName).toHaveFocus();
+  await expect.element(newName).toHaveValue("Services");
+  await newName.fill("Reports");
+  await button("Save").click();
+  await expect.element(alert).toMatchTextContent(unread.message);
+  await expect.element(newName).toHaveValue("Reports");
+  await newName.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(heading("Services")).toBeVisible();
+  await expect.element(button("Rename")).toHaveFocus();
+  await button("Rename").click();
+  await expect.element(newName).toHaveValue("Services");
+  await button("Cancel").click();
+  await expect.element(button("Rename")).toHaveFocus();
+});
+
+test("typing a new name replaces the old one", async () => {
+  const { asked } = showManage([services]);
+  await button("Rename").click();
+  await expect.element(newName).toHaveFocus();
+  await userEvent.keyboard("Reports{Enter}");
+  await expect.element(button("Rename")).toHaveFocus();
+  expect(asked).toEqual([
+    ["workspace.rename", { workspace: services.id, name: "Reports" }],
+  ]);
+});
+
+test("a removal is sent only once it's confirmed", async () => {
+  const { asked } = showManage([services]);
+  await button("Remove workspace").click();
+  const cancel = confirmation.getByRole("button", { name: "Cancel" });
+  await expect.element(cancel).toHaveFocus();
+  await expect
+    .element(page.getByRole("dialog", { name: "Remove Services?" }))
+    .toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(confirmation).not.toBeInTheDocument();
+  await expect.element(button("Remove workspace")).toHaveFocus();
+  await button("Remove workspace").click();
+  await cancel.click();
+  await expect.element(confirmation).not.toBeInTheDocument();
+  await expect.element(button("Remove workspace")).toHaveFocus();
+  expect(asked).toEqual([]);
+});
+
+test("a removal that fails says why and keeps the workspace", async () => {
+  showManage([services], {
+    "workspace.remove": () => ({ ok: false, error: unread }),
+  });
+  await button("Remove workspace").click();
+  await confirmation.getByRole("button", { name: "Remove" }).click();
+  await expect.element(alert).toMatchTextContent(unread.message);
+  await expect.element(heading("Services")).toBeVisible();
+  await expect.element(button("Remove workspace")).toHaveFocus();
+});
+
+test("after the last workspace is removed the next one is named", async () => {
+  const found = [tools];
+  showManage(found, {
+    "workspace.remove": () => {
+      found.pop();
+      return { ok: true, value: undefined };
+    },
+  });
+  await button("Remove workspace").click();
+  await confirmation.getByRole("button", { name: "Remove" }).click();
+  await expect.element(nameField).toHaveFocus();
+});
+
+test("a change made elsewhere is shown without being asked for", async () => {
+  const found = [services, tools];
+  const host = showManage(found);
+  await expect.element(heading("Services")).toBeVisible();
+  found[0] = { ...services, name: "Reports" };
+  host.tell("workspace.changed", nothing);
+  await expect.element(heading("Reports")).toBeVisible();
+});
+
+test("the page opens at the folder asked for, each time it is asked", async () => {
+  openAt(missingSvcLive.id);
+  showManage([tools, services]);
+  const missing = folders.getByRole("listitem").nth(1);
+  await expect.element(heading("Services")).toBeVisible();
+  await expect.element(missing).toHaveFocus();
+  await expect.element(missing).toMatchTextContent("svc-live");
+  await entry("Tools").click();
+  await expect.element(heading("Tools")).toBeVisible();
+  await button("New workspace").click();
+  await expect.element(nameField).toHaveFocus();
+  openAt(missingSvcLive.id);
+  await expect.element(missing).toHaveFocus();
+  await expect.element(nameField).not.toBeInTheDocument();
+  await button("Unlink svc-live").click();
+  await expect.element(heading("Services")).toBeVisible();
+});
+
+test("a folder asked for that is gone leaves the page as it is", async () => {
+  openAt(tools.id);
+  showManage([services]);
+  await expect.element(heading("Services")).toBeVisible();
+});
+
+const many = Array.from({ length: 100 }, (_, index) => ({
+  ...tools,
+  id: `6f0f2f0e-55a5-4c0e-9a55-${String(index).padStart(12, "0")}`,
+  name: `Workspace ${index}`,
+}));
+
+test("a hundred workspaces scroll, with the one shown in sight", async () => {
+  await page.viewport(820, 540);
+  showManage([], {
+    "workspace.list": () => workspaceList(many, [], many[80]?.id),
+  });
+  await expect.element(entry("Workspace 80")).toBeInViewport({ ratio: 1 });
+  await expect.element(button("New workspace")).toBeInViewport({ ratio: 1 });
+  await expect.element(button("Open workspace")).toBeInViewport({ ratio: 1 });
+});
+
+test.each([820, 480, 320])(
+  "long names and paths stay in a window %i wide",
+  async (width) => {
+    await page.viewport(width, 540);
+    const name = "reports-of-every-quarter".repeat(8);
+    const long = (each: Repository) => ({
+      ...each,
+      name,
+      path: `/code/${name}/${name}`,
+    });
+    const repositories = services.repositories.map(long);
+    showManage([{ ...services, name, repositories }]);
+    await expect.element(heading(name)).toBeVisible();
+    const main = page.getByRole("main").element();
+    expect(main.scrollWidth).toBe(main.clientWidth);
+    expect(document.documentElement.scrollWidth).toBe(width);
+    for (const each of page.getByRole("button").elements()) {
+      const { left, right } = each.getBoundingClientRect();
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(right).toBeLessThanOrEqual(width);
+    }
+    await expect.element(button(`Unlink ${name}`).first()).toBeVisible();
+  },
+);
+
+test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
+  showIn(scheme);
+  await reduceMotion();
+  showManage([services], {
+    "workspace.link": () => ({ ok: false, error: refused }),
+  });
+  const readable = (...expected: string[]) => {
+    const texts = textsInSight();
+    expect(texts.map(({ text }) => text)).toEqual(
+      expect.arrayContaining(expected),
+    );
+    expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
+  };
+  await button("Choose a folder to link").click();
+  await expect.element(page.getByText(refused.message)).toBeVisible();
+  readable("shared", "/code/shared", "2 folders", "Locate…", refused.message);
+  await button("Remove workspace").click();
+  await expect.element(confirmation).toBeVisible();
+  readable("Remove Services?", "Cancel", "Remove");
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await button("New workspace").click();
+  readable("Name the workspace", "Create workspace", "Cancel");
+});

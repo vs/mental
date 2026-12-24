@@ -1,20 +1,28 @@
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type * as Electron from "electron";
 import { expect, onTestFinished, test } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
 import { endApp, launchApp, runSecondCopy } from "./support/launch.ts";
 import { untilTold } from "./support/until-told.ts";
 
-test("starts and shows the linked folders", async () => {
+/** The data of an app whose workspace Services was open last. */
+async function openServices() {
   const fixture = await makeFixture();
   onTestFinished(() => fixture.remove());
   const dataFolder = join(fixture.root, "data");
   const store = new WorkspaceStore(dataFolder);
-  const workspace = await store.create("Services");
-  await store.link(workspace.id, fixture.shared);
-  await store.link(workspace.id, fixture.svcLive);
+  const { id } = await store.create("Services");
+  await store.open(id);
+  return { fixture, dataFolder, store, id };
+}
+
+test("starts and shows the linked folders", async () => {
+  const { fixture, dataFolder, store, id } = await openServices();
+  await store.link(id, fixture.shared);
+  await store.link(id, fixture.svcLive);
 
   const app = await launchApp(dataFolder);
   const window = await app.firstWindow();
@@ -56,10 +64,7 @@ test("is named Mental, in its menu too", async () => {
 }, 30_000);
 
 test("the page's top row leaves room for the window's own buttons", async () => {
-  const fixture = await makeFixture();
-  onTestFinished(() => fixture.remove());
-  const dataFolder = join(fixture.root, "data");
-  await new WorkspaceStore(dataFolder).create("Services");
+  const { dataFolder } = await openServices();
   const app = await launchApp(dataFolder);
   const window = await app.firstWindow();
   const toggle = window.getByRole("button", { name: "Sidebar", exact: true });
@@ -84,11 +89,7 @@ function policyAndTitleAfterInlineScript() {
 }
 
 test("the page lists, reads and follows files through the bridge", async () => {
-  const fixture = await makeFixture();
-  onTestFinished(() => fixture.remove());
-  const dataFolder = join(fixture.root, "data");
-  const store = new WorkspaceStore(dataFolder);
-  const { id } = await store.create("Services");
+  const { fixture, dataFolder, store, id } = await openServices();
   const { id: repository } = await store.link(id, fixture.shared);
 
   const app = await launchApp(dataFolder);
@@ -137,6 +138,65 @@ test("the page lists, reads and follows files through the bridge", async () => {
   expect(layout, "the page's policy allows the source's styles").toBe("flex");
 }, 30_000);
 
+test("Manage Workspaces is a second window that takes no focus", async () => {
+  const { fixture, dataFolder, store, id } = await openServices();
+  await store.link(id, fixture.shared);
+  await store.link(id, fixture.svcLive);
+  await rm(fixture.shared, { recursive: true });
+  await rm(fixture.svcLive, { recursive: true });
+
+  const app = await launchApp(dataFolder);
+  const main = await app.firstWindow();
+  const mark = (name: string) =>
+    main.getByRole("button", {
+      name: `${name} is missing: locate or unlink it`,
+    });
+  const opened = app.waitForEvent("window");
+  await mark("shared").click();
+  const manage = await opened;
+  const focused = (name: string) =>
+    manage.locator("li:focus", { hasText: `/${name} was moved or deleted` });
+  await focused("shared").waitFor();
+  await mark("svc-live").click();
+  await focused("svc-live").waitFor();
+  expect(app.windows()).toHaveLength(2);
+  expect(await app.evaluate(windowsShown)).toEqual({
+    focused: false,
+    onSmallest: [true, true],
+  });
+
+  await manage.getByRole("button", { name: "Rename", exact: true }).click();
+  await manage.getByLabel("Rename the workspace").fill("Reports");
+  await manage.getByRole("button", { name: "Save", exact: true }).click();
+  await main.getByRole("button", { name: "Workspace: Reports" }).waitFor();
+
+  const closed = main.waitForEvent("close");
+  await manage.getByRole("button", { name: "Remove workspace" }).click();
+  await manage.getByRole("button", { name: "Remove", exact: true }).click();
+  await closed;
+  await manage.getByLabel("Name the workspace").waitFor();
+
+  await manage.getByLabel("Name the workspace").fill("Tools");
+  await manage.getByRole("button", { name: "Create workspace" }).click();
+  const reopened = app.waitForEvent("window");
+  await manage.getByRole("button", { name: "Open workspace" }).click();
+  const switcher = { name: "Workspace: Tools" };
+  await (await reopened).getByRole("button", switcher).waitFor();
+  await expect.poll(() => app.windows()).toEqual([await reopened]);
+}, 30_000);
+
+function windowsShown({ BrowserWindow, screen }: typeof Electron) {
+  const area = ({ size }: Electron.Display) => size.width * size.height;
+  const smallest = Math.min(...screen.getAllDisplays().map(area));
+  return {
+    focused: BrowserWindow.getFocusedWindow() !== null,
+    onSmallest: BrowserWindow.getAllWindows().map(
+      (window) =>
+        area(screen.getDisplayMatching(window.getBounds())) === smallest,
+    ),
+  };
+}
+
 test("a second copy on the same data ends, and the first stays", async () => {
   const fixture = await makeFixture();
   onTestFinished(() => fixture.remove());
@@ -145,7 +205,7 @@ test("a second copy on the same data ends, and the first stays", async () => {
   const window = await app.firstWindow();
   expect(await runSecondCopy(app, dataFolder)).toBe(0);
   expect(app.windows()).toEqual([window]);
-  expect(await window.title()).toBe("Mental");
+  expect(await window.title()).toBe("Manage Workspaces");
 }, 30_000);
 
 test("an app that hangs is ended", async () => {

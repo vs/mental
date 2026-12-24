@@ -4,12 +4,13 @@ import type { HostError } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import {
   type Answers,
-  type LiveAnswers,
   missingSvcLive,
+  type RecordedHost,
   recorded,
   recordedHost,
   services,
   shared,
+  tools,
 } from "../support/recorded-host.ts";
 import { show } from "../support/show.ts";
 import {
@@ -21,6 +22,7 @@ import {
   tab,
   tellChanged,
 } from "../support/shown-files.tsx";
+import { workspaceList } from "../support/workspace-list.ts";
 
 const refused: HostError = { category: "unavailable", message: "No access." };
 const tree = page.getByRole("tree", { name: "Files of shared" });
@@ -57,8 +59,6 @@ test("the tree is used from the keyboard", async () => {
   await expect.element(tree).toBeVisible();
   button("shared").element().focus();
   await userEvent.keyboard("{Tab}");
-  await expect.element(button("Unlink shared")).toHaveFocus();
-  await userEvent.keyboard("{Tab}");
   await expect.element(tree).toHaveFocus();
   expect(activeName()).toBe("src/app");
   await userEvent.keyboard("{ArrowRight}");
@@ -80,7 +80,7 @@ test("the tree is used from the keyboard", async () => {
   await userEvent.keyboard("u");
   await expect.poll(activeName).toBe("uv.lock");
   await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-  await expect.element(button("Unlink shared")).toHaveFocus();
+  await expect.element(button("shared")).toHaveFocus();
 });
 
 test("a shortcut on the tree is left to others", async () => {
@@ -245,17 +245,17 @@ test("a repository opened again after it was no longer followed is read again", 
 });
 
 /** Unlinks `shared`, and links it again under the same ID. */
-function linkedAgain(): Partial<LiveAnswers> {
+function linkedAgain() {
   const found = [services];
   return {
-    "workspace.list": () => ({ ok: true, value: { found, problems: [] } }),
-    "workspace.unlink": () => {
+    answers: { "workspace.list": () => workspaceList(found) },
+    unlink(host: RecordedHost): void {
       found[0] = { ...services, repositories: [] };
-      return { ok: true, value: undefined };
+      host.tell("workspace.changed", { unlinked: [shared.id], located: [] });
     },
-    "workspace.link": () => {
+    link(host: RecordedHost): void {
       found[0] = services;
-      return { ok: true, value: shared };
+      host.tell("workspace.changed", { unlinked: [], located: [] });
     },
   };
 }
@@ -263,17 +263,18 @@ function linkedAgain(): Partial<LiveAnswers> {
 test("no list is kept of a repository that was unlinked", async () => {
   const lists = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   let asked = 0;
-  await showFiles(smallDisk(), {
-    ...linkedAgain(),
+  const { answers, unlink, link } = linkedAgain();
+  const host = await showFiles(smallDisk(), {
+    ...answers,
     "files.list": async () => {
       await lists[asked++]?.promise;
       return { ok: true, value: ["a.py"] };
     },
   });
-  await button("Unlink shared").click();
+  unlink(host);
   await expect.element(button("shared")).not.toBeInTheDocument();
   lists[0]?.resolve();
-  await button("Link a folder").click();
+  link(host);
   await expect
     .element(button("shared"))
     .toHaveAttribute("aria-expanded", "false");
@@ -285,21 +286,24 @@ test("no list is kept of a repository that was unlinked", async () => {
 });
 
 test("no text is kept of a repository that was unlinked", async () => {
-  await showFiles({ "a.py": "# old" }, linkedAgain());
+  const { answers, unlink, link } = linkedAgain();
+  const host = await showFiles({ "a.py": "# old" }, answers);
   await row("a.py").click();
   await expect.element(page.getByText("# old")).toBeVisible();
-  await button("Unlink shared").click();
+  unlink(host);
   await expect.element(button("shared")).not.toBeInTheDocument();
-  await button("Link a folder").click();
+  link(host);
   await expect.element(button("shared")).toBeVisible();
   await expect.element(page.getByText("# old")).not.toBeInTheDocument();
 });
 
-test("an unlink that is refused keeps the files", async () => {
+test("a request that is refused keeps the files", async () => {
   await showFiles(smallDisk(), {
-    "workspace.unlink": () => ({ ok: false, error: refused }),
+    "workspace.list": () => workspaceList([services, tools]),
+    "workspace.open": () => ({ ok: false, error: refused }),
   });
-  await button("Unlink shared").click();
+  await button("Workspace: Services").click();
+  await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
   await expect.element(page.getByText(refused.message)).toBeVisible();
   await expect.element(row("uv.lock")).toBeVisible();
 });
@@ -328,26 +332,24 @@ test("a repository no longer followed says so after a list on its way", async ()
 
 test("a repository that is located again is listed again", async () => {
   const found = [services];
-  const present = { ...missingSvcLive, state: "present" as const };
   const disk: Disk = { "old.py": "" };
-  await showFiles(disk, {
-    "workspace.list": () => ({ ok: true, value: { found, problems: [] } }),
-    "workspace.locate": () => {
-      found[0] = { ...services, repositories: [present] };
-      return { ok: true, value: present };
-    },
-    "workspace.link": () => {
-      found[0] = { ...services, repositories: [missingSvcLive] };
-      return { ok: true, value: null };
-    },
+  const host = await showFiles(disk, {
+    "workspace.list": () => workspaceList(found),
   });
-  await button("Locate svc-live").click();
+  const located = [missingSvcLive.id];
+  const locate = () => {
+    const present = { ...missingSvcLive, state: "present" as const };
+    found[0] = { ...services, repositories: [present] };
+    host.tell("workspace.changed", { unlinked: [], located });
+  };
+  locate();
   await button("svc-live").click();
   await expect.element(row("old.py")).toBeVisible();
-  await button("Link a folder").click();
+  found[0] = { ...services, repositories: [missingSvcLive] };
+  host.tell("workspace.changed", { unlinked: [], located: [] });
   await expect.element(tree).not.toBeInTheDocument();
   disk["new.py"] = "";
-  await button("Locate svc-live").click();
+  locate();
   await expect.element(row("new.py")).toBeVisible();
 });
 
@@ -438,7 +440,7 @@ test("the active row comes into sight when the tree gets the focus", async () =>
   await showFiles(disk);
   await expect.element(row("file-100.py")).toBeVisible();
   const sidebar = document.querySelector(".sidebar-trees") as HTMLElement;
-  button("Unlink shared").element().focus();
+  button("shared").element().focus();
   sidebar.scrollTop = 6_000;
   await expect.element(row("file-100.py")).not.toBeInViewport();
   await userEvent.keyboard("{Tab}");

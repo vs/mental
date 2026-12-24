@@ -39,7 +39,7 @@ export function useAnswers<T>(same: (one: T, other: T) => boolean) {
   return { answers, ask, keepOnly };
 }
 
-function brokenOff(error: unknown): { ok: false; error: HostError } {
+export function brokenOff(error: unknown): { ok: false; error: HostError } {
   const message = `The app gave no answer: ${error}. Try again; if it fails again, restart the app.`;
   return { ok: false, error: { category: "internal", message } };
 }

@@ -35,15 +35,11 @@ export function useOpenFiles(
   shown: Workspace | undefined,
   listWorkspaces: () => void,
 ) {
-  const listings = useFolders(
-    (repository) => host.request("files.list", { repository }),
-    sameList,
+  const { listings, libraries } = useLists(host);
+  const { readChanged, forgetContents, closeLibraryFiles, ...tabs } = useTabs(
+    host,
+    shown,
   );
-  const libraries = useFolders(
-    (repository) => host.request("libraries.list", { repository }),
-    sameLibraries,
-  );
-  const { readChanged, forgetContents, ...tabs } = useTabs(host, shown);
 
   function followChange(change: Payload<"files.changed">): void {
     const { repository, paths } = change;
@@ -59,13 +55,31 @@ export function useOpenFiles(
     const { repository, error } = end;
     listings.list(repository, async () => ({ ok: false, error }));
   }
-  useHostEvents(host, followChange, showUnwatched);
 
   function listAndRead(repository: string): void {
     listings.list(repository);
     libraries.listIfOpen(repository);
     readChanged({ repository, paths: [""] });
   }
+
+  /** For a repository whose folder or trust can be another one now. */
+  function relist(repository: string): void {
+    libraries.dropAnswer(repository);
+    if (listings.answers.has(repository)) listAndRead(repository);
+  }
+
+  function followWorkspaces(change: Payload<"workspace.changed">): void {
+    for (const repository of change.unlinked) {
+      listings.forget(repository);
+      libraries.forget(repository);
+      forgetContents(repository);
+    }
+    for (const repository of change.located) {
+      relist(repository);
+      closeLibraryFiles(repository);
+    }
+  }
+  useHostEvents(host, followChange, showUnwatched, followWorkspaces);
 
   return {
     ...tabs,
@@ -79,31 +93,36 @@ export function useOpenFiles(
       listings.toggle(repository);
     },
     refresh: listAndRead,
-    /** For a repository whose folder or trust can be another one now. */
-    relist(repository: string): void {
-      libraries.dropAnswer(repository);
-      if (listings.answers.has(repository)) listAndRead(repository);
-    },
-    /** For a repository that was unlinked. */
-    forget(repository: string): void {
-      listings.forget(repository);
-      libraries.forget(repository);
-      forgetContents(repository);
-    },
+    relist,
   };
+}
+
+function useLists(host: Host) {
+  const listings = useFolders(
+    (repository) => host.request("files.list", { repository }),
+    sameList,
+  );
+  const libraries = useFolders(
+    (repository) => host.request("libraries.list", { repository }),
+    sameLibraries,
+  );
+  return { listings, libraries };
 }
 
 function useHostEvents(
   host: Host,
   followChange: (change: Payload<"files.changed">) => void,
   showUnwatched: (end: Payload<"files.unwatched">) => void,
+  followWorkspaces: (change: Payload<"workspace.changed">) => void,
 ): void {
   const onChanged = useEffectEvent(followChange);
   const onUnwatched = useEffectEvent(showUnwatched);
+  const onWorkspaces = useEffectEvent(followWorkspaces);
   useEffect(() => {
     const stops = [
       host.on("files.changed", (change) => onChanged(change)),
       host.on("files.unwatched", (end) => onUnwatched(end)),
+      host.on("workspace.changed", (change) => onWorkspaces(change)),
     ];
     return () => {
       for (const stop of stops) stop();

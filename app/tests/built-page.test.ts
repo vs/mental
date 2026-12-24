@@ -13,9 +13,9 @@ async function filesOf(folder: string, extension: string): Promise<string> {
 }
 
 const kebabCase = (name: string) =>
-  name.replaceAll(/\B[A-Z]/g, (letter) => `-${letter}`).toLowerCase();
+  name.replaceAll(/\B[A-Z0-9]/g, (start) => `-${start}`).toLowerCase();
 
-test("the built page holds the icons it uses, and no other", async () => {
+test("the built pages hold the icons they use, and no other", async () => {
   const imports = (await filesOf(join(app, "ui"), ".tsx")).matchAll(
     /import \{([^}]*)\} from "lucide-react"/g,
   );
@@ -30,7 +30,7 @@ test("the built page holds the icons it uses, and no other", async () => {
   );
 });
 
-test("the built page brings no font of its own", async () => {
+test("the built pages bring no font of their own", async () => {
   const kinds = (await readdir(assets)).map((name) => extname(name));
   expect(new Set(kinds)).toEqual(new Set([".js", ".css"]));
   expect(await filesOf(assets, ".css")).not.toContain("@font-face");
