@@ -196,12 +196,18 @@ async function libraryRoot(
   });
 }
 
-/** The identities of the home folder and of every folder that holds it. */
+/**
+ * The identities of the home folder and of every folder that holds it: the one
+ * that HOME names, and the account's, since HOME can be empty or lead nowhere.
+ */
 async function foldersAroundHome(): Promise<Set<string | undefined>> {
-  // It is what HOME says, which can be empty.
-  const named = isAbsolute(homedir()) ? homedir() : userInfo().homedir;
-  const home = (await canonicalPath(named)) ?? named;
-  const folders = [home, join(DATA_VOLUME, home)].flatMap(withFoldersAbove);
+  const named = [homedir(), userInfo().homedir].filter(isAbsolute);
+  const homes = await Promise.all(
+    named.map(async (home) => (await canonicalPath(home)) ?? home),
+  );
+  const folders = homes
+    .flatMap((home) => [home, join(DATA_VOLUME, home)])
+    .flatMap(withFoldersAbove);
   return new Set(await Promise.all(folders.map(identityOf)));
 }
 

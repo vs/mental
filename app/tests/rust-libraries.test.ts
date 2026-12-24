@@ -722,7 +722,7 @@ test("a link can't pass the home folder off as a library", async () => {
   }
 });
 
-test.each(["", "users/me"])(
+test.each(["", "users/me", "/no/such/home", tmpdir()])(
   "with HOME set to %j, the account's home folder is no library",
   async (value) => {
     const homedir = await homeAt(join(fixture.root, "users/me"));
