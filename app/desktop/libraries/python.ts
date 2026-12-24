@@ -1,4 +1,4 @@
-import { readdir, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import { join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -50,15 +50,7 @@ export async function pythonLibraries(folder: string): Promise<Libraries> {
   const project = await pythonProject(folder, reader);
   const { root, environment } = project;
   const venv = join(root, ".venv");
-  if (!environment) {
-    return {
-      found: [],
-      problem: {
-        message: `There is no working Python environment at ${venv}, so the libraries can't be listed. Move away what is there, if anything, and run uv sync in ${folder}.`,
-        command: "uv sync",
-      },
-    };
-  }
+  if (!environment) return { found: [], problem: await whyNone(venv) };
   const { sitePackages, version, standardLibrary } = environment;
   const installed = await installedIn(sitePackages, reader);
   const found = await listed(installed, project, sitePackages);
@@ -66,7 +58,7 @@ export async function pythonLibraries(folder: string): Promise<Libraries> {
     return {
       found,
       problem: {
-        message: `The Python that made ${venv} is gone or has no standard library, so that isn't listed. Run uv sync in ${folder}.`,
+        message: `The Python that made ${venv} is gone, so its standard library isn't listed. Run uv sync.`,
         command: "uv sync",
       },
     };
@@ -81,6 +73,26 @@ export async function pythonLibraries(folder: string): Promise<Libraries> {
     localPath: null,
   });
   return { found, problem: null };
+}
+
+async function whyNone(venv: string): Promise<Libraries["problem"]> {
+  if (!(await unlessMissing(venv, lstat(venv)))) {
+    return {
+      message: `There is no Python environment at ${venv}. Run uv sync to make it.`,
+      command: "uv sync",
+    };
+  }
+  const names = await namesIn(join(venv, "lib"));
+  if (names.some((name) => name.startsWith("pypy"))) {
+    return {
+      message: `The app lists the libraries of CPython environments only, and ${venv} is one of PyPy.`,
+      command: null,
+    };
+  }
+  return {
+    message: `The Python environment at ${venv} is broken. Move it away, then run uv sync.`,
+    command: "uv sync",
+  };
 }
 
 /** As PyPI compares names. */

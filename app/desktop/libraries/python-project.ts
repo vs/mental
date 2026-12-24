@@ -1,6 +1,7 @@
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { canonicalPath, namesIn, type Reader } from "./reading.ts";
+import { type Environment, environmentIn } from "./python-environment.ts";
+import type { Reader } from "./reading.ts";
 
 const requirements = z.array(z.string()).default([]);
 
@@ -70,14 +71,6 @@ export interface PythonProject {
   environment: Environment | undefined;
 }
 
-interface Environment {
-  sitePackages: string;
-  /** Such as `3.13`. */
-  version: string;
-  /** `undefined` when the interpreter that made the environment is gone. */
-  standardLibrary: string | undefined;
-}
-
 export async function pythonProject(
   folder: string,
   reader: Reader,
@@ -95,7 +88,7 @@ export async function pythonProject(
         return local === undefined ? [] : [[each.name, local]];
       }),
     ),
-    environment: await environmentIn(join(root, ".venv"), reader),
+    environment: await environmentIn(join(root, ".venv"), folder, reader),
   };
 }
 
@@ -161,47 +154,4 @@ function declaredNames(file: Pyproject | undefined): string[] {
 
 function requiredName(written: string): string {
   return written.trim().replace(/[^\w.-].*/s, "");
-}
-
-async function environmentIn(
-  venv: string,
-  reader: Reader,
-): Promise<Environment | undefined> {
-  const config = await reader.text(join(venv, "pyvenv.cfg"));
-  const python = (await namesIn(join(venv, "lib")))
-    .filter((name) => /^python3\.\d+t?$/.test(name))
-    .sort((one, other) => one.localeCompare(other, "en", { numeric: true }))
-    .at(-1);
-  if (config === undefined || python === undefined) return undefined;
-  const sitePackages = await canonicalPath(
-    join(venv, "lib", python, "site-packages"),
-  );
-  if (sitePackages === undefined) return undefined;
-  return {
-    sitePackages,
-    version: python.slice("python".length),
-    standardLibrary: await standardLibraryOf(homeIn(config), python),
-  };
-}
-
-function homeIn(config: string): string {
-  const line = config.split("\n").find((each) => /^\s*home\s*=/i.test(each));
-  return line ? line.slice(line.indexOf("=") + 1).trim() : "";
-}
-
-/**
- * The folder an interpreter runs from. Homebrew's `home` holds a link to the
- * interpreter, and a `lib` beside it without the standard library.
- */
-async function standardLibraryOf(
-  home: string,
-  python: string,
-): Promise<string | undefined> {
-  if (!isAbsolute(home)) return undefined;
-  const program = await canonicalPath(join(home, python));
-  if (program === undefined) return undefined;
-  const folder = await canonicalPath(join(dirname(program), "../lib", python));
-  if (folder === undefined) return undefined;
-  const names = await namesIn(folder);
-  return names.includes("os.py") ? folder : undefined;
 }

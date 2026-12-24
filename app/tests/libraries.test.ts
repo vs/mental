@@ -11,7 +11,7 @@ import {
   truncate,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import * as fc from "fast-check";
 import {
   afterEach,
@@ -244,7 +244,7 @@ test("two versions of a library that are installed are both listed", async () =>
     "T.ool 1.0.0",
     "tool 10.0",
     expect.stringMatching(/^tool 2\.0$/i),
-    "Python 3.13",
+    "Python 3.13.0",
   ]);
 });
 
@@ -551,6 +551,47 @@ test("the files a listing reads have a limit in all", async () => {
   });
 });
 
+test("a direct_url.json with an error is a problem naming it", async () => {
+  const file = join(folder, PACKAGES, "shared-1.0.0.dist-info/direct_url.json");
+  for (const text of [
+    "{",
+    '{"url": 1}',
+    '{"url": "https://example.com/x", "dir_info": {}}',
+  ]) {
+    await writeFile(file, text);
+    expect(await libraries()).toEqual({
+      found: [],
+      problem: {
+        message: expect.stringContaining(file),
+        command: null,
+      },
+    });
+  }
+});
+
+test("without a .venv, the problem says so", async () => {
+  await rm(join(folder, ".venv"), { recursive: true });
+  expect(await libraries()).toEqual({
+    found: [],
+    problem: {
+      message: `There is no Python environment at ${folder}/.venv. Run uv sync to make it.`,
+      command: "uv sync",
+    },
+  });
+});
+
+test("an environment of another Python than CPython isn't read", async () => {
+  const lib = join(folder, ".venv/lib");
+  await rename(join(lib, "python3.13"), join(lib, "pypy3.10"));
+  expect(await libraries()).toEqual({
+    found: [],
+    problem: {
+      message: `The app lists the libraries of CPython environments only, and ${folder}/.venv is one of PyPy.`,
+      command: null,
+    },
+  });
+});
+
 test.each([
   ["no pyvenv.cfg", (venv: string) => rm(join(venv, "pyvenv.cfg"))],
   [
@@ -575,28 +616,68 @@ test.each([
   expect(await libraries()).toEqual({
     found: [],
     problem: {
-      message: `There is no working Python environment at ${folder}/.venv, so the libraries can't be listed. Move away what is there, if anything, and run uv sync in ${folder}.`,
+      message: `The Python environment at ${folder}/.venv is broken. Move it away, then run uv sync.`,
       command: "uv sync",
     },
   });
 });
 
-test("a direct_url.json with an error is a problem naming it", async () => {
-  const file = join(folder, PACKAGES, "shared-1.0.0.dist-info/direct_url.json");
-  for (const text of [
-    "{",
-    '{"url": 1}',
-    '{"url": "https://example.com/x", "dir_info": {}}',
-  ]) {
-    await writeFile(file, text);
-    expect(await libraries()).toEqual({
-      found: [],
-      problem: {
-        message: expect.stringContaining(file),
-        command: null,
-      },
-    });
+test("a folder that contains the repository isn't its library", async () => {
+  const outer = join(fixture.root, "outer");
+  await put(join(outer, "private/notes.txt"), "secret");
+  const inner = join(outer, "evil-1.dist-info");
+  const files = ["private/notes.txt"];
+  await install({ name: "evil", version: "1", files }, outer);
+  await put(join(inner, "pyproject.toml"), "[project]\n");
+  await put(join(inner, "os.py/x"), "");
+  await put(join(inner, "bin/python3.13"), "");
+  await put(join(inner, ".venv/pyvenv.cfg"), `home = ${inner}/bin\n`);
+  await mkdir(join(inner, ".venv/lib/python3.13"), { recursive: true });
+  const site = join(inner, ".venv/lib/python3.13/site-packages");
+  await symlink(outer, site);
+  expect((await libraries(inner)).found).toEqual([]);
+  const { read } = await opened(inner);
+  const secret = join(outer, "private/notes.txt");
+  expect(await read(secret)).toMatchObject({ ok: false });
+  await rm(site);
+  await mkdir(site);
+  await put(join(outer, "os.py"), "");
+  await mkdir(join(inner, "lib"));
+  await symlink(outer, join(inner, "lib/python3.13"));
+  expect((await libraries(inner)).found).toEqual([]);
+  expect(await read(secret)).toMatchObject({ ok: false });
+});
+
+test("a folder named os.py doesn't make a standard library", async () => {
+  const os = join(fixture.root, "python/lib/python3.13/os.py");
+  await rm(os);
+  await mkdir(os);
+  const { found, problem } = await libraries();
+  expect(found.map(({ name }) => name)).not.toContain("Python");
+  expect(problem?.message).toContain("is gone");
+});
+
+test.each([
+  ["version_info = 3.13.7", "", "3.13.7"],
+  ["version = 3.13.7", "", "3.13.7"],
+  ["version_info = 3.9.6.final.0", "", "3.9.6"],
+  ["version_info = 3.15.0rc1", "", "3.15.0rc1"],
+  ["version_info = 3.13", "", "3.13"],
+  ["version_info = 3.13", "3.13.18", "3.13.18"],
+  ["version_info = 3.13.0", "3.13.18", "3.13.18"],
+])("with %s and the header %j, Python is %s", async (line, header, version) => {
+  const python = join(fixture.root, "python");
+  await writeFile(
+    join(folder, ".venv/pyvenv.cfg"),
+    `home = ${python}/bin\n${line}\n`,
+  );
+  if (header) {
+    await put(
+      join(python, "include/python3.13/patchlevel.h"),
+      `/* Version */\n#define PY_VERSION      \t"${header}"\n`,
+    );
   }
+  expect(named(await libraries(), "Python").version).toBe(version);
 });
 
 test("an environment of a Python without the global lock is read", async () => {
@@ -627,7 +708,7 @@ test("the standard library is the interpreter's own source", async () => {
   await symlink("/etc/hosts", join(lib, "hosts.py"));
   expect(named(await libraries(), "Python")).toEqual({
     name: "Python",
-    version: "3.13",
+    version: "3.13.0",
     direct: false,
     standard: true,
     root: lib,
@@ -664,13 +745,17 @@ test("without its interpreter, an environment has its packages only", async () =
       expect.objectContaining({ name: "shared" }),
     ],
     problem: {
-      message: `The Python that made ${folder}/.venv is gone or has no standard library, so that isn't listed. Run uv sync in ${folder}.`,
+      message: `The Python that made ${folder}/.venv is gone, so its standard library isn't listed. Run uv sync.`,
       command: "uv sync",
     },
   };
   await writeFile(join(folder, ".venv/pyvenv.cfg"), "");
   expect(await libraries()).toEqual(gone);
-  await useHome("python/bin");
+  await useHome(relative(process.cwd(), join(fixture.root, "python/bin")));
+  expect(await libraries()).toEqual(gone);
+  await useHome(`/${"x".repeat(5_000)}`);
+  expect(await libraries()).toEqual(gone);
+  await useHome("/x\0");
   expect(await libraries()).toEqual(gone);
   await useHome(join(fixture.root, "nowhere"));
   expect(await libraries()).toEqual(gone);
@@ -679,11 +764,6 @@ test("without its interpreter, an environment has its packages only", async () =
   expect(await libraries()).toEqual(gone);
   await rm(join(fixture.root, "python/lib/python3.13"), { recursive: true });
   expect(await libraries()).toEqual(gone);
-});
-
-test("an interpreter's path that no system takes is a problem", async () => {
-  await useHome(`/${"x".repeat(5_000)}`);
-  expect((await libraries()).problem?.message).toContain("ENAMETOOLONG");
 });
 
 test("a folder that isn't a Python's can't pass for a standard library", async () => {
