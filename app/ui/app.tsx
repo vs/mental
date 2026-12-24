@@ -1,7 +1,5 @@
-import { RiFolderAddLine } from "@remixicon/react";
 import {
   type Ref,
-  type RefObject,
   type SubmitEvent,
   useCallback,
   useEffect,
@@ -16,24 +14,32 @@ import type {
   RequestName,
   Result,
 } from "../host/contract.ts";
+import { useRestoreLostFocusAfter } from "./lost-focus.ts";
+import { useOpenFiles } from "./open-files.ts";
 import { Sidebar } from "./sidebar.tsx";
+import { OpenTabs } from "./tabs.tsx";
 
 export function App({ host }: { host: Host }) {
-  const { listed, failures, unread, busy, ask, retry } = useWorkspaces(host);
+  const { listed, found, problems, busy, ask, retry } = useWorkspaces(host);
   const [chosen, setChosen] = useState<string>();
   const [naming, setNaming] = useState(false);
   const repositories = useRef<HTMLUListElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
   useRestoreLostFocusAfter(busy, repositories, nameField);
   useRestoreLostFocusAfter(naming, repositories, nameField);
-  const { found, problems } = listed ?? { found: [], problems: [] };
   const workspace = found.find(({ id }) => id === chosen) ?? found[0];
+  const files = useOpenFiles(host, workspace);
 
   async function create(name: string) {
     const created = await ask("workspace.create", { name });
     if (!created?.ok) return;
     setChosen(created.value.id);
     setNaming(false);
+  }
+
+  async function locate(repository: string) {
+    await ask("workspace.locate", { repository });
+    files.refresh(repository);
   }
 
   return (
@@ -46,26 +52,21 @@ export function App({ host }: { host: Host }) {
           onChoose={setChosen}
           repositoriesRef={repositories}
           onNew={() => setNaming(true)}
-          onLocate={(repository) => ask("workspace.locate", { repository })}
+          naming={naming}
+          files={files}
+          onLink={() => ask("workspace.link", { workspace: workspace.id })}
+          onLocate={locate}
           onUnlink={(repository) => ask("workspace.unlink", { repository })}
         />
       )}
       <main>
-        <Problems problems={[...problems, ...failures]} />
-        {unread && (
-          <button type="button" onClick={retry}>
-            Try again
-          </button>
-        )}
+        <Problems problems={problems} onRetry={retry} />
         {workspace && !naming && (
-          <button
-            type="button"
-            className="primary"
-            onClick={() => ask("workspace.link", { workspace: workspace.id })}
-          >
-            <RiFolderAddLine size={16} aria-hidden />
-            Link a folder
-          </button>
+          <OpenTabs
+            files={files}
+            repositories={workspace.repositories}
+            focusAfterLast={repositories}
+          />
         )}
         {listed && (naming || !workspace) && (
           <NewWorkspace
@@ -117,42 +118,38 @@ function useWorkspaces(host: Host) {
     });
   }
 
-  const failures = [refusal, unread].filter((each) => each !== undefined);
   return {
-    listed,
-    failures,
-    unread,
+    listed: listed !== undefined,
+    found: listed?.found ?? [],
+    problems: [...(listed?.problems ?? []), refusal, unread].filter(
+      (each) => each !== undefined,
+    ),
     busy,
     ask,
-    retry: () => runUnlessBusy(list),
+    retry: unread && (() => runUnlessBusy(list)),
   };
 }
 
-function useRestoreLostFocusAfter(
-  active: boolean,
-  repositories: RefObject<HTMLElement | null>,
-  nameField: RefObject<HTMLElement | null>,
-): void {
-  useEffect(() => {
-    if (!active) return;
-    return () => {
-      const focusLost = document.activeElement === document.body;
-      if (!focusLost) return;
-      (repositories.current ?? nameField.current)?.focus();
-    };
-  }, [active, repositories, nameField]);
-}
-
-function Problems({ problems }: { problems: HostError[] }) {
-  const messages = new Set(problems.map(({ message }) => message));
+function Problems(props: {
+  problems: HostError[];
+  onRetry: (() => void) | undefined;
+}) {
+  const messages = new Set(props.problems.map(({ message }) => message));
   return (
-    <div role="alert">
-      {[...messages].map((message) => (
-        <p key={message} className="problem">
-          {message}
-        </p>
-      ))}
-    </div>
+    <>
+      <div role="alert">
+        {[...messages].map((message) => (
+          <p key={message} className="problem">
+            {message}
+          </p>
+        ))}
+      </div>
+      {props.onRetry && (
+        <button type="button" onClick={props.onRetry}>
+          Try again
+        </button>
+      )}
+    </>
   );
 }
 

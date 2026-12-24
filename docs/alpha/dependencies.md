@@ -103,3 +103,10 @@ Log every dependency added, with the reason.
 | @vitejs/plugin-react | app (dev) | React in the interface's tests and the page's build; version 6.4.0 | 2026-12-24 |
 | playwright | app (dev) | Drives the app's window and the interface's headless browser in tests; version 1.66.1 | 2026-12-24 |
 | @vitest/browser-playwright | app (dev) | Runs the interface's tests in that browser; version 5.1.2 | 2026-12-24 |
+| @codemirror/state | app | The text, selection and changes of the source view; version 6.7.6, which pulls in `@marijn/find-cluster-break` | 2026-12-24 |
+| @codemirror/view | app | Shows a file's source with line numbers, drawing only the lines in sight; version 6.44.4, which pulls in `crelt`, `style-mod` and `w3c-keyname` | 2026-12-24 |
+| @codemirror/language | app | Colors the source from its syntax tree; version 6.13.1, which pulls in `@codemirror/streamparser`, `@lezer/common`, `@lezer/lr` and `style-mod` | 2026-12-24 |
+| @codemirror/search | app | Find in the file shown; version 6.7.3, which pulls in `crelt` | 2026-12-24 |
+| @codemirror/lang-python | app | Python's grammar for the source view; version 6.2.1, which pulls in `@codemirror/autocomplete`, `@lezer/common` and `@lezer/python` | 2026-12-24 |
+| @codemirror/lang-rust | app | Rust's grammar for the source view; version 6.0.2, which pulls in `@lezer/rust` | 2026-12-24 |
+| @lezer/highlight | app | Names the parts of a syntax tree that the design language's colors go to; version 1.2.5, which pulls in `@lezer/common` | 2026-12-24 |

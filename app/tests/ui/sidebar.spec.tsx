@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { expect, onTestFinished, test } from "vitest";
+import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type {
   Host,
@@ -17,6 +17,7 @@ import {
   services,
   shared,
 } from "../support/recorded-host.ts";
+import { showIn, textsInSight } from "../support/contrast.ts";
 import { show } from "../support/show.ts";
 import "../../ui/theme.css";
 
@@ -322,10 +323,7 @@ test("a request keeps the focus, and no other is sent meanwhile", async () => {
 });
 
 test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
-  document.documentElement.style.colorScheme = scheme;
-  onTestFinished(() => {
-    document.documentElement.style.colorScheme = "";
-  });
+  showIn(scheme);
   showApp([services], {
     "workspace.link": () => ({ ok: false, error: refused }),
   });
@@ -333,35 +331,7 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
   await expect.element(page.getByText(refused.message)).toBeVisible();
   await button("New workspace").click();
   await expect.element(button("Create workspace")).toBeVisible();
-  const texts = [...document.querySelectorAll<HTMLElement>("body *")].filter(
-    ({ childNodes }) =>
-      [...childNodes].some(
-        (node) => node instanceof Text && node.data.trim() !== "",
-      ),
-  );
-  const faint = texts
-    .map((element) => [element.textContent, wcagContrast(element)] as const)
-    .filter(([, ratio]) => ratio < 4.5);
+  const texts = textsInSight();
   expect(texts.length).toBeGreaterThan(8);
-  expect(faint).toEqual([]);
+  expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
 });
-
-function wcagContrast(element: HTMLElement): number {
-  let behind: Element | null = element;
-  while (behind && getComputedStyle(behind).backgroundColor.endsWith(", 0)")) {
-    behind = behind.parentElement;
-  }
-  const [dark, light] = [
-    luminance(getComputedStyle(element).color),
-    luminance(getComputedStyle(behind ?? element).backgroundColor),
-  ].sort((one, other) => one - other) as [number, number];
-  return (light + 0.05) / (dark + 0.05);
-}
-
-function luminance(color: string): number {
-  const [red, green, blue] = (color.match(/\d+/g) ?? []).map((part) => {
-    const value = Number(part) / 255;
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  }) as [number, number, number];
-  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-}

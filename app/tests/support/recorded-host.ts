@@ -1,6 +1,8 @@
 import type {
+  EventName,
   Host,
   Params,
+  Payload,
   Reply,
   Repository,
   RequestName,
@@ -66,13 +68,27 @@ export const recorded: Answers = {
   }),
 };
 
+export interface RecordedHost extends Host {
+  /** Sends an event to the page. */
+  tell<E extends EventName>(event: E, payload: Payload<E>): void;
+}
+
 /**
- * A host with no desktop part behind it, which sends no events. Its answers are
- * copies, as they are between the desktop part and the page.
+ * A host with no desktop part behind it. Its answers and events are copies, as
+ * they are between the desktop part and the page.
  */
-export function recordedHost(answers: Answers): Host {
+export function recordedHost(answers: Answers): RecordedHost {
+  const events = new EventTarget();
   return {
     request: async (name, params) => structuredClone(answers[name](params)),
-    on: () => () => {},
+    on: (event, listener) => {
+      const hear = (told: Event) => listener((told as CustomEvent).detail);
+      events.addEventListener(event, hear);
+      return () => events.removeEventListener(event, hear);
+    },
+    tell: (event, payload) => {
+      const detail = structuredClone(payload);
+      events.dispatchEvent(new CustomEvent(event, { detail }));
+    },
   };
 }

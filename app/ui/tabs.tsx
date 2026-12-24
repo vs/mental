@@ -1,0 +1,176 @@
+import { RiCloseLine } from "@remixicon/react";
+import { type KeyboardEvent, type RefObject, useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
+import type { Repository } from "../host/contract.ts";
+import { useRestoreLostFocusAfter } from "./lost-focus.ts";
+import type { OpenFiles } from "./open-files.ts";
+import { SourceView, type Spot } from "./source.tsx";
+import { fileName, type Tab } from "./state/tabs.ts";
+
+const START: Spot = { line: 0, column: 0, scrollTop: 0 };
+const PANEL_ID = "open-file";
+
+/** The open files: a tab for each, and the text of the one selected. */
+export function OpenTabs(props: {
+  files: OpenFiles;
+  repositories: Repository[];
+  focusAfterLast: RefObject<HTMLElement | null>;
+}) {
+  const { files, repositories, focusAfterLast } = props;
+  const { tabs, selected } = files.tabs;
+  const handle = useRef<HTMLDivElement>(null);
+  const shown = tabs.find(({ id }) => id === selected);
+  useEffect(() => {
+    if (selected) handle.current?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+  if (!shown) return <p className="nothing-open">No file is open</p>;
+
+  function close(tab: Tab) {
+    flushSync(() => files.close(tab));
+    (handle.current ?? focusAfterLast.current)?.focus();
+  }
+
+  return (
+    <div className="open-files">
+      <div role="tablist" aria-label="Open files" className="tabs">
+        {tabs.map((tab) => (
+          <TabHandle
+            key={tab.id}
+            handleRef={tab === shown ? handle : undefined}
+            tab={tab}
+            detail={detailOf(tab, tabs, repositories)}
+            deleted={files.contents.get(tab.id)?.value?.kind === "deleted"}
+            selected={tab === shown}
+            onSelect={() => files.openTemporary(tab)}
+            onKeep={() => files.openLasting(tab)}
+            onClose={() => close(tab)}
+          />
+        ))}
+      </div>
+      <FilePanel key={shown.id} tab={shown} files={files} />
+    </div>
+  );
+}
+
+function TabHandle(props: {
+  handleRef: RefObject<HTMLDivElement | null> | undefined;
+  tab: Tab;
+  detail: string | undefined;
+  deleted: boolean;
+  selected: boolean;
+  onSelect: () => void;
+  onKeep: () => void;
+  onClose: () => void;
+}) {
+  const { tab, detail, deleted, selected, onSelect, onKeep, onClose } = props;
+  const name = fileName(tab.path);
+
+  function press(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === "Enter") onKeep();
+    else if (event.key === "Delete") onClose();
+    else focusTabAfter(event);
+  }
+
+  return (
+    <div role="presentation" className={selected ? "tab selected" : "tab"}>
+      <div
+        ref={props.handleRef}
+        role="tab"
+        id={selected ? `${PANEL_ID}-tab` : undefined}
+        aria-selected={selected}
+        aria-controls={selected ? PANEL_ID : undefined}
+        tabIndex={selected ? 0 : -1}
+        className={tab.lasting ? undefined : "temporary"}
+        title={tab.path}
+        onFocus={onSelect}
+        onClick={onSelect}
+        onDoubleClick={onKeep}
+        onKeyDown={press}
+      >
+        <span className={deleted ? "deleted" : undefined}>{name}</span>
+        {detail && <span className="tab-detail"> {detail}</span>}
+        {deleted && <span className="tab-detail"> deleted</span>}
+      </div>
+      <button
+        type="button"
+        className="tab-close"
+        tabIndex={-1}
+        aria-label={`Close ${name}`}
+        onClick={onClose}
+      >
+        <RiCloseLine size={14} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+function focusTabAfter(event: KeyboardEvent<HTMLElement>): void {
+  const list = event.currentTarget.closest("[role=tablist]") as HTMLElement;
+  const tabs = [...list.querySelectorAll<HTMLElement>("[role=tab]")];
+  const from = tabs.indexOf(event.currentTarget);
+  const target = {
+    ArrowLeft: tabs.at(from - 1),
+    ArrowRight: tabs[(from + 1) % tabs.length],
+    Home: tabs[0],
+    End: tabs.at(-1),
+  }[event.key];
+  if (!target) return;
+  event.preventDefault();
+  target.focus();
+}
+
+/** Tells tabs of the same name apart by their repository and folder. */
+function detailOf(
+  tab: Tab,
+  tabs: Tab[],
+  repositories: Repository[],
+): string | undefined {
+  const name = fileName(tab.path);
+  const alone = tabs.every(
+    (other) => other === tab || fileName(other.path) !== name,
+  );
+  if (alone) return undefined;
+  const repository = repositories.find(({ id }) => id === tab.repository);
+  return `${repository?.name}/${tab.path}`.slice(0, -name.length - 1);
+}
+
+function FilePanel({ tab, files }: { tab: Tab; files: OpenFiles }) {
+  const { contents, spots, read } = files;
+  const answer = contents.get(tab.id);
+  const panel = useRef<HTMLDivElement>(null);
+  const isText = answer?.value?.kind === "text";
+  useRestoreLostFocusAfter(isText, panel);
+  useRestoreLostFocusAfter(answer?.error !== undefined, panel);
+  const spot = () => spots.get(tab.id) ?? START;
+
+  return (
+    <div
+      ref={panel}
+      role="tabpanel"
+      id={PANEL_ID}
+      aria-labelledby={`${PANEL_ID}-tab`}
+      aria-busy={answer === undefined}
+      tabIndex={isText ? -1 : 0}
+      className="file-panel"
+    >
+      {answer?.error && (
+        <div role="alert" className="unread">
+          <p className="problem">{answer.error.message}</p>
+          <button type="button" onClick={() => read(tab)}>
+            Try again
+          </button>
+        </div>
+      )}
+      {answer?.value && (
+        <SourceView
+          content={answer.value}
+          place={{ ...tab, ...spot() }}
+          onCursor={(line, column) =>
+            spots.set(tab.id, { ...spot(), line, column })
+          }
+          onScroll={(scrollTop) => spots.set(tab.id, { ...spot(), scrollTop })}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,12 +1,18 @@
 import {
   RiAddLine,
+  RiFolderAddLine,
   RiFolder3Line,
+  RiFolderOpenLine,
   RiFolderWarningLine,
 } from "@remixicon/react";
-import type { Ref } from "react";
+import { type Ref, useRef } from "react";
 import type { Repository, Workspace } from "../host/contract.ts";
+import { useRestoreLostFocusAfter } from "./lost-focus.ts";
+import type { OpenFiles } from "./open-files.ts";
+import { FileTree } from "./tree.tsx";
 
 interface RepositoryActions {
+  files: OpenFiles;
   onLocate: (repository: string) => void;
   onUnlink: (repository: string) => void;
 }
@@ -16,12 +22,15 @@ interface SidebarProps extends RepositoryActions {
   shown: Workspace;
   onChoose: (workspace: string) => void;
   onNew: () => void;
+  naming: boolean;
+  onLink: () => void;
   repositoriesRef: Ref<HTMLUListElement>;
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { workspaces, shown, onChoose, onNew, repositoriesRef, ...actions } =
+  const { workspaces, shown, onChoose, onNew, repositoriesRef, ...rest } =
     props;
+  const { naming, onLink, ...actions } = rest;
   return (
     <nav className="sidebar">
       <div className="workspace-choice">
@@ -40,6 +49,12 @@ export function Sidebar(props: SidebarProps) {
           <RiAddLine size={16} aria-hidden />
         </button>
       </div>
+      {!naming && (
+        <button type="button" className="primary" onClick={onLink}>
+          <RiFolderAddLine size={16} aria-hidden />
+          Link a folder
+        </button>
+      )}
       <ul aria-label="Repositories" ref={repositoriesRef} tabIndex={-1}>
         {shown.repositories.map((repository) => (
           <RepositoryRow
@@ -54,34 +69,107 @@ export function Sidebar(props: SidebarProps) {
 }
 
 function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
+  const { files } = props;
   const { id, name, path, state } = props.repository;
-  const missing = state === "missing";
-  const Icon = missing ? RiFolderWarningLine : RiFolder3Line;
+  const toggle = useRef<HTMLButtonElement>(null);
+  const unlisted = files.listings.get(id)?.error !== undefined;
+  useRestoreLostFocusAfter(unlisted, toggle);
   return (
-    <li title={path} className={state}>
-      <Icon size={16} aria-hidden />
-      <span className="repository-name">{name}</span>
-      {missing && (
+    <li className={state}>
+      <div className="repository" title={path}>
+        {state === "missing" ? (
+          <>
+            <RiFolderWarningLine size={16} aria-hidden />
+            <span className="repository-name">{name}</span>
+            <button
+              type="button"
+              aria-label={`Locate ${name}`}
+              onClick={() => props.onLocate(id)}
+            >
+              Locate
+            </button>
+          </>
+        ) : (
+          <RepositoryToggle
+            buttonRef={toggle}
+            name={name}
+            open={files.openFolders(id).has("")}
+            onToggle={() => files.toggleRepository(id)}
+          />
+        )}
         <button
           type="button"
-          aria-label={`Locate ${name}`}
-          onClick={() => props.onLocate(id)}
+          aria-label={`Unlink ${name}`}
+          onClick={() => props.onUnlink(id)}
         >
-          Locate
+          Unlink
         </button>
-      )}
-      <button
-        type="button"
-        aria-label={`Unlink ${name}`}
-        onClick={() => props.onUnlink(id)}
-      >
-        Unlink
-      </button>
-      {missing && (
+      </div>
+      {state === "missing" ? (
         <span className="missing-path">
           Missing <code>{path}</code>
         </span>
+      ) : (
+        <RepositoryFiles {...props} />
       )}
     </li>
+  );
+}
+
+function RepositoryToggle(props: {
+  buttonRef: Ref<HTMLButtonElement>;
+  name: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const Icon = props.open ? RiFolderOpenLine : RiFolder3Line;
+  return (
+    <button
+      ref={props.buttonRef}
+      type="button"
+      className="repository-toggle"
+      aria-expanded={props.open}
+      onClick={props.onToggle}
+    >
+      <Icon size={16} aria-hidden />
+      <span className="repository-name">{props.name}</span>
+    </button>
+  );
+}
+
+function RepositoryFiles(props: { files: OpenFiles; repository: Repository }) {
+  const { files, repository } = props;
+  const { id, name } = repository;
+  const listing = files.listings.get(id);
+  const open = files.openFolders(id);
+  const shown = files.tabs.tabs.find(({ id }) => id === files.tabs.selected);
+  const paths = open.has("") ? listing?.value : undefined;
+
+  return (
+    <>
+      {listing?.error && (
+        <div role="alert" className="unlisted">
+          <p>{listing.error.message}</p>
+          <button type="button" onClick={() => files.refresh(id)}>
+            List {name} again
+          </button>
+        </div>
+      )}
+      {open.has("") && !listing && <p className="no-files">Listing files</p>}
+      {paths?.length === 0 && <p className="no-files">No files</p>}
+      {paths && paths.length > 0 && (
+        <FileTree
+          label={`Files of ${name}`}
+          paths={paths}
+          open={open}
+          selected={shown?.repository === id ? shown.path : undefined}
+          onToggle={(folder) => files.toggleFolder(id, folder)}
+          onOpen={(path, lasting) => {
+            const open = lasting ? files.openLasting : files.openTemporary;
+            open({ repository: id, path });
+          }}
+        />
+      )}
+    </>
   );
 }

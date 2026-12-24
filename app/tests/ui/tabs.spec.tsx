@@ -1,0 +1,186 @@
+import { expect, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { App } from "../../ui/app.tsx";
+import {
+  missingSvcLive,
+  recorded,
+  recordedHost,
+  services,
+  shared,
+} from "../support/recorded-host.ts";
+import { show } from "../support/show.ts";
+import {
+  button,
+  panel,
+  row,
+  showFiles,
+  shownTab,
+  tab,
+} from "../support/shown-files.tsx";
+
+const disk = { "a.py": "# a", "b.py": "# b", "c.py": "# c" };
+const tabs = page.getByRole("tab");
+const names = () => tabs.elements().map(({ textContent }) => textContent);
+
+async function openLasting(...paths: string[]) {
+  for (const path of paths) await row(path).dblClick();
+}
+
+test("F4 opens tabs", async () => {
+  await showFiles({ "client.py": "# client", "report.py": "# report" });
+  await row("client.py").click();
+  await row("report.py").click();
+  await expect.element(tabs).toHaveAccessibleName("report.py");
+  await expect.element(panel).toMatchTextContent("# report");
+
+  await row("client.py").dblClick();
+  await row("report.py").click();
+  await expect.poll(names).toEqual(["client.py", "report.py"]);
+  await expect.element(shownTab).toHaveAccessibleName("report.py");
+});
+
+test("a click on a tab shows it, and a double click makes it lasting", async () => {
+  await showFiles(disk);
+  await openLasting("a.py");
+  await row("b.py").click();
+  await tab("a.py").click();
+  await expect.element(panel).toMatchTextContent("# a");
+  await tab("b.py").dblClick();
+  await row("c.py").click();
+  await expect.poll(names).toEqual(["a.py", "b.py", "c.py"]);
+});
+
+test("the tabs are used from the keyboard", async () => {
+  await showFiles(disk);
+  await openLasting("a.py", "b.py");
+  await row("c.py").click();
+  await tab("c.py").click();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(tab("a.py")).toHaveFocus();
+  await expect.element(panel).toMatchTextContent("# a");
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(tab("c.py")).toHaveFocus();
+  await userEvent.keyboard("{Home}{ArrowRight}");
+  await expect.element(tab("b.py")).toHaveFocus();
+  await userEvent.keyboard("{End}{Enter}");
+  await expect.element(tab("c.py")).not.toHaveClass("temporary");
+  await expect.element(tab("a.py")).toHaveAttribute("tabindex", "-1");
+  await userEvent.keyboard("{Delete}");
+  await expect.element(tab("b.py")).toHaveFocus();
+  await userEvent.keyboard("x");
+  expect(names()).toEqual(["a.py", "b.py"]);
+});
+
+test("closing a tab moves the focus to the one shown, or the sidebar", async () => {
+  await showFiles(disk);
+  await openLasting("a.py", "b.py");
+  await button("Close a.py").click();
+  await expect.element(tab("b.py")).toHaveFocus();
+  await button("Close b.py").click();
+  await expect
+    .element(page.getByRole("list", { name: "Repositories" }))
+    .toHaveFocus();
+  await expect.element(page.getByText("No file is open")).toBeVisible();
+});
+
+test("tabs of the same name say where their files are", async () => {
+  await showFiles({ "a/b/c.py": "", "d/c.py": "", "c.py": "", "e.py": "" });
+  await row("a/b").click();
+  await row("d").click();
+  for (const each of row("c.py").elements()) await userEvent.dblClick(each);
+  await openLasting("e.py");
+  await expect
+    .poll(names)
+    .toEqual(["c.py shared/a/b", "c.py shared/d", "c.py shared", "e.py"]);
+});
+
+const present = { ...missingSvcLive, state: "present" as const };
+const both = { ...services, repositories: [shared, present] };
+const tools = {
+  ...services,
+  id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c005",
+  name: "Tools",
+  repositories: [],
+};
+
+test("a path in two repositories opens twice, until one is unlinked", async () => {
+  const found = [both];
+  await showFiles(disk, {
+    "workspace.list": () => ({ ok: true, value: { found, problems: [] } }),
+    "workspace.unlink": () => {
+      found[0] = { ...both, repositories: [present] };
+      return { ok: true, value: undefined };
+    },
+    "files.read": ({ repository }) => ({
+      ok: true,
+      value: { kind: "text", text: `in ${repository}`, highlight: true },
+    }),
+  });
+  await row("a.py").dblClick();
+  await button("svc-live").click();
+  await expect.poll(() => row("a.py").elements()).toHaveLength(2);
+  await row("a.py").last().dblClick();
+  await expect.poll(names).toEqual(["a.py shared", "a.py svc-live"]);
+  await expect.element(panel).toMatchTextContent(`in ${present.id}`);
+  await tabs.first().click();
+  await expect.element(panel).toMatchTextContent(`in ${shared.id}`);
+  await button("Unlink shared").click();
+  await expect.poll(names).toEqual(["a.py"]);
+  await expect.element(panel).toMatchTextContent(`in ${present.id}`);
+});
+
+test("each workspace keeps its own tabs, also while one is named", async () => {
+  await showFiles(disk, {
+    "workspace.list": () => ({
+      ok: true,
+      value: { found: [services, tools], problems: [] },
+    }),
+  });
+  await openLasting("a.py");
+  const choice = page.getByRole("combobox", { name: "Workspace" });
+  await choice.selectOptions("Tools");
+  await expect.element(tabs).not.toBeInTheDocument();
+  await choice.selectOptions("Services");
+  await expect.element(panel).toMatchTextContent("# a");
+  await expect.element(row("a.py")).toBeVisible();
+  await button("New workspace").click();
+  await expect.element(tabs).not.toBeInTheDocument();
+  await button("Cancel").click();
+  await expect.element(panel).toMatchTextContent("# a");
+});
+
+test("an answer that comes after its tab was replaced or closed is left", async () => {
+  const slow = Promise.withResolvers<void>();
+  const { request, on } = recordedHost({
+    ...recorded,
+    "files.list": () => ({ ok: true, value: ["a.py", "b.py"] }),
+    "files.read": ({ path }) => ({
+      ok: true,
+      value: { kind: "text", text: `# ${path}`, highlight: true },
+    }),
+  });
+  const answered: string[] = [];
+  show(
+    <App
+      host={{
+        on,
+        request: async (name, params) => {
+          const path = "path" in params ? params.path : "";
+          if (path === "a.py") await slow.promise;
+          const reply = await request(name, params);
+          answered.push(path);
+          return reply;
+        },
+      }}
+    />,
+  );
+  await button("shared").click();
+  await row("a.py").click();
+  await expect.element(panel).toHaveAttribute("aria-busy", "true");
+  await row("b.py").click();
+  await expect.element(panel).toMatchTextContent("# b.py");
+  slow.resolve();
+  await expect.poll(() => answered).toContain("a.py");
+  await expect.element(panel).toMatchTextContent("# b.py");
+  await expect.poll(names).toEqual(["b.py"]);
+});

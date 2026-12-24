@@ -1,0 +1,50 @@
+import { page } from "vitest/browser";
+import type { FileContent } from "../../host/contract.ts";
+import { App } from "../../ui/app.tsx";
+import {
+  type Answers,
+  type RecordedHost,
+  recorded,
+  recordedHost,
+  shared,
+} from "./recorded-host.ts";
+import { show } from "./show.ts";
+import "../../ui/theme.css";
+
+export type Disk = Record<string, string | FileContent>;
+
+const paths = (disk: Disk) => Object.keys(disk).sort();
+
+/** Shows the app with `shared` open in the sidebar and these files in it. */
+export async function showFiles(
+  disk: Disk,
+  answers: Partial<Answers> = {},
+): Promise<RecordedHost> {
+  const host = recordedHost({
+    ...recorded,
+    "files.list": () => ({ ok: true, value: paths(disk) }),
+    "files.read": ({ path }) => ({ ok: true, value: contentOf(disk[path]) }),
+    ...answers,
+  });
+  show(<App host={host} />);
+  await button("shared").click();
+  return host;
+}
+
+function contentOf(held: string | FileContent = { kind: "deleted" }) {
+  if (typeof held !== "string") return held;
+  return { kind: "text", text: held, highlight: true } as const;
+}
+
+export function tellChanged(host: RecordedHost, ...paths: string[]): void {
+  host.tell("files.changed", { repository: shared.id, paths });
+}
+
+export const row = (name: string) =>
+  page.getByRole("treeitem", { name, exact: true });
+export const tab = (name: string) =>
+  page.getByRole("tab", { name, exact: true });
+export const shownTab = page.getByRole("tab", { selected: true });
+export const panel = page.getByRole("tabpanel");
+export const button = (name: string) =>
+  page.getByRole("button", { name, exact: true });

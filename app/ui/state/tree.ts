@@ -1,0 +1,177 @@
+export interface Row {
+  kind: "folder" | "file";
+  path: string;
+  /** The last part of the path; of a joined folder, all its parts. */
+  name: string;
+  /** 1 for the rows at the repository's root. */
+  level: number;
+  /** The place among the rows in the same folder, from 1. */
+  position: number;
+  size: number;
+  /** Of a file, always false. */
+  open: boolean;
+}
+
+/** A part of the sorted paths: all those below one folder. */
+interface Range {
+  from: number;
+  to: number;
+}
+
+type Open = Pick<ReadonlySet<string>, "has">;
+
+/**
+ * The rows of a repository's tree, without what is inside closed folders. It
+ * reads the paths only where a folder is open, so a large closed tree is cheap.
+ */
+export function treeRows(paths: string[], open: Open): Row[] {
+  const rows: Row[] = [];
+  function add(range: Range, start: number, level: number) {
+    const { folders, files } = entriesIn(paths, range, start);
+    const size = folders.length + files.length;
+    folders.forEach(({ path, ...below }, index) => {
+      const row: Row = {
+        kind: "folder",
+        path,
+        name: path.slice(start),
+        level,
+        position: index + 1,
+        size,
+        open: open.has(path),
+      };
+      rows.push(row);
+      if (row.open) add(below, path.length + 1, level + 1);
+    });
+    files.forEach((path, index) => {
+      rows.push({
+        kind: "file",
+        path,
+        name: path.slice(start),
+        level,
+        position: folders.length + index + 1,
+        size,
+        open: false,
+      });
+    });
+  }
+  add({ from: 0, to: paths.length }, 0, 1);
+  return rows;
+}
+
+function entriesIn(paths: string[], { from, to }: Range, start: number) {
+  const folders: (Range & { path: string })[] = [];
+  const files: string[] = [];
+  let index = from;
+  while (index < to) {
+    const path = pathAt(paths, index);
+    const slash = path.indexOf("/", start);
+    if (slash === -1) {
+      files.push(path);
+      index++;
+    } else {
+      const end = endOfFolder(paths, path.slice(0, slash + 1), index, to);
+      const deepest = sharedFolder(path, pathAt(paths, end - 1));
+      folders.push({ path: deepest, from: index, to: end });
+      index = end;
+    }
+  }
+  return { folders, files };
+}
+
+/** The paths are sorted, so those below one folder follow each other. */
+function endOfFolder(
+  paths: string[],
+  prefix: string,
+  from: number,
+  to: number,
+): number {
+  let inside = from;
+  let outside = to;
+  while (outside - inside > 1) {
+    const middle = Math.floor((inside + outside) / 2);
+    if (pathAt(paths, middle).startsWith(prefix)) inside = middle;
+    else outside = middle;
+  }
+  return outside;
+}
+
+/** The deepest folder that holds both files, and so all those between them. */
+function sharedFolder(first: string, last: string): string {
+  let shared = 0;
+  for (
+    let slash = first.indexOf("/");
+    slash !== -1 && last.startsWith(first.slice(0, slash + 1));
+    slash = first.indexOf("/", slash + 1)
+  ) {
+    shared = slash;
+  }
+  return first.slice(0, shared);
+}
+
+/** Its callers keep `index` below the number of paths. */
+function pathAt(paths: string[], index: number): string {
+  return paths[index] as string;
+}
+
+/**
+ * Opens or closes a folder, and with a joined one all that it joins: they stay
+ * open when a new file splits them.
+ */
+export function toggled(
+  open: ReadonlySet<string>,
+  row: Pick<Row, "path" | "name" | "open">,
+): Set<string> {
+  const above = row.path.slice(0, row.path.length - row.name.length);
+  const parts = row.name.split("/");
+  const after = new Set(open);
+  for (const count of parts.keys()) {
+    const joined = above + parts.slice(0, count + 1).join("/");
+    if (row.open) after.delete(joined);
+    else after.add(joined);
+  }
+  return after;
+}
+
+/** The row a key moves to, or `undefined` for a key that doesn't move. */
+export function rowAfterKey(
+  rows: Row[],
+  from: number,
+  key: string,
+): number | undefined {
+  const last = rows.length - 1;
+  const row = rows[from] as Row;
+  switch (key) {
+    case "ArrowDown":
+      return Math.min(from + 1, last);
+    case "ArrowUp":
+      return Math.max(from - 1, 0);
+    case "Home":
+      return 0;
+    case "End":
+      return last;
+    case "ArrowRight":
+      return row.open ? from + 1 : from;
+    case "ArrowLeft":
+      return row.level === 1 ? from : folderAround(rows, from, row);
+    default:
+      return key.length === 1 ? rowStarting(rows, from, key) : undefined;
+  }
+}
+
+function folderAround(rows: Row[], from: number, row: Row): number {
+  return rows.findLastIndex(
+    ({ level }, index) => index < from && level < row.level,
+  );
+}
+
+function rowStarting(
+  rows: Row[],
+  from: number,
+  letter: string,
+): number | undefined {
+  const starts = ({ name }: Row) =>
+    name.toLowerCase().startsWith(letter.toLowerCase());
+  const next = rows.findIndex((row, index) => index > from && starts(row));
+  const found = next === -1 ? rows.findIndex(starts) : next;
+  return found === -1 ? undefined : found;
+}

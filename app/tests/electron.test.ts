@@ -81,6 +81,14 @@ test("the page lists, reads and follows files through the bridge", async () => {
     ok: true,
     value: { kind: "text", text: "changed\n", highlight: true },
   });
+
+  await page.getByRole("button", { name: "shared", exact: true }).click();
+  await page.getByRole("treeitem", { name: "uv.lock" }).click();
+  await page.locator(".cm-line", { hasText: "changed" }).waitFor();
+  const layout = await page
+    .locator(".cm-scroller")
+    .evaluate((scroller) => getComputedStyle(scroller).display);
+  expect(layout, "the page's policy allows the source's styles").toBe("flex");
 }, 30_000);
 
 test("a second copy on the same data ends, and the first stays", async () => {
