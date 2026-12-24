@@ -11,6 +11,9 @@ const GENERATED_FOLDERS = [".venv", "target", "node_modules"];
 /** Parts of a path that no file of a repository has. */
 const REFUSED_PARTS = ["", ".", "..", ".git"];
 
+/** More at once make the list of a large repository no faster, but larger. */
+const LOOKS_AT_ONCE = 1_000;
+
 /** What the steps of one list share. */
 interface Listing {
   /** The environment of each Git that runs. */
@@ -67,26 +70,30 @@ async function listWithGit(
   // Git tells no more of a submodule whose own .git is no repository.
   if (stdout === "./\0") return walk(folder, listing);
   const isWithin = withinFolder(folder);
-  const listed = await Promise.all(
-    stdout
-      .split("\0")
-      .slice(0, -1)
-      .map(async (printed) => {
-        const entry = printed.replace(/\/$/, "");
+  const entries = stdout
+    .split("\0")
+    .slice(0, -1)
+    .map((printed) => printed.replace(/\/$/, ""));
+  const lists: string[][] = [];
+  for (let start = 0; start < entries.length; start += LOOKS_AT_ONCE) {
+    const group = entries.slice(start, start + LOOKS_AT_ONCE);
+    const looked = await Promise.all(
+      group.map(async (entry) => {
         const found =
           (await isWithin(entry)) && (await look(join(folder, entry)));
         return { entry, found };
       }),
-  );
-  const lists: string[][] = [];
-  for (const { entry, found } of listed) {
-    if (!found) continue;
-    // Git gives a submodule or a repository inside this one as a folder.
-    lists.push(
-      found.isDirectory()
-        ? below(entry, await listWithGit(join(folder, entry), listing))
-        : [entry],
     );
+    listing.timeLeft();
+    for (const { entry, found } of looked) {
+      if (!found) continue;
+      // Git gives a submodule or a repository inside this one as a folder.
+      lists.push(
+        found.isDirectory()
+          ? below(entry, await listWithGit(join(folder, entry), listing))
+          : [entry],
+      );
+    }
   }
   return lists.flat();
 }

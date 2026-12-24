@@ -441,6 +441,43 @@ test("the limit also ends a walk", async () => {
   });
 });
 
+test("the limit also ends the looks at what Git printed", async () => {
+  await put("a.py");
+  const found = await lstat(join(folder, "a.py"));
+  await withGit("printf 'a.py\\0'");
+  vi.mocked(lstat).mockImplementationOnce((async () => {
+    await pause(350);
+    return found;
+  }) as never);
+  await expect(listFiles(repositoryAt(folder), 300)).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining("0.3 s"),
+  });
+});
+
+test.each([
+  [999, 999],
+  [1_000, 1_000],
+  [1_001, 1_000],
+])("of %s files, %s are looked at at once", async (count, most) => {
+  await put("a.py");
+  const found = await lstat(join(folder, "a.py"));
+  await withGit(`seq -f '%04g' ${count} | tr '\\n' '\\0'`);
+  let looks = 0;
+  let highest = 0;
+  vi.mocked(lstat).mockImplementation((async () => {
+    looks += 1;
+    highest = Math.max(highest, looks);
+    await pause(1);
+    looks -= 1;
+    return found;
+  }) as never);
+  onTestFinished(() => void vi.mocked(lstat).mockReset());
+  const files = await list();
+  expect(files).toHaveLength(count);
+  expect(highest).toBe(most);
+});
+
 test("an error in checking a listed file isn't taken for a deleted one", async () => {
   git(folder, ["init", "-q"]);
   await put("a.py");
