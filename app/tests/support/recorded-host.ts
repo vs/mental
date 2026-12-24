@@ -14,6 +14,13 @@ export type Answers = {
   [N in RequestName]: (params: Params<N>) => Reply<Result<N>>;
 };
 
+/** Answers a test can hold back, or break off by throwing. */
+export type LiveAnswers = {
+  [N in RequestName]: (
+    params: Params<N>,
+  ) => Reply<Result<N>> | Promise<Reply<Result<N>>>;
+};
+
 export const shared: Repository = {
   id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001",
   name: "shared",
@@ -77,10 +84,11 @@ export interface RecordedHost extends Host {
  * A host with no desktop part behind it. Its answers and events are copies, as
  * they are between the desktop part and the page.
  */
-export function recordedHost(answers: Answers): RecordedHost {
+export function recordedHost(answers: LiveAnswers): RecordedHost {
   const events = new EventTarget();
   return {
-    request: async (name, params) => structuredClone(answers[name](params)),
+    request: async (name, params) =>
+      structuredClone(await answers[name](params)),
     on: (event, listener) => {
       const hear = (told: Event) => listener((told as CustomEvent).detail);
       events.addEventListener(event, hear);

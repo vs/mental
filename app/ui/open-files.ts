@@ -27,8 +27,9 @@ export type OpenFiles = ReturnType<typeof useOpenFiles>;
 
 /** The files in the sidebar and in tabs, kept as they are on disk. */
 export function useOpenFiles(host: Host, shown: Workspace | undefined) {
-  const { listChanged, stopFollowing, refresh, ...folders } = useFolders(host);
-  const { readChanged, ...tabs } = useTabs(host, shown);
+  const { list, listChanged, stopFollowing, forgetFolders, ...folders } =
+    useFolders(host);
+  const { readChanged, forgetContents, ...tabs } = useTabs(host, shown);
 
   const onChanged = useEffectEvent((change: Payload<"files.changed">) => {
     listChanged(change.repository);
@@ -45,12 +46,27 @@ export function useOpenFiles(host: Host, shown: Workspace | undefined) {
     };
   }, [host]);
 
+  function listAndRead(repository: string): void {
+    list(repository);
+    readChanged({ repository, paths: [""] });
+  }
+
   return {
     ...folders,
     ...tabs,
+    /** The repository is its own folder `""`. */
+    toggleRepository(repository: string): void {
+      const open = folders.openFolders(repository).has("");
+      folders.toggleFolder(repository, { path: "", name: "", open });
+      if (!open) listAndRead(repository);
+    },
     refresh(repository: string): void {
-      refresh(repository);
-      readChanged({ repository, paths: [""] });
+      if (folders.listings.has(repository)) listAndRead(repository);
+    },
+    /** For a repository that was unlinked. */
+    forget(repository: string): void {
+      forgetFolders(repository);
+      forgetContents(repository);
     },
   };
 }
@@ -78,17 +94,15 @@ function useFolders(host: Host) {
     listings: listings.answers,
     openFolders,
     toggleFolder,
-    /** The repository is its own folder `""`. */
-    toggleRepository(repository: string): void {
-      const open = openFolders(repository).has("");
-      toggleFolder(repository, { path: "", name: "", open });
-      if (!open) list(repository);
-    },
+    list,
     listChanged(repository: string): void {
       if (openFolders(repository).has("")) list(repository);
     },
-    refresh(repository: string): void {
-      if (listings.answers.has(repository)) list(repository);
+    forgetFolders(repository: string): void {
+      listings.keepOnly((id) => id !== repository);
+      setFoldersOf(
+        (held) => new Map([...held].filter(([id]) => id !== repository)),
+      );
     },
     /** Waits for a list on its way, whose answer would hide the error. */
     stopFollowing({ repository, error }: Payload<"files.unwatched">): void {
@@ -119,7 +133,7 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     setTabsOf(after);
     const open = [...after.values()].flatMap((each) => each.tabs);
     const ids = new Set(open.map(({ id }) => id));
-    contents.keepOnly(ids);
+    contents.keepOnly((id) => ids.has(id));
     for (const id of spots.keys()) if (!ids.has(id)) spots.delete(id);
     const wereOpen = new Set(everyTab.map(({ id }) => id));
     next.tabs.filter(({ id }) => !wereOpen.has(id)).forEach(read);
@@ -134,6 +148,11 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     openTemporary: (file: OpenFile) => setTabs(openTemporary(tabs, file)),
     openLasting: (file: OpenFile) => setTabs(openLasting(tabs, file)),
     close: ({ id }: { id: string }) => setTabs(closeTab(tabs, id)),
+    forgetContents(repository: string): void {
+      contents.keepOnly(
+        (id) => !id.startsWith(tabId({ repository, path: "" })),
+      );
+    },
     readChanged({ repository, paths }: Payload<"files.changed">): void {
       everyTab
         .filter(

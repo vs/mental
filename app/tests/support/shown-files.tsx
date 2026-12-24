@@ -2,7 +2,7 @@ import { page } from "vitest/browser";
 import type { FileContent } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import {
-  type Answers,
+  type LiveAnswers,
   type RecordedHost,
   recorded,
   recordedHost,
@@ -18,7 +18,7 @@ const paths = (disk: Disk) => Object.keys(disk).sort();
 /** Shows the app with `shared` open in the sidebar and these files in it. */
 export async function showFiles(
   disk: Disk,
-  answers: Partial<Answers> = {},
+  answers: Partial<LiveAnswers> = {},
 ): Promise<RecordedHost> {
   const host = recordedHost({
     ...recorded,

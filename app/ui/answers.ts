@@ -14,23 +14,33 @@ export function useAnswers<T>(same: (one: T, other: T) => boolean) {
     new Map(),
   );
   const [inTurn] = useState(oneAtATime);
+  const [wanted] = useState(() => new Set<string>());
 
   function ask(key: string, request: () => Promise<Reply<T>>): void {
+    wanted.add(key);
     inTurn(key, async () => {
-      const reply = await request();
+      const reply = await request().catch(brokenOff);
+      if (!wanted.has(key)) return;
       setAnswers((held) => withReply(held, key, reply, same));
     });
   }
 
-  function keepOnly(keys: ReadonlySet<string>): void {
+  /** Drops the other answers, also those still on their way. */
+  function keepOnly(isKept: (key: string) => boolean): void {
+    for (const key of wanted) if (!isKept(key)) wanted.delete(key);
     setAnswers((held) =>
-      [...held.keys()].every((key) => keys.has(key))
+      [...held.keys()].every(isKept)
         ? held
-        : new Map([...held].filter(([key]) => keys.has(key))),
+        : new Map([...held].filter(([key]) => isKept(key))),
     );
   }
 
   return { answers, ask, keepOnly };
+}
+
+function brokenOff(error: unknown): { ok: false; error: HostError } {
+  const message = `The app gave no answer: ${error}. Try again; if it fails again, restart the app.`;
+  return { ok: false, error: { category: "internal", message } };
 }
 
 function withReply<T>(

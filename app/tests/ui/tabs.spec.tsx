@@ -184,3 +184,50 @@ test("an answer that comes after its tab was replaced or closed is left", async 
   await expect.element(panel).toMatchTextContent("# b.py");
   await expect.poll(names).toEqual(["b.py"]);
 });
+
+test("a read that breaks off says so, and can be tried again", async () => {
+  let broken = true;
+  await showFiles(disk, {
+    "files.read": () => {
+      if (broken) throw new Error("broken off");
+      return {
+        ok: true,
+        value: { kind: "text", text: "# back", highlight: true },
+      };
+    },
+  });
+  await row("a.py").click();
+  await expect.element(panel).toMatchTextContent("broken off");
+  broken = false;
+  await button("Try again").click();
+  await expect.element(panel).toMatchTextContent("# back");
+});
+
+test.each(["before", "after"])(
+  "a tab closed %s its file was read shows nothing old when it is back",
+  async (closed) => {
+    const reads: PromiseWithResolvers<string>[] = [];
+    await showFiles(disk, {
+      "files.read": async () => {
+        const read = Promise.withResolvers<string>();
+        reads.push(read);
+        const text = await read.promise;
+        return { ok: true, value: { kind: "text", text, highlight: true } };
+      },
+    });
+    const close = () => button("Close a.py").click();
+    await row("a.py").click();
+    if (closed === "before") await close();
+    reads[0]?.resolve("# old");
+    if (closed === "after") {
+      await expect.element(panel).toMatchTextContent("# old");
+      await close();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await row("a.py").click();
+    await expect.poll(() => reads).toHaveLength(2);
+    await expect.element(panel).toHaveAttribute("aria-busy", "true");
+    reads[1]?.resolve("# new");
+    await expect.element(panel).toMatchTextContent("# new");
+  },
+);

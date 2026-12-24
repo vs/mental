@@ -15,7 +15,7 @@ import type {
   Result,
 } from "../host/contract.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
-import { useOpenFiles } from "./open-files.ts";
+import { type OpenFiles, useOpenFiles } from "./open-files.ts";
 import { Sidebar } from "./sidebar.tsx";
 import { OpenTabs } from "./tabs.tsx";
 
@@ -37,11 +37,6 @@ export function App({ host }: { host: Host }) {
     setNaming(false);
   }
 
-  async function locate(repository: string) {
-    await ask("workspace.locate", { repository });
-    files.refresh(repository);
-  }
-
   return (
     <div className="app" aria-busy={busy}>
       <header className="title-bar">{workspace?.name ?? "Mental"}</header>
@@ -55,8 +50,7 @@ export function App({ host }: { host: Host }) {
           naming={naming}
           files={files}
           onLink={() => ask("workspace.link", { workspace: workspace.id })}
-          onLocate={locate}
-          onUnlink={(repository) => ask("workspace.unlink", { repository })}
+          {...repositoryActions(ask, files)}
         />
       )}
       <main>
@@ -78,6 +72,22 @@ export function App({ host }: { host: Host }) {
       </main>
     </div>
   );
+}
+
+function repositoryActions(
+  ask: ReturnType<typeof useWorkspaces>["ask"],
+  files: OpenFiles,
+) {
+  return {
+    async onLocate(repository: string) {
+      await ask("workspace.locate", { repository });
+      files.refresh(repository);
+    },
+    async onUnlink(repository: string) {
+      const unlinked = await ask("workspace.unlink", { repository });
+      if (unlinked?.ok) files.forget(repository);
+    },
+  };
 }
 
 function useWorkspaces(host: Host) {

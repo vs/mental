@@ -198,6 +198,77 @@ test("a repository no longer followed is listed and read again", async () => {
   await expect.element(page.getByText(refused.message)).not.toBeInTheDocument();
 });
 
+test("a list that breaks off says so, and can be asked for again", async () => {
+  let broken = true;
+  await showFiles(smallDisk(), {
+    "files.list": () => {
+      if (broken) throw new Error("broken off");
+      return { ok: true, value: ["a.py"] };
+    },
+  });
+  await expect.element(page.getByText(/broken off/)).toBeVisible();
+  broken = false;
+  await button("List shared again").click();
+  await expect.element(row("a.py")).toBeVisible();
+});
+
+test("a repository opened again after it was no longer followed is read again", async () => {
+  const disk = smallDisk();
+  const host = await showFiles(disk);
+  await row("src/app").click();
+  await row("main.py").click();
+  await expect.element(page.getByText("# main")).toBeVisible();
+  host.tell("files.unwatched", { repository: shared.id, error: refused });
+  await expect.element(page.getByText(refused.message)).toBeVisible();
+  disk["src/app/main.py"] = "# newer";
+  await button("shared").click();
+  await button("shared").click();
+  await expect.element(page.getByText(refused.message)).not.toBeInTheDocument();
+  await expect.element(page.getByText("# newer")).toBeVisible();
+});
+
+test("nothing is kept of a repository that was unlinked", async () => {
+  const found = [services];
+  const lists = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let asked = 0;
+  await showFiles(smallDisk(), {
+    "workspace.list": () => ({ ok: true, value: { found, problems: [] } }),
+    "workspace.unlink": () => {
+      found[0] = { ...services, repositories: [] };
+      return { ok: true, value: undefined };
+    },
+    "workspace.link": () => {
+      found[0] = services;
+      return { ok: true, value: shared };
+    },
+    "files.list": async () => {
+      await lists[asked++]?.promise;
+      return { ok: true, value: ["a.py"] };
+    },
+  });
+  await button("Unlink shared").click();
+  await expect.element(button("shared")).not.toBeInTheDocument();
+  lists[0]?.resolve();
+  await button("Link a folder").click();
+  await expect
+    .element(button("shared"))
+    .toHaveAttribute("aria-expanded", "false");
+  await button("shared").click();
+  await expect.poll(() => asked).toBe(2);
+  await expect.element(page.getByText("Listing files")).toBeVisible();
+  lists[1]?.resolve();
+  await expect.element(row("a.py")).toBeVisible();
+});
+
+test("an unlink that is refused keeps the files", async () => {
+  await showFiles(smallDisk(), {
+    "workspace.unlink": () => ({ ok: false, error: refused }),
+  });
+  await button("Unlink shared").click();
+  await expect.element(page.getByText(refused.message)).toBeVisible();
+  await expect.element(row("uv.lock")).toBeVisible();
+});
+
 test("a repository no longer followed says so after a list on its way", async () => {
   const listed = Promise.withResolvers<void>();
   const { request, on, tell } = recordedHost(recorded);
@@ -230,15 +301,15 @@ test("a repository that is located again is listed again", async () => {
       found[0] = { ...services, repositories: [present] };
       return { ok: true, value: present };
     },
-    "workspace.unlink": () => {
+    "workspace.link": () => {
       found[0] = { ...services, repositories: [missingSvcLive] };
-      return { ok: true, value: undefined };
+      return { ok: true, value: null };
     },
   });
   await button("Locate svc-live").click();
   await button("svc-live").click();
   await expect.element(row("old.py")).toBeVisible();
-  await button("Unlink svc-live").click();
+  await button("Link a folder").click();
   await expect.element(tree).not.toBeInTheDocument();
   disk["new.py"] = "";
   await button("Locate svc-live").click();
