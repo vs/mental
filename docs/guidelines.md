@@ -13,8 +13,8 @@ Rules that code, config and the [principles](alpha/principles.toml) cite by ID. 
 - **G7**: Stored, printed or compared hashes are blake3 over canonical bytes.
 - **G8**: Time and randomness are parameters.
 - **G12**: `main.rs` is thin. Exit 0 is success, 1 is problems found, 2 is the tool failed.
-- **G15**: Each dependency is declared once, with its reason in the [dependency log](alpha/dependencies.md).
-- **G16**: No async runtime and no heavy frameworks; `clippy.toml` bans what it can.
+- **G15**: Each dependency is declared once, with its reason in the [dependency log](alpha/dependencies.md). A crate uses only the dependencies logged for it.
+- **G16**: No `async fn` or async runtime, and no `salsa`, `comemo`, `rmcp`, `tree-sitter*`, `ruff_python_semantic`, `jsonschema`, `reqwest`, `mockall`, `expect-test`, `serde_yaml`, `rand` or `ahash`, except what the pinned ruff and ty crates, `proptest` and `biodivine-lib-bdd` pull in.
 - **G17**: Keep functions short; split by job, not with a flag.
 
 ## model
@@ -34,10 +34,10 @@ Rules that code, config and the [principles](alpha/principles.toml) cite by ID. 
 
 - **X1**: Parse with ruff and resolve with ty, from one pinned commit.
 - **X3**: A ruff bump is its own change, with every changed expected output reviewed.
-- **X5**: Each stage is a pure function in its own module.
+- **X5**: Each stage is a pure function in its own module. The only I/O is ty's read-only view of the environment, in `python/resolve/`.
 - **X7**: Every lookup returns resolved, external or unresolved with a reason.
 - **X8**: Every reference site appears in the output exactly once.
-- **X9**: Extract never guesses; what the type checker can't answer is unresolved.
+- **X9**: Extract never guesses; what the type checker can't answer is unresolved. The one exception is the pack lookup: one step from a name to its definition, which takes the type a pack rule gives it.
 - **X10**: No library names in Rust; what a library does lives in its pack.
 - **X16**: Output doesn't depend on file order.
 - **X17**: No incremental parsing, language server or query engine.
@@ -46,7 +46,7 @@ Rules that code, config and the [principles](alpha/principles.toml) cite by ID. 
 
 - **C4**: One pure core judges answers; backends only fetch them.
 - **C9**: Checks are pure and run again on every cache hit.
-- **C11**: At most 3 repairs per answer, then the build fails.
+- **C11**: At most 3 repairs per answer, then the build fails. Only a vocabulary's kept terms stand, with a warning, when the answers adding to them run out.
 - **C13**: A paid answer is never lost or overwritten.
 
 ## mentalvm
@@ -66,4 +66,4 @@ Rules that code, config and the [principles](alpha/principles.toml) cite by ID. 
 ## Tests
 
 - **T18**: The same input gives byte-identical output, and a test checks it.
-- **T19**: Tests stay fast; slow ones run under `RUN_SLOW_TESTS`, each with an Exceptions row.
+- **T19**: No test takes over 1 s. A slower one has an Exceptions row in CONTRIBUTING.md, and a heavy one runs only under `RUN_SLOW_TESTS`.

@@ -31,6 +31,7 @@
 | Schedule | The list of choices a run made; replaying it reproduces the run. | |
 | Bounds | The limits of a search, always stated with its result. | |
 | Violation | How a run ends badly, such as an illegal write or a deadlock. | |
-| Witness | The shortest run found that ends in a violation. | |
-| Level | One way to read a run: outcome, goal, activation or move. | |
-| Session | One debugging run shared by a person and a coding agent. | |
+| Witness | A run that ends in a violation, cut down until no single choice can be removed. | |
+| Level | One way to read a run: outcome, goal, activation or move, and in `mentaldbg` also effect. | |
+| Move | The actions that make one change to shared state, up to the write that stores it. | |
+| Session | The debugging state a person and a coding agent share: the open run, the position in it, the level and the breakpoints. | |

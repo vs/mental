@@ -1,7 +1,7 @@
 //! The declarations compiled into `mentalc`, the stopgap a pack is generated
 //! from until `mentalc` builds packs from a library's own source; and a pack
-//! as a store keeps it: its place, its files and its digest (specification
-//! 6.6). It reads and writes nothing; `store` does.
+//! as a store keeps it: its place, its files and its digest.
+//! It reads and writes nothing; `store` does.
 
 use anyhow::bail;
 use mental_extract::{Declared, Generated, Reached, generate_database, read_declaration};

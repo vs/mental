@@ -39,8 +39,7 @@ pub use task::{Role, Task};
 use crate::cache::canonical;
 use crate::stage6::{Component, Ladder};
 
-/// The repairs a unit is asked after its first answer fails (specification
-/// 9.2), so a unit gets 4 answers at most.
+/// The repairs a unit is asked after its first answer fails, so a unit gets 4 answers at most.
 const REPAIRS: usize = 3;
 
 const OPEN: &str = "accept and fail take a task of ready_tasks, while its unit is open";

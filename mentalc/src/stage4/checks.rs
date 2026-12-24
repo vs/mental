@@ -1,5 +1,4 @@
-//! The checks an answer passes before stage 4 accepts it (specification
-//! 9.2): a summary's guards and each case's reaches are compared with the
+//! The checks an answer passes before stage 4 accepts it: a summary's guards and each case's reaches are compared with the
 //! reach conditions of the behavior's nodes; a term's quote with its file,
 //! a name's words with what its record touches, and a goal's or an
 //! outcome's with the names of the systems and packages it never says.

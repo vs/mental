@@ -37,7 +37,7 @@ pub(crate) enum Called {
 
 /// `mentalc`'s task commands, which hand the tasks of `mentalc build --llm
 /// agent` to the agent: MCP tools only, as a person runs `mentalc task`
-/// itself. Named with `_`.
+/// itself.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Task {
