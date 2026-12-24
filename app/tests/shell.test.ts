@@ -30,6 +30,14 @@ const pageUrl = pathToFileURL(join(uiFolder, "index.html")).href;
 type Options = Electron.BrowserWindowConstructorOptions;
 type Listener = (...values: unknown[]) => unknown;
 
+/** A display whose top 40 points the menu bar takes. */
+function display(x: number, width: number, height: number) {
+  return {
+    size: { width, height },
+    workArea: { x, y: 40, width, height: height - 40 },
+  };
+}
+
 function standInElectron(dataFolder: string) {
   const app = Object.assign(new EventEmitter(), {
     whenReady: vi.fn(async () => {}),
@@ -67,7 +75,32 @@ function standInElectron(dataFolder: string) {
       windows.push(this);
     }
   }
-  const session = {
+  const ipcMain = {
+    handle: (channel: string, listener: Listener) => {
+      kept[channel] = listener;
+    },
+  };
+  const dialog = {
+    showOpenDialog: vi.fn(async (_window: object, _options: object) => ({
+      filePaths: ["/code/shared"],
+    })),
+    showErrorBox: vi.fn(),
+  };
+  const screen = { getAllDisplays: vi.fn(() => [display(0, 1920, 1080)]) };
+  const parts = {
+    app,
+    BrowserWindow: StandInWindow,
+    session: standInSession(kept),
+    ipcMain,
+    dialog,
+    screen,
+  };
+  const call = (name: string, ...values: unknown[]) => kept[name]?.(...values);
+  return { parts, windows, call };
+}
+
+function standInSession(kept: Record<string, Listener>) {
+  return {
     defaultSession: {
       webRequest: {
         onBeforeRequest: (listener: Listener) => {
@@ -82,20 +115,6 @@ function standInElectron(dataFolder: string) {
       },
     },
   };
-  const ipcMain = {
-    handle: (channel: string, listener: Listener) => {
-      kept[channel] = listener;
-    },
-  };
-  const dialog = {
-    showOpenDialog: vi.fn(async (_window: object, _options: object) => ({
-      filePaths: ["/code/shared"],
-    })),
-    showErrorBox: vi.fn(),
-  };
-  const parts = { app, BrowserWindow: StandInWindow, session, ipcMain, dialog };
-  const call = (name: string, ...values: unknown[]) => kept[name]?.(...values);
-  return { parts, windows, call };
 }
 
 const handlers = Object.fromEntries(
@@ -298,11 +317,18 @@ test.each([
   expect(electron.parts.app.focus).toHaveBeenCalledWith({ steal: true });
 });
 
-test("a normal start opens the window in front", async () => {
-  const { app } = electron.parts;
+test("a normal start opens the window in front, where the system puts it", async () => {
+  const { app, screen } = electron.parts;
+  screen.getAllDisplays.mockReturnValue([
+    display(0, 2560, 1440),
+    display(-1700, 1700, 1100),
+  ]);
   await start();
   const [window] = electron.windows;
   expect(window?.options.show).toBe(true);
+  expect(window?.options).toMatchObject({ width: 1280, height: 800 });
+  expect(window?.options).not.toHaveProperty("x");
+  expect(window?.options).not.toHaveProperty("y");
   expect(window?.showInactive).not.toHaveBeenCalled();
   expect(app.dock?.hide).not.toHaveBeenCalled();
 });
@@ -342,6 +368,30 @@ test("a second copy started before the window exists changes nothing", async () 
   ready.resolve();
   await started;
   expect(electron.windows).toHaveLength(1);
+});
+
+test.each([
+  [
+    "in the middle of the smaller display",
+    [display(0, 2560, 1440), display(-1701, 1701, 1100)],
+    { x: -1490, y: 170, width: 1280, height: 800 },
+  ],
+  [
+    "on the only display",
+    [display(0, 2560, 1440)],
+    { x: 640, y: 340, width: 1280, height: 800 },
+  ],
+  [
+    "within a display smaller than the window",
+    [display(2560, 1024, 768), display(0, 2560, 1440)],
+    { x: 2560, y: 40, width: 1024, height: 728 },
+  ],
+])("started without focus, the window opens %s", async (_, displays, place) => {
+  const { app, screen } = electron.parts;
+  app.commandLine.hasSwitch.mockReturnValue(true);
+  screen.getAllDisplays.mockReturnValue(displays);
+  await start();
+  expect(electron.windows[0]?.options).toMatchObject(place);
 });
 
 const appFrame = { parent: null, url: pageUrl };

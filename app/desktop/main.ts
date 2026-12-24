@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, screen, session } from "electron";
 import { Failure } from "./failure.ts";
 import { reportAllAsChanged } from "./files/watch.ts";
 import { desktopHandlers } from "./handlers.ts";
@@ -43,7 +43,7 @@ app.on("quit", () => {
 });
 
 // Electron gets ready only once this file has run, so nothing awaits here.
-startShell({ app, BrowserWindow, ipcMain, session }, handlers).catch(
+startShell({ app, BrowserWindow, ipcMain, screen, session }, handlers).catch(
   (error: unknown) => {
     dialog.showErrorBox(
       "Mental can't start",

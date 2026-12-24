@@ -8,19 +8,21 @@ import { Failure } from "./failure.ts";
 
 export type ElectronParts = Pick<
   typeof Electron,
-  "app" | "BrowserWindow" | "ipcMain" | "session"
+  "app" | "BrowserWindow" | "ipcMain" | "screen" | "session"
 >;
 
 const uiFolder = join(import.meta.dirname, "../ui");
 const page = join(uiFolder, "index.html");
+const windowSize = { width: 1280, height: 800 };
 
 /**
  * Opens the app's window, whose page reaches nothing but `handlers`. A second
  * copy on the same data folder quits, and the first shows its window. Started
- * with `--without-focus`, as tests do, it never takes the focus from another app.
+ * with `--without-focus`, as tests do, it never takes the focus from another app
+ * and opens on the smallest display.
  */
 export async function startShell(
-  { app, BrowserWindow, ipcMain, session }: ElectronParts,
+  { app, BrowserWindow, ipcMain, screen, session }: ElectronParts,
   handlers: Handlers,
 ): Promise<void> {
   const quiet = app.commandLine.hasSwitch("without-focus");
@@ -52,8 +54,7 @@ export async function startShell(
       : refuse(String(name)),
   );
   const window = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    ...(quiet ? placeOnSmallest(screen.getAllDisplays()) : windowSize),
     show: !quiet,
     titleBarStyle: "hiddenInset",
     webPreferences: {
@@ -75,6 +76,21 @@ export async function startShell(
   await window.loadFile(page).catch((error: unknown) => {
     if (!closing) throw error;
   });
+}
+
+function placeOnSmallest(displays: Electron.Display[]): Electron.Rectangle {
+  const area = ({ size }: Electron.Display) => size.width * size.height;
+  const { workArea } = displays.reduce((smallest, display) =>
+    area(display) < area(smallest) ? display : smallest,
+  );
+  const width = Math.min(windowSize.width, workArea.width);
+  const height = Math.min(windowSize.height, workArea.height);
+  return {
+    x: Math.round(workArea.x + (workArea.width - width) / 2),
+    y: Math.round(workArea.y + (workArea.height - height) / 2),
+    width,
+    height,
+  };
 }
 
 /** Electron refuses its lock without a reason in a folder it can't write. */
