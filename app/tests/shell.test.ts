@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -393,6 +394,38 @@ test("the program answers from its data folder and the folder picked", async () 
   });
   electron.parts.dialog.showOpenDialog.mockResolvedValue({ filePaths: [] });
   expect(await given?.["workspace.link"]({ workspace })).toBeNull();
+});
+
+test.each([
+  ["a folder picked is linked", false],
+  ["a folder the picker names as the window closes is not linked", true],
+])("%s", async (_, closes) => {
+  const folder = await realpath(await mkdtemp(join(root, "picked-")));
+  const given = (await runMain(Promise.resolve())) as Handlers;
+  const { id } = await given["workspace.create"]({ name: "One" });
+  const window = new electron.parts.BrowserWindow({});
+  electron.parts.dialog.showOpenDialog.mockImplementation(async () => {
+    if (closes) window.emit("close");
+    return { filePaths: [folder] };
+  });
+  const linked = await given["workspace.link"]({ workspace: id });
+  expect(linked?.path).toBe(closes ? undefined : folder);
+  const { found } = await given["workspace.list"]({});
+  expect(found[0]?.repositories).toEqual(linked ? [linked] : []);
+  expect(window.listenerCount("close")).toBe(0);
+});
+
+test("a picker that fails leaves no listener on the window", async () => {
+  const given = (await runMain(Promise.resolve())) as Handlers;
+  const window = new electron.parts.BrowserWindow({});
+  electron.parts.dialog.showOpenDialog.mockImplementation(async () => {
+    expect(window.listenerCount("close")).toBe(1);
+    throw new Error("no picker");
+  });
+  await expect(given["workspace.link"]({ workspace: "any" })).rejects.toThrow(
+    "no picker",
+  );
+  expect(window.listenerCount("close")).toBe(0);
 });
 
 test("a program that can't start says why and exits", async () => {

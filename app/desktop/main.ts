@@ -9,10 +9,16 @@ const store = new WorkspaceStore(app.getPath("userData"));
 async function pickFolder(): Promise<string | null> {
   const [window] = BrowserWindow.getAllWindows();
   assert(window, "Only the page in the app's window asks for a folder.");
-  const { filePaths } = await dialog.showOpenDialog(window, {
-    properties: ["openDirectory"],
-  });
-  return filePaths[0] ?? null;
+  let closing = false;
+  const noteClose = () => {
+    closing = true;
+  };
+  window.once("close", noteClose);
+  const { filePaths } = await dialog
+    .showOpenDialog(window, { properties: ["openDirectory"] })
+    .finally(() => window.off("close", noteClose));
+  // A closing window's picker names the folder it stood on, as if picked.
+  return closing ? null : (filePaths[0] ?? null);
 }
 
 // Electron gets ready only once this file has run, so nothing awaits here.
