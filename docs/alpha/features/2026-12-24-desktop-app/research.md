@@ -70,9 +70,30 @@ Git has a similar path: a repository's own `core.fsmonitor` setting made `git st
 
 The `rust-analyzer` command found on `PATH` was a version manager's shim that failed with an error, so finding a command doesn't mean that it works.
 
+### Measured: size and load
+
+ty 0.0.105 on Django (2,943 Python files, 533,906 lines), one run:
+
+| Check | Result |
+|---|---|
+| Jump into the standard library | 186 ms first, to the interpreter's real source, not a stub |
+| Later jump, hover | 1.1 ms each |
+| Usages of `QuerySet` (39) | 236 ms, then 5 ms |
+| Usages of `Model` (2,518) | 227 ms |
+| Symbol search | 27 ms, then 4 ms |
+
+Four servers at once used 2,132 MB: ty on Django 327 MB, ty on `examples/report-jobs` 54 MB, ty on a small project 12 MB, and rust-analyzer on this repository 1,739 MB. A 16 GB Mac can hold them, so the ten-minute stop stays as specified.
+
+With `--locked` and no `Cargo.lock`, rust-analyzer created no lockfile, but a jump then found nothing. The app must therefore check the lockfile first and say what is missing.
+
+### Measured: testing the interface
+
+- One Vitest 5.1.2 run covered Node tests and tests in headless Chrome, and wrote one coverage report with lines and branches of both.
+- Playwright 1.66.1 started Electron 45.8.2 on macOS, and the page had no Node access.
+
 ### Not tested
 
-Several servers running at once, large Python repositories, whether `--locked` always keeps rust-analyzer from writing a lockfile, and jumps into Python's standard library.
+Electron under a virtual display on Linux.
 
 ## Workspaces in other products
 

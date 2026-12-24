@@ -1,0 +1,269 @@
+# Desktop app, workspace and source code: plan
+
+Status: approved by the user on 2026-12-24, built by autopilot, in a worktree
+Spec: specification.md · Research: research.md
+
+Build version one of the macOS app: link repositories, read their source, follow declarations and usages across them, and build each one's model. The contract, the store and the window come first. Every later task adds one capability through all three parts, so the app runs after each task.
+
+Tasks 1 to 4 make a source reader. Tasks 5 to 7 add libraries and links. Tasks 8 to 12 add navigation and need all of the earlier ones. Tasks 13 and 14 add builds and need only tasks 1 to 5. Tasks 15 and 16 finish the keyboard and the package.
+
+## Global constraints
+
+- Code is under `app/`: `app/host/` imports nothing else in `app/`; `app/ui/` and `app/desktop/` import only `app/host/`. The interface never imports Electron or Node.
+- Nothing is written to a linked repository, except by `mentalc` when the user presses Build model.
+- No repository code runs: Git always gets `-c core.fsmonitor=false`; Cargo and `rust-analyzer` run only in a trusted repository, with `--locked`, build scripts and procedural macros off. Cargo also gets `--offline`.
+- Every path is canonical (`fs.realpath`) when it enters the app.
+- A place is `{ repository, path, line, column }`. Line and column count from 0, columns in UTF-16 units, as in the language servers and CodeMirror's text. The interface shows lines from 1.
+- Time limits: 10 s for a jump, hover or search once its server is ready; 60 s for usages per repository; 120 s for a server to become ready; 5 s for the login shell's `PATH`. A server stops after 10 idle minutes.
+- Size limits: above 2 MB no highlighting; above 20 MB a message. MB is 1,000,000 bytes.
+- Messages from the page, servers, `mentalc` and stored files enter as `unknown` and are parsed by a zod schema.
+- An error is `{ category, message }`, the category one of `validation`, `not-found`, `unavailable`, `check-failed`, `internal`; the message says what failed and how to fix it.
+- `ty` is 0.0.105, the version `extract` is built with. The two change together.
+- Colors, type, corners and icons come from `docs/alpha/design-language.md`, in light and dark.
+- Tests use no network. A wait has a time limit of at least 2 s, or waits on an event. Time limits in the code are parameters, so tests pass short ones.
+- `mentalc`'s editable-install bug is fixed in its own pull request, which reaches `main` before this branch does.
+
+## Review Focus
+
+1. A linked repository's path has a space or an accented letter: jumps and usages work as anywhere else. Test: Task 9 (declaration-jumps), `jumps in a folder whose name needs escaping`.
+2. A line has an emoji before the symbol: the jump starts and lands at the right column. Test: Task 9 (declaration-jumps), `counts columns after an emoji`.
+3. A file changes on disk while its server has it open: the next jump lands at the new line. Test: Task 9 (declaration-jumps), `jumps to the new line after a change on disk`.
+4. A repository and a folder inside it are both linked: each usage appears once, under the closest one. Test: Task 11 (usage-search), `lists a usage in overlapping folders once`.
+5. The app is quit during a build or with servers running: no process is left, and the model is marked "may be incomplete" at the next start. Test: Task 14 (build-marks), `leaves no process and a mark after quitting`.
+
+## Checkpoints
+
+- After Task 2 (electron-shell): every later task adds to this contract and this security boundary.
+- After Task 8 (language-servers): tasks 9 to 12 build on the server interface and the trust rule.
+- After Task 12 (name-search): navigation is complete, before builds and packaging.
+
+## Run needs
+
+- config: the component `app` (path `app`, TypeScript, kind `frontend`, has an interface, stores data, run `pnpm start`; test levels unit, integration, end-to-end, contract; it calls `mentalc`), written through alpha's answers, which also adds its CI job and tools — all tasks — changes generated project files — instead: none — approved by the user on 2026-12-24
+- config: the product requirement R10 (source-navigation): "A developer links repositories into a workspace and follows declarations and usages across them and into their libraries, without running their code or writing to them." Acceptance: "Given a repository that uses a linked one, when the user jumps from a use and goes back, then the linked repository's own file opens at the declaration, and back returns to the use." In `.claude/alpha/project.json` and `docs/alpha/specification.md` — Task 16 (packaged-app) — one requirement — instead: leave the app outside the product's requirements — approved by the user on 2026-12-24
+- config: rows in the Exceptions table of `CONTRIBUTING.md` for tests over 1 s: those that start `ty`, `rust-analyzer` or Electron run always, and the one that builds `examples/report-jobs` with the real `mentalc` runs only under `RUN_SLOW_TESTS` — tasks 2, 6, 8, 9, 13, 14 — slower test runs — instead: run all of them only under `RUN_SLOW_TESTS`, so CI wouldn't check navigation — approved by the user on 2026-12-24
+- dependency: `zod` 4.6.7 (contract schemas), `react` and `react-dom` 19.3.1 with their types, `@codemirror/state`, `view`, `language`, `search`, `lang-python`, `lang-rust` and `@lezer/highlight` (source view), `smol-toml` 1.9.1 (reads `uv.lock`), `vscode-jsonrpc` 10.0.2 (language server messages), `@remixicon/react` 4.9.0, `@fontsource-variable/archivo` and `@fontsource/cascadia-mono` 5.3.1 (the design language's icons and fonts, without network) — tasks 1 to 8 — shipped in the app — instead: none — approved by the user on 2026-12-24
+- dependency: for development, `electron` 45.8.2, `vite` 8.4.5, `@vitejs/plugin-react` 6.4.0, `playwright` 1.66.1, `@vitest/browser-playwright` 5.1.2, `fast-check` 5.0.1, `@electron/packager` 20.3.1 — tasks 1, 2, 4, 16 — not shipped, except Electron itself — instead: none — approved by the user on 2026-12-24
+- install: an install script of our own that downloads pinned programs with their checksums into `app/node_modules/.cache/`: `ty` 0.0.105 (14 MB) and `rust-analyzer` 2026-12-21 (15 MB, for tests only) from their GitHub releases, Electron (121 MB) and Playwright's headless Chrome (108 MB) with their own installers — tasks 2, 4, 8 — about 260 MB once per machine, and per CI run — instead: none — approved by the user on 2026-12-24
+- install: the Docker image `ubuntu:24.04` with Node, Electron for Linux and `xvfb` inside it, to try Electron under a virtual display before CI does — Task 2 (electron-shell) — about 300 MB, removed afterwards — instead: find out from the pull request's first CI run — approved by the user on 2026-12-24
+
+## Task 1 (workspace-store): Remember linked folders
+
+`feat(app): Remember workspaces and linked folders`
+
+- Files: create `app/host/contract.ts`, `app/desktop/dispatch.ts`, `app/desktop/workspaces.ts`, `app/desktop/files/atomic.ts`, `app/tests/workspace.test.ts`, `app/tests/dispatch.test.ts`, `app/tests/support/fixture.ts`, and `app/package.json`, `app/tsconfig.json`, `app/knip.jsonc`, `app/.dependency-cruiser.cjs`, which the `app` run need makes first and this task then edits; change `docs/glossary.md`, `docs/alpha/dependencies.md`, `CHANGELOG.md`.
+- Interfaces: produces `Handlers` (one function per request name), `requests` (request name to `{ params, result }` schemas), `events`, `Params<N>`, `Result<N>`, `Reply<T>` = `{ ok: true, value: T } | { ok: false, error: HostError }`, `Host` = `{ request<N>(name: N, params: Params<N>): Promise<Reply<Result<N>>>; on<E>(event: E, listener: (payload: Payload<E>) => void): () => void }`, `Repository` = `{ id, name, path, languages: ("python" | "rust")[], state: "present" | "missing", trusted: boolean }`, `dispatch(handlers: Handlers, name: string, params: unknown): Promise<Reply<unknown>>`, `WorkspaceStore`, `writeAtomically(path: string, text: string): Promise<void>`, `makeFixture(): Promise<Fixture>`.
+- Steps:
+  1. Set `jsx: "react-jsx"`, `allowImportingTsExtensions: true` and `lib: ["ES2024", "DOM", "DOM.Iterable"]` in `app/tsconfig.json` (verified: `tsc --noEmit` on the trial project). Add the import rules of Global constraints to `app/.dependency-cruiser.cjs`, one forbidden rule each. Prove each rule once by adding a breaking import, running the structure command, and removing it. Expected: the command names the rule and exits non-zero.
+  2. Write `makeFixture` in `app/tests/support/fixture.ts`. It writes the spec's five repositories to a new temporary folder and returns their canonical paths. `svc-live`'s `.venv` holds a `.pth` file naming `shared/src`; `svc-copy`'s holds a copy of the package; both have `pyvenv.cfg`, `.dist-info` folders and a `uv.lock`, written as text, with no `uv` (verified: ty 0.0.105 resolved both forms of such a handmade environment). `svc-live` also has a library `alib` that depends on `blib`.
+  3. Write `F1 remembers linked folders`: link two folders, open a second `WorkspaceStore` on the same data folder, and expect the same two in the same order and an unchanged listing (path, size, time) of both; rename one folder, expect `missing`; locate it, expect `present` with the same `id`. Run `pnpm vitest run tests/workspace.test.ts`. Expected: fails, no `WorkspaceStore`.
+  4. Write tests for the failure paths: a workspace file that isn't JSON, has format 2 or misses a field gives a `validation` error naming its path, and its bytes stay the same after another workspace is saved; a failed rename leaves the old file; a folder reached through a symbolic link is stored canonical; the same folder linked twice is refused. Property: any workspace written is read back equal, and any JSON value read gives a workspace or a `validation` error, never an exception.
+  5. Write `WorkspaceStore` in `app/desktop/workspaces.ts`: `list()`, `create(name)`, `link(workspace, folder)`, `unlink(repository)`, `locate(repository, folder)`. One file per workspace, `<data folder>/workspaces/<id>.json`: `{ format: 1, id, name, folders: [{ id, path, trusted }] }`. IDs are random UUIDs, so a moved folder keeps its own.
+  6. Write tests for `dispatch`: an unknown name and parameters that don't fit give `validation` naming the request; a handler that throws gives `internal`; a result that doesn't fit its schema gives `internal`. Then write it, with the requests `workspace.list`, `workspace.create`, `workspace.link`, `workspace.unlink` and `workspace.locate`. `workspace.link` and `workspace.locate` take no path: the desktop part shows the folder picker, so the page can't name a folder.
+  7. Add the spec's six words to `docs/glossary.md` and each new package to the dependency log.
+  8. Run `pnpm vitest run`, `pnpm tsc --noEmit`, `pnpm biome lint --error-on-warnings .` and the structure command. Expected: all exit 0. Commit by the commit skill.
+
+## Task 2 (electron-shell): Open the workspace in a window
+
+`feat(app): Open workspaces in an Electron window`
+
+- Files: create `app/desktop/main.ts`, `app/desktop/shell.ts`, `app/desktop/preload.ts`, `app/ui/index.html`, `app/ui/main.tsx`, `app/ui/app.tsx`, `app/ui/theme.css`, `app/ui/sidebar.tsx`, `app/vite.config.ts`, `app/vite.desktop.config.ts`, `app/vitest.config.ts`, `app/scripts/postinstall.ts`, `app/tests/shell.test.ts`, `app/tests/contract.test.ts`, `app/tests/electron.test.ts`, `app/tests/support/recorded-host.ts`, `app/tests/ui/sidebar.spec.tsx`; change `README.md`, `CONTRIBUTING.md`, `docs/alpha/dependencies.md`.
+- Interfaces: consumes `Host`, `Reply`, `requests`, `dispatch`, `WorkspaceStore`, `makeFixture` from Task 1 (workspace-store); produces `startShell(electron: ElectronParts, handlers: Handlers): Promise<void>`, `App` (React component with a `host: Host` property), `recordedHost(answers): Host`, `launchApp(dataFolder: string): Promise<ElectronApplication>`.
+- Steps:
+  1. Spike, if its run need was approved: in the container, as a normal user, start Electron 45.8.2 with `xvfb-run`, first with the sandbox and then with `--no-sandbox`. Record which one opens a window (unverified). `xvfb` is on GitHub's Ubuntu 24.04 image (verified: runner-images' `Ubuntu2404-Readme.md`). Without the run need, write `launchApp` for `--no-sandbox` on Linux only, and let the first CI run settle it.
+  2. Write `app/scripts/postinstall.ts`, which runs `install-electron` and `playwright install --only-shell chromium`, and make it the package's `postinstall` (verified: a root `postinstall` runs on a fresh `pnpm install --frozen-lockfile`, which is CI's setup command). It names the failed download and exits 1 when one fails.
+  3. Write `app/vitest.config.ts` with two projects: `desktop` (`tests/*.test.ts`, Node) and `ui` (`tests/ui/**/*.spec.{ts,tsx}`, headless Chromium through Playwright), as in the trial (verified: both ran in one `vitest run --coverage`, and the one report held lines and branches of both).
+  4. Write `F14 shows the workspace in a plain browser` in `app/tests/ui/sidebar.spec.tsx`: with a recorded host holding `shared` and a missing `svc-live`, expect both names in order, and Locate and Unlink on the missing one. Write `both hosts keep the contract` in `app/tests/contract.test.ts`: every request name is answered by both the desktop handlers and the recorded host, and each answer fits its schema.
+  5. Write tests for `startShell` with stand-in Electron objects: the window has `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`; a request to any address other than the app's own files is canceled; opening a window and leaving the page are refused; closing the last window quits.
+  6. Write `startShell`, a `main.ts` that only calls it, and a `preload.ts` that exposes `request` and `on` and nothing else. Import both files in `app/tests/shell.test.ts` with the `electron` module replaced, so they are covered. Build them with Vite: the page to `dist/ui`, the program to `dist/desktop/main.js`, and the preload script to `dist/desktop/preload.cjs`.
+  7. Write the page: title bar, sidebar with the workspace's repositories, an empty center with "Link a folder", and `theme.css` with the design language's colors as variables for both schemes. `index.html` has a content security policy of `default-src 'self'`, plus `style-src 'self' 'unsafe-inline'`, which CodeMirror's styles need.
+  8. Write `starts and shows the linked folders` in `app/tests/electron.test.ts` with `launchApp`: expect the fixture's names in the window and `typeof process` to be `undefined` in the page (verified: Playwright 1.66.1 started Electron 45.8.2 on macOS and reported that).
+  9. Add `start` (`vite build`, `vite build --config vite.desktop.config.ts`, `electron .`) to the package, the app to `README.md`, and the exception row for `app/tests/electron.test.ts`. Run the whole suite and `pnpm start`. Expected: tests pass and the window opens. Commit by the commit skill.
+
+## Task 3 (file-access): List, read and follow files
+
+`feat(app): List, read and follow repository files`
+
+- Files: create `app/desktop/programs.ts`, `app/desktop/files/tree.ts`, `app/desktop/files/read.ts`, `app/desktop/files/watch.ts`, `app/desktop/access.ts`, `app/tests/programs.test.ts`, `app/tests/files.test.ts`; change `app/host/contract.ts`, `app/desktop/main.ts`.
+- Interfaces: consumes `WorkspaceStore`, `dispatch`, `makeFixture` from Task 1 (workspace-store); produces `run(program: string, args: string[], options: { cwd: string, timeoutMs: number }): Promise<RunResult>` with `RunResult` = `{ code: number, stdout: string, stderr: string }`, `userPath(): Promise<string>`, `listFiles(repository: Repository): Promise<string[]>`, `readSource(path: string): Promise<FileContent>`, `FileContent` = `{ kind: "text", text: string, highlight: boolean } | { kind: "too-large", bytes: number } | { kind: "not-text" } | { kind: "deleted" }`, `watchRepository(path: string, onChange: (paths: string[]) => void): () => void`, `Access` with `allow(root: string)` and `check(path: string): Promise<string>`.
+- Steps:
+  1. Write tests for `run`: output and exit code; a program that hangs is ended at its limit with every process it started, and gives `unavailable`; a missing program gives `unavailable` with its name. `run` starts each program in its own process group and ends the group.
+  2. Write tests for `userPath` with stand-in shells: one that prints a `PATH`, one that prints other text around it, one that hangs (short limit) and one that fails. The last two give the inherited `PATH` plus `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` and `~/.cargo/bin`. It asks the shell once per app run.
+  3. Write tests for `listFiles`: ignored files and `.git` are left out, untracked files are in; a repository whose `core.fsmonitor` names a script doesn't run it (verified: `git -c core.fsmonitor=false ls-files --cached --others --exclude-standard -z` didn't, and the plain command did); a file deleted but still in Git's index is left out; outside Git, `.venv`, `target` and `node_modules` are left out.
+  4. Write `F13 follows and limits files`: files of 1,999,999, 2,000,000 and 2,000,001 bytes, where only the last has `highlight: false`; 20,000,000 opens and 20,000,001 is `too-large`; a file with a zero byte or invalid UTF-8 is `not-text`; a missing one is `deleted`; lines added to an open file arrive as a `files.changed` event and the next read holds them. Its scroll position is tested in Task 4 (source-tabs).
+  5. Write `watchRepository` on Node's recursive `fs.watch` (verified on macOS: new nested folders and a replaced file were all reported), gathering changes for 100 ms. Test that it reports a new nested file, a replaced file and a deletion, and nothing after it is closed. CI's run covers Linux (unverified).
+  6. Write tests for `Access`: a path in a linked repository passes; `..`, a symbolic link that leaves the repository, a sibling folder whose name starts the same, and an unlinked repository give `validation`. Every request that names a file goes through it.
+  7. Add the requests `files.list` and `files.read` and the event `files.changed`. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 4 (source-tabs): Show source in tabs
+
+`feat(app): Show source files in tabs`
+
+- Files: create `app/ui/state/tabs.ts`, `app/ui/tree.tsx`, `app/ui/tabs.tsx`, `app/ui/source.tsx`, `app/ui/highlight.ts`, `app/tests/tabs.test.ts`, `app/tests/ui/tabs.spec.tsx`, `app/tests/ui/source.spec.tsx`; change `app/ui/app.tsx`, `app/ui/sidebar.tsx`, `docs/alpha/dependencies.md`.
+- Interfaces: consumes `recordedHost`, `App` from Task 2 (electron-shell), `FileContent` from Task 3 (file-access); produces `Tab`, `TabsState`, `openTemporary(state: TabsState, file: OpenFile): TabsState`, `openLasting(state: TabsState, file: OpenFile): TabsState`, `closeTab(state: TabsState, id: string): TabsState`, `SourceView` (properties `content`, `place`, `onCursor`, `onScroll`).
+- Steps:
+  1. Write `F4 opens tabs`: click the first file, then the second, and expect one tab showing the second; double-click the first and click the second, and expect two. Run it. Expected: fails, no tree.
+  2. Write unit tests for the three functions: a temporary tab is replaced by the next; opening a file that has a tab selects it; a lasting open of a temporary tab keeps it; closing the selected tab selects its neighbor, and closing the last leaves none.
+  3. Write `F13 keeps the scroll position` in `app/tests/ui/source.spec.tsx`: scroll to line 200, add lines below the visible part, send `files.changed`, and expect the new text with line 200 still first; add lines above it, and expect the same text still in place. Add one test for each message: too large, not text, and deleted (the tab stays, marked).
+  4. Write `SourceView` with CodeMirror 6, read-only, with line numbers, Python and Rust highlighting from the design language's colors, and find in file. A change is sent as the smallest replaced range, so the view keeps its place. A folder in the tree with one folder inside is shown joined.
+  5. Run the suite. Expected: passes. Open this repository with `pnpm start` and compare the window with the design language in light and dark. Commit by the commit skill.
+
+## Task 5 (python-libraries): List Python libraries
+
+`feat(app): List a Python repository's libraries`
+
+- Files: create `app/desktop/libraries/python.ts`, `app/desktop/libraries/index.ts`, `app/ui/libraries.tsx`, `app/tests/libraries.test.ts`, `app/tests/ui/libraries.spec.tsx`; change `app/host/contract.ts`, `app/desktop/main.ts`, `app/ui/sidebar.tsx`, `docs/alpha/dependencies.md`.
+- Interfaces: consumes `Access`, `listFiles` from Task 3 (file-access), `makeFixture` from Task 1 (workspace-store); produces `Library` = `{ name, version, direct: boolean, standard: boolean, root: string, files: string[], localPath: string | null }`, `Libraries` = `{ found: Library[], problem: { message: string, command: string | null } | null }`, `librariesOf(repository: Repository): Promise<Libraries>`, `pythonProject(path: string): Promise<PythonProject>`.
+- Steps:
+  1. Write `F2 lists libraries`: for `svc-live`, `alib` is direct with its version and `blib` is under "Indirect"; without `.venv`, the files are still listed and the problem's command is `uv sync`.
+  2. Write tests for the other rules: no `uv.lock` takes the direct ones from `pyproject.toml`, names compared as PyPI does (`A_b.c` equals `a-b-c`); a member of a uv workspace uses the root's `uv.lock` and `.venv`; an unreadable `uv.lock` is a problem naming it; an installed package that `uv.lock` doesn't have is indirect; the repository itself isn't listed. Property: any text as `uv.lock`, `METADATA` or `RECORD` gives libraries or a problem, never an exception.
+  3. Write `pythonProject`, which finds the root and environment, and the Python half of `librariesOf`. A library's files are the ones its `RECORD` lists inside `site-packages` (verified: `celery-5.7.0.dist-info/RECORD` lists its scripts outside as `../../../bin/celery`). The standard library's root is the interpreter's `lib/python3.x`, from `home` in `pyvenv.cfg`.
+  4. Let `Access` pass a library's files for a repository that has it, and drop them when the repository is unlinked, with a test of both. Library files open marked "read-only library code".
+  5. Add the request `libraries.list` and the sidebar's sections: direct, "Indirect" (closed at first) and the standard library. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 6 (rust-trust): Trust Rust repositories
+
+`feat(app): Ask before running Cargo in a repository`
+
+- Files: create `app/desktop/libraries/rust.ts`, `app/desktop/trust.ts`, `app/ui/problem.tsx`, `app/tests/servers.test.ts`, `app/tests/ui/trust.spec.tsx`; change `app/host/contract.ts`, `app/desktop/workspaces.ts`, `app/desktop/libraries/index.ts`, `app/ui/sidebar.tsx`, `app/tests/libraries.test.ts`, `CONTRIBUTING.md`.
+- Interfaces: consumes `run`, `userPath` from Task 3 (file-access), `WorkspaceStore` from Task 1 (workspace-store), `Libraries`, `librariesOf` from Task 5 (python-libraries); produces `runTrusted(repository: Repository, program: string, args: string[], timeoutMs: number): Promise<RunResult>`, `cargoMetadata(repository: Repository): Promise<CargoMetadata>`, `Problem` (React component: a message, its command to copy, and an optional button).
+- Steps:
+  1. Write the first part of `F15 runs no repository code`: a Rust repository whose `.cargo/config.toml` names its own script as `rustc` is linked and its files are listed and read; the script hasn't run (it would write a marker file outside the repository), and the libraries' problem offers trust. After trust, the same script does run, which proves that the test can fail (verified: Cargo ran such a script).
+  2. Write the lockfile part: a trusted repository without `Cargo.lock` gets a problem with the command `cargo generate-lockfile`, and no file is created (verified: `cargo metadata --locked --offline` exits 101 there). A lockfile whose packages aren't downloaded gives `cargo fetch`; make it with a registry package and an empty `CARGO_HOME`, and record Cargo's message (unverified).
+  3. Write `runTrusted`, the only function that starts a program that reads a Rust repository's configuration. It gives `check-failed` when the repository isn't trusted. Add the request `workspace.trust`, stored in the workspace file. Locating a repository at another folder clears its trust.
+  4. Write `cargoMetadata` with a schema of `packages` (`id`, `name`, `version`, `source`, `manifest_path`), `workspace_members`, `workspace_root` and `resolve.nodes` (`id`, `deps`) (verified: `cargo metadata --format-version 1` on this repository). Direct libraries are the dependencies of the workspace's members; `source: null` is a local path. The standard library is under `lib/rustlib/src/rust/library` of `rustc --print sysroot`; without it, say `rustup component add rust-src`.
+  5. Add `F2 lists Rust libraries` for `tool` and a property test that any JSON as Cargo's output gives metadata or an error. Add the exception row for tests that start Cargo. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 7 (repository-links): Link repositories
+
+`feat(app): Show links between repositories`
+
+- Files: create `app/desktop/links.ts`, `app/tests/links.test.ts`, `app/tests/ui/links.spec.tsx`; change `app/host/contract.ts`, `app/desktop/main.ts`, `app/ui/sidebar.tsx`.
+- Interfaces: consumes `Library`, `librariesOf` from Task 5 (python-libraries), `cargoMetadata` from Task 6 (rust-trust); produces `Link` = `{ from: string, to: string, by: "path" | "name" }`, `findLinks(repositories: RepositoryFacts[]): Link[]`, `dependentsOf(links: Link[], repository: string): string[]`, `closestRepository(path: string, repositories: Repository[]): Repository | null`.
+- Steps:
+  1. Write `F3 derives links`: `svc-live` to `shared` and `tool` to `base` by path, `svc-copy` to `shared` by name; with `shared` unlinked, only `tool` to `base` is left.
+  2. Write unit tests: a path inside a linked repository links to the closest one; a path wins over a name; a Python and a Rust package with the same name don't link; a repository never links to itself; a cycle of links ends, and `dependentsOf` gives each repository once, the nearest first.
+  3. Write the three functions, pure, over facts gathered in `main.ts`. Links are derived again when a repository is linked, unlinked or trusted, or when its `pyproject.toml`, `uv.lock`, `Cargo.toml`, `Cargo.lock` or `.venv` changes; test one of those.
+  4. Show a repository's links in the sidebar, with "linked by name" on the second kind. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 8 (language-servers): Run language servers
+
+`feat(app): Run ty and rust-analyzer when needed`
+
+- Files: create `app/desktop/servers/connection.ts`, `app/desktop/servers/server.ts`, `app/desktop/servers/pool.ts`, `app/desktop/servers/messages.ts`, `app/desktop/settings.ts`, `app/scripts/tools.json`, `app/tests/messages.test.ts`, `app/tests/support/stand-in-server.ts`, `app/tests/ui/servers.spec.tsx`; change `app/scripts/postinstall.ts`, `app/host/contract.ts`, `app/desktop/main.ts`, `app/ui/problem.tsx`, `CONTRIBUTING.md`, `docs/alpha/dependencies.md`; test `app/tests/servers.test.ts`.
+- Interfaces: consumes `runTrusted`, `cargoMetadata`, `Problem` from Task 6 (rust-trust), `userPath` from Task 3 (file-access); produces `ServerPool` with `ask<T>(repository: Repository, language: Language, question: Question<T>): Promise<Reply<T>>`, `restart(repository: Repository, language: Language): Promise<void>`, `stopAll(): Promise<void>`, the event `servers.changed` with `ServerState` = `"stopped" | "loading" | "ready" | "failed"`.
+- Steps:
+  1. Add `ty` and `rust-analyzer` to `app/scripts/postinstall.ts`, with their addresses, sizes and SHA-256 sums for macOS arm64 and Linux x86-64 in `app/scripts/tools.json` (verified: the digests in both GitHub releases). Test that a file with another sum is refused and leaves nothing behind.
+  2. Spike: in this repository's TypeScript setup, start `ty server` through `vscode-jsonrpc/node` 10.0.2 and print the `initialize` answer. Record the import form that type-checks (unverified; the package exports `./node`).
+  3. Write `F12 survives servers` with a stand-in server: exits once, then the next question is answered by a new process; exits twice, then the state is `failed` with its last error lines and `restart` works; files still open in between. A `rust-analyzer` that exits 1 on `--version` gives `unavailable` with `rustup component add rust-analyzer` and a button to pick another program; the pick is stored in `settings.json` in the data folder.
+  4. Write tests for time, with short limits: not ready in time, a question with no answer, and an idle stop that a new question undoes. A question that arrives while the server loads waits for it. An open tab keeps a server running.
+  5. Write the rest of `F15 runs no repository code` with the real `rust-analyzer`: a trusted repository with a build script that writes a marker is opened and asked for a symbol; there is no marker, and every file's path, size and time are the same. Without `Cargo.lock`, `rust-analyzer` isn't started.
+  6. Write `ServerPool`. Each server runs in its own process group, in the repository's root, or the uv workspace's root for a member. `rust-analyzer` starts through `runTrusted`'s rule, after `cargoMetadata` succeeds, with `checkOnSave: false`, `cargo.buildScripts.enable: false`, `cargo.extraArgs: ["--locked"]`, `procMacro.enable: false` and `cachePriming.enable: false`, and is ready at `experimental/serverStatus` with `quiescent: true` (verified: all of these on 0.3.3162). `ty` is ready after `initialize`.
+  7. Write schemas in `messages.ts` for the answers used so far, with a property test: any JSON gives a value or an error naming the method. Show the state in the status bar and failures with `Problem`. Add the exception row for tests that start servers.
+  8. Run the suite. Expected: passes, and `pgrep -f node_modules/.cache` prints nothing afterwards. Commit by the commit skill.
+
+## Task 9 (declaration-jumps): Jump to declarations
+
+`feat(app): Jump to declarations across repositories`
+
+- Files: create `app/desktop/navigation/declaration.ts`, `app/desktop/navigation/symbols.ts`, `app/desktop/navigation/documents.ts`, `app/tests/navigation.test.ts`, `app/tests/symbols.test.ts`; change `app/host/contract.ts`, `app/desktop/servers/messages.ts`, `app/desktop/servers/pool.ts`, `app/desktop/main.ts`, `CONTRIBUTING.md`.
+- Interfaces: consumes `ServerPool` from Task 8 (language-servers), `Link`, `closestRepository` from Task 7 (repository-links), `Library` from Task 5 (python-libraries); produces `Place`, `Found` = `{ place: Place, matchedByName: boolean, installedCopy: Place | null }`, `declarationsAt(place: Place): Promise<Reply<Found[]>>`, `namePath(symbols: DocumentSymbol[], position: Position): string[] | null`, `findByNamePath(symbols: DocumentSymbol[], path: string[]): Position | null`, `sameModule(copy: string, library: Library, repository: Repository): Promise<string | null>`, `Documents` with `open(place: Place)`.
+- Steps:
+  1. Write `F5 jumps to declarations` with the real servers: from `Client()` in `svc-live`, to `shared/src/shared/client.py` at the class with `matchedByName: false`; from `svc-copy`, to the same place with `matchedByName: true` and the copy as `installedCopy`; from a use of `alib`'s class, to the library's file; from `tool`, to `base`; a name with no answer gives an empty list.
+  2. Write the three Review Focus tests: `jumps in a folder whose name needs escaping` (a fixture under `Mes dépôts`), `counts columns after an emoji`, and `jumps to the new line after a change on disk`.
+  3. Write tests for matching by name: a method inside a class; a class that is missing in the linked repository opens the copy; a module in `src/` and one at the root. Property: for any tree of symbols, `findByNamePath(tree, namePath(tree, p))` gives the first symbol with the same path as the one at `p`.
+  4. Write `symbols.ts`, pure, and `sameModule`: the copy's path inside `site-packages`, looked for under the linked repository's `src/` and then its root. Then `declarationsAt`, which sends `textDocument/definition` to the server of `place.repository`, so a library file is answered by the repository it was opened from. Several answers stay in the server's order.
+  5. Write `Documents`: it opens a file in a server at the first question and sends its new text after a change on disk.
+  6. Add the request `navigation.declaration` and the exception row for `app/tests/navigation.test.ts`. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 10 (jump-history): Move back and forward
+
+`feat(app): Jump from the source and go back`
+
+- Files: create `app/ui/state/history.ts`, `app/ui/choices.tsx`, `app/ui/hover.ts`, `app/desktop/navigation/hover.ts`, `app/tests/history.test.ts`, `app/tests/ui/history.spec.tsx`, `app/tests/ui/hover.spec.tsx`; change `app/ui/app.tsx`, `app/ui/source.tsx`, `app/ui/tabs.tsx`, `app/host/contract.ts`, `app/desktop/servers/messages.ts`, `app/desktop/main.ts`; test `app/tests/navigation.test.ts`.
+- Interfaces: consumes `Found`, `Place`, `Documents` from Task 9 (declaration-jumps), `SourceView`, `openTemporary` from Task 4 (source-tabs); produces `History`, `visit(history: History, from: Spot, to: Spot): History`, `back(history: History): History`, `forward(history: History): History`, `Spot` = `{ place: Place, scrollTop: number }`, `goTo(found: Found): void`.
+- Steps:
+  1. Write `F7 goes back and forward`: jump A to B to C, go back twice and forward once, and expect B at the same line and scroll position; jump to D, and expect Forward to be disabled. Run it. Expected: fails, no history.
+  2. Write unit tests for the three functions: back at the start and forward at the end change nothing; a jump to the current place adds nothing; the history keeps the last 200 places, tested at 199, 200 and 201.
+  3. Write the jump: ⌘-click and F12 on a name. One answer opens it; several show a list; none shows "No declaration found for `<name>`" and stays in place. A place matched by name says so in the tab, with a button that opens the installed copy. While a server loads, the status bar says so, and a second jump replaces the first.
+  4. Write `F8 shows the signature on hover` in `app/tests/navigation.test.ts` for `Client`, and a page test that the hover appears after 300 ms and closes on Escape. The answer is shown as text, never as HTML (verified: ty answers `plaintext` when the client doesn't ask for Markdown).
+  5. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 11 (usage-search): Find usages
+
+`feat(app): Find usages across repositories`
+
+- Files: create `app/desktop/navigation/usages.ts`, `app/ui/usages.tsx`, `app/ui/state/usages.ts`, `app/tests/usages.test.ts`, `app/tests/ui/usages.spec.tsx`; change `app/host/contract.ts`, `app/desktop/servers/messages.ts`, `app/desktop/main.ts`, `app/ui/app.tsx`; test `app/tests/navigation.test.ts`.
+- Interfaces: consumes `declarationsAt`, `namePath`, `findByNamePath`, `sameModule`, `Documents` from Task 9 (declaration-jumps), `dependentsOf`, `closestRepository` from Task 7 (repository-links), `ServerPool` from Task 8 (language-servers); produces `planUsages(declared: Place, facts: WorkspaceFacts): UsageQuestion[]`, `mergeUsages(found: Usage[]): UsageGroup[]`, `Usage` = `{ place: Place, line: string, matchedByName: boolean }`, the events `usages.found` and `usages.finished`.
+- Steps:
+  1. Write `F6 finds usages` with no server running: the exact places in `shared`, `svc-live` and `svc-copy`, grouped by repository and file, each once, `svc-copy`'s marked, and none under its `.venv` (verified: asked at the copy, ty returned the copy's own places too, which must be dropped). With `svc-live`'s server replaced by one that exits, the others are listed and `usages.finished` names `svc-live`.
+  2. Write unit tests for `planUsages`: the declaring repository first, then its dependents, direct and indirect; a dependent whose `site-packages` holds the module is asked at the copy, any other at the declaring file; a library's symbol is asked of every repository that has the library, matched by name where the version differs. Write `lists a usage in overlapping folders once` for `mergeUsages`. When one place is found both directly and by name, the direct one is kept.
+  3. Write a test with a short limit in which one repository never answers: the others' results arrive before it ends, and it is named as unfinished. A new search cancels the last one and drops its late results.
+  4. Write the functions and the right panel, opened by ⇧F12: groups by repository and file, the line's text with the name marked, "matched by name", the repositories still searching, and the note "Usages inside libraries aren't searched". 2,518 results stay smooth, since only the visible rows are drawn; test that fewer than 200 rows are in the page.
+  5. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 12 (name-search): Search files and symbols
+
+`feat(app): Search files and symbols by name`
+
+- Files: create `app/desktop/navigation/search.ts`, `app/ui/picker.tsx`, `app/tests/search.test.ts`, `app/tests/ui/search.spec.tsx`; change `app/host/contract.ts`, `app/desktop/servers/messages.ts`, `app/desktop/main.ts`, `app/ui/app.tsx`; test `app/tests/navigation.test.ts`.
+- Interfaces: consumes `ServerPool` from Task 8 (language-servers), `listFiles` from Task 3 (file-access), `closestRepository` from Task 7 (repository-links), `goTo` from Task 10 (jump-history); produces `rankFiles(query: string, files: FileName[]): FileName[]`, `Picker` (React component: a query field over a list, properties `items`, `onQuery`, `onChoose`, `status`).
+- Steps:
+  1. Write `F8 searches by name` with no file open: `Client` in symbol search lists `shared`'s class with its repository, once; `client.py` in file search lists the file.
+  2. Write unit tests for `rankFiles`: letters in order, ignoring case; a match in the file's name before one in its folders; then the shorter path; then by path. Test it on 100,000 names within 200 ms, on a worst case where every name matches.
+  3. Write symbol search: each repository's own server gets `workspace/symbol`; results outside that repository are dropped; results show as they arrive, with the repositories still loading named. An empty query asks nothing. An untrusted Rust repository is named with its trust button.
+  4. Write `Picker`, with ⌘P for files and ⌘T for symbols. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 13 (model-builds): Build a model
+
+`feat(app): Build a repository's model`
+
+- Files: create `app/desktop/builds/build.ts`, `app/desktop/builds/diagnostics.ts`, `app/ui/build.tsx`, `app/ui/problems.tsx`, `app/tests/build.test.ts`, `app/tests/diagnostics.test.ts`, `app/tests/support/stand-in-mentalc.ts`, `app/tests/ui/build.spec.tsx`, `app/tests/data/report-jobs.jsonl`; change `app/host/contract.ts`, `app/desktop/main.ts`, `app/ui/sidebar.tsx`, `CONTRIBUTING.md`.
+- Interfaces: consumes `run`, `userPath` from Task 3 (file-access), `pythonProject` from Task 5 (python-libraries), `goTo` from Task 10 (jump-history); produces `Builds` with `start(repository: Repository): Promise<Reply<void>>`, `BuildEnd` = `{ kind: "finished", code: 0 | 1, problems: BuildProblem[], hasModel: boolean } | { kind: "failed", message: string } | { kind: "canceled" }`, `BuildProblem` = `{ code: string, message: string, place: Place | null }`, the event `build.changed`.
+- Steps:
+  1. Record `mentalc build --json` on `examples/report-jobs` into `app/tests/data/report-jobs.jsonl` with its real output (verified: exit 0 and five lines, of which `state-stranded` has neither a place nor an anchor).
+  2. Write `F10 builds a model` with a stand-in `mentalc` that prints that recording: five problems in the same order, four with a place and one without; the state is running until it ends; exit 2 gives its message from stderr; exit 1 with no records in `.mental/model/` gives `hasModel: false` and "no model"; a Rust repository has no button. A second start while one runs is refused. A missing `mentalc` or `claude` is named with how to install it.
+  3. Write `F10 builds report-jobs with the real mentalc`, under `RUN_SLOW_TESTS`: a copy of the example, built once with `--llm replay=answers.jsonl` and then by the app with no `claude` on `PATH`; expect the same five problems (verified: the second build succeeds from the cache). Add its exception row.
+  4. Write tests for `diagnostics.ts`: the diagnostic's own `at` wins over its record's anchor in `.mental/anchors.jsonl`; `mentalc`'s lines count from 1 and a place's from 0; a path that leaves the repository gives no place. Property: any output gives problems or an error naming the line.
+  5. Write `Builds`, which runs `mentalc build --json` in the repository's folder, and the panel: Build model, the running time, then the problems, headed "Errors in the project" for exit 1. During development `mentalc` is the workspace's own `target/debug/mentalc`; the message for a missing one names `cargo build -p mental-mentalc`.
+  6. Run the suite, then once with `RUN_SLOW_TESTS=1`. Expected: both pass. Commit by the commit skill.
+
+## Task 14 (build-marks): Cancel builds and mark models
+
+`feat(app): Cancel builds and mark old models`
+
+- Files: create `app/desktop/builds/inputs.ts`, `app/desktop/builds/record.ts`, `app/tests/inputs.test.ts`; change `app/desktop/builds/build.ts`, `app/host/contract.ts`, `app/desktop/shell.ts`, `app/desktop/main.ts`, `app/ui/build.tsx`, `CONTRIBUTING.md`; test `app/tests/build.test.ts`, `app/tests/ui/build.spec.tsx`.
+- Interfaces: consumes `Builds`, `BuildEnd` from Task 13 (model-builds), `watchRepository` from Task 3 (file-access), `writeAtomically` from Task 1 (workspace-store), `ServerPool` from Task 8 (language-servers); produces `cancel(repository: Repository): Promise<void>` on `Builds`, `readInputs(project: PythonProject): Promise<Inputs>`, `modelState(record: BuildRecord | null, inputs: Inputs, model: ModelFiles): ModelState`, `ModelState` = `"none" | "current" | "out-of-date" | "may-be-incomplete" | "built-outside"`.
+- Steps:
+  1. Write `F11 cancels and marks`: a stand-in `mentalc` that starts a child which ignores the first signal; after cancel, both have ended within the limit and the end is `canceled`. After a finished build, each of these alone gives `out-of-date` and starts nothing: a Python file changed, added or deleted; `uv.lock` changed; a package installed.
+  2. Write unit tests for `modelState`, one for each row: no records in `.mental/model/`; the inputs equal; the inputs differ; the record says canceled, failed or still running; model files newer than the record's end, or no record at all, which give `built-outside` with the model's date. "May be incomplete" wins over "out of date".
+  3. Write `leaves no process and a mark after quitting`: quit during a build with a server running; no process of either group is left, and a new start gives `may-be-incomplete`.
+  4. Write the record, `<data folder>/builds/<sha256 of the path>.json`: `{ format: 1, startedAt, endedAt, outcome, inputs }`, written as `running` when the build starts, so a crash of the app leaves a mark too. Inputs are those the specification lists, with the workspace root's files for a member. An unreadable record counts as none.
+  5. Make quitting wait for `stopAll` and the builds' cancel, with a 5 s limit and then a kill. Show the mark beside the Build button. Add the exception row for the test that starts a server. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 15 (command-palette): Work by keyboard
+
+`feat(app): Run every action from the keyboard`
+
+- Files: create `app/ui/commands.ts`, `app/ui/palette.tsx`, `app/tests/commands.test.ts`, `app/tests/ui/keyboard.spec.tsx`; change `app/ui/app.tsx`, `app/ui/sidebar.tsx`, `app/ui/tree.tsx`, `app/ui/tabs.tsx`, `app/ui/usages.tsx`, `app/ui/problems.tsx`, `app/ui/build.tsx`, `app/desktop/shell.ts`.
+- Interfaces: consumes `Picker` from Task 12 (name-search), `goTo` from Task 10 (jump-history), `App` from Task 2 (electron-shell); produces `Command` = `{ id: string, title: string, keys: string | null, enabled(state: AppState): boolean, run(): void }`, `commands: Command[]`.
+- Steps:
+  1. Write `F9 works by keyboard`: with key presses only, link a folder, open a file, jump, ask for usages, go back and build a model; each succeeds. The palette (⇧⌘P) lists each with its shortcut.
+  2. Write unit tests: no two commands share a shortcut, and every button's action is a command's `run`, so none is missing from the palette.
+  3. Move every action into `commands`; buttons, shortcuts and the application menu all use it. Back is ⌃- and Forward ⌃⇧-.
+  4. Make the tree, tabs, lists and panels follow the WAI-ARIA patterns for their roles: arrow keys move, Enter opens, Escape closes and returns the focus. Test that the focus is always visible and that each control has a name.
+  5. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task 16 (packaged-app): Package the app
+
+`feat(app): Package the macOS app`
+
+- Files: create `app/scripts/package.ts`, `app/desktop/tools.ts`, `app/tests/tools.test.ts`; change `app/package.json`, `app/desktop/main.ts`, `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `docs/alpha/dependencies.md`, `docs/alpha/specification.md`, `.claude/alpha/project.json`; test `app/tests/electron.test.ts`.
+- Interfaces: consumes `launchApp` from Task 2 (electron-shell), `declarationsAt` from Task 9 (declaration-jumps); produces `toolPath(name: "ty" | "mentalc"): string`.
+- Steps:
+  1. Write `R10 follows source across repositories` in `app/tests/electron.test.ts`: start Electron on the fixture, open `svc-live`'s file, jump from `Client`, and expect `shared`'s own file at the class; go back, and expect the use. Fill in R10's Test cell through alpha's answers, as step 7 of the Feature playbook says.
+  2. Write a test that `ty`'s version in `app/scripts/tools.json` is the one the comment above the ruff packages in `Cargo.toml` names, so the two can't drift.
+  3. Write `toolPath`: inside the package, the app's resources; in development, the downloaded `ty` and `target/debug/mentalc`. Test both.
+  4. Write `app/scripts/package.ts` with `@electron/packager`: build `mentalc` in release mode, bundle it, `ty`, the page and `docs/images/icon.svg` as the icon, and sign for this machine only. Make the `.icns` with macOS's own `sips` and `iconutil` (verified: `sips -s format png -z 1024 1024` read the SVG and wrote a 1024-pixel PNG; both tools are in `/usr/bin`).
+  5. Run `pnpm package` and open the app from the Dock. By hand, in light and dark: link this repository and `examples/report-jobs`, trust the first, jump, find usages, build, cancel, quit. Expected: each works, and `ps` shows no process left. Record what happened, with the time to the first window, in the build's ledger.
+  6. Update the README's quick start, the changelog and CONTRIBUTING.md's artifacts. Run `mise run check`. Expected: exit 0. Commit by the commit skill.
