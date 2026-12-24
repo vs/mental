@@ -880,6 +880,28 @@ test("a watcher that can't be made sure of is closed", () => {
   expect(source.close).toHaveBeenCalledOnce();
 });
 
+test("a watcher that can't be made sure of makes the others report everything", () => {
+  const { calls } = sentByHand();
+  const source = Object.assign(new EventEmitter(), { close: vi.fn() });
+  vi.mocked(fs.watch).mockReturnValueOnce(source as never);
+  vi.mocked(fs.watch).mockImplementationOnce(() => {
+    throw systemError("EMFILE");
+  });
+  expect(() => watched(folder)).toThrow(/EMFILE/);
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([[""]]);
+});
+
+test("a burst that ends with the last watcher doesn't count for the next", () => {
+  const first = sentByHand();
+  for (let sent = 0; sent < 101; sent += 1) first.send("a");
+  first.stop();
+  const { calls, send } = sentByHand();
+  send("b");
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([["b"]]);
+});
+
 test("a watcher the system ends says so once", async () => {
   const { calls, ended, send, source } = sentByHand();
   send("a");

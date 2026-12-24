@@ -36,7 +36,6 @@ export function watchRepository(
 ): () => void {
   const watched: Watch = { changed: new Set(), onChange };
   const { watcher, folder } = open(path, (_, name) => {
-    if (!watches.has(watched)) return;
     const file = (name ?? "").normalize("NFC");
     if (!file.split("/").includes(".git")) watched.changed.add(file);
     changes += 1;
@@ -114,7 +113,10 @@ function open(
     watch("/").close();
     return { watcher, folder };
   } catch (error) {
-    watcher?.close();
+    if (watcher) {
+      watcher.close();
+      reportAllAsChanged();
+    }
     throw unwatchable(path, error);
   }
 }
