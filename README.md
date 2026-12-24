@@ -48,7 +48,7 @@ pnpm vitest run   # test
 pnpm start        # build the app and open its window
 ```
 
-On macOS, `pnpm install` gives this checkout's copy of Electron the app's name and icon. After a change of `docs/images/icon.svg`, `pnpm run postinstall` draws it again.
+On macOS, a first `pnpm install` gives this checkout's copy of Electron the app's name and icon. A checkout that was installed before the app had them, or whose `docs/images/icon.svg` changed, needs `pnpm run postinstall` once in `app/`: pnpm skips that step when nothing else is new.
 
 On [report-jobs](examples/report-jobs/), `mentalvm search` finds the duplicate claim (`DONE -> RUNNING`) and the lost update (`DONE -> PENDING`), among other illegal writes, and writes a witness for each to `.mental/runs/`. `mentalvm replay <run file> --level goal` shows a witness as the client's requests. `mentalvm run` prints one run's trace, and `mentalvm check` checks the levels against every sequential run.
 

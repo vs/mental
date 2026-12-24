@@ -47,9 +47,10 @@ test("is named Mental, in its menu too", async () => {
     const properties = join(app.process().spawnfile, "../../Info.plist");
     for (const name of ["CFBundleName", "CFBundleDisplayName"]) {
       const args = ["-extract", name, "raw", properties];
-      expect(execFileSync("plutil", args, { encoding: "utf8" })).toBe(
-        "Mental\n",
-      );
+      expect(
+        execFileSync("plutil", args, { encoding: "utf8" }),
+        "run `pnpm run postinstall` once in app/",
+      ).toBe("Mental\n");
     }
   }
 }, 30_000);
