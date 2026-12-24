@@ -1,10 +1,4 @@
-import {
-  RiAddLine,
-  RiFolderAddLine,
-  RiFolder3Line,
-  RiFolderOpenLine,
-  RiFolderWarningLine,
-} from "@remixicon/react";
+import { Folder, FolderOpen, FolderPlus, FolderX, Plus } from "lucide-react";
 import { type Ref, useRef } from "react";
 import type { Repository, Workspace } from "../host/contract.ts";
 import { RepositoryLibraries } from "./libraries.tsx";
@@ -49,12 +43,12 @@ export function Sidebar(props: SidebarProps) {
           ))}
         </select>
         <button type="button" aria-label="New workspace" onClick={onNew}>
-          <RiAddLine size={16} aria-hidden />
+          <Plus size={16} aria-hidden />
         </button>
       </div>
       {!naming && (
         <button type="button" className="primary" onClick={onLink}>
-          <RiFolderAddLine size={16} aria-hidden />
+          <FolderPlus size={16} aria-hidden />
           Link a folder
         </button>
       )}
@@ -84,7 +78,7 @@ function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
       <div className="repository" title={path}>
         {state === "missing" ? (
           <>
-            <RiFolderWarningLine size={16} aria-hidden />
+            <FolderX size={16} aria-hidden />
             <span className="repository-name">{name}</span>
             <button
               type="button"
@@ -128,7 +122,7 @@ function RepositoryToggle(props: {
   open: boolean;
   onToggle: () => void;
 }) {
-  const Icon = props.open ? RiFolderOpenLine : RiFolder3Line;
+  const Icon = props.open ? FolderOpen : Folder;
   return (
     <button
       ref={props.buttonRef}

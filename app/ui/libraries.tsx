@@ -1,8 +1,4 @@
-import {
-  RiArrowDownSLine,
-  RiArrowRightSLine,
-  RiBookShelfLine,
-} from "@remixicon/react";
+import { ChevronDown, ChevronRight, LibraryBig } from "lucide-react";
 import { useMemo, useRef } from "react";
 import type { Libraries, Repository } from "../host/contract.ts";
 import type { Answer } from "./answers.ts";
@@ -36,7 +32,7 @@ export function RepositoryLibraries(props: {
   useRestoreLostFocusAfter(answer?.error !== undefined, toggle);
   useRestoreLostFocusAfter((answer?.value?.problems ?? []).length > 0, toggle);
   useRestoreLostFocusAfter(shown.paths.length > 0, toggle);
-  const Arrow = open ? RiArrowDownSLine : RiArrowRightSLine;
+  const Arrow = open ? ChevronDown : ChevronRight;
 
   return (
     <div className="libraries">
@@ -52,7 +48,7 @@ export function RepositoryLibraries(props: {
         }}
       >
         <Arrow size={14} aria-hidden />
-        <RiBookShelfLine size={14} aria-hidden />
+        <LibraryBig size={14} aria-hidden />
         Libraries
       </button>
       <div role="status">

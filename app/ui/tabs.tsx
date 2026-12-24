@@ -1,4 +1,4 @@
-import { RiCloseLine } from "@remixicon/react";
+import { X } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import type { Repository } from "../host/contract.ts";
@@ -119,7 +119,7 @@ function TabHandle(props: {
         aria-label={`Close ${label}`}
         onClick={onClose}
       >
-        <RiCloseLine size={14} aria-hidden />
+        <X size={14} aria-hidden />
       </button>
     </div>
   );

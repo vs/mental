@@ -93,9 +93,7 @@ Log every dependency added, with the reason.
 | fast-check | app (dev) | The property tests that any workspace is read back equal and that any JSON as a stored file gives a workspace or an error naming the file; version 5.0.1, which pulls in `pure-rand` | 2026-12-24 |
 | react | app | The app's interface; version 19.3.1, without dependencies | 2026-12-24 |
 | react-dom | app | Renders the interface into the page; version 19.3.1, which pulls in `scheduler` | 2026-12-24 |
-| @remixicon/react | app | The design language's icons as components, without network; version 4.9.0 | 2026-12-24 |
-| @fontsource-variable/archivo | app | The design language's interface font, bundled so that the app needs no network; version 5.3.1 | 2026-12-24 |
-| @fontsource/cascadia-mono | app | The design language's code font, bundled so that the app needs no network; version 5.3.1 | 2026-12-24 |
+| lucide-react | app | The app's line icons as components, each imported by name, so the page holds only those it uses; version 1.96.0, without dependencies or an install script, under the ISC license, with some icons from Feather under MIT | 2026-12-24 |
 | @types/react | app (dev) | React's types; version 19.3.4 | 2026-12-24 |
 | @types/react-dom | app (dev) | React DOM's types; version 19.3.0 | 2026-12-24 |
 | electron | app (dev) | Runs the app: its window, and the program that answers the page; a development dependency because the packaged app holds Electron itself; version 45.8.2 | 2026-12-24 |

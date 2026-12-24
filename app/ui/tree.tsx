@@ -1,8 +1,4 @@
-import {
-  RiArrowDownSLine,
-  RiArrowRightSLine,
-  RiFileLine,
-} from "@remixicon/react";
+import { ChevronDown, ChevronRight, File } from "lucide-react";
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -161,8 +157,8 @@ function TreeRow(props: {
 }) {
   const { id, row, index, active, selected } = props;
   const folder = row.kind === "folder";
-  const Arrow = row.open ? RiArrowDownSLine : RiArrowRightSLine;
-  const Icon = folder ? Arrow : RiFileLine;
+  const Arrow = row.open ? ChevronDown : ChevronRight;
+  const Icon = folder ? Arrow : File;
   return (
     <div
       id={id}

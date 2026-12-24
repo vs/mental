@@ -9,7 +9,5 @@ export default defineConfig({
     outDir: "../dist/ui",
     emptyOutDir: true,
     target: "chrome156",
-    // The page's policy refuses fonts and images inlined as `data:`.
-    assetsInlineLimit: 0,
   },
 });
