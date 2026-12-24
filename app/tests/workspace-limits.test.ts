@@ -229,3 +229,17 @@ test("a window that doesn't open in time is given up", async () => {
   );
   expect(windows.close).not.toHaveBeenCalled();
 });
+
+test("a window that opens late closes no other", async () => {
+  const shown = Promise.withResolvers<void>();
+  const { ask, list, two, windows } = await opened({
+    show: vi.fn(() => shown.promise),
+  });
+  expect(await ask("workspace.open", { workspace: two.id })).toEqual(
+    unconfirmed,
+  );
+  expect(windows.show).toHaveBeenCalledExactlyOnceWith("main");
+  shown.resolve();
+  expect((await list()).open).toBe(two.id);
+  expect(windows.close).not.toHaveBeenCalled();
+});

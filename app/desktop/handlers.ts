@@ -158,7 +158,7 @@ function workspaceHandlers(
         await changedBy(store.open(workspace));
         if (signal.aborted) return;
         await windows.show("main");
-        windows.close("manage");
+        if (!signal.aborted) windows.close("manage");
       }),
     "workspace.switch": ({ workspace }) =>
       change(() => changedBy(store.open(workspace))),
