@@ -44,8 +44,12 @@ export function watchRepository(
   reportAllAsChanged();
   watches.add(watched);
   // The system doesn't tell of a folder that moves with one above it.
+  let isAnswered = true;
   const checks = setInterval(async () => {
+    if (!isAnswered) return;
+    isAnswered = false;
     const failure = await lossOf(path, folder);
+    isAnswered = true;
     if (failure) end(failure);
   }, checkMs);
   const close = () => {

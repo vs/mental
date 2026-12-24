@@ -11,6 +11,7 @@ import {
   realpath,
   rename,
   rm,
+  stat,
   symlink,
   truncate,
   writeFile,
@@ -977,6 +978,19 @@ test("a repository that can't be looked at ends the watcher", async () => {
   vi.mocked(lstat).mockRejectedValueOnce(systemError("EIO"));
   await vi.waitFor(() => expect(ended).toHaveBeenCalled(), { timeout: 2_000 });
   expect(ended.mock.calls[0]?.[0].message).toMatch(/EIO/);
+});
+
+test("a folder that doesn't answer is checked again only once it does", async () => {
+  const { ended } = watched(folder, 20);
+  const checked = Promise.withResolvers<never>();
+  vi.mocked(lstat).mockClear();
+  vi.mocked(lstat).mockReturnValueOnce(checked.promise);
+  await vi.waitFor(() => expect(lstat).toHaveBeenCalled(), { timeout: 2_000 });
+  await pause(200);
+  expect(lstat).toHaveBeenCalledTimes(1);
+  await rm(folder, { recursive: true });
+  checked.resolve((await stat(fixture.root)) as never);
+  await vi.waitFor(() => expect(ended).toHaveBeenCalled(), { timeout: 2_000 });
 });
 
 test("a check still under way when the watcher is closed says nothing", async () => {
