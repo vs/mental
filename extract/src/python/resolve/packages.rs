@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use mental_model::{Id, Kind, Pin, Slug, slugify};
+use ruff_db::system::SystemPath;
 
 use crate::python::DistRecord;
 
@@ -44,6 +45,16 @@ impl Packages {
             }
         }
         packages
+    }
+
+    /// The `.pth` files installed at the top of `site-packages`, those of
+    /// pins last.
+    pub(super) fn path_files(&self) -> impl Iterator<Item = &str> {
+        self.unpinned
+            .keys()
+            .chain(self.pinned.keys())
+            .map(String::as_str)
+            .filter(|path| !path.contains('/') && SystemPath::new(path).extension() == Some("pth"))
     }
 
     /// The slug of the installed distribution the unit does not pin that

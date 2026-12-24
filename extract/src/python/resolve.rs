@@ -10,28 +10,29 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use mental_model::{BuildUnit, Definition, External, Outcome, Package, Pin, Reason, SiteKind};
+use ruff_db::Db as _;
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
-use ruff_db::system::{SystemPath, SystemPathBuf};
+use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use ruff_python_ast::find_node::covering_node;
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{AnyNodeRef, Expr, ExprRef, Stmt};
 use ruff_ranged_value::RangedValue;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use ty_ide::{NavigationTargets, goto_declaration, goto_definition, goto_type_definition};
-use ty_module_resolver::file_to_module;
+use ty_module_resolver::{ModuleResolveMode, editable_search_paths, file_to_module, search_paths};
 use ty_project::metadata::options::{EnvironmentOptions, Options};
 use ty_project::metadata::python_version::SupportedPythonVersion;
 use ty_project::metadata::value::RelativePathBuf;
-use ty_project::{ProjectDatabase, ProjectMetadata, SemanticDb};
+use ty_project::{Db as _, ProjectDatabase, ProjectMetadata, SemanticDb};
 use ty_python_core::ProgramFile;
 use ty_python_semantic::types::ide_support::call_signature_details;
 use ty_python_semantic::types::{Type, TypeVarKind};
 use ty_python_semantic::{HasType, SemanticModel};
 
 use super::sites::Listed;
-use super::{Environment, PythonFile, module_of};
+use super::{Environment, PythonFile, module_name, module_of};
 use packages::Packages;
 
 /// The version of ty that the pinned ruff commit builds.
@@ -99,6 +100,7 @@ pub(super) struct Resolver {
     db: ProjectDatabase,
     project: SystemPathBuf,
     packages: Packages,
+    folders: Folders,
     roots: BTreeSet<String>,
     /// The paths of the unit's files, relative to the project directory.
     files: BTreeSet<String>,
@@ -146,10 +148,12 @@ impl Resolver {
         });
         let db = ProjectDatabase::fallible(metadata, system)
             .map_err(|error| ResolveError::Project(error.to_string()))?;
+        let packages = Packages::new(&unit.id, pins, environment.records);
         Ok(Resolver {
+            folders: folders(&db, &project, &unit.roots, &packages),
             db,
             project,
-            packages: Packages::new(&unit.id, pins, environment.records),
+            packages,
             roots: unit.roots.clone(),
             files: files.iter().map(|file| file.path.to_owned()).collect(),
         })
@@ -324,6 +328,9 @@ impl Resolver {
         let found = goto_declaration(&self.db, program, ask)?;
         found.value.into_iter().find_map(|target| {
             let file = target.file();
+            if let Some((path_file, _)) = self.editable(file) {
+                return self.packages.unpinned(path_file).map(str::to_owned);
+            }
             let resolver_file = self.db.program_file(file).resolver_file(&self.db);
             let search_path = file_to_module(&self.db, resolver_file)?.search_path(&self.db)?;
             if !search_path.is_site_packages() {
@@ -424,10 +431,46 @@ impl Resolver {
         Some(self.target(program.file(&self.db), method.class?))
     }
 
+    /// The path of `file` relative to the project directory, when it is a
+    /// file of the unit or the stub of one.
+    fn unit_path(&self, file: File) -> Option<&str> {
+        let path = file.path(&self.db).as_system_path()?;
+        let system = self.db.system();
+        [
+            (path.to_owned(), self.project.clone()),
+            (canonical(system, path), canonical(system, &self.project)),
+        ]
+        .iter()
+        .find_map(|(path, project)| {
+            let source = path.strip_prefix(project).ok()?.with_extension("py");
+            self.files.get(source.as_str()).map(String::as_str)
+        })
+    }
+
+    /// The `.pth` file of the editable install `file` is a module of, by
+    /// its path in `site-packages`, and that module.
+    fn editable(&self, file: File) -> Option<(&str, String)> {
+        if self.unit_path(file).is_some() {
+            return None;
+        }
+        let path = canonical(self.db.system(), file.path(&self.db).as_system_path()?);
+        let (folder, path_file) = path
+            .ancestors()
+            .find_map(|folder| self.folders.get_key_value(folder))?;
+        let source = path
+            .strip_prefix(folder)
+            .expect("a folder of a path is a prefix of it")
+            .with_extension("py");
+        let root = BTreeSet::from([".".to_owned()]);
+        let module = module_of(source.as_str(), &root).ok()?;
+        Some((path_file.as_deref()?, module))
+    }
+
     /// The outcome a definition ty found stands for, and whether it is a
     /// `def` or `class`. ty names the definition's module and says whether
     /// it lies in a root, the standard library or `site-packages`; a file of
-    /// the unit that is no module is named by its path under the root.
+    /// the unit that is no module is named by its path under the root, and
+    /// a file of an editable install by its path under the folder installed.
     fn target(&self, file: File, focus: TextRange) -> (Outcome, bool) {
         let (name, definition) = qualified(&self.db, file, focus);
         let not_found = (
@@ -436,13 +479,24 @@ impl Resolver {
             },
             false,
         );
+        if let Some((path_file, module)) = self.editable(file) {
+            let Some(pin) = self.packages.pin(path_file) else {
+                return not_found;
+            };
+            let package = Package::Pin(pin.clone());
+            return (
+                Outcome::External(External {
+                    package,
+                    module,
+                    name,
+                }),
+                definition,
+            );
+        }
         let resolver_file = self.db.program_file(file).resolver_file(&self.db);
         let Some(found) = file_to_module(&self.db, resolver_file) else {
-            let no_module = file
-                .path(&self.db)
-                .as_system_path()
-                .and_then(|path| relative(path, &self.project))
-                .filter(|path| self.files.contains(*path))
+            let no_module = self
+                .unit_path(file)
                 .and_then(|path| module_of(path, &self.roots).err());
             return match no_module {
                 Some(path) => {
@@ -458,6 +512,12 @@ impl Resolver {
             .expect("a module found from a file is not a namespace package, which has no file");
         if search_path.is_first_party() {
             (Outcome::Resolved(Definition { module, name }), definition)
+        } else if search_path.is_editable() {
+            let Some(path) = self.unit_path(file) else {
+                return not_found;
+            };
+            let module = module_name(path, &self.roots);
+            (Outcome::Resolved(Definition { module, name }), definition)
         } else if search_path.is_standard_library() {
             let package = Package::Stdlib;
             (
@@ -468,7 +528,7 @@ impl Resolver {
                 }),
                 definition,
             )
-        } else if search_path.is_site_packages() {
+        } else {
             let path = file
                 .path(&self.db)
                 .as_system_path()
@@ -490,10 +550,58 @@ impl Resolver {
                 }),
                 definition,
             )
-        } else {
-            not_found
         }
     }
+}
+
+/// The folders whose files belong together, by canonical path: a file is of
+/// the innermost that holds it. An editable install's folder has the `.pth`
+/// file that names it, by its path in `site-packages`; `site-packages` and
+/// the unit's roots have none.
+type Folders = BTreeMap<SystemPathBuf, Option<String>>;
+
+fn folders(
+    db: &ProjectDatabase,
+    project: &SystemPath,
+    roots: &BTreeSet<String>,
+    packages: &Packages,
+) -> Folders {
+    let environment = db.project().program(db).resolver_environment(db);
+    let editable: BTreeSet<&SystemPath> = editable_search_paths(db, environment).collect();
+    let system = db.system();
+    let mut folders = Folders::new();
+    for site_packages in search_paths(db, environment, ModuleResolveMode::Typing)
+        .filter(|path| path.is_site_packages())
+        .filter_map(|path| path.as_system_path())
+    {
+        for path_file in packages.path_files() {
+            let text = system
+                .read_to_string(&site_packages.join(path_file))
+                .unwrap_or_default();
+            for line in text.lines() {
+                let folder = canonical(
+                    system,
+                    &SystemPath::absolute(line.trim_end(), site_packages),
+                );
+                if editable.contains(folder.as_path()) {
+                    folders.insert(folder, Some(path_file.to_owned()));
+                }
+            }
+        }
+        folders.insert(canonical(system, site_packages), None);
+    }
+    for root in roots {
+        folders.insert(canonical(system, &project.join(root)), None);
+    }
+    folders
+}
+
+/// `path` with its symbolic links followed, or as it is when it is on no
+/// disk.
+fn canonical(system: &dyn System, path: &SystemPath) -> SystemPathBuf {
+    system
+        .canonicalize_path(path)
+        .unwrap_or_else(|_| path.to_owned())
 }
 
 /// What a call site calls, as far as its syntax and the callee's type tell.
