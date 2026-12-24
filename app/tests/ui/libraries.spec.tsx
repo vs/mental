@@ -43,7 +43,7 @@ function library(name: string, more: Partial<Library> = {}): Library {
 }
 
 const python = library("Python", {
-  version: "3.13",
+  version: "3.13.0",
   direct: false,
   standard: true,
   root: STANDARD,
@@ -104,7 +104,7 @@ test("a repository's libraries are listed below its files", async () => {
   await expect.element(section).toHaveAttribute("aria-expanded", "true");
   await expect
     .poll(names)
-    .toEqual(["alib 1.0.0", "Indirect", "Standard library/Python 3.13"]);
+    .toEqual(["alib 1.0.0", "Indirect", "Standard library"]);
   await expect
     .element(row("Indirect"))
     .toHaveAttribute("aria-expanded", "false");
@@ -113,6 +113,18 @@ test("a repository's libraries are listed below its files", async () => {
   await expect.element(row("clib 1.0.0")).toBeVisible();
   await section.click();
   await expect.element(tree).not.toBeInTheDocument();
+});
+
+test("a section of one library is a section still", async () => {
+  await showLibraries(() => listed(library("blib", { direct: false }), python));
+  await expect.poll(names).toEqual(["Indirect", "Standard library"]);
+  for (const name of ["Indirect", "Standard library"]) {
+    await expect.element(row(name)).toHaveAttribute("aria-expanded", "false");
+    await row(name).click();
+  }
+  await expect
+    .poll(names)
+    .toEqual(["Indirect", "blib 1.0.0", "Standard library", "Python 3.13.0"]);
 });
 
 test("a library's file opens as read-only library code", async () => {
@@ -142,7 +154,7 @@ test("the libraries are used from the keyboard", async () => {
   await expect.element(section).toHaveFocus();
   await userEvent.keyboard("{Tab}");
   await expect.element(tree).toHaveFocus();
-  await userEvent.keyboard("{End}{ArrowRight}");
+  await userEvent.keyboard("{End}{ArrowRight}{End}{ArrowRight}");
   await expect.element(row("os.py")).toBeVisible();
   await userEvent.keyboard("{End}{Enter}");
   await expect
@@ -191,7 +203,7 @@ test("a missing environment says what to run, until it is there", async () => {
   await expect.element(row("main.py")).toBeVisible();
   answer = listed(python);
   tellChanged(host, ".venv/lib/python3.13/site-packages/a.py");
-  await expect.element(row("Standard library/Python 3.13")).toBeVisible();
+  await expect.element(row("Standard library")).toBeVisible();
   await expect.element(problem).not.toBeInTheDocument();
 });
 
@@ -298,7 +310,8 @@ test("libraries are listed and read again when the environment changes", async (
       return text(path);
     },
   });
-  await row("Standard library/Python 3.13").click();
+  await row("Standard library").click();
+  await row("Python 3.13.0").click();
   await row("os.py").click();
   const os = `${STANDARD}/os.py`;
   await expect.poll(() => read).toEqual([os]);
@@ -346,16 +359,43 @@ test("one library's file opened from two repositories is told apart", async () =
   await showLibraries(() => listed(python), linked(shared, other));
   await button("other").click();
   await button("Libraries of other").click();
-  const both = row("Standard library/Python 3.13");
-  await expect.poll(() => both.elements()).toHaveLength(2);
-  await both.first().click();
-  await both.last().click();
-  for (const each of row("os.py").elements()) await userEvent.dblClick(each);
+  for (const name of ["Standard library", "Python 3.13.0"]) {
+    await expect.poll(() => row(name).elements()).toHaveLength(2);
+    await row(name).first().click();
+    await row(name).last().click();
+  }
+  const files = row("os.py");
+  await userEvent.dblClick(files.first());
+  await expect.element(files.first()).toHaveAttribute("aria-selected", "true");
+  await expect.element(files.last()).toHaveAttribute("aria-selected", "false");
+  await userEvent.dblClick(files.last());
+  await expect.element(files.first()).toHaveAttribute("aria-selected", "false");
   for (const name of ["shared", "other"]) {
     await expect
       .element(tab(`os.py ${name} ${STANDARD} read-only library code`))
       .toBeInTheDocument();
   }
+});
+
+test("a located repository that was never open isn't listed", async () => {
+  let lists = 0;
+  const listFiles = (): Reply<string[]> => {
+    lists++;
+    return { ok: true, value: [] };
+  };
+  await showFiles(
+    {},
+    {
+      ...linked(shared, missingSvcLive),
+      "files.list": listFiles,
+      "workspace.locate": () => ({ ok: true, value: missingSvcLive }),
+    },
+  );
+  await expect.poll(() => lists).toBe(1);
+  await button("Locate svc-live").click();
+  await expect.element(button("Locate svc-live")).toBeEnabled();
+  await expect.element(page.getByText("no files")).not.toBeInTheDocument();
+  expect(lists).toBe(1);
 });
 
 test.each(["light", "dark"])("libraries are readable in %s", async (scheme) => {

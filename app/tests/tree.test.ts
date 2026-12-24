@@ -143,3 +143,20 @@ test("a letter moves to the next row that starts with it", () => {
   expect(rowAfterKey(rows, 1, "b")).toBe(1);
   expect(rowAfterKey(rows, 1, "z")).toBeUndefined();
 });
+
+test("a section isn't joined with the one folder in it", () => {
+  const paths = ["A/b/c/x", "B/b/c/x", "C/A/x"];
+  expect(treeRows(paths, none, ["A", "C"]).map(({ name }) => name)).toEqual([
+    "A",
+    "B/b/c",
+    "C",
+  ]);
+  const open = new Set(["A", "C"]);
+  expect(treeRows(paths, open, ["A", "C"]).map(({ name }) => name)).toEqual([
+    "A",
+    "b/c",
+    "B/b/c",
+    "C",
+    "A",
+  ]);
+});

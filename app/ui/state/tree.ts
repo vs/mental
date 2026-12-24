@@ -23,11 +23,16 @@ type Open = Pick<ReadonlySet<string>, "has">;
 /**
  * The rows of a repository's tree, without what is inside closed folders. It
  * reads the paths only where a folder is open, so a large closed tree is cheap.
+ * A folder with only one in it is joined with that, but not one of `sections`.
  */
-export function treeRows(paths: string[], open: Open): Row[] {
+export function treeRows(
+  paths: string[],
+  open: Open,
+  sections: readonly string[] = [],
+): Row[] {
   const rows: Row[] = [];
   function add(range: Range, start: number, level: number) {
-    const { folders, files } = entriesIn(paths, range, start);
+    const { folders, files } = entriesIn(paths, range, start, sections);
     const size = folders.length + files.length;
     folders.forEach(({ path, ...below }, index) => {
       const row: Row = {
@@ -58,7 +63,12 @@ export function treeRows(paths: string[], open: Open): Row[] {
   return rows;
 }
 
-function entriesIn(paths: string[], { from, to }: Range, start: number) {
+function entriesIn(
+  paths: string[],
+  { from, to }: Range,
+  start: number,
+  sections: readonly string[],
+) {
   const folders: (Range & { path: string })[] = [];
   const files: string[] = [];
   let index = from;
@@ -69,9 +79,12 @@ function entriesIn(paths: string[], { from, to }: Range, start: number) {
       files.push(path);
       index++;
     } else {
-      const end = endOfFolder(paths, path.slice(0, slash + 1), index, to);
-      const deepest = sharedFolder(path, pathAt(paths, end - 1));
-      folders.push({ path: deepest, from: index, to: end });
+      const own = path.slice(0, slash);
+      const end = endOfFolder(paths, `${own}/`, index, to);
+      const folder = sections.includes(own)
+        ? own
+        : sharedFolder(path, pathAt(paths, end - 1));
+      folders.push({ path: folder, from: index, to: end });
       index = end;
     }
   }

@@ -24,6 +24,8 @@ interface FileTreeProps {
   label: string;
   paths: string[];
   open: ReadonlySet<string>;
+  /** Folders at the root that aren't joined with the one folder in them. */
+  sections?: readonly string[];
   /** The path of the file in the tab shown. */
   selected: string | undefined;
   onToggle: (folder: Row) => void;
@@ -32,11 +34,14 @@ interface FileTreeProps {
 
 /** A repository's folders and files. Only the rows in sight are drawn. */
 export function FileTree(props: FileTreeProps) {
-  const { label, paths, open, selected } = props;
+  const { label, paths, open, sections, selected } = props;
   const id = useId();
   const tree = useRef<HTMLDivElement>(null);
   const [reached, setReached] = useState<string>();
-  const rows = useMemo(() => treeRows(paths, open), [paths, open]);
+  const rows = useMemo(
+    () => treeRows(paths, open, sections),
+    [paths, open, sections],
+  );
   const sought = reached ?? selected;
   const active = useMemo(() => rowOf(rows, sought), [rows, sought]);
   const drawn = rowsToDraw(rows.length, useRowsInSight(tree), active);

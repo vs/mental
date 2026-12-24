@@ -1,5 +1,11 @@
 import type { Library } from "../../host/contract.ts";
 
+const INDIRECT = "Indirect";
+const STANDARD = "Standard library";
+
+/** The folders that hold libraries, and so aren't a library's own. */
+export const librarySections = [INDIRECT, STANDARD];
+
 /** The files of a repository's libraries, as a tree shows them. */
 export interface LibraryFiles {
   /** Those of one folder follow each other. */
@@ -28,7 +34,7 @@ export function libraryFiles(found: Library[]): LibraryFiles {
 function folderOf({ name, version, direct, standard }: Library): string {
   const own = `${name} ${version}`;
   if (direct) return own;
-  return `${standard ? "Standard library" : "Indirect"}/${own}`;
+  return `${standard ? STANDARD : INDIRECT}/${own}`;
 }
 
 /** Whether a changed path in a repository can change what its libraries are. */

@@ -7,7 +7,12 @@ import { useMemo, useRef } from "react";
 import type { Repository } from "../host/contract.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
-import { libraryFiles } from "./state/libraries.ts";
+import {
+  type LibraryFiles,
+  libraryFiles,
+  librarySections,
+} from "./state/libraries.ts";
+import type { TabsState } from "./state/tabs.ts";
 import { FileTree } from "./tree.tsx";
 
 /** The libraries of a repository, below its files. */
@@ -23,15 +28,7 @@ export function RepositoryLibraries(props: {
   const answer = open ? libraries.answers.get(id) : undefined;
   const { found, problem } = answer?.value ?? {};
   const shown = useMemo(() => libraryFiles(found ?? []), [found]);
-  const { tabs, selected: tab } = files.tabs;
-  const file = tabs.find((each) => each.id === tab);
-  const selected = useMemo(
-    () =>
-      shown.paths[
-        file?.repository === id ? shown.files.indexOf(file.path) : -1
-      ],
-    [shown, file, id],
-  );
+  const selected = useSelectedPath(files.tabs, id, shown);
   const toggle = useRef<HTMLButtonElement>(null);
   useRestoreLostFocusAfter(answer?.error !== undefined, toggle);
   useRestoreLostFocusAfter(shown.paths.length > 0, toggle);
@@ -74,6 +71,7 @@ export function RepositoryLibraries(props: {
           label={label}
           paths={shown.paths}
           open={libraries.openFolders(id)}
+          sections={librarySections}
           selected={selected}
           onToggle={(folder) => libraries.toggleFolder(id, folder)}
           onOpen={(path, lasting) => {
@@ -84,5 +82,19 @@ export function RepositoryLibraries(props: {
         />
       )}
     </div>
+  );
+}
+
+/** Where the tree has the file in the tab shown, if it's of this repository. */
+function useSelectedPath(
+  { tabs, selected }: TabsState,
+  repository: string,
+  { paths, files }: LibraryFiles,
+): string | undefined {
+  const file = tabs.find(({ id }) => id === selected);
+  return useMemo(
+    () =>
+      paths[file?.repository === repository ? files.indexOf(file.path) : -1],
+    [paths, files, file, repository],
   );
 }
