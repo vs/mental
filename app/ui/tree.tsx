@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, File } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -12,9 +12,13 @@ import {
 import { flushSync } from "react-dom";
 import { type Row, rowAfterKey, rowOf, treeRows } from "./state/tree.ts";
 
-const ROW_HEIGHT = 24;
+const ROW_HEIGHT = 25;
+/** From the top of a row to the top of the next. */
+const ROW_PITCH = 27;
 const ROWS_BEYOND_SIGHT = 10;
-const INDENT = 14;
+const INDENT = 18;
+/** What a deep row keeps, however far it would be indented. */
+const NARROWEST_ROW = 96;
 
 interface FileTreeProps {
   label: string;
@@ -50,7 +54,7 @@ export function FileTree(props: FileTreeProps) {
       aria-activedescendant={`${id}-${active}`}
       tabIndex={0}
       className="tree"
-      style={{ height: rows.length * ROW_HEIGHT }}
+      style={{ height: rows.length * ROW_PITCH }}
       onFocus={(event) => {
         if (event.target.matches(":focus-visible")) revealActive(tree);
       }}
@@ -157,8 +161,6 @@ function TreeRow(props: {
 }) {
   const { id, row, index, active, selected } = props;
   const folder = row.kind === "folder";
-  const Arrow = row.open ? ChevronDown : ChevronRight;
-  const Icon = folder ? Arrow : File;
   return (
     <div
       id={id}
@@ -172,13 +174,13 @@ function TreeRow(props: {
       data-row={index}
       className={active ? "tree-row active" : "tree-row"}
       style={{
-        top: index * ROW_HEIGHT,
+        top: index * ROW_PITCH,
         height: ROW_HEIGHT,
-        paddingLeft: 4 + row.level * INDENT,
+        left: `min(${row.level * INDENT}px, 100% - ${NARROWEST_ROW}px)`,
       }}
       title={row.path}
     >
-      <Icon size={14} aria-hidden />
+      {folder && <ChevronRight size={16} className="chevron" />}
       <span>{row.name}</span>
     </div>
   );
@@ -189,29 +191,28 @@ function useRowsInSight(tree: RefObject<HTMLElement | null>) {
 
   useLayoutEffect(() => {
     const drawn = tree.current as HTMLElement;
-    const sidebar = drawn.closest(".sidebar") as HTMLElement;
+    const trees = drawn.closest(".sidebar-trees") as HTMLElement;
     const measure = () => {
       const top =
-        sidebar.getBoundingClientRect().top - drawn.getBoundingClientRect().top;
+        trees.getBoundingClientRect().top - drawn.getBoundingClientRect().top;
       const first = Math.max(
-        Math.floor(top / ROW_HEIGHT) - ROWS_BEYOND_SIGHT,
+        Math.floor(top / ROW_PITCH) - ROWS_BEYOND_SIGHT,
         0,
       );
       const end =
-        Math.ceil((top + sidebar.clientHeight) / ROW_HEIGHT) +
-        ROWS_BEYOND_SIGHT;
+        Math.ceil((top + trees.clientHeight) / ROW_PITCH) + ROWS_BEYOND_SIGHT;
       setInSight((held) =>
         held.first === first && held.end === end ? held : { first, end },
       );
     };
-    const whatMovesIt = [sidebar, ...sidebar.children];
+    const whatMovesIt = [trees, ...trees.children];
     const sizes = new ResizeObserver(measure);
     for (const each of whatMovesIt) sizes.observe(each);
-    sidebar.addEventListener("scroll", measure, { passive: true });
+    trees.addEventListener("scroll", measure, { passive: true });
     measure();
     return () => {
       sizes.disconnect();
-      sidebar.removeEventListener("scroll", measure);
+      trees.removeEventListener("scroll", measure);
     };
   }, [tree]);
 

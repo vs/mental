@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, LibraryBig } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useMemo, useRef } from "react";
 import type { Libraries, Repository } from "../host/contract.ts";
 import type { Answer } from "./answers.ts";
@@ -32,7 +32,6 @@ export function RepositoryLibraries(props: {
   useRestoreLostFocusAfter(answer?.error !== undefined, toggle);
   useRestoreLostFocusAfter((answer?.value?.problems ?? []).length > 0, toggle);
   useRestoreLostFocusAfter(shown.paths.length > 0, toggle);
-  const Arrow = open ? ChevronDown : ChevronRight;
 
   return (
     <div className="libraries">
@@ -47,8 +46,7 @@ export function RepositoryLibraries(props: {
           libraries.toggle(id);
         }}
       >
-        <Arrow size={14} aria-hidden />
-        <LibraryBig size={14} aria-hidden />
+        <ChevronRight size={16} className="chevron" />
         Libraries
       </button>
       <div role="status">

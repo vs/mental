@@ -332,6 +332,14 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
   await button("New workspace").click();
   await expect.element(button("Create workspace")).toBeVisible();
   const texts = textsInSight();
-  expect(texts.length).toBeGreaterThan(8);
+  expect(texts.map(({ text }) => text)).toEqual(
+    expect.arrayContaining([
+      ...services.repositories.map(({ name }) => name),
+      refused.message,
+      "Name the workspace",
+      "Create workspace",
+      "Cancel",
+    ]),
+  );
   expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
 });

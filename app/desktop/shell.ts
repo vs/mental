@@ -15,6 +15,13 @@ const uiFolder = join(import.meta.dirname, "../ui");
 const page = join(uiFolder, "index.html");
 const windowSize = { width: 1280, height: 800 };
 
+/** With the overlay, the page's `titlebar-area-x` says where they end. */
+const buttonsInTopRow = {
+  titleBarStyle: "hidden",
+  titleBarOverlay: { height: 40 },
+  trafficLightPosition: { x: 14, y: 14 },
+} as const;
+
 /**
  * Opens the app's window, whose page reaches nothing but `handlers`. A second
  * copy on the same data folder quits, and the first shows its window. Started
@@ -56,7 +63,7 @@ export async function startShell(
   const window = new BrowserWindow({
     ...(quiet ? placeOnSmallest(screen.getAllDisplays()) : windowSize),
     show: !quiet,
-    titleBarStyle: "hiddenInset",
+    ...(process.platform === "darwin" && buttonsInTopRow),
     webPreferences: {
       preload: join(import.meta.dirname, "preload.cjs"),
       contextIsolation: true,

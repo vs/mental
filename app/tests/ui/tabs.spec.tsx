@@ -328,7 +328,7 @@ test("a source and a tree that are closed leave nothing listening", async () => 
   await expect.element(panel).toMatchTextContent("# a");
   const editor = vi.spyOn(EditorView.prototype, "destroy");
   onTestFinished(() => editor.mockRestore());
-  const sidebar = document.querySelector(".sidebar") as HTMLElement;
+  const sidebar = document.querySelector(".sidebar-trees") as HTMLElement;
   const stopped = vi.spyOn(sidebar, "removeEventListener");
   await button("Close a.py").click();
   await expect.element(panel).not.toBeInTheDocument();

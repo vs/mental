@@ -1,5 +1,13 @@
-import { Folder, FolderOpen, FolderPlus, FolderX, Plus } from "lucide-react";
-import { type Ref, useRef } from "react";
+import {
+  ChevronRight,
+  ChevronsUpDown,
+  FolderPlus,
+  FolderSearch,
+  LinkBroken,
+  Plus,
+  TriangleExclamationPoint,
+} from "lucide-react";
+import { type ReactNode, type Ref, useRef } from "react";
 import type { Repository, Workspace } from "../host/contract.ts";
 import { RepositoryLibraries } from "./libraries.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
@@ -15,6 +23,7 @@ interface RepositoryActions {
 }
 
 interface SidebarProps extends RepositoryActions {
+  ref: Ref<HTMLElement>;
   workspaces: Workspace[];
   shown: Workspace;
   onChoose: (workspace: string) => void;
@@ -27,41 +36,63 @@ interface SidebarProps extends RepositoryActions {
 export function Sidebar(props: SidebarProps) {
   const { workspaces, shown, onChoose, onNew, repositoriesRef, ...rest } =
     props;
-  const { naming, onLink, ...actions } = rest;
+  const { ref, naming, onLink, ...actions } = rest;
   return (
-    <nav className="sidebar">
-      <div className="workspace-choice">
-        <select
-          aria-label="Workspace"
-          value={shown.id}
-          onChange={(event) => onChoose(event.target.value)}
-        >
-          {workspaces.map(({ id, name }) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
+    <nav ref={ref} className="sidebar">
+      <div className="sidebar-trees">
+        <ul aria-label="Repositories" ref={repositoriesRef} tabIndex={-1}>
+          {shown.repositories.map((repository) => (
+            <RepositoryRow
+              key={repository.id}
+              repository={repository}
+              {...actions}
+            />
           ))}
-        </select>
-        <button type="button" aria-label="New workspace" onClick={onNew}>
-          <Plus size={16} aria-hidden />
-        </button>
+        </ul>
       </div>
-      {!naming && (
-        <button type="button" className="primary" onClick={onLink}>
-          <FolderPlus size={16} aria-hidden />
-          Link a folder
-        </button>
-      )}
-      <ul aria-label="Repositories" ref={repositoriesRef} tabIndex={-1}>
-        {shown.repositories.map((repository) => (
-          <RepositoryRow
-            key={repository.id}
-            repository={repository}
-            {...actions}
-          />
-        ))}
-      </ul>
+      <div className="sidebar-foot">
+        <div className="workspace-choice">
+          <select
+            aria-label="Workspace"
+            value={shown.id}
+            onChange={(event) => onChoose(event.target.value)}
+          >
+            {workspaces.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <ChevronsUpDown size={15} />
+        </div>
+        {!naming && (
+          <IconButton label="Link a folder" onClick={onLink}>
+            <FolderPlus size={18} />
+          </IconButton>
+        )}
+        <IconButton label="New workspace" onClick={onNew}>
+          <Plus size={18} />
+        </IconButton>
+      </div>
     </nav>
+  );
+}
+
+function IconButton(props: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className="icon-button"
+      aria-label={props.label}
+      title={props.label}
+      onClick={props.onClick}
+    >
+      {props.children}
+    </button>
   );
 }
 
@@ -78,15 +109,14 @@ function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
       <div className="repository" title={path}>
         {state === "missing" ? (
           <>
-            <FolderX size={16} aria-hidden />
             <span className="repository-name">{name}</span>
-            <button
-              type="button"
-              aria-label={`Locate ${name}`}
+            <TriangleExclamationPoint size={15} className="warning" />
+            <IconButton
+              label={`Locate ${name}`}
               onClick={() => props.onLocate(id)}
             >
-              Locate
-            </button>
+              <FolderSearch size={16} />
+            </IconButton>
           </>
         ) : (
           <RepositoryToggle
@@ -96,13 +126,9 @@ function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
             onToggle={() => files.toggleRepository(id)}
           />
         )}
-        <button
-          type="button"
-          aria-label={`Unlink ${name}`}
-          onClick={() => props.onUnlink(id)}
-        >
-          Unlink
-        </button>
+        <IconButton label={`Unlink ${name}`} onClick={() => props.onUnlink(id)}>
+          <LinkBroken size={16} />
+        </IconButton>
       </div>
       {state === "missing" ? (
         <span className="missing-path">
@@ -122,7 +148,6 @@ function RepositoryToggle(props: {
   open: boolean;
   onToggle: () => void;
 }) {
-  const Icon = props.open ? FolderOpen : Folder;
   return (
     <button
       ref={props.buttonRef}
@@ -131,7 +156,7 @@ function RepositoryToggle(props: {
       aria-expanded={props.open}
       onClick={props.onToggle}
     >
-      <Icon size={16} aria-hidden />
+      <ChevronRight size={16} className="chevron" />
       <span className="repository-name">{props.name}</span>
     </button>
   );

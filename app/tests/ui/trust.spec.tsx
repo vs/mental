@@ -166,7 +166,7 @@ test("Cargo's message is shown whole beside the alert, not in it", async () => {
     .element(alerts.filter({ hasText: failed.message }))
     .toHaveTextContent(`${failed.message}${failed.command}`);
   expect(getComputedStyle(lines).whiteSpaceCollapse).toBe("preserve");
-  const sidebar = lines.closest(".sidebar") as HTMLElement;
+  const sidebar = lines.closest(".sidebar-trees") as HTMLElement;
   expect(sidebar.scrollWidth).toBe(sidebar.clientWidth);
   expect(lines.scrollWidth).toBe(lines.clientWidth);
 });

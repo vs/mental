@@ -15,7 +15,8 @@ import {
   tellChanged,
 } from "../support/shown-files.tsx";
 
-const LINE_HEIGHT = 20;
+const LINE_HEIGHT = 20.8;
+const ABOVE_FIRST_LINE = 10;
 const source = page.getByRole("textbox", { name: "Source of long.py" });
 
 function lines(from: number, to: number): string[] {
@@ -53,7 +54,7 @@ async function showLongFile(disk: Disk) {
 }
 
 async function scrollToLine(line: number) {
-  scroller().scrollTop = (line - 1) * LINE_HEIGHT;
+  scroller().scrollTop = ABOVE_FIRST_LINE + (line - 1) * LINE_HEIGHT;
   await expect.poll(firstVisibleLine).toBe(`line_${line} = ${line}`);
 }
 
@@ -67,11 +68,12 @@ test("F13 keeps the scroll position", async () => {
   const host = await showLongFile(disk);
   await scrollToLine(200);
 
+  const height = scroller().scrollHeight;
   disk["long.py"] = fileOf(lines(1, 400), ["below = True"]);
   tellChanged(host, "long.py");
   await expect
     .poll(() => scroller().scrollHeight)
-    .toBeGreaterThan(400 * LINE_HEIGHT + LINE_HEIGHT / 2);
+    .toBeGreaterThan(height + LINE_HEIGHT / 2);
   expect(firstVisibleLine()).toBe("line_200 = 200");
 
   const top = scroller().scrollTop;
@@ -79,7 +81,9 @@ test("F13 keeps the scroll position", async () => {
     "below = True",
   ]);
   tellChanged(host, "long.py");
-  await expect.poll(() => scroller().scrollTop).toBe(top + 2 * LINE_HEIGHT);
+  await expect
+    .poll(() => scroller().scrollTop)
+    .toBe(Math.round(top + 2 * LINE_HEIGHT));
   expect(firstVisibleLine()).toBe("line_200 = 200");
 });
 
@@ -124,7 +128,9 @@ test("Windows line ends are one line end each, before and after a change", async
   const { scrollTop } = scroller();
   disk["long.py"] = text(["above = 1"], lines(1, 400));
   tellChanged(host, "long.py");
-  await expect.poll(() => scroller().scrollTop).toBe(scrollTop + LINE_HEIGHT);
+  await expect
+    .poll(() => scroller().scrollTop)
+    .toBe(Math.round(scrollTop + LINE_HEIGHT));
   expect(firstVisibleLine()).toBe("line_200 = 200");
   disk["long.py"] = text(
     ["above = 1"],
@@ -338,6 +344,18 @@ test("a search button that is pressed keeps the theme's color", async () => {
   });
   await button("Next").click();
   expect(pressed).toEqual(rest);
+});
+
+test("the match the search is at stands out from the others", async () => {
+  await showFiles({ "long.py": "line_1 = 1\nline_1 = 1" });
+  await row("long.py").click();
+  await page.getByText("line_1 = 1").first().click();
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}line_1{Enter}");
+  const backgrounds = () =>
+    [...document.querySelectorAll(".cm-searchMatch")].map(
+      (match) => getComputedStyle(match).backgroundColor,
+    );
+  await expect.poll(() => new Set(backgrounds()).size).toBe(2);
 });
 
 test("the focused source has a ring around all of it", async () => {

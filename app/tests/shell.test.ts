@@ -130,6 +130,12 @@ const handlers = Object.fromEntries(
 let electron: ReturnType<typeof standInElectron>;
 let root: string;
 
+const { platform } = process;
+
+function runOn(system: NodeJS.Platform) {
+  Object.defineProperty(process, "platform", { value: system });
+}
+
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "mental-shell-"));
   electron = standInElectron(root);
@@ -139,6 +145,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(root, { recursive: true });
   vi.unstubAllEnvs();
+  runOn(platform);
   vi.doUnmock("electron");
   vi.doUnmock("../desktop/shell.ts");
 });
@@ -157,6 +164,25 @@ test("the window shows the page without Node", async () => {
     nodeIntegration: false,
   });
   expect(window?.loadFile).toHaveBeenCalledWith(join(uiFolder, "index.html"));
+});
+
+test("on macOS the window's own buttons sit in the page's top row", async () => {
+  runOn("darwin");
+  await start();
+  expect(electron.windows[0]?.options).toMatchObject({
+    titleBarStyle: "hidden",
+    titleBarOverlay: { height: 40 },
+    trafficLightPosition: { x: 14, y: 14 },
+  });
+});
+
+test("on Linux the window keeps the system's own frame", async () => {
+  runOn("linux");
+  await start();
+  const [window] = electron.windows;
+  expect(window?.options).not.toHaveProperty("titleBarStyle");
+  expect(window?.options).not.toHaveProperty("titleBarOverlay");
+  expect(window?.options).not.toHaveProperty("frame");
 });
 
 test.each([

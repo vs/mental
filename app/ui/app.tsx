@@ -1,4 +1,7 @@
+import { FileText } from "lucide-react";
 import {
+  Activity,
+  type ReactNode,
   type Ref,
   type SubmitEvent,
   useCallback,
@@ -11,23 +14,27 @@ import type {
   HostError,
   Params,
   Reply,
+  Repository,
   RequestName,
   Result,
 } from "../host/contract.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { type OpenFiles, useOpenFiles } from "./open-files.ts";
 import { Sidebar } from "./sidebar.tsx";
-import { OpenTabs } from "./tabs.tsx";
+import { SidebarToggle } from "./sidebar-toggle.tsx";
+import { SourcePage, SourceTabs } from "./source-tabs.tsx";
 
 export function App({ host }: { host: Host }) {
   const { listed, found, problems, busy, ask, retry, list } =
     useWorkspaces(host);
   const [chosen, setChosen] = useState<string>();
   const [naming, setNaming] = useState(false);
+  const sidebar = useSidebar();
   const repositories = useRef<HTMLUListElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
-  useRestoreLostFocusAfter(busy, repositories, nameField);
-  useRestoreLostFocusAfter(naming, repositories, nameField);
+  const besidePage = [repositories, sidebar.toggleButton];
+  useRestoreLostFocusAfter(busy, ...besidePage, nameField);
+  useRestoreLostFocusAfter(naming, ...besidePage, nameField);
   const workspace = found.find(({ id }) => id === chosen) ?? found[0];
   const files = useOpenFiles(host, workspace, list);
 
@@ -40,28 +47,35 @@ export function App({ host }: { host: Host }) {
 
   return (
     <div className="app" aria-busy={busy}>
-      <header className="title-bar">{workspace?.name ?? "Mental"}</header>
+      <TopRow sidebar={workspace && sidebar}>
+        {workspace && !naming && (
+          <SourceTabs
+            files={files}
+            repositories={workspace.repositories}
+            focusAfterLast={besidePage}
+          />
+        )}
+      </TopRow>
       {workspace && (
-        <Sidebar
-          workspaces={found}
-          shown={workspace}
-          onChoose={setChosen}
-          repositoriesRef={repositories}
-          onNew={() => setNaming(true)}
-          naming={naming}
-          files={files}
-          onLink={() => ask("workspace.link", { workspace: workspace.id })}
-          {...repositoryActions(ask, files)}
-        />
+        <Activity mode={sidebar.shown ? "visible" : "hidden"}>
+          <Sidebar
+            ref={sidebar.whole}
+            workspaces={found}
+            shown={workspace}
+            onChoose={setChosen}
+            repositoriesRef={repositories}
+            onNew={() => setNaming(true)}
+            naming={naming}
+            files={files}
+            onLink={() => ask("workspace.link", { workspace: workspace.id })}
+            {...repositoryActions(ask, files)}
+          />
+        </Activity>
       )}
       <main>
         <Problems problems={problems} onRetry={retry} />
         {workspace && !naming && (
-          <OpenTabs
-            files={files}
-            repositories={workspace.repositories}
-            focusAfterLast={repositories}
-          />
+          <OpenPage files={files} repositories={workspace.repositories} />
         )}
         {listed && (naming || !workspace) && (
           <NewWorkspace
@@ -72,6 +86,43 @@ export function App({ host }: { host: Host }) {
         )}
       </main>
     </div>
+  );
+}
+
+function useSidebar() {
+  const [shown, setShown] = useState(true);
+  const whole = useRef<HTMLElement>(null);
+  const toggleButton = useRef<HTMLButtonElement>(null);
+
+  function toggle() {
+    if (whole.current?.contains(document.activeElement)) {
+      (toggleButton.current as HTMLButtonElement).focus();
+    }
+    setShown(!shown);
+  }
+
+  return { shown, whole, toggleButton, toggle };
+}
+
+/** In place of a title bar: the tabs, beside the window's own buttons. */
+function TopRow(props: {
+  sidebar: ReturnType<typeof useSidebar> | undefined;
+  children: ReactNode;
+}) {
+  const { sidebar, children } = props;
+  return (
+    <header className="top-row">
+      <div className="window-corner">
+        {sidebar && (
+          <SidebarToggle
+            buttonRef={sidebar.toggleButton}
+            shown={sidebar.shown}
+            onToggle={sidebar.toggle}
+          />
+        )}
+      </div>
+      {children}
+    </header>
   );
 }
 
@@ -171,6 +222,35 @@ function Problems(props: {
         </button>
       )}
     </>
+  );
+}
+
+function OpenPage(props: { files: OpenFiles; repositories: Repository[] }) {
+  const { files, repositories } = props;
+  const { tabs, selected } = files.tabs;
+  const shown = tabs.find(({ id }) => id === selected);
+  if (!shown) return <EmptyPage hasFolders={repositories.length > 0} />;
+  return (
+    <SourcePage
+      key={shown.id}
+      tab={shown}
+      files={files}
+      repositories={repositories}
+    />
+  );
+}
+
+function EmptyPage({ hasFolders }: { hasFolders: boolean }) {
+  return (
+    <div className="empty-page">
+      <FileText size={32} strokeWidth={1.25} />
+      <h2>No file is open</h2>
+      <p>
+        {hasFolders
+          ? "Choose a file in the sidebar to read its source."
+          : "Link a folder at the bottom of the sidebar to browse its files."}
+      </p>
+    </div>
   );
 }
 

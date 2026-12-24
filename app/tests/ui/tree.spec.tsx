@@ -361,7 +361,7 @@ test("a large tree draws only the rows in sight", async () => {
   await showFiles(disk);
   await expect.element(row("file-0000.py")).toBeVisible();
   expect(rows.elements().length).toBeLessThan(100);
-  const sidebar = document.querySelector(".sidebar") as HTMLElement;
+  const sidebar = document.querySelector(".sidebar-trees") as HTMLElement;
   sidebar.scrollTop = sidebar.scrollHeight / 2;
   await expect.element(row("file-2500.py")).toBeVisible();
   await expect.element(row("file-0010.py")).not.toBeInTheDocument();
@@ -437,7 +437,7 @@ test("the active row comes into sight when the tree gets the focus", async () =>
   );
   await showFiles(disk);
   await expect.element(row("file-100.py")).toBeVisible();
-  const sidebar = document.querySelector(".sidebar") as HTMLElement;
+  const sidebar = document.querySelector(".sidebar-trees") as HTMLElement;
   button("Unlink shared").element().focus();
   sidebar.scrollTop = 6_000;
   await expect.element(row("file-100.py")).not.toBeInViewport();

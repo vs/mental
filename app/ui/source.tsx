@@ -197,7 +197,7 @@ const PHRASES = {
 const ABOVE_PANELS = "301";
 
 const looks = EditorView.theme({
-  "&": { height: "100%", background: "var(--background)" },
+  "&": { height: "100%", background: "var(--page)" },
   "&.cm-focused": { outline: "none" },
   "&:has(.cm-content:focus-visible)::after": {
     content: '""',
@@ -207,28 +207,36 @@ const looks = EditorView.theme({
     border: "2px solid var(--accent-text)",
     pointerEvents: "none",
   },
-  ".cm-scroller": { font: "500 13px/20px var(--code-font)" },
-  ".cm-content": { padding: "0", caretColor: "var(--text)" },
+  ".cm-scroller": { font: "var(--code)" },
+  ".cm-content": { padding: "10px 0 60px", caretColor: "var(--text)" },
   ".cm-gutters": {
-    color: "var(--muted-text)",
-    background: "var(--background)",
+    color: "var(--line-number)",
+    background: "var(--page)",
     border: "none",
   },
-  ".cm-line": { padding: "0 24px 0 12px" },
+  ".cm-lineNumbers .cm-gutterElement": {
+    minWidth: "62px",
+    padding: "0 20px 0 8px",
+  },
+  ".cm-line": { padding: "0 24px 0 0" },
+  ".cm-line:hover": {
+    background: "color-mix(in srgb, var(--text) 3%, transparent)",
+  },
   ".cm-searchMatch": {
     background: "none",
     outline: "1px solid var(--accent-text)",
   },
   ".cm-searchMatch-selected": { background: "var(--accent-fill)" },
-  ".cm-panels": { color: "var(--text)", background: "var(--surface)" },
+  ".cm-panels": { color: "var(--text)", background: "var(--side)" },
   ".cm-panels-top": { borderBottom: "1px solid var(--line)" },
   ".cm-panel.cm-search": { padding: "8px 32px 8px 12px" },
   ".cm-textfield, .cm-button": {
     font: "inherit",
-    padding: "3px 10px",
+    height: "26px",
+    padding: "0 10px",
     border: "1px solid var(--line)",
-    borderRadius: "var(--small-radius)",
-    background: "var(--raised)",
+    borderRadius: "5px",
+    background: "var(--page)",
   },
   ".cm-button:active": { backgroundImage: "none" },
   ".cm-panel.cm-search [name=close]": {

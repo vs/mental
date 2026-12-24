@@ -55,6 +55,24 @@ test("is named Mental, in its menu too", async () => {
   }
 }, 30_000);
 
+test("the page's top row leaves room for the window's own buttons", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const dataFolder = join(fixture.root, "data");
+  await new WorkspaceStore(dataFolder).create("Services");
+  const app = await launchApp(dataFolder);
+  const window = await app.firstWindow();
+  const toggle = window.getByRole("button", { name: "Sidebar", exact: true });
+  await toggle.click();
+  const { x } = (await toggle.boundingBox()) ?? { x: 0 };
+  if (process.platform === "darwin") {
+    expect(x).toBeGreaterThan(66);
+    expect(x).toBeLessThan(100);
+  } else {
+    expect(x).toBeLessThan(20);
+  }
+}, 30_000);
+
 function policyAndTitleAfterInlineScript() {
   const policy = document.querySelector<HTMLMetaElement>(
     "meta[http-equiv='Content-Security-Policy']",
