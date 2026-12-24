@@ -3,6 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import type { FileContent, HostError } from "../../host/contract.ts";
 import type { Answers } from "../support/recorded-host.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
+import { colorOf, edgeColors } from "../support/pixels.ts";
 import {
   button,
   type Disk,
@@ -305,6 +306,37 @@ test("text is found in the file", async () => {
   await userEvent.keyboard("{Escape}");
   await expect.element(field).not.toBeInTheDocument();
   await expect.element(source).toHaveFocus();
+});
+
+test("a search button that is pressed keeps the theme's color", async () => {
+  await showLongFile({ "long.py": fileOf(lines(1, 5)) });
+  await page.getByText("line_3 = 3").click();
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  const next = button("Next").element();
+  const background = () => {
+    const { backgroundColor, backgroundImage } = getComputedStyle(next);
+    return { backgroundColor, backgroundImage };
+  };
+  const rest = background();
+  let pressed: ReturnType<typeof background> | undefined;
+  next.addEventListener("mousedown", () => {
+    pressed = background();
+    expect(next.matches(":active")).toBe(true);
+  });
+  await button("Next").click();
+  expect(pressed).toEqual(rest);
+});
+
+test("the focused source has a ring around all of it", async () => {
+  await showLongFile({ "long.py": fileOf(lines(1, 400)) });
+  await page.getByText("line_3 = 3").click();
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  await expect.element(page.getByText("Match case")).toBeVisible();
+  source.element().focus();
+  const editor = document.querySelector(".cm-editor") as HTMLElement;
+  editor.style.color = "var(--accent-text)";
+  const accent = colorOf(getComputedStyle(editor).color);
+  expect([...(await edgeColors(editor, 1))]).toEqual([accent]);
 });
 
 test.each(["light", "dark"])("source is readable in %s", async (scheme) => {

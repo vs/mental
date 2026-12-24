@@ -193,12 +193,19 @@ const PHRASES = {
   close: "Close the search",
 };
 
+/** The editor's own panels are at 300, and its line numbers at 200. */
+const ABOVE_PANELS = "301";
+
 const looks = EditorView.theme({
   "&": { height: "100%", background: "var(--background)" },
   "&.cm-focused": { outline: "none" },
-  "&:has(.cm-content:focus-visible)": {
-    outline: "2px solid var(--accent-text)",
-    outlineOffset: "-2px",
+  "&:has(.cm-content:focus-visible)::after": {
+    content: '""',
+    position: "absolute",
+    inset: "0",
+    zIndex: ABOVE_PANELS,
+    border: "2px solid var(--accent-text)",
+    pointerEvents: "none",
   },
   ".cm-scroller": { font: "500 13px/20px var(--code-font)" },
   ".cm-content": { padding: "0", caretColor: "var(--text)" },
@@ -223,6 +230,7 @@ const looks = EditorView.theme({
     borderRadius: "var(--small-radius)",
     background: "var(--raised)",
   },
+  ".cm-button:active": { backgroundImage: "none" },
   ".cm-panel.cm-search [name=close]": {
     right: "8px",
     top: "8px",
