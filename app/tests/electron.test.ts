@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
@@ -25,6 +26,32 @@ test("starts and shows the linked folders", async () => {
     policy: "default-src 'self'; style-src 'self' 'unsafe-inline'",
     title: "Mental",
   });
+}, 30_000);
+
+test("is named Mental, in its menu too", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+
+  const app = await launchApp(join(fixture.root, "data"));
+  await app.firstWindow();
+  expect(await app.evaluate(({ app }) => app.getName())).toBe("Mental");
+  const labels = await app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()?.items[0]?.submenu?.items.map(
+      ({ label }) => label,
+    ),
+  );
+  if (process.platform === "darwin") {
+    expect(labels).toEqual(
+      expect.arrayContaining(["About Mental", "Hide Mental", "Quit Mental"]),
+    );
+    const properties = join(app.process().spawnfile, "../../Info.plist");
+    for (const name of ["CFBundleName", "CFBundleDisplayName"]) {
+      const args = ["-extract", name, "raw", properties];
+      expect(execFileSync("plutil", args, { encoding: "utf8" })).toBe(
+        "Mental\n",
+      );
+    }
+  }
 }, 30_000);
 
 function policyAndTitleAfterInlineScript() {

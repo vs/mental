@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { constants, cpSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+const NAME = "Mental";
 const LIMIT_MS = 60 * 1000;
 
 export function brandBundle(bundle: string, icon: string) {
@@ -14,6 +15,10 @@ export function brandBundle(bundle: string, icon: string) {
       verbatimSymlinks: true,
       mode: constants.COPYFILE_FICLONE,
     });
+    const properties = join(copy, "Contents/Info.plist");
+    for (const key of ["CFBundleName", "CFBundleDisplayName"]) {
+      run("plutil", ["-replace", key, "-string", NAME, properties]);
+    }
     drawIcon(icon, staging, join(copy, "Contents/Resources/electron.icns"));
     run("codesign", ["--force", "--sign", "-", copy]);
     swap(copy, bundle, join(staging, "replaced.app"));

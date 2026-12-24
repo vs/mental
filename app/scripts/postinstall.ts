@@ -14,7 +14,7 @@ if (hasElectron && process.platform === "darwin") {
         join(app, "node_modules/electron/dist/Electron.app"),
         join(app, "../docs/images/icon.svg"),
       ),
-    "give Electron the app's icon",
+    "give Electron the app's name and icon",
     "Electron still works as it was. Check the free space and that app/node_modules can be written",
   );
 }

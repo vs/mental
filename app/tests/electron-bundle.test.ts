@@ -29,6 +29,7 @@ beforeEach(async () => {
   bundle = join(dist, "Electron.app");
   await mkdir(join(bundle, "Contents/MacOS"), { recursive: true });
   await mkdir(join(bundle, "Contents/Resources"));
+  await writeFile(join(bundle, "Contents/Info.plist"), "Electron's\n");
   await writeFile(
     join(bundle, "Contents/Resources/electron.icns"),
     "Electron's\n",
@@ -43,6 +44,7 @@ beforeEach(async () => {
     'args="$*"; shift 11; echo "$args" > "$1"',
   );
   await standIn(join(programs, "iconutil"), '/bin/cat "$3"/* > "$5"');
+  await standIn(join(programs, "plutil"), 'echo "$2=$4" >> "$5"');
   await standIn(join(programs, "codesign"), 'echo "$*" > "$4/Contents/signed"');
   vi.stubEnv("PATH", programs);
 });
@@ -56,6 +58,9 @@ afterEach(async () => {
 const read = (path: string) => readFile(join(bundle, path), "utf8");
 
 async function expectBranded() {
+  const properties = await read("Contents/Info.plist");
+  expect(properties).toContain("CFBundleName=Mental\n");
+  expect(properties).toContain("CFBundleDisplayName=Mental\n");
   expect(await read("Contents/Resources/electron.icns")).toMatch(
     /^-s format png -z 824 824 --padToHeightWidth 1024 1024 icon\.svg --out /,
   );
@@ -66,7 +71,7 @@ async function expectBranded() {
   expect(await readdir(dist)).toEqual(["Electron.app"]);
 }
 
-test("the bundle gets the app's icon, however often", async () => {
+test("the bundle gets the app's name and icon, however often", async () => {
   brandBundle(bundle, "icon.svg");
   await expectBranded();
   brandBundle(bundle, "icon.svg");
@@ -92,6 +97,7 @@ test("what an ended run left is replaced", async () => {
 test.each([
   ["sips fails", "sips", "echo no picture >&2; exit 13", "no picture"],
   ["iconutil fails", "iconutil", "exit 1", "iconutil"],
+  ["plutil fails", "plutil", 'echo half > "$5"; exit 1', "plutil"],
   ["codesign fails", "codesign", "echo unsigned >&2; exit 1", "unsigned"],
   [
     "the finished copy can't take its place",
@@ -103,9 +109,11 @@ test.each([
   await standIn(join(root, "programs", program), body);
   expect(() => brandBundle(bundle, "icon.svg")).toThrow(reason);
   expect(await read("Contents/Resources/electron.icns")).toBe("Electron's\n");
+  expect(await read("Contents/Info.plist")).toBe("Electron's\n");
   expect(await read("Contents/Current")).toBe("program");
   expect(await readdir(join(bundle, "Contents"))).toEqual([
     "Current",
+    "Info.plist",
     "MacOS",
     "Resources",
   ]);
@@ -117,5 +125,5 @@ test("no program runs without a time limit", () => {
   const limits = vi
     .mocked(execFileSync)
     .mock.calls.map(([, , options]) => options?.timeout);
-  expect(limits).toEqual([60_000, 60_000, 60_000]);
+  expect(limits).toEqual([60_000, 60_000, 60_000, 60_000, 60_000]);
 });

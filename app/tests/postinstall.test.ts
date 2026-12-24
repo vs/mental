@@ -80,9 +80,9 @@ test("a download program that can't start is named", async () => {
 });
 
 test.each([
-  ["on macOS, Electron gets the app's icon", "darwin", 0, 1],
+  ["on macOS, Electron gets the app's name and icon", "darwin", 0, 1],
   ["on Linux, Electron is left as it is", "linux", 0, 0],
-  ["an Electron that isn't there gets no icon", "darwin", 1, 0],
+  ["an Electron that isn't there gets no name", "darwin", 1, 0],
 ] as const)("%s", async (_, system, download, times) => {
   runOn(system);
   await standInProgram("install-electron", download);
@@ -107,6 +107,8 @@ test("a failed change of Electron says what to do", async () => {
   expect(await postinstall()).toContain("playwright install");
   expect(process.exitCode).toBe(1);
   expect(printed).toEqual([
-    expect.stringMatching(/Electron.*no space left\n.*pnpm run postinstall/),
+    expect.stringMatching(
+      /Electron the app's name and icon.*no space left\n.*pnpm run postinstall/,
+    ),
   ]);
 });
