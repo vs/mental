@@ -13,6 +13,7 @@ import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { watchRepository } from "./files/watch.ts";
 import { librariesOf, libraryFile } from "./libraries/index.ts";
 import { answerWithin } from "./limit.ts";
+import { linksOf } from "./repository-links.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
 export type PageName = "main" | "manage";
@@ -65,6 +66,10 @@ export function desktopHandlers(
     "libraries.list": ({ repository }) =>
       answerWithin(limitMs, librariesAreSlow, async (signal) =>
         librariesOf(await linked(repository), signal),
+      ),
+    "links.list": ({ workspace }) =>
+      answerWithin(limitMs, diskIsSlow, async () =>
+        linksOf(await store.repositoriesOf(workspace)),
       ),
   };
   return {

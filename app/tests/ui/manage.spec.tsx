@@ -71,7 +71,7 @@ function hostOf(found: Workspace[], answers: Partial<LiveAnswers> = {}): Shown {
     ...host,
     asked,
     request: <N extends RequestName>(name: N, params: Params<N>) => {
-      if (name !== "workspace.list") asked.push([name, params]);
+      if (!name.endsWith(".list")) asked.push([name, params]);
       return host.request(name, params);
     },
   };

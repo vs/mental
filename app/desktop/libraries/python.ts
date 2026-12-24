@@ -1,4 +1,4 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -19,10 +19,12 @@ import {
   filesIn,
   jsonText,
   type LanguageLibraries,
+  type LanguagePackages,
   LONGEST_PATH,
   namesIn,
   type Problem,
   Reader,
+  standing,
   Unlisted,
   unlessMissing,
 } from "./reading.ts";
@@ -58,13 +60,16 @@ const INFO = ".dist-info";
 /** The longest part of a message that a repository's files write. */
 const LONGEST_NAMES = 200;
 
-interface Installed {
-  name: string;
-  version: string;
-  files: string[];
+interface InstalledFrom {
   localPath: string | undefined;
   /** The `direct_url.json` that can't be read. */
   broken: string | undefined;
+}
+
+interface Installed extends InstalledFrom {
+  name: string;
+  version: string;
+  files: string[];
 }
 
 export async function pythonLibraries(
@@ -103,6 +108,51 @@ export async function pythonLibraries(
   };
 }
 
+/** What the repository's packages ask for, and which of it is in folders. */
+export async function pythonPackages({
+  path: folder,
+}: Repository): Promise<LanguagePackages> {
+  const reader = new Reader();
+  const { packages, localPaths, environment } = await pythonProject(
+    folder,
+    reader,
+  );
+  const asked = new Set(packages.flatMap(({ needs }) => needs).map(normalized));
+  const installed = environment
+    ? (await infosIn(environment.sitePackages)).map((info) =>
+        join(environment.sitePackages, info),
+      )
+    : [];
+  const folders = new Map(localPaths);
+  const problems: Problem[] = [];
+  for (const info of installed) {
+    const name = normalized(nameIn(basename(info)));
+    if (!asked.has(name)) continue;
+    const from = await installedFrom(info, reader).catch(asFailure);
+    if (from instanceof Failure) problems.push(from);
+    else if (from.broken !== undefined)
+      problems.push(uvReinstalls(from.broken));
+    else if (from.localPath !== undefined) folders.set(name, from.localPath);
+  }
+  const placed = async (path: string | undefined) =>
+    path === undefined ? null : standing(path);
+  return {
+    packages: await Promise.all(
+      packages.map(async ({ name, path, needs }) => ({
+        name: name === undefined ? null : normalized(name),
+        path: await standing(path),
+        needs: await Promise.all(
+          needs.map(normalized).map(async (each) => ({
+            name: each,
+            path: await placed(folders.get(each)),
+          })),
+        ),
+      })),
+    ),
+    problems,
+  };
+}
+
 async function whyNone(venv: string): Promise<Problem> {
   if (!(await unlessMissing(venv, lstat(venv)))) {
     return {
@@ -136,10 +186,9 @@ function uvMends(
     };
   }
   const names = new Set(
-    [
-      ...installed.map(({ name }) => name),
-      ...unlisted.names.map((info) => info.replace(/-.*/s, "")),
-    ].map(normalized),
+    [...installed.map(({ name }) => name), ...unlisted.names.map(nameIn)].map(
+      normalized,
+    ),
   );
   const absent = needed.filter((name) => !names.has(normalized(name)));
   if (absent.length > 0) {
@@ -149,7 +198,10 @@ function uvMends(
     };
   }
   const broken = installed.find((each) => each.broken)?.broken;
-  if (broken === undefined) return undefined;
+  return broken === undefined ? undefined : uvReinstalls(broken);
+}
+
+function uvReinstalls(broken: string): Problem {
   return {
     message: `${broken} is broken. Run uv sync --reinstall to write it again.`,
     command: "uv sync --reinstall",
@@ -275,7 +327,8 @@ async function listed(
   const byKey = new Map<string, Library>();
   for (const { name, version, files, localPath } of installed) {
     const known = normalized(name);
-    const local = await standing(localPath ?? localPaths.get(known));
+    const path = localPath ?? localPaths.get(known);
+    const local = path === undefined ? null : await standing(path);
     if (local === folder) continue;
     byKey.set(`${known} ${version}`, {
       name,
@@ -310,6 +363,20 @@ async function infosIn(sitePackages: string): Promise<string[]> {
   return names.filter((name) => name.endsWith(INFO)).sort();
 }
 
+/** The package's name in that of the folder which describes it. */
+function nameIn(info: string): string {
+  return info.replace(/-.*/s, "");
+}
+
+async function installedFrom(
+  info: string,
+  reader: Reader,
+): Promise<InstalledFrom> {
+  const file = join(info, "direct_url.json");
+  const url = directUrl.optional().safeParse(await reader.text(file));
+  return { localPath: url.data, broken: url.success ? undefined : file };
+}
+
 /** A folder whose METADATA names no package is what an uninstall left. */
 async function installedAt(
   sitePackages: string,
@@ -322,16 +389,13 @@ async function installedAt(
   const version = header(metadata, "Version");
   if (!/^[\w.-]+$/.test(name) || !/^[^\s/]+$/.test(version)) return undefined;
   const record = (await reader.text(join(folder, "RECORD"))) ?? "";
-  const urlFile = join(folder, "direct_url.json");
-  const url = directUrl.optional().safeParse(await reader.text(urlFile));
   return {
     name,
     version,
     files: [`${info}/METADATA`, ...recordedFiles(record)]
       .sort()
       .filter((file, index, files) => file !== files[index - 1]),
-    localPath: url.data,
-    broken: url.success ? undefined : urlFile,
+    ...(await installedFrom(folder, reader)),
   };
 }
 
@@ -364,12 +428,6 @@ function firstField(line: string): string {
 
 function isCompiled(path: string): boolean {
   return path.split("/").includes("__pycache__");
-}
-
-/** The path without links. One that leads nowhere stands as it is written. */
-async function standing(path: string | undefined): Promise<string | null> {
-  if (path === undefined) return null;
-  return realpath(path).catch(() => path);
 }
 
 /** Whether `filesIn` finds a file of the standard library. */

@@ -1,0 +1,573 @@
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs/promises";
+import { mkdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import * as fc from "fast-check";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import { dispatch } from "../desktop/dispatch.ts";
+import { desktopHandlers } from "../desktop/handlers.ts";
+import {
+  closestRepository,
+  dependentsOf,
+  findLinks,
+  type RepositoryFacts,
+} from "../desktop/links.ts";
+import { linksOf } from "../desktop/repository-links.ts";
+import { WorkspaceStore } from "../desktop/workspaces.ts";
+import type { Link, Links, Repository } from "../host/contract.ts";
+import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { standIn } from "./support/stand-in.ts";
+import { standInWindows } from "./support/stand-in-windows.ts";
+import { untilTold } from "./support/until-told.ts";
+
+vi.mock("node:fs/promises", { spy: true });
+
+let fixture: Fixture;
+
+beforeEach(async () => {
+  fixture = await makeFixture();
+  vi.stubEnv("SHELL", "/usr/bin/false");
+  vi.stubEnv("CARGO_HOME", join(fixture.root, "cargo-home"));
+  vi.stubEnv("RUSTUP_AUTO_INSTALL", "0");
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await fixture.remove();
+});
+
+/** Links the folders into a workspace, and trusts those named. */
+async function linked(folders: string[], trusted: string[] = []) {
+  const store = new WorkspaceStore(join(fixture.root, "data"));
+  const { id: workspace } = await store.create("Services");
+  const named = new Map<string, string>();
+  for (const folder of folders) {
+    const { id } = await store.link(workspace, folder);
+    named.set(folder, id);
+    if (trusted.includes(folder)) await store.trust(id);
+  }
+  const send = vi.fn();
+  const { handlers, stop } = desktopHandlers(store, standInWindows({ send }));
+  onTestFinished(stop);
+  const idOf = (folder: string) => named.get(folder) as string;
+  const nameOf = (id: string) =>
+    [...named]
+      .find(([, each]) => each === id)?.[0]
+      .slice(fixture.root.length + 1);
+  async function links(): Promise<Links> {
+    const reply = await dispatch(handlers, "links.list", { workspace });
+    if (!reply.ok) throw new Error(reply.error.message);
+    return reply.value as Links;
+  }
+  return {
+    ask: (name: string, params: object) => dispatch(handlers, name, params),
+    idOf,
+    links,
+    send,
+    found: async () =>
+      (await links()).found
+        .map(({ from, to, by }) => `${nameOf(from)} -> ${nameOf(to)} by ${by}`)
+        .sort(),
+    problems: async () =>
+      (await links()).problems.map(({ repository, ...problem }) => ({
+        repository: nameOf(repository),
+        ...problem,
+      })),
+  };
+}
+
+async function put(path: string, text: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, text);
+}
+
+const pyproject = (name: string, ...needs: string[]) =>
+  `[project]\nname = "${name}"\nversion = "1.0.0"\ndependencies = ${JSON.stringify(needs)}\n`;
+
+const lock = (
+  ...packages: [name: string, source: string, needs?: string[]][]
+) =>
+  `version = 1\n${packages
+    .map(
+      ([name, source, needs = []]) =>
+        `[[package]]\nname = "${name}"\nsource = { ${source} }\ndependencies = [${needs.map((need) => `{ name = "${need}" }`)}]\n`,
+    )
+    .join("")}`;
+
+test("F3 derives links", async () => {
+  const { shared, svcLive, svcCopy, base, tool } = fixture;
+  const { ask, found, idOf, problems } = await linked(
+    [shared, svcLive, svcCopy, base, tool],
+    [base, tool],
+  );
+  expect(await problems()).toEqual([]);
+  expect(await found()).toEqual([
+    "svc-copy -> shared by name",
+    "svc-live -> shared by path",
+    "tool -> base by path",
+  ]);
+  await ask("workspace.unlink", { repository: idOf(shared) });
+  expect(await found()).toEqual(["tool -> base by path"]);
+});
+
+test("links stay within one workspace, and one that is gone says so", async () => {
+  const { shared, svcLive } = fixture;
+  const { ask, found } = await linked([svcLive]);
+  const other = (await ask("workspace.create", { name: "Other" })) as {
+    value: { id: string };
+  };
+  const store = new WorkspaceStore(join(fixture.root, "data"));
+  await store.link(other.value.id, shared);
+  expect(await found()).toEqual([]);
+  await ask("workspace.remove", { workspace: other.value.id });
+  expect(await ask("links.list", { workspace: other.value.id })).toMatchObject({
+    ok: false,
+    error: { category: "not-found" },
+  });
+});
+
+test("no Cargo runs in a repository that isn't trusted, and it has no links", async () => {
+  const { base, tool, root } = fixture;
+  const marker = join(root, "marker");
+  const compiler = await standIn(
+    join(root, "compiler"),
+    `echo ran >> '${marker}'\nexec rustc "$@"`,
+  );
+  await put(
+    join(tool, ".cargo/config.toml"),
+    `[build]\nrustc = "${compiler}"\n`,
+  );
+  const { ask, found, idOf, problems } = await linked([base, tool]);
+  expect(await found()).toEqual([]);
+  expect(await problems()).toEqual([]);
+  await expect(stat(marker)).rejects.toThrow("ENOENT");
+  await ask("workspace.trust", { repository: idOf(tool) });
+  expect(await found()).toEqual(["tool -> base by path"]);
+  expect((await stat(marker)).size).toBeGreaterThan(0);
+});
+
+test("a repository that can't be read says why, and the others keep links", async () => {
+  const { shared, svcLive, svcCopy, base, tool } = fixture;
+  await writeFile(join(svcCopy, "pyproject.toml"), "[project");
+  await rm(join(tool, "Cargo.lock"));
+  const { found, problems } = await linked(
+    [svcCopy, svcLive, shared, tool, base],
+    [tool, base],
+  );
+  expect(await found()).toEqual(["svc-live -> shared by path"]);
+  expect(await problems()).toEqual([
+    {
+      repository: "svc-copy",
+      message: `Some links of svc-copy can be missing: ${svcCopy}/pyproject.toml can't be read: line 1 isn't valid TOML. Correct the file.`,
+      command: null,
+    },
+    {
+      repository: "tool",
+      message: `Some links of tool can be missing: ${tool} has no Cargo.lock, which says the versions of its libraries. Run cargo generate-lockfile there.`,
+      command: "cargo generate-lockfile",
+    },
+  ]);
+});
+
+test("a missing folder has no links, and links to it stay", async () => {
+  const { shared, svcLive } = fixture;
+  const { found, problems } = await linked([shared, svcLive]);
+  await rm(shared, { recursive: true });
+  expect(await found()).toEqual(["svc-live -> shared by path"]);
+  await rm(svcLive, { recursive: true });
+  expect(await found()).toEqual([]);
+  expect(await problems()).toEqual([]);
+});
+
+test("a repository of both languages keeps the links of one if the other fails", async () => {
+  const { shared, svcLive } = fixture;
+  await writeFile(join(svcLive, "Cargo.toml"), "[package");
+  const { found, problems } = await linked([shared, svcLive], [svcLive]);
+  expect(await found()).toEqual(["svc-live -> shared by path"]);
+  expect(await problems()).toMatchObject([
+    { repository: "svc-live", command: "cargo tree --locked --offline" },
+  ]);
+});
+
+const repositoryAt = (path: string, id = path): Repository => ({
+  id,
+  name: basename(path),
+  path,
+  languages: ["python"],
+  state: "present",
+  trusted: false,
+});
+
+test("a repository that is slow to read holds back no other's links", async () => {
+  const { shared, svcLive, svcCopy } = fixture;
+  const { open } = await vi.importActual<typeof fs>("node:fs/promises");
+  const never = new Promise<never>(() => {});
+  vi.mocked(fs.open).mockImplementation((path, ...rest) =>
+    String(path).startsWith(svcCopy) ? never : open(path, ...rest),
+  );
+  onTestFinished(() => void vi.mocked(fs.open).mockReset());
+  const repositories = [shared, svcLive, svcCopy].map((path) =>
+    repositoryAt(path),
+  );
+  expect(await linksOf(repositories, 2_000)).toEqual({
+    found: [{ from: svcLive, to: shared, by: "path" }],
+    problems: [
+      {
+        repository: svcCopy,
+        message:
+          "Some links of svc-copy can be missing: reading its files took longer than 2 s. Connect a network volume or a disk that doesn't answer again, or eject it.",
+        command: null,
+      },
+    ],
+  });
+});
+
+test("an installed folder counts without a lock file", async () => {
+  const { svcLive, shared } = fixture;
+  await rm(join(svcLive, "uv.lock"));
+  const { found } = await linked([shared, svcLive]);
+  expect(await found()).toEqual(["svc-live -> shared by path"]);
+});
+
+test("a lock file is enough without an environment", async () => {
+  const { svcLive, shared } = fixture;
+  await rm(join(svcLive, ".venv"), { recursive: true });
+  const { found, problems } = await linked([shared, svcLive]);
+  expect(await found()).toEqual(["svc-live -> shared by path"]);
+  expect(await problems()).toEqual([]);
+});
+
+test("a changed pyproject.toml is told of, and its links are then other ones", async () => {
+  const { root, shared } = fixture;
+  const user = join(root, "user");
+  const file = join(user, "pyproject.toml");
+  await put(file, pyproject("user"));
+  const { ask, found, idOf, send } = await linked([shared, user]);
+  expect(await found()).toEqual([]);
+  const repository = idOf(user);
+  await ask("files.list", { repository });
+  await untilTold(
+    () => put(file, pyproject("user", "shared")),
+    (limit) =>
+      vi.waitFor(
+        () =>
+          expect(send).toHaveBeenCalledWith("files.changed", {
+            repository,
+            paths: expect.arrayContaining(["pyproject.toml"]),
+          }),
+        limit,
+      ),
+  );
+  expect(await found()).toEqual(["user -> shared by name"]);
+}, 30_000);
+
+const SHARED_INFO =
+  ".venv/lib/python3.13/site-packages/shared-1.0.0.dist-info/direct_url.json";
+
+test("a broken or unreadable record of an installed folder is a problem", async () => {
+  const { svcLive, shared } = fixture;
+  await rm(join(svcLive, "uv.lock"));
+  const record = join(svcLive, SHARED_INFO);
+  await writeFile(record, "{");
+  const { found, problems } = await linked([shared, svcLive]);
+  expect(await found()).toEqual(["svc-live -> shared by name"]);
+  expect(await problems()).toEqual([
+    {
+      repository: "svc-live",
+      message: `Some links of svc-live can be missing: ${record} is broken. Run uv sync --reinstall to write it again.`,
+      command: "uv sync --reinstall",
+    },
+  ]);
+  await rm(record);
+  await mkdir(record);
+  expect(await found()).toEqual(["svc-live -> shared by name"]);
+  expect(await problems()).toEqual([
+    {
+      repository: "svc-live",
+      message: `Some links of svc-live can be missing: ${record} isn't a file. Put a file in its place, or remove it.`,
+      command: null,
+    },
+  ]);
+});
+
+test("Python names are compared as PyPI does", async () => {
+  const { root } = fixture;
+  await put(join(root, "one/pyproject.toml"), pyproject("Shared.Lib__x"));
+  await put(join(root, "two/pyproject.toml"), pyproject("two", "shared_LIB-X"));
+  const { found } = await linked([join(root, "one"), join(root, "two")]);
+  expect(await found()).toEqual(["two -> one by name"]);
+});
+
+test("each member of a uv workspace is the repository's own", async () => {
+  const { root } = fixture;
+  const mono = join(root, "mono");
+  await put(
+    join(mono, "pyproject.toml"),
+    '[tool.uv.workspace]\nmembers = ["packages/*"]\n',
+  );
+  for (const name of ["api", "lib"]) {
+    await put(join(mono, "packages", name, "pyproject.toml"), pyproject(name));
+  }
+  await put(
+    join(mono, "uv.lock"),
+    lock(
+      ["api", 'editable = "packages/api"', ["lib", "out", "shared"]],
+      ["lib", 'editable = "packages/lib"'],
+      ["out", 'editable = "../out"', ["user"]],
+      ["shared", 'registry = "https://pypi.org/simple"'],
+      ["user", 'registry = "https://pypi.org/simple"'],
+    ),
+  );
+  await put(join(root, "out/pyproject.toml"), pyproject("out"));
+  await put(join(root, "user/pyproject.toml"), pyproject("user", "lib"));
+  const all = ["mono", "out", "user", "shared"].map((name) => join(root, name));
+  const { found } = await linked(all);
+  expect(await found()).toEqual([
+    "mono -> out by path",
+    "mono -> shared by name",
+    "user -> mono by name",
+  ]);
+  const { found: withLib } = await linked([join(mono, "packages/lib"), mono]);
+  expect(await withLib()).toEqual(["mono -> mono/packages/lib by path"]);
+});
+
+const crate = (name: string, rest = "") =>
+  `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2024"\n${rest}`;
+
+test("each member of a Cargo workspace is the repository's own", async () => {
+  const { base, root } = fixture;
+  const mono = join(root, "crates");
+  await put(
+    join(mono, "Cargo.toml"),
+    '[workspace]\nmembers = ["one", "two"]\nresolver = "3"\n',
+  );
+  await put(join(mono, "one/Cargo.toml"), crate("one"));
+  await put(join(mono, "one/src/lib.rs"), "");
+  await put(
+    join(mono, "two/Cargo.toml"),
+    crate(
+      "two",
+      `[dependencies]\none = { path = "../one" }\n[dev-dependencies]\nrenamed = { path = "../../base", package = "base" }\n`,
+    ),
+  );
+  await put(join(mono, "two/src/lib.rs"), "");
+  execFileSync("cargo", ["generate-lockfile", "--offline"], {
+    cwd: mono,
+    stdio: "ignore",
+  });
+  const { found, problems } = await linked([mono, base], [mono]);
+  expect(await problems()).toEqual([]);
+  expect(await found()).toEqual(["crates -> base by path"]);
+});
+
+test("symbolic links and .. lead to the linked folder", async () => {
+  const { root, shared, svcCopy } = fixture;
+  await symlink(shared, join(root, "alias"));
+  await put(
+    join(svcCopy, "uv.lock"),
+    lock(
+      ["shared", 'directory = "../svc-live/../alias"'],
+      ["svc-copy", 'virtual = "."', ["shared"]],
+    ),
+  );
+  const { found } = await linked([shared, svcCopy]);
+  expect(await found()).toEqual(["svc-copy -> shared by path"]);
+});
+
+type Language = "python" | "rust";
+
+const own = (
+  path: string,
+  name: string | null,
+  needs: { name: string; path: string | null }[] = [],
+  language: Language = "python",
+) => ({ language, name, path, needs });
+
+const facts = (
+  path: string,
+  ...packages: RepositoryFacts["packages"]
+): RepositoryFacts => ({ repository: repositoryAt(path), packages });
+
+const byPath = (path: string) => ({ name: "any", path });
+const byName = (name: string) => ({ name, path: null });
+
+test("a path links to the closest repository that holds it", () => {
+  const user = facts(
+    "/a/user",
+    own("/a/user", "user", [byPath("/a/lib/in/x")]),
+  );
+  expect(findLinks([user, facts("/a/lib"), facts("/a/lib/in")])).toEqual([
+    { from: "/a/user", to: "/a/lib/in", by: "path" },
+  ]);
+  expect(findLinks([user, facts("/a/lib/i")])).toEqual([]);
+});
+
+test("a path wins over a name, for a dependency and between repositories", () => {
+  const both = { name: "lib", path: "/a/lib" };
+  const named = facts("/a/named", own("/a/named", "lib"));
+  const lib = facts("/a/lib", own("/a/lib", "lib"), own("/a/lib/b", "more"));
+  const one = facts("/a/one", own("/a/one", "one", [both]));
+  const two = facts(
+    "/a/two",
+    own("/a/two", "two", [byName("more"), both, byName("more")]),
+  );
+  expect(findLinks([named, lib, one])).toEqual([
+    { from: "/a/one", to: "/a/lib", by: "path" },
+  ]);
+  expect(findLinks([lib, two])).toEqual([
+    { from: "/a/two", to: "/a/lib", by: "path" },
+  ]);
+});
+
+test("a path that is in no linked repository leaves the name", () => {
+  expect(
+    findLinks([
+      facts("/a/one", own("/a/one", "one", [{ name: "lib", path: "/b/lib" }])),
+      facts("/a/lib", own("/a/lib", "lib")),
+    ]),
+  ).toEqual([{ from: "/a/one", to: "/a/lib", by: "name" }]);
+});
+
+test("a name links to each repository that has it, in the same language", () => {
+  const user = facts("/user", own("/user", "user", [byName("lib")]));
+  const python = facts("/python", own("/python", "lib"));
+  const rust = facts("/rust", own("/rust", "lib", [], "rust"));
+  const fork = facts("/fork", own("/fork", "lib"));
+  const unnamed = facts("/unnamed", own("/unnamed", null));
+  expect(findLinks([user, python, rust, unnamed])).toEqual([
+    { from: "/user", to: "/python", by: "name" },
+  ]);
+  expect(findLinks([user, python, fork])).toEqual([
+    { from: "/user", to: "/fork", by: "name" },
+    { from: "/user", to: "/python", by: "name" },
+  ]);
+});
+
+test("a repository never links to itself, or past itself to a copy", () => {
+  const packages = (folder: string) => [
+    own(folder, "app", [byName("lib"), byPath(`${folder}/lib`)]),
+    own(`${folder}/lib`, "lib", [byName("app")]),
+  ];
+  expect(
+    findLinks([facts("/a", ...packages("/a")), facts("/b", ...packages("/b"))]),
+  ).toEqual([]);
+});
+
+test("a package of a repository inside another is the inner one's alone", () => {
+  const inner = own("/a/in", "in", [byName("lib")]);
+  expect(
+    findLinks([
+      facts("/a", own("/a", "a"), inner),
+      facts("/a/in", inner),
+      facts("/lib", own("/lib", "lib"), own("/elsewhere", "a", [byName("in")])),
+    ]),
+  ).toEqual([{ from: "/a/in", to: "/lib", by: "name" }]);
+});
+
+const link = (from: string, to: string): Link => ({ from, to, by: "path" });
+
+test("dependents are given once, nearest first, also in a cycle", () => {
+  const links = [
+    link("far", "near-b"),
+    link("near-b", "lib"),
+    link("near-a", "lib"),
+    link("near-b", "near-a"),
+    link("lib", "far"),
+    link("lib", "apart"),
+  ];
+  expect(dependentsOf(links, "lib")).toEqual(["near-a", "near-b", "far"]);
+  expect(dependentsOf(links, "nothing")).toEqual([]);
+});
+
+test("the closest repository is the innermost folder around a path", () => {
+  const [lib, library, inner] = ["/a/lib", "/a/library", "/a/lib/in"].map(
+    (path) => repositoryAt(path),
+  ) as [Repository, Repository, Repository];
+  const all = [inner, library, lib];
+  expect(closestRepository("/a/library/x.py", all)).toBe(library);
+  expect(closestRepository("/a/lib", all)).toBe(lib);
+  expect(closestRepository("/a/lib/inner.py", all)).toBe(lib);
+  expect(closestRepository("/a/lib/in/x.py", all)).toBe(inner);
+  expect(closestRepository("/a/li", all)).toBeNull();
+  expect(closestRepository("/a", [])).toBeNull();
+});
+
+const folder = fc
+  .array(fc.constantFrom("a", "ab", "b"), { minLength: 1, maxLength: 3 })
+  .map((parts) => `/${parts.join("/")}`);
+const anyName = fc.constantFrom("x", "y", "z");
+const anyPackage = fc.record({
+  language: fc.constantFrom<Language>("python", "rust"),
+  name: fc.option(anyName),
+  path: folder,
+  needs: fc.array(fc.record({ name: anyName, path: fc.option(folder) }), {
+    maxLength: 4,
+  }),
+});
+const anyFacts = fc.uniqueArray(
+  fc.record({
+    repository: folder.map((path) => repositoryAt(path)),
+    packages: fc.array(anyPackage, { maxLength: 4 }),
+  }),
+  { selector: ({ repository }) => repository.id, maxLength: 6 },
+);
+
+test("links are the same in any order, each once, and none to itself", async () => {
+  await fc.assert(
+    fc.property(
+      anyFacts.chain((all) =>
+        fc.tuple(
+          fc.constant(all),
+          fc.shuffledSubarray(all, { minLength: all.length }),
+        ),
+      ),
+      ([all, shuffled]) => {
+        const links = findLinks(all);
+        const turned = shuffled.map(({ repository, packages }) => ({
+          repository,
+          packages: packages
+            .map((each) => ({ ...each, needs: each.needs.toReversed() }))
+            .reverse(),
+        }));
+        expect(findLinks(turned)).toEqual(links);
+        const pairs = links.map(({ from, to }) => `${from} ${to}`);
+        expect(new Set(pairs).size).toBe(pairs.length);
+        const ids = all.map(({ repository }) => repository.id);
+        for (const { from, to } of links) {
+          expect(from).not.toBe(to);
+          expect(ids).toEqual(expect.arrayContaining([from, to]));
+        }
+      },
+    ),
+  );
+});
+
+test("dependents are all that reach a repository, none of them farther first", async () => {
+  const id = fc.constantFrom<string>("a", "b", "c", "d", "e");
+  const links = fc.array(fc.tuple(id, id).map(([from, to]) => link(from, to)));
+  await fc.assert(
+    fc.property(links, id, (links, start) => {
+      const steps = new Map([[start, 0]]);
+      for (let turn = 1; turn <= 5; turn += 1) {
+        for (const { from, to } of links) {
+          if (steps.get(to) === turn - 1 && !steps.has(from)) {
+            steps.set(from, turn);
+          }
+        }
+      }
+      steps.delete(start);
+      const found = dependentsOf(links, start);
+      expect(found.toSorted()).toEqual([...steps.keys()].sort());
+      const distances = found.map((each) => steps.get(each) as number);
+      expect(distances).toEqual(distances.toSorted((a, b) => a - b));
+      expect(dependentsOf(links.toReversed(), start)).toEqual(found);
+    }),
+  );
+});

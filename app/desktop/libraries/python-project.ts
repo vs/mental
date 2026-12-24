@@ -8,6 +8,7 @@ const requirements = z.array(z.string()).default([]);
 const pyprojectFile = z.object({
   project: z
     .object({
+      name: z.string().optional(),
       dependencies: requirements,
       "optional-dependencies": z
         .record(z.string(), z.array(z.string()))
@@ -58,6 +59,12 @@ type Pyproject = z.infer<typeof pyprojectFile>;
 type Lock = z.infer<typeof lockFile>;
 type Locked = Lock["package"][number];
 
+interface PythonPackage {
+  name: string | undefined;
+  path: string;
+  needs: string[];
+}
+
 /** A Python repository, as uv sees it. */
 export interface PythonProject {
   folder: string;
@@ -67,6 +74,8 @@ export interface PythonProject {
   needed: string[];
   /** The names of all the libraries the repository itself asks for. */
   direct: string[];
+  /** The repository's own package, and those that `uv.lock` has in folders. */
+  packages: PythonPackage[];
   /** Folders that `uv.lock` names as the source of a library, by its name. */
   localPaths: ReadonlyMap<string, string>;
   /** `undefined` when `.venv` is missing or broken. */
@@ -79,18 +88,23 @@ export async function pythonProject(
 ): Promise<PythonProject> {
   const pyproject = await readPyproject(folder, reader);
   const { root, lock } = await rootOf(folder, pyproject, reader);
-  const own = lock && lockedAt(folder, root, lock);
+  const locked = (lock?.package ?? []).flatMap((each) => {
+    const path = localFolder(each, root);
+    if (path === undefined) return [];
+    return [{ name: each.name, path, needs: lockedNames(each) }];
+  });
+  const own = locked.find(({ path }) => path === folder) ?? {
+    name: pyproject?.project?.name,
+    path: folder,
+    needs: declaredNames(pyproject),
+  };
   return {
     folder,
     root,
     needed: neededNames(pyproject),
-    direct: own ? lockedNames(own) : declaredNames(pyproject),
-    localPaths: new Map(
-      lock?.package.flatMap((each) => {
-        const local = localFolder(each, root);
-        return local === undefined ? [] : [[each.name, local]];
-      }),
-    ),
+    direct: own.needs,
+    packages: [own, ...locked.filter((each) => each !== own)],
+    localPaths: new Map(locked.map(({ name, path }) => [name, path])),
     environment: await environmentIn(join(root, ".venv"), folder, reader),
   };
 }

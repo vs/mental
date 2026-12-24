@@ -378,6 +378,24 @@ small {
   color: var(--warning);
 }
 
+.sidebar .links {
+  margin-left: 12px;
+  border-left: 1px solid var(--line);
+}
+
+.links li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px;
+  padding: 3px 8px 3px 12px;
+  color: var(--muted-text);
+  overflow-wrap: anywhere;
+}
+
+.links svg {
+  margin-top: 3px;
+}
+
 .libraries {
   margin-left: 12px;
   padding-left: 5px;

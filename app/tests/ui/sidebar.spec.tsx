@@ -54,7 +54,7 @@ function showApp(found: Workspace[], changed: Partial<LiveAnswers> = {}) {
   });
   const host = {
     request: <N extends RequestName>(name: N, params: Params<N>) => {
-      if (name !== "workspace.list") asked.push([name, params]);
+      if (!name.endsWith(".list")) asked.push([name, params]);
       return request(name, params);
     },
     on,

@@ -75,6 +75,7 @@ test("both hosts keep the contract", async () => {
     const file = await ask("files.read", { repository, path: String(path) });
     expect(file.kind).toBe("text");
     await ask("libraries.list", { repository });
+    await ask("links.list", { workspace: workspace.id });
     await ask("workspace.trust", { repository });
     await ask("workspace.unlink", { repository });
     await ask("workspace.remove", { workspace: workspace.id });

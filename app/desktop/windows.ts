@@ -33,6 +33,7 @@ const pages: Record<
       "files.list",
       "files.read",
       "libraries.list",
+      "links.list",
     ],
   },
   manage: {

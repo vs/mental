@@ -75,6 +75,28 @@ const libraries = z.strictObject({
   ),
 });
 
+/** A dependency of one repository on another in the same workspace. */
+const link = z.strictObject({
+  /** The ID of the repository that depends on the other. */
+  from: z.uuid(),
+  to: z.uuid(),
+  /** `name` is a guess: a package with the name of one that `to` has. */
+  by: z.enum(["path", "name"]),
+});
+
+const links = z.strictObject({
+  found: z.array(link),
+  /** Those of the repositories with links that can't be found. */
+  problems: z.array(
+    z.strictObject({
+      repository: z.uuid(),
+      message: z.string(),
+      /** What to run in a terminal to solve it. */
+      command: z.string().nullable(),
+    }),
+  ),
+});
+
 /** What the page can ask the desktop part for. */
 export const requests = {
   /**
@@ -168,6 +190,14 @@ export const requests = {
     params: z.strictObject({ repository: z.uuid() }),
     result: libraries,
   },
+  /**
+   * The links between a workspace's repositories, one for each two at most. A
+   * Rust repository that isn't trusted has none of its own.
+   */
+  "links.list": {
+    params: z.strictObject({ workspace: z.uuid() }),
+    result: links,
+  },
 } satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 /** What the desktop part tells the page without being asked. */
@@ -202,6 +232,8 @@ export type Repository = z.infer<typeof repository>;
 export type Workspace = z.infer<typeof workspace>;
 export type Library = z.infer<typeof library>;
 export type Libraries = z.infer<typeof libraries>;
+export type Link = z.infer<typeof link>;
+export type Links = z.infer<typeof links>;
 export type FileContent = z.infer<typeof fileContent>;
 
 export type RequestName = keyof typeof requests;

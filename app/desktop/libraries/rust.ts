@@ -13,7 +13,9 @@ import {
   filesIn,
   jsonText,
   type LanguageLibraries,
+  type LanguagePackages,
   type Problem,
+  standing,
   Unlisted,
   unlessMissing,
 } from "./reading.ts";
@@ -226,6 +228,32 @@ async function identityOf(folder: string): Promise<string | undefined> {
     stat(`${folder}/`, { bigint: true }),
   );
   return found && `${found.dev} ${found.ino}`;
+}
+
+/** The packages Cargo uses from a folder there or near, and what they need. */
+export async function rustPackages(
+  repository: Repository,
+): Promise<LanguagePackages> {
+  const { packages, resolve } = await cargoMetadata(repository);
+  const described = new Map(
+    await Promise.all(
+      packages.map(async ({ id, name, source, manifest_path }) => {
+        const folder = dirname(manifest_path);
+        const path = source === null ? await standing(folder) : null;
+        return [id, { name, path }] as const;
+      }),
+    ),
+  );
+  type Described = { name: string; path: string | null };
+  const packageOf = (id: string) => described.get(id) as Described;
+  return {
+    packages: resolve.nodes.flatMap(({ id, deps }) => {
+      const { name, path } = packageOf(id);
+      if (path === null) return [];
+      return [{ name, path, needs: deps.map(({ pkg }) => packageOf(pkg)) }];
+    }),
+    problems: [],
+  };
 }
 
 /** What the packages in the repository's folder need, themselves left out. */

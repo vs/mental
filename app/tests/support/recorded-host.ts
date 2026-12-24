@@ -105,6 +105,10 @@ export const recorded: Answers = {
       problems: [],
     },
   }),
+  "links.list": () => ({
+    ok: true,
+    value: { found: [], problems: [] },
+  }),
 };
 
 export interface RecordedHost extends Host {

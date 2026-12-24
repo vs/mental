@@ -1,8 +1,13 @@
 import { ChevronRight, TriangleExclamationPoint } from "lucide-react";
-import { type ReactNode, type Ref, useRef } from "react";
+import { type ReactNode, type Ref, type RefObject, useRef } from "react";
 import type { Repository, Workspace } from "../host/contract.ts";
 import { IconButton } from "./icon-button.tsx";
 import { RepositoryLibraries } from "./libraries.tsx";
+import {
+  LinksProblem,
+  RepositoryLinks,
+  type WorkspaceLinks,
+} from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
 import { Problem } from "./problem.tsx";
@@ -10,6 +15,7 @@ import { FileTree } from "./tree.tsx";
 
 interface RepositoryActions {
   files: OpenFiles;
+  links: WorkspaceLinks;
   onTrust: (repository: string) => void;
   onMissing: (repository: string) => void;
 }
@@ -17,21 +23,25 @@ interface RepositoryActions {
 interface SidebarProps extends RepositoryActions {
   ref: Ref<HTMLElement>;
   shown: Workspace;
-  repositoriesRef: Ref<HTMLUListElement>;
+  repositoriesRef: RefObject<HTMLUListElement | null>;
   /** What stands below the repositories. */
   children: ReactNode;
 }
 
 export function Sidebar(props: SidebarProps) {
   const { ref, shown, repositoriesRef, children, ...actions } = props;
+  const { links } = actions;
+  useRestoreLostFocusAfter(links.answer?.error !== undefined, repositoriesRef);
   return (
     <nav ref={ref} className="sidebar">
       <div className="sidebar-trees">
+        <LinksProblem links={links} />
         <ul aria-label="Repositories" ref={repositoriesRef} tabIndex={-1}>
           {shown.repositories.map((repository) => (
             <RepositoryRow
               key={repository.id}
               repository={repository}
+              repositories={shown.repositories}
               {...actions}
             />
           ))}
@@ -42,8 +52,13 @@ export function Sidebar(props: SidebarProps) {
   );
 }
 
-function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
-  const { files } = props;
+interface RepositoryRowProps extends RepositoryActions {
+  repository: Repository;
+  repositories: Repository[];
+}
+
+function RepositoryRow(props: RepositoryRowProps) {
+  const { files, links } = props;
   const { id, name, path, state, languages } = props.repository;
   const open = files.listings.openFolders(id).has("");
   const hasLibraries = open && state === "present" && languages.length > 0;
@@ -68,11 +83,15 @@ function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
             buttonRef={toggle}
             name={name}
             open={open}
-            onToggle={() => files.toggleRepository(id)}
+            onToggle={() => {
+              if (!open) links.find();
+              files.toggleRepository(id);
+            }}
           />
         )}
       </div>
       {state === "present" && <RepositoryFiles {...props} />}
+      {state === "present" && <RepositoryLinks {...props} open={open} />}
       {hasLibraries && <RepositoryLibraries {...props} />}
     </li>
   );
@@ -98,8 +117,8 @@ function RepositoryToggle(props: {
   );
 }
 
-function RepositoryFiles(props: { files: OpenFiles; repository: Repository }) {
-  const { files, repository } = props;
+function RepositoryFiles(props: RepositoryRowProps) {
+  const { files, links, repository } = props;
   const { id, name } = repository;
   const listing = files.listings.answers.get(id);
   const open = files.listings.openFolders(id);
@@ -113,7 +132,10 @@ function RepositoryFiles(props: { files: OpenFiles; repository: Repository }) {
           message={listing.error.message}
           button={{
             label: `List ${name} again`,
-            onClick: () => files.refresh(id),
+            onClick: () => {
+              files.refresh(id);
+              links.find();
+            },
           }}
         />
       )}

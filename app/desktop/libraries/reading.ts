@@ -18,6 +18,21 @@ export interface LanguageLibraries {
   problems: Problem[];
 }
 
+/** A package that is used from its own folder. */
+export interface LocalPackage {
+  /** As its language compares names; `null` if it has none. */
+  name: string | null;
+  path: string;
+  /** What it asks for itself, with the folder of what is used from one. */
+  needs: { name: string; path: string | null }[];
+}
+
+/** What one language gives a repository, itself and its neighbors. */
+export interface LanguagePackages {
+  packages: LocalPackage[];
+  problems: Problem[];
+}
+
 /** The libraries that can't be listed, so that none holds back another. */
 export class Unlisted {
   readonly #failures: [library: string, failure: Failure][] = [];
@@ -172,6 +187,11 @@ export async function namesIn(folder: string): Promise<string[]> {
 /** The path without links, or `undefined` if it leads to nothing. */
 export function canonicalPath(path: string): Promise<string | undefined> {
   return unlessMissing(path, realpath(path));
+}
+
+/** The path without links. One that leads nowhere stands as it is written. */
+export async function standing(path: string): Promise<string> {
+  return realpath(path).catch(() => path);
 }
 
 export async function unlessMissing<T>(

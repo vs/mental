@@ -27,6 +27,7 @@ import { Failure } from "../desktop/failure.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { librariesOf } from "../desktop/libraries/index.ts";
 import { cargoMetadata } from "../desktop/libraries/rust.ts";
+import { linksOf } from "../desktop/repository-links.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
@@ -562,6 +563,32 @@ test("metadata without its resolved packages is an error that says where", async
   await expect(cargoMetadata(repository)).rejects.toThrow(
     "at the start: Expected JSON. Install a newer Rust toolchain",
   );
+});
+
+test("a crate from a registry links to a repository of exactly its name", async () => {
+  const { base } = fixture;
+  const other = {
+    ...repository,
+    id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c002",
+    path: base,
+  };
+  const linksWhenNeeded = async (needed: string) => {
+    await cargoLists(
+      toolCrate(needed),
+      { id: "base_x@1", at: registry("base_x") },
+      { id: "Base_x", at: registry("Base_x") },
+      { id: "base-x", at: registry("base-x") },
+      { id: "base_x@2", at: base, source: null },
+    );
+    return linksOf([repository, other]);
+  };
+  expect(await linksWhenNeeded("base_x@1")).toEqual({
+    found: [{ from: repository.id, to: other.id, by: "name" }],
+    problems: [],
+  });
+  for (const needed of ["Base_x", "base-x"]) {
+    expect(await linksWhenNeeded(needed)).toEqual({ found: [], problems: [] });
+  }
 });
 
 test("a library's file opens without Cargo, also while a manifest is broken", async () => {

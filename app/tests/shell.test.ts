@@ -597,6 +597,7 @@ const ofMain = [
   "files.list",
   "files.read",
   "libraries.list",
+  "links.list",
   "workspace.manage",
   "workspace.switch",
   "workspace.trust",

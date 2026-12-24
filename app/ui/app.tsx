@@ -1,6 +1,7 @@
 import { FileText } from "lucide-react";
 import { Activity, type ReactNode, useRef, useState } from "react";
 import type { Host, Repository } from "../host/contract.ts";
+import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { type OpenFiles, useOpenFiles } from "./open-files.ts";
 import { Sidebar } from "./sidebar.tsx";
@@ -18,6 +19,7 @@ export function App({ host }: { host: Host }) {
   useRestoreLostFocusAfter(busy, ...besidePage);
   const workspace = found.find(({ id }) => id === open);
   const files = useOpenFiles(host, workspace, list);
+  const links = useLinks(host, workspace);
   const manage = () => ask("workspace.manage", {});
 
   return (
@@ -30,6 +32,7 @@ export function App({ host }: { host: Host }) {
             shown={workspace}
             repositoriesRef={repositories}
             files={files}
+            links={links}
             onTrust={(repository) => ask("workspace.trust", { repository })}
             onMissing={(repository) => ask("workspace.manage", { repository })}
           >

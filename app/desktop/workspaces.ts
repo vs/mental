@@ -63,6 +63,12 @@ export class WorkspaceStore {
     };
   }
 
+  /** A folder that doesn't answer is missing; `list` says why. */
+  async repositoriesOf(workspace: string): Promise<Repository[]> {
+    const stored = await this.#afterLastChange(() => this.#stored(workspace));
+    return (await this.#describe(stored)).workspace.repositories;
+  }
+
   async create(name: string): Promise<Workspace> {
     const id = randomUUID();
     await this.#afterLastChange(async () => {
