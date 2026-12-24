@@ -3,9 +3,9 @@ import { once } from "node:events";
 import { expect, onTestFinished, test } from "vitest";
 import { endApp } from "./support/launch.ts";
 
-/** A program that runs until `script` ends it, or until it's told to end. */
+/** A program that has run `script`, and lasts until it's told to end. */
 async function program(script = ""): Promise<ChildProcess> {
-  const lasting = `setInterval(() => {}, 1_000); console.log("ready"); ${script}`;
+  const lasting = `${script}; setInterval(() => {}, 1_000); console.log("ready");`;
   const started = spawn(process.execPath, ["-e", lasting]);
   onTestFinished(() => void started.kill("SIGKILL"));
   await once(started.stdout, "data");
