@@ -67,6 +67,7 @@ export class AppWindows implements Windows {
   readonly #open = new Map<PageName, Electron.BrowserWindow>();
   readonly #firstLoads = new WeakMap<Electron.BrowserWindow, Promise<void>>();
   readonly #loading = new Set<Electron.BrowserWindow>();
+  #asking: Promise<void> | undefined;
 
   constructor(electron: WindowParts) {
     this.#electron = electron;
@@ -152,7 +153,16 @@ export class AppWindows implements Windows {
 
   #forget(page: PageName, window: Electron.BrowserWindow): void {
     this.#open.delete(page);
-    if (this.#loading.has(window)) void readPageFiles().catch(() => {});
+    if (this.#loading.has(window)) this.#askDisk();
+  }
+
+  /** Once at a time: each read that a dead disk holds has a thread of Node's. */
+  #askDisk(): void {
+    this.#asking ??= readPageFiles()
+      .catch(() => {})
+      .finally(() => {
+        this.#asking = undefined;
+      });
   }
 
   /** The page finds the repository it opens at after the `#` of its address. */

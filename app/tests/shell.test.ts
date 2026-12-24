@@ -360,6 +360,26 @@ test.each([
   await expect.poll(diskRequests).toEqual([]);
 });
 
+test("windows closed while they load ask the disk once until it answers", async () => {
+  const windows = await start();
+  await expect.poll(diskRequests).toEqual([]);
+  const closeWhileLoading = async () => {
+    const load = holdNextLoad();
+    const shown = windows.show("manage");
+    windows.close("manage");
+    load.resolve();
+    await shown;
+  };
+  // No answer of the disk arrives before the next turn of the event loop.
+  await closeWhileLoading();
+  await closeWhileLoading();
+  expect(diskRequests()).toHaveLength(1);
+  await expect.poll(diskRequests).toEqual([]);
+  await closeWhileLoading();
+  expect(diskRequests()).toHaveLength(1);
+  await expect.poll(diskRequests).toEqual([]);
+});
+
 test("the page is loaded once every guard is set", async () => {
   await start();
   expect(electron.windows[0]?.guardsAtLoad.sort()).toEqual([
