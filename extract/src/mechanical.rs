@@ -1,6 +1,6 @@
 //! Stage 3, the mechanical model: records derived from facts and sites
 //! alone, with no LLM, no type checker and no syntax tree, so the facts of
-//! any language feed it (spec 8).
+//! any language feed it.
 
 mod behaviors;
 mod entities;

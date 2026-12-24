@@ -1,4 +1,4 @@
-//! Stage 4's tasks (specification 9.3): what the LLM is asked about one
+//! Stage 4's tasks: what the LLM is asked about one
 //! unit, rendered from the records it answers about, with the schema its
 //! answer is constrained to and the key an accepted answer is kept under.
 
@@ -81,7 +81,7 @@ pub struct Task {
     pub prefix: String,
     pub slice: String,
     pub schema: Value,
-    /// The key of the unit's accepted answer (specification 9.4): for a
+    /// The key of the unit's accepted answer: for a
     /// summary, its content without the model and effort; for names, step
     /// names, a charter and the vocabulary, the IDs they are about; for a
     /// group, the IDs of its unit's default split. A repair keeps its

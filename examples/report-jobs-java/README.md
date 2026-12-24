@@ -1,6 +1,6 @@
 # report-jobs-java
 
-The Java twin of [report-jobs](../report-jobs/): the same system with the same four bugs (listed in the [findings](../../docs/findings.md#s-the-hand-compiled-model-of-report-jobs)), as a Spring Boot service of about 430 lines, imports included. It is the reference for Mental's Java support. `mentalc` does not build Java yet.
+The Java twin of [report-jobs](../report-jobs/): the same system with the same four bugs, as a Spring Boot service of about 430 lines, imports included. It is the reference for Mental's Java support. `mentalc` does not build Java yet.
 
 | Part | File | What it does |
 |---|---|---|

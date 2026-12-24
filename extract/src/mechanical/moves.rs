@@ -1,4 +1,4 @@
-//! Moves and verdicts (spec 8.1): the groups of a behavior's nodes that
+//! Moves and verdicts: the groups of a behavior's nodes that
 //! each make one change to a store, and whether another activation can
 //! come between a move's reads and its write.
 

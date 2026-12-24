@@ -58,7 +58,7 @@ pub struct Bounds {
 }
 
 impl Bounds {
-    /// Spec 12.3's bounds plus the schedule firing the lost update needs.
+    /// The defaults of `mentalvm search`.
     #[must_use]
     pub fn acceptance() -> Bounds {
         Bounds {

@@ -1,4 +1,4 @@
-//! The checks of a term and a name (specification 9.2): a term's quote
+//! The checks of a term and a name: a term's quote
 //! stands in its file, a name mentions, by whole phrases, only what its
 //! record touches, and a goal's or an outcome's never names a system or a
 //! package.

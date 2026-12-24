@@ -1,6 +1,6 @@
 //! The condition under which each node of a behavior is reached, and each
-//! way of leaving it taken, over its predicates, as a reduced ordered BDD
-//! (specification 9.2). The walk counts a loop as zero or one turn: an edge
+//! way of leaving it taken, over its predicates, as a reduced ordered BDD.
+//! The walk counts a loop as zero or one turn: an edge
 //! back into a loop goes where the loop's `done` edge goes. An endless loop
 //! has no `done` edge and always takes its first turn; an edge back into it
 //! goes where its `break`, or else its `return`, goes.

@@ -47,10 +47,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.
 
 | Document | What it is |
 |---|---|
-| [Specification](docs/specification.md) | What the product does: the build's six stages, the model, the levels and each tool, in version one and later |
-| [Glossary](docs/glossary.md) | Every term with one definition and an example |
-| [Findings](docs/findings.md) | The trials, measurements and research behind the decisions |
-| [Guidelines](docs/guidelines/README.md) | Implementation rules per crate, and the testing playbook |
+| [Specification](docs/alpha/specification.md) | What the product must do |
+| [Glossary](docs/glossary.md) | Every term in one line |
+| [Guidelines](docs/guidelines.md) | The implementation rules, one line each |
 | [Contributing](CONTRIBUTING.md) | How the project is built, checked and released |
 | [Changelog](CHANGELOG.md) | What has changed |
 | [Principles](docs/alpha/principles.toml) and [dependencies](docs/alpha/dependencies.md) | The project's principles, and why each dependency is there |

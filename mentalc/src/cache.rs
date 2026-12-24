@@ -1,4 +1,4 @@
-//! The answer cache (specification 9.4), the file-system edge of stage 4's
+//! The answer cache, the file-system edge of stage 4's
 //! answers. An answer is kept once, in canonical form, at
 //! `.mental/answers/<hash>.json`; an accepted item's entry,
 //! `.mental/cache/<key>.json`, holds `{"answer":"<hash>"}`. Each file is
@@ -42,8 +42,7 @@ struct Entry {
 #[derive(Debug)]
 pub enum CacheError {
     /// An entry that does not read, or names an answer that is missing,
-    /// cannot be read or does not hash to its name; never taken for a miss
-    /// (specification 9.4).
+    /// cannot be read or does not hash to its name; never taken for a miss.
     Unusable {
         entry: PathBuf,
         reason: String,

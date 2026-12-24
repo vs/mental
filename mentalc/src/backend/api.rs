@@ -1,4 +1,4 @@
-//! The `api` backend (specification 9.3): each round one Message Batch of
+//! The `api` backend: each round one Message Batch of
 //! Messages API requests, sent with `ANTHROPIC_API_KEY`, each answer held to
 //! its task's schema by structured outputs.
 #![expect(

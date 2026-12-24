@@ -1,7 +1,7 @@
 //! Inserts: an effect whose rule's `inserts` finds a call of a stored
 //! class, in the argument or in a name bound once to one, adds a row, and
 //! the values the row starts with are what the call gives each stored
-//! field (specification 6.5): by keyword; by position, through the
+//! field: by keyword; by position, through the
 //! parameter-to-field map of a constructor of the repository's own; or, for
 //! a field the call leaves out, by the column default the library gives it.
 //! A class that inherits a constructor of the repository's own gives none.

@@ -1,7 +1,7 @@
 //! The declarations compiled into `mentalc`, the stopgap a pack is generated
 //! from until `mentalc` builds packs from a library's own source; and a pack
-//! as a store keeps it: its place, its files and its digest (specification
-//! 6.6). It reads and writes nothing; `store` does.
+//! as a store keeps it: its place, its files and its digest.
+//! It reads and writes nothing; `store` does.
 
 use anyhow::bail;
 use mental_extract::{Declared, Generated, Reached, generate_database, read_declaration};
@@ -164,8 +164,8 @@ pub(crate) fn used(unit: &Id, reached: &Reached, pack: &Generated) -> PackUse {
 /// The model's record that the unit `unit`, which has a stored class,
 /// used the pack of the database, with the pack's rule of the level a
 /// unit takes when its code sets none, and that level: the one database
-/// whose declaration `mentalc` ships, Postgres, until a second has one
-/// (specification 6.6). The pack is generated in every build, as it has no version to be
+/// whose declaration `mentalc` ships, Postgres, until a second has one.
+/// The pack is generated in every build, as it has no version to be
 /// kept under.
 ///
 /// # Panics

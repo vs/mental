@@ -719,7 +719,7 @@ fn report_jobs_lists_its_reference_sites_without_its_dependencies() {
 /// anchor, is that of the reference without report-jobs' dependencies;
 /// what a condition compares needs the stored classes their pack gives.
 #[test]
-fn test_r3_report_jobs_lists_its_reference_obligations_without_its_dependencies() {
+fn test_r4_report_jobs_lists_its_reference_obligations_without_its_dependencies() {
     let project = report_jobs_without_its_dependencies();
     let facts = opened(&project, |analysis| analysis.facts(&[])).unwrap();
     let read = |name: &str| fs::read_to_string(project.dir.join("model").join(name)).unwrap();
@@ -875,7 +875,7 @@ fn every_declaration_checks_against_report_jobs_into_its_pack() {
 /// report-jobs equal the reference, each with its anchor; no setting gives
 /// the isolation level, so none names an unknown one.
 #[test]
-fn test_r3_report_jobs_facts_equal_the_reference() {
+fn test_r4_report_jobs_facts_equal_the_reference() {
     let Some(project) = report_jobs() else {
         return;
     };
@@ -1126,7 +1126,7 @@ fn test_r4_the_claim_and_requeue_stuck_are_non_atomic_moves() {
     });
 }
 
-/// Step 9 of milestone 3 (F-S11): the checks predict report-jobs' four
+/// The checks predict report-jobs' four
 /// findings and no other: the duplicate claim and `requeue_stuck`'s
 /// overwrite, the unique conflict `create_report` answers with an error,
 /// and the `PENDING` row left when queueing fails; every reference and

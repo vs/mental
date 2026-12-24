@@ -1,4 +1,4 @@
-//! The duplicate check (spec 8.2, M6): every ID of the model names one
+//! The duplicate check (M6): every ID of the model names one
 //! record, so two records with one ID are a fault of the build.
 
 use std::collections::BTreeMap;

@@ -1,4 +1,4 @@
-//! Entities, stores, ports and state variables (spec 8, 8.3): a service per
+//! Entities, stores, ports and state variables: a service per
 //! kind of entry point with a provided port per entry, the system `db` with
 //! a store per stored class, the required ports a service's handlers' own
 //! effects and its schedules' sends reach, and a state variable per tracked
@@ -192,7 +192,7 @@ fn stores(facts: &Facts) -> Stores<'_> {
 
 /// Every port: a provided port per entry point, and per service a required
 /// port per thing its handlers' own effects touch and per entry point its
-/// schedules start, which no effect stands for. Shortcut (spec 8.3): a
+/// schedules start, which no effect stands for. Shortcut: a
 /// behavior is its handler's own flow, so a callee's effects reach no port.
 fn ports(facts: &Facts, services: &BTreeMap<&Id, (Id, Id)>, stores: &Stores<'_>) -> Vec<Port> {
     let mut ports_of: BTreeMap<&Id, Vec<(Names, PortKind)>> = BTreeMap::new();
@@ -373,7 +373,7 @@ fn state_vars(facts: &Facts, sites: &[Site], stores: &Stores<'_>) -> Vec<StateVa
 /// other record takes: while two take one slug, each of them that has a
 /// later name moves on to it. A record left with a slug another takes, or
 /// with no name that gives a slug, is not written, as no two facts with one
-/// ID are (spec 6.5).
+/// ID are.
 fn settle<T>(records: Vec<(Names, T)>) -> Vec<(Slug, T)> {
     let mut trying: Vec<(Vec<Slug>, usize, T)> = records
         .into_iter()

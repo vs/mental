@@ -12,7 +12,7 @@ use crate::search::{Bounds, OutcomeKind, Violation};
 use crate::step::{Cap, Choice, Outcome};
 use crate::trace;
 
-/// A run, all by full ID (spec 12.6).
+/// A run, all by full ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunFile {

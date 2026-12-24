@@ -11,7 +11,7 @@ use crate::record::fact::Written;
 use crate::record::site::External;
 use crate::{Guard, Id};
 
-/// Reads a set or list that always has a member, as spec 8.3 gives it: an
+/// Reads a set or list that always has a member: an
 /// empty one is rejected, never read as nothing.
 fn non_empty<'de, D, C>(deserializer: D) -> Result<C, D::Error>
 where

@@ -1,4 +1,4 @@
-//! The structural and anchor checks (spec 8.2): every reference of stage 3
+//! The structural and anchor checks: every reference of stage 3
 //! names a record, and every anchor of stages 2 and 3 quotes its file.
 
 use std::collections::{BTreeMap, BTreeSet};

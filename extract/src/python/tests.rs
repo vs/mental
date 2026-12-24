@@ -52,8 +52,7 @@ fn a_package_that_is_no_module_keeps_its_init_file() {
     assert_eq!(module("src/my-app/run.py", &[".", "src"]), "my-app/run.py");
 }
 
-/// The one collision of a path name with a module name (specification
-/// 6.2), kept until the owner says whether such a name starts with `./`.
+/// The one collision of a path name with a module name, kept until the owner says whether such a name starts with `./`.
 #[test]
 fn a_dotted_stem_under_the_root_is_named_as_a_module_can_be() {
     assert_eq!(module("gen.code.py", &["."]), "gen.code.py");

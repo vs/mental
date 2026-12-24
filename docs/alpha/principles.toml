@@ -12,7 +12,7 @@ name = "Mental"
 slug = "mental"
 
 [review]
-risk_paths = ["**/migrations/**", "**/*.proto", "**/openapi*.yaml", "**/openapi*.yml", "**/openapi*.json", "**/auth/**", "**/security/**", ".github/**", "docs/alpha/principles.toml", "model/src/id.rs", "model/src/record.rs", "model/src/record/**", "model/src/guard.rs", "docs/specification.md", "docs/specification/**", "examples/*/model/**", "model/src/anchor.rs", "model/src/diagnostic.rs", "model/src/jsonl.rs", "docs/alpha/design-language.md"]
+risk_paths = ["**/migrations/**", "**/*.proto", "**/openapi*.yaml", "**/openapi*.yml", "**/openapi*.json", "**/auth/**", "**/security/**", ".github/**", "docs/alpha/principles.toml", "model/src/id.rs", "model/src/record.rs", "model/src/record/**", "model/src/guard.rs", "examples/*/model/**", "model/src/anchor.rs", "model/src/diagnostic.rs", "model/src/jsonl.rs", "docs/alpha/design-language.md"]
 
 [protected]
 paths = ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "Cargo.lock"]
@@ -21,37 +21,13 @@ extra = []
 [git]
 convention = "conventional"
 types = ["feat", "fix", "docs", "style", "refactor", "test", "build", "chore", "perf", "ci", "revert"]
-scopes = ["model", "extract", "mentalc", "mentalvm", "mentaldbg", "spec", "guidelines", "examples", "resolution", "glossary", "findings", "report-jobs"]
+scopes = ["model", "extract", "mentalc", "mentalvm", "mentaldbg", "spec", "guidelines", "examples", "glossary", "report-jobs"]
 branching = "feature-branches"
 
 [docs_map]
-"model/src/lib.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"model/src/id.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"model/src/record.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"model/src/record/**" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"model/src/anchor.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"model/src/guard.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"model/src/diagnostic.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"extract/src/lib.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"extract/src/build.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"extract/src/build/**" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"extract/src/python/resolve.rs" = ["docs/resolution.md", "docs/specification.md", "docs/specification/**"]
-"extract/src/pack.rs" = ["docs/resolution.md", "docs/specification.md", "docs/specification/**"]
-"extract/src/pack/**" = ["docs/resolution.md", "docs/specification.md", "docs/specification/**"]
-"mentalc/src/cli.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"model/Cargo.toml" = ["docs/guidelines/model.md"]
-"extract/Cargo.toml" = ["docs/guidelines/extract.md"]
-"mentalc/Cargo.toml" = ["docs/guidelines/mentalc.md"]
-"mentalc/src/build.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"mentalc/src/repo.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"extract/src/python/sites.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"mentaldbg/Cargo.toml" = ["docs/guidelines/mentaldbg.md"]
-"mentaldbg/src/cli.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"mentaldbg/src/command.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"mentaldbg/src/mcp.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"mentalvm/Cargo.toml" = ["docs/guidelines/mentalvm.md"]
-"mentalvm/src/cli.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
-"mentalvm/src/run.rs" = ["docs/specification.md", "docs/specification/**", "docs/glossary.md"]
+"mentalc/src/cli.rs" = ["README.md"]
+"mentalvm/src/cli.rs" = ["README.md"]
+"mentaldbg/src/cli.rs" = ["README.md"]
 
 [data]
 migration_paths = []
@@ -868,7 +844,7 @@ override = ""
 
 [principles.component_params]
 
-# Project principles from docs/guidelines/README.md ("Project principles");
+# Project principles from docs/guidelines.md;
 # each carries the guideline rules named in its statement.
 
 [[principles]]
@@ -907,7 +883,7 @@ override = ""
 id = "fail-rather-than-degrade"
 title = "A partial result is an error"
 statement = "A missing input or key, an unknown field or format version, a cache miss offline and exhausted repairs end the command with an error naming the fix; no code path writes a partial model or falls back silently (M9, M10, C11, C13)."
-rationale = "A degraded model is later read as complete (spec P9)."
+rationale = "A degraded model is later read as complete."
 applies = ["always"]
 core = false
 checked_by = ["reviewer"]
@@ -955,7 +931,7 @@ override = ""
 id = "extractors-never-guess"
 title = "Unknown is recorded, never guessed or dropped"
 statement = "Every lookup returns resolved, external or unresolved with a closed reason; every call, decorator and branch appears in the output exactly once; no heuristic edge or inference of our own on top of the type checker (X7, X8, X9)."
-rationale = "Extractors own completeness (spec P6); a guess presented as fact is worse than a recorded gap."
+rationale = "Extractors own completeness; a guess presented as fact is worse than a recorded gap."
 applies = ["always"]
 core = false
 checked_by = ["reviewer"]

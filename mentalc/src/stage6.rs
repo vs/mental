@@ -1,4 +1,4 @@
-//! Stage 6: the ladder of levels (spec 11). An activation class is a
+//! Stage 6: the ladder of levels. An activation class is a
 //! provided port and the moves one path of its behavior closes, in
 //! [`activation_order`]; a goal class is an actor and a port it drives; an
 //! outcome class is a subject and one of its rest states; the move level's

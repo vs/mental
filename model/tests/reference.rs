@@ -233,7 +233,7 @@ impl Facts {
             .collect()
     }
 
-    /// The records that stand for no one place in the code (spec 8.3): an
+    /// The records that stand for no one place in the code: an
     /// entity, a required port and a machine.
     fn unanchored(&self) -> BTreeSet<&Id> {
         let entities = self.entities.iter().map(|entity| &entity.id);
@@ -610,7 +610,7 @@ fn an_effect_is_named_after_its_site() {
 }
 
 #[test]
-fn test_r3_report_jobs_has_the_facts_its_milestone_names() {
+fn test_r4_report_jobs_has_the_facts_its_milestone_names() {
     let facts = Facts::read(&REPORT_JOBS);
     let kinds: Vec<&str> = facts
         .entries

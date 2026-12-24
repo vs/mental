@@ -206,7 +206,7 @@ fn a_slot_takes_exactly_the_fields_of_its_entry() {
 }
 
 /// A task slot states how often a message reaches its handler: the
-/// extractor never guesses a delivery (specification 6.6).
+/// extractor never guesses a delivery.
 #[test]
 fn task_slot_without_delivery_fails() {
     let text =

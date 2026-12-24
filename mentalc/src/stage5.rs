@@ -1,4 +1,4 @@
-//! Stage 5: link and close (spec 10). Link joins each required port on an
+//! Stage 5: link and close. Link joins each required port on an
 //! entry to that entry's provided port with a wire; close adds the actors
 //! that start what nothing inside the system starts. Pure, like stage 3,
 //! whose records it reads.

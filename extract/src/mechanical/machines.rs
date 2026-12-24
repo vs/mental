@@ -1,4 +1,4 @@
-//! Machines (spec 8, 8.3): the lifecycle of each state variable whose
+//! Machines: the lifecycle of each state variable whose
 //! domain has a value, a transition per value each of its writes and
 //! inserts can write, from what the paths to the write establish.
 

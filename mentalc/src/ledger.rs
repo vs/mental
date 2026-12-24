@@ -1,4 +1,4 @@
-//! The call ledger (specification 9.4), the file-system edge of stage 4's
+//! The call ledger, the file-system edge of stage 4's
 //! calls: `.mental/calls.jsonl`, one line appended per call, failed calls
 //! and repairs included.
 #![expect(

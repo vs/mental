@@ -1,5 +1,5 @@
 # Stopgap: a hand-written declaration, until mentalc builds full packs from
-# a library's own source and documentation (specification 6.6).
+# a library's own source and documentation.
 package = "sqlalchemy"
 versions = ">=2.0, <2.1"
 closed = true

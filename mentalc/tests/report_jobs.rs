@@ -219,7 +219,7 @@ fn four_findings() -> Vec<(Code, String)> {
 /// equal to the reference. The records stage 4 names are
 /// [`test_r5_report_jobs_summaries_pass_their_checks`]'s.
 #[test]
-fn test_r1_report_jobs_builds_to_its_reference() {
+fn test_r4_report_jobs_builds_to_its_reference() {
     let Some(venv) = environment() else {
         return;
     };
@@ -321,7 +321,7 @@ fn test_r1_report_jobs_builds_to_its_reference() {
 /// project store alone (goal 5 of milestone 2) and every answer from the
 /// cache, under `--offline`.
 #[test]
-fn test_r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
+fn test_r9_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
     let Some(venv) = environment() else {
         return;
     };
@@ -392,7 +392,7 @@ fn test_r1_a_second_build_reads_every_pack_and_writes_the_same_bytes() {
 /// Goal 3: with one package taken out of the environment, its import is a
 /// `module-missing` that names the fix, and the build fails.
 #[test]
-fn test_r1_a_package_missing_from_the_environment_fails_the_build() {
+fn test_r4_a_package_missing_from_the_environment_fails_the_build() {
     let Some(venv) = environment() else {
         return;
     };
@@ -815,8 +815,7 @@ fn test_r7_report_jobs_builds_its_levels() {
 /// R9: two builds of report-jobs with the default backend, the user's
 /// signed-in `claude` and no API key, write the same `.mental/`, the
 /// second from the cache alone. With `--nocapture` it prints what each
-/// build printed, its exit code and its wall time: the measured build of
-/// docs/findings.md.
+/// build printed, its exit code and its wall time.
 #[test]
 fn test_r9_agent_cli_builds_are_deterministic() {
     if std::env::var_os("RUN_LLM_TESTS").is_none() {

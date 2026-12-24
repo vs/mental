@@ -1,4 +1,4 @@
-//! The gate of stage 2 (specification 6.4): which gaps count, grouped by
+//! The gate of stage 2: which gaps count, grouped by
 //! root cause, each with the size of its effect. A gap is a site no fact closes that is unresolved, or that
 //! goes into a package with no declaration. It counts when an entry point
 //! can reach it: it lies in a function reachable from the entry's handler
