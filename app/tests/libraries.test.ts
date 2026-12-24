@@ -942,6 +942,42 @@ test("a standard library deleted while it's listed is no error", async () => {
   expect(problems).toEqual([]);
 });
 
+test("a library has a limit on its files and folders", async () => {
+  const standard = join(fixture.root, "python/lib/python3.13");
+  await put(join(standard, "json/decoder.py"), "");
+  const isFile = () => true;
+  let count = 0;
+  const disk = await vi.importActual<typeof fs>("node:fs/promises");
+  const list = disk.readdir as (...asked: unknown[]) => Promise<never>;
+  vi.mocked(fs.readdir).mockImplementation(async (path, options) => {
+    if (path !== join(standard, "json")) return list(path, options);
+    const above = await disk.readdir(standard);
+    return Array.from({ length: count - above.length }, (_, index) => ({
+      name: `${index}.py`,
+      isFile,
+    })) as never;
+  });
+  onTestFinished(() => {
+    vi.mocked(fs.readdir).mockReset();
+  });
+  for (count of [99_999, 100_000]) {
+    const { files } = named(await libraries(), "Python");
+    // The folder counts and isn't a file.
+    expect(files).toHaveLength(count - 1);
+  }
+  count = 100_001;
+  expect(await libraries()).toEqual({
+    found: [],
+    problems: [
+      {
+        message: `${standard} has more than 100000 files and folders, the most the app lists of one library. Take out what doesn't belong there, or open it in another program.`,
+        command: null,
+        asksTrust: false,
+      },
+    ],
+  });
+});
+
 test("an error in the app itself isn't shown as the repository's problem", async () => {
   vi.mocked(fs.readdir).mockResolvedValue(["python3.13", null] as never);
   onTestFinished(() => {

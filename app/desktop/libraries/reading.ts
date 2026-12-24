@@ -16,6 +16,9 @@ export interface LanguageLibraries {
 const LARGEST_TOML_BYTES = 10_000_000;
 const MOST_BYTES_IN_ALL = 50_000_000;
 
+/** Tens of times what the largest libraries in use have. */
+const MOST_LISTED = 100_000;
+
 /** The longest path that macOS opens. */
 export const LONGEST_PATH = 1_024;
 
@@ -87,27 +90,37 @@ export const jsonText = z.string().transform((text, context): unknown => {
 });
 
 /**
- * The files below a folder as sorted paths relative to it, without what has a
- * name in `skipped`. Links aren't followed, so nothing outside is found.
+ * The files of a library as sorted paths relative to its folder, without what
+ * has a name in `skipped`. Links aren't followed, so nothing outside is found.
  */
 export async function filesIn(
-  folder: string,
+  library: string,
   skipped: string[],
   signal: AbortSignal,
 ): Promise<string[]> {
-  signal.throwIfAborted();
-  const read = readdir(folder, { withFileTypes: true });
-  const entries = (await unlessMissing(folder, read)) ?? [];
-  const files = await Promise.all(
-    entries.map(async (entry) => {
-      const { name } = entry;
-      if (entry.isFile()) return [name];
-      if (!entry.isDirectory() || skipped.includes(name)) return [];
-      const below = await filesIn(join(folder, name), skipped, signal);
-      return below.map((file) => join(name, file));
-    }),
-  );
-  return files.flat().sort();
+  let listed = 0;
+  async function below(folder: string): Promise<string[]> {
+    signal.throwIfAborted();
+    const read = readdir(join(library, folder), { withFileTypes: true });
+    const entries = (await unlessMissing(join(library, folder), read)) ?? [];
+    listed += entries.length;
+    if (listed > MOST_LISTED) {
+      throw new Failure({
+        category: "validation",
+        message: `${library} has more than ${MOST_LISTED} files and folders, the most the app lists of one library. Take out what doesn't belong there, or open it in another program.`,
+      });
+    }
+    const files = await Promise.all(
+      entries.map(async (entry) => {
+        const path = join(folder, entry.name);
+        if (entry.isFile()) return [path];
+        if (!entry.isDirectory() || skipped.includes(entry.name)) return [];
+        return below(path);
+      }),
+    );
+    return files.flat();
+  }
+  return (await below("")).sort();
 }
 
 /** The names in a folder, in no order; none if it's missing. */
