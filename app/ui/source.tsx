@@ -4,6 +4,7 @@ import {
   EditorSelection,
   EditorState,
   type Extension,
+  type Text,
 } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { useEffectEvent, useLayoutEffect, useRef } from "react";
@@ -17,6 +18,8 @@ export interface Spot {
   line: number;
   column: number;
   scrollTop: number;
+  /** The text the place was left in; without it, the place is in the content. */
+  text?: string | undefined;
 }
 
 interface SourceViewProps {
@@ -95,50 +98,66 @@ function openEditor(
     highlight ? highlighting(place.path) : [];
   const view = new EditorView({
     parent,
-    doc: content.text,
+    doc: place.text ?? content.text,
     extensions: [
       readOnlySource(fileName(place.path)),
       reportCursor(onCursor),
       colors.of(colorsOf(content)),
     ],
   });
-  const { doc } = view.state;
-  const line = doc.line(Math.min(place.line + 1, doc.lines));
-  const cursor = Math.min(line.from + place.column, line.to);
+  let highlighted = content.highlight;
+  const cursor = positionOf(place, view.state.doc);
   view.dispatch({ selection: EditorSelection.cursor(cursor) });
-  scrollTo(place.scrollTop);
-  view.scrollDOM.addEventListener("scroll", () =>
-    onScroll(view.scrollDOM.scrollTop),
-  );
+  scrollTo(view, place.scrollTop);
+  const tellScroll = () => onScroll(view.scrollDOM.scrollTop);
+  view.scrollDOM.addEventListener("scroll", tellScroll);
 
-  function scrollTo(top: number): void {
-    measureNow(view);
-    view.scrollDOM.scrollTop = top;
-  }
-
-  /** Changes only the text that differs, and leaves the rest in its place. */
   function show(next: TextContent): void {
-    const before = view.state.doc;
-    const text = next.text.replace(/\r\n?/g, "\n");
-    const change = smallestChange(before.toString(), text);
-    if (!change) return;
-    const { scrollTop } = view.scrollDOM;
-    const first = view.lineBlockAtHeight(scrollTop);
-    const { main } = view.state.selection;
-    const after = view.state.changes(change).apply(before);
-    const moved = (position: number) =>
-      positionAfter(change, position, before, after);
-    view.dispatch({
-      changes: change,
-      selection: { anchor: moved(main.anchor), head: moved(main.head) },
-      effects: colors.reconfigure(colorsOf(next)),
-    });
-    measureNow(view);
-    const top = view.lineBlockAt(moved(first.from)).top;
-    scrollTo(top + scrollTop - first.top);
+    if (next.highlight !== highlighted) {
+      highlighted = next.highlight;
+      view.dispatch({ effects: colors.reconfigure(colorsOf(next)) });
+    }
+    replaceText(view, next.text.replace(/\r\n?/g, "\n"));
+    tellScroll();
   }
 
-  return { show, close: () => view.destroy() };
+  return {
+    show,
+    close(): void {
+      view.scrollDOM.removeEventListener("scroll", tellScroll);
+      view.destroy();
+    },
+  };
+}
+
+/** Changes only the text that differs, and leaves the rest in its place. */
+function replaceText(view: EditorView, text: string): void {
+  const before = view.state.doc;
+  const change = smallestChange(before.toString(), text);
+  if (!change) return;
+  const { scrollTop } = view.scrollDOM;
+  const first = view.lineBlockAtHeight(scrollTop);
+  const { main } = view.state.selection;
+  const after = view.state.changes(change).apply(before);
+  const moved = (position: number) =>
+    positionAfter(change, position, before, after);
+  view.dispatch({
+    changes: change,
+    selection: { anchor: moved(main.anchor), head: moved(main.head) },
+  });
+  measureNow(view);
+  const top = view.lineBlockAt(moved(first.from)).top;
+  scrollTo(view, top + scrollTop - first.top);
+}
+
+function scrollTo(view: EditorView, top: number): void {
+  measureNow(view);
+  view.scrollDOM.scrollTop = top;
+}
+
+function positionOf({ line, column }: Spot, doc: Text): number {
+  const { from, to } = doc.line(Math.min(line + 1, doc.lines));
+  return Math.min(from + column, to);
 }
 
 const readOnlySource = (name: string): Extension => [

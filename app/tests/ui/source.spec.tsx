@@ -37,6 +37,11 @@ function firstVisibleLine(): string | null | undefined {
   )?.textContent;
 }
 
+function cursorLine(): string | null | undefined {
+  const text = getSelection()?.anchorNode?.parentElement;
+  return text?.closest(".cm-line")?.textContent;
+}
+
 async function showLongFile(disk: Disk) {
   const host = await showFiles(disk);
   await row("long.py").click();
@@ -102,9 +107,7 @@ test("changes on both sides keep the line in sight and the cursor", async () => 
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(scroller().scrollTop).toBe(top);
   expect(getSelection()?.toString()).toBe(chosen);
-  expect(
-    getSelection()?.anchorNode?.parentElement?.closest(".cm-line")?.textContent,
-  ).toBe("line_205 = 205");
+  expect(cursorLine()).toBe("line_205 = 205");
 });
 
 test("Windows line ends are one line end each, before and after a change", async () => {
@@ -132,13 +135,60 @@ test("each tab comes back to its line, scroll position and cursor", async () => 
   await tab("long.py").click();
   await expect.poll(firstVisibleLine).toBe("line_200 = 200");
   source.element().focus();
-  await expect
-    .poll(
-      () =>
-        getSelection()?.anchorNode?.parentElement?.closest(".cm-line")
-          ?.textContent,
-    )
-    .toBe("line_205 = 205");
+  await expect.poll(cursorLine).toBe("line_205 = 205");
+});
+
+test("a file changed behind another tab comes back to its line", async () => {
+  const text = fileOf(lines(1, 400));
+  const disk = { "long.py": text, "other.py": "other = 1" };
+  const read: string[] = [];
+  const host = await showFiles(disk, {
+    "files.read": ({ path }) => {
+      read.push(path);
+      const held = disk[path as keyof typeof disk];
+      return { ok: true, value: { kind: "text", text: held, highlight: true } };
+    },
+  });
+  await row("long.py").dblClick();
+  await expect.element(page.getByText("line_3 = 3")).toBeVisible();
+  await scrollToLine(200);
+  await page.getByText("line_205 = 205").click();
+  await row("other.py").click();
+  await expect.element(panel).toMatchTextContent("other = 1");
+  read.length = 0;
+  disk["long.py"] = `${"above = 1\n".repeat(10)}${text}`;
+  tellChanged(host, "long.py");
+  await expect.poll(() => read).toEqual(["long.py"]);
+
+  // Gone again before the scroll of the first return is told.
+  for (const name of ["long.py", "other.py"]) {
+    (tab(name).element() as HTMLElement).click();
+    await Promise.resolve();
+  }
+  await tab("long.py").click();
+  await expect.poll(firstVisibleLine).toBe("line_200 = 200");
+  source.element().focus();
+  await expect.poll(cursorLine).toBe("line_205 = 205");
+});
+
+test("the colors follow a file that grows too large for them, and back", async () => {
+  const contents = (text: string, highlight: boolean): FileContent => ({
+    kind: "text",
+    text,
+    highlight,
+  });
+  const disk: Disk = { "a.py": contents("class A:\r\n  x", true) };
+  const host = await showFiles(disk);
+  await row("a.py").click();
+  const colored = () => document.querySelectorAll(".cm-line span").length > 0;
+  await expect.poll(colored).toBe(true);
+  disk["a.py"] = contents("class A:\r\n  xy", false);
+  tellChanged(host, "a.py");
+  await expect.poll(colored).toBe(false);
+  await expect.element(page.getByText("xy")).toBeVisible();
+  disk["a.py"] = contents("class A:\n  xy", true);
+  tellChanged(host, "a.py");
+  await expect.poll(colored).toBe(true);
 });
 
 const messages: [FileContent, string][] = [
@@ -166,7 +216,7 @@ test("a deleted file's tab stays, marked, until the file is back", async () => {
   await expect.element(panel).toMatchTextContent("This file was deleted");
   await expect.element(panel).toHaveFocus();
   await expect.element(shownTab).toHaveAccessibleName("long.py deleted");
-  disk["long.py"] = text;
+  disk["long.py"] = `above = 1\n${text}`;
   tellChanged(host, "long.py");
   await expect.poll(firstVisibleLine).toBe("line_200 = 200");
   await expect.element(shownTab).toHaveAccessibleName("long.py");

@@ -138,10 +138,13 @@ function FilePanel({ tab, files }: { tab: Tab; files: OpenFiles }) {
   const { contents, spots, read } = files;
   const answer = contents.get(tab.id);
   const panel = useRef<HTMLDivElement>(null);
-  const isText = answer?.value?.kind === "text";
+  const text = answer?.value?.kind === "text" ? answer.value.text : undefined;
+  const isText = text !== undefined;
   useRestoreLostFocusAfter(isText, panel);
   useRestoreLostFocusAfter(answer?.error !== undefined, panel);
   const spot = () => spots.get(tab.id) ?? START;
+  const leave = (moved: Partial<Spot>) =>
+    spots.set(tab.id, { ...spot(), ...moved, text });
 
   return (
     <div
@@ -165,10 +168,8 @@ function FilePanel({ tab, files }: { tab: Tab; files: OpenFiles }) {
         <SourceView
           content={answer.value}
           place={{ ...tab, ...spot() }}
-          onCursor={(line, column) =>
-            spots.set(tab.id, { ...spot(), line, column })
-          }
-          onScroll={(scrollTop) => spots.set(tab.id, { ...spot(), scrollTop })}
+          onCursor={(line, column) => leave({ line, column })}
+          onScroll={(scrollTop) => leave({ scrollTop })}
         />
       )}
     </div>
