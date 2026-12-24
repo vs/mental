@@ -94,7 +94,7 @@ test("F15 runs no repository code", async () => {
   );
   await expect(stat(marker)).rejects.toThrow("ENOENT");
 
-  expect(await ask("workspace.trust")).toMatchObject({
+  expect(await ask("workspace.trust", { path: tool })).toMatchObject({
     value: { path: tool, trusted: true },
   });
   expect(await ask("libraries.list")).toMatchObject({
@@ -157,7 +157,7 @@ test.each([
     vi.stubEnv("RUSTUP_TOOLCHAIN", "stable");
     await writeFile(join(tool, file), text);
     const ask = await linked(tool);
-    await ask("workspace.trust");
+    await ask("workspace.trust", { path: tool });
     const before = await everyFile(tool);
     expect(await ask("libraries.list")).toEqual(
       onlyProblem({

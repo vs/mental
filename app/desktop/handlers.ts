@@ -153,13 +153,13 @@ function workspaceHandlers(
         changed({ unlinked: [repository] });
       }),
     "workspace.locate": ({ repository }) =>
-      changeToPicked(async (folder) => {
-        const located = await store.locate(repository, folder);
-        changed({ located: [repository] });
-        return located;
-      }),
-    "workspace.trust": ({ repository }) =>
-      change(() => changedBy(store.trust(repository))),
+      changeToPicked((folder) =>
+        store.locate(repository, folder, () =>
+          changed({ located: [repository] }),
+        ),
+      ),
+    "workspace.trust": ({ repository, path }) =>
+      change(() => changedBy(store.trust(repository, path))),
   };
 }
 

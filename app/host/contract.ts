@@ -159,9 +159,12 @@ export const requests = {
     params: z.strictObject({ repository: z.uuid() }),
     result: repository.nullable(),
   },
-  /** The user allows the app to run Cargo and rust-analyzer there. */
+  /**
+   * The user allows the app to run Cargo and rust-analyzer there. `path` is the
+   * folder they were shown: the answer counts for no other one.
+   */
   "workspace.trust": {
-    params: z.strictObject({ repository: z.uuid() }),
+    params: z.strictObject({ repository: z.uuid(), path: z.string() }),
     result: repository,
   },
   /**

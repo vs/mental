@@ -16,7 +16,7 @@ import { FileTree } from "./tree.tsx";
 interface RepositoryActions {
   files: OpenFiles;
   links: WorkspaceLinks;
-  onTrust: (repository: string) => void;
+  onTrust: (repository: Repository) => void;
   onMissing: (repository: string) => void;
 }
 

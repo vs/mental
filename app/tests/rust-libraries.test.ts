@@ -157,7 +157,7 @@ async function trusted() {
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { id } = await store.create("Tools");
   const { id: repository } = await store.link(id, fixture.tool);
-  await store.trust(repository);
+  await store.trust(repository, fixture.tool);
   const { handlers, stop } = desktopHandlers(
     store,
     standInWindows({ pickFolder: async () => fixture.tool }),

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { Libraries, Library, Reply } from "../../host/contract.ts";
+import type { Libraries, Library, Params, Reply } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
 import {
   type LiveAnswers,
@@ -45,7 +45,7 @@ const serde: Library = {
   localPath: null,
 };
 
-const trustsAsked: string[] = [];
+const trustsAsked: Params<"workspace.trust">[] = [];
 const section = button("Libraries of shared");
 const trust = button("Trust shared");
 const waiting = page.getByRole("status");
@@ -62,8 +62,8 @@ async function showUntrusted(answers: Partial<LiveAnswers> = {}) {
     {
       "workspace.list": () =>
         workspaceList([{ ...services, repositories: [{ ...tool, trusted }] }]),
-      "workspace.trust": ({ repository }) => {
-        trustsAsked.push(repository);
+      "workspace.trust": (asked) => {
+        trustsAsked.push(asked);
         trusted = true;
         return { ok: true, value: { ...tool, trusted } };
       },
@@ -100,7 +100,7 @@ test("trust is asked once, and the libraries follow without a click", async () =
   answer.resolve(listed({ found: [serde], problems: [] }));
   await expect.element(row("serde 1.0.0")).toBeVisible();
   await expect.element(waiting).toHaveTextContent("");
-  expect(trustsAsked).toEqual([shared.id]);
+  expect(trustsAsked).toEqual([{ repository: shared.id, path: shared.path }]);
 });
 
 test("a trust that can't be stored says why, and can be given again", async () => {

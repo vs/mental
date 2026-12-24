@@ -33,7 +33,9 @@ export function App({ host }: { host: Host }) {
             repositoriesRef={repositories}
             files={files}
             links={links}
-            onTrust={(repository) => ask("workspace.trust", { repository })}
+            onTrust={({ id, path }) =>
+              ask("workspace.trust", { repository: id, path })
+            }
             onMissing={(repository) => ask("workspace.manage", { repository })}
           >
             <Switcher

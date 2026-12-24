@@ -184,7 +184,7 @@ test("F2 lists Rust libraries", async () => {
   const { base, root, tool } = fixture;
   vi.stubEnv("CARGO_HOME", join(root, "cargo-home"));
   const { ask, read } = await opened(tool);
-  await ask("workspace.trust", {});
+  await ask("workspace.trust", { path: tool });
   const { value } = (await ask("libraries.list", {})) as { value: Libraries };
   expect(value.found[0]).toEqual({
     name: "base",

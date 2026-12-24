@@ -51,7 +51,7 @@ async function linked(folders: string[], trusted: string[] = []) {
   for (const folder of folders) {
     const { id } = await store.link(workspace, folder);
     named.set(folder, id);
-    if (trusted.includes(folder)) await store.trust(id);
+    if (trusted.includes(folder)) await store.trust(id, folder);
   }
   const send = vi.fn();
   const { handlers, stop } = desktopHandlers(store, standInWindows({ send }));
@@ -148,7 +148,7 @@ test("no Cargo runs in a repository that isn't trusted, and it has no links", as
   expect(await found()).toEqual([]);
   expect(await problems()).toEqual([]);
   await expect(stat(marker)).rejects.toThrow("ENOENT");
-  await ask("workspace.trust", { repository: idOf(tool) });
+  await ask("workspace.trust", { repository: idOf(tool), path: tool });
   expect(await found()).toEqual(["tool -> base by path"]);
   expect((await stat(marker)).size).toBeGreaterThan(0);
 });

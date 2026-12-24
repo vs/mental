@@ -1302,7 +1302,9 @@ test("each change to a workspace is told to the windows, and no refusal is", asy
   );
   expect(await told("workspace.open", { workspace })).toEqual(changed());
   expect(await told("workspace.switch", { workspace })).toEqual(changed());
-  expect(await told("workspace.trust", { repository })).toEqual(changed());
+  expect(await told("workspace.trust", { repository, path: folder })).toEqual(
+    changed(),
+  );
   expect(await told("workspace.locate", { repository })).toEqual(
     changed({ located: [repository] }),
   );

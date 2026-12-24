@@ -157,7 +157,7 @@ test.each<
   ],
   [
     "workspace.trust",
-    ({ shared }) => ({ repository: shared.id }),
+    ({ shared }) => ({ repository: shared.id, path: shared.path }),
     (listed) => expect(folders(listed)[0]?.trusted).toBe(true),
   ],
 ])(

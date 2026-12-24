@@ -54,7 +54,7 @@ test("a folder that doesn't answer holds up no other repository or change", asyn
   await expect.poll(volume.asked).toBe(1);
 
   expect(await store.withRepository(live.id, (found) => found)).toEqual(live);
-  expect((await store.trust(live.id)).trusted).toBe(true);
+  expect((await store.trust(live.id, live.path)).trusted).toBe(true);
   const two = await store.create("Two");
   const base = await store.link(two.id, fixture.base);
   await store.rename(two.id, "Tools");
@@ -166,7 +166,7 @@ test("a folder unlinked or located while it is asked is not used", async () => {
     expect.objectContaining({ category: "not-found" }),
     expect.objectContaining({
       category: "not-found",
-      message: `The repository was located at ${moved} meanwhile. Try again.`,
+      message: `The repository was located at ${moved} meanwhile, so nothing was done for ${live.path}. Check that this is the folder you mean, then try again.`,
     }),
   ]);
   expect(use).not.toHaveBeenCalled();

@@ -70,13 +70,13 @@ test("both hosts keep the contract", async () => {
     await ask("workspace.switch", { workspace: workspace.id });
     await ask("workspace.list", {});
     await ask("workspace.manage", { repository });
-    await ask("workspace.locate", { repository });
+    const located = await ask("workspace.locate", { repository });
     const [path] = await ask("files.list", { repository });
     const file = await ask("files.read", { repository, path: String(path) });
     expect(file.kind).toBe("text");
     await ask("libraries.list", { repository });
     await ask("links.list", { workspace: workspace.id });
-    await ask("workspace.trust", { repository });
+    await ask("workspace.trust", { repository, path: String(located?.path) });
     await ask("workspace.unlink", { repository });
     await ask("workspace.remove", { workspace: workspace.id });
     expect([...answered].sort()).toEqual(Object.keys(requests).sort());

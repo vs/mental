@@ -17,7 +17,7 @@ import { FileTree } from "./tree.tsx";
 export function RepositoryLibraries(props: {
   files: OpenFiles;
   repository: Repository;
-  onTrust: (repository: string) => void;
+  onTrust: (repository: Repository) => void;
 }) {
   const { files, repository, onTrust } = props;
   const { libraries } = files;
@@ -56,7 +56,7 @@ export function RepositoryLibraries(props: {
         answer={answer}
         name={name}
         onList={() => libraries.list(id)}
-        onTrust={() => onTrust(id)}
+        onTrust={() => onTrust(repository)}
       />
       {shown.paths.length > 0 && (
         <FileTree

@@ -139,17 +139,29 @@ export class WorkspaceStore {
     });
   }
 
-  async locate(repository: string, folder: string): Promise<Repository> {
+  /** Calls `onStored` once the new folder counts, before it is described. */
+  async locate(
+    repository: string,
+    folder: string,
+    onStored = () => {},
+  ): Promise<Repository> {
     await this.#afterLastChange(() => this.#holding(repository));
     const path = await this.#folders.canonical(folder);
-    return this.#change(repository, (others) => {
+    const located = await this.#change(repository, (_, others) => {
       refuseLinked(path, others);
       return { path, trusted: false };
     });
+    onStored();
+    return (await this.#folders.describeAnyway(located)).repository;
   }
 
-  trust(repository: string): Promise<Repository> {
-    return this.#change(repository, () => ({ trusted: true }));
+  /** `path` is the folder that the user was shown. */
+  async trust(repository: string, path: string): Promise<Repository> {
+    const trusted = await this.#change(repository, (linked) => {
+      requireFolder(linked, path);
+      return { trusted: true };
+    });
+    return (await this.#folders.describeAnyway(trusted)).repository;
   }
 
   /**
@@ -171,14 +183,9 @@ export class WorkspaceStore {
       });
     }
     return this.#afterLastChange(async () => {
-      const { path, trusted } = (await this.#holding(repository)).linked;
-      if (path !== found.path) {
-        throw new Failure({
-          category: "not-found",
-          message: `The repository was located at ${path} meanwhile. Try again.`,
-        });
-      }
-      return use({ ...found, trusted });
+      const { linked } = await this.#holding(repository);
+      requireFolder(linked, found.path);
+      return use({ ...found, trusted: linked.trusted });
     });
   }
 
@@ -193,20 +200,22 @@ export class WorkspaceStore {
     };
   }
 
-  async #change(
+  #change(
     repository: string,
-    change: (others: StoredFolder[]) => Partial<StoredFolder>,
-  ): Promise<Repository> {
-    const changed = await this.#afterLastChange(async () => {
+    change: (
+      linked: StoredFolder,
+      others: StoredFolder[],
+    ) => Partial<StoredFolder>,
+  ): Promise<StoredFolder> {
+    return this.#afterLastChange(async () => {
       const { workspace, linked, others } = await this.#holding(repository);
-      const result = { ...linked, ...change(others) };
+      const result = { ...linked, ...change(linked, others) };
       const folders = workspace.folders.map((each) =>
         each === linked ? result : each,
       );
       await this.#write({ ...workspace, folders });
       return result;
     });
-    return (await this.#folders.describeAnyway(changed)).repository;
   }
 
   /** Runs one change of the app's own files at a time, and no linked folder's. */
@@ -325,6 +334,15 @@ function workspaceFile(id: string) {
       path: ["id"],
     }),
   );
+}
+
+/** What was said or read of one folder doesn't hold for another. */
+function requireFolder(linked: StoredFolder, path: string): void {
+  if (linked.path === path) return;
+  throw new Failure({
+    category: "not-found",
+    message: `The repository was located at ${linked.path} meanwhile, so nothing was done for ${path}. Check that this is the folder you mean, then try again.`,
+  });
 }
 
 function refuseLinked(path: string, folders: StoredFolder[]): void {
