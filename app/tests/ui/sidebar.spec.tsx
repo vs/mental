@@ -245,6 +245,41 @@ test("a list that can't be read says why until it is read again", async () => {
   await expect.element(button("Try again")).not.toBeInTheDocument();
 });
 
+test("a refusal and a list that fails after it are both shown", async () => {
+  const unread: HostError = { category: "unavailable", message: "No access." };
+  const replies: ReturnType<Answers["workspace.list"]>[] = [
+    { ok: true, value: { found: [services], problems: [] } },
+  ];
+  showApp([], {
+    "workspace.list": () => replies.shift() ?? { ok: false, error: unread },
+    "workspace.link": () => ({ ok: false, error: refused }),
+  });
+  await button("Link a folder").click();
+  await expect.element(button("Try again")).toBeVisible();
+  await expect.element(page.getByText(refused.message)).toBeVisible();
+  await expect.element(page.getByText(unread.message)).toBeVisible();
+  await expect.element(repositories).toMatchTextContent("shared");
+});
+
+test("a refusal that a workspace's problem already says shows once", async () => {
+  showApp([], {
+    "workspace.list": () => ({
+      ok: true,
+      value: { found: [services], problems: [refused] },
+    }),
+    "workspace.link": () => ({ ok: false, error: refused }),
+    "workspace.unlink": () => ({
+      ok: false,
+      error: { ...refused, message: "Not linked." },
+    }),
+  });
+  await button("Unlink shared").click();
+  await expect.element(page.getByText("Not linked.")).toBeVisible();
+  await button("Link a folder").click();
+  await expect.element(page.getByText("Not linked.")).not.toBeInTheDocument();
+  expect(page.getByText(refused.message).elements()).toHaveLength(1);
+});
+
 test("the name field is next once a list read again is empty", async () => {
   const replies: ReturnType<Answers["workspace.list"]>[] = [
     { ok: false, error: refused },

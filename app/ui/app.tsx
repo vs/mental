@@ -142,9 +142,10 @@ function useFocusAfter(
 }
 
 function Problems({ problems }: { problems: HostError[] }) {
+  const messages = new Set(problems.map(({ message }) => message));
   return (
     <div role="alert">
-      {problems.map(({ message }) => (
+      {[...messages].map((message) => (
         <p key={message} className="problem">
           {message}
         </p>
