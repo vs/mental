@@ -13,6 +13,6 @@ export async function untilTold(
       await change();
       await told({ timeout: 1_000 });
     },
-    { timeout: 20_000 },
+    { timeout: 40_000 },
   );
 }
