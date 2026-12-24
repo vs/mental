@@ -2,7 +2,7 @@
 
 Date: 2026-12-24
 Status: approved by the user on 2026-12-24
-Serves: none yet in [the specification](../../specification.md); the app's requirement is added with `/alpha:update requirements`
+Serves: R10 (source-navigation) in [the specification](../../specification.md)
 Research: [research.md](research.md) · Plan: plan.md
 
 ## Why
