@@ -551,22 +551,66 @@ test("the files a listing reads have a limit in all", async () => {
   });
 });
 
-test("a direct_url.json with an error is a problem naming it", async () => {
+test("a direct_url.json with an error leaves the packages listed", async () => {
   const file = join(folder, PACKAGES, "shared-1.0.0.dist-info/direct_url.json");
+  await rm(join(folder, "uv.lock"));
   for (const text of [
     "{",
     '{"url": 1}',
     '{"url": "https://example.com/x", "dir_info": {}}',
   ]) {
     await writeFile(file, text);
-    expect(await libraries()).toEqual({
-      found: [],
-      problem: {
-        message: expect.stringContaining(file),
-        command: null,
-      },
+    const found = await libraries();
+    expect(found.found.map(({ name }) => name)).toEqual([
+      "alib",
+      "blib",
+      "shared",
+      "Python",
+    ]);
+    expect(named(found, "shared").localPath).toBe(null);
+    expect(found.problem).toEqual({
+      message: `${file} is broken. Run uv sync --reinstall to write it again.`,
+      command: "uv sync --reinstall",
     });
   }
+});
+
+test("a library the project asks for that isn't installed is a problem", async () => {
+  const ask = (...names: string[]) =>
+    writeFile(
+      join(folder, "pyproject.toml"),
+      `[project]
+dependencies = ${JSON.stringify(names)}
+[project.optional-dependencies]
+fast = ["extra"]
+[dependency-groups]
+dev = ["grouped"]
+`,
+    );
+  await ask(
+    "Alib>=1",
+    "absent[all]>=2",
+    "marked; os_name == 'nt'",
+    "?",
+    "O.ne",
+  );
+  const { found, problem } = await libraries();
+  expect(found).toHaveLength(4);
+  expect(problem).toEqual({
+    message: `${folder} asks for libraries that aren't installed: absent, O.ne. Run uv sync there.`,
+    command: "uv sync",
+  });
+  await ask("ALIB", "s.hared");
+  expect((await libraries()).problem?.message).toContain(": s.hared.");
+  await ask("ALIB", "Shared");
+  expect((await libraries()).problem).toBe(null);
+  const said = async (name: string) => {
+    await ask(name);
+    const message = (await libraries()).problem?.message ?? "";
+    return /: (.*)\. Run/.exec(message)?.[1];
+  };
+  expect(await said("n".repeat(200))).toBe("n".repeat(200));
+  expect(await said("n".repeat(201))).toBe(`${"n".repeat(200)}…`);
 });
 
 test("without a .venv, the problem says so", async () => {

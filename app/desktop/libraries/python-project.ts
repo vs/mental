@@ -63,7 +63,9 @@ export interface PythonProject {
   folder: string;
   /** Holds `uv.lock` and `.venv`: the uv workspace's root, or the folder. */
   root: string;
-  /** The names of the libraries the repository itself asks for. */
+  /** The names of the libraries the repository needs on every computer. */
+  needed: string[];
+  /** The names of all the libraries the repository itself asks for. */
   direct: string[];
   /** Folders that `uv.lock` names as the source of a library, by its name. */
   localPaths: ReadonlyMap<string, string>;
@@ -81,6 +83,7 @@ export async function pythonProject(
   return {
     folder,
     root,
+    needed: neededNames(pyproject),
     direct: own ? lockedNames(own) : declaredNames(pyproject),
     localPaths: new Map(
       lock?.package.flatMap((each) => {
@@ -150,6 +153,14 @@ function declaredNames(file: Pyproject | undefined): string[] {
     .flat()
     .filter((each) => typeof each === "string")
     .map(requiredName);
+}
+
+/** What comes after a `;` says which computers need the library. */
+function neededNames(file: Pyproject | undefined): string[] {
+  return (file?.project?.dependencies ?? [])
+    .filter((written) => !written.includes(";"))
+    .map(requiredName)
+    .filter((name) => name !== "");
 }
 
 function requiredName(written: string): string {

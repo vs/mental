@@ -3,7 +3,6 @@ import { join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { Libraries, Library } from "../../host/contract.ts";
-import { Failure } from "../failure.ts";
 import { type PythonProject, pythonProject } from "./python-project.ts";
 import { LONGEST_PATH, namesIn, Reader, unlessMissing } from "./reading.ts";
 
@@ -38,11 +37,16 @@ const directUrl = z
 /** Folders in the standard library's that hold compiled files or packages. */
 const NOT_STANDARD = ["__pycache__", "site-packages"];
 
+/** The longest part of a message that a repository's files write. */
+const LONGEST_NAMES = 200;
+
 interface Installed {
   name: string;
   version: string;
   files: string[];
   localPath: string | undefined;
+  /** The `direct_url.json` that can't be read. */
+  broken: string | undefined;
 }
 
 export async function pythonLibraries(folder: string): Promise<Libraries> {
@@ -54,25 +58,18 @@ export async function pythonLibraries(folder: string): Promise<Libraries> {
   const { sitePackages, version, standardLibrary } = environment;
   const installed = await installedIn(sitePackages, reader);
   const found = await listed(installed, project, sitePackages);
-  if (!standardLibrary) {
-    return {
-      found,
-      problem: {
-        message: `The Python that made ${venv} is gone, so its standard library isn't listed. Run uv sync.`,
-        command: "uv sync",
-      },
-    };
+  if (standardLibrary) {
+    found.push({
+      name: "Python",
+      version,
+      direct: false,
+      standard: true,
+      root: standardLibrary,
+      files: (await sourcesIn(standardLibrary)).sort(),
+      localPath: null,
+    });
   }
-  found.push({
-    name: "Python",
-    version,
-    direct: false,
-    standard: true,
-    root: standardLibrary,
-    files: (await sourcesIn(standardLibrary)).sort(),
-    localPath: null,
-  });
-  return { found, problem: null };
+  return { found, problem: problemOf(installed, project) };
 }
 
 async function whyNone(venv: string): Promise<Libraries["problem"]> {
@@ -93,6 +90,38 @@ async function whyNone(venv: string): Promise<Libraries["problem"]> {
     message: `The Python environment at ${venv} is broken. Move it away, then run uv sync.`,
     command: "uv sync",
   };
+}
+
+function problemOf(
+  installed: Installed[],
+  { folder, root, needed, environment }: PythonProject,
+): Libraries["problem"] {
+  if (!environment?.standardLibrary) {
+    return {
+      message: `The Python that made ${join(root, ".venv")} is gone, so its standard library isn't listed. Run uv sync.`,
+      command: "uv sync",
+    };
+  }
+  const names = new Set(installed.map(({ name }) => normalized(name)));
+  const absent = needed.filter((name) => !names.has(normalized(name)));
+  if (absent.length > 0) {
+    return {
+      message: `${folder} asks for libraries that aren't installed: ${shortened(absent.join(", "))}. Run uv sync there.`,
+      command: "uv sync",
+    };
+  }
+  const broken = installed.find((each) => each.broken)?.broken;
+  if (broken === undefined) return null;
+  return {
+    message: `${broken} is broken. Run uv sync --reinstall to write it again.`,
+    command: "uv sync --reinstall",
+  };
+}
+
+function shortened(names: string): string {
+  return names.length > LONGEST_NAMES
+    ? `${names.slice(0, LONGEST_NAMES)}…`
+    : names;
 }
 
 /** As PyPI compares names. */
@@ -157,12 +186,6 @@ async function installedAt(
   const record = (await reader.text(join(folder, "RECORD"))) ?? "";
   const urlFile = join(folder, "direct_url.json");
   const url = directUrl.optional().safeParse(await reader.text(urlFile));
-  if (!url.success) {
-    throw new Failure({
-      category: "validation",
-      message: `${urlFile} is broken. Run uv sync --reinstall to write it again.`,
-    });
-  }
   return {
     name,
     version,
@@ -170,6 +193,7 @@ async function installedAt(
       .sort()
       .filter((file, index, files) => file !== files[index - 1]),
     localPath: url.data,
+    broken: url.success ? undefined : urlFile,
   };
 }
 
