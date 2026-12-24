@@ -115,7 +115,11 @@ function run() {
   const shown = vi.fn(async (page: PageName) => void windows.add(page));
   const { handlers, showFirst } = desktopHandlers(
     new WorkspaceStore(data),
-    standInWindows({ show: shown, close: (page) => void windows.delete(page) }),
+    standInWindows({
+      show: shown,
+      isOpen: (page) => windows.has(page),
+      close: (page) => void windows.delete(page),
+    }),
   );
   return { windows, shown, handlers, showFirst };
 }
@@ -221,6 +225,22 @@ test.each([
     ]);
   },
 );
+
+test("a workspace removed while it is opened leaves Manage Workspaces", async () => {
+  const { handlers, windows, shown, two } = await runWithTwo();
+  await handlers["workspace.manage"]({});
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  shown.mockImplementationOnce(async (page) => {
+    windows.add(page);
+    await held;
+  });
+  const opening = handlers["workspace.open"]({ workspace: two.id });
+  await expect.poll(() => shown.mock.lastCall).toEqual(["main"]);
+  await handlers["workspace.remove"]({ workspace: two.id });
+  release();
+  await opening;
+  expect(windows).toEqual(new Set(["manage"]));
+});
 
 test("the workspace the app started with is the open one", async () => {
   const { one } = await runWithTwo();

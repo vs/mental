@@ -259,6 +259,7 @@ test.each([
   load.resolve();
   await Promise.all(asked);
   expect(manage?.loadFile).toHaveBeenCalledTimes(loads);
+  expect(windows.isOpen("manage")).toBe(!closed);
   expect(electron.windows).toHaveLength(2);
 });
 

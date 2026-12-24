@@ -91,6 +91,10 @@ export class AppWindows implements Windows {
     if (open !== undefined) this.#bringToFront(open);
   }
 
+  isOpen(page: PageName): boolean {
+    return this.#open.has(page);
+  }
+
   close(page: PageName): void {
     this.#open.get(page)?.close();
   }

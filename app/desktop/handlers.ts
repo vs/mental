@@ -28,6 +28,7 @@ export interface Windows {
   send<E extends EventName>(event: E, payload: Payload<E>): void;
   /** Opens the page's window or brings it to the front, at a linked folder. */
   show(page: PageName, repository?: string): Promise<void>;
+  isOpen(page: PageName): boolean;
   close(page: PageName): void;
 }
 
@@ -159,7 +160,8 @@ function workspaceHandlers(
         await changedBy(store.open(workspace));
         if (signal.aborted) return;
         await windows.show("main");
-        if (!signal.aborted) windows.close("manage");
+        const hasReplaced = !signal.aborted && windows.isOpen("main");
+        if (hasReplaced) windows.close("manage");
       }),
     "workspace.switch": ({ workspace }) =>
       change(() => changedBy(store.open(workspace))),
