@@ -1126,6 +1126,23 @@ test("an environment around the repository without a uv.lock isn't its own", asy
   }
 });
 
+test("a repository's own environment is read in a folder that is locked too", async () => {
+  await put(join(fixture.root, "uv.lock"), "");
+  const { read } = await opened(folder);
+  const os = join(fixture.root, "python/lib/python3.13/os.py");
+  expect(await read(os)).toMatchObject({ value: { kind: "text" } });
+  await put(join(fixture.root, ".venv/pyvenv.cfg"), "home = /nowhere\n");
+  await mkdir(join(fixture.root, PACKAGES), { recursive: true });
+  const gone = join(fixture.root, "old/lib/python3.12/os.py");
+  expect(await read(gone)).toEqual(unlisted(folder, gone));
+});
+
+test("a file of a Python without the global lock says where to look", async () => {
+  const file = join(fixture.root, "old/lib/python3.13t/os.py");
+  const { read } = await opened(folder);
+  expect(await read(file)).toEqual(unlisted(folder, file));
+});
+
 test("only the nearest uv.lock around the repository counts", async () => {
   await insideWorkspace();
   const inner = join(fixture.root, "inner");
