@@ -4,9 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { z } from "zod";
 
 const app = join(import.meta.dirname, "..");
 let folder: string;
+
+const cruiseReport = z.object({
+  summary: z.object({
+    violations: z.array(z.object({ rule: z.object({ name: z.string() }) })),
+  }),
+});
 
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), "mental-structure-"));
@@ -54,10 +61,8 @@ async function rulesBrokenByImport(
     ["--config", ".dependency-cruiser.cjs", "--output-type", "json", "."],
     { cwd: folder, timeout: 30_000 },
   );
-  const { summary } = JSON.parse(stdout);
-  return summary.violations
-    .map(({ rule }: { rule: { name: string } }) => rule.name)
-    .sort();
+  const { summary } = cruiseReport.parse(JSON.parse(stdout));
+  return summary.violations.map(({ rule }) => rule.name).sort();
 }
 
 test.each([
