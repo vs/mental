@@ -46,17 +46,41 @@ test.each([
   ["a user and a port", "ssh://git@a.dev:22/x.git", "ssh://***@a.dev:22/x.git"],
   ["a port", "at https://a.dev:8443/x, https://b.dev:1", undefined],
   ["a port and a package", "`https://a.dev:8443/x#dep@1.0.0-rc.1`", undefined],
-  ["a port and a version", "ssh://a.dev:22/x@1", undefined],
+  ["a port and no whole version", "ssh://a.dev:22/x@1.0", "ssh://***@1.0"],
+  ["a port and an address", "a://b.c:1/d@10.0.0.1", "a://***@10.0.0.1"],
   ["a port, then a password", "a://b.c:1/x d://e:f@g", "a://***@g"],
   ["a local port", "http://localhost:80: refused", undefined],
   ["words after a colon", "at https://a.dev: not found", undefined],
-  ["an end that Cargo left out", 'https://me:pwpw...pwpw" }', "https://*** }"],
-  ["one with a space", 'https://me:p w...pw" }', "https://*** }"],
-  ["one with an @", 'https://me:p@w...pw" }', "https://*** }"],
-  ["one like a port, cut", 'https://me.x:80/p...pw" }', "https://*** }"],
-  ["a start that Cargo left out", 'zzz...wpw@a.dev/x"', 'zzz...***@a.dev/x"'],
-  ["a cut written as one character", "z…wpw@a.dev", "z…***@a.dev"],
-  ["a cut line without a URL", 'a = "zzz...zzz"', undefined],
+  [
+    "who needs a package",
+    "    ... required by package `dep v1.0.0 (ssh://git@a.dev/b.git#0123abcd)`",
+    "... required by package `dep v1.0.0 (ssh://***@a.dev/b.git#0123abcd)`",
+  ],
+  [
+    "a package in a folder with an @",
+    "... which satisfies path dependency `b` of package `a v0.1.0 (/me@corp/a)`",
+    undefined,
+  ],
+  ["a quoted URL", '6 | a = { git = "https://a.dev/x", b = 1 }', "6 | ***"],
+  [
+    "a quoted @",
+    'at\n114 | a = "b@c"\n    |     ^',
+    "at\n114 | ***\n    |     ^",
+  ],
+  [
+    "one of many quoted",
+    'at\n 9 | |  "b@c",\n10 | | ]',
+    "at\n 9 | ***\n10 | | ]",
+  ],
+  ["a quote without its start", '6 | ...pwpw", b = 1 }', "6 | ***"],
+  ["one without its middle", '6 | a = "me:pw...pw" }', "6 | ***"],
+  ["one cut with one character", "6 │ a = …pw", "6 │ ***"],
+  [
+    "a quote with nothing to hide",
+    'at\n  6 | a = { path = "../b" }',
+    undefined,
+  ],
+  ["a bar without a number", "a | ... b@c", undefined],
   ["a package's version", "https://a.dev/i#one@1.0.0", undefined],
   ["an address", "git@a.dev:me/x", undefined],
 ])("%s: what is shown of it", (_name, stderr, shown = stderr.trim()) => {
@@ -137,26 +161,30 @@ const around = fc.oneof(
 const host = fc.constantFrom("a.dev/x", "a.dev:22/x#dep@1.0.0", "10.0.0.1");
 const user = fc.constantFrom("me", "", "me.x", "me@a.dev");
 const password = fc.stringMatching(/^[A-Z5-9 @:/?#.\u00a0-]{1,60}$/);
-const wholeUrl = fc
+const plainUrl = fc
   .tuple(user, password, host)
   .map(([user, password, host]) => ({
     password,
     line: `https://${user}:${password}@${host}`,
   }));
+const quote = fc
+  .tuple(fc.nat(12_345), fc.constantFrom("|", "| | ", "│"))
+  .map(([number, bar]) => `\n${String(number).padStart(4)} ${bar} `);
 const cutUrl = fc
-  .tuple(wholeUrl, fc.nat(), fc.nat(), fc.constantFrom("...", "…"))
-  .map(([{ password, line }, one, other, mark]) => {
+  .tuple(plainUrl, quote, fc.nat(), fc.nat(), fc.constantFrom("...", "…"))
+  .map(([{ password, line }, start, one, other, mark]) => {
     const [from, to] = [one % line.length, other % line.length].sort(
       (a, b) => a - b,
     ) as [number, number];
-    return { password, line: `${line.slice(0, from)}${mark}${line.slice(to)}` };
+    const cut = `${line.slice(0, from)}${mark}${line.slice(to)}`;
+    return { password, line: `${start}${cut}` };
   });
 
 test("no piece of a password in a URL is shown", async () => {
   await fc.assert(
     fc.property(
       fc.array(around, { maxLength: 4 }),
-      fc.oneof(wholeUrl, cutUrl),
+      fc.oneof(plainUrl, cutUrl),
       fc.array(around, { maxLength: 4 }),
       (before, { password, line }, after) => {
         const parts = [...before, " ", line, '" ', ...after];
