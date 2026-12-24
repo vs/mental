@@ -17,6 +17,7 @@ import {
 } from "../support/recorded-host.ts";
 import {
   button,
+  listAgainWithProblem,
   row,
   showFiles,
   tellChanged,
@@ -295,15 +296,13 @@ test("an open Rust repository says that its links wait for trust", async () => {
 });
 
 test("closing a repository or listing the same workspaces finds no links", async () => {
-  let problems: HostError[] = [];
+  const problems: HostError[] = [];
   const { host, asked } = await showLinks(() => found(both), {
     "workspace.list": () => workspaceList([workspace], problems),
   });
   await expect.element(links).toBeVisible();
   await expect.poll(asked).toBe(2);
-  problems = [{ category: "unavailable", message: "A folder is silent." }];
-  host.tell("workspace.changed", { unlinked: [], located: [] });
-  await expect.element(page.getByText("A folder is silent.")).toBeVisible();
+  await listAgainWithProblem(host, problems);
   await button("shared").click();
   await expect.element(links).not.toBeInTheDocument();
   await button("shared").click();

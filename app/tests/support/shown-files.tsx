@@ -1,5 +1,6 @@
+import { expect } from "vitest";
 import { page } from "vitest/browser";
-import type { FileContent } from "../../host/contract.ts";
+import type { FileContent, HostError } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import {
   type LiveAnswers,
@@ -48,3 +49,14 @@ export const shownTab = page.getByRole("tab", { selected: true });
 export const panel = page.getByRole("tabpanel");
 export const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
+
+/** Has the page list the same workspaces again, with one more problem to show. */
+export async function listAgainWithProblem(
+  host: RecordedHost,
+  problems: HostError[],
+) {
+  const message = "A folder is silent.";
+  problems.push({ category: "unavailable", message });
+  host.tell("workspace.changed", { unlinked: [], located: [] });
+  await expect.element(page.getByText(message)).toBeVisible();
+}

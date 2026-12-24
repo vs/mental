@@ -15,6 +15,7 @@ import {
 } from "../support/recorded-host.ts";
 import {
   button,
+  listAgainWithProblem,
   row,
   showFiles,
   tellChanged,
@@ -170,7 +171,7 @@ test("a trust stored after its request was given up shows the libraries", async 
 });
 
 test("a repository trusted before isn't listed again with the workspaces", async () => {
-  let problems: HostError[] = [];
+  const problems: HostError[] = [];
   let asked = 0;
   const host = await showFiles(
     { "src/main.rs": "" },
@@ -189,9 +190,7 @@ test("a repository trusted before isn't listed again with the workspaces", async
   await section.click();
   await expect.element(row("serde 1.0.0")).toBeVisible();
   expect(asked).toBe(1);
-  problems = [{ category: "unavailable", message: "A folder is silent." }];
-  host.tell("workspace.changed", { unlinked: [], located: [] });
-  await expect.element(page.getByText("A folder is silent.")).toBeVisible();
+  await listAgainWithProblem(host, problems);
   await section.click();
   await expect.element(row("serde 1.0.0")).not.toBeInTheDocument();
   expect(asked).toBe(1);
