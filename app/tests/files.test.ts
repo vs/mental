@@ -1220,14 +1220,31 @@ test("a linked repository stays allowed after a restart, and none after its unli
   expect(sent).toEqual([]);
 }, 30_000);
 
+/** Lists the files, and asks for a change at the moment they are followed. */
+async function changedAsListed(
+  { store, ask, repository }: Opened,
+  change: () => Promise<unknown>,
+) {
+  const useRepository = store.withRepository.bind(store);
+  const changed = Promise.withResolvers<unknown>();
+  vi.spyOn(store, "withRepository").mockImplementationOnce((id, use) =>
+    useRepository(id, (found) => {
+      changed.resolve(change());
+      return use(found);
+    }),
+  );
+  const listed = await ask("files.list", { repository });
+  return { listed, changed: await changed.promise };
+}
+
 test("a repository unlinked as its files are listed isn't watched", async () => {
   await put("a.py");
-  const { ask, repository, sent } = await opened(folder);
-  const [before, , after] = await Promise.all([
-    ask("files.list", { repository }),
+  const app = await opened(folder);
+  const { ask, repository, sent } = app;
+  const { listed: before } = await changedAsListed(app, () =>
     ask("workspace.unlink", { repository }),
-    ask("files.list", { repository }),
-  ]);
+  );
+  const after = await ask("files.list", { repository });
   expect(before).toEqual({ ok: true, value: ["a.py"] });
   expect(after).toMatchObject({ ok: false, error: { category: "not-found" } });
   sent.length = 0;
@@ -1238,13 +1255,15 @@ test("a repository unlinked as its files are listed isn't watched", async () => 
 
 test("a workspace removed as its files are listed leaves no watch behind", async () => {
   await put("a.py");
-  const { ask, repository, sent, store } = await opened(folder);
+  const app = await opened(folder);
+  const { ask, repository, sent, store } = app;
   const [workspace] = (await store.list()).found;
   const beside = await store.link(String(workspace?.id), fixture.shared);
   await ask("files.list", { repository: beside.id });
-  const [listed, removed, late, libraries] = await Promise.all([
-    ask("files.list", { repository }),
+  const { listed, changed: removed } = await changedAsListed(app, () =>
     ask("workspace.remove", { workspace: workspace?.id }),
+  );
+  const [late, libraries] = await Promise.all([
     ask("files.list", { repository }),
     ask("libraries.list", { repository }),
   ]);

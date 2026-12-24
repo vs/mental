@@ -8,11 +8,11 @@ import type {
   RequestName,
 } from "../host/contract.ts";
 import { Access } from "./access.ts";
-import { Failure } from "./failure.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { watchRepository } from "./files/watch.ts";
 import { librariesOf, libraryFile } from "./libraries/index.ts";
+import { answerWithin } from "./limit.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
 export type PageName = "main" | "manage";
@@ -161,29 +161,6 @@ const diskIsSlow = (limit: string) =>
 
 const librariesAreSlow = (limit: string) =>
   `Listing the libraries took longer than ${limit}, so the app ended it. Try again; if it happens again, connect or eject any network volume that holds them, or restart the app.`;
-
-/**
- * The system can wait without end for a network volume whose server is gone.
- * The signal tells the work that nobody waits for it any longer.
- */
-async function answerWithin<T>(
-  limitMs: number,
-  isSlow: (limit: string) => string,
-  work: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  const limit = Promise.withResolvers<never>();
-  const request = new AbortController();
-  const timer = setTimeout(() => {
-    const message = isSlow(`${limitMs / 1000} s`);
-    limit.reject(new Failure({ category: "unavailable", message }));
-  }, limitMs);
-  try {
-    return await Promise.race([work(request.signal), limit.promise]);
-  } finally {
-    clearTimeout(timer);
-    request.abort();
-  }
-}
 
 class Followed {
   readonly #windows: Windows;

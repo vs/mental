@@ -155,7 +155,7 @@ test("Manage Workspaces is a second window that takes no focus", async () => {
   await mark("shared").click();
   const manage = await opened;
   const focused = (name: string) =>
-    manage.locator("li:focus", { hasText: `/${name} was moved or deleted` });
+    manage.locator("li:focus", { hasText: `/${name} can't be found` });
   await focused("shared").waitFor();
   await mark("svc-live").click();
   await focused("svc-live").waitFor();

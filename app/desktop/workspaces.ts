@@ -1,13 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  access,
-  constants,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  stat,
-} from "node:fs/promises";
+import { access, constants, readdir, readFile, rm } from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type {
@@ -20,6 +12,7 @@ import type {
 import { errorCode, Failure, folderFailure } from "./failure.ts";
 import { writeAtomically } from "./files/atomic.ts";
 import { jsonFile } from "./files/json.ts";
+import { Folders } from "./folders.ts";
 import { LastWorkspace } from "./last-workspace.ts";
 
 const storedFolder = z.strictObject({
@@ -43,13 +36,15 @@ export class WorkspaceStore {
   readonly #folder: string;
   readonly #label: string;
   readonly #last: LastWorkspace;
+  readonly #folders: Folders;
   #open: string | null = null;
   #lastChange: Promise<unknown> = Promise.resolve();
 
-  constructor(dataFolder: string) {
+  constructor(dataFolder: string, folderLimitMs = 5_000) {
     this.#folder = join(dataFolder, "workspaces");
     this.#label = `The workspaces folder ${this.#folder}`;
     this.#last = new LastWorkspace(dataFolder);
+    this.#folders = new Folders(folderLimitMs);
   }
 
   async list(): Promise<Result<"workspace.list">> {
@@ -58,33 +53,32 @@ export class WorkspaceStore {
     if (!last.ok) problems.push(last.error);
     const open = stored.find(({ id }) => this.isOpen(id));
     stored.sort((one, other) => one.name.localeCompare(other.name, "en"));
+    const described = await Promise.all(
+      stored.map((workspace) => this.#describe(workspace)),
+    );
     return {
-      found: await Promise.all(stored.map(describeWorkspace)),
+      found: described.map(({ workspace }) => workspace),
       open: open?.id ?? null,
-      problems,
+      problems: [...problems, ...described.flatMap((each) => each.problems)],
     };
   }
 
-  create(name: string): Promise<Workspace> {
-    return this.#afterLastChange(async () => {
+  async create(name: string): Promise<Workspace> {
+    const id = randomUUID();
+    await this.#afterLastChange(async () => {
       await this.#openFolder();
-      const workspace: StoredWorkspace = {
-        format: 1,
-        id: randomUUID(),
-        name,
-        folders: [],
-      };
-      await this.#write(workspace);
-      return describeWorkspace(workspace);
+      await this.#write({ format: 1, id, name, folders: [] });
     });
+    return { id, name, repositories: [] };
   }
 
-  rename(workspace: string, name: string): Promise<Workspace> {
-    return this.#afterLastChange(async () => {
-      const renamed = { ...(await this.#stored(workspace)), name };
-      await this.#write(renamed);
-      return describeWorkspace(renamed);
+  async rename(workspace: string, name: string): Promise<Workspace> {
+    const renamed = await this.#afterLastChange(async () => {
+      const stored = { ...(await this.#stored(workspace)), name };
+      await this.#write(stored);
+      return stored;
     });
+    return (await this.#describe(renamed)).workspace;
   }
 
   /** Forgets a workspace, and gives the IDs of what was linked in it. */
@@ -120,16 +114,16 @@ export class WorkspaceStore {
     return workspace === this.#open;
   }
 
-  link(workspace: string, folder: string): Promise<Repository> {
-    return this.#afterLastChange(async () => {
+  async link(workspace: string, folder: string): Promise<Repository> {
+    await this.#afterLastChange(() => this.#stored(workspace));
+    const path = await this.#folders.canonical(folder);
+    const linked = { id: randomUUID(), path, trusted: false };
+    await this.#afterLastChange(async () => {
       const stored = await this.#stored(workspace);
-      const { folders } = stored;
-      const path = await canonicalFolder(folder);
-      refuseLinked(path, folders);
-      const linked = { id: randomUUID(), path, trusted: false };
-      await this.#write({ ...stored, folders: [...folders, linked] });
-      return describeFolder(linked);
+      refuseLinked(path, stored.folders);
+      await this.#write({ ...stored, folders: [...stored.folders, linked] });
     });
+    return (await this.#folders.describeAnyway(linked)).repository;
   }
 
   unlink(repository: string): Promise<void> {
@@ -139,54 +133,77 @@ export class WorkspaceStore {
     });
   }
 
-  locate(repository: string, folder: string): Promise<Repository> {
-    return this.#change(repository, async (others) => {
-      const path = await canonicalFolder(folder);
+  async locate(repository: string, folder: string): Promise<Repository> {
+    await this.#afterLastChange(() => this.#holding(repository));
+    const path = await this.#folders.canonical(folder);
+    return this.#change(repository, (others) => {
       refuseLinked(path, others);
       return { path, trusted: false };
     });
   }
 
   trust(repository: string): Promise<Repository> {
-    return this.#change(repository, async () => ({ trusted: true }));
+    return this.#change(repository, () => ({ trusted: true }));
   }
 
   /**
-   * Calls `use` with a linked repository whose folder is there, before any later
-   * change: what it starts for the repository is there for an unlink to stop.
+   * Calls `use` with a linked repository whose folder is there, between two
+   * changes: what it starts for the repository is there for an unlink to stop.
    */
-  withRepository<T>(
+  async withRepository<T>(
     repository: string,
     use: (repository: Repository) => T,
   ): Promise<T> {
+    const { linked } = await this.#afterLastChange(() =>
+      this.#holding(repository),
+    );
+    const found = await this.#folders.describe(linked);
+    if (found.state === "missing") {
+      throw new Failure({
+        category: "not-found",
+        message: `The folder ${found.path} is gone. Put it back, or choose Locate or Unlink in Manage Workspaces.`,
+      });
+    }
     return this.#afterLastChange(async () => {
-      const { linked } = await this.#holding(repository);
-      const found = await describeFolder(linked);
-      if (found.state === "missing") {
+      const { path, trusted } = (await this.#holding(repository)).linked;
+      if (path !== found.path) {
         throw new Failure({
           category: "not-found",
-          message: `The folder ${found.path} is gone. Put it back, or choose Locate or Unlink in Manage Workspaces.`,
+          message: `The repository was located at ${path} meanwhile. Try again.`,
         });
       }
-      return use(found);
+      return use({ ...found, trusted });
     });
   }
 
-  #change(
+  async #describe({ id, name, folders }: StoredWorkspace) {
+    const described = await Promise.all(
+      folders.map((folder) => this.#folders.describeAnyway(folder)),
+    );
+    const repositories = described.map(({ repository }) => repository);
+    return {
+      workspace: { id, name, repositories },
+      problems: described.flatMap(({ problems }) => problems),
+    };
+  }
+
+  async #change(
     repository: string,
-    change: (others: StoredFolder[]) => Promise<Partial<StoredFolder>>,
+    change: (others: StoredFolder[]) => Partial<StoredFolder>,
   ): Promise<Repository> {
-    return this.#afterLastChange(async () => {
+    const changed = await this.#afterLastChange(async () => {
       const { workspace, linked, others } = await this.#holding(repository);
-      const changed = { ...linked, ...(await change(others)) };
+      const result = { ...linked, ...change(others) };
       const folders = workspace.folders.map((each) =>
-        each === linked ? changed : each,
+        each === linked ? result : each,
       );
       await this.#write({ ...workspace, folders });
-      return describeFolder(changed);
+      return result;
     });
+    return (await this.#folders.describeAnyway(changed)).repository;
   }
 
+  /** Runs one change of the app's own files at a time, and no linked folder's. */
   #afterLastChange<T>(change: () => Promise<T>): Promise<T> {
     const result = this.#lastChange.then(change);
     this.#lastChange = Promise.allSettled([result]);
@@ -304,22 +321,6 @@ function workspaceFile(id: string) {
   );
 }
 
-async function canonicalFolder(folder: string): Promise<string> {
-  const path = await realpath(folder).catch((error: unknown) => {
-    throw new Failure({
-      category: "not-found",
-      message: `The folder ${folder} can't be opened: ${error}. Pick a folder that exists.`,
-    });
-  });
-  if (!(await stat(path)).isDirectory()) {
-    throw new Failure({
-      category: "validation",
-      message: `${folder} isn't a folder. Pick the repository's own folder.`,
-    });
-  }
-  return path;
-}
-
 function refuseLinked(path: string, folders: StoredFolder[]): void {
   if (folders.some((each) => each.path === path)) {
     throw new Failure({
@@ -327,50 +328,4 @@ function refuseLinked(path: string, folders: StoredFolder[]): void {
       message: `${path} is already linked in this workspace. Pick another folder.`,
     });
   }
-}
-
-async function describeWorkspace({
-  id,
-  name,
-  folders,
-}: StoredWorkspace): Promise<Workspace> {
-  const repositories = await Promise.all(folders.map(describeFolder));
-  return { id, name, repositories };
-}
-
-async function describeFolder({
-  id,
-  path,
-  trusted,
-}: StoredFolder): Promise<Repository> {
-  const present = await isFolderAtItsCanonicalPath(path);
-  return {
-    id,
-    name: basename(path),
-    path,
-    languages: present ? await languagesOf(path) : [],
-    state: present ? "present" : "missing",
-    trusted,
-  };
-}
-
-function isFolderAtItsCanonicalPath(path: string): Promise<boolean> {
-  return Promise.all([realpath(path), stat(path)]).then(
-    ([canonical, found]) => canonical === path && found.isDirectory(),
-    () => false,
-  );
-}
-
-async function languagesOf(path: string): Promise<Repository["languages"]> {
-  const languages: Repository["languages"] = [];
-  if (await isFile(join(path, "pyproject.toml"))) languages.push("python");
-  if (await isFile(join(path, "Cargo.toml"))) languages.push("rust");
-  return languages;
-}
-
-function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (found) => found.isFile(),
-    () => false,
-  );
 }

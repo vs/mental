@@ -173,7 +173,7 @@ test("only a missing folder is located, and both are unlinked", async () => {
   const [first, second] = folders.getByRole("listitem").elements();
   expect(first?.textContent).toContain("shared/code/shared");
   expect(second?.textContent).toContain(
-    "svc-live/code/svc-live was moved or deleted",
+    "svc-live/code/svc-live can't be found",
   );
   await expect.element(button("Unlink svc-live")).toBeVisible();
   await expect.element(button("Unlink shared")).toBeVisible();
@@ -350,6 +350,25 @@ test("a refusal and a list that fails after it are both shown", async () => {
   await expect.element(page.getByText(refused.message)).toBeVisible();
   await expect.element(page.getByText(unread.message)).toBeVisible();
   await expect.element(folders).toMatchTextContent("shared");
+});
+
+test("a folder that didn't answer can be asked again", async () => {
+  const lists = [workspaceList([services], [unread])];
+  showManage([], {
+    "workspace.list": () => lists.shift() ?? workspaceList([services]),
+  });
+  await expect.element(alert).toMatchTextContent(unread.message);
+  await button("Try again").click();
+  await expect.element(alert).toMatchTextContent(/^$/);
+  await expect.element(button("Try again")).not.toBeInTheDocument();
+});
+
+test("a workspace file that must be corrected first offers no new try", async () => {
+  showManage([], {
+    "workspace.list": () => workspaceList([services], [refused]),
+  });
+  await expect.element(alert).toMatchTextContent(refused.message);
+  await expect.element(button("Try again")).not.toBeInTheDocument();
 });
 
 test("a refusal that a workspace's problem already says shows once", async () => {

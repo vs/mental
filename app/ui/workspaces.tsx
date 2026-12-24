@@ -53,6 +53,7 @@ export function useWorkspaces(host: Host) {
     });
   }
 
+  const triesAgain = unread || listed?.problems.some(isUnavailable);
   return {
     listed: listed !== undefined,
     found: listed?.found ?? [],
@@ -63,9 +64,11 @@ export function useWorkspaces(host: Host) {
     busy,
     ask,
     list,
-    retry: unread && (() => runUnlessBusy(list)),
+    retry: triesAgain ? () => runUnlessBusy(list) : undefined,
   };
 }
+
+const isUnavailable = ({ category }: HostError) => category === "unavailable";
 
 export function Problems(props: {
   problems: HostError[];

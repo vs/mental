@@ -335,7 +335,7 @@ function Folder(props: {
         <span className="folder-name">{name}</span>
         <code className="folder-path">
           {path}
-          {isMissing && " was moved or deleted"}
+          {isMissing && " can't be found"}
         </code>
       </div>
       {isMissing && (

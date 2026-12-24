@@ -787,7 +787,9 @@ test("changes made at the same time are all kept", async () => {
   );
   await expect(refused).rejects.toMatchObject({ category: "not-found" });
   const repositories = await Promise.all(linked);
-  expect((await onlyWorkspace())?.repositories).toEqual(repositories);
+  const kept = (await onlyWorkspace())?.repositories;
+  expect(kept).toHaveLength(repositories.length);
+  expect(kept).toEqual(expect.arrayContaining(repositories));
 });
 
 test("any workspace written is read back equal", async () => {
