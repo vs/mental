@@ -3,23 +3,19 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { silentFolders } from "./support/silent-folders.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 
 const PATIENT_MS = 60_000;
 const BRIEF_MS = 200;
 
-const disk = await vi.importActual<typeof fs>("node:fs/promises");
-const silent = new Map<unknown, () => Promise<string>>();
+let silent: Awaited<ReturnType<typeof silentFolders>>;
 
 let fixture: Fixture;
 
 beforeEach(async () => {
-  silent.clear();
-  vi.mocked(fs.realpath).mockImplementation(
-    ((path: string) =>
-      silent.get(path)?.() ?? disk.realpath(path)) as typeof fs.realpath,
-  );
+  silent = await silentFolders();
   fixture = await makeFixture();
 });
 

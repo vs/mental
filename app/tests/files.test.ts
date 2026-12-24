@@ -980,12 +980,18 @@ test("a repository that can't be looked at ends the watcher", async () => {
   expect(ended.mock.calls[0]?.[0].message).toMatch(/EIO/);
 });
 
-test("a folder that doesn't answer is checked again only once it does", async () => {
-  const { ended } = watched(folder, 20);
+/** Waits for a check of the folder, which stays open until it is settled. */
+async function openCheck() {
   const checked = Promise.withResolvers<never>();
   vi.mocked(lstat).mockClear();
   vi.mocked(lstat).mockReturnValueOnce(checked.promise);
   await vi.waitFor(() => expect(lstat).toHaveBeenCalled(), { timeout: 2_000 });
+  return checked;
+}
+
+test("a folder that doesn't answer is checked again only once it does", async () => {
+  const { ended } = watched(folder, 20);
+  const checked = await openCheck();
   await pause(200);
   expect(lstat).toHaveBeenCalledTimes(1);
   await rm(folder, { recursive: true });
@@ -995,10 +1001,7 @@ test("a folder that doesn't answer is checked again only once it does", async ()
 
 test("a check still under way when the watcher is closed says nothing", async () => {
   const { ended, stop } = watched(folder, 20);
-  const checked = Promise.withResolvers<never>();
-  vi.mocked(lstat).mockClear();
-  vi.mocked(lstat).mockReturnValueOnce(checked.promise);
-  await vi.waitFor(() => expect(lstat).toHaveBeenCalled(), { timeout: 2_000 });
+  const checked = await openCheck();
   stop();
   checked.reject(systemError("EIO"));
   await pause(20);

@@ -251,12 +251,16 @@ test("an installed folder counts without a lock file", async () => {
   expect(await found()).toEqual(["svc-live -> shared by path"]);
 });
 
+async function expectLinkedByPath(folders: string[]) {
+  const { found, problems } = await linked(folders);
+  expect(await found()).toEqual(["svc-live -> shared by path"]);
+  expect(await problems()).toEqual([]);
+}
+
 test("a lock file is enough without an environment", async () => {
   const { svcLive, shared } = fixture;
   await rm(join(svcLive, ".venv"), { recursive: true });
-  const { found, problems } = await linked([shared, svcLive]);
-  expect(await found()).toEqual(["svc-live -> shared by path"]);
-  expect(await problems()).toEqual([]);
+  await expectLinkedByPath([shared, svcLive]);
 });
 
 const sources = (...written: string[]) =>
@@ -479,9 +483,7 @@ test("a broken record of a package nobody asks for is no problem", async () => {
   const { svcLive, shared } = fixture;
   const info = ".venv/lib/python3.13/site-packages/unasked-1.0.0.dist-info";
   await put(join(svcLive, info, "direct_url.json"), "{");
-  const { found, problems } = await linked([shared, svcLive]);
-  expect(await found()).toEqual(["svc-live -> shared by path"]);
-  expect(await problems()).toEqual([]);
+  await expectLinkedByPath([shared, svcLive]);
 });
 
 test("Python names are compared as PyPI does", async () => {

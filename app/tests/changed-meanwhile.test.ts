@@ -1,4 +1,4 @@
-import * as fs from "node:fs/promises";
+import type * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -17,6 +17,7 @@ import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Workspace } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { silentFolders } from "./support/silent-folders.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
@@ -28,7 +29,7 @@ const BRIEF_MS = 200;
 const STARTING = { timeout: 5_000 };
 
 const disk = await vi.importActual<typeof fs>("node:fs/promises");
-const silent = new Map<unknown, () => Promise<string>>();
+let silent: Awaited<ReturnType<typeof silentFolders>>;
 
 /** Holds the programs the app finds: it asks the shell for PATH once. */
 let programs: string;
@@ -56,11 +57,7 @@ beforeAll(async () => {
 afterAll(() => disk.rm(programs, { recursive: true }));
 
 beforeEach(async () => {
-  silent.clear();
-  vi.mocked(fs.realpath).mockImplementation(
-    ((path: string) =>
-      silent.get(path)?.() ?? disk.realpath(path)) as typeof fs.realpath,
-  );
+  silent = await silentFolders();
   vi.stubEnv("SHELL", join(programs, "shell"));
   await disk.writeFile(join(programs, "marks"), "");
   fixture = await makeFixture();
