@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -62,6 +63,7 @@ function standInElectron(dataFolder: string) {
     show = vi.fn();
     showInactive = vi.fn();
     close = vi.fn(() => void this.emit("close"));
+    destroy = vi.fn();
     guardsAtLoad: unknown[] = [];
     loadFile = vi.fn(async (_path: string, _at: object) => {
       const listened = this.webContents.eventNames();
@@ -219,6 +221,56 @@ test("Manage Workspaces asked for twice is one window, brought to the front", as
   ]);
 });
 
+/** Lets a test end the first load of the next window. */
+function holdNextLoad() {
+  const { BrowserWindow } = electron.parts;
+  const load = Promise.withResolvers<void>();
+  electron.parts.BrowserWindow = class extends BrowserWindow {
+    override loadFile = vi.fn(() => load.promise);
+  };
+  return {
+    ...load,
+    nextLoads: () => {
+      electron.parts.BrowserWindow = BrowserWindow;
+    },
+  };
+}
+
+test("a window whose page can't load goes, and is made again when asked for", async () => {
+  const windows = await start();
+  const load = holdNextLoad();
+  const asked = [windows.show("manage"), windows.show("manage", "folder")];
+  load.nextLoads();
+  load.reject(new Error("ERR_FAILED"));
+  for (const each of asked) await expect(each).rejects.toThrow("ERR_FAILED");
+  const [main, failed] = electron.windows;
+  expect(failed?.destroy).toHaveBeenCalledOnce();
+  expect(failed?.loadFile).toHaveBeenCalledOnce();
+  expect(main?.destroy).not.toHaveBeenCalled();
+  windows.send("workspace.changed", { unlinked: [], located: [] });
+  expect(failed?.webContents.send).not.toHaveBeenCalled();
+
+  await windows.show("manage");
+  expect(electron.windows).toHaveLength(3);
+  expect(electron.windows[2]?.loadFile).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["opens the page at it once the page is there", false, 2],
+  ["is forgotten with the window", true, 1],
+])("a folder asked for while the page loads %s", async (_, closed, loads) => {
+  const windows = await start();
+  const load = holdNextLoad();
+  const asked = [windows.show("manage"), windows.show("manage", "folder")];
+  const manage = electron.windows[1];
+  expect(manage?.loadFile).toHaveBeenCalledOnce();
+  if (closed) windows.close("manage");
+  load.resolve();
+  await Promise.all(asked);
+  expect(manage?.loadFile).toHaveBeenCalledTimes(loads);
+  expect(electron.windows).toHaveLength(2);
+});
+
 test("only the windows that are open hear of changes", async () => {
   const windows = await start();
   await windows.show("manage");
@@ -256,8 +308,8 @@ test("on Linux the window keeps the system's own frame", async () => {
 });
 
 test.each([
-  ["a page that can't load stops the start", false],
-  ["closing the window while the page loads is no failure", true],
+  ["a page that can't load stops the start, which doesn't quit", false],
+  ["closing the window while the page loads quits without a failure", true],
 ])("%s", async (_, closed) => {
   const { BrowserWindow } = electron.parts;
   electron.parts.BrowserWindow = class extends BrowserWindow {
@@ -269,6 +321,9 @@ test.each([
   const started = start();
   if (closed) await started;
   else await expect(started).rejects.toThrow("ERR_FAILED");
+  electron.parts.app.emit("window-all-closed");
+  await setImmediate();
+  expect(electron.parts.app.quit).toHaveBeenCalledTimes(closed ? 1 : 0);
 });
 
 test("the page is loaded once every guard is set", async () => {
@@ -345,6 +400,7 @@ test("closing the last window quits", async () => {
   await start();
   expect(electron.parts.app.quit).not.toHaveBeenCalled();
   electron.parts.app.emit("window-all-closed");
+  await setImmediate();
   expect(electron.parts.app.quit).toHaveBeenCalledOnce();
 });
 

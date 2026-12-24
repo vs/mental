@@ -17,7 +17,8 @@ type ElectronParts = Pick<typeof Electron, "app" | "ipcMain" | "session">;
 /**
  * Starts the app, whose pages reach nothing but `handlers`, and opens its first
  * window with `showFirst`. A second copy on the same data folder quits, and the
- * first shows its window.
+ * first shows its window. After a failed start the caller ends the app, so that
+ * it can say why first.
  */
 export async function startShell(
   { app, ipcMain, session }: ElectronParts,
@@ -33,7 +34,6 @@ export async function startShell(
     return;
   }
   app.on("second-instance", () => windows.showAgain());
-  app.on("window-all-closed", () => app.quit());
   await app.whenReady();
   confineToOwnFiles(session.defaultSession);
   ipcMain.handle("request", (event, name, params) =>
@@ -41,7 +41,18 @@ export async function startShell(
       ? dispatch(handlers, String(name), params)
       : refuse(String(name)),
   );
-  await showFirst();
+  const started = showFirst();
+  app.on("window-all-closed", async () => {
+    if (await succeeded(started)) app.quit();
+  });
+  await started;
+}
+
+function succeeded(work: Promise<void>): Promise<boolean> {
+  return work.then(
+    () => true,
+    () => false,
+  );
 }
 
 /** Electron refuses its lock without a reason in a folder it can't write. */

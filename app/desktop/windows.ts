@@ -66,6 +66,7 @@ const buttonsInTopRow = {
 export class AppWindows implements Windows {
   readonly #electron: WindowParts;
   readonly #open = new Map<PageName, Electron.BrowserWindow>();
+  readonly #firstLoads = new WeakMap<Electron.BrowserWindow, Promise<void>>();
 
   constructor(electron: WindowParts) {
     this.#electron = electron;
@@ -74,11 +75,17 @@ export class AppWindows implements Windows {
   async show(page: PageName, repository?: string): Promise<void> {
     const open = this.#open.get(page);
     if (open === undefined) {
-      await this.#load(this.#create(page), page, repository);
+      const window = this.#create(page);
+      const loaded = this.#loadFirst(window, page, repository);
+      this.#firstLoads.set(window, loaded);
+      await loaded;
       return;
     }
     this.#bringToFront(open);
-    if (repository !== undefined) await this.#load(open, page, repository);
+    await this.#firstLoads.get(open);
+    if (repository !== undefined && this.#open.get(page) === open) {
+      await this.#load(open, page, repository);
+    }
   }
 
   showAgain(): void {
@@ -105,6 +112,20 @@ export class AppWindows implements Windows {
     // A closing window's picker names the folder it stood on, as if picked.
     if (this.#open.get("manage") !== window) return null;
     return filePaths[0] ?? null;
+  }
+
+  async #loadFirst(
+    window: Electron.BrowserWindow,
+    page: PageName,
+    repository: string | undefined,
+  ): Promise<void> {
+    try {
+      await this.#load(window, page, repository);
+    } catch (error) {
+      this.#open.delete(page);
+      window.destroy();
+      throw error;
+    }
   }
 
   /** The page finds the repository it opens at after the `#` of its address. */
