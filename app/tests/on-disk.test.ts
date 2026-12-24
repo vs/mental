@@ -1,7 +1,21 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import * as fc from "fast-check";
-import { expect, test } from "vitest";
+import { beforeEach, expect, onTestFinished, test } from "vitest";
 import { assertOnDisk } from "./support/on-disk.ts";
+
+const removals: string[] = [];
+
+beforeEach(async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mental-on-disk-"));
+  onTestFinished(async () => {
+    const left = begun - ended;
+    await rm(folder, { recursive: true });
+    removals.push(`${left} rounds left`);
+  });
+});
 
 let begun = 0;
 let ended = 0;
@@ -20,6 +34,7 @@ test("a property that was cut off leaves nothing to the next test", async () => 
   expect(begun).toBeGreaterThan(0);
   expect(begun).toBeLessThan(50);
   expect(ended).toBe(begun);
+  expect(removals).toEqual(["0 rounds left"]);
   const before = begun;
   await wait(150);
   expect(begun).toBe(before);

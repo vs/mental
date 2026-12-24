@@ -12,14 +12,7 @@ import {
 import { basename, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import * as fc from "fast-check";
-import {
-  afterEach,
-  beforeEach,
-  expect,
-  onTestFinished,
-  test,
-  vi,
-} from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { desktopHandlers, type PageName } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
@@ -41,11 +34,10 @@ let store: WorkspaceStore;
 
 beforeEach(async () => {
   fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
   data = join(fixture.root, "data");
   store = new WorkspaceStore(data);
 });
-
-afterEach(() => fixture.remove());
 
 async function listing(folder: string): Promise<string[]> {
   const paths = await readdir(folder, { recursive: true });

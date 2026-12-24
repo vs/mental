@@ -19,14 +19,7 @@ import {
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import * as fc from "fast-check";
-import {
-  afterEach,
-  beforeEach,
-  expect,
-  onTestFinished,
-  test,
-  vi,
-} from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { Access } from "../desktop/access.ts";
 import { dispatch } from "../desktop/dispatch.ts";
 import { Failure } from "../desktop/failure.ts";
@@ -59,17 +52,16 @@ let folder: string;
 
 beforeEach(async () => {
   fixture = await makeFixture();
+  onTestFinished(async () => {
+    vi.unstubAllEnvs();
+    await fixture.remove();
+  });
   folder = join(fixture.root, "work");
   await mkdir(folder);
   // Neither the user's shell nor their Git settings decide a test.
   vi.stubEnv("SHELL", "/usr/bin/false");
   vi.stubEnv("HOME", fixture.root);
   vi.stubEnv("XDG_CONFIG_HOME", undefined);
-});
-
-afterEach(async () => {
-  vi.unstubAllEnvs();
-  await fixture.remove();
 });
 
 function systemError(code: string): Error {

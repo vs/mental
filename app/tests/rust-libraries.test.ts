@@ -14,7 +14,6 @@ import { basename, dirname, join } from "node:path";
 import * as fc from "fast-check";
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   expect,
@@ -59,6 +58,10 @@ afterAll(() => rm(programs, { recursive: true }));
 
 beforeEach(async () => {
   fixture = await makeFixture();
+  onTestFinished(async () => {
+    vi.unstubAllEnvs();
+    await fixture.remove();
+  });
   vi.stubEnv("SHELL", join(programs, "shell"));
   repository = {
     id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001",
@@ -70,11 +73,6 @@ beforeEach(async () => {
   };
   await put(join(standard(), "core/src/lib.rs"));
   await rustcSays(`${sysroot()}\n`);
-});
-
-afterEach(async () => {
-  vi.unstubAllEnvs();
-  await fixture.remove();
 });
 
 const sysroot = () => join(fixture.root, "toolchain");

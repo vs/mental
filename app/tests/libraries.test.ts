@@ -13,14 +13,7 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 import * as fc from "fast-check";
-import {
-  afterEach,
-  beforeEach,
-  expect,
-  onTestFinished,
-  test,
-  vi,
-} from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { librariesOf } from "../desktop/libraries/index.ts";
@@ -43,13 +36,12 @@ let folder: string;
 
 beforeEach(async () => {
   fixture = await makeFixture();
+  onTestFinished(async () => {
+    vi.unstubAllEnvs();
+    await fixture.remove();
+  });
   folder = fixture.svcLive;
   vi.stubEnv("SHELL", "/usr/bin/false");
-});
-
-afterEach(async () => {
-  vi.unstubAllEnvs();
-  await fixture.remove();
 });
 
 function repositoryAt(path: string): Repository {
