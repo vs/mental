@@ -16,6 +16,7 @@ Warm, quiet and precise, taken from the logo: a green ball of yarn beside the wo
 | surface | `#ece8dd` | panels and groups, such as a system boundary in a diagram |
 | raised | `#fffdf8` | boxes and cards: components, records, steps |
 | inset | `#f0ece2` | code blocks and terminal output |
+| app-page | `#ffffff` | the page inside the app's tabs, menus and dialogs, in the light theme; the dark theme uses dark-surface |
 | text | `#121211` | titles and body text; the page background of the dark theme |
 | muted-text | `#625f55` | secondary labels, captions, annotations |
 | line | `#d9d4c6` | hairline borders, dividers and arrows |
@@ -40,19 +41,20 @@ Warm, quiet and precise, taken from the logo: a green ball of yarn beside the wo
 | dark-danger | `#e8796b` | danger in the dark theme |
 | dark-info | `#6fa8e8` | info in the dark theme |
 | logo-thread | `#46b773` | the threads that form the M in the logo's yarn ball; nowhere else |
+| icon-thread | `#23804a` | the threads that form the M in the app icon; nowhere else |
 | chart-series | `oklch(68% .12 230), oklch(68% .12 145), oklch(70% .13 95), oklch(65% .14 45)` | chart series 1 to 4, in that order |
 
 ## Typography
 
-Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regular for prose and interface text; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono
+Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regular for prose and interface text; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono. In the app, interface text is the system font (`system-ui`), 13 px, and code is the system's monospace font (`ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace`), 13 px at weight 400 with line height 1.6. No font ships with the app: Archivo and Cascadia Mono are for the logo, the website, the docs and diagrams
 
 ## Shape
 
-6 px corners on small elements, 9 px on controls, 12 px on cards and panels, 16 px on large frames; hairline low-contrast borders; flat by default, soft layered shadows only on floating panels and popovers; small uppercase labels used sparingly; 150 ms transitions
+6 px corners on small elements, 9 px on controls, 12 px on cards and panels, 16 px on large frames; hairline low-contrast borders; flat by default, soft layered shadows only on floating panels and popovers; small uppercase labels used sparingly; 150 ms transitions. In the app: 4 px corners on tree rows, 5 or 6 px on buttons, 8 px on the open tab and menus, 12 px on dialogs; tree rows 25 px high, 27 px apart; transitions 120 ms, and none under reduced motion. Tabs and menus are app-page (dark-surface in the dark theme), the sidebar, icon strip and status piece background (dark-raised), the top row surface (dark-background). Selection and hover are a faint overlay of the text color, and the accent is only for primary actions and code
 
 ## Icons and imagery
 
-Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M: [logo.svg](../images/logo.svg) on light backgrounds and [logo-dark.svg](../images/logo-dark.svg) on dark ones, both without a ground of their own. Drawn narrower than 480 px, the logo's thin threads blur, so there the small logo takes its place, the same word and ball with fewer, thicker threads: [logo-small.svg](../images/logo-small.svg) and [logo-small-dark.svg](../images/logo-small-dark.svg). The icon is the ball alone, whole and without the M, centered on a dark-background tile, [icon.svg](../images/icon.svg), for a favicon or an app icon. The logo files are used as they are: not redrawn, recolored or set in another font. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. A video embedded in a page sits in a 16 px frame with a hairline border, and nothing is laid over it but a play button in accent.
+Remix Icon line icons at 12 to 24 px; in the app, Lucide line icons, 14 to 18 px at stroke 1.75 to 2, and 32 px at 1.25 for an empty page. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M: [logo.svg](../images/logo.svg) on light backgrounds and [logo-dark.svg](../images/logo-dark.svg) on dark ones, both without a ground of their own. Drawn narrower than 480 px, the logo's thin threads blur, so there the small logo takes its place, the same word and ball with fewer, thicker threads: [logo-small.svg](../images/logo-small.svg) and [logo-small-dark.svg](../images/logo-small-dark.svg). The app icon is the ball alone, whole, with the small logo's threads, its M a little darker, and no shadow or tile, [icon.svg](../images/icon.svg), also for a favicon. The logo files are used as they are: not redrawn, recolored or set in another font. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. A video embedded in a page sits in a 16 px frame with a hairline border, and nothing is laid over it but a play button in accent.
 
 ## Diagrams and charts
 

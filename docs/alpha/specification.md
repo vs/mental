@@ -75,7 +75,7 @@ Not settled yet: `/alpha:update auth` settles it.
 
 | Component | Library | Tokens | Icons | Typography | Theming |
 |---|---|---|---|---|---|
-| app | none | `app/ui/theme.css` | Remix Icon | Archivo for the interface, Cascadia Mono for code, bundled with the app | light-dark |
+| app | none | `app/ui/theme.css` | Lucide | The system font for the interface, the system's monospace font for code | light-dark |
 
 Build the UI from these; no ad-hoc colors, spacing or fonts outside the tokens.
 
