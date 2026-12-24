@@ -511,6 +511,7 @@ test("a repository whose watch ends isn't watched again by a search for links", 
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(watchRepository).toHaveBeenCalledTimes(2);
   expect(searches).toHaveLength(2);
+  await Promise.all(searches);
   expect(await problems()).toEqual(outOfDate);
 });
 
@@ -522,7 +523,8 @@ test(
       await endingWatches();
     await links();
     await expect.poll(() => searches.length).toBe(2);
-    followFolders();
+    await Promise.all(searches);
+    vi.mocked(watchRepository).mockReturnValue(() => {});
 
     await ask("files.list", { repository: idOf(shared) });
     expect(await problems()).toEqual(
