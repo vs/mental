@@ -25,9 +25,7 @@ interface Package {
   name: string;
   version: string;
   requires: string[];
-  /** The package's files, by their path in `site-packages`. */
-  files: Files;
-  /** Where `uv` installed it from, as `direct_url.json` holds it. */
+  inSitePackages: Files;
   directUrl?: object;
 }
 
@@ -54,7 +52,7 @@ const ALIB: Package = {
   name: "alib",
   version: "1.2.0",
   requires: ["blib"],
-  files: {
+  inSitePackages: {
     "alib/__init__.py":
       "from blib import Beta\n\n\nclass Alpha:\n    beta: Beta = Beta()\n",
   },
@@ -64,7 +62,7 @@ const BLIB: Package = {
   name: "blib",
   version: "0.3.1",
   requires: [],
-  files: { "blib/__init__.py": "class Beta:\n    size: int = 1\n" },
+  inSitePackages: { "blib/__init__.py": "class Beta:\n    size: int = 1\n" },
 };
 
 function under(folder: string, files: Files): Files {
@@ -76,7 +74,7 @@ function under(folder: string, files: Files): Files {
 function installed(library: Package): Files {
   const info = `${library.name}-${library.version}.dist-info`;
   const files: Files = {
-    ...library.files,
+    ...library.inSitePackages,
     [`${info}/METADATA`]: [
       "Metadata-Version: 2.4",
       `Name: ${library.name}`,
@@ -172,7 +170,7 @@ function pythonRepositories(root: string): Files {
           name: "shared",
           version: "1.0.0",
           requires: [],
-          files: { "_shared.pth": join(root, "shared", "src") },
+          inSitePackages: { "_shared.pth": join(root, "shared", "src") },
           directUrl: {
             url: `file://${root}/shared`,
             dir_info: { editable: true },
@@ -188,7 +186,12 @@ function pythonRepositories(root: string): Files {
       ]),
       "main.py": USES_CLIENT,
       ...environment(pythonHome, [
-        { name: "shared", version: "1.0.0", requires: [], files: sharedCopy },
+        {
+          name: "shared",
+          version: "1.0.0",
+          requires: [],
+          inSitePackages: sharedCopy,
+        },
       ]),
     }),
   };

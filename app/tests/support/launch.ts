@@ -5,7 +5,6 @@ import type { Readable } from "node:stream";
 import { _electron, type ElectronApplication } from "playwright";
 import { onTestFinished } from "vitest";
 
-/** Long enough for a slow machine, and shorter than a test that launches. */
 const LAUNCH_LIMIT_MS = 20_000;
 const CLOSE_LIMIT_MS = 2_000;
 
@@ -41,7 +40,7 @@ async function programArguments(dataFolder: string): Promise<string[]> {
     // Electron's sandbox needs a helper program owned by root on Linux.
     args.push("--no-sandbox");
     if (process.env.DISPLAY === undefined) {
-      const display = await openDisplay();
+      const display = await openVirtualDisplay();
       onTestFinished(display.close);
       args.push(`--display=${display.name}`);
     }
@@ -62,8 +61,7 @@ export async function endApp(
   clearTimeout(limit);
 }
 
-/** Starts a virtual display, for a machine without a screen. */
-async function openDisplay() {
+async function openVirtualDisplay() {
   const server = spawn("Xvfb", ["-displayfd", "3", "-nolisten", "tcp"], {
     stdio: ["ignore", "ignore", "inherit", "pipe"],
   });

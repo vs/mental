@@ -24,8 +24,8 @@ export function App({ host }: { host: Host }) {
   const [naming, setNaming] = useState(false);
   const repositories = useRef<HTMLUListElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
-  useFocusAfter(busy, repositories, nameField);
-  useFocusAfter(naming, repositories, nameField);
+  useRestoreLostFocusAfter(busy, repositories, nameField);
+  useRestoreLostFocusAfter(naming, repositories, nameField);
   const { found, problems } = listed ?? { found: [], problems: [] };
   const workspace = found.find(({ id }) => id === chosen) ?? found[0];
 
@@ -42,9 +42,9 @@ export function App({ host }: { host: Host }) {
       {workspace && (
         <Sidebar
           workspaces={found}
-          workspace={workspace}
+          shown={workspace}
           onChoose={setChosen}
-          listRef={repositories}
+          repositoriesRef={repositories}
           onNew={() => setNaming(true)}
           onLocate={(repository) => ask("workspace.locate", { repository })}
           onUnlink={(repository) => ask("workspace.unlink", { repository })}
@@ -79,10 +79,6 @@ export function App({ host }: { host: Host }) {
   );
 }
 
-/**
- * The workspaces as last listed, and a way to ask for a change to them. While
- * one request runs, another is ignored.
- */
 function useWorkspaces(host: Host) {
   const [listed, setListed] = useState<Result<"workspace.list">>();
   const [unread, setUnread] = useState<HostError>();
@@ -99,7 +95,9 @@ function useWorkspaces(host: Host) {
     list();
   }, [list]);
 
-  async function run<T>(work: () => Promise<T>): Promise<T | undefined> {
+  async function runUnlessBusy<T>(
+    work: () => Promise<T>,
+  ): Promise<T | undefined> {
     if (busy) return undefined;
     setBusy(true);
     const result = await work();
@@ -111,7 +109,7 @@ function useWorkspaces(host: Host) {
     name: N,
     params: Params<N>,
   ): Promise<Reply<Result<N>> | undefined> {
-    return run(async () => {
+    return runUnlessBusy(async () => {
       const reply = await host.request(name, params);
       setRefusal(reply.ok ? undefined : reply.error);
       await list();
@@ -120,14 +118,17 @@ function useWorkspaces(host: Host) {
   }
 
   const failures = [refusal, unread].filter((each) => each !== undefined);
-  return { listed, failures, unread, busy, ask, retry: () => run(list) };
+  return {
+    listed,
+    failures,
+    unread,
+    busy,
+    ask,
+    retry: () => runUnlessBusy(list),
+  };
 }
 
-/**
- * Focuses the repositories, or the name field if there are none to show, when
- * the control in use goes away as `active` ends.
- */
-function useFocusAfter(
+function useRestoreLostFocusAfter(
   active: boolean,
   repositories: RefObject<HTMLElement | null>,
   nameField: RefObject<HTMLElement | null>,
@@ -135,7 +136,8 @@ function useFocusAfter(
   useEffect(() => {
     if (!active) return;
     return () => {
-      if (document.activeElement !== document.body) return;
+      const focusLost = document.activeElement === document.body;
+      if (!focusLost) return;
       (repositories.current ?? nameField.current)?.focus();
     };
   }, [active, repositories, nameField]);

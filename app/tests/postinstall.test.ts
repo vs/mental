@@ -26,9 +26,8 @@ afterEach(async () => {
   await rm(programs, { recursive: true });
 });
 
-/** A stand-in program that records its arguments and exits with `code`. */
-function program(name: string, code: number) {
-  const script = `#!/bin/sh\necho "${name} $*" >> "${programs}/ran"\nexit ${code}\n`;
+function standInProgram(name: string, exitCode: number) {
+  const script = `#!/bin/sh\necho "${name} $*" >> "${programs}/ran"\nexit ${exitCode}\n`;
   return writeFile(join(programs, name), script, { mode: 0o755 });
 }
 
@@ -38,8 +37,8 @@ async function postinstall() {
 }
 
 test("installing downloads Electron and the test browser", async () => {
-  await program("install-electron", 0);
-  await program("playwright", 0);
+  await standInProgram("install-electron", 0);
+  await standInProgram("playwright", 0);
   expect(await postinstall()).toBe(
     "install-electron \nplaywright install --only-shell chromium\n",
   );
@@ -55,8 +54,8 @@ test.each([
   ["Electron", 1, 0],
   ["Chromium", 0, 1],
 ])("a failed download of %s is named", async (name, electron, browser) => {
-  await program("install-electron", electron);
-  await program("playwright", browser);
+  await standInProgram("install-electron", electron);
+  await standInProgram("playwright", browser);
   await postinstall();
   expect(process.exitCode).toBe(1);
   expect(printed).toEqual([expect.stringContaining(`Can't download ${name}`)]);
@@ -64,7 +63,7 @@ test.each([
 });
 
 test("a download program that can't start is named", async () => {
-  await program("install-electron", 0);
+  await standInProgram("install-electron", 0);
   await postinstall();
   expect(process.exitCode).toBe(1);
   expect(printed).toEqual([expect.stringContaining("playwright ENOENT")]);

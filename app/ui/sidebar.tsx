@@ -13,22 +13,21 @@ interface RepositoryActions {
 
 interface SidebarProps extends RepositoryActions {
   workspaces: Workspace[];
-  /** The one shown, out of `workspaces`. */
-  workspace: Workspace;
+  shown: Workspace;
   onChoose: (workspace: string) => void;
   onNew: () => void;
-  /** The list of repositories, which can take the focus. */
-  listRef: Ref<HTMLUListElement>;
+  repositoriesRef: Ref<HTMLUListElement>;
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { workspaces, workspace, onChoose, onNew, listRef, ...actions } = props;
+  const { workspaces, shown, onChoose, onNew, repositoriesRef, ...actions } =
+    props;
   return (
     <nav className="sidebar">
       <div className="workspace-choice">
         <select
           aria-label="Workspace"
-          value={workspace.id}
+          value={shown.id}
           onChange={(event) => onChoose(event.target.value)}
         >
           {workspaces.map(({ id, name }) => (
@@ -41,8 +40,8 @@ export function Sidebar(props: SidebarProps) {
           <RiAddLine size={16} aria-hidden />
         </button>
       </div>
-      <ul aria-label="Repositories" ref={listRef} tabIndex={-1}>
-        {workspace.repositories.map((repository) => (
+      <ul aria-label="Repositories" ref={repositoriesRef} tabIndex={-1}>
+        {shown.repositories.map((repository) => (
           <RepositoryRow
             key={repository.id}
             repository={repository}

@@ -25,7 +25,6 @@ const pageUrl = pathToFileURL(join(uiFolder, "index.html")).href;
 type Options = Electron.BrowserWindowConstructorOptions;
 type Listener = (...values: unknown[]) => unknown;
 
-/** Electron as far as the app uses it: it keeps what it is given. */
 function standInElectron(dataFolder: string) {
   const app = Object.assign(new EventEmitter(), {
     whenReady: vi.fn(async () => {}),
@@ -369,7 +368,6 @@ test("the preload script exposes request and on, and nothing else", async () => 
   expect(heard.mock.calls).toEqual([["payload"]]);
 });
 
-/** Runs the program's entry with a stand-in Electron and shell. */
 async function runMain(started: Promise<void>) {
   const startShell = vi.fn(
     (_electron: ElectronParts, _handlers: Handlers) => started,

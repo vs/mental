@@ -1,7 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-/** The page. */
 export default defineConfig({
   root: "ui",
   base: "./",

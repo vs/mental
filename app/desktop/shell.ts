@@ -37,7 +37,7 @@ export async function startShell(
   });
   app.on("window-all-closed", () => app.quit());
   await app.whenReady();
-  confine(session.defaultSession);
+  confineToOwnFiles(session.defaultSession);
   ipcMain.handle("request", (event, name, params) =>
     isAppPage(event.senderFrame)
       ? dispatch(handlers, String(name), params)
@@ -80,8 +80,7 @@ function prepareDataFolder(folder: string): void {
   }
 }
 
-/** Leaves the page the app's own files, and no permission. */
-function confine(session: Electron.Session): void {
+function confineToOwnFiles(session: Electron.Session): void {
   session.webRequest.onBeforeRequest(({ url }, answer) =>
     answer({ cancel: !filePath(url)?.startsWith(uiFolder + sep) }),
   );

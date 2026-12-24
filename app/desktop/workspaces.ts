@@ -68,7 +68,7 @@ export class WorkspaceStore {
   }
 
   create(name: string): Promise<Workspace> {
-    return this.#change(async () => {
+    return this.#afterLastChange(async () => {
       await this.#openFolder();
       const workspace: StoredWorkspace = {
         format: 1,
@@ -82,7 +82,7 @@ export class WorkspaceStore {
   }
 
   link(workspace: string, folder: string): Promise<Repository> {
-    return this.#change(async () => {
+    return this.#afterLastChange(async () => {
       await this.#openFolder();
       const read = await this.#read(workspace);
       if (!read.ok) throw new Failure(read.error);
@@ -96,14 +96,14 @@ export class WorkspaceStore {
   }
 
   unlink(repository: string): Promise<void> {
-    return this.#change(async () => {
+    return this.#afterLastChange(async () => {
       const { workspace, others } = await this.#holding(repository);
       await this.#write({ ...workspace, folders: others });
     });
   }
 
   locate(repository: string, folder: string): Promise<Repository> {
-    return this.#change(async () => {
+    return this.#afterLastChange(async () => {
       const { workspace, linked, others } = await this.#holding(repository);
       const path = await canonicalFolder(folder);
       refuseLinked(path, others);
@@ -116,8 +116,7 @@ export class WorkspaceStore {
     });
   }
 
-  /** Runs one change after another, so that none overwrites another's. */
-  #change<T>(change: () => Promise<T>): Promise<T> {
+  #afterLastChange<T>(change: () => Promise<T>): Promise<T> {
     const result = this.#lastChange.then(change);
     this.#lastChange = Promise.allSettled([result]);
     return result;
@@ -200,7 +199,7 @@ export class WorkspaceStore {
             },
       };
     }
-    const parsed = workspaceFile(id).safeParse(bytes);
+    const parsed = workspaceFileSchema(id).safeParse(bytes);
     return parsed.success
       ? { ok: true, value: parsed.data }
       : {
@@ -256,8 +255,7 @@ function errorCode(error: unknown): unknown {
   return error instanceof Error && "code" in error ? error.code : undefined;
 }
 
-/** What the file named after `id` must hold. */
-function workspaceFile(id: string) {
+function workspaceFileSchema(id: string) {
   return z
     .instanceof(Uint8Array)
     .transform((bytes, context): unknown => {
@@ -316,7 +314,7 @@ async function describeFolder({
   path,
   trusted,
 }: StoredFolder): Promise<Repository> {
-  const present = await isCanonicalFolder(path);
+  const present = await isFolderAtItsCanonicalPath(path);
   return {
     id,
     name: basename(path),
@@ -327,8 +325,7 @@ async function describeFolder({
   };
 }
 
-/** A folder replaced by a symbolic link has moved, so it counts as missing. */
-function isCanonicalFolder(path: string): Promise<boolean> {
+function isFolderAtItsCanonicalPath(path: string): Promise<boolean> {
   return Promise.all([realpath(path), stat(path)]).then(
     ([canonical, found]) => canonical === path && found.isDirectory(),
     () => false,

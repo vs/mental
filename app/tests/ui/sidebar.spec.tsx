@@ -33,7 +33,6 @@ const refused: HostError = {
 const button = (name: string) => page.getByRole("button", { name });
 const repositories = page.getByRole("list", { name: "Repositories" });
 
-/** Shows the app over workspaces the test changes, and records its requests. */
 function showApp(found: Workspace[], changed: Partial<Answers> = {}) {
   const asked: [RequestName, unknown][] = [];
   const answers: Answers = {
@@ -341,14 +340,13 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
       ),
   );
   const faint = texts
-    .map((element) => [element.textContent, contrast(element)] as const)
+    .map((element) => [element.textContent, wcagContrast(element)] as const)
     .filter(([, ratio]) => ratio < 4.5);
   expect(texts.length).toBeGreaterThan(8);
   expect(faint).toEqual([]);
 });
 
-/** The WCAG contrast ratio of an element's text on what is behind it. */
-function contrast(element: HTMLElement): number {
+function wcagContrast(element: HTMLElement): number {
   let behind: Element | null = element;
   while (behind && getComputedStyle(behind).backgroundColor.endsWith(", 0)")) {
     behind = behind.parentElement;

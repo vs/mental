@@ -19,14 +19,13 @@ test("starts and shows the linked folders", async () => {
   await names.last().waitFor();
   expect(await names.allTextContents()).toEqual(["shared", "svc-live"]);
   expect(await window.evaluate(() => typeof process)).toBe("undefined");
-  expect(await window.evaluate(policyAndInlineScript)).toEqual({
+  expect(await window.evaluate(policyAndTitleAfterInlineScript)).toEqual({
     policy: "default-src 'self'; style-src 'self' 'unsafe-inline'",
     title: "Mental",
   });
 }, 30_000);
 
-/** Gives the page's policy, and its title after a script tries to change it. */
-function policyAndInlineScript() {
+function policyAndTitleAfterInlineScript() {
   const policy = document.querySelector<HTMLMetaElement>(
     "meta[http-equiv='Content-Security-Policy']",
   )?.content;

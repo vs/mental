@@ -43,8 +43,10 @@ beforeEach(async () => {
 
 afterEach(() => rm(folder, { recursive: true }));
 
-/** The names of the import rules that a file with this import breaks. */
-async function brokenRules(file: string, imported: string): Promise<string[]> {
+async function rulesBrokenByImport(
+  file: string,
+  imported: string,
+): Promise<string[]> {
   await mkdir(join(folder, file, ".."), { recursive: true });
   await writeFile(join(folder, file), `import "${imported}";\n`);
   const { stdout } = await promisify(execFile)(
@@ -69,5 +71,5 @@ test.each([
   ["desktop/main.ts", "vite", ["desktop-not-to-dev-dep"]],
   ["tests/some.test.ts", "vite", []],
 ])("%s importing %s breaks %j", async (file, imported, rules) => {
-  expect(await brokenRules(file, imported)).toEqual(rules);
+  expect(await rulesBrokenByImport(file, imported)).toEqual(rules);
 });
