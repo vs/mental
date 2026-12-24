@@ -36,16 +36,25 @@ export function brandBundle(bundle: string, icon: string) {
   }
 }
 
-// macOS puts an icon that has a small size of its own on a gray tile, so the
-// icon has only the largest one. Its tile takes 824 of the 1024 pixels, as
-// Apple's icon grid has it.
+// macOS puts an icon that has an image under 128 pixels on a gray tile, and
+// scales the 128 one down cleanly. The tile takes 824 of 1024 pixels, as Apple's
+// icon grid has it.
 function drawIcon(icon: string, staging: string, target: string) {
-  const sizes = join(staging, "icon.iconset");
-  mkdirSync(sizes);
-  const largest = join(sizes, "icon_512x512@2x.png");
-  const tile = ["-z", "824", "824", "--padToHeightWidth", "1024", "1024"];
-  run("sips", ["-s", "format", "png", ...tile, icon, "--out", largest]);
-  run("iconutil", ["-c", "icns", sizes, "-o", target]);
+  const images = join(staging, "icon.iconset");
+  mkdirSync(images);
+  for (const points of [128, 256, 512]) {
+    for (const [scale, suffix] of [
+      [1, ""],
+      [2, "@2x"],
+    ] as const) {
+      const canvas = String(points * scale);
+      const tile = String((points * scale * 824) / 1024);
+      const size = ["-z", tile, tile, "--padToHeightWidth", canvas, canvas];
+      const image = join(images, `icon_${points}x${points}${suffix}.png`);
+      run("sips", ["-s", "format", "png", ...size, icon, "--out", image]);
+    }
+  }
+  run("iconutil", ["-c", "icns", images, "-o", target]);
 }
 
 function run(program: string, args: string[]) {

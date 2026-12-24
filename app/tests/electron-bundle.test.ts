@@ -71,9 +71,18 @@ async function expectBranded() {
   const properties = await read("Contents/Info.plist");
   expect(properties).toContain("CFBundleName=Mental\n");
   expect(properties).toContain("CFBundleDisplayName=Mental\n");
-  expect(await read("Contents/Resources/electron.icns")).toMatch(
-    /^-s format png -z 824 824 --padToHeightWidth 1024 1024 icon\.svg --out /,
-  );
+  const drawn = await read("Contents/Resources/electron.icns");
+  expect(
+    drawn.replaceAll(/icon\.svg --out .*\/(.*)\.png/g, "$1").split("\n"),
+  ).toEqual([
+    "-s format png -z 103 103 --padToHeightWidth 128 128 icon_128x128",
+    "-s format png -z 206 206 --padToHeightWidth 256 256 icon_128x128@2x",
+    "-s format png -z 206 206 --padToHeightWidth 256 256 icon_256x256",
+    "-s format png -z 412 412 --padToHeightWidth 512 512 icon_256x256@2x",
+    "-s format png -z 412 412 --padToHeightWidth 512 512 icon_512x512",
+    "-s format png -z 824 824 --padToHeightWidth 1024 1024 icon_512x512@2x",
+    "",
+  ]);
   expect(await read("Contents/signed")).toMatch(/^--force --sign - /);
   expect(await readlink(join(bundle, "Contents/Current"))).toBe(
     "MacOS/Electron",
@@ -163,5 +172,5 @@ test("no program runs without a time limit", () => {
   const limits = vi
     .mocked(execFileSync)
     .mock.calls.map(([, , options]) => options?.timeout);
-  expect(limits).toEqual([60_000, 60_000, 60_000, 60_000, 60_000]);
+  expect(limits).toEqual(Array(10).fill(60_000));
 });
