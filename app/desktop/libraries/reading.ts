@@ -1,58 +1,72 @@
 import { readdir, realpath } from "node:fs/promises";
-import { parse } from "smol-toml";
+import { parse, type TomlError } from "smol-toml";
 import { z } from "zod";
 import { Failure, isMissing } from "../failure.ts";
-import { readBytes } from "../files/read.ts";
+import { LARGEST_OPENED_BYTES, readBytes } from "../files/read.ts";
 
-/** Gives `undefined` for a missing file. Bytes that aren't UTF-8 become U+FFFD. */
-export async function readText(path: string): Promise<string | undefined> {
-  const read = await readBytes(path);
-  if (read.kind === "deleted") return undefined;
-  if (read.kind === "too-large") {
+/** TOML takes the parser several times as long as a list of files. */
+const LARGEST_TOML_BYTES = 10_000_000;
+const MOST_BYTES_IN_ALL = 50_000_000;
+
+/** The longest path that macOS opens. */
+export const LONGEST_PATH = 1_024;
+
+/**
+ * Reads the files of one request, up to a limit in all: what is in them is
+ * read on the main process, which does nothing else meanwhile.
+ */
+export class Reader {
+  #left = MOST_BYTES_IN_ALL;
+
+  /** Gives `undefined` for a missing file. Bytes that aren't UTF-8 become U+FFFD. */
+  async text(
+    path: string,
+    largest = LARGEST_OPENED_BYTES,
+  ): Promise<string | undefined> {
+    const read = await readBytes(path, Math.min(this.#left, largest));
+    if (read.kind === "deleted") return undefined;
+    if (read.kind !== "bytes") {
+      throw new Failure({
+        category: "validation",
+        message:
+          read.kind === "not-a-file"
+            ? `${path} isn't a file. Put a file in its place, or remove it.`
+            : tooLarge(path, read.bytes, largest),
+      });
+    }
+    this.#left -= read.bytes.length;
+    return new TextDecoder().decode(read.bytes);
+  }
+
+  async toml<T>(path: string, schema: z.ZodType<T>): Promise<T | undefined> {
+    const text = await this.text(path, LARGEST_TOML_BYTES);
+    if (text === undefined) return undefined;
+    const read = tomlText.pipe(schema).safeParse(text);
+    if (read.success) return read.data;
+    const issue = read.error.issues[0] as z.core.$ZodIssue;
+    const place = issue.path.slice(0, 1).map((name) => `${String(name)}: `);
     throw new Failure({
       category: "validation",
-      message: `${path} has ${read.bytes} bytes, more than the 20 MB the app reads. Make it smaller, or put back the file its tool writes.`,
+      message: `${path} can't be read: ${place}${issue.message}. Correct the file.`,
     });
   }
-  return new TextDecoder().decode(read.bytes);
 }
 
-/** A file in one of the formats that hold data, with what mends a broken one. */
-interface DataFile<T> {
-  path: string;
-  parse: (text: string) => unknown;
-  schema: z.ZodType<T>;
-  fix: string;
+function tooLarge(path: string, bytes: number, largest: number): string {
+  return bytes > largest
+    ? `${path} has ${bytes} bytes, more than the ${largest / 1_000_000} MB the app reads. Make it smaller, or put back the file its tool writes.`
+    : `The files that describe the libraries are over the 50 MB the app reads in all, at ${path}. Take packages that the project doesn't need out of its environment.`;
 }
 
-export function readToml<T>(
-  path: string,
-  schema: z.ZodType<T>,
-): Promise<T | undefined> {
-  return readData({ path, parse, schema, fix: "Correct the file." });
-}
-
-export async function readData<T>(file: DataFile<T>): Promise<T | undefined> {
-  const text = await readText(file.path);
-  if (text === undefined) return undefined;
-  const read = z
-    .string()
-    .transform((held, context): unknown => {
-      try {
-        return file.parse(held);
-      } catch (error) {
-        context.addIssue(String(error));
-        return z.NEVER;
-      }
-    })
-    .pipe(file.schema)
-    .safeParse(text);
-  if (read.success) return read.data;
-  throw new Failure({
-    category: "validation",
-    message: `${file.path} can't be read:\n${z.prettifyError(read.error)}\n${file.fix}`,
-  });
-}
+/** The parser's own message quotes the file, which can hold a secret. */
+const tomlText = z.string().transform((text, context): unknown => {
+  try {
+    return parse(text);
+  } catch (error) {
+    context.addIssue(`line ${(error as TomlError).line} isn't valid TOML`);
+    return z.NEVER;
+  }
+});
 
 /** The names in a folder, in no order; none if it's missing. */
 export async function namesIn(folder: string): Promise<string[]> {

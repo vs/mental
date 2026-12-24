@@ -1,6 +1,6 @@
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
-import { canonicalPath, namesIn, readText, readToml } from "./reading.ts";
+import { canonicalPath, namesIn, type Reader } from "./reading.ts";
 
 const requirements = z.array(z.string()).default([]);
 
@@ -53,6 +53,7 @@ const lockFile = z.object({
     .default([]),
 });
 
+type Pyproject = z.infer<typeof pyprojectFile>;
 type Lock = z.infer<typeof lockFile>;
 type Locked = Lock["package"][number];
 
@@ -77,20 +78,24 @@ interface Environment {
   standardLibrary: string | undefined;
 }
 
-export async function pythonProject(folder: string): Promise<PythonProject> {
-  const { root, lock } = await rootOf(folder);
+export async function pythonProject(
+  folder: string,
+  reader: Reader,
+): Promise<PythonProject> {
+  const pyproject = await readPyproject(folder, reader);
+  const { root, lock } = await rootOf(folder, pyproject, reader);
   const own = lock && lockedAt(folder, root, lock);
   return {
     folder,
     root,
-    direct: own ? lockedNames(own) : await declaredNames(folder),
+    direct: own ? lockedNames(own) : declaredNames(pyproject),
     localPaths: new Map(
       lock?.package.flatMap((each) => {
         const local = localFolder(each, root);
         return local === undefined ? [] : [[each.name, local]];
       }),
     ),
-    environment: await environmentIn(join(root, ".venv")),
+    environment: await environmentIn(join(root, ".venv"), reader),
   };
 }
 
@@ -98,23 +103,29 @@ export async function pythonProject(folder: string): Promise<PythonProject> {
  * The nearest folder that has a uv workspace, if its `uv.lock` has the folder
  * as a member. uv locks every member, so the members' patterns aren't needed.
  */
-async function rootOf(folder: string) {
-  const alone = async () => ({ root: folder, lock: await readLock(folder) });
+async function rootOf(
+  folder: string,
+  pyproject: Pyproject | undefined,
+  reader: Reader,
+) {
+  const lockIn = (root: string) => reader.toml(join(root, "uv.lock"), lockFile);
+  const alone = async () => ({ root: folder, lock: await lockIn(folder) });
   let root = folder;
-  while (!(await readPyproject(root))?.tool?.uv?.workspace) {
+  let around = pyproject;
+  while (!around?.tool?.uv?.workspace) {
     if (root === dirname(root)) return alone();
     root = dirname(root);
+    around = await readPyproject(root, reader);
   }
-  const lock = await readLock(root);
+  const lock = await lockIn(root);
   return lock && lockedAt(folder, root, lock) ? { root, lock } : alone();
 }
 
-function readPyproject(folder: string) {
-  return readToml(join(folder, "pyproject.toml"), pyprojectFile);
-}
-
-function readLock(root: string): Promise<Lock | undefined> {
-  return readToml(join(root, "uv.lock"), lockFile);
+function readPyproject(
+  folder: string,
+  reader: Reader,
+): Promise<Pyproject | undefined> {
+  return reader.toml(join(folder, "pyproject.toml"), pyprojectFile);
 }
 
 function lockedAt(folder: string, root: string, lock: Lock) {
@@ -136,22 +147,27 @@ function lockedNames(own: Locked): string[] {
     .map(({ name }) => name);
 }
 
-async function declaredNames(folder: string): Promise<string[]> {
-  const file = await readPyproject(folder);
-  if (!file) return [];
+function declaredNames(file: Pyproject | undefined): string[] {
   return [
-    file.project?.dependencies ?? [],
-    ...Object.values(file.project?.["optional-dependencies"] ?? {}),
-    ...Object.values(file["dependency-groups"]),
-    file.tool?.uv?.["dev-dependencies"] ?? [],
+    file?.project?.dependencies ?? [],
+    ...Object.values(file?.project?.["optional-dependencies"] ?? {}),
+    ...Object.values(file?.["dependency-groups"] ?? {}),
+    file?.tool?.uv?.["dev-dependencies"] ?? [],
   ]
     .flat()
     .filter((each) => typeof each === "string")
-    .map((written) => written.trim().replace(/[^\w.-].*/s, ""));
+    .map(requiredName);
 }
 
-async function environmentIn(venv: string): Promise<Environment | undefined> {
-  const config = await readText(join(venv, "pyvenv.cfg"));
+function requiredName(written: string): string {
+  return written.trim().replace(/[^\w.-].*/s, "");
+}
+
+async function environmentIn(
+  venv: string,
+  reader: Reader,
+): Promise<Environment | undefined> {
+  const config = await reader.text(join(venv, "pyvenv.cfg"));
   const python = (await namesIn(join(venv, "lib")))
     .filter((name) => /^python3\.\d+t?$/.test(name))
     .sort((one, other) => one.localeCompare(other, "en", { numeric: true }))

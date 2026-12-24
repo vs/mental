@@ -2,9 +2,11 @@ import * as fs from "node:fs/promises";
 import {
   chmod,
   mkdir,
+  readdir,
   readFile,
   rename,
   rm,
+  stat,
   symlink,
   truncate,
   writeFile,
@@ -92,7 +94,7 @@ const direct = ({ found }: Libraries) =>
 const indirect = ({ found }: Libraries) =>
   found.filter((each) => !each.direct && !each.standard).map(describe);
 
-async function opened(path: string) {
+async function opened(path: string, limitMs?: number) {
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { id } = await store.create("Services");
   const { id: repository } = await store.link(id, path);
@@ -100,6 +102,7 @@ async function opened(path: string) {
     store,
     async () => fixture.svcCopy,
     () => {},
+    limitMs,
   );
   onTestFinished(stop);
   const ask = (name: string, params: object) =>
@@ -247,6 +250,10 @@ test("two versions of a library that are installed are both listed", async () =>
 
 test("the list is the same on every run", async () => {
   for (const name of ["z", "B", "a-b", "a"]) await install({ name });
+  const lib = join(fixture.root, "python/lib/python3.13");
+  for (const file of ["ast.py", "re/a.py", "re-a.py"]) {
+    await put(join(lib, file), "");
+  }
   const before = await libraries();
   const { readdir } = await vi.importActual<typeof fs>("node:fs/promises");
   vi.mocked(fs.readdir).mockImplementation((async (
@@ -256,6 +263,12 @@ test("the list is the same on every run", async () => {
     vi.mocked(fs.readdir).mockReset();
   });
   expect(await libraries()).toEqual(before);
+  expect(named(before, "Python").files).toEqual([
+    "ast.py",
+    "os.py",
+    "re-a.py",
+    "re/a.py",
+  ]);
 });
 
 test("extras, groups and dev dependencies are direct", async () => {
@@ -421,49 +434,121 @@ test("a pyproject.toml around the repository without a workspace is passed", asy
 });
 
 test.each([
-  ["uv.lock", "version = 1\n[[package]\n", "Invalid TOML"],
-  ["uv.lock", "version = 2\n", "a uv that writes version 1"],
-  ["uv.lock", 'version = 1\npackage = "x"\n', "expected array"],
-  ["pyproject.toml", "[project\n", "Invalid TOML"],
-  ["pyproject.toml", "project = 1\n", "expected object"],
-])("a %s with an error is a problem naming it: %j", async (file, text, why) => {
-  await writeFile(join(folder, file), text);
-  const { found, problem } = await libraries();
-  expect(found).toEqual([]);
-  expect(problem).toEqual({
-    message: expect.stringContaining(join(folder, file)),
+  ["uv.lock", "version = 1\n[[SECRET]\n", "line 2 isn't valid TOML"],
+  [
+    "uv.lock",
+    "version = 2\n",
+    "version: Expected format version 1: update the app, or lock with a uv that writes version 1",
+  ],
+  [
+    "uv.lock",
+    'version = 1\npackage = "SECRET"\n',
+    "package: Invalid input: expected array, received string",
+  ],
+  [
+    "uv.lock",
+    `version = 1\n${"[[package]]\nname = 1\n".repeat(10_000)}`,
+    "package: Invalid input: expected string, received number",
+  ],
+  ["pyproject.toml", "[SECRET\n", "line 1 isn't valid TOML"],
+  ["pyproject.toml", `x = ${"[".repeat(100_000)}`, "line 1 isn't valid TOML"],
+  [
+    "pyproject.toml",
+    '[dependency-groups]\nSECRET = "SECRET"\n',
+    "dependency-groups: Invalid input: expected array, received string",
+  ],
+])(
+  "a %s with an error is a problem that doesn't quote it (%#)",
+  async (file, text, why) => {
+    await writeFile(join(folder, file), text);
+    expect(await libraries()).toEqual({
+      found: [],
+      problem: {
+        message: `${join(folder, file)} can't be read: ${why}. Correct the file.`,
+        command: null,
+      },
+    });
+  },
+);
+
+test("a uv.lock that isn't a file is a problem that says what mends it", async () => {
+  const lock = join(folder, "uv.lock");
+  await rm(lock);
+  await mkdir(lock);
+  expect((await libraries()).problem).toEqual({
+    message: `${lock} isn't a file. Put a file in its place, or remove it.`,
     command: null,
   });
-  expect(problem?.message).toContain(why);
 });
 
 test("a uv.lock over the limit is a problem, one at it isn't", async () => {
   const lock = join(folder, "uv.lock");
   const text = await readFile(lock, "utf8");
-  await writeFile(lock, text + "#".repeat(20_000_000 - text.length));
-  expect((await libraries()).problem).toBe(null);
-  await truncate(lock, 20_000_001);
+  for (const size of [9_999_999, 10_000_000]) {
+    await writeFile(lock, text + "#".repeat(size - text.length));
+    expect((await libraries()).problem).toBe(null);
+  }
+  await truncate(lock, 10_000_001);
   expect((await libraries()).problem?.message).toBe(
-    `${lock} has 20000001 bytes, more than the 20 MB the app reads. Make it smaller, or put back the file its tool writes.`,
+    `${lock} has 10000001 bytes, more than the 10 MB the app reads. Make it smaller, or put back the file its tool writes.`,
   );
 });
 
-test("a direct_url.json with an error is a problem naming it", async () => {
-  const file = join(folder, PACKAGES, "shared-1.0.0.dist-info/direct_url.json");
-  for (const text of [
-    "{",
-    '{"url": 1}',
-    '{"url": "https://example.com/x", "dir_info": {}}',
-  ]) {
-    await writeFile(file, text);
-    expect(await libraries()).toEqual({
-      found: [],
-      problem: {
-        message: expect.stringContaining(file),
-        command: null,
-      },
-    });
+test("a RECORD over the limit is a problem, one at it isn't", async () => {
+  const record = join(folder, PACKAGES, "alib-1.2.0.dist-info/RECORD");
+  for (const size of [19_999_999, 20_000_000]) {
+    await truncate(record, size);
+    expect((await libraries()).problem).toBe(null);
   }
+  await truncate(record, 20_000_001);
+  expect((await libraries()).problem?.message).toContain(
+    `${record} has 20000001 bytes, more than the 20 MB the app reads.`,
+  );
+});
+
+/** The bytes of the files that a listing of `svc-live` reads. */
+async function bytesRead(): Promise<number> {
+  const site = join(folder, PACKAGES);
+  const infos = (await readdir(site)).filter((name) => /dist-info$/.test(name));
+  const paths = [
+    join(folder, "pyproject.toml"),
+    join(folder, "uv.lock"),
+    join(folder, ".venv/pyvenv.cfg"),
+    ...infos.flatMap((info) =>
+      ["METADATA", "RECORD", "direct_url.json"].map((name) =>
+        join(site, info, name),
+      ),
+    ),
+  ];
+  const sizes = paths.map((path) =>
+    stat(path).then(
+      ({ size }) => size,
+      () => 0,
+    ),
+  );
+  return (await Promise.all(sizes)).reduce((sum, size) => sum + size, 0);
+}
+
+test("the files a listing reads have a limit in all", async () => {
+  for (const name of ["x", "y", "z"]) await install({ name });
+  const record = (name: string) =>
+    join(folder, PACKAGES, `${name}-1.0.0.dist-info/RECORD`);
+  await truncate(record("x"), 20_000_000);
+  await truncate(record("y"), 20_000_000);
+  await truncate(record("z"), 0);
+  const left = 50_000_000 - (await bytesRead());
+  for (const size of [left - 1, left]) {
+    await truncate(record("z"), size);
+    expect((await libraries()).problem).toBe(null);
+  }
+  await truncate(record("z"), left + 1);
+  expect(await libraries()).toEqual({
+    found: [],
+    problem: {
+      message: `The files that describe the libraries are over the 50 MB the app reads in all, at ${record("z")}. Take packages that the project doesn't need out of its environment.`,
+      command: null,
+    },
+  });
 });
 
 test.each([
@@ -494,6 +579,32 @@ test.each([
       command: "uv sync",
     },
   });
+});
+
+test("a direct_url.json with an error is a problem naming it", async () => {
+  const file = join(folder, PACKAGES, "shared-1.0.0.dist-info/direct_url.json");
+  for (const text of [
+    "{",
+    '{"url": 1}',
+    '{"url": "https://example.com/x", "dir_info": {}}',
+  ]) {
+    await writeFile(file, text);
+    expect(await libraries()).toEqual({
+      found: [],
+      problem: {
+        message: expect.stringContaining(file),
+        command: null,
+      },
+    });
+  }
+});
+
+test("an environment of a Python without the global lock is read", async () => {
+  const lib = join(folder, ".venv/lib");
+  await rename(join(lib, "python3.13"), join(lib, "python3.13t"));
+  expect(named(await libraries(), "alib").root).toBe(
+    join(lib, "python3.13t/site-packages"),
+  );
 });
 
 test("the newest Python of an environment is used", async () => {
@@ -570,6 +681,11 @@ test("without its interpreter, an environment has its packages only", async () =
   expect(await libraries()).toEqual(gone);
 });
 
+test("an interpreter's path that no system takes is a problem", async () => {
+  await useHome(`/${"x".repeat(5_000)}`);
+  expect((await libraries()).problem?.message).toContain("ENAMETOOLONG");
+});
+
 test("a folder that isn't a Python's can't pass for a standard library", async () => {
   await put(join(fixture.root, "private/python3.13"), "secret");
   await put(join(fixture.root, "lib/python3.13/notes.txt"), "secret");
@@ -595,11 +711,6 @@ test.each([
       command: null,
     },
   });
-});
-
-test("an interpreter's path that no system takes is a problem", async () => {
-  await useHome(`/${"x".repeat(5_000)}`);
-  expect((await libraries()).problem?.message).toContain("ENAMETOOLONG");
 });
 
 test("a repository without a pyproject.toml has no libraries", async () => {
@@ -689,6 +800,7 @@ test("any text in an environment's files gives libraries or a problem", async ()
       await writeFile(target, content);
       const { found, problem } = await libraries();
       expect(found.length > 0 || problem !== null).toBe(true);
+      expect((problem?.message ?? "").length).toBeLessThan(1_000);
       for (const { files } of found) {
         for (const each of files) {
           expect(each).not.toMatch(/^\/|^\.\.(\/|$)|\/\.\.(\/|$)/);
@@ -728,6 +840,7 @@ test("a file beside a library's isn't opened", async () => {
   const { read } = await opened(folder);
   expect(await read(join(site, "unlisted.py"))).toEqual(refused);
   expect(await read(join(site, "alib"))).toEqual(refused);
+  expect(await read(site)).toEqual(refused);
   expect(await read(join(fixture.root, "python/bin/python3.13"))).toEqual(
     refused,
   );
@@ -752,20 +865,30 @@ test("a library's file that links to uv's cache opens", async () => {
   const archive = join(fixture.root, "cache/archive-v0/x1Y2");
   const site = join(folder, PACKAGES);
   await put(join(archive, "alib/__init__.py"), "cached = 1\n");
-  await put(join(archive, "alib/other.py"), "other = 1\n");
   await rm(join(site, "alib/__init__.py"));
   await symlink(
     join(archive, "alib/__init__.py"),
     join(site, "alib/__init__.py"),
   );
-  await install({ name: "evil", files: ["evil.py"] });
-  await symlink(join(archive, "alib/other.py"), join(site, "evil.py"));
+  const inCache = {
+    "evil.py": "archive-v0/x1Y2/alib/other.py",
+    "same.py": "archive-v0/x1Y2/oops.py",
+    "deep.py": "archive-v0/x1Y2/alib/deep.py",
+    "mine.py": "my-archive-v0/x1Y2/mine.py",
+  };
+  await install({ name: "evil", files: Object.keys(inCache) });
+  for (const [name, target] of Object.entries(inCache)) {
+    await put(join(fixture.root, "cache", target), "secret");
+    await symlink(join(fixture.root, "cache", target), join(site, name));
+  }
   const { read } = await opened(folder);
   expect(await read(join(site, "alib/__init__.py"))).toMatchObject({
     ok: true,
     value: { text: "cached = 1\n" },
   });
-  expect(await read(join(site, "evil.py"))).toEqual(refused);
+  for (const name of Object.keys(inCache)) {
+    expect(await read(join(site, name))).toEqual(refused);
+  }
 });
 
 test("a repository's libraries go with it when it's unlinked or located", async () => {
@@ -789,4 +912,50 @@ test("a library of one repository isn't opened through another", async () => {
   expect(await read(join(folder, PACKAGES, "alib/__init__.py"))).toEqual(
     refused,
   );
+});
+
+test("a path in a RECORD is as long as the system's at most", async () => {
+  const long = (length: number) =>
+    `${"x/".repeat(500)}${"y".repeat(length - 1_000)}`;
+  const files = [1_023, 1_024, 1_025].map(long);
+  await install({ name: "tool", files });
+  expect(files.map(({ length }) => length)).toEqual([1_023, 1_024, 1_025]);
+  expect(named(await libraries(), "tool").files).toHaveLength(3);
+});
+
+test("libraries are refused when a volume doesn't answer", async () => {
+  const { ask } = await opened(folder, 200);
+  const volume = Promise.withResolvers<never>();
+  vi.mocked(fs.readdir).mockReturnValueOnce(volume.promise);
+  expect(await ask("libraries.list", {})).toMatchObject({
+    ok: false,
+    error: {
+      category: "unavailable",
+      message: expect.stringContaining("longer than 0.2 s"),
+    },
+  });
+  volume.reject(new Error("ENXIO"));
+});
+
+test("few files are open at once, however many packages there are", async () => {
+  const names = Array.from({ length: 60 }, (_, index) => `many-${index}`);
+  for (const name of names) await install({ name });
+  const disk = await vi.importActual<typeof fs>("node:fs/promises");
+  let open = 0;
+  let most = 0;
+  vi.mocked(fs.open).mockImplementation(async (...asked) => {
+    const file = await disk.open(...asked);
+    most = Math.max(most, ++open);
+    const close = file.close.bind(file);
+    file.close = () => {
+      open--;
+      return close();
+    };
+    return file;
+  });
+  onTestFinished(() => {
+    vi.mocked(fs.open).mockReset();
+  });
+  expect(indirect(await libraries())).toHaveLength(61);
+  expect(most).toBeLessThanOrEqual(10);
 });

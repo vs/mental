@@ -3,25 +3,34 @@ import { join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { Libraries, Library } from "../../host/contract.ts";
+import { Failure } from "../failure.ts";
 import { type PythonProject, pythonProject } from "./python-project.ts";
-import { namesIn, readData, readText, unlessMissing } from "./reading.ts";
-
-/** Each has a few files to read, and an app can't hold many open at once. */
-const PACKAGES_AT_ONCE = 50;
+import { LONGEST_PATH, namesIn, Reader, unlessMissing } from "./reading.ts";
 
 /** Gives the folder that a library was installed from, if it was from one. */
 const directUrl = z
-  .object({
-    url: z.string(),
-    dir_info: z.object({}).optional(),
-    subdirectory: z.string().default(""),
+  .string()
+  .transform((text, context): unknown => {
+    try {
+      return JSON.parse(text);
+    } catch {
+      context.addIssue("Expected JSON");
+      return z.NEVER;
+    }
   })
+  .pipe(
+    z.object({
+      url: z.string(),
+      dir_info: z.object({}).optional(),
+      subdirectory: z.string().default(""),
+    }),
+  )
   .transform(({ url, dir_info, subdirectory }, context) => {
     if (!dir_info) return undefined;
     try {
       return resolve(fileURLToPath(url), subdirectory);
-    } catch (error) {
-      context.addIssue(String(error));
+    } catch {
+      context.addIssue("Expected the URL of a folder");
       return z.NEVER;
     }
   });
@@ -37,7 +46,8 @@ interface Installed {
 }
 
 export async function pythonLibraries(folder: string): Promise<Libraries> {
-  const project = await pythonProject(folder);
+  const reader = new Reader();
+  const project = await pythonProject(folder, reader);
   const { root, environment } = project;
   const venv = join(root, ".venv");
   if (!environment) {
@@ -50,11 +60,8 @@ export async function pythonLibraries(folder: string): Promise<Libraries> {
     };
   }
   const { sitePackages, version, standardLibrary } = environment;
-  const found = await listed(
-    await installedIn(sitePackages),
-    project,
-    sitePackages,
-  );
+  const installed = await installedIn(sitePackages, reader);
+  const found = await listed(installed, project, sitePackages);
   if (!standardLibrary) {
     return {
       found,
@@ -107,43 +114,51 @@ async function listed(
     .map(([, library]) => library);
 }
 
-async function installedIn(sitePackages: string): Promise<Installed[]> {
-  const infos = (await namesIn(sitePackages))
-    .filter((name) => name.endsWith(".dist-info"))
-    .sort();
-  const installed: (Installed | undefined)[] = [];
-  for (let start = 0; start < infos.length; start += PACKAGES_AT_ONCE) {
-    const group = infos.slice(start, start + PACKAGES_AT_ONCE);
-    installed.push(
-      ...(await Promise.all(
-        group.map((info) => installedAt(sitePackages, info)),
-      )),
-    );
+async function installedIn(
+  sitePackages: string,
+  reader: Reader,
+): Promise<Installed[]> {
+  const installed: Installed[] = [];
+  for (const info of await infosIn(sitePackages)) {
+    const each = await installedAt(sitePackages, info, reader);
+    if (each) installed.push(each);
   }
-  return installed.filter((each) => each !== undefined);
+  return installed;
+}
+
+async function infosIn(sitePackages: string): Promise<string[]> {
+  const names = await namesIn(sitePackages);
+  return names.filter((name) => name.endsWith(".dist-info")).sort();
 }
 
 /** A folder whose METADATA names no package is what an uninstall left. */
 async function installedAt(
   sitePackages: string,
   info: string,
+  reader: Reader,
 ): Promise<Installed | undefined> {
   const folder = join(sitePackages, info);
-  const [metadata = "", record = "", localPath] = await Promise.all([
-    readText(join(folder, "METADATA")),
-    readText(join(folder, "RECORD")),
-    readData({
-      path: join(folder, "direct_url.json"),
-      parse: JSON.parse,
-      schema: directUrl,
-      fix: "Run uv sync --reinstall to write it again.",
-    }),
-  ]);
+  const metadata = (await reader.text(join(folder, "METADATA"))) ?? "";
   const name = header(metadata, "Name");
   const version = header(metadata, "Version");
   if (!/^[\w.-]+$/.test(name) || !/^[^\s/]+$/.test(version)) return undefined;
-  const files = new Set([`${info}/METADATA`, ...recordedFiles(record)]);
-  return { name, version, files: [...files].sort(), localPath };
+  const record = (await reader.text(join(folder, "RECORD"))) ?? "";
+  const urlFile = join(folder, "direct_url.json");
+  const url = directUrl.optional().safeParse(await reader.text(urlFile));
+  if (!url.success) {
+    throw new Failure({
+      category: "validation",
+      message: `${urlFile} is broken. Run uv sync --reinstall to write it again.`,
+    });
+  }
+  return {
+    name,
+    version,
+    files: [`${info}/METADATA`, ...recordedFiles(record)]
+      .sort()
+      .filter((file, index, files) => file !== files[index - 1]),
+    localPath: url.data,
+  };
 }
 
 function header(metadata: string, name: string): string {
@@ -159,7 +174,9 @@ function header(metadata: string, name: string): string {
 function recordedFiles(record: string): string[] {
   return record
     .split("\n")
-    .map((line) => normalize(firstField(line)))
+    .map(firstField)
+    .filter((path) => path.length <= LONGEST_PATH)
+    .map(normalize)
     .filter(
       (path) => !/^(\/|\.$|\.\.\/|\.\.$)|\/$/.test(path) && !isCompiled(path),
     );
