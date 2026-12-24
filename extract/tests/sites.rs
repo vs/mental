@@ -542,6 +542,255 @@ fn a_file_no_longer_on_disk_is_checked_as_it_was_read() {
     );
 }
 
+const LIB: &str = "class Greeter:\n    def hi(self): ...\n\ndef greet(name): ...\n";
+const USES_LIB: &str =
+    "from lib_x import Greeter, greet\n\nclass Loud(Greeter): ...\n\ngreet('x')\nGreeter().hi()\n";
+const RECORD_X: (&str, &str) = ("lib_x-0.1.0.dist-info/RECORD", "lib_x.pth,,\n");
+
+/// The unit `app`, whose root is the folder `dir` of a repository in `temp`
+/// that holds `files`. The unit pins `pins`, and its environment, the
+/// repository's `.venv`, holds `installed` in its `site-packages`, where
+/// `{repo}` stands for the repository's path. The files of `packages/lib`, a
+/// workspace member, are no files of the unit.
+fn app(
+    temp: &tempfile::TempDir,
+    dir: &str,
+    files: &[(&str, &str)],
+    pins: &[&str],
+    installed: &[(&str, &str)],
+) -> Project {
+    let repo = temp
+        .path()
+        .canonicalize()
+        .expect("the directory is writable")
+        .join("repo");
+    let put = |path: PathBuf, text: &str| {
+        fs::create_dir_all(path.parent().expect("every file is in the repository"))
+            .expect("the directory is writable");
+        fs::write(
+            path,
+            text.replace("{repo}", repo.to_str().expect("the path is UTF-8")),
+        )
+        .expect("the directory is writable");
+    };
+    for (path, text) in files {
+        put(repo.join(path), text);
+    }
+    let environment = repo.join(".venv");
+    put(environment.join("pyvenv.cfg"), "home = /usr/bin\n");
+    for (path, text) in installed {
+        put(environment.join(SITE_PACKAGES).join(path), text);
+    }
+    let unit = unit("app", ".", environment.to_str().expect("the path is UTF-8"));
+    Project {
+        dir: repo.join(dir),
+        pins: pins
+            .iter()
+            .map(|name| Pin {
+                id: Id::parse(&format!("{}/pin:{name}", unit.id)).expect("the name is a slug"),
+                package: (*name).to_owned(),
+                version: "0.1.0".to_owned(),
+                origin: Origin::Path((*name).to_owned()),
+                source: Source::Extractor,
+            })
+            .collect(),
+        unit,
+        left_out: Vec::new(),
+        records: records(&environment),
+        files: files
+            .iter()
+            .map(|(path, text)| (Path::new(path), text))
+            .filter(|(path, _)| {
+                !path.starts_with("packages/lib")
+                    && path.extension().is_some_and(|extension| extension == "py")
+            })
+            .filter_map(|(path, text)| {
+                let path = path.strip_prefix(dir).ok()?;
+                Some((
+                    path.to_str().expect("the path is UTF-8").to_owned(),
+                    (*text).to_owned(),
+                ))
+            })
+            .collect(),
+    }
+}
+
+/// The outcome of each site of `app.py` in the project [`app`] makes, the
+/// same when the project is reached through a symbolic link.
+#[track_caller]
+fn outcomes_of_app(
+    dir: &str,
+    files: &[(&str, &str)],
+    pins: &[&str],
+    installed: &[(&str, &str)],
+) -> Vec<String> {
+    let temp = tempfile::tempdir().expect("the directory is writable");
+    let mut project = app(&temp, dir, files, pins, installed);
+    let outcomes = |project: &Project| -> Vec<String> {
+        let (sites, _) = build(project).expect("the project resolves");
+        sites
+            .sites
+            .iter()
+            .zip(&sites.anchors)
+            .filter(|(_, anchor)| anchor.path == "app.py")
+            .map(|(site, _)| written(&site.outcome))
+            .collect()
+    };
+    let direct = outcomes(&project);
+    #[cfg(unix)]
+    {
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(temp.path().join("repo"), &link)
+            .expect("the directory is writable");
+        project.dir = link.join(dir);
+        assert_eq!(outcomes(&project), direct, "through a symbolic link");
+    }
+    direct
+}
+
+/// What `USES_LIB` names when `lib_x` is the pin `lib-x`.
+const PINNED: [&str; 6] = [
+    "external:lib-x:lib_x:Greeter",
+    "external:lib-x:lib_x:greet",
+    "external:lib-x:lib_x:Greeter",
+    "external:lib-x:lib_x:greet",
+    "external:lib-x:lib_x:Greeter",
+    "external:lib-x:lib_x:Greeter.hi",
+];
+
+#[test]
+fn a_dependency_installed_as_a_copy_or_editable_resolves_alike() {
+    let app = ("app/app.py", USES_LIB);
+    let copy = [
+        ("lib_x-0.1.0.dist-info/RECORD", "lib_x/__init__.py,,\n"),
+        ("lib_x/__init__.py", LIB),
+    ];
+    assert_eq!(outcomes_of_app("app", &[app], &["lib-x"], &copy), PINNED);
+    let sibling = [app, ("lib/src/lib_x/__init__.py", LIB)];
+    for pth in [
+        "{repo}/lib/src",
+        "# a comment\n\nimport sys\nimport\tos\n{repo}/gone\n../../../../lib/src \n",
+    ] {
+        let editable = [RECORD_X, ("lib_x.pth", pth)];
+        assert_eq!(
+            outcomes_of_app("app", &sibling, &["lib-x"], &editable),
+            PINNED,
+            "{pth}"
+        );
+    }
+}
+
+/// A root project whose root is its own folder holds its members' files, so
+/// a member is under a root of the unit and is still a package of its own.
+#[test]
+fn a_workspace_member_under_the_root_projects_folder_is_its_pin() {
+    let files = [
+        ("app.py", USES_LIB),
+        ("packages/lib/src/lib_x/__init__.py", LIB),
+    ];
+    let installed = [
+        ("app-0.1.0.dist-info/RECORD", "app.pth,,\n"),
+        ("app.pth", "{repo}"),
+        RECORD_X,
+        ("lib_x.pth", "{repo}/packages/lib/src"),
+    ];
+    assert_eq!(outcomes_of_app("", &files, &["lib-x"], &installed), PINNED);
+    assert_eq!(
+        outcomes_of_app("", &files, &[], &installed),
+        ["unresolved:not_found"; 6]
+    );
+}
+
+/// The root project's folder holds every member, and only its own files
+/// are its own; `app` and its stub are the unit's.
+#[test]
+fn a_file_belongs_to_the_innermost_editable_folder_that_holds_it() {
+    let files = [
+        (
+            "packages/app/app.py",
+            "import base\nimport base.deep\nimport lib_x\nimport own\n",
+        ),
+        ("packages/app/own.pyi", ""),
+        ("base/__init__.py", ""),
+        ("base/deep.pyi", ""),
+        ("packages/lib/lib_x.py", LIB),
+    ];
+    let installed = [
+        ("app-0.1.0.dist-info/RECORD", "app.pth,,\n"),
+        ("app.pth", "{repo}/packages/app"),
+        ("base-0.1.0.dist-info/RECORD", "base.pth,,\n"),
+        ("base.pth", "{repo}"),
+        RECORD_X,
+        ("lib_x.pth", "{repo}/packages/lib"),
+    ];
+    assert_eq!(
+        outcomes_of_app("packages/app", &files, &["base"], &installed),
+        [
+            "external:base:base:",
+            "external:base:base.deep:",
+            "unresolved:not_found",
+            "resolved:own:",
+        ]
+    );
+}
+
+/// `mentalc` reads a folder that is no workspace member as the unit's own
+/// source, so what it defines is in the model, by its path when the folder
+/// makes no module name.
+#[test]
+fn an_editable_package_whose_files_the_unit_holds_is_its_own() {
+    for (folder, stub, module) in [
+        ("vendor", None, "vendor.lib_x"),
+        ("vendor", Some(LIB), "vendor.lib_x"),
+        ("third-party", None, "third-party/lib_x/__init__.py"),
+        ("third-party", Some(LIB), "third-party/lib_x/__init__.py"),
+    ] {
+        let source = format!("{folder}/lib_x/__init__.py");
+        let stub_path = format!("{source}i");
+        let mut files = vec![
+            ("app.py", "from lib_x import greet\n"),
+            (source.as_str(), LIB),
+        ];
+        files.extend(stub.map(|text| (stub_path.as_str(), text)));
+        let pth = format!("{{repo}}/{folder}");
+        let installed = [RECORD_X, ("lib_x.pth", pth.as_str())];
+        assert_eq!(
+            outcomes_of_app("", &files, &["lib-x"], &installed),
+            [format!("resolved:{module}:greet")],
+            "{files:?}"
+        );
+    }
+}
+
+/// `RECORD` may name a `.pth` file that is gone, and ty follows one that no
+/// `RECORD` names.
+#[test]
+fn an_editable_folder_no_installed_distribution_names_is_not_found() {
+    let files = [
+        ("app/app.py", "import lib_x\n"),
+        ("lib/lib_x/__init__.py", LIB),
+    ];
+    let installed = [RECORD_X, ("other.pth", "{repo}/lib")];
+    assert_eq!(
+        outcomes_of_app("app", &files, &["lib-x"], &installed),
+        ["unresolved:not_found"]
+    );
+}
+
+/// ty reads the stubs of `lib_x-stubs`, a folder that is no module.
+#[test]
+fn an_editable_file_that_is_no_module_is_not_found() {
+    let files = [
+        ("app/app.py", "from lib_x import greet\n"),
+        ("lib/lib_x-stubs/__init__.pyi", LIB),
+    ];
+    let installed = [RECORD_X, ("lib_x.pth", "{repo}/lib")];
+    assert_eq!(
+        outcomes_of_app("app", &files, &["lib-x"], &installed),
+        ["unresolved:not_found"]
+    );
+}
+
 /// The number of sites of each syntax kind in a file, counted apart from
 /// the extractor: every call that is not a decorator, decorator, imported
 /// name, class base, attribute assigned to and type an `except` names.
