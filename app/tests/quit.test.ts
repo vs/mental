@@ -87,14 +87,20 @@ test("an app that asks the disk again as it quits is waited for again", async ()
 });
 
 test("an app whose disk never answers ends itself after 2 s", async () => {
-  const { app, ended } = quittingApp();
+  const { app, stop, ended } = quittingApp();
   resources.mockReturnValue(["FSReqPromise"]);
+  const stopsAtKill: number[] = [];
+  kill.mockImplementation(() => {
+    stopsAtKill.push(stop.mock.calls.length);
+    return true;
+  });
   app.quit();
   await vi.advanceTimersByTimeAsync(1_900);
   expect(kill).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(200);
   expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
   expect(ended).not.toHaveBeenCalled();
+  expect(stopsAtKill[0]).toBe(2);
 });
 
 test("an app never ends itself while it writes a file", async () => {

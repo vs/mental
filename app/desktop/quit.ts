@@ -28,6 +28,8 @@ export function quitWithoutDisk(
     const start = performance.now();
     while (isBusy()) {
       if (performance.now() - start >= limitMs && !isWriting()) {
+        // Work still going on can have started a program meanwhile.
+        stop();
         process.kill(process.pid, "SIGKILL");
       }
       await new Promise((resolve) => setTimeout(resolve, CHECK_MS));
