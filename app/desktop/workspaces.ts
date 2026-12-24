@@ -43,6 +43,7 @@ export class WorkspaceStore {
   readonly #folder: string;
   readonly #label: string;
   readonly #last: LastWorkspace;
+  #open: string | null = null;
   #lastChange: Promise<unknown> = Promise.resolve();
 
   constructor(dataFolder: string) {
@@ -55,11 +56,11 @@ export class WorkspaceStore {
     const { stored, problems } = await this.#readAll();
     const last = await this.#last.read();
     if (!last.ok) problems.push(last.error);
-    const open = last.ok && stored.find(({ id }) => id === last.value);
+    const open = stored.find(({ id }) => this.isOpen(id));
     stored.sort((one, other) => one.name.localeCompare(other.name, "en"));
     return {
       found: await Promise.all(stored.map(describeWorkspace)),
-      open: open ? open.id : null,
+      open: open?.id ?? null,
       problems,
     };
   }
@@ -97,19 +98,26 @@ export class WorkspaceStore {
     });
   }
 
-  /** Notes the workspace as the one to open when the app starts again. */
+  /** Opens the workspace, and notes it for the next start of the app. */
   open(workspace: string): Promise<void> {
     return this.#afterLastChange(async () => {
       await this.#stored(workspace);
       await this.#last.write(workspace);
+      this.#open = workspace;
     });
   }
 
-  /** The workspace opened last, or `null` if it can't be opened again. */
-  async last(): Promise<string | null> {
+  /** Opens the workspace noted last, and says whether that was possible. */
+  async openLast(): Promise<boolean> {
     const last = await this.#last.read();
-    if (!last.ok || last.value === null) return null;
-    return (await this.#read(last.value)).ok ? last.value : null;
+    if (!last.ok || last.value === null) return false;
+    if (!(await this.#read(last.value)).ok) return false;
+    this.#open = last.value;
+    return true;
+  }
+
+  isOpen(workspace: string): boolean {
+    return workspace === this.#open;
   }
 
   link(workspace: string, folder: string): Promise<Repository> {

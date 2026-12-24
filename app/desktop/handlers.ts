@@ -54,9 +54,8 @@ export function desktopHandlers(
     );
   }
 
-  const workspaces = workspaceParts(store, windows, followed);
   const handlers: Handlers = {
-    ...workspaces.handlers,
+    ...workspaceHandlers(store, windows, followed),
     "files.list": ({ repository }) =>
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
     "files.read": ({ repository, path }) =>
@@ -70,7 +69,8 @@ export function desktopHandlers(
   };
   return {
     handlers,
-    showFirst: workspaces.showFirst,
+    showFirst: async () =>
+      windows.show((await store.openLast()) ? "main" : "manage"),
     stop: () => followed.stopAll(),
   };
 }
@@ -96,40 +96,30 @@ function changeTeller(windows: Windows, followed: Followed) {
   return { changed, changedBy };
 }
 
-function workspaceParts(
+function workspaceHandlers(
   store: WorkspaceStore,
   windows: Windows,
   followed: Followed,
-): {
-  handlers: Pick<Handlers, WorkspaceRequest>;
-  showFirst(): Promise<void>;
-} {
-  let open: string | null = null;
+): Pick<Handlers, WorkspaceRequest> {
   const { changed, changedBy } = changeTeller(windows, followed);
 
-  async function switchTo(workspace: string): Promise<void> {
-    await store.open(workspace);
-    open = workspace;
-    changed();
-  }
-
-  const handlers: Pick<Handlers, WorkspaceRequest> = {
+  return {
     "workspace.list": () => store.list(),
     "workspace.create": ({ name }) => changedBy(store.create(name)),
     "workspace.rename": ({ workspace, name }) =>
       changedBy(store.rename(workspace, name)),
     "workspace.remove": async ({ workspace }) => {
       changed({ unlinked: await store.remove(workspace) });
-      if (workspace !== open) return;
+      if (!store.isOpen(workspace)) return;
       await windows.show("manage");
       windows.close("main");
     },
     "workspace.open": async ({ workspace }) => {
-      await switchTo(workspace);
+      await changedBy(store.open(workspace));
       await windows.show("main");
       windows.close("manage");
     },
-    "workspace.switch": ({ workspace }) => switchTo(workspace),
+    "workspace.switch": ({ workspace }) => changedBy(store.open(workspace)),
     "workspace.manage": ({ repository }) => windows.show("manage", repository),
     "workspace.link": async ({ workspace }) => {
       const folder = await windows.pickFolder();
@@ -148,13 +138,6 @@ function workspaceParts(
     },
     "workspace.trust": ({ repository }) => changedBy(store.trust(repository)),
   };
-
-  async function showFirst(): Promise<void> {
-    open = await store.last();
-    await windows.show(open === null ? "manage" : "main");
-  }
-
-  return { handlers, showFirst };
 }
 
 async function read(

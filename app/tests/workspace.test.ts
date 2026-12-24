@@ -116,6 +116,12 @@ function run() {
   return { windows, shown, handlers, showFirst };
 }
 
+async function openAfterRestart(): Promise<string | null> {
+  const { handlers, showFirst } = run();
+  await showFirst();
+  return (await handlers["workspace.list"]({})).open;
+}
+
 test("F17 opens the last workspace", async () => {
   const first = run();
   await first.showFirst();
@@ -202,6 +208,13 @@ test.each([
     await writeFile(lastFile(), "{");
     await handlers["workspace.remove"]({ workspace: made[removed].id });
     expect(windows).toEqual(new Set(left));
+    const { open, problems } = await handlers["workspace.list"]({});
+    expect(open).toBe(removed === "one" ? null : made.one.id);
+    expect(problems).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining(lastFile()),
+      }),
+    ]);
   },
 );
 
@@ -264,7 +277,9 @@ test.each<[string, (id: string) => Promise<unknown>, string]>([
     expect(problems[0]?.message).toMatch(/Open a workspace/);
 
     await handlers["workspace.open"]({ workspace: id });
-    expect(await store.list()).toEqual({ found, open: id, problems: [] });
+    const list = { found, open: id, problems: [] };
+    expect(await handlers["workspace.list"]({})).toEqual(list);
+    expect(await openAfterRestart()).toBe(id);
   },
 );
 
@@ -287,7 +302,9 @@ test("a folder where the last workspace is noted is said to be moved away", asyn
 
   await rename(lastFile(), join(data, "moved-away"));
   await handlers["workspace.open"]({ workspace: id });
-  expect(await store.list()).toMatchObject({ open: id, problems: [] });
+  const list = { open: id, problems: [] };
+  expect(await handlers["workspace.list"]({})).toMatchObject(list);
+  expect(await openAfterRestart()).toBe(id);
 });
 
 test("a last workspace that is gone opens Manage Workspaces without a word", async () => {
@@ -328,11 +345,13 @@ test("a workspace that can't be noted as the last one stays closed", async () =>
     message: `The app's data folder ${data} can't be written: Error: ENOSPC: injected. ${spaceAdvice}`,
   });
   expect(windows).toEqual(new Set());
-  expect((await store.list()).open).toBe(one.id);
+  expect((await handlers["workspace.list"]({})).open).toBe(one.id);
+  expect(await openAfterRestart()).toBe(one.id);
   await expect(
     handlers["workspace.open"]({ workspace: UNKNOWN_ID }),
   ).rejects.toMatchObject({ category: "not-found" });
-  expect((await store.list()).open).toBe(one.id);
+  expect((await handlers["workspace.list"]({})).open).toBe(one.id);
+  expect(await openAfterRestart()).toBe(one.id);
 });
 
 test("a workspace is renamed in its own file, and keeps the rest", async () => {
@@ -342,7 +361,9 @@ test("a workspace is renamed in its own file, and keeps the rest", async () => {
   await store.open(id);
   const renamed = { id, name: "Play", repositories: [linked] };
   expect(await store.rename(id, "Play")).toEqual(renamed);
-  expect(await new WorkspaceStore(data).list()).toEqual({
+  const { handlers, showFirst } = run();
+  await showFirst();
+  expect(await handlers["workspace.list"]({})).toEqual({
     found: [renamed],
     open: id,
     problems: [],
