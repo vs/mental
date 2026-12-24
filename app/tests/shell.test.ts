@@ -22,6 +22,7 @@ import {
   requests,
 } from "../host/contract.ts";
 import { recorded } from "./support/recorded-host.ts";
+import { untilTold } from "./support/until-told.ts";
 
 const uiFolder = join(import.meta.dirname, "../ui");
 const pageUrl = pathToFileURL(join(uiFolder, "index.html")).href;
@@ -430,15 +431,18 @@ test("the window hears of changes until the program quits", async () => {
   const linked = await given["workspace.link"]({ workspace: id });
   const repository = String(linked?.id);
   await given["files.list"]({ repository });
-  await writeFile(join(folder, "a.py"), "");
-  await vi.waitFor(
-    () =>
-      expect(send).toHaveBeenCalledWith("event", "files.changed", {
-        repository,
-        paths: expect.arrayContaining(["a.py"]),
-      }),
-    { timeout: 5_000 },
-  );
+  const hears = (path: string) => (limit: { timeout: number }) =>
+    vi.waitFor(
+      () =>
+        expect(send).toHaveBeenCalledWith("event", "files.changed", {
+          repository,
+          paths: expect.arrayContaining([path]),
+        }),
+      limit,
+    );
+  await untilTold(() => writeFile(join(folder, "a.py"), ""), hears("a.py"));
+  electron.parts.app.emit("browser-window-focus");
+  await hears("")({ timeout: 2_000 });
 
   const { run } = await import("../desktop/programs.ts");
   const program = run("/bin/sleep", ["60"], { cwd: folder, timeoutMs: 5_000 });
@@ -450,7 +454,7 @@ test("the window hears of changes until the program quits", async () => {
   await writeFile(join(folder, "b.py"), "");
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(send).not.toHaveBeenCalled();
-});
+}, 30_000);
 
 test("a picker that fails leaves no listener on the window", async () => {
   const given = (await runMain(Promise.resolve())) as Handlers;

@@ -4,6 +4,7 @@ import { expect, onTestFinished, test } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
 import { endApp, launchApp, runSecondCopy } from "./support/launch.ts";
+import { untilTold } from "./support/until-told.ts";
 
 test("starts and shows the linked folders", async () => {
   const fixture = await makeFixture();
@@ -67,8 +68,10 @@ test("the page lists, reads and follows files through the bridge", async () => {
   await page.evaluate(() => {
     delete document.body.dataset.heard;
   });
-  await writeFile(join(fixture.shared, "uv.lock"), "changed\n");
-  await page.waitForSelector(`body[data-heard="${repository}"]`);
+  await untilTold(
+    () => writeFile(join(fixture.shared, "uv.lock"), "changed\n"),
+    (limit) => page.waitForSelector(`body[data-heard="${repository}"]`, limit),
+  );
   const read = await page.evaluate(
     (repository) =>
       window.host.request("files.read", { repository, path: "uv.lock" }),

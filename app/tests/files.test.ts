@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import {
-  appendFile,
   chmod,
   lstat,
   mkdir,
@@ -32,13 +31,14 @@ import { dispatch } from "../desktop/dispatch.ts";
 import { Failure } from "../desktop/failure.ts";
 import { readSource } from "../desktop/files/read.ts";
 import { listFiles } from "../desktop/files/tree.ts";
-import { watchRepository } from "../desktop/files/watch.ts";
+import { reportAllAsChanged, watchRepository } from "../desktop/files/watch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { run, userPath } from "../desktop/programs.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { events, type Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { standIn } from "./support/stand-in.ts";
+import { untilTold } from "./support/until-told.ts";
 
 vi.mock("node:fs", { spy: true });
 vi.mock("node:fs/promises", { spy: true });
@@ -517,6 +517,18 @@ async function opened(path: string): Promise<Opened> {
   };
 }
 
+const hears =
+  (sent: Opened["sent"], repository: string, path: string) =>
+  (limit: { timeout: number }) =>
+    vi.waitFor(
+      () =>
+        expect(sent).toContainEqual({
+          event: "files.changed",
+          payload: { repository, paths: expect.arrayContaining([path]) },
+        }),
+      limit,
+    );
+
 test("F13 follows and limits files", async () => {
   for (const [bytes, highlight] of [
     [1_999_999, true],
@@ -558,23 +570,15 @@ test("F13 follows and limits files", async () => {
     value: { kind: "text", text: "one\n", highlight: true },
   });
   sent.length = 0;
-  await appendFile(join(folder, "open.py"), "two\n");
-  await vi.waitFor(
-    () =>
-      expect(sent).toContainEqual({
-        event: "files.changed",
-        payload: {
-          repository,
-          paths: expect.arrayContaining(["open.py"]),
-        },
-      }),
-    { timeout: 5_000 },
+  await untilTold(
+    () => writeFile(join(folder, "open.py"), "one\ntwo\n"),
+    hears(sent, repository, "open.py"),
   );
   expect(await ask("files.read", read)).toEqual({
     ok: true,
     value: { kind: "text", text: "one\ntwo\n", highlight: true },
   });
-}, 10_000);
+}, 30_000);
 
 test("a file too large is refused before its content is loaded", async () => {
   const path = join(folder, "huge");
@@ -677,29 +681,31 @@ function watched(path: string, checkMs?: number) {
     checkMs,
   );
   onTestFinished(stop);
-  const seen = (path: string) =>
-    vi.waitFor(() => expect(calls.flat()).toContain(path), { timeout: 5_000 });
+  const seen = (path: string) => (limit: { timeout: number }) =>
+    vi.waitFor(() => expect(calls.flat()).toContainEqual(path), limit);
   return { calls, ended, stop, seen };
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("new, replaced and deleted files are reported by their paths", async () => {
-  await put("a.py");
+  const toDelete = Array.from({ length: 20 }, (_, number) => `gone-${number}`);
+  await put("a.py", ...toDelete);
   const { calls, seen, ended } = watched(folder);
-  await put("new/deep/b.py");
-  await seen("new/deep/b.py");
+  await untilTold(() => put("new/deep/b.py"), seen("new/deep/b.py"));
+
+  await untilTold(async () => {
+    await put("a.tmp");
+    await rename(join(folder, "a.tmp"), join(folder, "a.py"));
+  }, seen("a.py"));
 
   calls.length = 0;
-  await writeFile(join(folder, "a.tmp"), "new text");
-  await rename(join(folder, "a.tmp"), join(folder, "a.py"));
-  await seen("a.py");
-
-  calls.length = 0;
-  await rm(join(folder, "a.py"));
-  await seen("a.py");
+  await untilTold(
+    () => rm(join(folder, toDelete.pop() ?? "")),
+    seen(expect.stringMatching(/^gone-/)),
+  );
   expect(ended).not.toHaveBeenCalled();
-});
+}, 30_000);
 
 /** A watcher whose events the test sends itself. */
 function sentByHand(checkMs = 60_000) {
@@ -754,6 +760,87 @@ test("a change the system gives no name for is one of the whole folder", async (
   send(null);
   vi.advanceTimersByTime(100);
   expect(calls).toEqual([[""]]);
+});
+
+test.each([
+  [99, ["file"]],
+  [100, ["file"]],
+  [101, [""]],
+])("%s changes at once are reported as %s", (count, reported) => {
+  const { calls, send } = sentByHand();
+  for (let sent = 0; sent < count; sent += 1) send("file");
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([reported]);
+});
+
+test("a burst is followed by one more report, then by names again", () => {
+  const { calls, send } = sentByHand();
+  const burst = () => {
+    for (let sent = 0; sent < 101; sent += 1) send(".git/objects/new");
+  };
+  burst();
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([[""]]);
+  vi.advanceTimersByTime(999);
+  expect(calls).toEqual([[""]]);
+  burst();
+  vi.advanceTimersByTime(1);
+  expect(calls).toEqual([[""], [""]]);
+  vi.advanceTimersByTime(1_000);
+  expect(calls).toEqual([[""], [""], [""]]);
+  send("a");
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([[""], [""], [""], ["a"]]);
+});
+
+test("a burst in one repository is reported for each", () => {
+  const quiet = sentByHand();
+  const busy = sentByHand();
+  vi.advanceTimersByTime(100);
+  quiet.calls.length = 0;
+  for (let sent = 0; sent < 101; sent += 1) busy.send("file");
+  vi.advanceTimersByTime(100);
+  expect(quiet.calls).toEqual([[""]]);
+});
+
+test("a watcher that starts or stops makes the others report everything", () => {
+  const first = sentByHand();
+  const second = sentByHand();
+  vi.advanceTimersByTime(100);
+  expect(first.calls).toEqual([[""]]);
+  expect(second.calls).toEqual([]);
+  second.stop();
+  vi.advanceTimersByTime(100);
+  expect(first.calls).toEqual([[""], [""]]);
+  expect(second.calls).toEqual([]);
+});
+
+test("everything can be reported as changed at any time", () => {
+  reportAllAsChanged();
+  const { calls } = sentByHand();
+  reportAllAsChanged();
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([[""]]);
+});
+
+test("a watcher is given once another one started and stopped after it", () => {
+  const source = Object.assign(new EventEmitter(), { close: vi.fn() });
+  const later = { close: vi.fn() };
+  vi.mocked(fs.watch).mockReturnValueOnce(source as never);
+  vi.mocked(fs.watch).mockReturnValueOnce(later as never);
+  watched(folder);
+  expect(later.close).toHaveBeenCalledOnce();
+  expect(source.close).not.toHaveBeenCalled();
+});
+
+test("a watcher that can't be made sure of is closed", () => {
+  const source = Object.assign(new EventEmitter(), { close: vi.fn() });
+  vi.mocked(fs.watch).mockReturnValueOnce(source as never);
+  vi.mocked(fs.watch).mockImplementationOnce(() => {
+    throw systemError("EMFILE");
+  });
+  expect(() => watched(folder)).toThrow(/EMFILE/);
+  expect(source.close).toHaveBeenCalledOnce();
 });
 
 test("a watcher the system ends says so once", async () => {
@@ -821,7 +908,7 @@ test("a check still under way when the watcher is closed says nothing", async ()
   const checked = Promise.withResolvers<never>();
   vi.mocked(lstat).mockClear();
   vi.mocked(lstat).mockReturnValueOnce(checked.promise);
-  await vi.waitFor(() => expect(lstat).toHaveBeenCalled());
+  await vi.waitFor(() => expect(lstat).toHaveBeenCalled(), { timeout: 2_000 });
   stop();
   checked.reject(systemError("EIO"));
   await pause(20);
@@ -966,12 +1053,6 @@ test("a request reaches the files of its own repository only", async () => {
   }
 });
 
-const changed = (repository: string, path: string) =>
-  expect.objectContaining({
-    event: "files.changed",
-    payload: { repository, paths: expect.arrayContaining([path]) },
-  });
-
 test("a linked repository stays allowed after a restart, and none after its unlink", async () => {
   await put("a.py");
   const { ask, repository, sent, stop, store } = await opened(folder);
@@ -989,10 +1070,7 @@ test("a linked repository stays allowed after a restart, and none after its unli
       ok: true,
     });
   }
-  await put("b.py");
-  await vi.waitFor(() =>
-    expect(sent).toContainEqual(changed(repository, "b.py")),
-  );
+  await untilTold(() => put("b.py"), hears(sent, repository, "b.py"));
 
   await dispatch(restarted.handlers, "workspace.unlink", { repository });
   expect((await store.list()).found[0]?.repositories).toEqual([]);
@@ -1006,7 +1084,7 @@ test("a linked repository stays allowed after a restart, and none after its unli
   await put("c.py");
   await pause(300);
   expect(sent).toEqual([]);
-});
+}, 30_000);
 
 test("a repository unlinked as its files are listed isn't watched", async () => {
   await put("a.py");
@@ -1043,18 +1121,19 @@ test("a repository that is located is followed in its new folder", async () => {
     ok: true,
     value: ["a.py"],
   });
-  await writeFile(join(moved, "b.py"), "");
-  await vi.waitFor(() =>
-    expect(sent).toContainEqual(changed(repository, "b.py")),
+  await untilTold(
+    () => writeFile(join(moved, "b.py"), ""),
+    hears(sent, repository, "b.py"),
   );
-});
+}, 30_000);
 
 test("a repository listed again is watched once", async () => {
   const { ask, repository } = await opened(folder);
   vi.mocked(fs.watch).mockClear();
   await ask("files.list", { repository });
   await ask("files.list", { repository });
-  expect(fs.watch).toHaveBeenCalledOnce();
+  const watching = vi.mocked(fs.watch).mock.calls.map(([path]) => path);
+  expect(watching.filter((path) => path === folder)).toHaveLength(1);
 });
 
 test("a locate that is canceled leaves the repository followed", async () => {
@@ -1062,11 +1141,8 @@ test("a locate that is canceled leaves the repository followed", async () => {
   await ask("files.list", { repository });
   pick(null);
   await ask("workspace.locate", { repository });
-  await put("b.py");
-  await vi.waitFor(() =>
-    expect(sent).toContainEqual(changed(repository, "b.py")),
-  );
-});
+  await untilTold(() => put("b.py"), hears(sent, repository, "b.py"));
+}, 30_000);
 
 test("the page hears why a repository is no longer followed, and can ask again", async () => {
   const { ask, repository, sent } = await opened(folder);
@@ -1092,8 +1168,5 @@ test("the page hears why a repository is no longer followed, and can ask again",
     },
   });
   await ask("files.list", { repository });
-  await put("b.py");
-  await vi.waitFor(() =>
-    expect(sent).toContainEqual(changed(repository, "b.py")),
-  );
-});
+  await untilTold(() => put("b.py"), hears(sent, repository, "b.py"));
+}, 30_000);

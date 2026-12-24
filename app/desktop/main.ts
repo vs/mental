@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
 import { Failure } from "./failure.ts";
+import { reportAllAsChanged } from "./files/watch.ts";
 import { desktopHandlers } from "./handlers.ts";
 import { endPrograms } from "./programs.ts";
 import { startShell } from "./shell.ts";
@@ -33,6 +34,9 @@ const { handlers, stop } = desktopHandlers(
   },
 );
 
+// While other programs write a lot, macOS reports some changes minutes late or
+// never, so what the user comes back to is read again.
+app.on("browser-window-focus", reportAllAsChanged);
 app.on("quit", () => {
   stop();
   endPrograms();

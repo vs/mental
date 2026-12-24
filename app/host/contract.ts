@@ -93,7 +93,8 @@ export const requests = {
 export const events = {
   /**
    * Files and folders that were added, changed or deleted, as paths relative to
-   * the repository; `""` is the repository's own folder.
+   * the repository. A folder stands for everything below it, and `""` for the
+   * whole repository: list its files and read the open ones again.
    */
   "files.changed": z.strictObject({
     repository: z.uuid(),
