@@ -56,6 +56,7 @@ async function opened(given: Partial<Windows> = {}) {
     pickFolder: vi.fn(async () => fixture.base),
     send: vi.fn(),
     show: vi.fn(async () => {}),
+    isOpen: () => true,
     close: vi.fn(),
     ...given,
   };
