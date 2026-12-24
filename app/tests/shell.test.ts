@@ -79,7 +79,7 @@ function standInElectron(dataFolder: string) {
     },
   };
   const dialog = {
-    showOpenDialog: vi.fn(async (_options: object) => ({
+    showOpenDialog: vi.fn(async (_window: object, _options: object) => ({
       filePaths: ["/code/shared"],
     })),
     showErrorBox: vi.fn(),
@@ -382,8 +382,9 @@ test("the program answers from its data folder and the folder picked", async () 
     Object.keys(workspaceHandlers({} as never, async () => null)),
   );
   const workspace = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c003";
+  const window = new electron.parts.BrowserWindow({});
   await expect(given?.["workspace.link"]({ workspace })).rejects.toThrow();
-  expect(electron.parts.dialog.showOpenDialog).toHaveBeenCalledWith({
+  expect(electron.parts.dialog.showOpenDialog).toHaveBeenCalledWith(window, {
     properties: ["openDirectory"],
   });
   electron.parts.dialog.showOpenDialog.mockResolvedValue({ filePaths: [] });

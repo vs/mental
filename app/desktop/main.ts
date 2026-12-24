@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
 import { Failure } from "./failure.ts";
 import { startShell } from "./shell.ts";
@@ -6,7 +7,9 @@ import { WorkspaceStore, workspaceHandlers } from "./workspaces.ts";
 const store = new WorkspaceStore(app.getPath("userData"));
 
 async function pickFolder(): Promise<string | null> {
-  const { filePaths } = await dialog.showOpenDialog({
+  const [window] = BrowserWindow.getAllWindows();
+  assert(window, "Only the page in the app's window asks for a folder.");
+  const { filePaths } = await dialog.showOpenDialog(window, {
     properties: ["openDirectory"],
   });
   return filePaths[0] ?? null;
