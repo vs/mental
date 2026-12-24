@@ -14,6 +14,9 @@ import {
 import { isWriting, writeAtomically } from "../desktop/files/atomic.ts";
 import { quitWithoutDisk } from "../desktop/quit.ts";
 import { makeFixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 const resources = vi.spyOn(process, "getActiveResourcesInfo");
 const kill = vi.spyOn(process, "kill");

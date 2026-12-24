@@ -3,8 +3,11 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 const app = join(import.meta.dirname, "..");
 let folder: string;

@@ -1,11 +1,14 @@
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Handlers } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 const WORKSPACE_ID = "0b9f3c52-6a0e-4d0b-9d0e-3f6f3f1f7a10";
 

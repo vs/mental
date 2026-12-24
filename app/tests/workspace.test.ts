@@ -15,7 +15,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { desktopHandlers, type PageName } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { assertOnDisk } from "./support/on-disk.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -794,7 +798,7 @@ test("changes made at the same time are all kept", async () => {
 
 test("any workspace written is read back equal", async () => {
   const folders = ["svcLive", "shared", "svcCopy", "base", "tool"] as const;
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(
       fc.string({ minLength: 1, unit: "binary" }),
       fc.shuffledSubarray([...folders]),
@@ -840,7 +844,7 @@ test("any JSON gives a workspace or a validation error", async () => {
       ),
     ),
   });
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(fc.oneof(fc.jsonValue(), nearlyValid), async (value) => {
       await storeFile(WORKSPACE_ID, JSON.stringify(value));
       const { found, problems } = await store.list();

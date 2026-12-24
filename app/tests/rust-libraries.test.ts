@@ -32,6 +32,7 @@ import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { assertOnDisk } from "./support/on-disk.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { stayingLinked } from "./support/staying-linked.ts";
@@ -539,7 +540,7 @@ test("any answer of Cargo's gives metadata or an error", async () => {
       .array(crate, { maxLength: 3 })
       .map((crates) => JSON.stringify(metadataOf(crates, "/one"))),
   );
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(answers, async (answer) => {
       await put(join(fixture.root, "stdout"), answer);
       const read = await metadata().catch((error) => error);

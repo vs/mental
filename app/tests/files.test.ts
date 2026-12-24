@@ -43,6 +43,7 @@ import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { events, type Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { assertOnDisk } from "./support/on-disk.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { untilTold } from "./support/until-told.ts";
@@ -325,7 +326,7 @@ test("any file name is listed, the same with Git and without", async () => {
   const walked = join(fixture.root, "walked");
   await mkdir(walked);
   git(folder, ["init", "-q"]);
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(fileName, async (name) => {
       const made = await writeFile(join(walked, name), "").then(
         () => true,
@@ -660,7 +661,7 @@ test("text loses its byte order mark and nothing else", async () => {
 
 test("any bytes are the text they encode, or not text", async () => {
   const path = join(folder, "any");
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(
       fc.oneof(
         fc.uint8Array({ maxLength: 50 }),
@@ -1110,7 +1111,7 @@ test("no path made of parts leaves an allowed folder", async () => {
   const access = new Access();
   access.allow(folder);
   const part = fc.constantFrom("..", ".", "a", "b", "up", "out", "work", "x");
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(fc.array(part, { maxLength: 8 }), async (parts) => {
       const path = `${folder}/${parts.join("/")}`;
       const passed = await access.check(path).catch((error: unknown) => {

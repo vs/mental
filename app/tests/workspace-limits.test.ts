@@ -16,6 +16,8 @@ import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
+
 vi.mock("node:fs/promises", { spy: true });
 
 const LIMIT_MS = 250;
@@ -89,26 +91,22 @@ const unconfirmed = {
   },
 };
 
-test(
-  "a list of workspaces or links that takes too long is given up",
-  async () => {
-    const { ask, list, one } = await opened();
-    const answer = silenceDisk();
-    const tooSlow = {
-      ok: false,
-      error: {
-        category: "unavailable",
-        message:
-          "Reading the disk took longer than 0.25 s. A network volume or a disk may not answer: connect it again or eject it, then try again.",
-      },
-    };
-    expect(await ask("workspace.list", {})).toEqual(tooSlow);
-    expect(await ask("links.list", { workspace: one.id })).toEqual(tooSlow);
-    answer();
-    expect((await list()).found).toHaveLength(2);
-  },
-  REAL_SYSTEM_MS,
-);
+test("a list of workspaces or links that takes too long is given up", async () => {
+  const { ask, list, one } = await opened();
+  const answer = silenceDisk();
+  const tooSlow = {
+    ok: false,
+    error: {
+      category: "unavailable",
+      message:
+        "Reading the disk took longer than 0.25 s. A network volume or a disk may not answer: connect it again or eject it, then try again.",
+    },
+  };
+  expect(await ask("workspace.list", {})).toEqual(tooSlow);
+  expect(await ask("links.list", { workspace: one.id })).toEqual(tooSlow);
+  answer();
+  expect((await list()).found).toHaveLength(2);
+});
 
 const names = ({ found }: { found: Workspace[] }) =>
   found.map(({ name }) => name);
@@ -186,7 +184,6 @@ test.each<
     expect(windows.show).not.toHaveBeenCalled();
     expect(windows.close).not.toHaveBeenCalled();
   },
-  REAL_SYSTEM_MS,
 );
 
 test("the open workspace removed late still gives way to Manage Workspaces", async () => {

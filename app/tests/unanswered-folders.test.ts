@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { silentFolders } from "./support/silent-folders.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -94,11 +97,11 @@ test("a folder that doesn't answer is listed as missing, with the reason", async
 });
 
 test("a folder known not to answer is refused without another wait", async () => {
-  const limitMs = 1_000;
+  const limitMs = 500;
   const { store, shared } = await linkedStore(limitMs);
   silence(shared.path);
   const use = () => store.withRepository(shared.id, () => "used");
-  await expect(use()).rejects.toThrow("didn't answer within 1 s");
+  await expect(use()).rejects.toThrow("didn't answer within 0.5 s");
   const another = use().catch(() => "refused");
   const wait = new Promise((resolve) => setTimeout(resolve, limitMs, "waited"));
   expect(await Promise.race([another, wait])).toBe("refused");
