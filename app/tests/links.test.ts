@@ -475,6 +475,15 @@ test("a broken or unreadable record of an installed folder is a problem", async 
   ]);
 });
 
+test("a broken record of a package nobody asks for is no problem", async () => {
+  const { svcLive, shared } = fixture;
+  const info = ".venv/lib/python3.13/site-packages/unasked-1.0.0.dist-info";
+  await put(join(svcLive, info, "direct_url.json"), "{");
+  const { found, problems } = await linked([shared, svcLive]);
+  expect(await found()).toEqual(["svc-live -> shared by path"]);
+  expect(await problems()).toEqual([]);
+});
+
 test("Python names are compared as PyPI does", async () => {
   const { root } = fixture;
   await put(join(root, "one/pyproject.toml"), pyproject("Shared.Lib__x"));

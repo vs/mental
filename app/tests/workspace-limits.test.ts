@@ -88,17 +88,19 @@ const unconfirmed = {
   },
 };
 
-test("a list of workspaces that takes too long is given up, and works again after", async () => {
-  const { ask, list } = await opened();
+test("a list of workspaces or links that takes too long is given up", async () => {
+  const { ask, list, one } = await opened();
   const answer = silenceDisk();
-  expect(await ask("workspace.list", {})).toEqual({
+  const tooSlow = {
     ok: false,
     error: {
       category: "unavailable",
       message:
         "Reading the disk took longer than 0.25 s. A network volume or a disk may not answer: connect it again or eject it, then try again.",
     },
-  });
+  };
+  expect(await ask("workspace.list", {})).toEqual(tooSlow);
+  expect(await ask("links.list", { workspace: one.id })).toEqual(tooSlow);
   answer();
   expect((await list()).found).toHaveLength(2);
 });

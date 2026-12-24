@@ -97,6 +97,28 @@ test("a folder that doesn't answer is listed as missing, with the reason", async
   expect(used).toMatchObject(shared);
 });
 
+test("a folder known not to answer is refused without another wait", async () => {
+  const limitMs = 1_000;
+  const { store, shared } = await linkedStore(limitMs);
+  silence(shared.path);
+  const use = () => store.withRepository(shared.id, () => "used");
+  await expect(use()).rejects.toThrow("didn't answer within 1 s");
+  const another = use().catch(() => "refused");
+  const wait = new Promise((resolve) => setTimeout(resolve, limitMs, "waited"));
+  expect(await Promise.race([another, wait])).toBe("refused");
+});
+
+test("trust given while a folder is asked is what its use gets", async () => {
+  const { store, shared } = await linkedStore(PATIENT_MS);
+  const volume = silence(shared.path);
+  const used = store.withRepository(shared.id, ({ trusted }) => trusted);
+  await expect.poll(volume.asked).toBe(1);
+  const trusting = store.trust(shared.id, shared.path);
+  volume.answer();
+  expect(await used).toBe(true);
+  await trusting;
+});
+
 test("a change is described though a folder of its workspace doesn't answer", async () => {
   const { store, id, shared, live } = await linkedStore(BRIEF_MS);
   silence(shared.path);
