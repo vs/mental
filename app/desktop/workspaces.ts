@@ -14,6 +14,7 @@ import { writeAtomically } from "./files/atomic.ts";
 import { jsonFile } from "./files/json.ts";
 import { Folders } from "./folders.ts";
 import { LastWorkspace } from "./last-workspace.ts";
+import { type LinkedRepository, requireTrust } from "./trust.ts";
 
 const storedFolder = z.strictObject({
   id: z.uuid(),
@@ -63,10 +64,22 @@ export class WorkspaceStore {
     };
   }
 
-  /** A folder that doesn't answer is missing; `list` says why. */
-  async repositoriesOf(workspace: string): Promise<Repository[]> {
+  /**
+   * A folder that doesn't answer is missing; `list` says why. A repository that
+   * was unlinked or located while the folders were asked is left out.
+   */
+  async repositoriesOf(workspace: string): Promise<LinkedRepository[]> {
     const stored = await this.#afterLastChange(() => this.#stored(workspace));
-    return (await this.#describe(stored)).workspace.repositories;
+    const { repositories } = (await this.#describe(stored)).workspace;
+    const { folders } = await this.#afterLastChange(() =>
+      this.#stored(workspace),
+    );
+    return repositories.flatMap((found) => {
+      const isStill = ({ id, path }: StoredFolder) =>
+        id === found.id && path === found.path;
+      const linked = folders.find(isStill);
+      return linked ? [this.#linked(found, linked)] : [];
+    });
   }
 
   async create(name: string): Promise<Workspace> {
@@ -170,7 +183,7 @@ export class WorkspaceStore {
    */
   async withRepository<T>(
     repository: string,
-    use: (repository: Repository) => T,
+    use: (repository: LinkedRepository) => T,
   ): Promise<T> {
     const { linked } = await this.#afterLastChange(() =>
       this.#holding(repository),
@@ -185,8 +198,20 @@ export class WorkspaceStore {
     return this.#afterLastChange(async () => {
       const { linked } = await this.#holding(repository);
       requireFolder(linked, found.path);
-      return use({ ...found, trusted: linked.trusted });
+      return use(this.#linked(found, linked));
     });
+  }
+
+  /** Trust is what is stored now, whatever it was before `found` was read. */
+  #linked(found: Repository, { trusted }: StoredFolder): LinkedRepository {
+    const whileTrusted = <T extends object>(start: () => T) =>
+      this.#afterLastChange(async () => {
+        const { linked } = await this.#holding(found.id);
+        requireFolder(linked, found.path);
+        requireTrust(linked);
+        return start();
+      });
+    return { ...found, trusted, whileTrusted };
   }
 
   async #describe({ id, name, folders }: StoredWorkspace) {

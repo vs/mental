@@ -53,7 +53,8 @@ test("a folder that doesn't answer holds up no other repository or change", asyn
   const waiting = store.withRepository(shared.id, ({ path }) => path);
   await expect.poll(volume.asked).toBe(1);
 
-  expect(await store.withRepository(live.id, (found) => found)).toEqual(live);
+  const used = await store.withRepository(live.id, (found) => found);
+  expect(used).toMatchObject(live);
   expect((await store.trust(live.id, live.path)).trusted).toBe(true);
   const two = await store.create("Two");
   const base = await store.link(two.id, fixture.base);
@@ -92,9 +93,8 @@ test("a folder that doesn't answer is listed as missing, with the reason", async
 
   volume.answer();
   await expect.poll(() => store.list()).toMatchObject({ problems: [] });
-  expect(await store.withRepository(shared.id, (found) => found)).toEqual(
-    shared,
-  );
+  const used = await store.withRepository(shared.id, (found) => found);
+  expect(used).toMatchObject(shared);
 });
 
 test("a change is described though a folder of its workspace doesn't answer", async () => {

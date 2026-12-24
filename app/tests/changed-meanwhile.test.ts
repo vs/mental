@@ -1,7 +1,10 @@
 import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  afterAll,
   afterEach,
+  beforeAll,
   beforeEach,
   expect,
   onTestFinished,
@@ -13,6 +16,7 @@ import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Workspace } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
 vi.mock("node:fs/promises", { spy: true });
@@ -20,7 +24,30 @@ vi.mock("node:fs/promises", { spy: true });
 const disk = await vi.importActual<typeof fs>("node:fs/promises");
 const silent = new Map<unknown, () => Promise<string>>();
 
+/** Holds the programs the app finds: it asks the shell for PATH once. */
+let programs: string;
 let fixture: Fixture;
+
+beforeAll(async () => {
+  programs = await disk.realpath(
+    await disk.mkdtemp(join(tmpdir(), "mental-programs-")),
+  );
+  await leavesMark(
+    "shell",
+    `printf '\\0PATH=%s\\0' '${programs}:/usr/bin:/bin'`,
+  );
+  await leavesMark("cargo", `cat '${programs}/metadata'`);
+  await leavesMark("rustc", "echo /nowhere");
+  const metadata = {
+    packages: [],
+    workspace_members: [],
+    workspace_root: "/",
+    resolve: { nodes: [] },
+  };
+  await disk.writeFile(join(programs, "metadata"), JSON.stringify(metadata));
+});
+
+afterAll(() => disk.rm(programs, { recursive: true }));
 
 beforeEach(async () => {
   silent.clear();
@@ -28,10 +55,39 @@ beforeEach(async () => {
     ((path: string) =>
       silent.get(path)?.() ?? disk.realpath(path)) as typeof fs.realpath,
   );
+  vi.stubEnv("SHELL", join(programs, "shell"));
+  await disk.writeFile(join(programs, "marks"), "");
   fixture = await makeFixture();
 });
 
-afterEach(() => fixture.remove());
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await fixture.remove();
+});
+
+/** Writes a program that marks where it runs, then waits while it is held. */
+function leavesMark(name: string, body: string): Promise<string> {
+  return standIn(
+    join(programs, name),
+    `echo "${name} $PWD" >> '${programs}/marks'
+while [ -e '${programs}/held-${name}' ]; do sleep 0.02; done
+${body}`,
+  );
+}
+
+/** The programs that ran, with the folder of each. */
+async function marks(): Promise<string[]> {
+  const text = await disk.readFile(join(programs, "marks"), "utf8");
+  return text.split("\n").filter((mark) => mark !== "");
+}
+
+/** Keeps a program from ending, and gives what lets it. */
+async function hold(name: string): Promise<() => Promise<void>> {
+  const held = join(programs, `held-${name}`);
+  await disk.writeFile(held, "");
+  onTestFinished(() => disk.rm(held, { force: true }));
+  return () => disk.rm(held);
+}
 
 /** Makes a folder leave questions open, after those it still answers. */
 function silence(folder: string, answered = 0) {
@@ -101,3 +157,71 @@ test("trust given to the folder shown isn't given to the one located meanwhile",
   await ask("workspace.trust", { repository, path: tool });
   expect(await repositories()).toMatchObject([{ path: tool, trusted: true }]);
 });
+
+/** Trusts the Rust repository, beside one that `silence` can hold up. */
+async function openedWithTool() {
+  const app = await opened();
+  const { store, workspace, ask, pick } = app;
+  await store.link(workspace, fixture.shared);
+  const { id: repository } = await store.link(workspace, fixture.tool);
+  await store.trust(repository, fixture.tool);
+  const unlink = () => ask("workspace.unlink", { repository });
+  return {
+    ...app,
+    repository,
+    unlink,
+    relink: async () => {
+      await unlink();
+      pick(fixture.tool);
+      await ask("workspace.link", { workspace });
+    },
+    locate: async () => {
+      pick(fixture.base);
+      await ask("workspace.locate", { repository });
+    },
+  };
+}
+
+const withoutLinks = { ok: true, value: { found: [], problems: [] } };
+
+// First, since the app asks the shell only once.
+test("Cargo doesn't start where trust ended while the shell was asked", async () => {
+  const { workspace, ask, unlink } = await openedWithTool();
+  const release = await hold("shell");
+  const links = ask("links.list", { workspace });
+  await expect.poll(marks).toHaveLength(1);
+  await unlink();
+  await release();
+  expect(await links).toMatchObject({ ok: true, value: { found: [] } });
+  expect(await marks()).toEqual([expect.stringMatching(/^shell /)]);
+});
+
+test.each(["unlink", "relink", "locate"] as const)(
+  "no Cargo runs in a repository after %s while others are described",
+  async (change) => {
+    const app = await openedWithTool();
+    const { workspace, ask } = app;
+    const volume = silence(fixture.shared);
+    const links = ask("links.list", { workspace });
+    await expect.poll(volume.asked).toBe(1);
+    await app[change]();
+    volume.answer();
+    expect(await links).toEqual(withoutLinks);
+    expect(await marks()).toEqual([]);
+  },
+);
+
+test.each(["unlink", "locate"] as const)(
+  "no rustc runs in a repository after %s while Cargo ran",
+  async (change) => {
+    const app = await openedWithTool();
+    const { ask, repository } = app;
+    const release = await hold("cargo");
+    const libraries = ask("libraries.list", { repository });
+    await expect.poll(marks).toEqual([`cargo ${fixture.tool}`]);
+    await app[change]();
+    await release();
+    expect(await libraries).toMatchObject({ ok: true });
+    expect(await marks()).toEqual([`cargo ${fixture.tool}`]);
+  },
+);

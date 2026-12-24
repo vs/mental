@@ -4,8 +4,21 @@ import { type RunResult, run, userPath } from "./programs.ts";
 
 const LARGEST_OUTPUT_BYTES = 50_000_000;
 
+/** A repository as it was described, though it can change at any time after. */
+export interface LinkedRepository extends Repository {
+  /**
+   * Calls `start` between two changes of the workspaces, and only if the
+   * repository is still linked, at this path, and trusted. What `start` gives
+   * isn't awaited while changes wait, so a promise has to be inside an object.
+   */
+  whileTrusted<T extends object>(start: () => T): Promise<T>;
+}
+
 /** Throws unless the user allowed the app to run Cargo and rust-analyzer. */
-function requireTrust({ path, trusted }: Repository): void {
+export function requireTrust({
+  path,
+  trusted,
+}: Pick<Repository, "path" | "trusted">): void {
   if (trusted) return;
   throw new Failure({
     category: "check-failed",
@@ -18,12 +31,11 @@ function requireTrust({ path, trusted }: Repository): void {
  * rustup starts there by the name of `rustc`.
  */
 export async function runTrusted(
-  repository: Repository,
+  repository: LinkedRepository,
   program: string,
   args: string[],
   timeoutMs: number,
 ): Promise<RunResult> {
-  requireTrust(repository);
   const env = {
     ...process.env,
     PATH: await userPath(),
@@ -35,10 +47,13 @@ export async function runTrusted(
     CARGO_CACHE_RUSTC_INFO: "0",
     CARGO_TERM_COLOR: "never",
   };
-  return run(program, args, {
-    cwd: repository.path,
-    timeoutMs,
-    largestBytes: LARGEST_OUTPUT_BYTES,
-    env,
-  });
+  const { result } = await repository.whileTrusted(() => ({
+    result: run(program, args, {
+      cwd: repository.path,
+      timeoutMs,
+      largestBytes: LARGEST_OUTPUT_BYTES,
+      env,
+    }),
+  }));
+  return result;
 }

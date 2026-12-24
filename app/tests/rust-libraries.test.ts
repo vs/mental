@@ -33,6 +33,7 @@ import type { Libraries, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+import { stayingLinked } from "./support/staying-linked.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 vi.mock("node:os", { spy: true });
@@ -147,7 +148,10 @@ const cargoLists = (...crates: Crate[]) =>
 const runs = async () =>
   (await readFile(join(fixture.root, "runs"), "utf8")).length / 2;
 
-const libraries = () => librariesOf(repository, new AbortController().signal);
+const metadata = (limitMs?: number) =>
+  cargoMetadata(stayingLinked(repository), limitMs);
+const libraries = () =>
+  librariesOf(stayingLinked(repository), new AbortController().signal);
 const describe = ({ found }: Libraries) =>
   found.map(({ name, version, direct }) =>
     [name, version, ...(direct ? ["direct"] : [])].join(" "),
@@ -172,7 +176,7 @@ test("Cargo runs in the repository, and may change and download nothing", async 
   vi.stubEnv("CARGO_TERM_COLOR", "always");
   vi.stubEnv("RUSTUP_TOOLCHAIN", "nightly");
   await cargoLists(toolCrate());
-  await cargoMetadata(repository);
+  await metadata();
   const run = await readFile(join(fixture.root, "run"), "utf8");
   expect(run.trimEnd().split("\n")).toEqual([
     `${fixture.tool} metadata --format-version 1 --locked --offline`,
@@ -500,7 +504,7 @@ test("without a cargo on the user's PATH, the problem says so", async () => {
 
 test("a cargo that hangs or writes without end is ended", async () => {
   await standIn(join(programs, "cargo"), "sleep 60");
-  await expect(cargoMetadata(repository, 300)).rejects.toMatchObject({
+  await expect(metadata(300)).rejects.toMatchObject({
     category: "unavailable",
     message: expect.stringContaining("cargo didn't finish within 0.3 s"),
   });
@@ -508,7 +512,7 @@ test("a cargo that hangs or writes without end is ended", async () => {
     join(programs, "cargo"),
     "head -c 50000001 /dev/zero; sleep 60",
   );
-  await expect(cargoMetadata(repository)).rejects.toMatchObject({
+  await expect(metadata()).rejects.toMatchObject({
     message: expect.stringContaining("cargo wrote more than 50 MB"),
   });
 });
@@ -535,7 +539,7 @@ test("any answer of Cargo's gives metadata or an error", async () => {
   await fc.assert(
     fc.asyncProperty(answers, async (answer) => {
       await put(join(fixture.root, "stdout"), answer);
-      const read = await cargoMetadata(repository).catch((error) => error);
+      const read = await metadata().catch((error) => error);
       if (read instanceof Error) {
         expect(read).toBeInstanceOf(Failure);
         expect(read.message.length).toBeLessThan(1_000);
@@ -556,11 +560,11 @@ test("any answer of Cargo's gives metadata or an error", async () => {
 test("metadata without its resolved packages is an error that says where", async () => {
   const { resolve: _, ...unresolved } = metadataOf([toolCrate()]);
   await cargoSays(JSON.stringify(unresolved));
-  await expect(cargoMetadata(repository)).rejects.toThrow(
+  await expect(metadata()).rejects.toThrow(
     `Cargo describes the libraries of ${fixture.tool} in a way the app can't read, at resolve: `,
   );
   await cargoSays("SECRET");
-  await expect(cargoMetadata(repository)).rejects.toThrow(
+  await expect(metadata()).rejects.toThrow(
     "at the start: Expected JSON. Install a newer Rust toolchain",
   );
 });
@@ -580,7 +584,7 @@ test("a crate from a registry links to a repository of exactly its name", async 
       { id: "base-x", at: registry("base-x") },
       { id: "base_x@2", at: base, source: null },
     );
-    return linksOf([repository, other]);
+    return linksOf([repository, other].map(stayingLinked));
   };
   expect(await linksWhenNeeded("base_x@1")).toEqual({
     found: [{ from: repository.id, to: other.id, by: "name" }],
@@ -639,7 +643,9 @@ test.each<[string, () => Crate[]]>([
   await cargoLists(toolCrate(...crates().map(({ id }) => id)), ...crates());
   if (name !== "the standard library") await rustcSays("nowhere");
   const ended = AbortSignal.abort(new Error("It has ended."));
-  await expect(librariesOf(repository, ended)).rejects.toThrow("It has ended.");
+  await expect(librariesOf(stayingLinked(repository), ended)).rejects.toThrow(
+    "It has ended.",
+  );
 });
 
 const outside = {

@@ -28,6 +28,7 @@ import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Library, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+import { stayingLinked } from "./support/staying-linked.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -59,7 +60,8 @@ function repositoryAt(path: string): Repository {
 }
 
 const asking = new AbortController().signal;
-const libraries = (path = folder) => librariesOf(repositoryAt(path), asking);
+const libraries = (path = folder) =>
+  librariesOf(stayingLinked(repositoryAt(path)), asking);
 const problem = async () => (await libraries()).problems[0];
 
 async function put(path: string, text: string): Promise<void> {
@@ -976,7 +978,7 @@ test("a library that can't be read stands beside what uv would mend", async () =
 
 test("a repository without a pyproject.toml has no libraries", async () => {
   const repository = { ...repositoryAt(folder), languages: [] };
-  expect(await librariesOf(repository, asking)).toEqual({
+  expect(await librariesOf(stayingLinked(repository), asking)).toEqual({
     found: [],
     problems: [],
   });

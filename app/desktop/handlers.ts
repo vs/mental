@@ -14,6 +14,7 @@ import { watchRepository } from "./files/watch.ts";
 import { librariesOf, libraryFile } from "./libraries/index.ts";
 import { answerWithin } from "./limit.ts";
 import { linksOf } from "./repository-links.ts";
+import type { LinkedRepository } from "./trust.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
 export type PageName = "main" | "manage";
@@ -164,7 +165,7 @@ function workspaceHandlers(
 }
 
 async function read(
-  repository: Repository,
+  repository: LinkedRepository,
   path: string,
 ): Promise<FileContent> {
   const file = resolve(repository.path, path);

@@ -25,6 +25,7 @@ import type { Link, Links, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+import { stayingLinked } from "./support/staying-linked.ts";
 import { untilTold } from "./support/until-told.ts";
 
 vi.mock("node:fs/promises", { spy: true });
@@ -214,7 +215,7 @@ test("a repository that is slow to read holds back no other's links", async () =
   );
   onTestFinished(() => void vi.mocked(fs.open).mockReset());
   const repositories = [shared, svcLive, svcCopy].map((path) =>
-    repositoryAt(path),
+    stayingLinked(repositoryAt(path)),
   );
   expect(await linksOf(repositories, 2_000)).toEqual({
     found: [{ from: svcLive, to: shared, by: "path" }],

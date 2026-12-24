@@ -1,10 +1,11 @@
-import type { Links, Repository } from "../host/contract.ts";
+import type { Links } from "../host/contract.ts";
 import { asFailure } from "./failure.ts";
 import { pythonPackages } from "./libraries/python.ts";
 import type { LanguagePackages } from "./libraries/reading.ts";
 import { rustPackages } from "./libraries/rust.ts";
 import { answerWithin } from "./limit.ts";
 import { findLinks, type RepositoryFacts } from "./links.ts";
+import type { LinkedRepository } from "./trust.ts";
 
 const packagesIn = { python: pythonPackages, rust: rustPackages };
 
@@ -14,7 +15,7 @@ const packagesIn = { python: pythonPackages, rust: rustPackages };
  * says more.
  */
 export async function linksOf(
-  repositories: Repository[],
+  repositories: LinkedRepository[],
   limitMs = 25_000,
 ): Promise<Links> {
   const read = await Promise.all(
@@ -28,7 +29,7 @@ export async function linksOf(
 
 /** Cargo, which says what is in a Rust repository, runs only in a trusted one. */
 async function factsOf(
-  repository: Repository,
+  repository: LinkedRepository,
   limitMs: number,
 ): Promise<{ facts: RepositoryFacts; problems: Links["problems"] }> {
   const { id, name, languages, trusted } = repository;
