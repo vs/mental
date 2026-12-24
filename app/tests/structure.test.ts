@@ -17,12 +17,16 @@ beforeEach(async () => {
   ]) {
     await copyFile(join(app, file), join(folder, file));
   }
-  for (const name of ["electron", "vite", "react"]) {
+  for (const [name, entry] of [
+    ["electron", { main: "dist/index.js" }],
+    ["vite", { exports: { ".": "./dist/index.js" } }],
+    ["react", { exports: { ".": { default: "./dist/index.js" } } }],
+  ] as const) {
     const installed = join(folder, "node_modules", name);
     await mkdir(join(installed, "dist"), { recursive: true });
     await writeFile(
       join(installed, "package.json"),
-      JSON.stringify({ name, version: "1.0.0", main: "dist/index.js" }),
+      JSON.stringify({ name, version: "1.0.0", ...entry }),
     );
     await writeFile(join(installed, "dist/index.js"), "");
   }
@@ -49,6 +53,8 @@ test.each([
   ["ui/app.ts", "electron", ["not-to-dev-dep", "page-imports-no-electron"]],
   ["ui/app.ts", "node:fs", ["page-imports-no-node"]],
   ["ui/app.ts", "react", []],
+  ["ui/app.ts", "vite", ["not-to-dev-dep"]],
+  ["scripts/some.ts", "vite", ["not-to-dev-dep"]],
   ["desktop/main.ts", "electron", []],
   ["desktop/main.ts", "vite", ["desktop-not-to-dev-dep"]],
   ["tests/some.test.ts", "vite", []],

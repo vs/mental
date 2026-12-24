@@ -79,6 +79,12 @@ module.exports = {
     exclude: {
       path: "^(\\.[^/]+|dist|build|coverage)/|\\.config\\.m?ts$",
     },
+    // Without these, an import of a package that has no `main` is unresolved,
+    // and no rule on packages sees it.
+    enhancedResolveOptions: {
+      exportsFields: ["exports"],
+      conditionNames: ["import", "require", "node", "default", "types"],
+    },
     // dependency-cruiser reads TypeScript through the typescript package only
     // up to 6.x; swc reads every version, so no import goes unseen.
     // The "missing-tsc-transpiler" warning is expected: it only says the
