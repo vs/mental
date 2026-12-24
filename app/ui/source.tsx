@@ -226,7 +226,7 @@ const looks = EditorView.theme({
     background: "none",
     outline: "1px solid var(--accent-text)",
   },
-  ".cm-searchMatch-selected": { background: "var(--accent-fill)" },
+  ".cm-searchMatch-selected": { background: "var(--selected-text)" },
   ".cm-panels": { color: "var(--text)", background: "var(--side)" },
   ".cm-panels-top": { borderBottom: "1px solid var(--line)" },
   ".cm-panel.cm-search": { padding: "8px 32px 8px 12px" },

@@ -10,7 +10,7 @@
   --line: light-dark(#d9d4c6, #383835);
   --accent: #3daf6a;
   --on-accent: #121211;
-  --accent-fill: light-dark(#ddf2e5, #0c3a20);
+  --selected-text: light-dark(#d8fbe4, #0a361d);
   --accent-text: light-dark(#1c7a44, #5ccb87);
   --warning: light-dark(#8a6a10, #e0b341);
   --danger: light-dark(#b8443a, #e8796b);
@@ -45,7 +45,7 @@
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--text) 18%, transparent);
+  background: var(--selected-text);
 }
 
 * {

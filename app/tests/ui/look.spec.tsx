@@ -1,7 +1,13 @@
 import { expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { App } from "../../ui/app.tsx";
-import { reduceMotion, showIn, textsInSight } from "../support/contrast.ts";
+import {
+  contrastOn,
+  groundOf,
+  reduceMotion,
+  showIn,
+  textsInSight,
+} from "../support/contrast.ts";
 import {
   missingSvcLive,
   recorded,
@@ -343,6 +349,39 @@ test.each(["light", "dark"])(
     await button("Close cli.py").click();
     await expect.element(page.getByText("No file is open")).toBeVisible();
     expect(unreadable()).toEqual([]);
+  },
+);
+
+test.each(["light", "dark"])(
+  "code is readable selected and as the match the search is at, in %s",
+  async (scheme) => {
+    showIn(scheme);
+    await showFiles({
+      "api.py": '@post\ndef read(size=12): # note\n    return "text"\n',
+    });
+    await row("api.py").click();
+    const note = page.getByText("# note");
+    await expect.element(note).toBeVisible();
+    await note.click();
+    const pageColor = await groundOf(note.element());
+    const code = document.querySelectorAll(".cm-line, .cm-line span");
+    const colors = new Set(
+      Array.from(code, (each) => getComputedStyle(each).color),
+    );
+    expect(colors.size).toBe(6);
+    const expectReadable = async (element: Element) => {
+      const ground = await groundOf(element);
+      expect(ground).not.toBe(pageColor);
+      const layer = { backgroundColor: ground, opacity: "1" };
+      const contrasts = [...colors].map((color) => contrastOn([layer], color));
+      expect(contrasts.filter((contrast) => contrast < 4.5)).toEqual([]);
+    };
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    await expectReadable(note.element());
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}note{Enter}");
+    const match = () => document.querySelector(".cm-searchMatch-selected");
+    await expect.poll(match).not.toBeNull();
+    await expectReadable(match() as Element);
   },
 );
 
