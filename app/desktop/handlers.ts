@@ -9,7 +9,7 @@ import type {
 import { Access } from "./access.ts";
 import { Failure } from "./failure.ts";
 import { readSource } from "./files/read.ts";
-import { listFiles } from "./files/tree.ts";
+import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { watchRepository } from "./files/watch.ts";
 import { type WorkspaceStore, workspaceHandlers } from "./workspaces.ts";
 
@@ -24,7 +24,7 @@ export function desktopHandlers(
   store: WorkspaceStore,
   pickFolder: () => Promise<string | null>,
   send: Send,
-  limitMs = 35_000,
+  limitMs = LIST_LIMIT_MS + 5_000,
 ): { handlers: Handlers; stop(): void } {
   const workspaces = workspaceHandlers(store, pickFolder);
   const followed = new Followed(send);

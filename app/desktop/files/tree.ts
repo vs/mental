@@ -14,6 +14,8 @@ const REFUSED_PARTS = ["", ".", "..", ".git"];
 /** More at once make the list of a large repository no faster, but larger. */
 const LOOKS_AT_ONCE = 1_000;
 
+export const LIST_LIMIT_MS = 30_000;
+
 /** What the steps of one list share. */
 interface Listing {
   /** The environment of each Git that runs. */
@@ -29,7 +31,7 @@ interface Listing {
  */
 export async function listFiles(
   { path }: Repository,
-  limitMs = 30_000,
+  limitMs = LIST_LIMIT_MS,
 ): Promise<string[]> {
   const env = await gitEnvironment();
   const listing = { env, timeLeft: countDown(path, limitMs) };

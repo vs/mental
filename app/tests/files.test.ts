@@ -30,7 +30,7 @@ import { Access } from "../desktop/access.ts";
 import { dispatch } from "../desktop/dispatch.ts";
 import { Failure } from "../desktop/failure.ts";
 import { readSource } from "../desktop/files/read.ts";
-import { listFiles } from "../desktop/files/tree.ts";
+import { LIST_LIMIT_MS, listFiles } from "../desktop/files/tree.ts";
 import { reportAllAsChanged, watchRepository } from "../desktop/files/watch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { run, userPath } from "../desktop/programs.ts";
@@ -1138,6 +1138,37 @@ test.each(["files.list", "files.read"] as const)(
   },
   20_000,
 );
+
+function fakeTimers() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+}
+
+test("no timer is left after an answer", async () => {
+  await put("a.py");
+  const { ask, repository } = await opened(folder);
+  fakeTimers();
+  const answer = ask("files.read", { repository, path: "a.py" });
+  expect(vi.getTimerCount()).toBe(1);
+  expect(await answer).toMatchObject({ ok: true });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a request for files waits longer than a list does by itself", async () => {
+  await put("a.py");
+  const { ask, repository } = await opened(folder);
+  fakeTimers();
+  const refused = ask("files.list", { repository });
+  vi.advanceTimersByTime(LIST_LIMIT_MS);
+  expect(vi.getTimerCount()).toBe(1);
+  vi.runAllTimers();
+  expect(await refused).toMatchObject({
+    ok: false,
+    error: { category: "unavailable" },
+  });
+  vi.useRealTimers();
+  expect(await ask("files.list", { repository })).toMatchObject({ ok: true });
+});
 
 test("a linked repository stays allowed after a restart, and none after its unlink", async () => {
   await put("a.py");
