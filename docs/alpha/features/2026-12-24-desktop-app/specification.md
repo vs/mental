@@ -1,0 +1,166 @@
+# Desktop app: workspace and source code
+
+Date: 2026-12-24
+Status: approved by the user on 2026-12-24
+Serves: none yet in [the specification](../../specification.md); the app's requirement is added with `/alpha:update requirements`
+Research: [research.md](research.md) · Plan: plan.md
+
+## Why
+
+A compiled model is hard to understand without the code it describes. This macOS app starts from the code: it links repositories into a workspace, shows them with their libraries, and lets a developer follow declarations and usages across all of them. It also builds each repository's model, which later versions will show beside the code.
+
+## Requirements
+
+Paths are under `app/`, the new component. "Fixture" means the small linked repositories the tests make: `shared`, a Python library; `svc-live`, which depends on `shared` as editable; `svc-copy`, which depends on it as an installed copy; and two Rust crates, `base` and `tool`, where `tool` depends on `base` by path and both have a `Cargo.lock`. The Rust crates are trusted unless a check says otherwise.
+
+| ID | Requirement | Acceptance check | Test |
+|---|---|---|---|
+| F1 | A user links folders into named workspaces, and the app remembers them without writing to the folders. | Given two linked folders, when the app restarts, then both are listed in the same order and no file in either has changed; given a folder that was moved, then it stays listed as missing, and locating it restores it. | `tests/workspace.test.ts::F1 remembers linked folders` (integration) |
+| F2 | The sidebar shows each repository's files and its libraries at their exact versions. | Given `svc-live` with an installed library that brings in another, when its libraries are opened, then the direct one is listed with its version and the other is under "Indirect"; given no environment, then the files are listed and the message names `uv sync`. | `tests/libraries.test.ts::F2 lists libraries` (integration) |
+| F3 | Links between repositories come from their dependency files. | Given the fixture, when it is linked, then `svc-live` and `svc-copy` show a link to `shared`, and `tool` to `base`; given `shared` is unlinked, then those links are gone. | `tests/links.test.ts::F3 derives links` (integration) |
+| F4 | A source file opens read-only with highlighting, in a temporary tab on one click and a lasting tab on two. | Given two files, when each is clicked once, then one tab is open, showing the second; when the first is double-clicked and the second clicked, then two are open. | `tests/ui/tabs.spec.ts::F4 opens tabs` (browser) |
+| F5 | A jump goes to the declaration, in the same repository, a linked one or a library. | Given a use of `shared`'s `Client` in `svc-live` or in `svc-copy`, when the user jumps, then `shared`'s own file opens at the class; given a use of a library's class, then the library's file opens there, marked read-only library code; given a name the server can't answer for, then the app says so and stays in place. | `tests/navigation.test.ts::F5 jumps to declarations` (integration) |
+| F6 | Usages are found across all linked repositories. | Given no server is running and the cursor is on `Client`'s declaration in `shared`, when usages are asked for, then those in `shared`, `svc-live` and `svc-copy` are listed by repository and file, each once, with `svc-copy`'s marked "matched by name" and none from inside its installed copy; given one repository's server fails, then the others' usages are listed and the failed one is named. | `tests/navigation.test.ts::F6 finds usages` (integration) |
+| F7 | Back and forward return to the exact place. | Given jumps from A to B to C, when the user goes back twice and forward once, then B is shown at the same line and scroll position; when they then jump to D, forward is unavailable. | `tests/ui/history.spec.ts::F7 goes back and forward` (browser) |
+| F8 | A user finds a file or a symbol by name across the workspace, and sees a symbol's type and documentation on hover. | Given the fixture with no file open, when `Client` is typed in symbol search, then `shared`'s class is listed with its repository; when a file name is typed in file search, then the file is listed; when the pointer rests on `Client`, then its signature is shown. | `tests/navigation.test.ts::F8 searches by name` (integration) |
+| F9 | Every action works from the keyboard and is listed in the command palette. | Given no pointer, when a user links a folder, opens a file, jumps, asks for usages, goes back and builds a model, then each succeeds; and each is in the palette with its shortcut. | `tests/ui/keyboard.spec.ts::F9 works by keyboard` (browser) |
+| F10 | A user builds a Python repository's model and sees what `mentalc` reported. | Given a copy of `examples/report-jobs` whose `.mental/` cache already holds every answer, when Build model is pressed, then its model is written, the button is Cancel while it runs, and each of the five diagnostics that has a place opens it; given a Rust repository, then there is no such button; given `mentalc` exits with 2, then its own message is shown; given a `pyproject.toml` with no project in it, then the app says there is no model. | `tests/build.test.ts::F10 builds a model` (integration) |
+| F11 | A build never starts by itself, can be canceled, and its model is marked when it is out of date. | Given a build in progress, when it is canceled, then `mentalc` and every process it started have ended and the app says the build was canceled; given a finished build, when a source file is changed, added or deleted, or a package is installed, then the model is marked out of date and no build starts. | `tests/build.test.ts::F11 cancels and marks` (integration) |
+| F12 | A missing or crashed tool is named with its fix, and the rest keeps working. | Given a language server that exits once, then it is restarted; given it exits again, then its error and a Restart button are shown while files still open; given no working `rust-analyzer`, then the message says how to install it. | `tests/servers.test.ts::F12 survives servers` (integration) |
+| F13 | An open file follows changes on disk, and an unusual file never blocks the app. | Given an open file, when lines are added below the visible part, then the new text is shown at the same scroll position; given a file above 2 MB, then it opens without highlighting; given one above 20 MB or one that isn't text, then a message replaces it. | `tests/files.test.ts::F13 follows and limits files` (integration) |
+| F14 | The interface runs in a plain browser, with no desktop code. | Given the interface served as a web page with a host that answers from recorded data, when the browser tests run, then they pass; and an import of Electron or Node from the interface fails the structure check. | `tests/ui/*.spec.ts` (browser), dependency-cruiser rule |
+| F15 | Linking and reading a repository runs none of its code and writes nothing to it. | Given an untrusted Rust repository whose Cargo configuration names its own script as the compiler, when it is linked and its files are opened, then the script hasn't run and the app offers to trust it; given a trusted one with a build script, when it is navigated, then the build script hasn't run and no file in the repository has changed; given a trusted one with no `Cargo.lock`, then none is created and the message names `cargo generate-lockfile`. | `tests/servers.test.ts::F15 runs no repository code` (integration) |
+
+## Design
+
+### Words
+
+| Word | Meaning |
+|---|---|
+| Workspace | A name and an ordered list of linked folders. |
+| Repository | A linked folder. It is Python if its root has `pyproject.toml`, Rust if it has `Cargo.toml`, both if it has both, and plain files otherwise. |
+| Library | A package a repository depends on, at the exact version installed for it. The language's standard library counts as one. |
+| Trusted | The user has allowed the app to run Cargo and `rust-analyzer` in this Rust repository. |
+| Link | A dependency of one repository on another in the same workspace. |
+| Place | A file in a repository or a library, with a line and column. Tabs, jumps, usages, history, search results and problems all hold places. |
+
+The plan adds these to the glossary. Two linked folders may overlap; a file belongs to the closest one.
+
+### Where the code goes
+
+One new TypeScript component, `app/`, with three parts:
+
+| Part | Job | May import |
+|---|---|---|
+| `app/host/` | The contract: the requests the interface can make, the events it receives, and the schemas both sides check messages against. The types are derived from the schemas. | nothing else in `app/` |
+| `app/ui/` | The interface: sidebar, tabs, source view, usages panel, palette. A web page. | `app/host/` |
+| `app/desktop/` | The Electron program: windows, files, workspaces, language servers and builds. It answers the contract. | `app/host/` |
+
+- The interface uses CodeMirror 6 for source and React for the rest.
+- Electron runs the page isolated and sandboxed, with no Node access and no network. The page reaches the desktop part only through the contract, and a file request is refused unless its place is in a linked repository or one of its libraries.
+- The three parts are one component because they are built, tested and released together. A structure check keeps their imports as in the table.
+- No Rust crate changes. The app runs `mentalc` as a program, so the crate graph (G1) and the ban on async runtimes (G16) are untouched.
+
+### Workspaces, libraries and links
+
+- Each workspace is one JSON file with a format version, in the app's own data folder. It is written beside its place and then renamed. A file that can't be read is reported by path and never overwritten.
+- Every path is made canonical, with symbolic links resolved, when it enters the app. ty was seen to miss usages otherwise.
+- The tree leaves out `.git` and what Git ignores. The app calls Git with `core.fsmonitor` off, since a repository can set it to its own script. Outside Git, it leaves out `.venv`, `target` and `node_modules`.
+- **Python libraries** are the packages installed in the repository's `.venv`; `uv.lock` says which are direct and which come from a local path. Without a `uv.lock`, `pyproject.toml` says which are direct. A member of a uv workspace uses the workspace root's `uv.lock` and `.venv`, as `mentalc` does.
+- **Rust libraries** come from `cargo metadata --locked --offline`, which neither downloads nor changes the lockfile. If it fails, its message is shown with the command that fixes it: `cargo generate-lockfile` or `cargo fetch`.
+- **Standard libraries** are the type stubs that ship with ty, or the real source where ty finds it, and the source in the Rust toolchain.
+- **Links** are found in two ways: a local path that is a linked repository or inside one, or else a package with the same name as a linked repository's own package. A link of the second kind is marked "linked by name".
+
+### Navigation
+
+- Each Python repository gets its own `ty server`, and each Rust repository its own `rust-analyzer`. A server starts when an open file, a symbol search or a usages request first needs it, and stops after ten minutes with no tab open and no request. Until all the servers a search needs are ready, it shows the results so far and names the repositories still loading.
+- The app ships the `ty` version `extract` is built with, so the app and the model agree; the two change together. `rust-analyzer` comes from the user's machine, since it belongs with their Rust toolchain. The app uses the one on `PATH`, or a program the user picks. It counts as working only if `--version` succeeds in the repository's folder.
+- **Trust.** Cargo and `rust-analyzer` obey configuration inside the repository, which can name any program to run. So for each Rust repository the app asks once before starting either. Until then its files open with highlighting, but it has no libraries, links or navigation. Python needs no such yes, because ty only reads files.
+- `rust-analyzer` starts only after `cargo metadata --locked --offline` succeeds, and gets `--locked` too, so it doesn't write a lockfile. Build scripts and procedural macros stay off.
+- A library file is answered by the server of the repository it was opened from.
+- **Jump:** the server's answer is a file and a position. If that file is an installed copy of a linked repository, the app looks for the same module and qualified name in the linked repository and opens it there, marked "matched by name", with the installed copy one click away. If it isn't there, the installed copy opens.
+- **Usages:** the app asks the repository that declares the symbol, then each repository that depends on it, directly or through others. If the dependent uses the declaring file itself, the app opens that file in the dependent's server and asks there. If it uses a copy, the app asks at the matching name in the copy. Results found through a copy are marked "matched by name". Results inside the copy itself are dropped, because the declaring repository already gave them. Results appear as they arrive and are merged by place.
+- **Usages of a library's symbol** are asked of every linked repository that has the library, at the same file inside the package. Where the version differs, the symbol is found by name and the results are marked "matched by name".
+- Usages inside libraries aren't searched, and the panel says so.
+- Several declarations for one name are shown as a list. No answer is shown as no answer.
+- A jump, hover or search has 10 seconds after its server is ready, and usages have 60 seconds per repository. A server has 120 seconds to become ready. While it loads, the app says so.
+
+### Building a model
+
+- Build model runs `mentalc build --json` in the repository's folder, with `mentalc`'s own default for who answers its questions. The app ships the `mentalc` built from the same commit.
+- One build runs at a time per repository. `mentalc` prints nothing until it ends, so the app shows that it is running and for how long.
+- When it ends, the app reads one diagnostic per line and lists them all, in `mentalc`'s order. `mentalc` doesn't print how serious each is, so the list doesn't either. A diagnostic's place is its own file and lines, or else the anchor of the record it names. One with neither is listed without a place.
+- Exit code 0 or 1 shows the list; 1 is headed as errors in the project. Any other exit shows `mentalc`'s message.
+- Cancel ends `mentalc` and every process it started. The earlier model normally stays. A stop during the final renames can leave a mixture, so after a cancel, or an exit code other than 0 or 1, the model is marked "may be incomplete" until the next build that ends with 0 or 1.
+- The app shows "no model" when `.mental/model/` holds no records, which is also how some builds with exit code 1 end.
+- When a build starts, the app records its inputs in its own data folder: the size and time of each Python file, `pyproject.toml`, `uv.lock`, `.python-version` and the README, and the names and versions of the installed packages. The model is out of date once any of them differs, appears or is gone. For a workspace member, that includes the root's files.
+- A model built outside the app is shown with its date and "built outside the app", with no claim that it is current.
+
+### Failures
+
+| Failure | What the user sees |
+|---|---|
+| Folder missing | It stays listed, with Locate and Unlink |
+| No Python environment | Files as usual, and the command `uv sync`; the app never installs anything |
+| `uv`, `claude` or `rust-analyzer` missing or not working | Which one, how to install it, and for `rust-analyzer` a button to pick another program; everything that doesn't need it works |
+| Rust repository not trusted | Its files, and a button to trust it |
+| Server crash | One automatic restart, then its error and a Restart button |
+| Server slow, or one repository fails during usages | The other results, with the unfinished repository named |
+| Build fails or is canceled | `mentalc`'s message or "canceled", and the "may be incomplete" mark |
+| Open file deleted | The tab stays, marked as deleted |
+| Message that doesn't fit the contract | An error naming the request; the app keeps running |
+
+An app started from the Dock doesn't get the terminal's `PATH`, so the app asks the user's login shell for it once, with a 5-second limit, and falls back to the usual install folders.
+
+### Look
+
+The [design language](../../design-language.md) in light and dark, following the system. Sidebar on the left, source in the center, and on the right a panel that is closed until something needs it.
+
+### Tests
+
+- Tests of the desktop part run the real `ty`, `rust-analyzer`, `cargo` and `mentalc` on the fixture; failures are forced with small stand-in programs that exit, hang or print broken output.
+- Interface tests run in a browser, with a host that answers from recorded data. A contract test checks both hosts against the same schemas.
+- One end-to-end test starts Electron on the fixture, jumps from `svc-live` to `shared` and goes back.
+- Messages from servers and `mentalc`, and workspace files, are outside input and get property-based tests.
+- CI stays on Ubuntu, with a virtual display for Electron. The packaged macOS app is checked by hand on a Mac before a release.
+
+### First step of the plan
+
+Measure before building: ty on a large Python repository, four servers at once, and jumps into Python's standard library. If four servers use more memory than a 16 GB Mac can spare, the plan changes when servers stop, not what the user sees.
+
+## Decisions
+
+Chosen by the user:
+
+- **Source code before the model.** The earlier viewer started from the model, which was too complex to follow.
+- **Electron.** Tauri and GPUI were built and measured too. GPUI was fastest, but its web support isn't ready to carry shared views; Tauri drew at half the display's rate.
+- **Python and Rust** in version one.
+- **Views come right after version one:** first the view interface with two very different model views, then the browser bundle, then comparisons for pull requests. A view is a web package that says what it can show, gets its data, the selection and the theme from the app, and has no file or network access. No kind of view, such as a diagram, is built into the design.
+- **Builds start only on request,** because they use the user's Claude Code allowance.
+
+Settled while writing, as proposals the user can change:
+
+- **Language servers as separate programs,** not ty inside our own process. Rust needs a client anyway, and a crash can't take the app down.
+- **One yes per Rust repository** before Cargo or `rust-analyzer` runs in it, because the repository's configuration can make them run its code.
+- **Build scripts and procedural macros stay off,** even in a trusted repository. On this repository the same 265 usages were found either way, and it was ready in 2 seconds instead of 38. Code that macros generate can't be navigated.
+- **One component with three parts,** not three components.
+- **React** for the interface around the source view: it is widely known, and later views can still use anything.
+- **Servers start when first needed and stop after ten idle minutes.** rust-analyzer used 1.6 to 1.9 GB on this repository.
+- **The size limits and time limits** in F13 and Navigation.
+- **The app is built locally** and signed for that machine only. Publishing it is a later decision.
+
+## Depends on
+
+- **The editable-install bug in `mentalc`.** A repository that uses a linked one through an editable install builds, but its calls into the other aren't recognized. It is fixed as its own bug fix before F10 ships.
+- **The user's yes to these project changes,** made with `/alpha:update` when the plan starts: the `app` component on the TypeScript stack, the app's product requirement, and an exception to T19 for tests that start servers or Electron and take over a second.
+- **Product areas still open:** accessibility, data, observability and performance. Accessibility and performance bear on version one the most.
+
+## Out of scope
+
+- Showing the model, and the view interface.
+- The browser bundle and pull request comparisons.
+- Editing code, and sharing workspaces between people.
+- Languages other than Python and Rust.
+- Usages inside libraries, and code generated by Rust macros or build scripts.
+- Progress inside a build and how serious each diagnostic is, which need a change to `mentalc`.
+- Publishing, notarizing and updating the app.
