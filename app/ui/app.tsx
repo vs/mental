@@ -1,5 +1,6 @@
 import { RiFolderAddLine } from "@remixicon/react";
 import {
+  type Ref,
   type RefObject,
   type SubmitEvent,
   useCallback,
@@ -22,8 +23,9 @@ export function App({ host }: { host: Host }) {
   const [chosen, setChosen] = useState<string>();
   const [naming, setNaming] = useState(false);
   const repositories = useRef<HTMLUListElement>(null);
-  useFocusAfter(busy, repositories);
-  useFocusAfter(naming, repositories);
+  const nameField = useRef<HTMLInputElement>(null);
+  useFocusAfter(busy, repositories, nameField);
+  useFocusAfter(naming, repositories, nameField);
   const { found, problems } = listed ?? { found: [], problems: [] };
   const workspace = found.find(({ id }) => id === chosen) ?? found[0];
 
@@ -67,6 +69,7 @@ export function App({ host }: { host: Host }) {
         )}
         {listed && (naming || !workspace) && (
           <NewWorkspace
+            nameRef={nameField}
             onCreate={create}
             onCancel={workspace && (() => setNaming(false))}
           />
@@ -120,17 +123,22 @@ function useWorkspaces(host: Host) {
   return { listed, failures, unread, busy, ask, retry: () => run(list) };
 }
 
-/** Focuses `target` when the control in use goes away as `active` ends. */
+/**
+ * Focuses the repositories, or the name field if there are none to show, when
+ * the control in use goes away as `active` ends.
+ */
 function useFocusAfter(
   active: boolean,
-  target: RefObject<HTMLElement | null>,
+  repositories: RefObject<HTMLElement | null>,
+  nameField: RefObject<HTMLElement | null>,
 ): void {
   useEffect(() => {
     if (!active) return;
     return () => {
-      if (document.activeElement === document.body) target.current?.focus();
+      if (document.activeElement !== document.body) return;
+      (repositories.current ?? nameField.current)?.focus();
     };
-  }, [active, target]);
+  }, [active, repositories, nameField]);
 }
 
 function Problems({ problems }: { problems: HostError[] }) {
@@ -146,6 +154,7 @@ function Problems({ problems }: { problems: HostError[] }) {
 }
 
 function NewWorkspace(props: {
+  nameRef: Ref<HTMLInputElement>;
   onCreate: (name: string) => void;
   onCancel: (() => void) | undefined;
 }) {
@@ -161,6 +170,7 @@ function NewWorkspace(props: {
       <label>
         Name the workspace
         <input
+          ref={props.nameRef}
           value={name}
           onChange={(event) => setName(event.target.value)}
           required

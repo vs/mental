@@ -90,6 +90,7 @@ test("a repository is unlinked", async () => {
       return { ok: true, value: undefined };
     },
   });
+  await button("New workspace").click();
   await button("Unlink svc-live").click();
   await expect.element(button("Unlink svc-live")).not.toBeInTheDocument();
   await expect.element(repositories).toHaveFocus();
@@ -242,6 +243,18 @@ test("a list that can't be read says why until it is read again", async () => {
   await expect.element(repositories).toHaveFocus();
   await expect.element(page.getByText(unread.message)).not.toBeInTheDocument();
   await expect.element(button("Try again")).not.toBeInTheDocument();
+});
+
+test("the name field is next once a list read again is empty", async () => {
+  const replies: ReturnType<Answers["workspace.list"]>[] = [
+    { ok: false, error: refused },
+  ];
+  const empty = { found: [], problems: [] };
+  showApp([], {
+    "workspace.list": () => replies.shift() ?? { ok: true, value: empty },
+  });
+  await button("Try again").click();
+  await expect.element(page.getByLabelText("Name the workspace")).toHaveFocus();
 });
 
 test("a request keeps the focus, and no other is sent meanwhile", async () => {
