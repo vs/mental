@@ -48,8 +48,7 @@ function copyWhole(bundle: string, copy: string) {
 }
 
 // macOS puts an icon that has an image of 32 pixels or less on a gray tile, and
-// scales the 128 one down cleanly. The tile takes 824 of 1024 pixels, as Apple's
-// icon grid has it.
+// scales the 128 one down cleanly.
 function drawIcon(icon: string, staging: string, target: string) {
   const images = join(staging, "icon.iconset");
   mkdirSync(images);
@@ -58,11 +57,19 @@ function drawIcon(icon: string, staging: string, target: string) {
       [1, ""],
       [2, "@2x"],
     ] as const) {
-      const canvas = String(points * scale);
-      const tile = String((points * scale * 824) / 1024);
-      const size = ["-z", tile, tile, "--padToHeightWidth", canvas, canvas];
+      const pixels = String(points * scale);
       const image = join(images, `icon_${points}x${points}${suffix}.png`);
-      run("sips", ["-s", "format", "png", ...size, icon, "--out", image]);
+      run("sips", [
+        "-s",
+        "format",
+        "png",
+        "-z",
+        pixels,
+        pixels,
+        icon,
+        "--out",
+        image,
+      ]);
     }
   }
   run("iconutil", ["-c", "icns", images, "-o", target]);

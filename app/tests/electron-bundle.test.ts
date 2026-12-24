@@ -51,7 +51,7 @@ beforeEach(async () => {
   const programs = join(root, "programs");
   await standIn(
     join(programs, "sips"),
-    'args="$*"; shift 11; echo "$args" > "$1"',
+    'args="$*"; shift 8; echo "$args" > "$1"',
   );
   await standIn(join(programs, "iconutil"), '/bin/cat "$3"/* > "$5"');
   await standIn(join(programs, "plutil"), 'echo "$2=$4" >> "$5"');
@@ -75,12 +75,12 @@ async function expectBranded() {
   expect(
     drawn.replaceAll(/icon\.svg --out .*\/(.*)\.png/g, "$1").split("\n"),
   ).toEqual([
-    "-s format png -z 103 103 --padToHeightWidth 128 128 icon_128x128",
-    "-s format png -z 206 206 --padToHeightWidth 256 256 icon_128x128@2x",
-    "-s format png -z 206 206 --padToHeightWidth 256 256 icon_256x256",
-    "-s format png -z 412 412 --padToHeightWidth 512 512 icon_256x256@2x",
-    "-s format png -z 412 412 --padToHeightWidth 512 512 icon_512x512",
-    "-s format png -z 824 824 --padToHeightWidth 1024 1024 icon_512x512@2x",
+    "-s format png -z 128 128 icon_128x128",
+    "-s format png -z 256 256 icon_128x128@2x",
+    "-s format png -z 256 256 icon_256x256",
+    "-s format png -z 512 512 icon_256x256@2x",
+    "-s format png -z 512 512 icon_512x512",
+    "-s format png -z 1024 1024 icon_512x512@2x",
     "",
   ]);
   expect(await read("Contents/signed")).toMatch(/^--force --sign - /);
