@@ -377,6 +377,58 @@ test("one library's file opened from two repositories is told apart", async () =
   }
 });
 
+/** Shows a repository to locate, with a library's file and its own open. */
+async function openBeforeLocating(
+  locate: LiveAnswers["workspace.locate"],
+): Promise<string[]> {
+  const present = [services];
+  const read: string[] = [];
+  await showLibraries(() => listed(library("alib")), {
+    "workspace.list": () => ({
+      ok: true,
+      value: { found: present, problems: [] },
+    }),
+    "workspace.link": () => {
+      const missing = { ...shared, state: "missing" as const };
+      present[0] = { ...services, repositories: [missing] };
+      return { ok: true, value: null };
+    },
+    "workspace.locate": locate,
+    "files.read": ({ path }) => {
+      read.push(path);
+      return text(path);
+    },
+  });
+  await row("main.py").dblClick();
+  await row("alib 1.0.0").click();
+  await row("alib").click();
+  await row("__init__.py").dblClick();
+  await button("Link a folder").click();
+  await button("Locate shared").click();
+  await expect
+    .poll(() => read.filter((path) => path === "main.py"))
+    .toHaveLength(2);
+  return read;
+}
+
+const inLibrary = tab("__init__.py read-only library code");
+
+test("a located repository's library tabs are closed", async () => {
+  await openBeforeLocating(() => ({ ok: true, value: shared }));
+  await expect.element(inLibrary).not.toBeInTheDocument();
+  await expect.element(shownTab).toHaveAccessibleName("main.py");
+});
+
+test.each<[string, Reply<Repository | null>]>([
+  ["given up", { ok: true, value: null }],
+  ["refused", { ok: false, error: refused }],
+])("a locate that was %s leaves the tabs open", async (_name, answer) => {
+  await openBeforeLocating(() => answer);
+  await expect
+    .element(shownTab)
+    .toHaveAccessibleName("__init__.py read-only library code");
+});
+
 test("a located repository that was never open isn't listed", async () => {
   let lists = 0;
   const listFiles = (): Reply<string[]> => {

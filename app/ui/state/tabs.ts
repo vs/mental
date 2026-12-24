@@ -60,10 +60,13 @@ export function closeTab(state: TabsState, id: string): TabsState {
   return { tabs, selected: (tabs[closed] ?? tabs.at(-1))?.id };
 }
 
-/** Closes the tabs of every repository that isn't in `repositories`. */
-export function tabsIn(state: TabsState, repositories: string[]): TabsState {
+/** Closes the tabs that aren't kept. */
+export function keepTabs(
+  state: TabsState,
+  isKept: (tab: Tab) => boolean,
+): TabsState {
   return state.tabs
-    .filter(({ repository }) => !repositories.includes(repository))
+    .filter((tab) => !isKept(tab))
     .reduce((left, { id }) => closeTab(left, id), state);
 }
 

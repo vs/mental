@@ -7,7 +7,7 @@ import {
   openLasting,
   openTemporary,
   shortDetail,
-  tabsIn,
+  keepTabs,
 } from "../ui/state/tabs.ts";
 
 const client: OpenFile = { repository: "shared", path: "src/client.py" };
@@ -80,12 +80,13 @@ test("closing a tab that isn't open changes nothing", () => {
   expect(closeTab(lasting, "none")).toEqual(lasting);
 });
 
-test("an unlinked repository's tabs are closed", () => {
+test("only the tabs that are kept stay", () => {
   const state = openLasting(lasting, otherSettings);
-  expect(tabsIn(state, ["shared", "svc-live"])).toEqual(state);
-  expect(selected(tabsIn(state, ["shared"]))).toMatchObject(settings);
-  expect(paths(tabsIn(state, ["shared"]))).toEqual(paths(lasting));
-  expect(tabsIn(state, [])).toEqual(noTabs);
+  const inShared = ({ repository }: OpenFile) => repository === "shared";
+  expect(keepTabs(state, () => true)).toEqual(state);
+  expect(selected(keepTabs(state, inShared))).toMatchObject(settings);
+  expect(paths(keepTabs(state, inShared))).toEqual(paths(lasting));
+  expect(keepTabs(state, () => false)).toEqual(noTabs);
 });
 
 const deep = "a_long_folder/another_long_folder";

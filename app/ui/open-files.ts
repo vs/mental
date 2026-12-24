@@ -13,13 +13,13 @@ import { changesLibraries } from "./state/libraries.ts";
 import {
   closeTab,
   isLibraryFile,
+  keepTabs,
   noTabs,
   type OpenFile,
   openLasting,
   openTemporary,
   type TabsState,
   tabId,
-  tabsIn,
 } from "./state/tabs.ts";
 import { type Row, toggled } from "./state/tree.ts";
 
@@ -31,19 +31,11 @@ export type OpenFiles = ReturnType<typeof useOpenFiles>;
 
 /** The files in the sidebar and in tabs, kept as they are on disk. */
 export function useOpenFiles(host: Host, shown: Workspace | undefined) {
-  const listings = useFolders(
-    (repository) => host.request("files.list", { repository }),
-    sameList,
+  const { listings, libraries, listLibrariesIfOpen } = useLists(host);
+  const { readChanged, forgetContents, closeLibraryFiles, ...tabs } = useTabs(
+    host,
+    shown,
   );
-  const libraries = useFolders(
-    (repository) => host.request("libraries.list", { repository }),
-    sameLibraries,
-  );
-  const { readChanged, forgetContents, ...tabs } = useTabs(host, shown);
-
-  function listLibrariesIfOpen(repository: string): void {
-    if (libraries.isOpen(repository)) libraries.list(repository);
-  }
 
   function followChange(change: Payload<"files.changed">): void {
     const { repository, paths } = change;
@@ -71,20 +63,41 @@ export function useOpenFiles(host: Host, shown: Workspace | undefined) {
     listings,
     libraries,
     toggleRepository(repository: string): void {
-      if (!listings.isOpen(repository)) listAndRead(repository);
+      if (!listings.isOpen(repository)) {
+        listAndRead(repository);
+      }
       listings.toggle(repository);
     },
     refresh: listAndRead,
-    /** For a repository whose folder is another one now. */
+    /** For a repository whose folder can be another one now. */
     relist(repository: string): void {
       libraries.dropAnswer(repository);
       if (listings.answers.has(repository)) listAndRead(repository);
     },
+    closeLibraryFiles,
     /** For a repository that was unlinked. */
     forget(repository: string): void {
       listings.forget(repository);
       libraries.forget(repository);
       forgetContents(repository);
+    },
+  };
+}
+
+function useLists(host: Host) {
+  const listings = useFolders(
+    (repository) => host.request("files.list", { repository }),
+    sameList,
+  );
+  const libraries = useFolders(
+    (repository) => host.request("libraries.list", { repository }),
+    sameLibraries,
+  );
+  return {
+    listings,
+    libraries,
+    listLibrariesIfOpen(repository: string): void {
+      if (libraries.isOpen(repository)) libraries.list(repository);
     },
   };
 }
@@ -161,58 +174,83 @@ function useTabs(host: Host, shown: Workspace | undefined) {
   const [tabsOf, setTabsOf] = useState<ReadonlyMap<string, TabsState>>(
     new Map(),
   );
-  const contents = useAnswers<FileContent>(sameContent);
-  const [spots] = useState(() => new Map<string, Spot>());
+  const { contents, spots, read, keepOnly, forgetContents } = useContents(host);
   const workspace = shown?.id ?? "";
   const linked = shown?.repositories.map(({ id }) => id) ?? [];
-  const tabs = tabsIn(tabsOf.get(workspace) ?? noTabs, linked);
+  const tabs = keepTabs(tabsOf.get(workspace) ?? noTabs, ({ repository }) =>
+    linked.includes(repository),
+  );
   const everyTab = [...tabsOf.values()].flatMap((each) => each.tabs);
-
-  function read({ repository, path }: OpenFile): void {
-    contents.ask(tabId({ repository, path }), () =>
-      host.request("files.read", { repository, path }),
-    );
-  }
 
   function setTabs(next: TabsState): void {
     const after = new Map(tabsOf).set(workspace, next);
     setTabsOf(after);
     const open = [...after.values()].flatMap((each) => each.tabs);
-    const ids = new Set(open.map(({ id }) => id));
-    contents.keepOnly((id) => ids.has(id));
-    for (const id of spots.keys()) if (!ids.has(id)) spots.delete(id);
+    keepOnly(new Set(open.map(({ id }) => id)));
     const wereOpen = new Set(everyTab.map(({ id }) => id));
     next.tabs.filter(({ id }) => !wereOpen.has(id)).forEach(read);
   }
 
   return {
     tabs,
-    contents: contents.answers,
-    /** Where each tab's view was left, by tab id. */
+    contents,
     spots,
     read,
     openTemporary: (file: OpenFile) => setTabs(openTemporary(tabs, file)),
     openLasting: (file: OpenFile) => setTabs(openLasting(tabs, file)),
     close: ({ id }: { id: string }) => setTabs(closeTab(tabs, id)),
+    forgetContents,
+    /** Their paths start at the folder that the repository had. */
+    closeLibraryFiles(repository: string): void {
+      const isKept = (tab: OpenFile) =>
+        tab.repository !== repository || !isLibraryFile(tab);
+      setTabsOf(
+        (held) =>
+          new Map([...held].map(([id, each]) => [id, keepTabs(each, isKept)])),
+      );
+    },
+    readChanged(change: Payload<"files.changed">): void {
+      everyTab.filter((tab) => isChanged(tab, change)).forEach(read);
+    },
+  };
+}
+
+/** What the open files hold, by tab id. */
+function useContents(host: Host) {
+  const contents = useAnswers<FileContent>(sameContent);
+  const [spots] = useState(() => new Map<string, Spot>());
+
+  return {
+    contents: contents.answers,
+    /** Where each tab's view was left. */
+    spots,
+    read({ repository, path }: OpenFile): void {
+      contents.ask(tabId({ repository, path }), () =>
+        host.request("files.read", { repository, path }),
+      );
+    },
+    keepOnly(ids: ReadonlySet<string>): void {
+      contents.keepOnly((id) => ids.has(id));
+      for (const id of spots.keys()) if (!ids.has(id)) spots.delete(id);
+    },
     forgetContents(repository: string): void {
       contents.keepOnly(
         (id) => !id.startsWith(tabId({ repository, path: "" })),
       );
     },
-    readChanged({ repository, paths }: Payload<"files.changed">): void {
-      everyTab
-        .filter(
-          (tab) =>
-            tab.repository === repository &&
-            paths.some((changed) =>
-              isLibraryFile(tab)
-                ? changesLibraries(changed)
-                : holds(changed, tab.path),
-            ),
-        )
-        .forEach(read);
-    },
   };
+}
+
+function isChanged(
+  tab: OpenFile,
+  { repository, paths }: Payload<"files.changed">,
+): boolean {
+  return (
+    tab.repository === repository &&
+    paths.some((changed) =>
+      isLibraryFile(tab) ? changesLibraries(changed) : holds(changed, tab.path),
+    )
+  );
 }
 
 /** Whether a changed path is the file, a folder around it or everything. */

@@ -80,8 +80,9 @@ function repositoryActions(
 ) {
   return {
     async onLocate(repository: string) {
-      await ask("workspace.locate", { repository });
+      const located = await ask("workspace.locate", { repository });
       files.relist(repository);
+      if (located?.ok && located.value) files.closeLibraryFiles(repository);
     },
     async onUnlink(repository: string) {
       const unlinked = await ask("workspace.unlink", { repository });
