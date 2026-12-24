@@ -65,3 +65,35 @@ export function tabsIn(state: TabsState, repositories: string[]): TabsState {
 export function fileName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
+
+/** The style of .tab-detail makes room for as many of the widest characters. */
+const LONGEST_DETAIL = 32;
+/** A folder, or a part of one whose name is long. */
+const PIECE = /\/*[^/]{1,24}/gu;
+/** No path holds it, so it marks where one starts and ends. */
+const EDGE = "\0";
+
+/** Cuts a long detail to the shortest part that none of the others has. */
+export function shortDetail(detail: string, others: string[]): string {
+  if (detail.length <= LONGEST_DETAIL) return detail;
+  const marked = others.map((other) => EDGE + other + EDGE);
+  for (const part of partsOf(detail.match(PIECE) ?? [])) {
+    if (!marked.some((other) => other.includes(part.marked))) return part.shown;
+  }
+  return detail;
+}
+
+/** Gives every part of a path but the whole, the shortest first. */
+function* partsOf(pieces: string[]) {
+  for (let size = 1; size < pieces.length; size += 1) {
+    for (let start = 0; start + size <= pieces.length; start += 1) {
+      const part = pieces.slice(start, start + size).join("");
+      const next = pieces[start + size];
+      const [from, before] = start === 0 ? [EDGE, ""] : ["", "…"];
+      const [to, after] = next
+        ? ["", next.startsWith("/") ? "/…" : "…"]
+        : [EDGE, ""];
+      yield { marked: from + part + to, shown: before + part + after };
+    }
+  }
+}

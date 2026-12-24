@@ -95,10 +95,12 @@ test("tabs of the same name say where their files are", async () => {
     .toEqual(["c.py shared/a/b", "c.py shared/d", "c.py shared", "e.py"]);
 });
 
-test("tabs of repositories with the same name say where those are", async () => {
-  const one = { ...shared, path: "/code/one/shared" };
-  const two = { ...missingSvcLive, ...one, id: missingSvcLive.id };
-  const repositories = [one, { ...two, path: "/code/two/shared" }];
+/** Opens `src/a.py` of two repositories of the same name at these paths. */
+async function openOfBoth(one: string, two: string) {
+  const repositories = [
+    { ...shared, path: one },
+    { ...shared, path: two, id: missingSvcLive.id },
+  ];
   await showFiles(
     { "src/a.py": "" },
     {
@@ -113,12 +115,41 @@ test("tabs of repositories with the same name say where those are", async () => 
   await row("src").first().click();
   await row("src").last().click();
   for (const each of row("a.py").elements()) await userEvent.dblClick(each);
+}
+
+test("tabs of repositories with the same name say where those are", async () => {
+  await openOfBoth("/code/one/shared", "/code/two/shared");
   const [first, second] = ["/code/one/shared/src", "/code/two/shared/src"];
   await expect.poll(names).toEqual([`a.py ${first}`, `a.py ${second}`]);
   await expect.element(tabs.last()).toHaveAttribute("title", `${second}/a.py`);
   await button(`Close a.py ${first}`).click();
   await expect.element(tabs).toHaveAttribute("title", `${second}/a.py`);
   await expect.poll(names).toEqual(["a.py"]);
+});
+
+const deep = (folder: string) =>
+  `/${"start/".repeat(20)}${folder}/${"end/".repeat(20)}shared`;
+
+test("a tab with a long path shows where it differs, and tells it whole", async () => {
+  await openOfBoth(deep("one"), deep("W".repeat(255)));
+  await expect
+    .poll(names)
+    .toEqual(["a.py …/one/…", `a.py …/${"W".repeat(24)}…`]);
+  for (const detail of document.querySelectorAll(".tab-detail")) {
+    expect(detail.scrollWidth).toBe(detail.clientWidth);
+  }
+  const whole = `${deep("one")}/src`;
+  await expect.element(tabs.first()).toHaveAccessibleName(`a.py ${whole}`);
+  await expect.element(tabs.first()).toHaveAttribute("title", `${whole}/a.py`);
+  await expect.element(button(`Close a.py ${whole}`)).toBeInTheDocument();
+});
+
+test("a tab stays narrow when only two long folders tell it apart", async () => {
+  const [wide, wider] = ["M".repeat(24), "W".repeat(24)];
+  await openOfBoth(deep(`${wide}/${wider}`), deep(`${wide}/x/${wider}`));
+  await expect.poll(names).toEqual([`a.py …/${wide}/${wider}/…`, "a.py …/x/…"]);
+  const { width } = tabs.first().element().getBoundingClientRect();
+  expect(width).toBeLessThan(460);
 });
 
 test("the tab shown is in sight, with the button that closes it", async () => {

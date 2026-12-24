@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { expect, test } from "vitest";
 import {
   closeTab,
@@ -5,6 +6,7 @@ import {
   type OpenFile,
   openLasting,
   openTemporary,
+  shortDetail,
   tabsIn,
 } from "../ui/state/tabs.ts";
 
@@ -84,4 +86,65 @@ test("an unlinked repository's tabs are closed", () => {
   expect(selected(tabsIn(state, ["shared"]))).toMatchObject(settings);
   expect(paths(tabsIn(state, ["shared"]))).toEqual(paths(lasting));
   expect(tabsIn(state, [])).toEqual(noTabs);
+});
+
+const deep = "a_long_folder/another_long_folder";
+const longName = "n".repeat(60);
+
+test.each([
+  ["at the start", `/one/${deep}`, [`/two/${deep}`], "/one/…"],
+  [
+    "in the middle",
+    `/${deep}/one/${deep}`,
+    [`/${deep}/two/${deep}`],
+    "…/one/…",
+  ],
+  ["at the end", `/${deep}/one`, [`/${deep}/two`], "…/one"],
+  ["by a folder more", `/${deep}/one`, [`/${deep}/one/two`], "…/one"],
+  [
+    "by a folder less at the start",
+    `/${deep}/one`,
+    [`/x/${deep}/one`],
+    "/a_long_folder/…",
+  ],
+  ["by a longer name", `/${deep}/a/b/c`, [`/${deep}/a-old/b/c`], "…/a/b/…"],
+  [
+    "late in a long name",
+    `/${longName}1/src`,
+    [`/${longName}2/src`],
+    "…nnnnnnnnnnnn1/…",
+  ],
+  [
+    "from each other tab",
+    `/${deep}/a/b`,
+    [`/${deep}/a/c`, `/${deep}/c/b`],
+    "…/a/b",
+  ],
+  ["only as a whole", `/${deep}`, [`/${deep}/x`, `/x/${deep}`], `/${deep}`],
+])("a long detail that differs %s shows where", (_, detail, others, shown) => {
+  expect(shortDetail(detail, others)).toBe(shown);
+});
+
+test("a detail of 32 characters is shown whole, a longer one is not", () => {
+  const longest = `/${"a".repeat(14)}/${"b".repeat(16)}`;
+  expect(shortDetail(longest, ["/c"])).toBe(longest);
+  expect(shortDetail(`${longest}b`, ["/c"])).toBe(`/${"a".repeat(14)}/…`);
+});
+
+test("two details never look the same", () => {
+  const folder = fc.constantFrom("a", "ab", "b", longName, `${longName}é😀`);
+  const path = fc
+    .array(folder, { minLength: 1, maxLength: 8 })
+    .map((folders) => `/${folders.join("/")}`);
+  fc.assert(
+    fc.property(fc.uniqueArray(path, { minLength: 2 }), (details) => {
+      const shown = details.map((detail) =>
+        shortDetail(
+          detail,
+          details.filter((other) => other !== detail),
+        ),
+      );
+      expect(new Set(shown).size).toBe(details.length);
+    }),
+  );
 });

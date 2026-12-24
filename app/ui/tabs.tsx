@@ -5,7 +5,7 @@ import type { Repository } from "../host/contract.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
 import { SourceView, type Spot } from "./source.tsx";
-import { fileName, type Tab } from "./state/tabs.ts";
+import { fileName, shortDetail, type Tab } from "./state/tabs.ts";
 
 const START: Spot = { line: 0, column: 0, scrollTop: 0 };
 const PANEL_ID = "open-file";
@@ -59,7 +59,7 @@ function TabHandle(props: {
   tab: Tab;
   /** The path of the tab's repository. */
   root: string;
-  detail: string | undefined;
+  detail: Detail | undefined;
   deleted: boolean;
   selected: boolean;
   onSelect: () => void;
@@ -69,6 +69,7 @@ function TabHandle(props: {
   const { tab, root, detail, deleted, selected } = props;
   const { onSelect, onKeep, onClose } = props;
   const name = fileName(tab.path);
+  const label = detail ? `${name} ${detail.whole}` : name;
 
   function press(event: KeyboardEvent<HTMLElement>) {
     if (event.key === "Enter") onKeep();
@@ -86,6 +87,7 @@ function TabHandle(props: {
         aria-controls={selected ? PANEL_ID : undefined}
         tabIndex={selected ? 0 : -1}
         className={tab.lasting ? undefined : "temporary"}
+        aria-label={deleted ? `${label} deleted` : label}
         title={`${root}/${tab.path}`}
         onFocus={onSelect}
         onClick={onSelect}
@@ -93,14 +95,14 @@ function TabHandle(props: {
         onKeyDown={press}
       >
         <span className={deleted ? "deleted" : undefined}>{name}</span>
-        {detail && <span className="tab-detail"> {detail}</span>}
+        {detail && <span className="tab-detail"> {detail.short}</span>}
         {deleted && <span className="tab-detail"> deleted</span>}
       </div>
       <button
         type="button"
         className="tab-close"
         tabIndex={-1}
-        aria-label={detail ? `Close ${name} ${detail}` : `Close ${name}`}
+        aria-label={`Close ${label}`}
         onClick={onClose}
       >
         <RiCloseLine size={14} aria-hidden />
@@ -124,24 +126,36 @@ function focusTabAfter(event: KeyboardEvent<HTMLElement>): void {
   target.focus();
 }
 
-/**
- * Tells tabs of the same name apart by their repository and folder, and
- * repositories of the same name by their paths.
- */
+interface Detail {
+  whole: string;
+  short: string;
+}
+
+/** Tells tabs of the same name apart by where their files are. */
 function detailOf(
   tab: Tab,
   tabs: Tab[],
   repositories: Repository[],
-): string | undefined {
+): Detail | undefined {
   const name = fileName(tab.path);
-  const alone = tabs.every(
-    (other) => other === tab || fileName(other.path) !== name,
+  const others = tabs.filter(
+    (other) => other !== tab && fileName(other.path) === name,
   );
-  if (alone) return undefined;
+  if (others.length === 0) return undefined;
+  const whole = placeOf(tab, repositories);
+  const places = others.map((other) => placeOf(other, repositories));
+  return { whole, short: shortDetail(whole, places) };
+}
+
+/**
+ * The tab's repository and folder, the repository by its path if another has
+ * the same name.
+ */
+function placeOf(tab: Tab, repositories: Repository[]): string {
   const repository = repositoryOf(tab, repositories);
   const named = repositories.filter((each) => each.name === repository.name);
   const start = named.length > 1 ? repository.path : repository.name;
-  return `${start}/${tab.path}`.slice(0, -name.length - 1);
+  return `${start}/${tab.path}`.slice(0, -fileName(tab.path).length - 1);
 }
 
 /** A tab is closed when its repository is unlinked, so there is always one. */
