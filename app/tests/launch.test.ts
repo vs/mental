@@ -1,0 +1,44 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
+import { expect, onTestFinished, test } from "vitest";
+import { endApp } from "./support/launch.ts";
+
+/** A program that runs until `script` ends it, or until it's told to end. */
+async function program(script = ""): Promise<ChildProcess> {
+  const lasting = `setInterval(() => {}, 1_000); console.log("ready"); ${script}`;
+  const started = spawn(process.execPath, ["-e", lasting]);
+  onTestFinished(() => void started.kill("SIGKILL"));
+  await once(started.stdout, "data");
+  return started;
+}
+
+/** An app whose `close` does this to its program. */
+const closing = (close: () => unknown) => ({ close: async () => void close() });
+
+test.each([
+  ["a code that isn't 0", "SIGUSR2", "code 3"],
+  ["a signal", "SIGTERM", "SIGTERM"],
+  ["a SIGKILL from elsewhere", "SIGKILL", "SIGKILL"],
+] as const)(
+  "an app that ends with %s fails its test",
+  async (_, signal, named) => {
+    const script = 'process.on("SIGUSR2", () => process.exit(3))';
+    const quitting = await program(script);
+    const app = closing(() => quitting.kill(signal));
+    await expect(endApp(app, quitting)).rejects.toThrow(named);
+
+    const gone = await program(script);
+    gone.kill(signal);
+    await once(gone, "exit");
+    await expect(endApp(app, gone)).rejects.toThrow(named);
+  },
+);
+
+test("an app that quits by itself is fine", async () => {
+  const quitting = await program(
+    'process.on("SIGUSR2", () => process.exit(0))',
+  );
+  const app = closing(() => quitting.kill("SIGUSR2"));
+  await endApp(app, quitting);
+  await endApp(app, quitting);
+});
