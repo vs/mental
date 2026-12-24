@@ -246,6 +246,7 @@ test("a repository that is slow to read holds back no other's links", async () =
 test("an installed folder counts without a lock file", async () => {
   const { svcLive, shared } = fixture;
   await rm(join(svcLive, "uv.lock"));
+  await put(join(svcLive, "pyproject.toml"), pyproject("svc-live", "shared"));
   const { found } = await linked([shared, svcLive]);
   expect(await found()).toEqual(["svc-live -> shared by path"]);
 });
@@ -256,6 +257,52 @@ test("a lock file is enough without an environment", async () => {
   const { found, problems } = await linked([shared, svcLive]);
   expect(await found()).toEqual(["svc-live -> shared by path"]);
   expect(await problems()).toEqual([]);
+});
+
+const sources = (...written: string[]) =>
+  `[tool.uv.sources]\n${written.join("\n")}\n`;
+
+test("a path in pyproject.toml links before anything is locked or installed", async () => {
+  const { root, shared, svcLive, base, tool } = fixture;
+  await rm(join(svcLive, "uv.lock"));
+  await rm(join(svcLive, ".venv"), { recursive: true });
+  const user = join(root, "user");
+  await put(
+    join(user, "pyproject.toml"),
+    pyproject("user", "Other_Name", "marked", "elsewhere") +
+      sources(
+        'other-name = { path = "../base/python" }',
+        "marked = [",
+        '  { path = "../tool", marker = "sys_platform == \'darwin\'" },',
+        '  { index = "pypi", marker = "sys_platform != \'darwin\'" },',
+        "]",
+        'elsewhere = { git = "https://example.com/elsewhere" }',
+        'unasked = { path = "../shared" }',
+      ),
+  );
+  const { found, problems } = await linked([shared, svcLive, base, tool, user]);
+  expect(await found()).toEqual([
+    "svc-live -> shared by path",
+    "user -> base by path",
+    "user -> tool by path",
+  ]);
+  expect(await problems()).toEqual([]);
+});
+
+test("a lock file wins over the paths in pyproject.toml", async () => {
+  const { root, shared } = fixture;
+  const user = join(root, "user");
+  await put(
+    join(user, "pyproject.toml"),
+    pyproject("user", "shared") + sources('shared = { path = "../shared" }'),
+  );
+  const registry = 'registry = "https://pypi.org/simple"';
+  await put(
+    join(user, "uv.lock"),
+    lock(["shared", registry], ["user", 'virtual = "."', ["shared"]]),
+  );
+  const { found } = await linked([shared, user]);
+  expect(await found()).toEqual(["user -> shared by name"]);
 });
 
 test("a changed pyproject.toml is told of, and its links are then other ones", async () => {
@@ -404,6 +451,7 @@ const SHARED_INFO =
 test("a broken or unreadable record of an installed folder is a problem", async () => {
   const { svcLive, shared } = fixture;
   await rm(join(svcLive, "uv.lock"));
+  await put(join(svcLive, "pyproject.toml"), pyproject("svc-live", "shared"));
   const record = join(svcLive, SHARED_INFO);
   await writeFile(record, "{");
   const { found, problems } = await linked([shared, svcLive]);

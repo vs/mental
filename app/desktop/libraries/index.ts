@@ -1,7 +1,8 @@
 import type { Libraries, Library } from "../../host/contract.ts";
 import { asFailure } from "../failure.ts";
 import type { LinkedRepository } from "../trust.ts";
-import { normalized, pythonLibraries, pythonLibraryFile } from "./python.ts";
+import { pythonLibraries, pythonLibraryFile } from "./python.ts";
+import { normalized } from "./python-project.ts";
 import type { LanguageLibraries } from "./reading.ts";
 import { rustLibraries, rustLibraryFile } from "./rust.ts";
 

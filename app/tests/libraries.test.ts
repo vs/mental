@@ -628,7 +628,7 @@ test("a direct_url.json with an error leaves the packages listed", async () => {
       "shared",
       "Python",
     ]);
-    expect(named(found, "shared").localPath).toBe(null);
+    expect(named(found, "shared").localPath).toBe(fixture.shared);
     expect(found.problems[0]).toEqual({
       message: `${file} is broken. Run uv sync --reinstall to write it again.`,
       command: "uv sync --reinstall",

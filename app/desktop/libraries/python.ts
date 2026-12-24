@@ -13,7 +13,11 @@ import type { Library, Repository } from "../../host/contract.ts";
 import { isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { type Environment, environmentIn } from "./python-environment.ts";
-import { type PythonProject, pythonProject } from "./python-project.ts";
+import {
+  normalized,
+  type PythonProject,
+  pythonProject,
+} from "./python-project.ts";
 import {
   canonicalPath,
   filesIn,
@@ -311,11 +315,6 @@ async function isRecorded(
   }
   if (refusals[0]) throw refusals[0];
   return false;
-}
-
-/** As PyPI compares names. */
-export function normalized(name: string): string {
-  return name.toLowerCase().replace(/[-_.]+/g, "-");
 }
 
 async function listed(

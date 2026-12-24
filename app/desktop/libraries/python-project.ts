@@ -5,6 +5,8 @@ import type { Reader } from "./reading.ts";
 
 const requirements = z.array(z.string()).default([]);
 
+const source = z.object({ path: z.string().optional() });
+
 const pyprojectFile = z.object({
   project: z
     .object({
@@ -25,6 +27,10 @@ const pyprojectFile = z.object({
         .object({
           workspace: z.object({}).optional(),
           "dev-dependencies": requirements,
+          /** A list has a source for each kind of computer. */
+          sources: z
+            .record(z.string(), z.union([source, z.array(source)]))
+            .default({}),
         })
         .optional(),
     })
@@ -76,7 +82,7 @@ export interface PythonProject {
   direct: string[];
   /** The repository's own package, and those that `uv.lock` has in folders. */
   packages: PythonPackage[];
-  /** Folders that `uv.lock` names as the source of a library, by its name. */
+  /** Where `uv.lock`, or without it the project, has libraries, by name. */
   localPaths: ReadonlyMap<string, string>;
   /** `undefined` when `.venv` is missing or broken. */
   environment: Environment | undefined;
@@ -93,7 +99,8 @@ export async function pythonProject(
     if (path === undefined) return [];
     return [{ name: each.name, path, needs: lockedNames(each) }];
   });
-  const own = locked.find(({ path }) => path === folder) ?? {
+  const lockedHere = locked.find(({ path }) => path === folder);
+  const own = lockedHere ?? {
     name: pyproject?.project?.name,
     path: folder,
     needs: declaredNames(pyproject),
@@ -104,7 +111,10 @@ export async function pythonProject(
     needed: neededNames(pyproject),
     direct: own.needs,
     packages: [own, ...locked.filter((each) => each !== own)],
-    localPaths: new Map(locked.map(({ name, path }) => [name, path])),
+    localPaths: new Map([
+      ...(lockedHere ? [] : declaredPaths(folder, pyproject)),
+      ...locked.map(({ name, path }) => [name, path] as const),
+    ]),
     environment: await environmentIn(join(root, ".venv"), folder, reader),
   };
 }
@@ -169,6 +179,16 @@ function declaredNames(file: Pyproject | undefined): string[] {
     .map(requiredName);
 }
 
+function declaredPaths(folder: string, file: Pyproject | undefined) {
+  return Object.entries(file?.tool?.uv?.sources ?? {}).flatMap(
+    ([name, sources]) =>
+      [sources]
+        .flat()
+        .flatMap(({ path }) => path ?? [])
+        .map((path) => [normalized(name), resolve(folder, path)] as const),
+  );
+}
+
 /** What comes after a `;` says which computers need the library. */
 function neededNames(file: Pyproject | undefined): string[] {
   return (file?.project?.dependencies ?? [])
@@ -179,4 +199,9 @@ function neededNames(file: Pyproject | undefined): string[] {
 
 function requiredName(written: string): string {
   return written.trim().replace(/[^\w.-].*/s, "");
+}
+
+/** As PyPI compares names. */
+export function normalized(name: string): string {
+  return name.toLowerCase().replace(/[-_.]+/g, "-");
 }
