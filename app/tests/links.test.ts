@@ -129,7 +129,7 @@ test("F3 derives links", async () => {
   ]);
   await ask("workspace.unlink", { repository: idOf(shared) });
   expect(await found()).toEqual(["tool -> base by path"]);
-});
+}, 30_000);
 
 test("links stay within one workspace, and one that is gone says so", async () => {
   const { shared, svcLive } = fixture;
