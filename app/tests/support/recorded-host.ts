@@ -73,6 +73,23 @@ export const recorded: Answers = {
     ok: true,
     value: { kind: "text", text: "class Client:\n    pass\n", highlight: true },
   }),
+  "libraries.list": () => ({
+    ok: true,
+    value: {
+      found: [
+        {
+          name: "alib",
+          version: "1.2.0",
+          direct: true,
+          standard: false,
+          root: "/code/shared/.venv/lib/python3.13/site-packages",
+          files: ["alib-1.2.0.dist-info/METADATA", "alib/__init__.py"],
+          localPath: null,
+        },
+      ],
+      problem: null,
+    },
+  }),
 };
 
 export interface RecordedHost extends Host {

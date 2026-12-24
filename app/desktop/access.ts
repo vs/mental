@@ -9,7 +9,7 @@ import {
 } from "node:path";
 import { Failure, isMissing } from "./failure.ts";
 
-/** The folders the page may read in, and nothing outside them. */
+/** The folders and files the page may read, and nothing outside them. */
 export class Access {
   readonly #roots = new Set<string>();
 
@@ -31,7 +31,7 @@ export class Access {
     }
     throw new Failure({
       category: "validation",
-      message: `${path} is outside the linked repositories, so the app doesn't open it. Link the repository that holds it.`,
+      message: `${path} is outside the linked repositories and their libraries, so the app doesn't open it. Link the repository that holds it.`,
     });
   }
 }
@@ -67,7 +67,7 @@ function unopened(path: string, error: unknown): Failure {
   });
 }
 
-function isInside(root: string, path: string): boolean {
+export function isInside(root: string, path: string): boolean {
   const [first] = relative(root, path).split("/");
   return first !== "..";
 }

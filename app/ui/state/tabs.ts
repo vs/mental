@@ -1,5 +1,6 @@
 export interface OpenFile {
   repository: string;
+  /** Relative to the repository; of a library's file, absolute. */
   path: string;
 }
 
@@ -18,6 +19,10 @@ export const noTabs: TabsState = { tabs: [], selected: undefined };
 
 export function tabId({ repository, path }: OpenFile): string {
   return `${repository}:${path}`;
+}
+
+export function isLibraryFile({ path }: Pick<OpenFile, "path">): boolean {
+  return path.startsWith("/");
 }
 
 export function openTemporary(state: TabsState, file: OpenFile): TabsState {

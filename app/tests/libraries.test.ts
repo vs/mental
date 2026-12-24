@@ -1,0 +1,792 @@
+import * as fs from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import * as fc from "fast-check";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import { dispatch } from "../desktop/dispatch.ts";
+import { desktopHandlers } from "../desktop/handlers.ts";
+import { librariesOf } from "../desktop/libraries/index.ts";
+import { WorkspaceStore } from "../desktop/workspaces.ts";
+import type { Libraries, Library, Repository } from "../host/contract.ts";
+import { type Fixture, makeFixture } from "./support/fixture.ts";
+
+vi.mock("node:fs/promises", { spy: true });
+
+const PACKAGES = ".venv/lib/python3.13/site-packages";
+
+let fixture: Fixture;
+let folder: string;
+
+beforeEach(async () => {
+  fixture = await makeFixture();
+  folder = fixture.svcLive;
+  vi.stubEnv("SHELL", "/usr/bin/false");
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await fixture.remove();
+});
+
+function repositoryAt(path: string): Repository {
+  return {
+    id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001",
+    name: basename(path),
+    path,
+    languages: ["python"],
+    state: "present",
+    trusted: false,
+  };
+}
+
+const libraries = (path = folder) => librariesOf(repositoryAt(path));
+
+async function put(path: string, text: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, text);
+}
+
+interface Installed {
+  name: string;
+  version?: string;
+  files?: string[];
+  directUrl?: object;
+}
+
+/** Installs a package in the environment of the repository. */
+async function install(library: Installed, site = join(folder, PACKAGES)) {
+  const { name, version = "1.0.0", files = [`${name}.py`] } = library;
+  const info = join(site, `${name}-${version}.dist-info`);
+  await put(join(info, "METADATA"), `Name: ${name}\nVersion: ${version}\n`);
+  await put(join(info, "RECORD"), files.map((path) => `${path},,\n`).join(""));
+  if (library.directUrl) {
+    await put(join(info, "direct_url.json"), JSON.stringify(library.directUrl));
+  }
+}
+
+function named({ found }: Libraries, name: string): Library {
+  const library = found.find((each) => each.name === name);
+  if (!library) throw new Error(`${name} isn't among ${found.map(describe)}`);
+  return library;
+}
+
+const describe = ({ name, version }: Library) => `${name} ${version}`;
+const direct = ({ found }: Libraries) =>
+  found.filter((each) => each.direct).map(({ name }) => name);
+const indirect = ({ found }: Libraries) =>
+  found.filter((each) => !each.direct && !each.standard).map(describe);
+
+async function opened(path: string) {
+  const store = new WorkspaceStore(join(fixture.root, "data"));
+  const { id } = await store.create("Services");
+  const { id: repository } = await store.link(id, path);
+  const { handlers, stop } = desktopHandlers(
+    store,
+    async () => fixture.svcCopy,
+    () => {},
+  );
+  onTestFinished(stop);
+  const ask = (name: string, params: object) =>
+    dispatch(handlers, name, { repository, ...params });
+  return { ask, read: (file: string) => ask("files.read", { path: file }) };
+}
+
+const refused = {
+  ok: false,
+  error: {
+    category: "validation",
+    message: expect.stringContaining("outside the linked repositories"),
+  },
+};
+
+test("F2 lists libraries", async () => {
+  const { ask } = await opened(folder);
+  expect(await ask("libraries.list", {})).toEqual({
+    ok: true,
+    value: {
+      found: [
+        expect.objectContaining({
+          name: "alib",
+          version: "1.2.0",
+          direct: true,
+        }),
+        expect.objectContaining({
+          name: "blib",
+          version: "0.3.1",
+          direct: false,
+        }),
+        expect.objectContaining({ name: "shared", direct: true }),
+        expect.objectContaining({ name: "Python", standard: true }),
+      ],
+      problem: null,
+    },
+  });
+  await rm(join(folder, ".venv"), { recursive: true });
+  expect(await ask("files.list", {})).toEqual({
+    ok: true,
+    value: ["main.py", "pyproject.toml", "uv.lock"],
+  });
+  expect(await ask("libraries.list", {})).toEqual({
+    ok: true,
+    value: {
+      found: [],
+      problem: {
+        message: expect.stringContaining(join(folder, ".venv")),
+        command: "uv sync",
+      },
+    },
+  });
+});
+
+test("a library has the files its RECORD lists inside site-packages", async () => {
+  const name = "tool";
+  await install({
+    name,
+    files: [
+      "tool/__init__.py",
+      "../../../bin/tool",
+      "/etc/hosts",
+      "tool/../../escape.py",
+      "tool/./a.py",
+      '"tool/a, ""b"".py"',
+      "tool/a.py",
+      '"unclosed.py',
+      "tool/folder/",
+      "tool/__pycache__/a.cpython-313.pyc",
+      ".",
+      "",
+      "tool-1.0.0.dist-info/METADATA",
+    ],
+  });
+  expect(named(await libraries(), name)).toEqual({
+    name,
+    version: "1.0.0",
+    direct: false,
+    standard: false,
+    root: join(folder, PACKAGES),
+    files: [
+      "tool-1.0.0.dist-info/METADATA",
+      "tool/__init__.py",
+      'tool/a, "b".py',
+      "tool/a.py",
+    ],
+    localPath: null,
+  });
+});
+
+test("a library without a RECORD has its METADATA", async () => {
+  await install({ name: "tool" });
+  await rm(join(folder, PACKAGES, "tool-1.0.0.dist-info/RECORD"));
+  expect(named(await libraries(), "tool").files).toEqual([
+    "tool-1.0.0.dist-info/METADATA",
+  ]);
+});
+
+test("what an install left behind isn't a library", async () => {
+  const site = join(folder, PACKAGES);
+  await put(join(site, "empty-1.dist-info/RECORD"), "empty.py,,\n");
+  await put(
+    join(site, "nameless-1.dist-info/METADATA"),
+    "Version: 1\n\nName: x",
+  );
+  await put(join(site, "unsure-1.dist-info/METADATA"), "Name: unsure\n");
+  await put(join(site, "odd-1.dist-info/METADATA"), "Name: a/b\nVersion: 1\n");
+  await put(join(site, "odd-2.dist-info/METADATA"), "Name: a\nVersion: 1/2\n");
+  expect((await libraries()).found.map(({ name }) => name)).toEqual([
+    "alib",
+    "blib",
+    "shared",
+    "Python",
+  ]);
+});
+
+test("a package's METADATA needn't be UTF-8", async () => {
+  await install({ name: "tool" });
+  await writeFile(
+    join(folder, PACKAGES, "tool-1.0.0.dist-info/METADATA"),
+    Buffer.from(
+      "Name: tool\r\nVersion: 1.0.0\r\nAuthor: Ren\xe9\r\n",
+      "latin1",
+    ),
+  );
+  expect(describe(named(await libraries(), "tool"))).toBe("tool 1.0.0");
+});
+
+test("two versions of a library that are installed are both listed", async () => {
+  await install({ name: "tool", version: "2.0" });
+  await install({ name: "tool", version: "10.0" });
+  await install({ name: "Tool", version: "2.0" });
+  await install({ name: "T.ool" });
+  const { found } = await libraries();
+  expect(found.map(describe)).toEqual([
+    "alib 1.2.0",
+    "blib 0.3.1",
+    "shared 1.0.0",
+    "T.ool 1.0.0",
+    "tool 10.0",
+    expect.stringMatching(/^tool 2\.0$/i),
+    "Python 3.13",
+  ]);
+});
+
+test("the list is the same on every run", async () => {
+  for (const name of ["z", "B", "a-b", "a"]) await install({ name });
+  const before = await libraries();
+  const { readdir } = await vi.importActual<typeof fs>("node:fs/promises");
+  vi.mocked(fs.readdir).mockImplementation((async (
+    ...given: Parameters<typeof readdir>
+  ) => (await readdir(...given)).reverse()) as unknown as typeof fs.readdir);
+  onTestFinished(() => {
+    vi.mocked(fs.readdir).mockReset();
+  });
+  expect(await libraries()).toEqual(before);
+});
+
+test("extras, groups and dev dependencies are direct", async () => {
+  for (const name of ["extra", "grouped", "older", "not-asked"]) {
+    await install({ name });
+  }
+  const lock = join(folder, "uv.lock");
+  const text = await readFile(lock, "utf8");
+  await writeFile(
+    lock,
+    `${text}
+[package.optional-dependencies]
+fast = [{ name = "extra", extra = ["all"], marker = "os_name == 'nt'" }]
+[package.dev-dependencies]
+dev = [{ name = "grouped" }, { name = "older" }]
+`,
+  );
+  const found = await libraries();
+  expect(direct(found)).toEqual([
+    "alib",
+    "extra",
+    "grouped",
+    "older",
+    "shared",
+  ]);
+  expect(indirect(found)).toEqual(["blib 0.3.1", "not-asked 1.0.0"]);
+});
+
+test("without a uv.lock, pyproject.toml says which are direct", async () => {
+  await rm(join(folder, "uv.lock"));
+  for (const name of ["A_b.c", "extra", "grouped", "older", "other"]) {
+    await install({ name });
+  }
+  await writeFile(
+    join(folder, "pyproject.toml"),
+    `[project]
+name = "svc-live"
+dependencies = [" a-b-c[all] >=1 ; os_name == 'nt'", "?"]
+[project.optional-dependencies]
+fast = ["Extra @ https://example.com/extra.whl"]
+[dependency-groups]
+test = ["grouped~=1.0", { include-group = "lint" }]
+[tool.uv]
+dev-dependencies = ["older"]
+`,
+  );
+  const found = await libraries();
+  expect(direct(found)).toEqual(["A_b.c", "extra", "grouped", "older"]);
+  expect(found.problem).toBe(null);
+});
+
+test("a uv.lock that doesn't have the repository leaves it to pyproject.toml", async () => {
+  await writeFile(join(folder, "uv.lock"), "version = 1\n");
+  expect(direct(await libraries())).toEqual(["alib", "shared"]);
+});
+
+test("the repository itself isn't one of its libraries", async () => {
+  await install({
+    name: "svc-live",
+    directUrl: { url: `file://${folder}`, dir_info: { editable: true } },
+  });
+  expect((await libraries()).found.map(({ name }) => name)).not.toContain(
+    "svc-live",
+  );
+});
+
+test("a library installed from a folder names it", async () => {
+  const elsewhere = join(fixture.root, "else where");
+  await mkdir(join(elsewhere, "part"), { recursive: true });
+  const link = join(fixture.root, "link");
+  await symlink(elsewhere, link);
+  const url = `file://${link}/`;
+  await install({ name: "linked", directUrl: { url, dir_info: {} } });
+  await install({
+    name: "part",
+    directUrl: { url, dir_info: {}, subdirectory: "part" },
+  });
+  await install({
+    name: "gone",
+    directUrl: { url: "file:///gone/a%20b", dir_info: {} },
+  });
+  await install({
+    name: "archive",
+    directUrl: { url: "file:///a.whl", archive_info: {} },
+  });
+  await install({
+    name: "cloned",
+    directUrl: { url: "https://example.com/a", vcs_info: {} },
+  });
+  const found = await libraries();
+  const path = (name: string) => named(found, name).localPath;
+  expect(path("shared")).toBe(fixture.shared);
+  expect(path("linked")).toBe(elsewhere);
+  expect(path("part")).toBe(join(elsewhere, "part"));
+  expect(path("gone")).toBe("/gone/a b");
+  expect(path("archive")).toBe(null);
+  expect(path("cloned")).toBe(null);
+  expect(path("alib")).toBe(null);
+  expect(named(found, "shared").files).toContain("_shared.pth");
+});
+
+test.each(["editable", "directory", "virtual"])(
+  "uv.lock names the folder of a library with the source %s",
+  async (source) => {
+    await rm(join(folder, PACKAGES, "shared-1.0.0.dist-info/direct_url.json"));
+    const lock = join(folder, "uv.lock");
+    const text = await readFile(lock, "utf8");
+    await writeFile(lock, text.replace("editable =", `${source} =`));
+    expect(named(await libraries(), "shared").localPath).toBe(fixture.shared);
+  },
+);
+
+/** Makes `svc-live` a member of a uv workspace, with its root around it. */
+async function insideWorkspace(member = "svc-live"): Promise<void> {
+  await put(
+    join(fixture.root, "pyproject.toml"),
+    '[tool.uv.workspace]\nmembers = ["svc-*"]\n',
+  );
+  const text = await readFile(join(folder, "uv.lock"), "utf8");
+  await rm(join(folder, "uv.lock"));
+  await writeFile(
+    join(fixture.root, "uv.lock"),
+    text.replace('virtual = "."', `virtual = "${member}"`),
+  );
+  await rename(join(folder, ".venv"), join(fixture.root, ".venv"));
+}
+
+test("a member of a uv workspace uses the root's uv.lock and .venv", async () => {
+  await insideWorkspace();
+  const found = await libraries();
+  expect(direct(found)).toEqual(["alib", "shared"]);
+  expect(indirect(found)).toEqual(["blib 0.3.1"]);
+  expect(named(found, "alib").root).toBe(join(fixture.root, PACKAGES));
+});
+
+test("a folder in a uv workspace that isn't its member stands alone", async () => {
+  await insideWorkspace("svc-other");
+  expect(await libraries()).toMatchObject({
+    found: [],
+    problem: { message: expect.stringContaining(join(folder, ".venv")) },
+  });
+});
+
+test("a workspace without a uv.lock has no members yet", async () => {
+  await insideWorkspace();
+  await rm(join(fixture.root, "uv.lock"));
+  expect((await libraries()).problem?.command).toBe("uv sync");
+});
+
+test("the root of a uv workspace is its own root", async () => {
+  const file = join(folder, "pyproject.toml");
+  await put(join(fixture.root, "pyproject.toml"), "[tool.uv.workspace]\n");
+  await writeFile(
+    file,
+    `${await readFile(file, "utf8")}\n[tool.uv.workspace]\nmembers = []\n`,
+  );
+  expect(direct(await libraries())).toEqual(["alib", "shared"]);
+});
+
+test("a pyproject.toml around the repository without a workspace is passed", async () => {
+  await put(join(fixture.root, "pyproject.toml"), "[project]\nname = 'top'\n");
+  expect(direct(await libraries())).toEqual(["alib", "shared"]);
+});
+
+test.each([
+  ["uv.lock", "version = 1\n[[package]\n", "Invalid TOML"],
+  ["uv.lock", "version = 2\n", "a uv that writes version 1"],
+  ["uv.lock", 'version = 1\npackage = "x"\n', "expected array"],
+  ["pyproject.toml", "[project\n", "Invalid TOML"],
+  ["pyproject.toml", "project = 1\n", "expected object"],
+])("a %s with an error is a problem naming it: %j", async (file, text, why) => {
+  await writeFile(join(folder, file), text);
+  const { found, problem } = await libraries();
+  expect(found).toEqual([]);
+  expect(problem).toEqual({
+    message: expect.stringContaining(join(folder, file)),
+    command: null,
+  });
+  expect(problem?.message).toContain(why);
+});
+
+test("a uv.lock over the limit is a problem, one at it isn't", async () => {
+  const lock = join(folder, "uv.lock");
+  const text = await readFile(lock, "utf8");
+  await writeFile(lock, text + "#".repeat(20_000_000 - text.length));
+  expect((await libraries()).problem).toBe(null);
+  await truncate(lock, 20_000_001);
+  expect((await libraries()).problem?.message).toBe(
+    `${lock} has 20000001 bytes, more than the 20 MB the app reads. Make it smaller, or put back the file its tool writes.`,
+  );
+});
+
+test("a direct_url.json with an error is a problem naming it", async () => {
+  const file = join(folder, PACKAGES, "shared-1.0.0.dist-info/direct_url.json");
+  for (const text of [
+    "{",
+    '{"url": 1}',
+    '{"url": "https://example.com/x", "dir_info": {}}',
+  ]) {
+    await writeFile(file, text);
+    expect(await libraries()).toEqual({
+      found: [],
+      problem: {
+        message: expect.stringContaining(file),
+        command: null,
+      },
+    });
+  }
+});
+
+test.each([
+  ["no pyvenv.cfg", (venv: string) => rm(join(venv, "pyvenv.cfg"))],
+  [
+    "no site-packages",
+    (venv: string) =>
+      rm(join(venv, "lib/python3.13/site-packages"), { recursive: true }),
+  ],
+  [
+    "no folder of a Python version",
+    (venv: string) =>
+      rename(join(venv, "lib/python3.13"), join(venv, "lib/python")),
+  ],
+  [
+    "a link that leads nowhere",
+    async (venv: string) => {
+      await rm(venv, { recursive: true });
+      await symlink("nowhere", venv);
+    },
+  ],
+])("an environment with %s is a problem", async (_name, breakIt) => {
+  await breakIt(join(folder, ".venv"));
+  expect(await libraries()).toEqual({
+    found: [],
+    problem: {
+      message: `There is no working Python environment at ${folder}/.venv, so the libraries can't be listed. Move away what is there, if anything, and run uv sync in ${folder}.`,
+      command: "uv sync",
+    },
+  });
+});
+
+test("the newest Python of an environment is used", async () => {
+  await install(
+    { name: "old" },
+    join(folder, ".venv/lib/python3.9/site-packages"),
+  );
+  await put(join(folder, ".venv/lib/python3.99-old/x"), "");
+  expect((await libraries()).found.map(({ name }) => name)).not.toContain(
+    "old",
+  );
+});
+
+test("the standard library is the interpreter's own source", async () => {
+  const lib = join(fixture.root, "python/lib/python3.13");
+  await put(join(lib, "json/decoder.py"), "");
+  await put(join(lib, "json/__pycache__/decoder.cpython-313.pyc"), "");
+  await put(join(lib, "site-packages/pip/__init__.py"), "");
+  await symlink("/etc", join(lib, "etc"));
+  await symlink("/etc/hosts", join(lib, "hosts.py"));
+  expect(named(await libraries(), "Python")).toEqual({
+    name: "Python",
+    version: "3.13",
+    direct: false,
+    standard: true,
+    root: lib,
+    files: ["json/decoder.py", "os.py"],
+    localPath: null,
+  });
+});
+
+/** Makes the environment's `home` a folder that links to the interpreter. */
+async function useHome(home: string): Promise<void> {
+  await writeFile(join(folder, ".venv/pyvenv.cfg"), `HOME = ${home}\nx\n`);
+}
+
+test("an interpreter is found through the links to it", async () => {
+  const lib = join(fixture.root, "python/lib/python3.13");
+  // As uv does: the folder of a version links to that of its patch version.
+  await symlink("python", join(fixture.root, "latest"));
+  await useHome(join(fixture.root, "latest/bin"));
+  expect(named(await libraries(), "Python").root).toBe(lib);
+  // As Homebrew does: the program is a link, and the lib beside it is another.
+  const opt = join(fixture.root, "opt");
+  await mkdir(join(opt, "lib/python3.13/site-packages"), { recursive: true });
+  await mkdir(join(opt, "bin"));
+  await symlink("../../python/bin/python3.13", join(opt, "bin/python3.13"));
+  await useHome(join(opt, "bin"));
+  expect(named(await libraries(), "Python").root).toBe(lib);
+});
+
+test("without its interpreter, an environment has its packages only", async () => {
+  const gone = {
+    found: [
+      expect.objectContaining({ name: "alib" }),
+      expect.objectContaining({ name: "blib" }),
+      expect.objectContaining({ name: "shared" }),
+    ],
+    problem: {
+      message: `The Python that made ${folder}/.venv is gone or has no standard library, so that isn't listed. Run uv sync in ${folder}.`,
+      command: "uv sync",
+    },
+  };
+  await writeFile(join(folder, ".venv/pyvenv.cfg"), "");
+  expect(await libraries()).toEqual(gone);
+  await useHome("python/bin");
+  expect(await libraries()).toEqual(gone);
+  await useHome(join(fixture.root, "nowhere"));
+  expect(await libraries()).toEqual(gone);
+  await useHome(join(fixture.root, "python/bin"));
+  await rm(join(fixture.root, "python/lib/python3.13/os.py"));
+  expect(await libraries()).toEqual(gone);
+  await rm(join(fixture.root, "python/lib/python3.13"), { recursive: true });
+  expect(await libraries()).toEqual(gone);
+});
+
+test("a folder that isn't a Python's can't pass for a standard library", async () => {
+  await put(join(fixture.root, "private/python3.13"), "secret");
+  await put(join(fixture.root, "lib/python3.13/notes.txt"), "secret");
+  await useHome(join(fixture.root, "private"));
+  expect((await libraries()).found.map(({ name }) => name)).not.toContain(
+    "Python",
+  );
+});
+
+test.each([
+  [".venv/pyvenv.cfg"],
+  [".venv/lib"],
+  [PACKAGES],
+  [`${PACKAGES}/alib-1.2.0.dist-info/METADATA`],
+])("%s that can't be opened is a problem naming it", async (path) => {
+  await chmod(join(folder, path), 0);
+  const listed = await libraries();
+  await chmod(join(folder, path), 0o700);
+  expect(listed).toEqual({
+    found: [],
+    problem: {
+      message: expect.stringContaining(join(folder, path)),
+      command: null,
+    },
+  });
+});
+
+test("an interpreter's path that no system takes is a problem", async () => {
+  await useHome(`/${"x".repeat(5_000)}`);
+  expect((await libraries()).problem?.message).toContain("ENAMETOOLONG");
+});
+
+test("a repository without a pyproject.toml has no libraries", async () => {
+  const repository = { ...repositoryAt(folder), languages: [] };
+  expect(await librariesOf(repository)).toEqual({ found: [], problem: null });
+});
+
+test("a pyproject.toml deleted while the libraries are listed is no error", async () => {
+  await rm(join(folder, "pyproject.toml"));
+  expect(direct(await libraries())).toEqual(["alib", "shared"]);
+  await rm(join(folder, "uv.lock"));
+  expect(direct(await libraries())).toEqual([]);
+});
+
+test("a standard library deleted while it's listed is no error", async () => {
+  const disk = await vi.importActual<typeof fs>("node:fs/promises");
+  const standard = join(fixture.root, "python/lib/python3.13");
+  const list = disk.readdir as (...asked: unknown[]) => Promise<never>;
+  vi.mocked(fs.readdir).mockImplementation(async (path, options) => {
+    if (options) await rm(standard, { recursive: true });
+    return list(path, options);
+  });
+  onTestFinished(() => {
+    vi.mocked(fs.readdir).mockReset();
+  });
+  const { found, problem } = await libraries();
+  expect(found.at(-1)).toMatchObject({ name: "Python", files: [] });
+  expect(problem).toBe(null);
+});
+
+test("an error in the app itself isn't shown as the repository's problem", async () => {
+  vi.mocked(fs.readdir).mockResolvedValue(["python3.13", null] as never);
+  onTestFinished(() => {
+    vi.mocked(fs.readdir).mockReset();
+  });
+  await expect(libraries()).rejects.toThrow(TypeError);
+});
+
+const line = fc.oneof(
+  fc.string({ unit: "binary" }),
+  fc
+    .tuple(
+      fc.constantFrom(
+        "version = ",
+        "[[package]]\nname = ",
+        "source = ",
+        "dependencies = ",
+        "[tool.uv.workspace]\nmembers = ",
+        "home = /",
+        "Name: ",
+        "Version: ",
+        '{"dir_info": {}, "url": ',
+        "../",
+        "",
+      ),
+      fc.oneof(
+        fc.string(),
+        fc.json(),
+        fc.webUrl().map((url) => JSON.stringify(url)),
+        fc.constantFrom(
+          '"file:///%00"}',
+          '"file://host/x"}',
+          '{ editable = "\\u0000" }',
+          "1",
+          '[{ name = "a" }]',
+        ),
+      ),
+    )
+    .map((parts) => parts.join("")),
+);
+const anyText = fc.array(line).map((lines) => lines.join("\n"));
+
+test("any text in an environment's files gives libraries or a problem", async () => {
+  const info = `${PACKAGES}/alib-1.2.0.dist-info`;
+  const file = fc.constantFrom(
+    "uv.lock",
+    "pyproject.toml",
+    ".venv/pyvenv.cfg",
+    `${info}/METADATA`,
+    `${info}/RECORD`,
+    `${info}/direct_url.json`,
+  );
+  await fc.assert(
+    fc.asyncProperty(file, anyText, async (path, content) => {
+      const target = join(folder, path);
+      const before = await readFile(target).catch(() => undefined);
+      await writeFile(target, content);
+      const { found, problem } = await libraries();
+      expect(found.length > 0 || problem !== null).toBe(true);
+      for (const { files } of found) {
+        for (const each of files) {
+          expect(each).not.toMatch(/^\/|^\.\.(\/|$)|\/\.\.(\/|$)/);
+        }
+      }
+      if (before) await writeFile(target, before);
+      else await rm(target);
+    }),
+    { numRuns: 300 },
+  );
+});
+
+test("a library's files open, inside the repository or not", async () => {
+  await rename(join(folder, ".venv"), join(fixture.root, "environment"));
+  await symlink("../environment", join(folder, ".venv"));
+  const { read } = await opened(folder);
+  const site = join(fixture.root, "environment/lib/python3.13/site-packages");
+  expect(await read(join(site, "blib/__init__.py"))).toMatchObject({
+    ok: true,
+    value: { kind: "text", text: "class Beta:\n    size: int = 1\n" },
+  });
+  expect(
+    await read(join(fixture.root, "python/lib/python3.13/os.py")),
+  ).toMatchObject({ ok: true, value: { kind: "text" } });
+  await rm(join(site, "blib/__init__.py"));
+  expect(await read(join(site, "blib/__init__.py"))).toEqual({
+    ok: true,
+    value: { kind: "deleted" },
+  });
+});
+
+test("a file beside a library's isn't opened", async () => {
+  await rename(join(folder, ".venv"), join(fixture.root, "environment"));
+  await symlink("../environment", join(folder, ".venv"));
+  const site = join(fixture.root, "environment/lib/python3.13/site-packages");
+  await put(join(site, "unlisted.py"), "secret");
+  const { read } = await opened(folder);
+  expect(await read(join(site, "unlisted.py"))).toEqual(refused);
+  expect(await read(join(site, "alib"))).toEqual(refused);
+  expect(await read(join(fixture.root, "python/bin/python3.13"))).toEqual(
+    refused,
+  );
+});
+
+test("a listed file that links out of its library isn't opened", async () => {
+  const secret = join(fixture.root, "secret/key");
+  await put(secret, "secret");
+  const site = join(folder, PACKAGES);
+  await install({ name: "evil", files: ["evil.py", "evil/key", "secret/key"] });
+  await symlink(secret, join(site, "evil.py"));
+  await symlink(dirname(secret), join(site, "evil"));
+  await symlink(dirname(secret), join(site, "secret"));
+  const { read } = await opened(folder);
+  for (const file of ["evil.py", "evil/key", "secret/key"]) {
+    expect(await read(join(site, file))).toEqual(refused);
+  }
+  expect(await read(secret)).toEqual(refused);
+});
+
+test("a library's file that links to uv's cache opens", async () => {
+  const archive = join(fixture.root, "cache/archive-v0/x1Y2");
+  const site = join(folder, PACKAGES);
+  await put(join(archive, "alib/__init__.py"), "cached = 1\n");
+  await put(join(archive, "alib/other.py"), "other = 1\n");
+  await rm(join(site, "alib/__init__.py"));
+  await symlink(
+    join(archive, "alib/__init__.py"),
+    join(site, "alib/__init__.py"),
+  );
+  await install({ name: "evil", files: ["evil.py"] });
+  await symlink(join(archive, "alib/other.py"), join(site, "evil.py"));
+  const { read } = await opened(folder);
+  expect(await read(join(site, "alib/__init__.py"))).toMatchObject({
+    ok: true,
+    value: { text: "cached = 1\n" },
+  });
+  expect(await read(join(site, "evil.py"))).toEqual(refused);
+});
+
+test("a repository's libraries go with it when it's unlinked or located", async () => {
+  await rm(join(fixture.svcCopy, ".venv"), { recursive: true });
+  const os = join(fixture.root, "python/lib/python3.13/os.py");
+  const { ask, read } = await opened(folder);
+  expect(await read(os)).toMatchObject({ ok: true });
+  await ask("workspace.locate", {});
+  expect(await read(os)).toEqual(refused);
+  await rename(join(folder, ".venv"), join(fixture.svcCopy, ".venv"));
+  expect(await read(os)).toMatchObject({ ok: true });
+  await ask("workspace.unlink", {});
+  expect(await read(os)).toMatchObject({
+    ok: false,
+    error: { category: "not-found" },
+  });
+});
+
+test("a library of one repository isn't opened through another", async () => {
+  const { read } = await opened(fixture.shared);
+  expect(await read(join(folder, PACKAGES, "alib/__init__.py"))).toEqual(
+    refused,
+  );
+});

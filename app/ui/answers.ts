@@ -14,20 +14,21 @@ export function useAnswers<T>(same: (one: T, other: T) => boolean) {
     new Map(),
   );
   const [inTurn] = useState(oneAtATime);
-  const [wanted] = useState(() => new Set<string>());
+  const [wanted] = useState(() => new Map<string, symbol>());
 
   function ask(key: string, request: () => Promise<Reply<T>>): void {
-    wanted.add(key);
+    const wish = wanted.get(key) ?? Symbol(key);
+    wanted.set(key, wish);
     inTurn(key, async () => {
       const reply = await request().catch(brokenOff);
-      if (!wanted.has(key)) return;
+      if (wanted.get(key) !== wish) return;
       setAnswers((held) => withReply(held, key, reply, same));
     });
   }
 
   /** Drops the other answers, also those still on their way. */
   function keepOnly(isKept: (key: string) => boolean): void {
-    for (const key of wanted) if (!isKept(key)) wanted.delete(key);
+    for (const key of wanted.keys()) if (!isKept(key)) wanted.delete(key);
     setAnswers((held) =>
       [...held.keys()].every(isKept)
         ? held

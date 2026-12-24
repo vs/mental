@@ -2,13 +2,17 @@ import { useEffect, useEffectEvent, useState } from "react";
 import type {
   FileContent,
   Host,
+  Libraries,
   Payload,
+  Reply,
   Workspace,
 } from "../host/contract.ts";
 import { useAnswers } from "./answers.ts";
 import type { Spot } from "./source.tsx";
+import { changesLibraries } from "./state/libraries.ts";
 import {
   closeTab,
+  isLibraryFile,
   noTabs,
   type OpenFile,
   openLasting,
@@ -27,15 +31,71 @@ export type OpenFiles = ReturnType<typeof useOpenFiles>;
 
 /** The files in the sidebar and in tabs, kept as they are on disk. */
 export function useOpenFiles(host: Host, shown: Workspace | undefined) {
-  const { list, listChanged, stopFollowing, forgetFolders, ...folders } =
-    useFolders(host);
+  const listings = useFolders(
+    (repository) => host.request("files.list", { repository }),
+    sameList,
+  );
+  const libraries = useFolders(
+    (repository) => host.request("libraries.list", { repository }),
+    sameLibraries,
+  );
   const { readChanged, forgetContents, ...tabs } = useTabs(host, shown);
 
-  const onChanged = useEffectEvent((change: Payload<"files.changed">) => {
-    listChanged(change.repository);
+  function listLibrariesIfOpen(repository: string): void {
+    if (libraries.isOpen(repository)) libraries.list(repository);
+  }
+
+  function followChange(change: Payload<"files.changed">): void {
+    const { repository, paths } = change;
     readChanged(change);
-  });
-  const onUnwatched = useEffectEvent(stopFollowing);
+    if (!listings.isOpen(repository)) return;
+    listings.list(repository);
+    if (paths.some(changesLibraries)) listLibrariesIfOpen(repository);
+  }
+
+  /** Asked in turn, or a list on its way would hide the error. */
+  function showUnwatched(end: Payload<"files.unwatched">): void {
+    const { repository, error } = end;
+    listings.list(repository, async () => ({ ok: false, error }));
+  }
+  useHostEvents(host, followChange, showUnwatched);
+
+  function listAndRead(repository: string): void {
+    listings.list(repository);
+    listLibrariesIfOpen(repository);
+    readChanged({ repository, paths: [""] });
+  }
+
+  return {
+    ...tabs,
+    listings,
+    libraries,
+    toggleRepository(repository: string): void {
+      if (!listings.isOpen(repository)) listAndRead(repository);
+      listings.toggle(repository);
+    },
+    refresh: listAndRead,
+    /** For a repository whose folder is another one now. */
+    relist(repository: string): void {
+      libraries.dropAnswer(repository);
+      if (listings.answers.has(repository)) listAndRead(repository);
+    },
+    /** For a repository that was unlinked. */
+    forget(repository: string): void {
+      listings.forget(repository);
+      libraries.forget(repository);
+      forgetContents(repository);
+    },
+  };
+}
+
+function useHostEvents(
+  host: Host,
+  followChange: (change: Payload<"files.changed">) => void,
+  showUnwatched: (end: Payload<"files.unwatched">) => void,
+): void {
+  const onChanged = useEffectEvent(followChange);
+  const onUnwatched = useEffectEvent(showUnwatched);
   useEffect(() => {
     const stops = [
       host.on("files.changed", (change) => onChanged(change)),
@@ -45,44 +105,25 @@ export function useOpenFiles(host: Host, shown: Workspace | undefined) {
       for (const stop of stops) stop();
     };
   }, [host]);
-
-  function listAndRead(repository: string): void {
-    list(repository);
-    readChanged({ repository, paths: [""] });
-  }
-
-  return {
-    ...folders,
-    ...tabs,
-    /** The repository is its own folder `""`. */
-    toggleRepository(repository: string): void {
-      const open = folders.openFolders(repository).has("");
-      folders.toggleFolder(repository, { path: "", name: "", open });
-      if (!open) listAndRead(repository);
-    },
-    refresh(repository: string): void {
-      if (folders.listings.has(repository)) listAndRead(repository);
-    },
-    /** For a repository that was unlinked. */
-    forget(repository: string): void {
-      forgetFolders(repository);
-      forgetContents(repository);
-    },
-  };
 }
 
-function useFolders(host: Host) {
+/** A list per repository, and which folders are open in the tree of it. */
+function useFolders<T>(
+  request: (repository: string) => Promise<Reply<T>>,
+  same: (one: T, other: T) => boolean,
+) {
   const [foldersOf, setFoldersOf] = useState<
     ReadonlyMap<string, ReadonlySet<string>>
   >(new Map());
-  const listings = useAnswers<string[]>(sameList);
+  const { answers, ask, keepOnly } = useAnswers<T>(same);
 
-  function list(repository: string): void {
-    listings.ask(repository, () => host.request("files.list", { repository }));
-  }
-
+  /** The tree itself is its folder `""`. */
   function openFolders(repository: string): ReadonlySet<string> {
     return foldersOf.get(repository) ?? nothingOpen;
+  }
+
+  function isOpen(repository: string): boolean {
+    return openFolders(repository).has("");
   }
 
   function toggleFolder(repository: string, folder: FolderRow): void {
@@ -90,23 +131,28 @@ function useFolders(host: Host) {
     setFoldersOf(new Map(foldersOf).set(repository, open));
   }
 
+  function dropAnswer(repository: string): void {
+    keepOnly((id) => id !== repository);
+  }
+
   return {
-    listings: listings.answers,
+    answers,
     openFolders,
+    isOpen,
     toggleFolder,
-    list,
-    listChanged(repository: string): void {
-      if (openFolders(repository).has("")) list(repository);
+    toggle(repository: string): void {
+      const open = isOpen(repository);
+      toggleFolder(repository, { path: "", name: "", open });
     },
-    forgetFolders(repository: string): void {
-      listings.keepOnly((id) => id !== repository);
+    list(repository: string, answer = () => request(repository)): void {
+      ask(repository, answer);
+    },
+    dropAnswer,
+    forget(repository: string): void {
+      dropAnswer(repository);
       setFoldersOf(
         (held) => new Map([...held].filter(([id]) => id !== repository)),
       );
-    },
-    /** Waits for a list on its way, whose answer would hide the error. */
-    stopFollowing({ repository, error }: Payload<"files.unwatched">): void {
-      listings.ask(repository, async () => ({ ok: false, error }));
     },
   };
 }
@@ -158,7 +204,11 @@ function useTabs(host: Host, shown: Workspace | undefined) {
         .filter(
           (tab) =>
             tab.repository === repository &&
-            paths.some((changed) => holds(changed, tab.path)),
+            paths.some((changed) =>
+              isLibraryFile(tab)
+                ? changesLibraries(changed)
+                : holds(changed, tab.path),
+            ),
         )
         .forEach(read);
     },
@@ -175,6 +225,10 @@ function sameList(one: string[], other: string[]): boolean {
     one.length === other.length &&
     one.every((path, index) => path === other[index])
   );
+}
+
+function sameLibraries(one: Libraries, other: Libraries): boolean {
+  return JSON.stringify(one) === JSON.stringify(other);
 }
 
 function sameContent(one: FileContent, other: FileContent): boolean {

@@ -45,6 +45,7 @@
     "@remixicon/react": "4.9.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "smol-toml": "1.9.1",
     "zod": "4.6.7"
   }
 }

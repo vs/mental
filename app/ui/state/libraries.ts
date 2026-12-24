@@ -1,0 +1,37 @@
+import type { Library } from "../../host/contract.ts";
+
+/** The files of a repository's libraries, as a tree shows them. */
+export interface LibraryFiles {
+  /** Those of one folder follow each other. */
+  paths: string[];
+  /** The absolute path of the file at the same place in `paths`. */
+  files: string[];
+}
+
+/** The direct libraries come first, then the indirect and the standard one. */
+export function libraryFiles(found: Library[]): LibraryFiles {
+  const direct = found.filter((each) => each.direct);
+  const others = found.filter((each) => !each.direct);
+  const shown = [...direct, ...others].flatMap((library) => {
+    const folder = folderOf(library);
+    return library.files.map((file) => ({
+      path: `${folder}/${file}`,
+      file: `${library.root}/${file}`,
+    }));
+  });
+  return {
+    paths: shown.map(({ path }) => path),
+    files: shown.map(({ file }) => file),
+  };
+}
+
+function folderOf({ name, version, direct, standard }: Library): string {
+  const own = `${name} ${version}`;
+  if (direct) return own;
+  return `${standard ? "Standard library" : "Indirect"}/${own}`;
+}
+
+/** Whether a changed path in a repository can change what its libraries are. */
+export function changesLibraries(path: string): boolean {
+  return /^((pyproject\.toml|uv\.lock|\.venv)?$|\.venv\/)/.test(path);
+}

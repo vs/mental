@@ -5,7 +5,12 @@ import type { Repository } from "../host/contract.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
 import { SourceView, type Spot } from "./source.tsx";
-import { fileName, shortDetail, type Tab } from "./state/tabs.ts";
+import {
+  fileName,
+  isLibraryFile,
+  shortDetail,
+  type Tab,
+} from "./state/tabs.ts";
 
 const START: Spot = { line: 0, column: 0, scrollTop: 0 };
 const PANEL_ID = "open-file";
@@ -70,6 +75,11 @@ function TabHandle(props: {
   const { onSelect, onKeep, onClose } = props;
   const name = fileName(tab.path);
   const label = detail ? `${name} ${detail.whole}` : name;
+  const inLibrary = isLibraryFile(tab);
+  const marks = [
+    ...(inLibrary ? ["read-only library code"] : []),
+    ...(deleted ? ["deleted"] : []),
+  ];
 
   function press(event: KeyboardEvent<HTMLElement>) {
     if (event.key === "Enter") onKeep();
@@ -87,8 +97,8 @@ function TabHandle(props: {
         aria-controls={selected ? PANEL_ID : undefined}
         tabIndex={selected ? 0 : -1}
         className={tab.lasting ? undefined : "temporary"}
-        aria-label={deleted ? `${label} deleted` : label}
-        title={`${root}/${tab.path}`}
+        aria-label={[label, ...marks].join(" ")}
+        title={inLibrary ? tab.path : `${root}/${tab.path}`}
         onFocus={onSelect}
         onClick={onSelect}
         onDoubleClick={onKeep}
@@ -96,7 +106,11 @@ function TabHandle(props: {
       >
         <span className={deleted ? "deleted" : undefined}>{name}</span>
         {detail && <span className="tab-detail"> {detail.short}</span>}
-        {deleted && <span className="tab-detail"> deleted</span>}
+        {marks.map((mark) => (
+          <span key={mark} className="tab-detail">
+            {` ${mark}`}
+          </span>
+        ))}
       </div>
       <button
         type="button"
@@ -149,13 +163,18 @@ function detailOf(
 
 /**
  * The tab's repository and folder, the repository by its path if another has
- * the same name.
+ * the same name. A library's folder can be outside the repository.
  */
 function placeOf(tab: Tab, repositories: Repository[]): string {
   const repository = repositoryOf(tab, repositories);
   const named = repositories.filter((each) => each.name === repository.name);
   const start = named.length > 1 ? repository.path : repository.name;
-  return `${start}/${tab.path}`.slice(0, -fileName(tab.path).length - 1);
+  const inside = tab.path.startsWith(`${repository.path}/`);
+  const path = inside ? tab.path.slice(repository.path.length + 1) : tab.path;
+  const place = isLibraryFile({ path })
+    ? `${start} ${path}`
+    : `${start}/${path}`;
+  return place.slice(0, -fileName(path).length - 1);
 }
 
 /** A tab is closed when its repository is unlinked, so there is always one. */

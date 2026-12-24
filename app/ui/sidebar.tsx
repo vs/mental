@@ -7,6 +7,7 @@ import {
 } from "@remixicon/react";
 import { type Ref, useRef } from "react";
 import type { Repository, Workspace } from "../host/contract.ts";
+import { RepositoryLibraries } from "./libraries.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
 import { FileTree } from "./tree.tsx";
@@ -70,9 +71,12 @@ export function Sidebar(props: SidebarProps) {
 
 function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
   const { files } = props;
-  const { id, name, path, state } = props.repository;
+  const { id, name, path, state, languages } = props.repository;
+  const open = files.listings.openFolders(id).has("");
+  const hasLibraries =
+    open && state === "present" && languages.includes("python");
   const toggle = useRef<HTMLButtonElement>(null);
-  const unlisted = files.listings.get(id)?.error !== undefined;
+  const unlisted = files.listings.answers.get(id)?.error !== undefined;
   useRestoreLostFocusAfter(unlisted, toggle);
   return (
     <li className={state}>
@@ -93,7 +97,7 @@ function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
           <RepositoryToggle
             buttonRef={toggle}
             name={name}
-            open={files.openFolders(id).has("")}
+            open={open}
             onToggle={() => files.toggleRepository(id)}
           />
         )}
@@ -111,6 +115,9 @@ function RepositoryRow(props: RepositoryActions & { repository: Repository }) {
         </span>
       ) : (
         <RepositoryFiles {...props} />
+      )}
+      {hasLibraries && (
+        <RepositoryLibraries files={files} repository={props.repository} />
       )}
     </li>
   );
@@ -140,8 +147,8 @@ function RepositoryToggle(props: {
 function RepositoryFiles(props: { files: OpenFiles; repository: Repository }) {
   const { files, repository } = props;
   const { id, name } = repository;
-  const listing = files.listings.get(id);
-  const open = files.openFolders(id);
+  const listing = files.listings.answers.get(id);
+  const open = files.listings.openFolders(id);
   const shown = files.tabs.tabs.find(({ id }) => id === files.tabs.selected);
   const paths = open.has("") ? listing?.value : undefined;
 
@@ -163,7 +170,7 @@ function RepositoryFiles(props: { files: OpenFiles; repository: Repository }) {
           paths={paths}
           open={open}
           selected={shown?.repository === id ? shown.path : undefined}
-          onToggle={(folder) => files.toggleFolder(id, folder)}
+          onToggle={(folder) => files.listings.toggleFolder(id, folder)}
           onOpen={(path, lasting) => {
             const open = lasting ? files.openLasting : files.openTemporary;
             open({ repository: id, path });

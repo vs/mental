@@ -11,6 +11,7 @@ import { Failure } from "./failure.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { watchRepository } from "./files/watch.ts";
+import { librariesOf, libraryFile } from "./libraries/index.ts";
 import { type WorkspaceStore, workspaceHandlers } from "./workspaces.ts";
 
 type Send = <E extends EventName>(event: E, payload: Payload<E>) => void;
@@ -29,6 +30,9 @@ export function desktopHandlers(
   const workspaces = workspaceHandlers(store, pickFolder);
   const followed = new Followed(send);
 
+  const linked = (repository: string) =>
+    store.withRepository(repository, (found) => found);
+
   async function list(repository: string): Promise<string[]> {
     return listFiles(
       await store.withRepository(repository, (found) => {
@@ -36,16 +40,6 @@ export function desktopHandlers(
         return found;
       }),
     );
-  }
-
-  async function read(repository: string, path: string): Promise<FileContent> {
-    const folder = await store.withRepository(
-      repository,
-      (found) => found.path,
-    );
-    const access = new Access();
-    access.allow(folder);
-    return readSource(await access.check(resolve(folder, path)));
   }
 
   const handlers: Handlers = {
@@ -61,9 +55,30 @@ export function desktopHandlers(
     },
     "files.list": ({ repository }) => answerWithin(limitMs, list(repository)),
     "files.read": ({ repository, path }) =>
-      answerWithin(limitMs, read(repository, path)),
+      answerWithin(
+        limitMs,
+        linked(repository).then((found) => read(found, path)),
+      ),
+    "libraries.list": ({ repository }) =>
+      answerWithin(limitMs, linked(repository).then(librariesOf)),
   };
   return { handlers, stop: () => followed.stopAll() };
+}
+
+async function read(
+  repository: Repository,
+  path: string,
+): Promise<FileContent> {
+  const file = resolve(repository.path, path);
+  const access = new Access();
+  access.allow(repository.path);
+  const allowed = await access.check(file).catch(async (refusal: unknown) => {
+    const inLibrary = await libraryFile(repository, file);
+    if (inLibrary === undefined) throw refusal;
+    access.allow(inLibrary);
+    return access.check(inLibrary);
+  });
+  return readSource(allowed);
 }
 
 /** The system can wait without end for a network volume whose server is gone. */

@@ -39,6 +39,32 @@ const fileContent = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("deleted") }),
 ]);
 
+const library = z.strictObject({
+  name: z.string(),
+  version: z.string(),
+  /** Whether the repository itself asks for it, and not only a library does. */
+  direct: z.boolean(),
+  /** Whether it's the language's standard library. */
+  standard: z.boolean(),
+  /** The folder its files are in, which other libraries can share. */
+  root: z.string(),
+  /** Paths relative to `root`, sorted. A file on the list can be gone. */
+  files: z.array(z.string()),
+  /** The folder it was installed from, if that is on this computer. */
+  localPath: z.string().nullable(),
+});
+
+const libraries = z.strictObject({
+  found: z.array(library),
+  problem: z
+    .strictObject({
+      message: z.string(),
+      /** What to run in a terminal to solve it. */
+      command: z.string().nullable(),
+    })
+    .nullable(),
+});
+
 /** What the page can ask the desktop part for. */
 export const requests = {
   /** A workspace file that can't be read is a problem beside the others. */
@@ -77,7 +103,10 @@ export const requests = {
     params: z.strictObject({ repository: z.uuid() }),
     result: z.array(z.string()),
   },
-  /** `path` is absolute or relative to the repository, and inside it. */
+  /**
+   * `path` is relative to the repository or absolute, and names a file in the
+   * repository or one of its libraries.
+   */
   "files.read": {
     params: z.strictObject({
       repository: z.uuid(),
@@ -86,6 +115,11 @@ export const requests = {
         .refine((path) => !path.includes("\0"), "Expected no zero character"),
     }),
     result: fileContent,
+  },
+  /** Sorted by name, with the standard library last. */
+  "libraries.list": {
+    params: z.strictObject({ repository: z.uuid() }),
+    result: libraries,
   },
 } satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
@@ -110,6 +144,8 @@ export const events = {
 export type HostError = z.infer<typeof hostError>;
 export type Repository = z.infer<typeof repository>;
 export type Workspace = z.infer<typeof workspace>;
+export type Library = z.infer<typeof library>;
+export type Libraries = z.infer<typeof libraries>;
 export type FileContent = z.infer<typeof fileContent>;
 
 export type RequestName = keyof typeof requests;

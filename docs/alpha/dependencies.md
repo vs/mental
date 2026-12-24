@@ -110,3 +110,4 @@ Log every dependency added, with the reason.
 | @codemirror/lang-python | app | Python's grammar for the source view; version 6.2.1, which pulls in `@codemirror/autocomplete`, `@lezer/common` and `@lezer/python` | 2026-12-24 |
 | @codemirror/lang-rust | app | Rust's grammar for the source view; version 6.0.2, which pulls in `@lezer/rust` | 2026-12-24 |
 | @lezer/highlight | app | Names the parts of a syntax tree that the design language's colors go to; version 1.2.5, which pulls in `@lezer/common` | 2026-12-24 |
+| smol-toml | app | Reads `uv.lock` and `pyproject.toml`, to list a repository's libraries; version 1.9.1, which has no dependencies | 2026-12-24 |
