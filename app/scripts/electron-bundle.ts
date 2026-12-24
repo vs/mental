@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   renameSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -18,11 +19,7 @@ export function brandBundle(bundle: string, icon: string) {
   const replaced = join(staging, "replaced.app");
   try {
     const copy = join(staging, "Electron.app");
-    cpSync(bundle, copy, {
-      recursive: true,
-      verbatimSymlinks: true,
-      mode: constants.COPYFILE_FICLONE,
-    });
+    copyWhole(bundle, copy);
     const properties = join(copy, "Contents/Info.plist");
     for (const key of ["CFBundleName", "CFBundleDisplayName"]) {
       run("plutil", ["-replace", key, "-string", NAME, properties]);
@@ -36,7 +33,21 @@ export function brandBundle(bundle: string, icon: string) {
   }
 }
 
-// macOS puts an icon that has an image under 128 pixels on a gray tile, and
+// A folder that is deleted while it is copied gives a part of its files and no
+// error. Another install deletes the bundle only once its own is in its place.
+function copyWhole(bundle: string, copy: string) {
+  const { ino } = statSync(bundle);
+  cpSync(bundle, copy, {
+    recursive: true,
+    verbatimSymlinks: true,
+    mode: constants.COPYFILE_FICLONE,
+  });
+  if (statSync(bundle, { throwIfNoEntry: false })?.ino !== ino) {
+    throw new Error("Another install changed Electron meanwhile");
+  }
+}
+
+// macOS puts an icon that has an image of 32 pixels or less on a gray tile, and
 // scales the 128 one down cleanly. The tile takes 824 of 1024 pixels, as Apple's
 // icon grid has it.
 function drawIcon(icon: string, staging: string, target: string) {

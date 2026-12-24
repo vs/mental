@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { renameSync } from "node:fs";
+import { cpSync, renameSync } from "node:fs";
 import {
   link,
   mkdir,
@@ -114,6 +114,24 @@ test("two runs at once both end with a whole bundle", async () => {
   });
   brandBundle(bundle, "icon.svg");
   await expectBranded();
+});
+
+test("a run fails when another one ends while it copies the bundle", async () => {
+  vi.mocked(cpSync).mockImplementationOnce((...call) => {
+    real.cpSync(...call);
+    brandBundle(bundle, "icon.svg");
+  });
+  expect(() => brandBundle(bundle, "icon.svg")).toThrow("Another install");
+  await expectBranded();
+});
+
+test("a run fails when the bundle is gone after it was copied", async () => {
+  vi.mocked(cpSync).mockImplementationOnce((...call) => {
+    real.cpSync(...call);
+    real.renameSync(bundle, join(root, "elsewhere.app"));
+  });
+  expect(() => brandBundle(bundle, "icon.svg")).toThrow("Another install");
+  expect(await readdir(dist)).toEqual([]);
 });
 
 test("a run that finds the bundle away fails and leaves the other be", async () => {

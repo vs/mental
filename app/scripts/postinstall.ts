@@ -15,7 +15,7 @@ if (hasElectron && process.platform === "darwin") {
         join(app, "../docs/images/icon.svg"),
       ),
     "give Electron the app's name and icon",
-    "Check the free space and that app/node_modules can be written",
+    "Let other installs end, check the free space and that app/node_modules can be written",
   );
 }
 download("Chromium for the interface's tests", "playwright", [

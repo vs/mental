@@ -107,6 +107,6 @@ test("a failed change of Electron says what to do", async () => {
   expect(await postinstall()).toContain("playwright install");
   expect(process.exitCode).toBe(1);
   expect(printed).toEqual([
-    "Can't give Electron the app's name and icon: Error: no space left\nCheck the free space and that app/node_modules can be written, then run `pnpm run postinstall` in app/.",
+    "Can't give Electron the app's name and icon: Error: no space left\nLet other installs end, check the free space and that app/node_modules can be written, then run `pnpm run postinstall` in app/.",
   ]);
 });
