@@ -1,0 +1,57 @@
+import { execFile } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, expect, test } from "vitest";
+
+const app = join(import.meta.dirname, "..");
+let folder: string;
+
+beforeEach(async () => {
+  folder = await mkdtemp(join(tmpdir(), "mental-structure-"));
+  for (const file of [
+    ".dependency-cruiser.cjs",
+    "package.json",
+    "tsconfig.json",
+  ]) {
+    await copyFile(join(app, file), join(folder, file));
+  }
+  for (const name of ["electron", "vite", "react"]) {
+    const installed = join(folder, "node_modules", name);
+    await mkdir(join(installed, "dist"), { recursive: true });
+    await writeFile(
+      join(installed, "package.json"),
+      JSON.stringify({ name, version: "1.0.0", main: "dist/index.js" }),
+    );
+    await writeFile(join(installed, "dist/index.js"), "");
+  }
+});
+
+afterEach(() => rm(folder, { recursive: true }));
+
+/** The names of the import rules that a file with this import breaks. */
+async function brokenRules(file: string, imported: string): Promise<string[]> {
+  await mkdir(join(folder, file, ".."), { recursive: true });
+  await writeFile(join(folder, file), `import "${imported}";\n`);
+  const { stdout } = await promisify(execFile)(
+    join(app, "node_modules/.bin/depcruise"),
+    ["--config", ".dependency-cruiser.cjs", "--output-type", "json", "."],
+    { cwd: folder, timeout: 30_000 },
+  );
+  const { summary } = JSON.parse(stdout);
+  return summary.violations
+    .map(({ rule }: { rule: { name: string } }) => rule.name)
+    .sort();
+}
+
+test.each([
+  ["ui/app.ts", "electron", ["not-to-dev-dep", "page-imports-no-electron"]],
+  ["ui/app.ts", "node:fs", ["page-imports-no-node"]],
+  ["ui/app.ts", "react", []],
+  ["desktop/main.ts", "electron", []],
+  ["desktop/main.ts", "vite", ["desktop-not-to-dev-dep"]],
+  ["tests/some.test.ts", "vite", []],
+])("%s importing %s breaks %j", async (file, imported, rules) => {
+  expect(await brokenRules(file, imported)).toEqual(rules);
+});

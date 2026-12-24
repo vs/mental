@@ -43,8 +43,9 @@ The desktop app in `app/` is being built; it needs Node and [pnpm](https://pnpm.
 
 ```sh
 cd app
-pnpm install
-pnpm vitest run
+pnpm install      # set up
+pnpm vitest run   # test
+pnpm start        # build the app and open its window
 ```
 
 On [report-jobs](examples/report-jobs/), `mentalvm search` finds the duplicate claim (`DONE -> RUNNING`) and the lost update (`DONE -> PENDING`), among other illegal writes, and writes a witness for each to `.mental/runs/`. `mentalvm replay <run file> --level goal` shows a witness as the client's requests. `mentalvm run` prints one run's trace, and `mentalvm check` checks the levels against every sequential run.

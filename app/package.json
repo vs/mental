@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "dist/desktop/main.js",
   "scripts": {
+    "postinstall": "node scripts/postinstall.ts",
+    "build": "vite build && vite build --config vite.desktop.config.ts",
+    "start": "pnpm build && electron .",
     "test": "vitest run",
     "lint": "biome lint --error-on-warnings .",
     "format": "biome format --write .",
@@ -13,15 +17,27 @@
     "@biomejs/biome": "^2.6.12",
     "@swc/core": "^1.16.32",
     "@types/node": "^26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "@vitest/browser-playwright": "5.1.2",
     "@vitest/coverage-v8": "^5.1.2",
     "dependency-cruiser": "^18.9.1",
+    "electron": "45.8.2",
     "fast-check": "5.0.1",
     "knip": "^6.57.0",
+    "playwright": "1.66.1",
     "typescript": "^7.1.2",
+    "vite": "8.4.5",
     "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@12.30.1",
   "dependencies": {
+    "@fontsource-variable/archivo": "5.3.1",
+    "@fontsource/cascadia-mono": "5.3.1",
+    "@remixicon/react": "4.9.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "zod": "4.6.7"
   }
 }

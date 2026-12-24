@@ -91,3 +91,15 @@ Log every dependency added, with the reason.
 | @swc/core | app | Parses TypeScript sources for dependency-cruiser | 2026-12-24 |
 | zod | app | The schemas both sides of the app's contract check messages against, and the ones stored files are read with; the types are derived from them; version 4.6.7, which has no dependencies | 2026-12-24 |
 | fast-check | app (dev) | The property tests that any workspace is read back equal and that any JSON as a stored file gives a workspace or an error naming the file; version 5.0.1, which pulls in `pure-rand` | 2026-12-24 |
+| react | app | The app's interface; version 19.3.1, without dependencies | 2026-12-24 |
+| react-dom | app | Renders the interface into the page; version 19.3.1, which pulls in `scheduler` | 2026-12-24 |
+| @remixicon/react | app | The design language's icons as components, without network; version 4.9.0 | 2026-12-24 |
+| @fontsource-variable/archivo | app | The design language's interface font, bundled so that the app needs no network; version 5.3.1 | 2026-12-24 |
+| @fontsource/cascadia-mono | app | The design language's code font, bundled so that the app needs no network; version 5.3.1 | 2026-12-24 |
+| @types/react | app (dev) | React's types; version 19.3.4 | 2026-12-24 |
+| @types/react-dom | app (dev) | React DOM's types; version 19.3.0 | 2026-12-24 |
+| electron | app (dev) | Runs the app: its window, and the program that answers the page; a development dependency because the packaged app holds Electron itself; version 45.8.2 | 2026-12-24 |
+| vite | app (dev) | Bundles the page, the program and its preload script; version 8.4.5 | 2026-12-24 |
+| @vitejs/plugin-react | app (dev) | React in the interface's tests and the page's build; version 6.4.0 | 2026-12-24 |
+| playwright | app (dev) | Drives the app's window and the interface's headless browser in tests; version 1.66.1 | 2026-12-24 |
+| @vitest/browser-playwright | app (dev) | Runs the interface's tests in that browser; version 5.1.2 | 2026-12-24 |

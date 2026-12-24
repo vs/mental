@@ -1,5 +1,6 @@
 // Import rules, run by `pnpm depcruise --config .dependency-cruiser.cjs .`.
-// The excluded paths match the recipe's exclude_globs.
+// The excluded paths match the recipe's exclude_globs, except node_modules:
+// the rules on packages see an import only when the package is in the graph.
 /** @type {import("dependency-cruiser").IConfiguration} */
 module.exports = {
   forbidden: [
@@ -16,8 +17,19 @@ module.exports = {
       severity: "error",
       comment:
         "Shipped code can't import a devDependency; move it to dependencies.",
-      from: { path: "^", pathNot: "(^tests/|\\.test\\.tsx?$)" },
+      from: { path: "^", pathNot: "(^tests/|^desktop/|\\.test\\.tsx?$)" },
       to: { dependencyTypes: ["npm-dev"] },
+    },
+    {
+      name: "desktop-not-to-dev-dep",
+      severity: "error",
+      comment:
+        "Electron is the program that runs the desktop part, so it alone may be a devDependency.",
+      from: { path: "^desktop/" },
+      to: {
+        dependencyTypes: ["npm-dev"],
+        pathNot: "(^|/)node_modules/electron/",
+      },
     },
     {
       name: "no-non-package-json",
@@ -65,7 +77,7 @@ module.exports = {
   options: {
     doNotFollow: { path: "node_modules" },
     exclude: {
-      path: "(^|/)(\\.[^/]+|node_modules|dist|build|coverage)/|\\.config\\.m?ts$",
+      path: "^(\\.[^/]+|dist|build|coverage)/|\\.config\\.m?ts$",
     },
     // dependency-cruiser reads TypeScript through the typescript package only
     // up to 6.x; swc reads every version, so no import goes unseen.

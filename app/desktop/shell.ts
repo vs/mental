@@ -1,0 +1,77 @@
+import { join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import type * as Electron from "electron";
+import type { Handlers } from "../host/contract.ts";
+import { dispatch } from "./dispatch.ts";
+
+export type ElectronParts = Pick<
+  typeof Electron,
+  "app" | "BrowserWindow" | "ipcMain" | "session"
+>;
+
+const uiFolder = join(import.meta.dirname, "../ui");
+const page = join(uiFolder, "index.html");
+
+/** Opens the app's window, whose page reaches nothing but `handlers`. */
+export async function startShell(
+  { app, BrowserWindow, ipcMain, session }: ElectronParts,
+  handlers: Handlers,
+): Promise<void> {
+  app.on("window-all-closed", () => app.quit());
+  await app.whenReady();
+  confine(session.defaultSession);
+  ipcMain.handle("request", (event, name, params) =>
+    isAppPage(event.senderFrame)
+      ? dispatch(handlers, String(name), params)
+      : refuse(String(name)),
+  );
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    titleBarStyle: "hiddenInset",
+    webPreferences: {
+      preload: join(import.meta.dirname, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-frame-navigate", (event) =>
+    event.preventDefault(),
+  );
+  await window.loadFile(page);
+}
+
+/** Leaves the page the app's own files, and no permission. */
+function confine(session: Electron.Session): void {
+  session.webRequest.onBeforeRequest(({ url }, answer) =>
+    answer({ cancel: !filePath(url)?.startsWith(uiFolder + sep) }),
+  );
+  session.setPermissionRequestHandler((_contents, _permission, answer) =>
+    answer(false),
+  );
+  session.setPermissionCheckHandler(() => false);
+}
+
+function isAppPage(frame: Electron.WebFrameMain | null): boolean {
+  return frame?.parent === null && filePath(frame.url) === page;
+}
+
+function filePath(url: string): string | undefined {
+  try {
+    return fileURLToPath(url);
+  } catch {
+    return undefined;
+  }
+}
+
+function refuse(name: string): Awaited<ReturnType<typeof dispatch>> {
+  return {
+    ok: false,
+    error: {
+      category: "validation",
+      message: `Only the app's own page can ask for ${name}. Restart the app.`,
+    },
+  };
+}

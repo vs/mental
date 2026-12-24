@@ -5,6 +5,13 @@
   "entry": ["host/contract.ts", "tests/**/*.{ts,tsx}"],
   "project": ["**/*.{ts,tsx}", "!**/*.config.{ts,mts}"],
   // Knip can't see that dependency-cruiser loads @swc/core: its config's
-  // `parser: "swc"` is how it reads TypeScript 7 sources.
-  "ignoreDependencies": ["@swc/core"]
+  // `parser: "swc"` is how it reads TypeScript 7 sources. Nor does it read
+  // ui/theme.css, which imports the fonts.
+  "ignoreDependencies": [
+    "@swc/core",
+    "@fontsource-variable/archivo",
+    "@fontsource/cascadia-mono"
+  ],
+  // The virtual display of the Electron test on Linux, a system program.
+  "ignoreBinaries": ["Xvfb"]
 }

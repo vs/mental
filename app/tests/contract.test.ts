@@ -1,0 +1,55 @@
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { dispatch } from "../desktop/dispatch.ts";
+import { WorkspaceStore, workspaceHandlers } from "../desktop/workspaces.ts";
+import {
+  type Host,
+  type Params,
+  type RequestName,
+  type Result,
+  requests,
+} from "../host/contract.ts";
+import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { recorded, recordedHost } from "./support/recorded-host.ts";
+
+let fixture: Fixture;
+
+beforeEach(async () => {
+  fixture = await makeFixture();
+});
+
+afterEach(() => fixture.remove());
+
+function desktopHost(): Host {
+  const store = new WorkspaceStore(join(fixture.root, "data"));
+  const handlers = workspaceHandlers(store, async () => fixture.shared);
+  return {
+    request: async <N extends RequestName>(name: N, params: Params<N>) => {
+      const reply = await dispatch(handlers, name, params);
+      return reply.ok ? { ok: true, value: reply.value as Result<N> } : reply;
+    },
+    on: () => () => {},
+  };
+}
+
+test("both hosts keep the contract", async () => {
+  for (const host of [desktopHost(), recordedHost(recorded)]) {
+    const answered = new Set<string>();
+    const ask = async <N extends RequestName>(name: N, params: Params<N>) => {
+      const reply = await host.request(name, params);
+      if (!reply.ok) throw new Error(`${name}: ${reply.error.message}`);
+      expect(requests[name].result.safeParse(reply.value).error).toBe(
+        undefined,
+      );
+      answered.add(name);
+      return reply.value;
+    };
+    const workspace = await ask("workspace.create", { name: "Services" });
+    const linked = await ask("workspace.link", { workspace: workspace.id });
+    const repository = linked?.id ?? "nothing linked";
+    await ask("workspace.list", {});
+    await ask("workspace.locate", { repository });
+    await ask("workspace.unlink", { repository });
+    expect([...answered].sort()).toEqual(Object.keys(requests).sort());
+  }
+});

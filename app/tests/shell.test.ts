@@ -1,0 +1,292 @@
+import { EventEmitter } from "node:events";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import * as fc from "fast-check";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { type ElectronParts, startShell } from "../desktop/shell.ts";
+import { workspaceHandlers } from "../desktop/workspaces.ts";
+import type { Handlers, Host, HostError } from "../host/contract.ts";
+import { recorded } from "./support/recorded-host.ts";
+
+const uiFolder = join(import.meta.dirname, "../ui");
+const pageUrl = pathToFileURL(join(uiFolder, "index.html")).href;
+
+type Options = Electron.BrowserWindowConstructorOptions;
+type Listener = (...values: unknown[]) => unknown;
+
+/** Electron as far as the app uses it: it keeps what it is given. */
+function standInElectron() {
+  const app = Object.assign(new EventEmitter(), {
+    whenReady: vi.fn(async () => {}),
+    getPath: vi.fn(() => "/data"),
+    quit: vi.fn(),
+    exit: vi.fn(),
+  });
+  const kept: Record<string, Listener> = {};
+  const windows: StandInWindow[] = [];
+  class StandInWindow {
+    guardsAtLoad: unknown[] = [];
+    loadFile = vi.fn(async (_path: string) => {
+      const listened = this.webContents.eventNames();
+      this.guardsAtLoad = [...Object.keys(kept), ...listened];
+    });
+    webContents = Object.assign(new EventEmitter(), {
+      setWindowOpenHandler: (handler: Listener) => {
+        kept.open = handler;
+      },
+    });
+    readonly options: Options;
+    constructor(options: Options) {
+      this.options = options;
+      windows.push(this);
+    }
+  }
+  const session = {
+    defaultSession: {
+      webRequest: {
+        onBeforeRequest: (listener: Listener) => {
+          kept["session-request"] = listener;
+        },
+      },
+      setPermissionRequestHandler: (handler: Listener) => {
+        kept.askPermission = handler;
+      },
+      setPermissionCheckHandler: (handler: Listener) => {
+        kept.checkPermission = handler;
+      },
+    },
+  };
+  const ipcMain = {
+    handle: (channel: string, listener: Listener) => {
+      kept[channel] = listener;
+    },
+  };
+  const dialog = {
+    showOpenDialog: vi.fn(async (_options: object) => ({
+      filePaths: ["/code/shared"],
+    })),
+    showErrorBox: vi.fn(),
+  };
+  const parts = { app, BrowserWindow: StandInWindow, session, ipcMain, dialog };
+  const call = (name: string, ...values: unknown[]) => kept[name]?.(...values);
+  return { parts, windows, call };
+}
+
+const handlers = Object.fromEntries(
+  Object.entries(recorded).map(([name, answer]) => [
+    name,
+    async (params: never) => {
+      const reply = answer(params);
+      return reply.ok ? reply.value : reply.error;
+    },
+  ]),
+) as unknown as Handlers;
+
+let electron: ReturnType<typeof standInElectron>;
+
+beforeEach(() => {
+  electron = standInElectron();
+  vi.resetModules();
+});
+
+afterEach(() => {
+  vi.doUnmock("electron");
+  vi.doUnmock("../desktop/shell.ts");
+});
+
+const start = () =>
+  startShell(electron.parts as unknown as ElectronParts, handlers);
+
+test("the window shows the page without Node", async () => {
+  await start();
+  expect(electron.windows).toHaveLength(1);
+  const [window] = electron.windows;
+  expect(window?.options.webPreferences).toEqual({
+    preload: join(import.meta.dirname, "../desktop/preload.cjs"),
+    contextIsolation: true,
+    sandbox: true,
+    nodeIntegration: false,
+  });
+  expect(window?.loadFile).toHaveBeenCalledWith(join(uiFolder, "index.html"));
+});
+
+test("the page is loaded once every guard is set", async () => {
+  await start();
+  expect(electron.windows[0]?.guardsAtLoad.sort()).toEqual([
+    "askPermission",
+    "checkPermission",
+    "open",
+    "request",
+    "session-request",
+    "will-frame-navigate",
+  ]);
+});
+
+function isCanceled(url: string) {
+  const answer = vi.fn();
+  electron.call("session-request", { url }, answer);
+  expect(answer).toHaveBeenCalledOnce();
+  return answer.mock.calls[0]?.[0].cancel;
+}
+
+test.each([
+  ["index.html", false],
+  ["index.html#section", false],
+  ["assets/index.js", false],
+  ["../package.json", true],
+  ["%2e%2e/package.json", true],
+  ["..%2fpackage.json", true],
+  ["../ui-other/index.js", true],
+  ["file:///etc/hosts", true],
+  ["//elsewhere/index.html", true],
+  ["http://localhost/index.html", true],
+  ["ws://localhost/", true],
+])("a request to %s is canceled: %s", async (address, canceled) => {
+  await start();
+  expect(isCanceled(new URL(address, pageUrl).href)).toBe(canceled);
+});
+
+test("a request to any other address is canceled", async () => {
+  await start();
+  fc.assert(
+    fc.property(
+      fc.oneof(
+        fc.webUrl(),
+        fc.webPath().map((path) => `file://${path}`),
+        fc.string(),
+      ),
+      (url) => {
+        expect(isCanceled(url)).toBe(true);
+      },
+    ),
+  );
+});
+
+test("opening a window and leaving the page are refused", async () => {
+  await start();
+  expect(electron.call("open", { url: pageUrl })).toEqual({ action: "deny" });
+  const preventDefault = vi.fn();
+  electron.windows[0]?.webContents.emit("will-frame-navigate", {
+    preventDefault,
+  });
+  expect(preventDefault).toHaveBeenCalledOnce();
+});
+
+test("every permission is refused", async () => {
+  await start();
+  const answer = vi.fn();
+  electron.call("askPermission", {}, "media", answer);
+  expect(answer).toHaveBeenCalledExactlyOnceWith(false);
+  expect(electron.call("checkPermission", {}, "clipboard-read")).toBe(false);
+});
+
+test("closing the last window quits", async () => {
+  await start();
+  expect(electron.parts.app.quit).not.toHaveBeenCalled();
+  electron.parts.app.emit("window-all-closed");
+  expect(electron.parts.app.quit).toHaveBeenCalledOnce();
+});
+
+const appFrame = { parent: null, url: pageUrl };
+
+test("the app's page gets an answer to its request", async () => {
+  await start();
+  const event = { senderFrame: appFrame };
+  expect(await electron.call("request", event, "workspace.list", {})).toEqual(
+    recorded["workspace.list"]({}),
+  );
+  expect(
+    await electron.call("request", event, "workspace.destroy", {}),
+  ).toMatchObject({ ok: false, error: { category: "validation" } });
+});
+
+test.each([
+  ["no frame", null],
+  ["a frame inside the page", { ...appFrame, parent: appFrame }],
+  ["another page", { ...appFrame, url: "https://example.com/" }],
+  [
+    "another file of the app",
+    { ...appFrame, url: new URL("other.html", pageUrl).href },
+  ],
+])("a request from %s is refused", async (_, senderFrame) => {
+  await start();
+  const reply = await electron.call(
+    "request",
+    { senderFrame },
+    "workspace.list",
+    {},
+  );
+  const error: HostError = {
+    category: "validation",
+    message: expect.stringContaining("workspace.list"),
+  };
+  expect(reply).toEqual({ ok: false, error });
+});
+
+test("the preload script exposes request and on, and nothing else", async () => {
+  const exposed: Record<string, Host> = {};
+  const ipcRenderer = Object.assign(new EventEmitter(), {
+    invoke: vi.fn(async () => "answered"),
+  });
+  const contextBridge = {
+    exposeInMainWorld: (name: string, value: Host) => {
+      exposed[name] = value;
+    },
+  };
+  vi.doMock("electron", () => ({ contextBridge, ipcRenderer }));
+  await import("../desktop/preload.ts");
+  expect(Object.keys(exposed)).toEqual(["host"]);
+  const host = exposed.host as Host;
+  expect(Object.keys(host).sort()).toEqual(["on", "request"]);
+
+  expect(await host.request("workspace.list", {})).toBe("answered");
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    "request",
+    "workspace.list",
+    {},
+  );
+
+  const heard = vi.fn();
+  const stop = host.on("files.changed" as never, heard);
+  ipcRenderer.emit("event", { sender: "hidden" }, "files.changed", "payload");
+  ipcRenderer.emit("event", { sender: "hidden" }, "other", "payload");
+  expect(stop()).toBeUndefined();
+  ipcRenderer.emit("event", { sender: "hidden" }, "files.changed", "payload");
+  expect(heard.mock.calls).toEqual([["payload"]]);
+});
+
+/** Runs the program's entry with a stand-in Electron and shell. */
+async function runMain(started: Promise<void>) {
+  const startShell = vi.fn(
+    (_electron: ElectronParts, _handlers: Handlers) => started,
+  );
+  vi.doMock("electron", () => electron.parts);
+  vi.doMock("../desktop/shell.ts", () => ({ startShell }));
+  await import("../desktop/main.ts");
+  return startShell.mock.calls[0]?.[1];
+}
+
+test("the program answers from its data folder and the folder picked", async () => {
+  const given = await runMain(Promise.resolve());
+  expect(electron.parts.app.getPath).toHaveBeenCalledWith("userData");
+  expect(Object.keys(given ?? {})).toEqual(
+    Object.keys(workspaceHandlers({} as never, async () => null)),
+  );
+  const workspace = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c003";
+  await expect(given?.["workspace.link"]({ workspace })).rejects.toThrow();
+  expect(electron.parts.dialog.showOpenDialog).toHaveBeenCalledWith({
+    properties: ["openDirectory"],
+  });
+  electron.parts.dialog.showOpenDialog.mockResolvedValue({ filePaths: [] });
+  expect(await given?.["workspace.link"]({ workspace })).toBeNull();
+});
+
+test("a program that can't start says why and exits", async () => {
+  await runMain(Promise.reject(new Error("no page")));
+  await vi.waitFor(() => expect(electron.parts.app.exit).toHaveBeenCalled());
+  expect(electron.parts.dialog.showErrorBox).toHaveBeenCalledWith(
+    "Mental can't start",
+    expect.stringContaining("no page"),
+  );
+  expect(electron.parts.app.exit).toHaveBeenCalledWith(1);
+});
