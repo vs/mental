@@ -276,6 +276,12 @@ test("an app whose page never loads ends its own process", async () => {
   await endStuckApp(app, follow(app.process(), dataFolder), 10_000);
 });
 
+/** Only five traces of failed apps are kept, so a passing test adds none. */
+function keepNoTracesBeyond(folder: string): void {
+  vi.stubEnv("TMPDIR", folder);
+  onTestFinished(() => void vi.unstubAllEnvs());
+}
+
 test("an app that hangs is ended", async () => {
   const fixture = await makeFixture();
   onTestFinished(() => fixture.remove());
@@ -287,8 +293,12 @@ test("an app that hangs is ended", async () => {
       for (;;);
     });
   });
-  await expect(endApp(app, follow(program, dataFolder), 2_000)).rejects.toThrow(
-    "didn't quit",
-  );
+  keepNoTracesBeyond(fixture.root);
+  const ended = endApp(app, follow(program, dataFolder), 2_000);
+  const error: Error = await ended.catch((error) => error);
+  expect(error.message).toContain("didn't quit");
+  if (process.platform === "darwin") {
+    expect(error.message).toContain(`kept as ${fixture.root}`);
+  }
   expect(() => process.kill(program.pid as number, 0)).toThrow("ESRCH");
 });
