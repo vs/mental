@@ -57,7 +57,8 @@ function repositoryAt(path: string): Repository {
   };
 }
 
-const libraries = (path = folder) => librariesOf(repositoryAt(path));
+const asking = new AbortController().signal;
+const libraries = (path = folder) => librariesOf(repositoryAt(path), asking);
 const problem = async () => (await libraries()).problems[0];
 
 async function put(path: string, text: string): Promise<void> {
@@ -912,7 +913,10 @@ test.each([
 
 test("a repository without a pyproject.toml has no libraries", async () => {
   const repository = { ...repositoryAt(folder), languages: [] };
-  expect(await librariesOf(repository)).toEqual({ found: [], problems: [] });
+  expect(await librariesOf(repository, asking)).toEqual({
+    found: [],
+    problems: [],
+  });
 });
 
 test("a pyproject.toml deleted while the libraries are listed is no error", async () => {
@@ -1302,6 +1306,34 @@ test("libraries that take too long to list are refused, whatever took it", async
     },
   });
   volume.reject(new Error("ENXIO"));
+});
+
+test("a list of libraries goes no further once its request has ended", async () => {
+  const standard = join(fixture.root, "python/lib/python3.13");
+  await put(join(standard, "json/decoder.py"), "");
+  const found = await readdir(standard, { withFileTypes: true });
+  const disk = await vi.importActual<typeof fs>("node:fs/promises");
+  const list = disk.readdir as (...asked: unknown[]) => Promise<never>;
+  const volume = Promise.withResolvers<never>();
+  vi.mocked(fs.readdir).mockImplementation((path, options) =>
+    path === standard ? volume.promise : list(path, options),
+  );
+  onTestFinished(() => {
+    vi.mocked(fs.readdir).mockReset();
+  });
+  const goOn = vi.spyOn(AbortSignal.prototype, "throwIfAborted");
+  onTestFinished(() => goOn.mockRestore());
+  const { ask } = await opened(folder, 200);
+  expect(await ask("libraries.list", {})).toMatchObject({ ok: false });
+  volume.resolve(found as never);
+  await vi.waitFor(() =>
+    expect(goOn.mock.results.at(-1)).toMatchObject({ type: "throw" }),
+  );
+  expect(fs.readdir).toHaveBeenCalledWith(standard, expect.anything());
+  expect(fs.readdir).not.toHaveBeenCalledWith(
+    join(standard, "json"),
+    expect.anything(),
+  );
 });
 
 test("few files are open at once, however many packages there are", async () => {

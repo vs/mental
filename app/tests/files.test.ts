@@ -441,6 +441,19 @@ test("the limit also ends a walk", async () => {
   });
 });
 
+test("a list goes no further once what asked for it has ended", async () => {
+  await put("part/a.py");
+  await withGit("echo 'fatal: not a git repository (or any parent)' >&2");
+  const request = new AbortController();
+  vi.mocked(readdir).mockImplementationOnce((async () => {
+    request.abort(new Error("It has ended."));
+    return readdir(folder, { withFileTypes: true });
+  }) as never);
+  await expect(
+    listFiles(repositoryAt(folder), LIST_LIMIT_MS, request.signal),
+  ).rejects.toThrow("It has ended.");
+});
+
 test("the limit also ends the looks at what Git printed", async () => {
   await put("a.py");
   const found = await lstat(join(folder, "a.py"));

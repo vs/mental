@@ -140,7 +140,7 @@ const cargoLists = (...crates: Crate[]) =>
 const runs = async () =>
   (await readFile(join(fixture.root, "runs"), "utf8")).length / 2;
 
-const libraries = () => librariesOf(repository);
+const libraries = () => librariesOf(repository, new AbortController().signal);
 const describe = ({ found }: Libraries) =>
   found.map(({ name, version, direct }) =>
     [name, version, ...(direct ? ["direct"] : [])].join(" "),
@@ -500,6 +500,17 @@ test("a file outside the libraries last listed is looked for once more", async (
     },
   });
   expect(await runs()).toBe(3);
+});
+
+test.each<[string, () => Crate[]]>([
+  ["a downloaded library", () => [{ id: "one", at: registry("one") }]],
+  ["a local one", () => [{ id: "one", at: fixture.base, source: null }]],
+  ["the standard library", () => []],
+])("a list ends at %s when its request has ended", async (name, crates) => {
+  await cargoLists(toolCrate(...crates().map(({ id }) => id)), ...crates());
+  if (name !== "the standard library") await rustcSays("nowhere");
+  const ended = AbortSignal.abort(new Error("It has ended."));
+  await expect(librariesOf(repository, ended)).rejects.toThrow("It has ended.");
 });
 
 const outside = {

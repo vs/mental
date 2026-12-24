@@ -54,18 +54,14 @@ export function desktopHandlers(
       return located;
     },
     "files.list": ({ repository }) =>
-      answerWithin(limitMs, diskIsSlow, list(repository)),
+      answerWithin(limitMs, diskIsSlow, () => list(repository)),
     "files.read": ({ repository, path }) =>
-      answerWithin(
-        limitMs,
-        diskIsSlow,
-        linked(repository).then((found) => read(found, path)),
+      answerWithin(limitMs, diskIsSlow, async () =>
+        read(await linked(repository), path),
       ),
     "libraries.list": ({ repository }) =>
-      answerWithin(
-        limitMs,
-        librariesAreSlow,
-        linked(repository).then(librariesOf),
+      answerWithin(limitMs, librariesAreSlow, async (signal) =>
+        librariesOf(await linked(repository), signal),
       ),
   };
   return { handlers, stop: () => followed.stopAll() };
@@ -93,21 +89,26 @@ const diskIsSlow = (limit: string) =>
 const librariesAreSlow = (limit: string) =>
   `Listing the libraries took longer than ${limit}, so the app ended it. Try again; if it happens again, connect or eject any network volume that holds them, or restart the app.`;
 
-/** The system can wait without end for a network volume whose server is gone. */
+/**
+ * The system can wait without end for a network volume whose server is gone.
+ * The signal tells the work that nobody waits for it any longer.
+ */
 async function answerWithin<T>(
   limitMs: number,
   isSlow: (limit: string) => string,
-  work: Promise<T>,
+  work: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const limit = Promise.withResolvers<never>();
+  const request = new AbortController();
   const timer = setTimeout(() => {
     const message = isSlow(`${limitMs / 1000} s`);
     limit.reject(new Failure({ category: "unavailable", message }));
   }, limitMs);
   try {
-    return await Promise.race([work, limit.promise]);
+    return await Promise.race([work(request.signal), limit.promise]);
   } finally {
     clearTimeout(timer);
+    request.abort();
   }
 }
 

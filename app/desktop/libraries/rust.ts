@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Library, Repository } from "../../host/contract.ts";
 import { isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
-import { listFiles } from "../files/tree.ts";
+import { LIST_LIMIT_MS, listFiles } from "../files/tree.ts";
 import { runTrusted } from "../trust.ts";
 import {
   canonicalPath,
@@ -81,6 +81,7 @@ const lastRoots = new Map<string, string[]>();
 
 export async function rustLibraries(
   repository: Repository,
+  signal: AbortSignal,
 ): Promise<LanguageLibraries> {
   const { crates, standard, problem } = await sourcesOf(repository);
   const found: Library[] = await Promise.all(
@@ -88,8 +89,8 @@ export async function rustLibraries(
       ...crate,
       standard: false,
       files: local
-        ? await listFiles({ path: crate.root })
-        : await filesIn(crate.root, [".git"]),
+        ? await listFiles({ path: crate.root }, LIST_LIMIT_MS, signal)
+        : await filesIn(crate.root, [".git"], signal),
       localPath: local ? crate.root : null,
     })),
   );
@@ -99,7 +100,7 @@ export async function rustLibraries(
       name: "Rust",
       direct: false,
       standard: true,
-      files: await filesIn(standard.root, []),
+      files: await filesIn(standard.root, [], signal),
       localPath: null,
     });
   }

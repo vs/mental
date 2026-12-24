@@ -57,6 +57,7 @@ interface Installed {
 
 export async function pythonLibraries(
   folder: string,
+  signal: AbortSignal,
 ): Promise<LanguageLibraries> {
   const reader = new Reader();
   const project = await pythonProject(folder, reader);
@@ -73,7 +74,7 @@ export async function pythonLibraries(
       direct: false,
       standard: true,
       root: standardLibrary,
-      files: await filesIn(standardLibrary, NOT_STANDARD),
+      files: await filesIn(standardLibrary, NOT_STANDARD, signal),
       localPath: null,
     });
   }

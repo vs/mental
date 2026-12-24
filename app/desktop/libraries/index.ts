@@ -5,11 +5,18 @@ import type { LanguageLibraries } from "./reading.ts";
 import { rustLibraries, rustLibraryFile } from "./rust.ts";
 
 /** What can't be read in the repository is a problem, never an error. */
-export async function librariesOf(repository: Repository): Promise<Libraries> {
+export async function librariesOf(
+  repository: Repository,
+  signal: AbortSignal,
+): Promise<Libraries> {
   const { languages, path, trusted } = repository;
   const [python, rust] = await Promise.all([
-    languages.includes("python") ? orProblem(pythonLibraries(path)) : none,
-    languages.includes("rust") ? orProblem(rustLibraries(repository)) : none,
+    languages.includes("python")
+      ? orProblem(pythonLibraries(path, signal))
+      : none,
+    languages.includes("rust")
+      ? orProblem(rustLibraries(repository, signal))
+      : none,
   ]);
   return {
     found: [...python.found, ...rust.found].sort(byName),

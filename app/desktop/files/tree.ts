@@ -20,7 +20,10 @@ export const LIST_LIMIT_MS = 30_000;
 interface Listing {
   /** The environment of each Git that runs. */
   env: NodeJS.ProcessEnv;
-  /** Gives the milliseconds that are left, and throws when none are. */
+  /**
+   * Gives the milliseconds that are left, and throws when none are or when
+   * what asked for the list has ended.
+   */
   timeLeft(): number;
 }
 
@@ -32,9 +35,10 @@ interface Listing {
 export async function listFiles(
   { path }: Pick<Repository, "path">,
   limitMs = LIST_LIMIT_MS,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   const env = await gitEnvironment();
-  const listing = { env, timeLeft: countDown(path, limitMs) };
+  const listing = { env, timeLeft: countDown(path, limitMs, signal) };
   let files = await listWithGit(path, listing);
   if (files.length === 0 && !(await look(join(path, ".git")))) {
     // A repository around the folder can ignore all of it.
@@ -43,9 +47,14 @@ export async function listFiles(
   return [...new Set(files.map((file) => file.normalize("NFC")))].sort();
 }
 
-function countDown(folder: string, limitMs: number): () => number {
+function countDown(
+  folder: string,
+  limitMs: number,
+  signal?: AbortSignal,
+): () => number {
   const end = performance.now() + limitMs;
   return () => {
+    signal?.throwIfAborted();
     const left = end - performance.now();
     if (left > 0) return left;
     throw new Failure({

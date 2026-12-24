@@ -93,7 +93,9 @@ export const jsonText = z.string().transform((text, context): unknown => {
 export async function filesIn(
   folder: string,
   skipped: string[],
+  signal: AbortSignal,
 ): Promise<string[]> {
+  signal.throwIfAborted();
   const read = readdir(folder, { withFileTypes: true });
   const entries = (await unlessMissing(folder, read)) ?? [];
   const files = await Promise.all(
@@ -101,7 +103,7 @@ export async function filesIn(
       const { name } = entry;
       if (entry.isFile()) return [name];
       if (!entry.isDirectory() || skipped.includes(name)) return [];
-      const below = await filesIn(join(folder, name), skipped);
+      const below = await filesIn(join(folder, name), skipped, signal);
       return below.map((file) => join(name, file));
     }),
   );
