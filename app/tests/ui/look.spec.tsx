@@ -180,6 +180,17 @@ test("the keyboard goes from the sidebar to the tabs, and then to the page", asy
   }
 });
 
+test("the open tabs are a region that a screen reader can jump to", async () => {
+  await showFiles({ "a.py": "" });
+  const region = page.getByRole("region", { name: "Tabs" });
+  await expect.element(row("a.py")).toBeVisible();
+  await expect.element(region).not.toBeInTheDocument();
+  await row("a.py").click();
+  await expect
+    .element(region.getByRole("tablist", { name: "Open files" }))
+    .toBeVisible();
+});
+
 test("a sidebar that comes back is as it was left", async () => {
   await page.viewport(1280, 800);
   const names = Array.from({ length: 200 }, (_, index) => `f${index + 100}.py`);

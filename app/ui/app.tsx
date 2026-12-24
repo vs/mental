@@ -1,6 +1,7 @@
 import { FileText } from "lucide-react";
 import {
   Activity,
+  type ReactNode,
   type Ref,
   type SubmitEvent,
   useCallback,
@@ -63,7 +64,7 @@ export function App({ host }: { host: Host }) {
           />
         </Activity>
       )}
-      <div className="top-row">
+      <TabRow hasTabs={files.tabs.tabs.length > 0}>
         {workspace && !naming && (
           <SourceTabs
             files={files}
@@ -71,7 +72,7 @@ export function App({ host }: { host: Host }) {
             focusAfterLast={besidePage}
           />
         )}
-      </div>
+      </TabRow>
       <main>
         <Problems problems={problems} onRetry={retry} />
         {workspace && !naming && (
@@ -119,6 +120,18 @@ function WindowCorner(props: {
         />
       )}
     </header>
+  );
+}
+
+/** A region with a name is a landmark, which an empty one shouldn't be. */
+function TabRow(props: { hasTabs: boolean; children: ReactNode }) {
+  return (
+    <section
+      className="top-row"
+      aria-label={props.hasTabs ? "Tabs" : undefined}
+    >
+      {props.children}
+    </section>
   );
 }
 
