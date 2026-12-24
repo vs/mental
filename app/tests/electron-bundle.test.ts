@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { renameSync } from "node:fs";
 import {
   link,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   rm,
   stat,
   symlink,
@@ -17,6 +19,14 @@ import { brandBundle } from "../scripts/electron-bundle.ts";
 import { standIn } from "./support/stand-in.ts";
 
 vi.mock("node:child_process", { spy: true });
+vi.mock("node:fs", { spy: true });
+
+const real = {
+  ...(await vi.importActual<typeof import("node:child_process")>(
+    "node:child_process",
+  )),
+  ...(await vi.importActual<typeof import("node:fs")>("node:fs")),
+};
 
 let root: string;
 let dist: string;
@@ -50,7 +60,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   vi.unstubAllEnvs();
   await rm(root, { recursive: true });
 });
@@ -65,7 +75,9 @@ async function expectBranded() {
     /^-s format png -z 824 824 --padToHeightWidth 1024 1024 icon\.svg --out /,
   );
   expect(await read("Contents/signed")).toMatch(/^--force --sign - /);
-  expect(await read("Contents/Current")).toBe("program");
+  expect(await readlink(join(bundle, "Contents/Current"))).toBe(
+    "MacOS/Electron",
+  );
   const { mode } = await stat(join(bundle, "Contents/MacOS/Electron"));
   expect(mode & 0o777).toBe(0o755);
   expect(await readdir(dist)).toEqual(["Electron.app"]);
@@ -86,12 +98,38 @@ test("a file shared with another checkout is replaced, not written", async () =>
   await expectBranded();
 });
 
-test("what an ended run left is replaced", async () => {
-  await mkdir(join(dist, "branding/Electron.app"), { recursive: true });
-  await writeFile(join(dist, "branding/Electron.app/half"), "");
+test("two runs at once both end with a whole bundle", async () => {
+  vi.mocked(execFileSync).mockImplementationOnce((...call) => {
+    brandBundle(bundle, "icon.svg");
+    return real.execFileSync(...call);
+  });
   brandBundle(bundle, "icon.svg");
-  expect(await readdir(bundle)).toEqual(["Contents"]);
   await expectBranded();
+});
+
+test("a run that finds the bundle away fails and leaves the other be", async () => {
+  vi.mocked(renameSync)
+    .mockImplementationOnce(real.renameSync)
+    .mockImplementationOnce((...call) => {
+      expect(() => brandBundle(bundle, "icon.svg")).toThrow("ENOENT");
+      real.renameSync(...call);
+    });
+  brandBundle(bundle, "icon.svg");
+  await expectBranded();
+});
+
+test("a bundle that can't be put back is kept, and the error says where", async () => {
+  const refuse: typeof renameSync = (from, to) => {
+    throw new Error(`EPERM: rename '${from}' -> '${to}'`);
+  };
+  vi.mocked(renameSync)
+    .mockImplementationOnce(real.renameSync)
+    .mockImplementationOnce(refuse)
+    .mockImplementationOnce(refuse);
+  expect(() => brandBundle(bundle, "icon.svg")).toThrow("replaced.app");
+  const [staging = ""] = await readdir(dist);
+  const kept = join(dist, staging, "replaced.app/Contents/MacOS/Electron");
+  expect(await readFile(kept, "utf8")).toBe("program");
 });
 
 test.each([

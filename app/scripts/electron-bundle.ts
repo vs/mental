@@ -1,13 +1,21 @@
 import { execFileSync } from "node:child_process";
-import { constants, cpSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import {
+  constants,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 
 const NAME = "Mental";
 const LIMIT_MS = 60 * 1000;
 
 export function brandBundle(bundle: string, icon: string) {
-  const staging = join(dirname(bundle), "branding");
-  rmSync(staging, { recursive: true, force: true });
+  const staging = mkdtempSync(join(dirname(bundle), "branding-"));
+  const replaced = join(staging, "replaced.app");
   try {
     const copy = join(staging, "Electron.app");
     cpSync(bundle, copy, {
@@ -21,9 +29,10 @@ export function brandBundle(bundle: string, icon: string) {
     }
     drawIcon(icon, staging, join(copy, "Contents/Resources/electron.icns"));
     run("codesign", ["--force", "--sign", "-", copy]);
-    swap(copy, bundle, join(staging, "replaced.app"));
+    swap(copy, bundle, replaced);
   } finally {
-    rmSync(staging, { recursive: true, force: true });
+    const isOnlyBundle = existsSync(replaced) && !existsSync(bundle);
+    if (!isOnlyBundle) rmSync(staging, { recursive: true });
   }
 }
 
