@@ -5,7 +5,7 @@ import type * as Electron from "electron";
 import { expect, onTestFinished, test } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
-import { endApp, launchApp, runToEnd } from "./support/launch.ts";
+import { endApp, follow, launchApp, runToEnd } from "./support/launch.ts";
 import { untilTold } from "./support/until-told.ts";
 
 /** The data of an app whose workspace Services was open last. */
@@ -201,7 +201,7 @@ test("a second copy on the same data ends, and the first stays", async () => {
   const dataFolder = join(fixture.root, "data");
   const app = await launchApp(dataFolder);
   const window = await app.firstWindow();
-  expect(await runToEnd(dataFolder)).toMatchObject({ code: 0 });
+  await runToEnd(dataFolder, 0);
   expect(app.windows()).toEqual([window]);
   expect(await window.title()).toBe("Manage Workspaces");
 }, 30_000);
@@ -214,11 +214,10 @@ test("an app that can't start says why on stderr and fails", async () => {
   await mkdir(join(dataFolder, "Crashpad"), { recursive: true });
   await chmod(dataFolder, 0o500);
   onTestFinished(() => chmod(dataFolder, 0o700));
-  const { code, errors } = await runToEnd(dataFolder);
+  const errors = await runToEnd(dataFolder, 1);
   expect(errors).toContain(
     `Mental can't start\nThe app's data folder ${dataFolder} can't be written`,
   );
-  expect(code).toBe(1);
 }, 30_000);
 
 test("an app that throws while it loads says why on stderr and fails", async () => {
@@ -228,21 +227,23 @@ test("an app that throws while it loads says why on stderr and fails", async () 
   await mkdir(broken);
   await writeFile(join(broken, "package.json"), '{ "main": "main.js" }');
   await writeFile(join(broken, "main.js"), 'throw new Error("half an edit");');
-  const { code, errors } = await runToEnd(join(fixture.root, "data"), broken);
+  const errors = await runToEnd(join(fixture.root, "data"), 1, broken);
   expect(errors).toContain("Error: half an edit");
-  expect(code).toBe(1);
 }, 30_000);
 
 test("an app that hangs is ended", async () => {
   const fixture = await makeFixture();
   onTestFinished(() => fixture.remove());
-  const app = await launchApp(join(fixture.root, "data"));
+  const dataFolder = join(fixture.root, "data");
+  const app = await launchApp(dataFolder);
   const program = app.process();
   await app.evaluate(() => {
     setImmediate(() => {
       for (;;);
     });
   });
-  await expect(endApp(app, program, 2_000)).rejects.toThrow("didn't quit");
+  await expect(endApp(app, follow(program, dataFolder), 2_000)).rejects.toThrow(
+    "didn't quit",
+  );
   expect(() => process.kill(program.pid as number, 0)).toThrow("ESRCH");
 }, 30_000);

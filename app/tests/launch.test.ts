@@ -1,15 +1,44 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { expect, onTestFinished, test } from "vitest";
-import { endApp } from "./support/launch.ts";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import type { Readable } from "node:stream";
+import { _electron, type ElectronApplication } from "playwright";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { endApp, follow, launchApp, runToEnd } from "./support/launch.ts";
+import { standIn } from "./support/stand-in.ts";
+
+let fixture: Fixture;
+let dataFolder: string;
+
+beforeEach(async () => {
+  fixture = await makeFixture();
+  dataFolder = join(fixture.root, "data");
+  vi.stubEnv("TMPDIR", fixture.root);
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await fixture.remove();
+});
 
 /** A program that has run `script`, and lasts until it's told to end. */
-async function program(script = ""): Promise<ChildProcess> {
+async function started(script = "") {
   const lasting = `${script}; setInterval(() => {}, 1_000); console.log("ready");`;
-  const started = spawn(process.execPath, ["-e", lasting]);
-  onTestFinished(() => void started.kill("SIGKILL"));
-  await once(started.stdout, "data");
-  return started;
+  const program = spawn(process.execPath, ["-e", lasting]);
+  onTestFinished(() => void program.kill("SIGKILL"));
+  const app = follow(program, dataFolder);
+  await once(program.stdout, "data");
+  return app;
 }
 
 /** An app whose `close` does this to its program. */
@@ -22,43 +51,140 @@ test.each([
 ] as const)(
   "an app that ends with %s fails its test",
   async (_, signal, named) => {
-    const script = 'process.on("SIGUSR2", () => process.exit(3))';
-    const quitting = await program(script);
-    const app = closing(() => quitting.kill(signal));
-    await expect(endApp(app, quitting)).rejects.toThrow(named);
+    const script = `console.error("a reason");
+      process.on("SIGUSR2", () => process.exit(3))`;
+    const quitting = await started(script);
+    const app = closing(() => quitting.program.kill(signal));
+    const why = `The app ended with ${named} instead of quitting. It left no crash report. It wrote to stderr:\na reason\n`;
+    await expect(endApp(app, quitting)).rejects.toThrow(why);
 
-    const gone = await program(script);
-    gone.kill(signal);
-    await once(gone, "exit");
-    await expect(endApp(app, gone)).rejects.toThrow(named);
+    const gone = await started(script);
+    gone.program.kill(signal);
+    await once(gone.program, "exit");
+    await expect(endApp(app, gone)).rejects.toThrow(why);
   },
 );
 
+/** Leaves a crash report where Electron's crash handler does. */
+async function leaveReport(name: string, text: string): Promise<void> {
+  const folder = join(dataFolder, "Crashpad/pending");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, name), text);
+}
+
+const kept = () => join(fixture.root, "mental-crash-reports");
+
+test("a crash report outlives the app's data folder", async () => {
+  await leaveReport("one.dmp", "where it crashed");
+  await leaveReport("settings.dat", "");
+  const crashed = await started();
+  const app = closing(() => crashed.program.kill("SIGTERM"));
+  await expect(endApp(app, crashed)).rejects.toThrow(
+    `Its crash report is kept as ${join(kept(), "one.dmp")}.`,
+  );
+  await rm(dataFolder, { recursive: true });
+  expect(await readdir(kept())).toEqual(["one.dmp"]);
+  expect(await readFile(join(kept(), "one.dmp"), "utf8")).toBe(
+    "where it crashed",
+  );
+});
+
+test("only the five newest crash reports are kept", async () => {
+  for (const name of ["f", "e", "d", "c", "b", "a"]) {
+    await leaveReport(`${name}.dmp`, "");
+    const crashed = await started();
+    crashed.program.kill("SIGTERM");
+    await once(crashed.program, "exit");
+    await expect(
+      endApp(
+        closing(() => {}),
+        crashed,
+      ),
+    ).rejects.toThrow(`${name}.dmp`);
+    await rm(dataFolder, { recursive: true });
+  }
+  expect((await readdir(kept())).sort()).toEqual(
+    ["a", "b", "c", "d", "e"].map((name) => `${name}.dmp`),
+  );
+});
+
 test("an app that quits by itself is fine", async () => {
-  const quitting = await program(
+  const quitting = await started(
     'process.on("SIGUSR2", () => process.exit(0))',
   );
-  const app = closing(() => quitting.kill("SIGUSR2"));
+  const app = closing(() => quitting.program.kill("SIGUSR2"));
   await endApp(app, quitting);
   await endApp(app, quitting);
 });
 
 test("an app that doesn't quit in time is killed and fails its test once", async () => {
-  const hanging = await program();
+  const hanging = await started('console.error("still here")');
   const app = closing(() => {});
   await expect(endApp(app, hanging, 100)).rejects.toThrow(
-    "didn't quit within 100 ms",
+    /didn't quit within 100 ms.*still here/s,
   );
-  expect(hanging.signalCode).toBe("SIGKILL");
+  expect(hanging.program.signalCode).toBe("SIGKILL");
   await endApp(app, hanging);
 });
 
 test("an app that can't be told to quit fails its test with the reason", async () => {
-  const hanging = await program();
+  const hanging = await started();
   const app = closing(() => {
     throw new Error("The connection is gone.");
   });
   await expect(endApp(app, hanging, 100)).rejects.toThrow(
     "Closing it failed with Error: The connection is gone.",
+  );
+});
+
+/** Puts a script in Electron's place. */
+async function electronRuns(script: string): Promise<void> {
+  vi.stubEnv("ELECTRON_OVERRIDE_DIST_PATH", join(fixture.root, "electron"));
+  const require = createRequire(import.meta.url);
+  delete require.cache[require.resolve("electron")];
+  await standIn(require("electron"), script);
+}
+
+test("an app that starts to its end says what it wrote", async () => {
+  await electronRuns("echo a warning >&2; exit 3");
+  expect(await runToEnd(dataFolder, 3)).toBe("a warning\n");
+});
+
+test("an app that starts to another end than expected says how it ended", async () => {
+  await leaveReport("one.dmp", "");
+  await electronRuns("echo a reason >&2; kill -TERM $$");
+  await expect(runToEnd(dataFolder, 0)).rejects.toThrow(
+    `The app ended with SIGTERM instead of code 0. Its crash report is kept as ${join(kept(), "one.dmp")}. It wrote to stderr:\na reason\n`,
+  );
+});
+
+test("an app that doesn't start says why", async () => {
+  await leaveReport("one.dmp", "");
+  // The error of a real launch lists the app's stderr and how it ended.
+  const launch = vi.spyOn(_electron, "launch");
+  onTestFinished(() => launch.mockRestore());
+  launch.mockRejectedValue(new Error("ended with SIGTERM"));
+  await expect(launchApp(dataFolder)).rejects.toThrow(
+    `The app didn't start. Its crash report is kept as ${join(kept(), "one.dmp")}.\nError: ended with SIGTERM`,
+  );
+});
+
+test("an app that opens no window says what it wrote", async () => {
+  const { program } = await started(`
+    process.on("SIGUSR2", () => process.exit(0));
+    setTimeout(() => console.error("a reason"), 50)`);
+  const app = {
+    process: () => program,
+    close: async () => void program.kill("SIGUSR2"),
+    async firstWindow() {
+      await once(program.stderr as Readable, "data");
+      throw new Error("no window");
+    },
+  };
+  const launch = vi.spyOn(_electron, "launch");
+  onTestFinished(() => launch.mockRestore());
+  launch.mockResolvedValue(app as unknown as ElectronApplication);
+  await expect(launchApp(dataFolder)).rejects.toThrow(
+    "The app didn't start. It left no crash report. It wrote to stderr:\na reason\n\nError: no window",
   );
 });

@@ -1,16 +1,28 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
+import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import type { Readable } from "node:stream";
-import { text } from "node:stream/consumers";
+import { finished } from "node:stream/promises";
+import { setTimeout as wait } from "node:timers/promises";
 import { _electron, type ElectronApplication } from "playwright";
 import { onTestFinished } from "vitest";
 
 const LAUNCH_LIMIT_MS = 20_000;
 /** With the whole suite running, a healthy app took up to 8 s to quit. */
 const QUIT_LIMIT_MS = 20_000;
+const KEPT_REPORTS = 5;
+
+/** The app's process, with what a failed test tells about it. */
+interface Started {
+  program: ChildProcess;
+  dataFolder: string;
+  /** What it has written to stderr since `follow`. */
+  errors(): string;
+}
 
 /** The programs that didn't quit in time, which has failed their tests. */
 const killed = new WeakSet<ChildProcess>();
@@ -25,34 +37,103 @@ export async function launchApp(
   dataFolder: string,
 ): Promise<ElectronApplication> {
   const args = await programArguments(dataFolder);
-  const app = await _electron.launch({
-    args,
-    // The app asks the login shell for its PATH: a test leaves the user's alone.
-    env: { ...process.env, SHELL: "/usr/bin/false" },
-    timeout: LAUNCH_LIMIT_MS,
-  });
-  const program = app.process();
-  onTestFinished(() => endApp(app, program), QUIT_LIMIT_MS + 5_000);
-  await app.firstWindow({ timeout: LAUNCH_LIMIT_MS });
-  return app;
+  let started: Started | undefined;
+  try {
+    const app = await _electron.launch({
+      args,
+      // The app asks the login shell for its PATH: a test leaves the user's alone.
+      env: { ...process.env, SHELL: "/usr/bin/false" },
+      timeout: LAUNCH_LIMIT_MS,
+    });
+    const running = follow(app.process(), dataFolder);
+    started = running;
+    onTestFinished(() => endApp(app, running), QUIT_LIMIT_MS + 5_000);
+    await app.firstWindow({ timeout: LAUNCH_LIMIT_MS });
+    return app;
+  } catch (error) {
+    const traces = await tracesOf(dataFolder, started?.errors());
+    throw new Error(`The app didn't start. ${traces}\n${error}`);
+  }
 }
 
-/** Starts an app that ends by itself, and gives its code and what it printed. */
+/** Gathers what the program writes to stderr from now on. */
+export function follow(program: ChildProcess, dataFolder: string): Started {
+  let errors = "";
+  program.stderr?.on("data", (chunk) => {
+    errors += chunk;
+  });
+  return { program, dataFolder, errors: () => errors };
+}
+
+/**
+ * Starts an app that ends by itself with this code, and gives what it wrote to
+ * stderr.
+ */
 export async function runToEnd(
   dataFolder: string,
+  expected: number,
   app?: string,
-): Promise<{ code: number | null; errors: string }> {
+): Promise<string> {
   const args = await programArguments(dataFolder, app);
   const electron: string = createRequire(import.meta.url)("electron");
   const program = spawn(electron, args, {
     stdio: ["ignore", "ignore", "pipe"],
   });
   onTestFinished(() => void program.kill("SIGKILL"));
-  const [errors, [code]] = await Promise.all([
-    text(program.stderr),
-    once(program, "exit"),
-  ]);
-  return { code, errors };
+  const started = follow(program, dataFolder);
+  await once(program, "close");
+  if (program.exitCode !== expected) {
+    throw await endedOtherwise(started, `code ${expected}`);
+  }
+  return started.errors();
+}
+
+async function endedOtherwise(
+  { program, dataFolder, errors }: Started,
+  expected: string,
+): Promise<Error> {
+  // A helper of the app that lives longer holds stderr open.
+  await Promise.race([finished(program.stderr as Readable), wait(1_000)]);
+  const how = program.signalCode ?? `code ${program.exitCode}`;
+  const traces = await tracesOf(dataFolder, errors());
+  return new Error(
+    `The app ended with ${how} instead of ${expected}. ${traces}`,
+  );
+}
+
+/** What an app left behind that says why it ended or didn't start. */
+async function tracesOf(dataFolder: string, errors = ""): Promise<string> {
+  const reports = await keepReports(join(dataFolder, "Crashpad"));
+  const report = reports.length
+    ? `Its crash report is kept as ${reports.join(", ")}.`
+    : "It left no crash report.";
+  return errors ? `${report} It wrote to stderr:\n${errors}` : report;
+}
+
+/** Copies the crash reports out of a folder that the test deletes. */
+async function keepReports(folder: string): Promise<string[]> {
+  const files = await readdir(folder, { recursive: true }).catch(() => []);
+  const reports = files.filter((name) => name.endsWith(".dmp"));
+  if (reports.length === 0) return [];
+  const kept = join(tmpdir(), "mental-crash-reports");
+  await mkdir(kept, { recursive: true });
+  const copies: string[] = [];
+  for (const file of reports) {
+    const copy = join(kept, basename(file));
+    await copyFile(join(folder, file), copy);
+    copies.push(copy);
+  }
+  await keepNewest(kept);
+  return copies;
+}
+
+async function keepNewest(folder: string): Promise<void> {
+  const files = (await readdir(folder)).map((name) => join(folder, name));
+  const dated = await Promise.all(
+    files.map(async (file) => ({ file, at: (await stat(file)).mtimeMs })),
+  );
+  dated.sort((one, other) => other.at - one.at);
+  for (const { file } of dated.slice(KEPT_REPORTS)) await rm(file);
 }
 
 /**
@@ -94,9 +175,10 @@ async function programArguments(
  */
 export async function endApp(
   app: Pick<ElectronApplication, "close">,
-  program: ChildProcess,
+  started: Started,
   limitMs = QUIT_LIMIT_MS,
 ): Promise<void> {
+  const { program } = started;
   if (killed.has(program)) return;
   let refusal = "";
   if (program.exitCode === null && program.signalCode === null) {
@@ -106,19 +188,18 @@ export async function endApp(
       program.kill("SIGKILL");
     }, limitMs);
     app.close().catch((error: unknown) => {
-      refusal = ` Closing it failed with ${error}`;
+      refusal = `Closing it failed with ${error}\n`;
     });
     await ended;
     clearTimeout(limit);
   }
   if (killed.has(program)) {
+    const traces = await tracesOf(started.dataFolder, started.errors());
     throw new Error(
-      `The app didn't quit within ${limitMs} ms and was killed. Find what keeps it from quitting.${refusal}`,
+      `${refusal}The app didn't quit within ${limitMs} ms and was killed. Find what keeps it from quitting. ${traces}`,
     );
   }
-  if (program.exitCode === 0) return;
-  const how = program.signalCode ?? `code ${program.exitCode}`;
-  throw new Error(`The app ended with ${how} instead of quitting.${refusal}`);
+  if (program.exitCode !== 0) throw await endedOtherwise(started, "quitting");
 }
 
 async function openVirtualDisplay() {
