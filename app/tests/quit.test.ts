@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { join } from "node:path";
 import {
   afterEach,
@@ -54,7 +56,7 @@ test("an app that waits for no disk quits at once", async () => {
   expect(kill).not.toHaveBeenCalled();
 });
 
-test.each(["FSReqPromise", "FSReqCallback"])(
+test.each(["FSReqPromise", "FSReqCallback", "CloseReq"])(
   "an app whose disk still answers a %s quits by itself then",
   async (request) => {
     const { app, stop, ended } = quittingApp();
@@ -114,6 +116,45 @@ test("an app never ends itself while it writes a file", async () => {
   await vi.advanceTimersByTimeAsync(50);
   expect(wrote).toEqual([false]);
   expect(await readFile(path, "utf8")).toBe("new");
+});
+
+test("a quit asked for while a written file is closed keeps the new text", async () => {
+  vi.useRealTimers();
+  resources.mockReset();
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const folder = join(fixture.root, "kept");
+  const { app, ended } = quittingApp();
+  const left: { files: string[]; text: string }[] = [];
+  app.on("quit", () => {
+    const files = readdirSync(folder);
+    left.push({ files, text: readFileSync(join(folder, "a.json"), "utf8") });
+  });
+  await writeAtomically(join(folder, "a.json"), "old");
+  const written = writeAtomically(join(folder, "a.json"), "new");
+  const isClosing = () => {
+    const names = process.getActiveResourcesInfo();
+    return names.includes("CloseReq") && !names.includes("FSReqPromise");
+  };
+  while (isWriting() && !isClosing()) await nextTurn();
+  expect(isWriting()).toBe(true);
+  app.quit();
+  await written;
+  await expect.poll(() => ended).toHaveBeenCalledOnce();
+  expect(left).toEqual([{ files: ["a.json"], text: "new" }]);
+});
+
+test("a write holds the app back, whatever Node calls its requests", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const { app, ended } = quittingApp();
+  resources.mockReturnValue([]);
+  const written = writeAtomically(join(fixture.root, "kept.json"), "new");
+  app.quit();
+  expect(ended).not.toHaveBeenCalled();
+  await written;
+  await vi.advanceTimersByTimeAsync(50);
+  expect(ended).toHaveBeenCalledOnce();
 });
 
 test("a failed write doesn't keep the app from ending itself", async () => {

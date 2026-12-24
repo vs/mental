@@ -3,6 +3,9 @@ import { isWriting } from "./files/atomic.ts";
 
 const CHECK_MS = 50;
 
+/** What Node calls the requests of `node:fs`. A file handle's close has its own. */
+const DISK_REQUEST = /^FSReq|^CloseReq$/;
+
 /**
  * Stops the app's work when it quits. A quitting process waits for each disk
  * request it made, without end if a volume never answers. So the app waits a
@@ -17,13 +20,13 @@ export function quitWithoutDisk(
   app.on("quit", stop);
   let waiting = false;
   app.on("will-quit", async (event) => {
-    if (!isDiskAsked()) return;
+    if (!isBusy()) return;
     event.preventDefault();
     if (waiting) return;
     waiting = true;
     stop();
     const start = performance.now();
-    while (isDiskAsked()) {
+    while (isBusy()) {
       if (performance.now() - start >= limitMs && !isWriting()) {
         process.kill(process.pid, "SIGKILL");
       }
@@ -34,8 +37,9 @@ export function quitWithoutDisk(
   });
 }
 
-function isDiskAsked(): boolean {
-  return process
-    .getActiveResourcesInfo()
-    .some((name) => name.startsWith("FSReq"));
+function isBusy(): boolean {
+  return (
+    isWriting() ||
+    process.getActiveResourcesInfo().some((name) => DISK_REQUEST.test(name))
+  );
 }
