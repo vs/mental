@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { copyWithoutDock } from "../../scripts/electron-bundle.ts";
 
@@ -17,13 +17,19 @@ export default function prepare(): (() => void) | undefined {
   const remove = () => rmSync(folder, { recursive: true, force: true });
   remove();
   mkdirSync(folder, { recursive: true });
-  copyWithoutDock(
-    join(app, "node_modules/electron/dist/Electron.app"),
-    join(folder, "Electron.app"),
-  );
+  copyForTests(join(app, "node_modules/electron/dist/Electron.app"), folder);
   // The `electron` package starts the one in this folder instead of its own.
   process.env.ELECTRON_OVERRIDE_DIST_PATH = folder;
   return remove;
+}
+
+export function copyForTests(bundle: string, folder: string): void {
+  if (!existsSync(bundle)) {
+    throw new Error(
+      `There is no Electron at ${bundle}. Run \`pnpm run postinstall\` in app/, then the tests again.`,
+    );
+  }
+  copyWithoutDock(bundle, join(folder, "Electron.app"));
 }
 
 function build(): void {

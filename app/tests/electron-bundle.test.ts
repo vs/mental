@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { brandBundle, copyWithoutDock } from "../scripts/electron-bundle.ts";
+import { copyForTests } from "./support/build.ts";
 import { standIn } from "./support/stand-in.ts";
 
 vi.mock("node:child_process", { spy: true });
@@ -199,6 +200,13 @@ test("a copy without a place in the Dock leaves the bundle as it was", async () 
   );
   expect(await read("Contents/Info.plist")).toBe("Electron's\n");
   expect(await readdir(join(bundle, "Contents"))).not.toContain("signed");
+});
+
+test("without Electron's bundle, the setup says what to run", () => {
+  const bundle = join(root, "gone/Electron.app");
+  expect(() => copyForTests(bundle, "unused")).toThrow(
+    `There is no Electron at ${bundle}. Run \`pnpm run postinstall\` in app/, then the tests again.`,
+  );
 });
 
 test("no program runs without a time limit", () => {
