@@ -52,3 +52,7 @@ Nothing is released yet. The first release will hold the following.
   - keep notes and history: `note`, `notes`, `history`.
 - `mentaldbg mcp` serves every action, plus `task_next` and `task_submit` for `mentalc build --llm agent`, to a coding agent over MCP.
 - `mentaldbg` alone is the terminal debugger, which shows the agent's actions as they land.
+
+### `app`
+
+- The desktop app, in progress and without a window yet: named workspaces of linked folders, kept in the app's own data folder and never written to the folders. A workspace file that can't be read is reported by its path and left as it is.

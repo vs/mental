@@ -35,3 +35,9 @@
 | Level | One way to read a run: outcome, goal, activation or move, and in `mentaldbg` also effect. | |
 | Move | The actions that make one change to shared state, up to the write that stores it. | |
 | Session | The debugging state a person and a coding agent share: the open run, the position in it, the level and the breakpoints. | |
+| Workspace | In the app: a name and an ordered list of linked folders. | |
+| Repository | In the app: a linked folder. It is Python if its root has `pyproject.toml`, Rust if it has `Cargo.toml`, both if it has both, and plain files otherwise. | |
+| Library | A package a repository depends on, at the exact version installed for it. The language's standard library counts as one. | |
+| Trusted | Said of a Rust repository in which the user has allowed the app to run Cargo and `rust-analyzer`. | |
+| Link | A dependency of one repository on another in the same workspace. | |
+| Place | A file in a repository or a library, with a line and column. Tabs, jumps, usages, history, search results and problems all hold places. | |

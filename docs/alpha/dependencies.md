@@ -89,3 +89,5 @@ Log every dependency added, with the reason.
 | knip | app | Unused files, exports and dependencies | 2026-12-24 |
 | dependency-cruiser | app | Circular and undeclared imports | 2026-12-24 |
 | @swc/core | app | Parses TypeScript sources for dependency-cruiser | 2026-12-24 |
+| zod | app | The schemas both sides of the app's contract check messages against, and the ones stored files are read with; the types are derived from them; version 4.6.7, which has no dependencies | 2026-12-24 |
+| fast-check | app (dev) | The property tests that any workspace is read back equal and that any JSON as a stored file gives a workspace or an error naming the file; version 5.0.1, which pulls in `pure-rand` | 2026-12-24 |
