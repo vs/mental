@@ -24,6 +24,7 @@ import {
   type HostError,
   requests,
 } from "../host/contract.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { recorded } from "./support/recorded-host.ts";
 import { untilTold } from "./support/until-told.ts";
 
@@ -298,21 +299,25 @@ test("on Linux the window keeps the system's own frame", async () => {
 test.each([
   ["a page that can't load stops the start, which doesn't quit", false],
   ["closing the window while the page loads quits without a failure", true],
-])("%s", async (_, closed) => {
-  const { BrowserWindow } = electron.parts;
-  electron.parts.BrowserWindow = class extends BrowserWindow {
-    override loadFile = vi.fn(async () => {
-      if (closed) this.close();
-      throw new Error("ERR_FAILED");
-    });
-  };
-  const started = start();
-  if (closed) await started;
-  else await expect(started).rejects.toThrow("ERR_FAILED");
-  electron.parts.app.emit("window-all-closed");
-  await setImmediate();
-  expect(electron.parts.app.quit).toHaveBeenCalledTimes(closed ? 1 : 0);
-});
+])(
+  "%s",
+  async (_, closed) => {
+    const { BrowserWindow } = electron.parts;
+    electron.parts.BrowserWindow = class extends BrowserWindow {
+      override loadFile = vi.fn(async () => {
+        if (closed) this.close();
+        throw new Error("ERR_FAILED");
+      });
+    };
+    const started = start();
+    if (closed) await started;
+    else await expect(started).rejects.toThrow("ERR_FAILED");
+    electron.parts.app.emit("window-all-closed");
+    await setImmediate();
+    expect(electron.parts.app.quit).toHaveBeenCalledTimes(closed ? 1 : 0);
+  },
+  REAL_SYSTEM_MS,
+);
 
 test("the page is loaded once every guard is set", async () => {
   await start();
@@ -675,59 +680,70 @@ test("the program answers from its data folder and the folder picked", async () 
 test.each([
   ["a folder picked is linked", false],
   ["a folder the picker names as the window closes is not linked", true],
-])("%s", async (_, closes) => {
-  const folder = await realpath(await mkdtemp(join(root, "picked-")));
-  const given = await runMain(Promise.resolve());
-  const { id } = await given["workspace.create"]({ name: "One" });
-  await given["workspace.manage"]({});
-  const [window] = electron.windows;
-  electron.parts.dialog.showOpenDialog.mockImplementation(async () => {
-    if (closes) window?.close();
-    return { filePaths: [folder] };
-  });
-  const linked = await given["workspace.link"]({ workspace: id });
-  expect(linked?.path).toBe(closes ? undefined : folder);
-  const { found } = await given["workspace.list"]({});
-  expect(found[0]?.repositories).toEqual(linked ? [linked] : []);
-});
+])(
+  "%s",
+  async (_, closes) => {
+    const folder = await realpath(await mkdtemp(join(root, "picked-")));
+    const given = await runMain(Promise.resolve());
+    const { id } = await given["workspace.create"]({ name: "One" });
+    await given["workspace.manage"]({});
+    const [window] = electron.windows;
+    electron.parts.dialog.showOpenDialog.mockImplementation(async () => {
+      if (closes) window?.close();
+      return { filePaths: [folder] };
+    });
+    const linked = await given["workspace.link"]({ workspace: id });
+    expect(linked?.path).toBe(closes ? undefined : folder);
+    const { found } = await given["workspace.list"]({});
+    expect(found[0]?.repositories).toEqual(linked ? [linked] : []);
+  },
+  REAL_SYSTEM_MS,
+);
 
-test("the window hears of changes until the program quits", async () => {
-  vi.stubEnv("SHELL", "/usr/bin/false");
-  const folder = await realpath(await mkdtemp(join(root, "picked-")));
-  electron.parts.dialog.showOpenDialog.mockResolvedValue({
-    filePaths: [folder],
-  });
-  const given = await runMain(Promise.resolve());
-  await given["workspace.manage"]({});
-  const send = electron.windows[0]?.webContents.send;
-  const { id } = await given["workspace.create"]({ name: "One" });
-  const linked = await given["workspace.link"]({ workspace: id });
-  const repository = String(linked?.id);
-  await given["files.list"]({ repository });
-  const hears = (path: string) => (limit: { timeout: number }) =>
-    vi.waitFor(
-      () =>
-        expect(send).toHaveBeenCalledWith("event", "files.changed", {
-          repository,
-          paths: expect.arrayContaining([path]),
-        }),
-      limit,
-    );
-  await untilTold(() => writeFile(join(folder, "a.py"), ""), hears("a.py"));
-  electron.parts.app.emit("browser-window-focus");
-  await hears("")({ timeout: 2_000 });
+test(
+  "the window hears of changes until the program quits",
+  async () => {
+    vi.stubEnv("SHELL", "/usr/bin/false");
+    const folder = await realpath(await mkdtemp(join(root, "picked-")));
+    electron.parts.dialog.showOpenDialog.mockResolvedValue({
+      filePaths: [folder],
+    });
+    const given = await runMain(Promise.resolve());
+    await given["workspace.manage"]({});
+    const send = electron.windows[0]?.webContents.send;
+    const { id } = await given["workspace.create"]({ name: "One" });
+    const linked = await given["workspace.link"]({ workspace: id });
+    const repository = String(linked?.id);
+    await given["files.list"]({ repository });
+    const hears = (path: string) => (limit: { timeout: number }) =>
+      vi.waitFor(
+        () =>
+          expect(send).toHaveBeenCalledWith("event", "files.changed", {
+            repository,
+            paths: expect.arrayContaining([path]),
+          }),
+        limit,
+      );
+    await untilTold(() => writeFile(join(folder, "a.py"), ""), hears("a.py"));
+    electron.parts.app.emit("browser-window-focus");
+    await hears("")({ timeout: 2_000 });
 
-  const { run } = await import("../desktop/programs.ts");
-  const program = run("/bin/sleep", ["60"], { cwd: folder, timeoutMs: 5_000 });
-  const ended = expect(program).rejects.toThrow("SIGKILL");
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  electron.parts.app.emit("quit");
-  await ended;
-  send?.mockClear();
-  await writeFile(join(folder, "b.py"), "");
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  expect(send).not.toHaveBeenCalled();
-}, 30_000);
+    const { run } = await import("../desktop/programs.ts");
+    const program = run("/bin/sleep", ["60"], {
+      cwd: folder,
+      timeoutMs: 5_000,
+    });
+    const ended = expect(program).rejects.toThrow("SIGKILL");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    electron.parts.app.emit("quit");
+    await ended;
+    send?.mockClear();
+    await writeFile(join(folder, "b.py"), "");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(send).not.toHaveBeenCalled();
+  },
+  REAL_SYSTEM_MS,
+);
 
 test("a picker that fails says so, and can be asked again", async () => {
   const given = await runMain(Promise.resolve());

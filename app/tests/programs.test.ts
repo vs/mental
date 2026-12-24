@@ -16,7 +16,10 @@ import {
   run,
   userPath,
 } from "../desktop/programs.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { expectEnded, standIn } from "./support/stand-in.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:child_process", { spy: true });
 

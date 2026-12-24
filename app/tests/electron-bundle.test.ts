@@ -17,7 +17,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { brandBundle, copyWithoutDock } from "../scripts/electron-bundle.ts";
 import { copyForTests } from "./support/build.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:child_process", { spy: true });
 vi.mock("node:fs", { spy: true });

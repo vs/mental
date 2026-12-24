@@ -21,7 +21,10 @@ import {
   launchApp,
   runToEnd,
 } from "./support/launch.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 let fixture: Fixture;
 let dataFolder: string;

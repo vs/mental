@@ -42,9 +42,12 @@ import { run, userPath } from "../desktop/programs.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { events, type Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { untilTold } from "./support/until-told.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs", { spy: true });
 vi.mock("node:fs/promises", { spy: true });
@@ -637,7 +640,7 @@ test("F13 follows and limits files", async () => {
     ok: true,
     value: { kind: "text", text: "one\ntwo\n", highlight: true },
   });
-}, 30_000);
+});
 
 test("a file too large is refused before its content is loaded", async () => {
   const path = join(folder, "huge");
@@ -764,7 +767,7 @@ test("new, replaced and deleted files are reported by their paths", async () => 
     seen(expect.stringMatching(/^gone-/)),
   );
   expect(ended).not.toHaveBeenCalled();
-}, 30_000);
+});
 
 /** A watcher whose events the test sends itself. */
 function sentByHand(checkMs = 60_000) {
@@ -1211,7 +1214,6 @@ test.each(["files.list", "files.read"] as const)(
       { timeout: 10_000 },
     );
   },
-  20_000,
 );
 
 function fakeTimers() {
@@ -1277,7 +1279,7 @@ test("a linked repository stays allowed after a restart, and none after its unli
   await put("c.py");
   await pause(300);
   expect(sent).toEqual([]);
-}, 30_000);
+});
 
 /** Lists the files, and asks for a change at the moment they are followed. */
 async function changedAsListed(
@@ -1408,7 +1410,7 @@ test("a repository that is located is followed in its new folder", async () => {
     () => writeFile(join(moved, "b.py"), ""),
     hears(sent, repository, "b.py"),
   );
-}, 30_000);
+});
 
 test("a repository listed again is watched once", async () => {
   const { ask, repository } = await opened(folder);
@@ -1425,7 +1427,7 @@ test("a locate that is canceled leaves the repository followed", async () => {
   pick(null);
   await ask("workspace.locate", { repository });
   await untilTold(() => put("b.py"), hears(sent, repository, "b.py"));
-}, 30_000);
+});
 
 test("the page hears why a repository is no longer followed, and can ask again", async () => {
   const { ask, repository, sent } = await opened(folder);
@@ -1452,4 +1454,4 @@ test("the page hears why a repository is no longer followed, and can ask again",
   });
   await ask("files.list", { repository });
   await untilTold(() => put("b.py"), hears(sent, repository, "b.py"));
-}, 30_000);
+});

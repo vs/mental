@@ -27,6 +27,7 @@ import { librariesOf } from "../desktop/libraries/index.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Library, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { stayingLinked } from "./support/staying-linked.ts";
 
@@ -139,73 +140,81 @@ const unlisted = (repository: string, file: string) => ({
   },
 });
 
-test("F2 lists libraries", async () => {
-  const { ask } = await opened(folder);
-  expect(await ask("libraries.list", {})).toEqual({
-    ok: true,
-    value: {
-      found: [
-        expect.objectContaining({
-          name: "alib",
-          version: "1.2.0",
-          direct: true,
-        }),
-        expect.objectContaining({
-          name: "blib",
-          version: "0.3.1",
-          direct: false,
-        }),
-        expect.objectContaining({ name: "shared", direct: true }),
-        expect.objectContaining({ name: "Python", standard: true }),
-      ],
-      problems: [],
-    },
-  });
-  await rm(join(folder, ".venv"), { recursive: true });
-  expect(await ask("files.list", {})).toEqual({
-    ok: true,
-    value: ["main.py", "pyproject.toml", "uv.lock"],
-  });
-  expect(await ask("libraries.list", {})).toEqual({
-    ok: true,
-    value: {
-      found: [],
-      problems: [
-        {
-          message: expect.stringContaining(join(folder, ".venv")),
-          command: "uv sync",
-          asksTrust: false,
-          cargoMessage: null,
-        },
-      ],
-    },
-  });
-});
+test(
+  "F2 lists libraries",
+  async () => {
+    const { ask } = await opened(folder);
+    expect(await ask("libraries.list", {})).toEqual({
+      ok: true,
+      value: {
+        found: [
+          expect.objectContaining({
+            name: "alib",
+            version: "1.2.0",
+            direct: true,
+          }),
+          expect.objectContaining({
+            name: "blib",
+            version: "0.3.1",
+            direct: false,
+          }),
+          expect.objectContaining({ name: "shared", direct: true }),
+          expect.objectContaining({ name: "Python", standard: true }),
+        ],
+        problems: [],
+      },
+    });
+    await rm(join(folder, ".venv"), { recursive: true });
+    expect(await ask("files.list", {})).toEqual({
+      ok: true,
+      value: ["main.py", "pyproject.toml", "uv.lock"],
+    });
+    expect(await ask("libraries.list", {})).toEqual({
+      ok: true,
+      value: {
+        found: [],
+        problems: [
+          {
+            message: expect.stringContaining(join(folder, ".venv")),
+            command: "uv sync",
+            asksTrust: false,
+            cargoMessage: null,
+          },
+        ],
+      },
+    });
+  },
+  REAL_SYSTEM_MS,
+);
 
-test("F2 lists Rust libraries", async () => {
-  const { base, root, tool } = fixture;
-  vi.stubEnv("CARGO_HOME", join(root, "cargo-home"));
-  const { ask, read } = await opened(tool);
-  await ask("workspace.trust", { path: tool });
-  const { value } = (await ask("libraries.list", {})) as { value: Libraries };
-  expect(value.found[0]).toEqual({
-    name: "base",
-    version: "0.1.0",
-    direct: true,
-    standard: false,
-    root: base,
-    files: ["Cargo.lock", "Cargo.toml", "src/lib.rs"],
-    localPath: base,
-  });
-  expect(value.found.map(({ name }) => name)).not.toContain("tool");
-  // A toolchain has the standard library's sources only when asked for them.
-  expect(
-    value.found.some(({ name, standard }) => name === "Rust" && standard),
-  ).toBe(value.problems.length === 0);
-  expect(await read(join(base, "src/lib.rs"))).toMatchObject({
-    value: { text: expect.stringContaining("pub fn greet") },
-  });
-});
+test(
+  "F2 lists Rust libraries",
+  async () => {
+    const { base, root, tool } = fixture;
+    vi.stubEnv("CARGO_HOME", join(root, "cargo-home"));
+    const { ask, read } = await opened(tool);
+    await ask("workspace.trust", { path: tool });
+    const { value } = (await ask("libraries.list", {})) as { value: Libraries };
+    expect(value.found[0]).toEqual({
+      name: "base",
+      version: "0.1.0",
+      direct: true,
+      standard: false,
+      root: base,
+      files: ["Cargo.lock", "Cargo.toml", "src/lib.rs"],
+      localPath: base,
+    });
+    expect(value.found.map(({ name }) => name)).not.toContain("tool");
+    // A toolchain has the standard library's sources only when asked for them.
+    expect(
+      value.found.some(({ name, standard }) => name === "Rust" && standard),
+    ).toBe(value.problems.length === 0);
+    expect(await read(join(base, "src/lib.rs"))).toMatchObject({
+      value: { text: expect.stringContaining("pub fn greet") },
+    });
+  },
+  REAL_SYSTEM_MS,
+);
 
 test("a library has the files its RECORD lists inside site-packages", async () => {
   const name = "tool";
@@ -923,42 +932,46 @@ test.each([[".venv/pyvenv.cfg"], [".venv/lib"], [PACKAGES]])(
   },
 );
 
-test("a library that can't be read holds back no other", async () => {
-  const info = join(folder, PACKAGES, "alib-1.2.0.dist-info");
-  const standard = join(fixture.root, "python/lib/python3.13");
-  await chmod(join(info, "METADATA"), 0);
-  // The project asks for it, and it is installed.
-  const one = await libraries();
-  expect(one.found.map(describe)).toEqual([
-    "blib 0.3.1",
-    "shared 1.0.0",
-    "Python 3.13.0",
-  ]);
-  expect(one.problems).toEqual([
-    {
-      message: expect.stringMatching(
-        `^alib-1.2.0 isn't listed: ${info}/METADATA can't be read: `,
-      ),
-      command: null,
-      asksTrust: false,
-      cargoMessage: null,
-    },
-  ]);
-  await chmod(standard, 0o300);
-  const both = await libraries();
-  await chmod(standard, 0o700);
-  expect(both.found.map(describe)).toEqual(["blib 0.3.1", "shared 1.0.0"]);
-  expect(both.problems).toEqual([
-    {
-      message: expect.stringMatching(
-        `^Python 3.13.0 isn't listed \\(and 1 more\\): ${standard} can't be opened: `,
-      ),
-      command: null,
-      asksTrust: false,
-      cargoMessage: null,
-    },
-  ]);
-});
+test(
+  "a library that can't be read holds back no other",
+  async () => {
+    const info = join(folder, PACKAGES, "alib-1.2.0.dist-info");
+    const standard = join(fixture.root, "python/lib/python3.13");
+    await chmod(join(info, "METADATA"), 0);
+    // The project asks for it, and it is installed.
+    const one = await libraries();
+    expect(one.found.map(describe)).toEqual([
+      "blib 0.3.1",
+      "shared 1.0.0",
+      "Python 3.13.0",
+    ]);
+    expect(one.problems).toEqual([
+      {
+        message: expect.stringMatching(
+          `^alib-1.2.0 isn't listed: ${info}/METADATA can't be read: `,
+        ),
+        command: null,
+        asksTrust: false,
+        cargoMessage: null,
+      },
+    ]);
+    await chmod(standard, 0o300);
+    const both = await libraries();
+    await chmod(standard, 0o700);
+    expect(both.found.map(describe)).toEqual(["blib 0.3.1", "shared 1.0.0"]);
+    expect(both.problems).toEqual([
+      {
+        message: expect.stringMatching(
+          `^Python 3.13.0 isn't listed \\(and 1 more\\): ${standard} can't be opened: `,
+        ),
+        command: null,
+        asksTrust: false,
+        cargoMessage: null,
+      },
+    ]);
+  },
+  REAL_SYSTEM_MS,
+);
 
 test("a library that can't be read stands beside what uv would mend", async () => {
   await chmod(join(folder, PACKAGES, "alib-1.2.0.dist-info/RECORD"), 0);

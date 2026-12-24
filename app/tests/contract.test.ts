@@ -18,8 +18,11 @@ import {
   requests,
 } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { recorded, recordedHost } from "./support/recorded-host.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 let fixture: Fixture;
 

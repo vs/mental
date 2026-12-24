@@ -31,9 +31,12 @@ import { linksOf } from "../desktop/repository-links.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { stayingLinked } from "./support/staying-linked.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs/promises", { spy: true });
 vi.mock("node:os", { spy: true });

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Electron from "electron";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
 import {
@@ -12,7 +12,10 @@ import {
   launchApp,
   runToEnd,
 } from "./support/launch.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { untilTold } from "./support/until-told.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 /** The data of an app whose workspace Services was open last. */
 async function openServices() {
@@ -40,7 +43,7 @@ test("starts and shows the linked folders", async () => {
     policy: "default-src 'self'; style-src 'self' 'unsafe-inline'",
     title: "Mental",
   });
-}, 30_000);
+});
 
 test("is named Mental, in its menu too", async () => {
   const fixture = await makeFixture();
@@ -67,7 +70,7 @@ test("is named Mental, in its menu too", async () => {
       ).toBe("Mental\n");
     }
   }
-}, 30_000);
+});
 
 test("the page's top row leaves room for the window's own buttons", async () => {
   const { dataFolder } = await openServices();
@@ -82,7 +85,7 @@ test("the page's top row leaves room for the window's own buttons", async () => 
   } else {
     expect(x).toBeLessThan(20);
   }
-}, 30_000);
+});
 
 function policyAndTitleAfterInlineScript() {
   const policy = document.querySelector<HTMLMetaElement>(
@@ -142,7 +145,7 @@ test("the page lists, reads and follows files through the bridge", async () => {
     .locator(".cm-scroller")
     .evaluate((scroller) => getComputedStyle(scroller).display);
   expect(layout, "the page's policy allows the source's styles").toBe("flex");
-}, 30_000);
+});
 
 test("Manage Workspaces is a second window", async () => {
   const { fixture, dataFolder, store, id } = await openServices();
@@ -191,7 +194,7 @@ test("Manage Workspaces is a second window", async () => {
   const switcher = { name: "Workspace: Tools" };
   await (await reopened).getByRole("button", switcher).waitFor();
   await expect.poll(() => app.windows()).toEqual([await reopened]);
-}, 30_000);
+});
 
 function shown({ app, BrowserWindow }: typeof Electron) {
   return {
@@ -210,7 +213,7 @@ test("a second copy on the same data ends, and the first stays", async () => {
   await runToEnd(dataFolder, 0);
   expect(app.windows()).toEqual([window]);
   expect(await window.title()).toBe("Manage Workspaces");
-}, 30_000);
+});
 
 test("an app that can't start says why on stderr and fails", async () => {
   const fixture = await makeFixture();
@@ -224,7 +227,7 @@ test("an app that can't start says why on stderr and fails", async () => {
   expect(errors).toContain(
     `Mental can't start\nThe app's data folder ${dataFolder} can't be written`,
   );
-}, 30_000);
+});
 
 test("an app that throws while it loads says why on stderr and fails", async () => {
   const fixture = await makeFixture();
@@ -235,7 +238,7 @@ test("an app that throws while it loads says why on stderr and fails", async () 
   await writeFile(join(broken, "main.js"), 'throw new Error("half an edit");');
   const errors = await runToEnd(join(fixture.root, "data"), 1, broken);
   expect(errors).toContain("Error: half an edit");
-}, 30_000);
+});
 
 test("an app whose disk never answers ends its own process", async () => {
   const fixture = await makeFixture();
@@ -248,7 +251,7 @@ test("an app whose disk never answers ends its own process", async () => {
     process.getBuiltinModule("node:fs").readFile(pipe, () => {});
   }, pipe);
   await endStuckApp(app, follow(app.process(), dataFolder), 10_000);
-}, 30_000);
+});
 
 test("an app that hangs is ended", async () => {
   const fixture = await makeFixture();
@@ -265,4 +268,4 @@ test("an app that hangs is ended", async () => {
     "didn't quit",
   );
   expect(() => process.kill(program.pid as number, 0)).toThrow("ESRCH");
-}, 30_000);
+});
