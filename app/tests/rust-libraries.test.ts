@@ -428,11 +428,11 @@ note: offline mode (via \`--offline\`) can sometimes cause surprising resolution
 });
 
 test("a Cargo that fails is quoted without a password, and only in the list", async () => {
-  await cargoSays("", "error: no answer from https://me:PASSWORD@a.dev/\n");
+  await cargoSays("", "error: no answer from https://me:pw@a.dev/x\n");
   const { ask, read } = await trusted();
   expect(await ask("libraries.list")).toMatchObject({
     value: {
-      problems: [{ cargoMessage: "error: no answer from https://***@a.dev/" }],
+      problems: [{ cargoMessage: "error: no answer from https://***@a.dev/x" }],
     },
   });
   expect(await read(join(registry("one"), "src/lib.rs"))).toEqual({
