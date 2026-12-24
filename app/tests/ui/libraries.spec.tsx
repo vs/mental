@@ -77,6 +77,8 @@ const text = (held: string) =>
     value: { kind: "text", text: held, highlight: true },
   }) as const;
 
+const other = { ...shared, id: missingSvcLive.id, name: "other" };
+
 const section = button("Libraries of shared");
 const tree = page.getByRole("tree", { name: "Libraries of shared" });
 const rows = tree.getByRole("treeitem");
@@ -171,7 +173,6 @@ test("only a Python repository has libraries", async () => {
 
 test("a slow answer for one repository doesn't hold back another", async () => {
   const slow = Promise.withResolvers<void>();
-  const other = { ...shared, id: missingSvcLive.id, name: "other" };
   await showLibraries(
     async ({ repository }) => {
       if (repository === shared.id) await slow.promise;
@@ -355,7 +356,6 @@ test("files of the same name say which library they are from", async () => {
 });
 
 test("one library's file opened from two repositories is told apart", async () => {
-  const other = { ...shared, id: missingSvcLive.id, name: "other" };
   await showLibraries(() => listed(python), linked(shared, other));
   await button("other").click();
   await button("Libraries of other").click();
@@ -377,20 +377,25 @@ test("one library's file opened from two repositories is told apart", async () =
   }
 });
 
-/** Shows a repository to locate, with a library's file and its own open. */
+/**
+ * Shows a repository to locate, with a library's file and its own open, beside
+ * another with a library's file open.
+ */
 async function openBeforeLocating(
   locate: LiveAnswers["workspace.locate"],
 ): Promise<string[]> {
-  const present = [services];
+  const present = [{ ...services, repositories: [shared, other] }];
   const read: string[] = [];
-  await showLibraries(() => listed(library("alib")), {
+  const list: LiveAnswers["libraries.list"] = ({ repository }) =>
+    listed(repository === shared.id ? library("alib") : python);
+  await showLibraries(list, {
     "workspace.list": () => ({
       ok: true,
       value: { found: present, problems: [] },
     }),
     "workspace.link": () => {
       const missing = { ...shared, state: "missing" as const };
-      present[0] = { ...services, repositories: [missing] };
+      present[0] = { ...services, repositories: [missing, other] };
       return { ok: true, value: null };
     },
     "workspace.locate": locate,
@@ -399,7 +404,12 @@ async function openBeforeLocating(
       return text(path);
     },
   });
-  await row("main.py").dblClick();
+  await button("other").click();
+  await button("Libraries of other").click();
+  await row("Standard library").click();
+  await row("Python 3.13.0").click();
+  await row("os.py").dblClick();
+  await row("main.py").first().dblClick();
   await row("alib 1.0.0").click();
   await row("alib").click();
   await row("__init__.py").dblClick();
@@ -416,6 +426,7 @@ const inLibrary = tab("__init__.py read-only library code");
 test("a located repository's library tabs are closed", async () => {
   await openBeforeLocating(() => ({ ok: true, value: shared }));
   await expect.element(inLibrary).not.toBeInTheDocument();
+  await expect.element(tab("os.py read-only library code")).toBeInTheDocument();
   await expect.element(shownTab).toHaveAccessibleName("main.py");
 });
 
@@ -450,32 +461,35 @@ test("a located repository that was never open isn't listed", async () => {
   expect(lists).toBe(1);
 });
 
-test("a repository that becomes a Python one gets its libraries", async () => {
-  let repository: Repository = { ...shared, languages: [] };
-  const host = await showFiles(
-    { "main.py": "" },
-    {
-      "workspace.list": () => ({
-        ok: true,
-        value: {
-          found: [{ ...services, repositories: [repository] }],
-          problems: [],
-        },
-      }),
-    },
-  );
-  await expect.element(row("main.py")).toBeVisible();
-  await expect.element(section).not.toBeInTheDocument();
-  repository = shared;
-  tellChanged(host, "docs/pyproject.toml");
-  tellChanged(host, "pyproject.toml");
-  await expect.element(section).toBeVisible();
-  repository = { ...shared, languages: [] };
-  await button("shared").click();
-  await button("shared").click();
-  await expect.element(row("main.py")).toBeVisible();
-  await expect.element(section).not.toBeInTheDocument();
-});
+test.each(["pyproject.toml", ""])(
+  "a change of %j can make a repository a Python one",
+  async (changed) => {
+    let repository: Repository = { ...shared, languages: [] };
+    const host = await showFiles(
+      { "main.py": "" },
+      {
+        "workspace.list": () => ({
+          ok: true,
+          value: {
+            found: [{ ...services, repositories: [repository] }],
+            problems: [],
+          },
+        }),
+      },
+    );
+    await expect.element(row("main.py")).toBeVisible();
+    await expect.element(section).not.toBeInTheDocument();
+    repository = shared;
+    tellChanged(host, "docs/pyproject.toml");
+    tellChanged(host, changed);
+    await expect.element(section).toBeVisible();
+    repository = { ...shared, languages: [] };
+    await button("shared").click();
+    await button("shared").click();
+    await expect.element(row("main.py")).toBeVisible();
+    await expect.element(section).not.toBeInTheDocument();
+  },
+);
 
 test("an older list of workspaces doesn't take the place of a newer", async () => {
   const older = Promise.withResolvers<void>();

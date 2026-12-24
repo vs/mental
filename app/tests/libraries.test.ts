@@ -621,6 +621,9 @@ dev = ["grouped"]
   expect((await libraries()).problem?.message).toContain(": s.hared.");
   await ask("ALIB", "Shared");
   expect((await libraries()).problem).toBe(null);
+  await install({ name: "Foo_Bar" });
+  await ask("foo-bar");
+  expect((await libraries()).problem).toBe(null);
   const said = async (name: string) => {
     await ask(name);
     const message = (await libraries()).problem?.message ?? "";
@@ -1133,6 +1136,15 @@ test("only the nearest uv.lock around the repository counts", async () => {
   expect(await read(file)).toEqual(unavailable(join(inner, "svc-live"), file));
   await rm(join(inner, "uv.lock"));
   expect(await read(file)).toMatchObject({ value: { kind: "text" } });
+});
+
+test("a METADATA that its RECORD doesn't name opens", async () => {
+  await insideWorkspace();
+  const site = join(fixture.root, PACKAGES);
+  await install({ name: "tool" }, site);
+  const { read } = await opened(folder);
+  const metadata = join(site, "tool-1.0.0.dist-info/METADATA");
+  expect(await read(metadata)).toMatchObject({ value: { kind: "text" } });
 });
 
 test("a file of the Python that an environment had says where to look", async () => {
