@@ -432,12 +432,12 @@ test("the limit also ends a walk", async () => {
   const found = await readdir(folder, { withFileTypes: true });
   await withGit("echo 'fatal: not a git repository (or any parent)' >&2");
   vi.mocked(readdir).mockImplementationOnce((async () => {
-    await pause(600);
+    await pause(350);
     return found;
   }) as never);
-  await expect(listFiles(repositoryAt(folder), 500)).rejects.toMatchObject({
+  await expect(listFiles(repositoryAt(folder), 300)).rejects.toMatchObject({
     category: "unavailable",
-    message: expect.stringContaining("0.5 s"),
+    message: expect.stringContaining("0.3 s"),
   });
 });
 
