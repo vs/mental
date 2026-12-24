@@ -197,7 +197,11 @@ test("no links are asked for once no workspace is open", async () => {
   listed = [];
   host.tell("workspace.changed", { unlinked: [], located: [] });
   await expect.element(page.getByText("No workspace is open")).toBeVisible();
-  expect(asked()).toBe(before);
+  listed = [workspace];
+  host.tell("workspace.changed", { unlinked: [], located: [] });
+  await expect.element(links).toBeVisible();
+  await expect.poll(asked).toBeGreaterThan(before);
+  expect(asked()).toBe(before + 1);
 });
 
 test("a repository whose links can't be found says why, open or not", async () => {
