@@ -648,32 +648,47 @@ async function homeAt(home: string): Promise<string> {
 const takesInHome = (root: string) =>
   `${root} takes in your whole home folder, so the app doesn't list it as a library. Keep the library in a folder of its own, and correct the path that leads to it.`;
 
-test.each<[string, (home: string) => string]>([
+type Place = [string, (home: string) => string];
+const places: Place[] = [
   ["the home folder", (home) => home],
   ["a folder around it", (home) => dirname(home)],
   ["the top folder", () => "/"],
+];
+/** macOS has more paths to a folder, which stay as they are without links. */
+const placesOnMac: Place[] = [
   ["the volume macOS keeps it on", () => "/System/Volumes/Data"],
   ["its path on that volume", (home) => `/System/Volumes/Data${home}`],
-])("a library at %s is a problem, and opens no file", async (_name, at) => {
-  const home = await homeAt(join(fixture.root, "users/me"));
-  await cargoLists(
-    toolCrate("wide", "two"),
-    { id: "wide", at: at(home), source: null },
-    { id: "two", at: registry("two") },
-  );
-  const { ask, read } = await trusted();
-  expect(await ask("libraries.list")).toMatchObject({
-    value: {
-      found: [{ name: "two" }, { name: "Rust" }],
-      problems: [
-        { message: `wide 1.0.0 isn't listed: ${takesInHome(at(home))}` },
-      ],
-    },
-  });
-  for (const path of [join(at(home), "secret"), join(home, "secret")]) {
-    expect(await read(path)).toMatchObject(outside);
-  }
-});
+  ["its path that follows no link", (home) => `/.nofollow${home}`],
+  [
+    "such a path of a folder around it",
+    (home) => `/.nofollow/System/Volumes/Data${dirname(home)}`,
+  ],
+  ["the top folder, following no link", () => "/.nofollow"],
+];
+
+test.each([...places, ...(process.platform === "darwin" ? placesOnMac : [])])(
+  "a library at %s is a problem, and opens no file",
+  async (_name, at) => {
+    const home = await homeAt(join(fixture.root, "users/me"));
+    await cargoLists(
+      toolCrate("wide", "two"),
+      { id: "wide", at: at(home), source: null },
+      { id: "two", at: registry("two") },
+    );
+    const { ask, read } = await trusted();
+    expect(await ask("libraries.list")).toMatchObject({
+      value: {
+        found: [{ name: "two" }, { name: "Rust" }],
+        problems: [
+          { message: `wide 1.0.0 isn't listed: ${takesInHome(at(home))}` },
+        ],
+      },
+    });
+    for (const path of [join(at(home), "secret"), join(home, "secret")]) {
+      expect(await read(path)).toMatchObject(outside);
+    }
+  },
+);
 
 test("a link can't pass the home folder off as a library", async () => {
   const home = await homeAt(join(fixture.root, "users/me"));

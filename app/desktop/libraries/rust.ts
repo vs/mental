@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -66,7 +66,7 @@ const cargoMetadataText = jsonText.pipe(
 
 type CargoMetadata = z.infer<typeof cargoMetadataText>;
 
-/** Where macOS keeps `/Users`, which can be reached by both paths. */
+/** Where macOS keeps `/Users`, below folders that a path to it doesn't name. */
 const DATA_VOLUME = "/System/Volumes/Data";
 
 interface Source
@@ -150,11 +150,12 @@ async function sourcesOf(repository: Repository): Promise<{
   const standard = await standardLibraryOf(repository).catch(asFailure);
   const isFound = !(standard instanceof Failure);
   const unlisted = new Unlisted();
+  const aroundHome = await foldersAroundHome();
   const located = await Promise.all(
     [...crates, ...(isFound ? [standard] : [])].map((source) =>
       unlisted.unlessFailed(nameOf(source), async () => ({
         ...source,
-        root: await libraryRoot(source.root),
+        root: await libraryRoot(source.root, aroundHome),
       })),
     ),
   );
@@ -174,15 +175,41 @@ function nameOf({ name, version }: Source): string {
  * The canonical path of a library's folder. A repository's files name it, and
  * every file in it opens, so the user's home folder is never all in one.
  */
-async function libraryRoot(folder: string): Promise<string> {
+async function libraryRoot(
+  folder: string,
+  aroundHome: Set<string | undefined>,
+): Promise<string> {
   const root = await standing(folder);
-  const home = await standing(homedir());
-  const paths = [home, join(DATA_VOLUME, home)];
-  if (!paths.some((path) => isInside(root, path))) return root;
+  const identity = await identityOf(root);
+  if (identity === undefined || !aroundHome.has(identity)) return root;
   throw new Failure({
     category: "validation",
     message: `${root} takes in your whole home folder, so the app doesn't list it as a library. Keep the library in a folder of its own, and correct the path that leads to it.`,
   });
+}
+
+/** The identities of the home folder and of every folder that holds it. */
+async function foldersAroundHome(): Promise<Set<string | undefined>> {
+  const home = await standing(homedir());
+  const folders = [home, join(DATA_VOLUME, home)].flatMap(withFoldersAbove);
+  return new Set(await Promise.all(folders.map(identityOf)));
+}
+
+function withFoldersAbove(folder: string): string[] {
+  const above = dirname(folder);
+  return above === folder ? [folder] : [folder, ...withFoldersAbove(above)];
+}
+
+/**
+ * The same for every path to a folder: macOS has some that aren't links. With
+ * the last slash, `/.nofollow` is the top folder, as it is for what is in it.
+ */
+async function identityOf(folder: string): Promise<string | undefined> {
+  const found = await unlessMissing(
+    folder,
+    stat(`${folder}/`, { bigint: true }),
+  );
+  return found && `${found.dev} ${found.ino}`;
 }
 
 /** The path without links. One that leads to nothing stands as it is written. */
