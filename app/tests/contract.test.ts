@@ -67,6 +67,7 @@ test("both hosts keep the contract", async () => {
     const renamed = { workspace: workspace.id, name: "Work" };
     await ask("workspace.rename", renamed);
     await ask("workspace.open", { workspace: workspace.id });
+    await ask("workspace.switch", { workspace: workspace.id });
     await ask("workspace.list", {});
     await ask("workspace.manage", { repository });
     await ask("workspace.locate", { repository });

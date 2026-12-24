@@ -1282,6 +1282,7 @@ test("each change to a workspace is told to the windows, and no refusal is", asy
     changed(),
   );
   expect(await told("workspace.open", { workspace })).toEqual(changed());
+  expect(await told("workspace.switch", { workspace })).toEqual(changed());
   expect(await told("workspace.trust", { repository })).toEqual(changed());
   expect(await told("workspace.locate", { repository })).toEqual(
     changed({ located: [repository] }),
@@ -1299,6 +1300,7 @@ test("each change to a workspace is told to the windows, and no refusal is", asy
   const gone = { workspace: repository, name: "Gone" };
   expect(await told("workspace.rename", gone)).toEqual([]);
   expect(await told("workspace.open", { workspace: repository })).toEqual([]);
+  expect(await told("workspace.switch", { workspace: repository })).toEqual([]);
   expect(await told("workspace.remove", { workspace: repository })).toEqual([]);
   expect(await told("workspace.manage", {})).toEqual([]);
 });

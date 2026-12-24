@@ -598,17 +598,19 @@ const ofMain = [
   "files.read",
   "libraries.list",
   "workspace.manage",
+  "workspace.switch",
   "workspace.trust",
 ];
 const ofManage = [
   "workspace.create",
   "workspace.link",
   "workspace.locate",
+  "workspace.open",
   "workspace.remove",
   "workspace.rename",
   "workspace.unlink",
 ];
-const ofBoth = ["workspace.list", "workspace.open"];
+const ofBoth = ["workspace.list"];
 
 test.each([
   ["the main page", pageUrl, [...ofMain, ...ofBoth]],

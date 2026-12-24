@@ -75,16 +75,8 @@ export function desktopHandlers(
   };
 }
 
-function workspaceParts(
-  store: WorkspaceStore,
-  windows: Windows,
-  followed: Followed,
-): {
-  handlers: Pick<Handlers, WorkspaceRequest>;
-  showFirst(): Promise<void>;
-} {
-  let open: string | null = null;
-
+/** Tells every window of a change, and follows no folder that is gone. */
+function changeTeller(windows: Windows, followed: Followed) {
   function changed({
     unlinked = [],
     located = [],
@@ -101,6 +93,26 @@ function workspaceParts(
     return result;
   }
 
+  return { changed, changedBy };
+}
+
+function workspaceParts(
+  store: WorkspaceStore,
+  windows: Windows,
+  followed: Followed,
+): {
+  handlers: Pick<Handlers, WorkspaceRequest>;
+  showFirst(): Promise<void>;
+} {
+  let open: string | null = null;
+  const { changed, changedBy } = changeTeller(windows, followed);
+
+  async function switchTo(workspace: string): Promise<void> {
+    await store.open(workspace);
+    open = workspace;
+    changed();
+  }
+
   const handlers: Pick<Handlers, WorkspaceRequest> = {
     "workspace.list": () => store.list(),
     "workspace.create": ({ name }) => changedBy(store.create(name)),
@@ -113,12 +125,11 @@ function workspaceParts(
       windows.close("main");
     },
     "workspace.open": async ({ workspace }) => {
-      await store.open(workspace);
-      open = workspace;
-      changed();
+      await switchTo(workspace);
       await windows.show("main");
       windows.close("manage");
     },
+    "workspace.switch": ({ workspace }) => switchTo(workspace),
     "workspace.manage": ({ repository }) => windows.show("manage", repository),
     "workspace.link": async ({ workspace }) => {
       const folder = await windows.pickFolder();

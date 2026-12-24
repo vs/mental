@@ -300,7 +300,7 @@ test("no text is kept of a repository that was unlinked", async () => {
 test("a request that is refused keeps the files", async () => {
   await showFiles(smallDisk(), {
     "workspace.list": () => workspaceList([services, tools]),
-    "workspace.open": () => ({ ok: false, error: refused }),
+    "workspace.switch": () => ({ ok: false, error: refused }),
   });
   await button("Workspace: Services").click();
   await page.getByRole("menuitemradio", { name: /^Tools/ }).click();

@@ -10,14 +10,14 @@ export function workspaceList(
   return { ok: true, value: { found, open, problems } };
 }
 
-/** Answers that open the workspace asked for, and first the first one. */
+/** Answers that switch to the workspace asked for, and first open the first. */
 export function switchable(
   found: Workspace[],
-): Pick<LiveAnswers, "workspace.list" | "workspace.open"> {
+): Pick<LiveAnswers, "workspace.list" | "workspace.switch"> {
   let open: string | undefined;
   return {
     "workspace.list": () => workspaceList(found, [], open),
-    "workspace.open": ({ workspace }) => {
+    "workspace.switch": ({ workspace }) => {
       open = workspace;
       return { ok: true, value: undefined };
     },

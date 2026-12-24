@@ -102,8 +102,16 @@ export const requests = {
     params: z.strictObject({ workspace: z.uuid() }),
     result: z.void(),
   },
-  /** Shows the workspace in the main window, and again at the next start. */
+  /**
+   * Shows the workspace in the main window instead of Manage Workspaces, and
+   * again at the next start.
+   */
   "workspace.open": {
+    params: z.strictObject({ workspace: z.uuid() }),
+    result: z.void(),
+  },
+  /** As `workspace.open`, from the main window: every window stays open. */
+  "workspace.switch": {
     params: z.strictObject({ workspace: z.uuid() }),
     result: z.void(),
   },

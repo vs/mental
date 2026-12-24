@@ -71,6 +71,7 @@ export const recorded: Answers = {
   }),
   "workspace.remove": () => ({ ok: true, value: undefined }),
   "workspace.open": () => ({ ok: true, value: undefined }),
+  "workspace.switch": () => ({ ok: true, value: undefined }),
   "workspace.manage": () => ({ ok: true, value: undefined }),
   "workspace.link": () => ({ ok: true, value: shared }),
   "workspace.unlink": () => ({ ok: true, value: undefined }),

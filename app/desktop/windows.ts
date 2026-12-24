@@ -27,7 +27,7 @@ const pages: Record<
     size: { width: 1280, height: 800 },
     asks: [
       "workspace.list",
-      "workspace.open",
+      "workspace.switch",
       "workspace.manage",
       "workspace.trust",
       "files.list",

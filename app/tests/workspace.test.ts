@@ -176,6 +176,22 @@ test("removing another workspace leaves the open one open", async () => {
 });
 
 test.each([
+  ["in the main window keeps", "workspace.switch", ["main", "manage"]],
+  ["in Manage Workspaces closes", "workspace.open", ["main"]],
+] as const)(
+  "another workspace chosen %s Manage Workspaces",
+  async (_, request, left) => {
+    const { handlers, windows, two } = await runWithTwo();
+    await handlers["workspace.manage"]({});
+    await handlers[request]({ workspace: two.id });
+    expect(windows).toEqual(new Set(left));
+    expect((await handlers["workspace.list"]({})).open).toBe(two.id);
+    await handlers["workspace.remove"]({ workspace: two.id });
+    expect(windows).toEqual(new Set(["manage"]));
+  },
+);
+
+test.each([
   ["another workspace leaves the open one", "two", ["main", "manage"]],
   ["the open workspace closes it", "one", ["manage"]],
 ] as const)(

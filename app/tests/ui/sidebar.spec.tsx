@@ -113,7 +113,7 @@ test("another workspace is chosen in the switcher", async () => {
   await expect.element(menu).not.toBeInTheDocument();
   await expect.element(button("Workspace: Tools")).toHaveFocus();
   await expect.element(repositories).not.toMatchTextContent("shared");
-  expect(asked).toEqual([["workspace.open", { workspace: tools.id }]]);
+  expect(asked).toEqual([["workspace.switch", { workspace: tools.id }]]);
 });
 
 test("the workspace that is open isn't opened again", async () => {
@@ -215,12 +215,12 @@ test("a change made in Manage Workspaces is shown without a restart", async () =
 });
 
 test("a refused request says why until the next one works", async () => {
-  const replies: ReturnType<LiveAnswers["workspace.open"]>[] = [
+  const replies: ReturnType<LiveAnswers["workspace.switch"]>[] = [
     { ok: false, error: refused },
     { ok: true, value: undefined },
   ];
   showApp([services, tools], {
-    "workspace.open": () => replies.shift() ?? { ok: false, error: refused },
+    "workspace.switch": () => replies.shift() ?? { ok: false, error: refused },
   });
   const choose = async () => {
     await button("Workspace: Services").click();
@@ -257,7 +257,7 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
   showIn(scheme);
   await reduceMotion();
   showApp([services, tools], {
-    "workspace.open": () => ({ ok: false, error: refused }),
+    "workspace.switch": () => ({ ok: false, error: refused }),
   });
   await button("Workspace: Services").click();
   await item("Tools").click();
