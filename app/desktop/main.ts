@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
 import { Failure } from "./failure.ts";
+import { desktopHandlers } from "./handlers.ts";
+import { endPrograms } from "./programs.ts";
 import { startShell } from "./shell.ts";
-import { WorkspaceStore, workspaceHandlers } from "./workspaces.ts";
+import { WorkspaceStore } from "./workspaces.ts";
 
 const store = new WorkspaceStore(app.getPath("userData"));
 
@@ -21,16 +23,30 @@ async function pickFolder(): Promise<string | null> {
   return closing ? null : (filePaths[0] ?? null);
 }
 
-// Electron gets ready only once this file has run, so nothing awaits here.
-startShell(
-  { app, BrowserWindow, ipcMain, session },
-  workspaceHandlers(store, pickFolder),
-).catch((error: unknown) => {
-  dialog.showErrorBox(
-    "Mental can't start",
-    error instanceof Failure
-      ? error.message
-      : `${error}\nStart the app again; if it fails again, reinstall it.`,
-  );
-  app.exit(1);
+const { handlers, stop } = desktopHandlers(
+  store,
+  pickFolder,
+  (event, payload) => {
+    for (const { webContents } of BrowserWindow.getAllWindows()) {
+      webContents.send("event", event, payload);
+    }
+  },
+);
+
+app.on("quit", () => {
+  stop();
+  endPrograms();
 });
+
+// Electron gets ready only once this file has run, so nothing awaits here.
+startShell({ app, BrowserWindow, ipcMain, session }, handlers).catch(
+  (error: unknown) => {
+    dialog.showErrorBox(
+      "Mental can't start",
+      error instanceof Failure
+        ? error.message
+        : `${error}\nStart the app again; if it fails again, reinstall it.`,
+    );
+    app.exit(1);
+  },
+);

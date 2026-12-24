@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
-import { WorkspaceStore, workspaceHandlers } from "../desktop/workspaces.ts";
+import { desktopHandlers } from "../desktop/handlers.ts";
+import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Handlers } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 
@@ -13,7 +14,11 @@ let handlers: Handlers;
 beforeEach(async () => {
   fixture = await makeFixture();
   store = new WorkspaceStore(join(fixture.root, "data"));
-  handlers = workspaceHandlers(store, async () => picked);
+  ({ handlers } = desktopHandlers(
+    store,
+    async () => picked,
+    () => {},
+  ));
 });
 
 afterEach(() => fixture.remove());

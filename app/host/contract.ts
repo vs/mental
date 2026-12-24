@@ -27,6 +27,18 @@ const workspace = z.strictObject({
   repositories: z.array(repository),
 });
 
+const fileContent = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("text"),
+    text: z.string(),
+    /** Whether the text is small enough to be colored. */
+    highlight: z.boolean(),
+  }),
+  z.strictObject({ kind: z.literal("too-large"), bytes: z.int() }),
+  z.strictObject({ kind: z.literal("not-text") }),
+  z.strictObject({ kind: z.literal("deleted") }),
+]);
+
 /** What the page can ask the desktop part for. */
 export const requests = {
   /** A workspace file that can't be read is a problem beside the others. */
@@ -57,14 +69,47 @@ export const requests = {
     params: z.strictObject({ repository: z.uuid() }),
     result: repository.nullable(),
   },
+  /**
+   * The paths of a repository's files, relative to it and sorted. From the
+   * first time they're listed, the repository's changes arrive as events.
+   */
+  "files.list": {
+    params: z.strictObject({ repository: z.uuid() }),
+    result: z.array(z.string()),
+  },
+  /** `path` is absolute or relative to the repository, and inside it. */
+  "files.read": {
+    params: z.strictObject({
+      repository: z.uuid(),
+      path: z
+        .string()
+        .refine((path) => !path.includes("\0"), "Expected no zero character"),
+    }),
+    result: fileContent,
+  },
 } satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 /** What the desktop part tells the page without being asked. */
-export const events = {} satisfies Record<string, z.ZodType>;
+export const events = {
+  /**
+   * Files and folders that were added, changed or deleted, as paths relative to
+   * the repository; `""` is the repository's own folder.
+   */
+  "files.changed": z.strictObject({
+    repository: z.uuid(),
+    paths: z.array(z.string()),
+  }),
+  /** No more changes arrive until the repository's files are listed again. */
+  "files.unwatched": z.strictObject({
+    repository: z.uuid(),
+    error: hostError,
+  }),
+} satisfies Record<string, z.ZodType>;
 
 export type HostError = z.infer<typeof hostError>;
 export type Repository = z.infer<typeof repository>;
 export type Workspace = z.infer<typeof workspace>;
+export type FileContent = z.infer<typeof fileContent>;
 
 export type RequestName = keyof typeof requests;
 export type Params<N extends RequestName> = z.infer<

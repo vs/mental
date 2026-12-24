@@ -15,8 +15,12 @@ import * as fc from "fast-check";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Failure } from "../desktop/failure.ts";
 import { type ElectronParts, startShell } from "../desktop/shell.ts";
-import { workspaceHandlers } from "../desktop/workspaces.ts";
-import type { Handlers, Host, HostError } from "../host/contract.ts";
+import {
+  type Handlers,
+  type Host,
+  type HostError,
+  requests,
+} from "../host/contract.ts";
 import { recorded } from "./support/recorded-host.ts";
 
 const uiFolder = join(import.meta.dirname, "../ui");
@@ -47,6 +51,7 @@ function standInElectron(dataFolder: string) {
       this.guardsAtLoad = [...Object.keys(kept), ...listened];
     });
     webContents = Object.assign(new EventEmitter(), {
+      send: vi.fn(),
       setWindowOpenHandler: (handler: Listener) => {
         kept.open = handler;
       },
@@ -110,6 +115,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(root, { recursive: true });
+  vi.unstubAllEnvs();
   vi.doUnmock("electron");
   vi.doUnmock("../desktop/shell.ts");
 });
@@ -360,12 +366,13 @@ test("the preload script exposes request and on, and nothing else", async () => 
   );
 
   const heard = vi.fn();
-  const stop = host.on("files.changed" as never, heard);
-  ipcRenderer.emit("event", { sender: "hidden" }, "files.changed", "payload");
-  ipcRenderer.emit("event", { sender: "hidden" }, "other", "payload");
+  const stop = host.on("files.changed", heard);
+  const payload = { repository: "any", paths: ["a.py"] };
+  ipcRenderer.emit("event", { sender: "hidden" }, "files.changed", payload);
+  ipcRenderer.emit("event", { sender: "hidden" }, "other", payload);
   expect(stop()).toBeUndefined();
-  ipcRenderer.emit("event", { sender: "hidden" }, "files.changed", "payload");
-  expect(heard.mock.calls).toEqual([["payload"]]);
+  ipcRenderer.emit("event", { sender: "hidden" }, "files.changed", payload);
+  expect(heard.mock.calls).toEqual([[payload]]);
 });
 
 async function runMain(started: Promise<void>) {
@@ -381,9 +388,7 @@ async function runMain(started: Promise<void>) {
 test("the program answers from its data folder and the folder picked", async () => {
   const given = await runMain(Promise.resolve());
   expect(electron.parts.app.getPath).toHaveBeenCalledWith("userData");
-  expect(Object.keys(given ?? {})).toEqual(
-    Object.keys(workspaceHandlers({} as never, async () => null)),
-  );
+  expect(Object.keys(given ?? {}).sort()).toEqual(Object.keys(requests).sort());
   const workspace = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c003";
   const window = new electron.parts.BrowserWindow({});
   await expect(given?.["workspace.link"]({ workspace })).rejects.toThrow();
@@ -411,6 +416,40 @@ test.each([
   const { found } = await given["workspace.list"]({});
   expect(found[0]?.repositories).toEqual(linked ? [linked] : []);
   expect(window.listenerCount("close")).toBe(0);
+});
+
+test("the window hears of changes until the program quits", async () => {
+  vi.stubEnv("SHELL", "/usr/bin/false");
+  const folder = await realpath(await mkdtemp(join(root, "picked-")));
+  electron.parts.dialog.showOpenDialog.mockResolvedValue({
+    filePaths: [folder],
+  });
+  const given = (await runMain(Promise.resolve())) as Handlers;
+  const { send } = new electron.parts.BrowserWindow({}).webContents;
+  const { id } = await given["workspace.create"]({ name: "One" });
+  const linked = await given["workspace.link"]({ workspace: id });
+  const repository = String(linked?.id);
+  await given["files.list"]({ repository });
+  await writeFile(join(folder, "a.py"), "");
+  await vi.waitFor(
+    () =>
+      expect(send).toHaveBeenCalledWith("event", "files.changed", {
+        repository,
+        paths: expect.arrayContaining(["a.py"]),
+      }),
+    { timeout: 5_000 },
+  );
+
+  const { run } = await import("../desktop/programs.ts");
+  const program = run("/bin/sleep", ["60"], { cwd: folder, timeoutMs: 5_000 });
+  const ended = expect(program).rejects.toThrow("SIGKILL");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  electron.parts.app.emit("quit");
+  await ended;
+  send.mockClear();
+  await writeFile(join(folder, "b.py"), "");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(send).not.toHaveBeenCalled();
 });
 
 test("a picker that fails leaves no listener on the window", async () => {

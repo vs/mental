@@ -1,7 +1,15 @@
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
-import { WorkspaceStore, workspaceHandlers } from "../desktop/workspaces.ts";
+import { desktopHandlers } from "../desktop/handlers.ts";
+import { WorkspaceStore } from "../desktop/workspaces.ts";
 import {
   type Host,
   type Params,
@@ -16,13 +24,22 @@ let fixture: Fixture;
 
 beforeEach(async () => {
   fixture = await makeFixture();
+  vi.stubEnv("SHELL", "/usr/bin/false");
 });
 
-afterEach(() => fixture.remove());
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await fixture.remove();
+});
 
 function desktopHost(): Host {
   const store = new WorkspaceStore(join(fixture.root, "data"));
-  const handlers = workspaceHandlers(store, async () => fixture.shared);
+  const { handlers, stop } = desktopHandlers(
+    store,
+    async () => fixture.shared,
+    () => {},
+  );
+  onTestFinished(stop);
   return {
     request: async <N extends RequestName>(name: N, params: Params<N>) => {
       const reply = await dispatch(handlers, name, params);
@@ -49,6 +66,9 @@ test("both hosts keep the contract", async () => {
     const repository = linked?.id ?? "nothing linked";
     await ask("workspace.list", {});
     await ask("workspace.locate", { repository });
+    const [path] = await ask("files.list", { repository });
+    const file = await ask("files.read", { repository, path: String(path) });
+    expect(file.kind).toBe("text");
     await ask("workspace.unlink", { repository });
     expect([...answered].sort()).toEqual(Object.keys(requests).sort());
   }

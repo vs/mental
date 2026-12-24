@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
@@ -34,6 +35,50 @@ function policyAndTitleAfterInlineScript() {
   document.head.append(script);
   return { policy, title: document.title };
 }
+
+test("the page lists, reads and follows files through the bridge", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const dataFolder = join(fixture.root, "data");
+  const store = new WorkspaceStore(dataFolder);
+  const { id } = await store.create("Services");
+  const { id: repository } = await store.link(id, fixture.shared);
+
+  const app = await launchApp(dataFolder);
+  const page = await app.firstWindow();
+  const paths = await page.evaluate(async (repository) => {
+    window.host.on("files.changed", (payload) => {
+      if (payload.paths.includes("uv.lock")) {
+        document.body.dataset.heard = payload.repository;
+      }
+    });
+    return window.host.request("files.list", { repository });
+  }, repository);
+  expect(paths).toEqual({
+    ok: true,
+    value: [
+      "pyproject.toml",
+      "src/shared/__init__.py",
+      "src/shared/client.py",
+      "src/shared/report.py",
+      "uv.lock",
+    ],
+  });
+  await page.evaluate(() => {
+    delete document.body.dataset.heard;
+  });
+  await writeFile(join(fixture.shared, "uv.lock"), "changed\n");
+  await page.waitForSelector(`body[data-heard="${repository}"]`);
+  const read = await page.evaluate(
+    (repository) =>
+      window.host.request("files.read", { repository, path: "uv.lock" }),
+    repository,
+  );
+  expect(read).toEqual({
+    ok: true,
+    value: { kind: "text", text: "changed\n", highlight: true },
+  });
+}, 30_000);
 
 test("a second copy on the same data ends, and the first stays", async () => {
   const fixture = await makeFixture();

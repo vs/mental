@@ -18,7 +18,7 @@ import type {
   Result,
   Workspace,
 } from "../host/contract.ts";
-import { Failure } from "./failure.ts";
+import { errorCode, Failure } from "./failure.ts";
 import { writeAtomically } from "./files/atomic.ts";
 
 const storedFolder = z.strictObject({
@@ -116,6 +116,27 @@ export class WorkspaceStore {
     });
   }
 
+  /**
+   * Calls `use` with a linked repository whose folder is there, before any later
+   * change: what it starts for the repository is there for an unlink to stop.
+   */
+  withRepository<T>(
+    repository: string,
+    use: (repository: Repository) => T,
+  ): Promise<T> {
+    return this.#afterLastChange(async () => {
+      const { linked } = await this.#holding(repository);
+      const found = await describeFolder(linked);
+      if (found.state === "missing") {
+        throw new Failure({
+          category: "not-found",
+          message: `The folder ${found.path} is gone. Put it back, or choose Locate or Unlink on the repository.`,
+        });
+      }
+      return use(found);
+    });
+  }
+
   #afterLastChange<T>(change: () => Promise<T>): Promise<T> {
     const result = this.#lastChange.then(change);
     this.#lastChange = Promise.allSettled([result]);
@@ -158,7 +179,7 @@ export class WorkspaceStore {
       await access(this.#folder, constants.X_OK);
       return names;
     } catch (error) {
-      if (isMissing(error)) return [];
+      if (errorCode(error) === "ENOENT") return [];
       throw this.#folderFailure("read", error);
     }
   }
@@ -188,15 +209,16 @@ export class WorkspaceStore {
     } catch (error) {
       return {
         ok: false,
-        error: isMissing(error)
-          ? {
-              category: "not-found",
-              message: `No workspace has the ID ${id}: ${path} is gone. Create the workspace again.`,
-            }
-          : {
-              category: "unavailable",
-              message: `The workspace file ${path} can't be opened: ${error}. Make it a file you can read.`,
-            },
+        error:
+          errorCode(error) === "ENOENT"
+            ? {
+                category: "not-found",
+                message: `No workspace has the ID ${id}: ${path} is gone. Create the workspace again.`,
+              }
+            : {
+                category: "unavailable",
+                message: `The workspace file ${path} can't be opened: ${error}. Make it a file you can read.`,
+              },
       };
     }
     const parsed = workspaceFileSchema(id).safeParse(bytes);
@@ -245,14 +267,6 @@ export function workspaceHandlers(
       return folder === null ? null : store.locate(repository, folder);
     },
   };
-}
-
-function isMissing(error: unknown): boolean {
-  return errorCode(error) === "ENOENT";
-}
-
-function errorCode(error: unknown): unknown {
-  return error instanceof Error && "code" in error ? error.code : undefined;
 }
 
 function workspaceFileSchema(id: string) {

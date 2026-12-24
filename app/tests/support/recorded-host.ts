@@ -56,6 +56,14 @@ export const recorded: Answers = {
     ok: true,
     value: { ...missingSvcLive, languages: ["python"], state: "present" },
   }),
+  "files.list": () => ({
+    ok: true,
+    value: ["pyproject.toml", "src/shared/client.py"],
+  }),
+  "files.read": () => ({
+    ok: true,
+    value: { kind: "text", text: "class Client:\n    pass\n", highlight: true },
+  }),
 };
 
 /**

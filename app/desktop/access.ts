@@ -1,0 +1,46 @@
+import { realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { Failure, isMissing } from "./failure.ts";
+
+/** The folders the page may read in, and nothing outside them. */
+export class Access {
+  readonly #roots = new Set<string>();
+
+  /** `root` is a canonical path: a link put in its place later doesn't pass. */
+  allow(root: string): void {
+    this.#roots.add(root);
+  }
+
+  /** Gives the canonical path, also of a file that's missing. */
+  async check(path: string): Promise<string> {
+    if (isAbsolute(path)) {
+      const canonical = await canonicalPath(path);
+      for (const root of this.#roots) {
+        if (isInside(root, canonical)) return canonical;
+      }
+    }
+    throw new Failure({
+      category: "validation",
+      message: `${path} is outside the linked repositories, so the app doesn't open it. Link the repository that holds it.`,
+    });
+  }
+}
+
+async function canonicalPath(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if (isMissing(error)) {
+      return join(await canonicalPath(dirname(path)), basename(path));
+    }
+    throw new Failure({
+      category: "unavailable",
+      message: `${path} can't be opened: ${error}. Make every folder and link on its way one you can open, then try again.`,
+    });
+  }
+}
+
+function isInside(root: string, path: string): boolean {
+  const [first] = relative(root, path).split("/");
+  return first !== "..";
+}

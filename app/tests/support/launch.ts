@@ -13,7 +13,12 @@ export async function launchApp(
   dataFolder: string,
 ): Promise<ElectronApplication> {
   const args = await programArguments(dataFolder);
-  const app = await _electron.launch({ args, timeout: LAUNCH_LIMIT_MS });
+  const app = await _electron.launch({
+    args,
+    // The app asks the login shell for its PATH: a test leaves the user's alone.
+    env: { ...process.env, SHELL: "/usr/bin/false" },
+    timeout: LAUNCH_LIMIT_MS,
+  });
   const program = app.process();
   onTestFinished(() => endApp(app, program));
   return app;

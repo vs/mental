@@ -1,0 +1,963 @@
+import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import * as fs from "node:fs";
+import {
+  appendFile,
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
+import { createServer } from "node:net";
+import { dirname, join } from "node:path";
+import * as fc from "fast-check";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import { Access } from "../desktop/access.ts";
+import { dispatch } from "../desktop/dispatch.ts";
+import { Failure } from "../desktop/failure.ts";
+import { readSource } from "../desktop/files/read.ts";
+import { listFiles } from "../desktop/files/tree.ts";
+import { watchRepository } from "../desktop/files/watch.ts";
+import { desktopHandlers } from "../desktop/handlers.ts";
+import { userPath } from "../desktop/programs.ts";
+import { WorkspaceStore } from "../desktop/workspaces.ts";
+import { events, type Repository } from "../host/contract.ts";
+import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { standIn } from "./support/stand-in.ts";
+
+vi.mock("node:fs", { spy: true });
+vi.mock("node:fs/promises", { spy: true });
+vi.mock("../desktop/programs.ts", { spy: true });
+
+let fixture: Fixture;
+let folder: string;
+
+beforeEach(async () => {
+  fixture = await makeFixture();
+  folder = join(fixture.root, "work");
+  await mkdir(folder);
+  // Neither the user's shell nor their Git settings decide a test.
+  vi.stubEnv("SHELL", "/usr/bin/false");
+  vi.stubEnv("HOME", fixture.root);
+  vi.stubEnv("XDG_CONFIG_HOME", undefined);
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await fixture.remove();
+});
+
+function systemError(code: string): Error {
+  return Object.assign(new Error(`${code}: injected`), { code });
+}
+
+function repositoryAt(path: string): Repository {
+  return {
+    id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001",
+    name: "work",
+    path,
+    languages: [],
+    state: "present",
+    trusted: false,
+  };
+}
+
+function git(cwd: string, args: string[], input: string | Buffer = ""): string {
+  const identity = ["-c", "user.name=Test", "-c", "user.email=test@localhost"];
+  return execFileSync("git", [...identity, ...args], {
+    cwd,
+    input,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+}
+
+async function put(...paths: string[]): Promise<void> {
+  for (const path of paths) {
+    await mkdir(dirname(join(folder, path)), { recursive: true });
+    await writeFile(join(folder, path), `${path}\n`);
+  }
+}
+
+const list = (path = folder) => listFiles(repositoryAt(path));
+
+test("Git's files are listed, with untracked ones and without ignored ones", async () => {
+  git(folder, ["init", "-q"]);
+  await put("b.py", "src/a.py", "src/A.py2", "build/out.o", "new file.py");
+  await writeFile(join(folder, ".gitignore"), "build/\n");
+  git(folder, ["add", "b.py", "src"]);
+  expect(await list()).toEqual([
+    ".gitignore",
+    "b.py",
+    "new file.py",
+    "src/A.py2",
+    "src/a.py",
+  ]);
+});
+
+test("a deleted file that Git still tracks is left out", async () => {
+  git(folder, ["init", "-q"]);
+  await put("gone.py", "kept.py", "was-folder/x.py");
+  git(folder, ["add", "."]);
+  await rm(join(folder, "gone.py"));
+  await rm(join(folder, "was-folder"), { recursive: true });
+  await put("was-folder");
+  expect(await list()).toEqual(["kept.py", "was-folder"]);
+});
+
+test("a file in conflict is listed once", async () => {
+  git(folder, ["init", "-q"]);
+  await put("a.py");
+  const blob = git(folder, ["hash-object", "-w", "a.py"]).trim();
+  const stages = [1, 2, 3].map((stage) => `100644 ${blob} ${stage}\ta.py\n`);
+  git(folder, ["update-index", "--index-info"], stages.join(""));
+  expect(await list()).toEqual(["a.py"]);
+});
+
+test("a script the repository names as its file monitor isn't run", async () => {
+  git(folder, ["init", "-q"]);
+  await put("a.py");
+  git(folder, ["add", "."]);
+  const ran = join(fixture.root, "ran");
+  const script = await standIn(join(folder, "monitor"), `echo ran > "${ran}"`);
+  git(folder, ["config", "core.fsmonitor", script]);
+  expect(await list()).toEqual(["a.py", "monitor"]);
+  await expect(lstat(ran)).rejects.toThrow("ENOENT");
+});
+
+test("a folder inside a repository lists its own files only", async () => {
+  git(folder, ["init", "-q"]);
+  await put("outside.py", "part/inside.py", "part/deep/more.py");
+  expect(await list(join(folder, "part"))).toEqual([
+    "deep/more.py",
+    "inside.py",
+  ]);
+});
+
+test("the files of submodules and nested repositories are listed", async () => {
+  git(folder, ["init", "-q"]);
+  await put("top.py", "nested/n.py", "module/m.py", "module/deep/d.py");
+  for (const name of ["nested", "module", "module/deep"]) {
+    git(join(folder, name), ["init", "-q"]);
+  }
+  await put("not-fetched/.keep");
+  await rm(join(folder, "not-fetched/.keep"));
+  const commit = "1234567890123456789012345678901234567890";
+  for (const name of ["module", "not-fetched"]) {
+    const entry = `160000,${commit},${name}`;
+    git(folder, ["update-index", "--add", "--cacheinfo", entry]);
+  }
+  expect(await list()).toEqual([
+    "module/deep/d.py",
+    "module/m.py",
+    "nested/n.py",
+    "top.py",
+  ]);
+});
+
+test("a submodule whose .git is empty is walked", async () => {
+  git(folder, ["init", "-q"]);
+  await put("part/a.py");
+  const commit = "1234567890123456789012345678901234567890";
+  const entry = `160000,${commit},part`;
+  git(folder, ["update-index", "--add", "--cacheinfo", entry]);
+  await mkdir(join(folder, "part/.git"));
+  expect(await list(join(folder, "part"))).toEqual(["a.py"]);
+  expect(await list()).toEqual(["part/a.py"]);
+});
+
+test("outside Git, environments, builds and packages are left out", async () => {
+  await put(
+    "a.py",
+    ".hidden",
+    ".venv/lib/x.py",
+    "target/debug/x",
+    "sub/node_modules/x.js",
+    "sub/target/x",
+    "sub/b.py",
+    "tools/target",
+    "nested/.git/HEAD",
+    "nested/c.py",
+  );
+  expect(await list()).toEqual([
+    ".hidden",
+    "a.py",
+    "nested/c.py",
+    "sub/b.py",
+    "tools/target",
+  ]);
+});
+
+test.each([true, false])(
+  "links are listed and not followed (Git: %s)",
+  async (withGit) => {
+    if (withGit) git(folder, ["init", "-q"]);
+    await put("real/a.py");
+    await symlink(fixture.shared, join(folder, "outside"));
+    await symlink("..", join(folder, "real/loop"));
+    await symlink("nowhere", join(folder, "dangling"));
+    expect(await list()).toEqual([
+      "dangling",
+      "outside",
+      "real/a.py",
+      "real/loop",
+    ]);
+  },
+);
+
+test.each([true, false])(
+  "names keep spaces, accents and newlines (Git: %s)",
+  async (withGit) => {
+    if (withGit) git(folder, ["init", "-q"]);
+    const names = [
+      ' "q" \\ ',
+      "line\nbreak.py",
+      "\u00e9t\u00e9.py",
+      "\ufb01.py",
+    ];
+    await put(...names);
+    expect(await list()).toEqual(names);
+  },
+);
+
+test.each([true, false])(
+  "an accent stored in two parts is listed as one (Git: %s)",
+  async (withGit) => {
+    if (withGit) git(folder, ["init", "-q"]);
+    await put("e\u0301te.py");
+    expect(await list()).toEqual(["\u00e9te.py"]);
+  },
+);
+
+test("a tracked name that isn't UTF-8 doesn't disturb the others", async () => {
+  git(folder, ["init", "-q"]);
+  await put("a.py");
+  const blob = git(folder, ["hash-object", "-w", "a.py"]).trim();
+  const entry = Buffer.concat([
+    Buffer.from(`100644 ${blob}\tbad-`),
+    Buffer.from([0xff]),
+    Buffer.from(".py\n"),
+  ]);
+  git(folder, ["update-index", "--index-info"], entry);
+  expect(await list()).toEqual(["a.py"]);
+});
+
+const fileName = fc
+  .string({ unit: "grapheme", minLength: 1, maxLength: 20 })
+  .map((name) => name.replaceAll(/[/\0]/g, "_").normalize("NFC"))
+  .filter((name) => !/^\.{1,2}$|^\.git/i.test(name.normalize("NFKC")));
+
+test("any file name is listed, the same with Git and without", async () => {
+  const walked = join(fixture.root, "walked");
+  await mkdir(walked);
+  git(folder, ["init", "-q"]);
+  await fc.assert(
+    fc.asyncProperty(fileName, async (name) => {
+      const made = await writeFile(join(walked, name), "").then(
+        () => true,
+        () => false,
+      );
+      fc.pre(made);
+      await writeFile(join(folder, name), "");
+      expect(await list(walked)).toEqual([name]);
+      expect(await list()).toEqual([name]);
+      await rm(join(walked, name));
+      await rm(join(folder, name));
+    }),
+    { numRuns: 20 },
+  );
+});
+
+async function withGit(body: string): Promise<string> {
+  const bin = join(fixture.root, "bin");
+  await standIn(join(bin, "git"), body);
+  const path = `${bin}:/usr/bin:/bin`;
+  vi.mocked(userPath).mockResolvedValueOnce(path);
+  return path;
+}
+
+test("Git's own variables don't lead it elsewhere", async () => {
+  await put("args", "env");
+  await withGit(
+    `printf '%s ' "$@" > args; /usr/bin/env > env; printf 'env\\0'`,
+  );
+  vi.stubEnv("GIT_DIR", "/elsewhere");
+  expect(await list()).toEqual(["env"]);
+  expect(await readFile(join(folder, "args"), "utf8")).toBe(
+    "-c core.fsmonitor=false ls-files --cached --others --exclude-standard -z ",
+  );
+  const env = (await readFile(join(folder, "env"), "utf8")).split("\n");
+  expect(env.filter((line) => line.startsWith("GIT_"))).toEqual([
+    "GIT_NO_LAZY_FETCH=1",
+  ]);
+  expect(env).toContain("LC_ALL=C");
+});
+
+const dubious = `fatal: detected dubious ownership in repository at '/work'
+To add an exception for this directory, call:
+
+	git config --global --add safe.directory /work`;
+
+test.each([
+  ["another user's repository", dubious, 128],
+  [
+    "a .git file that leads nowhere",
+    "fatal: not a git repository: (null)",
+    128,
+  ],
+  ["no developer tools", "xcrun: error: invalid active developer path", 1],
+])("Git failing for %s is a failure that says why", async (_, text, code) => {
+  await put("a.py");
+  await withGit(`cat >&2 <<'END'\n${text}\nEND\nexit ${code}`);
+  await expect(list()).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining(text),
+  });
+});
+
+test("a missing Git is a failure that names it", async () => {
+  vi.mocked(userPath).mockResolvedValueOnce(fixture.root);
+  await expect(list()).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringMatching(/^git can't be started: .*Install it/s),
+  });
+});
+
+test("Git past its limit is a failure", async () => {
+  await withGit("sleep 60");
+  await expect(listFiles(repositoryAt(folder), 200)).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining("0.2 s"),
+  });
+});
+
+test("an error in checking a listed file isn't taken for a deleted one", async () => {
+  git(folder, ["init", "-q"]);
+  await put("a.py");
+  vi.mocked(lstat).mockRejectedValueOnce(systemError("EIO"));
+  await expect(list()).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining(join(folder, "a.py")),
+  });
+});
+
+test.each([true, false])(
+  "a folder that can't be read fails the list by name (Git: %s)",
+  async (withGit) => {
+    if (withGit) git(folder, ["init", "-q"]);
+    await put("a.py", "locked/b.py");
+    await chmod(join(folder, "locked"), 0);
+    const failure = await list().catch((error: unknown) => error);
+    await chmod(join(folder, "locked"), 0o700);
+    expect(failure).toMatchObject({
+      category: "unavailable",
+      message: expect.stringMatching(/locked.*denied/s),
+    });
+  },
+);
+
+test("a folder deleted while the files are walked holds nothing", async () => {
+  await put("a.py", "gone/b.py");
+  const found = await readdir(folder, { withFileTypes: true });
+  vi.mocked(readdir).mockResolvedValueOnce(found as never);
+  await rm(join(folder, "gone"), { recursive: true });
+  expect(await list()).toEqual(["a.py"]);
+});
+
+async function sized(name: string, bytes: number): Promise<string> {
+  const path = join(folder, name);
+  await writeFile(path, Buffer.alloc(bytes, "a line of text\n"));
+  return path;
+}
+
+interface Opened {
+  store: WorkspaceStore;
+  repository: string;
+  sent: { event: string; payload: { repository: string; paths?: string[] } }[];
+  ask(name: string, params: object): Promise<unknown>;
+  pick(path: string | null): void;
+  stop(): void;
+}
+
+/** The desktop part with one linked repository, as the page reaches it. */
+async function opened(path: string): Promise<Opened> {
+  const store = new WorkspaceStore(join(fixture.root, "data"));
+  const { id } = await store.create("Work");
+  const linked = await store.link(id, path);
+  let picked: string | null = path;
+  const sent: Opened["sent"] = [];
+  const { handlers, stop } = desktopHandlers(
+    store,
+    async () => picked,
+    (event, payload) => {
+      expect(events[event].safeParse(payload).error).toBeUndefined();
+      sent.push({ event, payload });
+    },
+  );
+  onTestFinished(stop);
+  return {
+    store,
+    repository: linked.id,
+    sent,
+    ask: (name, params) => dispatch(handlers, name, params),
+    pick: (next) => {
+      picked = next;
+    },
+    stop,
+  };
+}
+
+test("F13 follows and limits files", async () => {
+  for (const [bytes, highlight] of [
+    [1_999_999, true],
+    [2_000_000, true],
+    [2_000_001, false],
+    [20_000_000, false],
+  ] as const) {
+    const content = await readSource(await sized("sized", bytes));
+    if (content.kind !== "text") throw new Error(content.kind);
+    expect(content.highlight).toBe(highlight);
+    expect(content.text.length).toBe(bytes);
+  }
+  expect(await readSource(await sized("sized", 20_000_001))).toEqual({
+    kind: "too-large",
+    bytes: 20_000_001,
+  });
+  for (const bytes of [
+    [0x61, 0, 0x62],
+    [0x61, 0xff, 0x62],
+  ]) {
+    await writeFile(join(folder, "bytes"), Buffer.from(bytes));
+    expect(await readSource(join(folder, "bytes"))).toEqual({
+      kind: "not-text",
+    });
+  }
+  for (const gone of ["gone", "bytes/below-a-file"]) {
+    expect(await readSource(join(folder, gone))).toEqual({ kind: "deleted" });
+  }
+
+  await writeFile(join(folder, "open.py"), "one\n");
+  const { ask, repository, sent } = await opened(folder);
+  expect(await ask("files.list", { repository })).toEqual({
+    ok: true,
+    value: ["bytes", "open.py", "sized"],
+  });
+  const read = { repository, path: "open.py" };
+  expect(await ask("files.read", read)).toEqual({
+    ok: true,
+    value: { kind: "text", text: "one\n", highlight: true },
+  });
+  sent.length = 0;
+  await appendFile(join(folder, "open.py"), "two\n");
+  await vi.waitFor(
+    () =>
+      expect(sent).toContainEqual({
+        event: "files.changed",
+        payload: {
+          repository,
+          paths: expect.arrayContaining(["open.py"]),
+        },
+      }),
+    { timeout: 5_000 },
+  );
+  expect(await ask("files.read", read)).toEqual({
+    ok: true,
+    value: { kind: "text", text: "one\ntwo\n", highlight: true },
+  });
+}, 10_000);
+
+test("a file too large is refused before its content is loaded", async () => {
+  const path = join(folder, "huge");
+  await writeFile(path, "");
+  await truncate(path, 2 ** 40);
+  expect(await readSource(path)).toEqual({ kind: "too-large", bytes: 2 ** 40 });
+});
+
+test("text loses its byte order mark and nothing else", async () => {
+  await writeFile(join(folder, "bom"), "\ufeffa\r\n\ufeffb");
+  expect(await readSource(join(folder, "bom"))).toEqual({
+    kind: "text",
+    text: "a\r\n\ufeffb",
+    highlight: true,
+  });
+});
+
+test("any bytes are the text they encode, or not text", async () => {
+  const path = join(folder, "any");
+  await fc.assert(
+    fc.asyncProperty(
+      fc.oneof(
+        fc.uint8Array({ maxLength: 50 }),
+        fc.string({ unit: "binary" }).map((text) => Buffer.from(text)),
+      ),
+      async (bytes) => {
+        await writeFile(path, bytes);
+        const content = await readSource(path);
+        const text = Buffer.from(bytes).toString();
+        const isText =
+          !bytes.includes(0) && Buffer.from(text).equals(Buffer.from(bytes));
+        expect(content).toEqual(
+          isText
+            ? {
+                kind: "text",
+                text: text.replace(/^\ufeff/, ""),
+                highlight: true,
+              }
+            : { kind: "not-text" },
+        );
+      },
+    ),
+  );
+});
+
+test.each([
+  ["a folder", (path: string) => mkdir(path)],
+  ["a pipe", async (path: string) => void execFileSync("mkfifo", [path])],
+])("%s is refused at once, not read", async (_, make) => {
+  const path = join(folder, "special");
+  await make(path);
+  await expect(readSource(path)).rejects.toMatchObject({
+    category: "validation",
+    message: expect.stringContaining(path),
+  });
+});
+
+test("a socket is refused", async () => {
+  // A socket's path has room for about 100 bytes.
+  const path = await realpath("/tmp").then((tmp) =>
+    join(tmp, `mental-${process.pid}.sock`),
+  );
+  const server = createServer().listen(path);
+  await new Promise((resolve) => server.once("listening", resolve));
+  onTestFinished(() => void server.close());
+  await expect(readSource(path)).rejects.toMatchObject({
+    category: "unavailable",
+  });
+});
+
+test("a file that can't be opened says how to fix it", async () => {
+  await put("secret");
+  await chmod(join(folder, "secret"), 0);
+  await expect(readSource(join(folder, "secret"))).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringMatching(/secret can't be read: .*EACCES.* Make /s),
+  });
+});
+
+test("a file that fails while it is read is closed", async () => {
+  await put("a.py");
+  const file = await open(join(folder, "a.py"));
+  vi.spyOn(file, "readFile").mockRejectedValue(systemError("EIO"));
+  const closed = vi.spyOn(file, "close");
+  vi.mocked(open).mockResolvedValueOnce(file);
+  await expect(readSource(join(folder, "a.py"))).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining("EIO"),
+  });
+  expect(closed).toHaveBeenCalled();
+});
+
+function watched(path: string, checkMs?: number) {
+  const calls: string[][] = [];
+  const ended = vi.fn<(failure: Failure) => void>();
+  const stop = watchRepository(
+    path,
+    (paths) => calls.push(paths),
+    ended,
+    checkMs,
+  );
+  onTestFinished(stop);
+  const seen = (path: string) =>
+    vi.waitFor(() => expect(calls.flat()).toContain(path), { timeout: 5_000 });
+  return { calls, ended, stop, seen };
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("new, replaced and deleted files are reported by their paths", async () => {
+  await put("a.py");
+  const { calls, seen, ended } = watched(folder);
+  await put("new/deep/b.py");
+  await seen("new/deep/b.py");
+
+  calls.length = 0;
+  await writeFile(join(folder, "a.tmp"), "new text");
+  await rename(join(folder, "a.tmp"), join(folder, "a.py"));
+  await seen("a.py");
+
+  calls.length = 0;
+  await rm(join(folder, "a.py"));
+  await seen("a.py");
+  expect(ended).not.toHaveBeenCalled();
+});
+
+/** A watcher whose events the test sends itself. */
+function sentByHand(checkMs = 60_000) {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const source = Object.assign(new EventEmitter(), { close: vi.fn() });
+  let listener: (event: string, name: string | null) => void = () => {};
+  vi.mocked(fs.watch).mockImplementationOnce(((
+    _path: string,
+    _options: object,
+    given: typeof listener,
+  ) => {
+    listener = given;
+    return source;
+  }) as never);
+  const result = watched(folder, checkMs);
+  return {
+    ...result,
+    source,
+    send: (name: string | null) => listener("change", name),
+  };
+}
+
+test("changes are gathered for 100 ms, sorted, each once", async () => {
+  const { calls, send } = sentByHand();
+  send("b");
+  send("a");
+  vi.advanceTimersByTime(99);
+  send("e\u0301");
+  send("b");
+  expect(calls).toEqual([]);
+  vi.advanceTimersByTime(1);
+  expect(calls).toEqual([["a", "b", "\u00e9"]]);
+  send("c");
+  vi.advanceTimersByTime(100);
+  expect(calls).toHaveLength(2);
+  expect(calls[1]).toEqual(["c"]);
+});
+
+test("Git's own files are no change", async () => {
+  const { calls, send } = sentByHand();
+  for (const name of [".git", ".git/index", "sub/.git/HEAD"]) send(name);
+  vi.advanceTimersByTime(200);
+  expect(calls).toEqual([]);
+  send(".gitignore");
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([[".gitignore"]]);
+});
+
+test("a change the system gives no name for is one of the whole folder", async () => {
+  const { calls, send } = sentByHand();
+  send(null);
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([[""]]);
+});
+
+test("a watcher the system ends says so once", async () => {
+  const { calls, ended, send, source } = sentByHand();
+  send("a");
+  source.emit("error", systemError("EMFILE"));
+  source.emit("error", systemError("EMFILE"));
+  send("b");
+  vi.advanceTimersByTime(200);
+  expect(calls).toEqual([]);
+  expect(source.close).toHaveBeenCalledOnce();
+  expect(ended).toHaveBeenCalledOnce();
+  expect(ended.mock.calls[0]?.[0]).toBeInstanceOf(Failure);
+  expect(ended.mock.calls[0]?.[0].message).toMatch(/EMFILE/);
+});
+
+test("nothing is reported after the watcher is closed", async () => {
+  const { calls, ended, stop } = watched(folder, 20);
+  await put("a.py");
+  stop();
+  stop();
+  await put("b.py");
+  await rm(folder, { recursive: true });
+  await pause(300);
+  expect(calls).toEqual([]);
+  expect(ended).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["deleted", () => rm(folder, { recursive: true })],
+  ["moved", () => rename(folder, `${folder}-moved`)],
+  [
+    "replaced",
+    async () => {
+      await rename(folder, `${folder}-moved`);
+      await mkdir(folder);
+    },
+  ],
+])(
+  "a repository %s while it is watched ends the watcher",
+  async (_, change) => {
+    const { ended } = watched(folder, 20);
+    await change();
+    await vi.waitFor(() => expect(ended).toHaveBeenCalled(), {
+      timeout: 2_000,
+    });
+    await pause(60);
+    expect(ended).toHaveBeenCalledOnce();
+    expect(ended.mock.calls[0]?.[0]).toMatchObject({
+      category: "not-found",
+      message: expect.stringContaining(folder),
+    });
+  },
+);
+
+test("a repository that can't be looked at ends the watcher", async () => {
+  const { ended } = watched(folder, 20);
+  vi.mocked(lstat).mockRejectedValueOnce(systemError("EIO"));
+  await vi.waitFor(() => expect(ended).toHaveBeenCalled(), { timeout: 2_000 });
+  expect(ended.mock.calls[0]?.[0].message).toMatch(/EIO/);
+});
+
+test("a check still under way when the watcher is closed says nothing", async () => {
+  const { ended, stop } = watched(folder, 20);
+  const checked = Promise.withResolvers<never>();
+  vi.mocked(lstat).mockClear();
+  vi.mocked(lstat).mockReturnValueOnce(checked.promise);
+  await vi.waitFor(() => expect(lstat).toHaveBeenCalled());
+  stop();
+  checked.reject(systemError("EIO"));
+  await pause(20);
+  expect(ended).not.toHaveBeenCalled();
+});
+
+test("a folder that can't be watched is a failure at once", () => {
+  expect(() => watched(join(folder, "gone"))).toThrow(Failure);
+});
+
+test("only what is inside an allowed folder passes", async () => {
+  await put("a.py", "real/b.py");
+  await mkdir(`${folder}-2`);
+  await writeFile(`${folder}-2/a.py`, "");
+  await symlink(`${folder}-2`, join(folder, "leaves"));
+  await symlink("real", join(folder, "stays"));
+  await symlink("loop", join(folder, "loop"));
+  const access = new Access();
+  await expect(access.check(join(folder, "a.py"))).rejects.toMatchObject({
+    category: "validation",
+  });
+  access.allow(folder);
+  for (const [path, canonical] of [
+    ["", ""],
+    ["a.py", "a.py"],
+    ["real/../a.py", "a.py"],
+    ["stays/b.py", "real/b.py"],
+    ["gone/../..gone/c.py", "..gone/c.py"],
+    ["stays/gone.py", "real/gone.py"],
+  ] as const) {
+    expect(await access.check(join(folder, path))).toBe(
+      join(folder, canonical),
+    );
+  }
+  for (const path of [
+    fixture.root,
+    `${folder}/../work-2/a.py`,
+    `${folder}-2/a.py`,
+    join(folder, "leaves"),
+    join(folder, "leaves/a.py"),
+    join(folder, "leaves/gone.py"),
+    "a.py",
+    fixture.shared,
+    "/",
+  ]) {
+    await expect(access.check(path)).rejects.toMatchObject({
+      category: "validation",
+      message: expect.stringContaining(path),
+    });
+  }
+  await expect(access.check(join(folder, "loop"))).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining("ELOOP"),
+  });
+});
+
+test("no path made of parts leaves an allowed folder", async () => {
+  await put("a/b");
+  await symlink("..", join(folder, "a/up"));
+  await symlink("../..", join(folder, "a/out"));
+  const access = new Access();
+  access.allow(folder);
+  const part = fc.constantFrom("..", ".", "a", "b", "up", "out", "work", "x");
+  await fc.assert(
+    fc.asyncProperty(fc.array(part, { maxLength: 8 }), async (parts) => {
+      const path = `${folder}/${parts.join("/")}`;
+      const passed = await access.check(path).catch((error: unknown) => {
+        expect(error).toMatchObject({ category: "validation" });
+        return folder;
+      });
+      expect(`${passed}/`.startsWith(`${folder}/`)).toBe(true);
+      expect(await realpath(passed).catch(() => passed)).toBe(passed);
+    }),
+  );
+});
+
+test("a request reaches the files of its own repository only", async () => {
+  await put("a.py");
+  await symlink(fixture.shared, join(folder, "leaves"));
+  const { ask, repository } = await opened(folder);
+  const read = (path: string) => ask("files.read", { repository, path });
+  const text = { kind: "text", text: "a.py\n", highlight: true };
+  for (const path of ["a.py", join(folder, "a.py")]) {
+    expect(await read(path)).toEqual({ ok: true, value: text });
+  }
+  expect(await read("gone.py")).toEqual({
+    ok: true,
+    value: { kind: "deleted" },
+  });
+  for (const path of [
+    "../shared/pyproject.toml",
+    "leaves/pyproject.toml",
+    join(fixture.shared, "pyproject.toml"),
+    "a.py\0",
+    "",
+  ]) {
+    expect(await read(path)).toMatchObject({
+      ok: false,
+      error: { category: "validation" },
+    });
+  }
+});
+
+const changed = (repository: string, path: string) =>
+  expect.objectContaining({
+    event: "files.changed",
+    payload: { repository, paths: expect.arrayContaining([path]) },
+  });
+
+test("a linked repository stays allowed after a restart, and none after its unlink", async () => {
+  await put("a.py");
+  const { ask, repository, sent, stop, store } = await opened(folder);
+  stop();
+  const restarted = desktopHandlers(
+    new WorkspaceStore(join(fixture.root, "data")),
+    async () => null,
+    (event, payload) => sent.push({ event, payload }),
+  );
+  onTestFinished(restarted.stop);
+  const asked = ["files.list", { repository }] as const;
+  const read = ["files.read", { repository, path: "a.py" }] as const;
+  for (const [name, params] of [asked, read]) {
+    expect(await dispatch(restarted.handlers, name, params)).toMatchObject({
+      ok: true,
+    });
+  }
+  await put("b.py");
+  await vi.waitFor(() =>
+    expect(sent).toContainEqual(changed(repository, "b.py")),
+  );
+
+  await dispatch(restarted.handlers, "workspace.unlink", { repository });
+  expect((await store.list()).found[0]?.repositories).toEqual([]);
+  for (const [name, params] of [asked, read]) {
+    expect(await ask(name, params)).toMatchObject({
+      ok: false,
+      error: { category: "not-found" },
+    });
+  }
+  sent.length = 0;
+  await put("c.py");
+  await pause(300);
+  expect(sent).toEqual([]);
+});
+
+test("a repository unlinked as its files are listed isn't watched", async () => {
+  await put("a.py");
+  const { ask, repository, sent } = await opened(folder);
+  const [before, , after] = await Promise.all([
+    ask("files.list", { repository }),
+    ask("workspace.unlink", { repository }),
+    ask("files.list", { repository }),
+  ]);
+  expect(before).toEqual({ ok: true, value: ["a.py"] });
+  expect(after).toMatchObject({ ok: false, error: { category: "not-found" } });
+  sent.length = 0;
+  await put("b.py");
+  await pause(300);
+  expect(sent).toEqual([]);
+});
+
+test("a repository that is located is followed in its new folder", async () => {
+  await put("a.py");
+  const { ask, repository, sent, pick } = await opened(folder);
+  await ask("files.list", { repository });
+  const moved = `${folder}-moved`;
+  await rename(folder, moved);
+  expect(await ask("files.list", { repository })).toMatchObject({
+    ok: false,
+    error: {
+      category: "not-found",
+      message: expect.stringMatching(/work.*Locate/s),
+    },
+  });
+  pick(moved);
+  await ask("workspace.locate", { repository });
+  expect(await ask("files.list", { repository })).toEqual({
+    ok: true,
+    value: ["a.py"],
+  });
+  await writeFile(join(moved, "b.py"), "");
+  await vi.waitFor(() =>
+    expect(sent).toContainEqual(changed(repository, "b.py")),
+  );
+});
+
+test("a repository listed again is watched once", async () => {
+  const { ask, repository } = await opened(folder);
+  vi.mocked(fs.watch).mockClear();
+  await ask("files.list", { repository });
+  await ask("files.list", { repository });
+  expect(fs.watch).toHaveBeenCalledOnce();
+});
+
+test("a locate that is canceled leaves the repository followed", async () => {
+  const { ask, repository, sent, pick } = await opened(folder);
+  await ask("files.list", { repository });
+  pick(null);
+  await ask("workspace.locate", { repository });
+  await put("b.py");
+  await vi.waitFor(() =>
+    expect(sent).toContainEqual(changed(repository, "b.py")),
+  );
+});
+
+test("the page hears why a repository is no longer followed, and can ask again", async () => {
+  const { ask, repository, sent } = await opened(folder);
+  const source = Promise.withResolvers<fs.FSWatcher>();
+  const real = fs.watch;
+  vi.mocked(fs.watch).mockImplementationOnce(((
+    ...args: Parameters<typeof real>
+  ) => {
+    const watcher = real(...args);
+    source.resolve(watcher);
+    return watcher;
+  }) as never);
+  await ask("files.list", { repository });
+  (await source.promise).emit("error", systemError("EMFILE"));
+  expect(sent).toContainEqual({
+    event: "files.unwatched",
+    payload: {
+      repository,
+      error: {
+        category: "unavailable",
+        message: expect.stringContaining("EMFILE"),
+      },
+    },
+  });
+  await ask("files.list", { repository });
+  await put("b.py");
+  await vi.waitFor(() =>
+    expect(sent).toContainEqual(changed(repository, "b.py")),
+  );
+});
