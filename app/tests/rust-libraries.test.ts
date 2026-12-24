@@ -9,7 +9,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import * as fc from "fast-check";
 import {
@@ -33,6 +33,7 @@ import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { standIn } from "./support/stand-in.ts";
 
 vi.mock("node:fs/promises", { spy: true });
+vi.mock("node:os", { spy: true });
 
 /** Holds the stand-ins for `cargo` and `rustc`: the app asks for PATH once. */
 let programs: string;
@@ -720,6 +721,28 @@ test("a link can't pass the home folder off as a library", async () => {
     expect(await read(path)).not.toMatchObject({ ok: true });
   }
 });
+
+test.each(["", "users/me"])(
+  "with HOME set to %j, the account's home folder is no library",
+  async (value) => {
+    const homedir = await homeAt(join(fixture.root, "users/me"));
+    vi.stubEnv("HOME", value);
+    const account = { ...userInfo(), homedir };
+    vi.mocked(userInfo).mockReturnValue(account);
+    onTestFinished(() => void vi.mocked(userInfo).mockReset());
+    await cargoLists(toolCrate("wide"), { id: "wide", at: homedir });
+    const { ask, read } = await trusted();
+    expect(await ask("libraries.list")).toMatchObject({
+      value: {
+        found: [{ name: "Rust" }],
+        problems: [
+          { message: `wide 1.0.0 isn't listed: ${takesInHome(homedir)}` },
+        ],
+      },
+    });
+    expect(await read(join(homedir, "secret"))).toMatchObject(outside);
+  },
+);
 
 test("a folder whose links can't be followed isn't a library", async () => {
   const secret = join(fixture.root, "secret");

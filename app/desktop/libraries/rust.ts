@@ -1,5 +1,5 @@
 import { lstat, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { HostError, Library, Repository } from "../../host/contract.ts";
@@ -198,7 +198,9 @@ async function libraryRoot(
 
 /** The identities of the home folder and of every folder that holds it. */
 async function foldersAroundHome(): Promise<Set<string | undefined>> {
-  const home = (await canonicalPath(homedir())) ?? homedir();
+  // It is what HOME says, which can be empty.
+  const named = isAbsolute(homedir()) ? homedir() : userInfo().homedir;
+  const home = (await canonicalPath(named)) ?? named;
   const folders = [home, join(DATA_VOLUME, home)].flatMap(withFoldersAbove);
   return new Set(await Promise.all(folders.map(identityOf)));
 }
