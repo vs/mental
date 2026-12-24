@@ -109,6 +109,22 @@ test("a change on disk keeps the open folders, the row and the focus", async () 
   await expect.element(shownTab).toMatchTextContent("deleted");
 });
 
+test("the active row stays at its folder when a new file splits that", async () => {
+  const disk: Disk = { "docs/a.md": "", ...smallDisk() };
+  const host = await showFiles(disk);
+  await row("src/app").click();
+  await row("src/app").click();
+  expect(activeName()).toBe("src/app");
+  disk["src/new.py"] = "";
+  tellChanged(host, "src/new.py");
+  await expect.poll(names).toEqual(["docs", "src", "uv.lock"]);
+  expect(activeName()).toBe("src");
+  delete disk["src/new.py"];
+  tellChanged(host, "src/new.py");
+  await expect.poll(names).toEqual(["docs", "src/app", "uv.lock"]);
+  await expect.poll(activeName).toBe("src/app");
+});
+
 test("nothing is drawn again when a change left everything as it was", async () => {
   let reads = 0;
   const host = await showFiles(smallDisk(), {

@@ -14,7 +14,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { type Row, rowAfterKey, treeRows } from "./state/tree.ts";
+import { type Row, rowAfterKey, rowOf, treeRows } from "./state/tree.ts";
 
 const ROW_HEIGHT = 24;
 const ROWS_BEYOND_SIGHT = 10;
@@ -38,14 +38,7 @@ export function FileTree(props: FileTreeProps) {
   const [reached, setReached] = useState<string>();
   const rows = useMemo(() => treeRows(paths, open), [paths, open]);
   const sought = reached ?? selected;
-  const active = useMemo(
-    () =>
-      Math.max(
-        rows.findIndex(({ path }) => path === sought),
-        0,
-      ),
-    [rows, sought],
-  );
+  const active = useMemo(() => rowOf(rows, sought), [rows, sought]);
   const drawn = rowsToDraw(rows.length, useRowsInSight(tree), active);
 
   return (

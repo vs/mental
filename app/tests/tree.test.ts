@@ -1,6 +1,12 @@
 import * as fc from "fast-check";
 import { expect, test } from "vitest";
-import { type Row, rowAfterKey, toggled, treeRows } from "../ui/state/tree.ts";
+import {
+  type Row,
+  rowAfterKey,
+  rowOf,
+  toggled,
+  treeRows,
+} from "../ui/state/tree.ts";
 
 const paths = [
   "README.md",
@@ -92,6 +98,24 @@ test("an open tree holds every file once, and names each by its path", () => {
       }
     }),
   );
+});
+
+test("the row of a path is its own, or the folder around it", () => {
+  const rows = treeRows(["docs/a.md", "src/app/main.py", "src/n.py"], all);
+  const found = (path: string | undefined) => rows[rowOf(rows, path)]?.path;
+  expect(found("src/n.py")).toBe("src/n.py");
+  expect(found("src/app/gone.py")).toBe("src/app");
+  expect(found("src/gone.py")).toBe("src");
+  expect(found("srcs.py")).toBe("docs");
+  expect(found(undefined)).toBe("docs");
+  expect(rowOf([], "gone.py")).toBe(0);
+});
+
+test("a joined folder is found by any of the folders it joins", () => {
+  const rows = treeRows(["a.py/x", "b/c/d/x"], none);
+  expect(rowOf(rows, "b")).toBe(1);
+  expect(rowOf(rows, "b/c")).toBe(1);
+  expect(rowOf(rows, "b/c/d/gone")).toBe(1);
 });
 
 test("keys move through the rows", () => {

@@ -132,6 +132,24 @@ export function toggled(
   return after;
 }
 
+/**
+ * The row of a path that may have gone, or been joined or split: its own, else
+ * the folder around it, else the folder that joins it, else the first row.
+ */
+export function rowOf(rows: Row[], path: string | undefined): number {
+  if (path === undefined) return 0;
+  const own = rows.findIndex((row) => row.path === path);
+  if (own !== -1) return own;
+  const around = rows.findLastIndex(
+    (row) => row.kind === "folder" && path.startsWith(`${row.path}/`),
+  );
+  if (around !== -1) return around;
+  return Math.max(
+    rows.findIndex((row) => row.path.startsWith(`${path}/`)),
+    0,
+  );
+}
+
 /** The row a key moves to, or `undefined` for a key that doesn't move. */
 export function rowAfterKey(
   rows: Row[],
