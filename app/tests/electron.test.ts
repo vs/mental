@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
-import { endApp, launchApp } from "./support/launch.ts";
+import { endApp, launchApp, runSecondCopy } from "./support/launch.ts";
 
 test("starts and shows the linked folders", async () => {
   const fixture = await makeFixture();
@@ -35,6 +35,17 @@ function policyAndInlineScript() {
   document.head.append(script);
   return { policy, title: document.title };
 }
+
+test("a second copy on the same data ends, and the first stays", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const dataFolder = join(fixture.root, "data");
+  const app = await launchApp(dataFolder);
+  const window = await app.firstWindow();
+  expect(await runSecondCopy(app, dataFolder)).toBe(0);
+  expect(app.windows()).toEqual([window]);
+  expect(await window.title()).toBe("Mental");
+}, 30_000);
 
 test("an app that hangs is ended", async () => {
   const fixture = await makeFixture();

@@ -13,6 +13,26 @@ const CLOSE_LIMIT_MS = 2_000;
 export async function launchApp(
   dataFolder: string,
 ): Promise<ElectronApplication> {
+  const args = await programArguments(dataFolder);
+  const app = await _electron.launch({ args, timeout: LAUNCH_LIMIT_MS });
+  const program = app.process();
+  onTestFinished(() => endApp(app, program));
+  return app;
+}
+
+/** Starts the program of `first` once more, and gives the code it ends with. */
+export async function runSecondCopy(
+  first: ElectronApplication,
+  dataFolder: string,
+): Promise<number | null> {
+  const args = await programArguments(dataFolder);
+  const second = spawn(first.process().spawnfile, args, { stdio: "ignore" });
+  onTestFinished(() => void second.kill("SIGKILL"));
+  const [code] = await once(second, "exit");
+  return code;
+}
+
+async function programArguments(dataFolder: string): Promise<string[]> {
   const args = [
     join(import.meta.dirname, "../.."),
     `--user-data-dir=${dataFolder}`,
@@ -26,10 +46,7 @@ export async function launchApp(
       args.push(`--display=${display.name}`);
     }
   }
-  const app = await _electron.launch({ args, timeout: LAUNCH_LIMIT_MS });
-  const program = app.process();
-  onTestFinished(() => endApp(app, program));
-  return app;
+  return args;
 }
 
 /** Closes the app, and ends its process if it doesn't close by itself. */

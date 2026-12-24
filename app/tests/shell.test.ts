@@ -21,10 +21,16 @@ function standInElectron() {
     getPath: vi.fn(() => "/data"),
     quit: vi.fn(),
     exit: vi.fn(),
+    requestSingleInstanceLock: vi.fn(() => true),
+    focus: vi.fn(),
   });
   const kept: Record<string, Listener> = {};
   const windows: StandInWindow[] = [];
   class StandInWindow extends EventEmitter {
+    static getAllWindows = () => windows;
+    isMinimized = vi.fn(() => false);
+    restore = vi.fn();
+    show = vi.fn();
     guardsAtLoad: unknown[] = [];
     loadFile = vi.fn(async (_path: string) => {
       const listened = this.webContents.eventNames();
@@ -202,6 +208,42 @@ test("closing the last window quits", async () => {
   expect(electron.parts.app.quit).not.toHaveBeenCalled();
   electron.parts.app.emit("window-all-closed");
   expect(electron.parts.app.quit).toHaveBeenCalledOnce();
+});
+
+test("a second copy quits before it opens a window or answers", async () => {
+  const { app } = electron.parts;
+  app.requestSingleInstanceLock.mockReturnValue(false);
+  await start();
+  expect(app.quit).toHaveBeenCalledOnce();
+  expect(app.whenReady).not.toHaveBeenCalled();
+  expect(electron.windows).toEqual([]);
+  expect(electron.call("request", { senderFrame: appFrame })).toBeUndefined();
+});
+
+test.each([
+  ["a window", false],
+  ["a minimized window", true],
+])("a second copy brings %s to the front", async (_, minimized) => {
+  await start();
+  expect(electron.parts.app.quit).not.toHaveBeenCalled();
+  const [window] = electron.windows;
+  window?.isMinimized.mockReturnValue(minimized);
+  electron.parts.app.emit("second-instance");
+  expect(window?.restore).toHaveBeenCalledTimes(minimized ? 1 : 0);
+  expect(window?.show).toHaveBeenCalledOnce();
+  expect(electron.parts.app.focus).toHaveBeenCalledWith({ steal: true });
+});
+
+test("a second copy started before the window exists changes nothing", async () => {
+  const { app } = electron.parts;
+  const ready = Promise.withResolvers<void>();
+  app.whenReady.mockReturnValue(ready.promise);
+  const started = start();
+  expect(app.emit("second-instance")).toBe(true);
+  expect(app.focus).not.toHaveBeenCalled();
+  ready.resolve();
+  await started;
+  expect(electron.windows).toHaveLength(1);
 });
 
 const appFrame = { parent: null, url: pageUrl };

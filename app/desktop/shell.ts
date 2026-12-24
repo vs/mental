@@ -12,11 +12,26 @@ export type ElectronParts = Pick<
 const uiFolder = join(import.meta.dirname, "../ui");
 const page = join(uiFolder, "index.html");
 
-/** Opens the app's window, whose page reaches nothing but `handlers`. */
+/**
+ * Opens the app's window, whose page reaches nothing but `handlers`. A second
+ * copy on the same data folder quits, and the first shows its window.
+ */
 export async function startShell(
   { app, BrowserWindow, ipcMain, session }: ElectronParts,
   handlers: Handlers,
 ): Promise<void> {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+  app.on("second-instance", () => {
+    const [window] = BrowserWindow.getAllWindows();
+    if (!window) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    // macOS keeps another app in front unless the focus is taken from it.
+    app.focus({ steal: true });
+  });
   app.on("window-all-closed", () => app.quit());
   await app.whenReady();
   confine(session.defaultSession);
