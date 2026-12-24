@@ -46,6 +46,9 @@ const directUrl = z
 /** Folders in the standard library's that hold compiled files or packages. */
 const NOT_STANDARD = ["__pycache__", "site-packages"];
 
+/** Python's folder for its standard library and `site-packages`. */
+const IN_LIBRARIES = /\/lib\/python3\.\d+t?\//;
+
 /** The longest part of a message that a repository's files write. */
 const LONGEST_NAMES = 200;
 
@@ -135,15 +138,17 @@ function shortened(names: string): string {
 
 /**
  * The canonical path of a file that a library of the repository has, or of one
- * that is gone from its environment; `undefined` for any other. It asks no more
- * than the environment, so an open file stays while `uv.lock` is written. A
- * member of a uv workspace has its environment in a folder around it.
+ * that is gone from its environment; `undefined` for a path that can't be a
+ * library's. It asks no more than the environment, so an open file stays while
+ * `uv.lock` is written. A member of a uv workspace has its environment in a
+ * folder around it.
  */
 export async function pythonLibraryFile(
   { path: repository, languages }: Repository,
   path: string,
 ): Promise<string | undefined> {
   const reader = new Reader();
+  const isPython = languages.includes("python");
   let isWhole = false;
   for (const folder of foldersFrom(repository)) {
     const venv = join(folder, ".venv");
@@ -153,7 +158,13 @@ export async function pythonLibraryFile(
     if (file !== undefined) return file;
     isWhole ||= environment.standardLibrary !== undefined;
   }
-  if (isWhole || !languages.includes("python")) return undefined;
+  if (!isPython || !IN_LIBRARIES.test(path)) return undefined;
+  if (isWhole) {
+    throw new Failure({
+      category: "not-found",
+      message: `${path} isn't a file that the libraries of ${repository} have now. Open the one you need from the list of them.`,
+    });
+  }
   throw new Failure({
     category: "unavailable",
     message: `${path} isn't in a linked repository, and ${repository} has no working Python environment that lists it. Run uv sync there.`,

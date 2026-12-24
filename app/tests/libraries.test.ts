@@ -127,6 +127,14 @@ const unavailable = (repository: string, file: string) => ({
   },
 });
 
+const unlisted = (repository: string, file: string) => ({
+  ok: false,
+  error: {
+    category: "not-found",
+    message: `${file} isn't a file that the libraries of ${repository} have now. Open the one you need from the list of them.`,
+  },
+});
+
 test("F2 lists libraries", async () => {
   const { ask } = await opened(folder);
   expect(await ask("libraries.list", {})).toEqual({
@@ -971,9 +979,9 @@ test("a file beside a library's isn't opened", async () => {
   const site = join(fixture.root, "environment/lib/python3.13/site-packages");
   await put(join(site, "unlisted.py"), "secret");
   const { read } = await opened(folder);
-  expect(await read(join(site, "unlisted.py"))).toEqual(refused);
-  expect(await read(join(site, "alib"))).toEqual(refused);
-  expect(await read(site)).toEqual(refused);
+  for (const file of [join(site, "unlisted.py"), join(site, "alib"), site]) {
+    expect(await read(file)).toEqual(unlisted(folder, file));
+  }
   expect(await read(join(fixture.root, "python/bin/python3.13"))).toEqual(
     refused,
   );
@@ -988,8 +996,9 @@ test("a listed file that links out of its library isn't opened", async () => {
   await symlink(dirname(secret), join(site, "evil"));
   await symlink(dirname(secret), join(site, "secret"));
   const { read } = await opened(folder);
-  for (const file of ["evil.py", "evil/key", "secret/key"]) {
-    expect(await read(join(site, file))).toEqual(refused);
+  for (const name of ["evil.py", "evil/key", "secret/key"]) {
+    const file = join(site, name);
+    expect(await read(file)).toEqual(unlisted(folder, file));
   }
   expect(await read(secret)).toEqual(refused);
 });
@@ -1020,7 +1029,8 @@ test("a library's file that links to uv's cache opens", async () => {
     value: { text: "cached = 1\n" },
   });
   for (const name of Object.keys(inCache)) {
-    expect(await read(join(site, name))).toEqual(refused);
+    const file = join(site, name);
+    expect(await read(file)).toEqual(unlisted(folder, file));
   }
 });
 
@@ -1077,6 +1087,23 @@ test("a file of a library stays open while the project's files change", async ()
   }
 });
 
+test("a file of the Python that an environment had says where to look", async () => {
+  const os = join(fixture.root, "python/lib/python3.13/os.py");
+  const { read } = await opened(folder);
+  expect(await read(os)).toMatchObject({ value: { kind: "text" } });
+  await put(join(fixture.root, "newer/lib/python3.14/os.py"), "");
+  await put(join(fixture.root, "newer/bin/python3.14"), "");
+  await rename(
+    join(folder, ".venv/lib/python3.13"),
+    join(folder, ".venv/lib/python3.14"),
+  );
+  await writeFile(
+    join(folder, ".venv/pyvenv.cfg"),
+    `home = ${fixture.root}/newer/bin\n`,
+  );
+  expect(await read(os)).toEqual(unlisted(folder, os));
+});
+
 test("a library's file is deleted with its package", async () => {
   await insideWorkspace();
   const { read } = await opened(folder);
@@ -1114,13 +1141,12 @@ test("only the source of the standard library is opened from its folder", async 
   await symlink("../../../secret", join(lib, "link"));
   const { read } = await opened(folder);
   expect(await read(join(lib, "json/a.py"))).toMatchObject({ ok: true });
-  for (const file of [
-    "site-packages/pip/a.py",
-    "json/__pycache__/a.pyc",
-    "link/key",
-    "link/gone",
-  ]) {
-    expect(await read(join(lib, file))).toEqual(refused);
+  for (const name of ["site-packages/pip/a.py", "json/__pycache__/a.pyc"]) {
+    const file = join(lib, name);
+    expect(await read(file)).toEqual(unlisted(folder, file));
+  }
+  for (const name of ["link/key", "link/gone"]) {
+    expect(await read(join(lib, name))).toEqual(refused);
   }
 });
 
