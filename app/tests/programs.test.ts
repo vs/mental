@@ -82,6 +82,24 @@ test("a program that hangs is ended with every process it started", async () => 
   await expectEnded(...(await pidsIn("pids", 3)));
 });
 
+test("a program that writes more than its limit is ended", async () => {
+  const write = (bytes: number) =>
+    run("/bin/sh", ["-c", `printf %${bytes - 1}s; printf . >&2; ${after}`], {
+      cwd: folder,
+      timeoutMs: 5_000,
+      largestBytes: 1_000,
+    });
+  let after = "";
+  for (const bytes of [999, 1_000]) {
+    expect((await write(bytes)).stdout).toHaveLength(bytes - 1);
+  }
+  after = "sleep 60 & echo $! >> pids; wait";
+  await expect(write(1_001)).rejects.toMatchObject({
+    category: "unavailable",
+    message: `/bin/sh wrote more than 0.001 MB in ${folder}, so the app ended it. Try again; if it happens again, run it there in a terminal to see why.`,
+  });
+});
+
 test("what a program leaves running ends with it", async () => {
   const { code, stdout } = await sh("sleep 60 & echo $!");
   expect(code).toBe(0);

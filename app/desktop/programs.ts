@@ -16,6 +16,8 @@ export interface RunResult {
 interface RunOptions {
   cwd: string;
   timeoutMs: number;
+  /** The most it may write to stdout and stderr together. */
+  largestBytes?: number;
   /** All of the program's environment; the app's own when it's left out. */
   env?: NodeJS.ProcessEnv;
 }
@@ -30,26 +32,41 @@ const groups = new Set<number>();
 export async function run(
   program: string,
   args: string[],
-  { timeoutMs, ...options }: RunOptions,
+  {
+    timeoutMs,
+    largestBytes = Number.POSITIVE_INFINITY,
+    ...options
+  }: RunOptions,
 ): Promise<RunResult> {
   const { child, pid } = await start(program, args, options);
   groups.add(pid);
   child.once("exit", () => endGroup(pid));
-  const stdout = collect(child.stdout);
-  const stderr = collect(child.stderr);
-  let late = false;
-  const limit = setTimeout(() => {
-    late = true;
+  let excess: string | undefined;
+  const endFor = (reason: string) => {
+    excess = reason;
     endGroup(pid);
     child.stdout.destroy();
     child.stderr.destroy();
-  }, timeoutMs);
+  };
+  let bytes = 0;
+  const count = (chunk: Buffer) => {
+    bytes += chunk.length;
+    if (bytes > largestBytes) {
+      endFor(`wrote more than ${largestBytes / 1_000_000} MB`);
+    }
+  };
+  const stdout = collect(child.stdout, count);
+  const stderr = collect(child.stderr, count);
+  const limit = setTimeout(
+    () => endFor(`didn't finish within ${timeoutMs / 1000} s`),
+    timeoutMs,
+  );
   const [code, signal] = await once(child, "close");
   clearTimeout(limit);
-  if (late) {
+  if (excess !== undefined) {
     throw new Failure({
       category: "unavailable",
-      message: `${program} didn't finish in ${options.cwd} within ${timeoutMs / 1000} s, so the app ended it. Try again; if it hangs again, run it there in a terminal to see why.`,
+      message: `${program} ${excess} in ${options.cwd}, so the app ended it. Try again; if it happens again, run it there in a terminal to see why.`,
     });
   }
   if (code === null) {
@@ -69,7 +86,7 @@ export function endPrograms(): void {
 async function start(
   program: string,
   args: string[],
-  options: Omit<RunOptions, "timeoutMs">,
+  options: Pick<RunOptions, "cwd" | "env">,
 ) {
   try {
     const child = spawn(program, args, {
@@ -102,9 +119,15 @@ function isFolder(path: string): Promise<boolean> {
   );
 }
 
-function collect(stream: Readable): () => string {
+function collect(
+  stream: Readable,
+  count: (chunk: Buffer) => void,
+): () => string {
   const chunks: Buffer[] = [];
-  stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+  stream.on("data", (chunk: Buffer) => {
+    chunks.push(chunk);
+    count(chunk);
+  });
   return () => Buffer.concat(chunks).toString();
 }
 
