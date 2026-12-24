@@ -38,6 +38,8 @@ function standInElectron(dataFolder: string) {
     exit: vi.fn(),
     requestSingleInstanceLock: vi.fn(() => true),
     focus: vi.fn(),
+    commandLine: { hasSwitch: vi.fn((_name: string) => false) },
+    dock: { hide: vi.fn() } as { hide(): void } | undefined,
   });
   const kept: Record<string, Listener> = {};
   const windows: StandInWindow[] = [];
@@ -46,6 +48,7 @@ function standInElectron(dataFolder: string) {
     isMinimized = vi.fn(() => false);
     restore = vi.fn();
     show = vi.fn();
+    showInactive = vi.fn();
     guardsAtLoad: unknown[] = [];
     loadFile = vi.fn(async (_path: string) => {
       const listened = this.webContents.eventNames();
@@ -294,6 +297,40 @@ test.each([
   expect(window?.show).toHaveBeenCalledOnce();
   expect(electron.parts.app.focus).toHaveBeenCalledWith({ steal: true });
 });
+
+test("a normal start opens the window in front", async () => {
+  const { app } = electron.parts;
+  await start();
+  const [window] = electron.windows;
+  expect(window?.options.show).toBe(true);
+  expect(window?.showInactive).not.toHaveBeenCalled();
+  expect(app.dock?.hide).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["with a dock", { hide: vi.fn() }],
+  ["without one", undefined],
+])(
+  "started without focus %s, the app takes it from no other",
+  async (_, dock) => {
+    const { app } = electron.parts;
+    app.dock = dock;
+    app.commandLine.hasSwitch.mockImplementation(
+      (name) => name === "without-focus",
+    );
+    const started = start();
+    // Another app stays in front only if this comes before Electron is ready.
+    if (dock) expect(dock.hide).toHaveBeenCalledOnce();
+    await started;
+    const [window] = electron.windows;
+    expect(window?.options.show).toBe(false);
+    expect(window?.showInactive).toHaveBeenCalledOnce();
+    app.emit("second-instance");
+    expect(window?.showInactive).toHaveBeenCalledTimes(2);
+    expect(window?.show).not.toHaveBeenCalled();
+    expect(app.focus).not.toHaveBeenCalled();
+  },
+);
 
 test("a second copy started before the window exists changes nothing", async () => {
   const { app } = electron.parts;

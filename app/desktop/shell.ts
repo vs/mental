@@ -16,12 +16,16 @@ const page = join(uiFolder, "index.html");
 
 /**
  * Opens the app's window, whose page reaches nothing but `handlers`. A second
- * copy on the same data folder quits, and the first shows its window.
+ * copy on the same data folder quits, and the first shows its window. Started
+ * with `--without-focus`, as tests do, it never takes the focus from another app.
  */
 export async function startShell(
   { app, BrowserWindow, ipcMain, session }: ElectronParts,
   handlers: Handlers,
 ): Promise<void> {
+  const quiet = app.commandLine.hasSwitch("without-focus");
+  // macOS activates an app that has a place in the Dock when it starts.
+  if (quiet) app.dock?.hide();
   prepareDataFolder(app.getPath("userData"));
   if (!app.requestSingleInstanceLock()) {
     app.quit();
@@ -31,6 +35,10 @@ export async function startShell(
     const [window] = BrowserWindow.getAllWindows();
     if (!window) return;
     if (window.isMinimized()) window.restore();
+    if (quiet) {
+      window.showInactive();
+      return;
+    }
     window.show();
     // macOS keeps another app in front unless the focus is taken from it.
     app.focus({ steal: true });
@@ -46,6 +54,7 @@ export async function startShell(
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
+    show: !quiet,
     titleBarStyle: "hiddenInset",
     webPreferences: {
       preload: join(import.meta.dirname, "preload.cjs"),
@@ -54,6 +63,7 @@ export async function startShell(
       nodeIntegration: false,
     },
   });
+  if (quiet) window.showInactive();
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-frame-navigate", (event) =>
     event.preventDefault(),

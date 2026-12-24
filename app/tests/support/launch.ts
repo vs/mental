@@ -40,6 +40,7 @@ async function programArguments(dataFolder: string): Promise<string[]> {
   const args = [
     join(import.meta.dirname, "../.."),
     `--user-data-dir=${dataFolder}`,
+    "--without-focus",
   ];
   if (process.platform === "linux") {
     // Electron's sandbox needs a helper program owned by root on Linux.
