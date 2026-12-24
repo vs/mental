@@ -13,7 +13,7 @@ import {
 } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
 import { Failure } from "../desktop/failure.ts";
-import { watchRepository } from "../desktop/files/watch.ts";
+import { awaitWatches, watchRepository } from "../desktop/files/watch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Links, Workspace } from "../host/contract.ts";
@@ -58,6 +58,9 @@ beforeAll(async () => {
 afterAll(() => disk.rm(programs, { recursive: true }));
 
 beforeEach(async () => {
+  // A real watch blocks a test for as long as macOS is busy.
+  vi.mocked(watchRepository).mockReturnValue(() => {});
+  vi.mocked(awaitWatches).mockReturnValue();
   silent = await silentFolders();
   vi.stubEnv("SHELL", join(programs, "shell"));
   await disk.writeFile(join(programs, "marks"), "");
@@ -278,13 +281,12 @@ test("a repository whose watch ended is watched again where it is located", asyn
     );
     return () => {};
   });
-  onTestFinished(() => void vi.mocked(watchRepository).mockReset());
   await ask("links.list", { workspace });
   const problems = async () =>
     ((await ask("links.list", { workspace })) as { value: Links }).value
       .problems;
   await expect.poll(problems).toHaveLength(2);
-  vi.mocked(watchRepository).mockReset();
+  vi.mocked(watchRepository).mockReturnValue(() => {});
   await locate();
   expect(await problems()).toHaveLength(1);
 });

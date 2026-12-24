@@ -45,6 +45,8 @@ vi.mock("../desktop/files/watch.ts", { spy: true });
 let fixture: Fixture;
 
 beforeEach(async () => {
+  vi.mocked(watchRepository).mockReturnValue(() => {});
+  vi.mocked(awaitWatches).mockReturnValue();
   fixture = await makeFixture();
   vi.stubEnv("SHELL", "/usr/bin/false");
   vi.stubEnv("CARGO_HOME", join(fixture.root, "cargo-home"));
@@ -55,6 +57,12 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await fixture.remove();
 });
+
+/** Watches folders for real, which blocks a test for as long as macOS is busy. */
+function followFolders(): void {
+  vi.mocked(watchRepository).mockReset();
+  vi.mocked(awaitWatches).mockReset();
+}
 
 /** Links the folders into a workspace, and trusts those named. */
 async function linked(folders: string[], trusted: string[] = []) {
@@ -116,6 +124,7 @@ const lock = (
     .join("")}`;
 
 test("F3 derives links", async () => {
+  followFolders();
   const { shared, svcLive, svcCopy, base, tool } = fixture;
   const { ask, found, idOf, problems } = await linked(
     [shared, svcLive, svcCopy, base, tool],
@@ -310,6 +319,7 @@ test("a lock file wins over the paths in pyproject.toml", async () => {
 });
 
 test("a changed pyproject.toml is told of, and its links are then other ones", async () => {
+  followFolders();
   const { root, shared } = fixture;
   const user = join(root, "user");
   const file = join(user, "pyproject.toml");
@@ -343,6 +353,7 @@ const untilToldOf = (
   );
 
 test("a problem that is solved in a repository never opened is told of", async () => {
+  followFolders();
   const { base, tool } = fixture;
   const file = join(tool, "Cargo.lock");
   const locked = await readFile(file);
@@ -359,6 +370,7 @@ test("a problem that is solved in a repository never opened is told of", async (
 }, 30_000);
 
 test("a package renamed in a repository never opened is told of", async () => {
+  followFolders();
   const { shared, svcCopy } = fixture;
   await rm(join(shared, "uv.lock"));
   const { found, idOf, send } = await linked([shared, svcCopy]);
@@ -370,6 +382,7 @@ test("a package renamed in a repository never opened is told of", async () => {
 }, 30_000);
 
 test("only repositories opened are followed once another workspace is shown", async () => {
+  followFolders();
   const { base, shared, svcCopy } = fixture;
   const { ask, idOf, links, send, workspace } = await linked([shared, svcCopy]);
   await links();
@@ -430,7 +443,6 @@ async function endingWatches() {
     setImmediate(() => onEnd(reason));
     return () => {};
   });
-  onTestFinished(() => void vi.mocked(watchRepository).mockReset());
   const searches: Promise<unknown>[] = [];
   app.send.mockImplementation((event) => {
     if (event === "files.changed") searches.push(app.links());
@@ -462,7 +474,7 @@ test("a repository whose watch ended is watched again once the user acts", async
     await endingWatches();
   await links();
   await expect.poll(() => searches.length).toBe(2);
-  vi.mocked(watchRepository).mockReset();
+  followFolders();
 
   await ask("files.list", { repository: idOf(shared) });
   expect(await problems()).toEqual(
@@ -491,6 +503,7 @@ test("a search for links waits once for the watches it starts, and a second star
 });
 
 test("a repository never opened that is moved away tells only of a change", async () => {
+  followFolders();
   const { shared, svcLive } = fixture;
   const { idOf, links, send } = await linked([svcLive, shared]);
   await links();
