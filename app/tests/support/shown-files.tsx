@@ -27,7 +27,7 @@ export async function showFiles(
     ...answers,
   });
   show(<App host={host} />);
-  await button("shared").click();
+  await button("shared").first().click();
   return host;
 }
 

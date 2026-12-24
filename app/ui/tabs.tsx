@@ -21,7 +21,8 @@ export function OpenTabs(props: {
   const handle = useRef<HTMLDivElement>(null);
   const shown = tabs.find(({ id }) => id === selected);
   useEffect(() => {
-    if (selected) handle.current?.scrollIntoView({ block: "nearest" });
+    const whole = handle.current?.parentElement;
+    if (selected) whole?.scrollIntoView({ block: "nearest" });
   }, [selected]);
   if (!shown) return <p className="nothing-open">No file is open</p>;
 
@@ -38,6 +39,7 @@ export function OpenTabs(props: {
             key={tab.id}
             handleRef={tab === shown ? handle : undefined}
             tab={tab}
+            root={repositoryOf(tab, repositories).path}
             detail={detailOf(tab, tabs, repositories)}
             deleted={files.contents.get(tab.id)?.value?.kind === "deleted"}
             selected={tab === shown}
@@ -55,6 +57,8 @@ export function OpenTabs(props: {
 function TabHandle(props: {
   handleRef: RefObject<HTMLDivElement | null> | undefined;
   tab: Tab;
+  /** The path of the tab's repository. */
+  root: string;
   detail: string | undefined;
   deleted: boolean;
   selected: boolean;
@@ -62,7 +66,8 @@ function TabHandle(props: {
   onKeep: () => void;
   onClose: () => void;
 }) {
-  const { tab, detail, deleted, selected, onSelect, onKeep, onClose } = props;
+  const { tab, root, detail, deleted, selected } = props;
+  const { onSelect, onKeep, onClose } = props;
   const name = fileName(tab.path);
 
   function press(event: KeyboardEvent<HTMLElement>) {
@@ -81,7 +86,7 @@ function TabHandle(props: {
         aria-controls={selected ? PANEL_ID : undefined}
         tabIndex={selected ? 0 : -1}
         className={tab.lasting ? undefined : "temporary"}
-        title={tab.path}
+        title={`${root}/${tab.path}`}
         onFocus={onSelect}
         onClick={onSelect}
         onDoubleClick={onKeep}
@@ -95,7 +100,7 @@ function TabHandle(props: {
         type="button"
         className="tab-close"
         tabIndex={-1}
-        aria-label={`Close ${name}`}
+        aria-label={detail ? `Close ${name} ${detail}` : `Close ${name}`}
         onClick={onClose}
       >
         <RiCloseLine size={14} aria-hidden />
@@ -119,7 +124,10 @@ function focusTabAfter(event: KeyboardEvent<HTMLElement>): void {
   target.focus();
 }
 
-/** Tells tabs of the same name apart by their repository and folder. */
+/**
+ * Tells tabs of the same name apart by their repository and folder, and
+ * repositories of the same name by their paths.
+ */
 function detailOf(
   tab: Tab,
   tabs: Tab[],
@@ -130,8 +138,15 @@ function detailOf(
     (other) => other === tab || fileName(other.path) !== name,
   );
   if (alone) return undefined;
-  const repository = repositories.find(({ id }) => id === tab.repository);
-  return `${repository?.name}/${tab.path}`.slice(0, -name.length - 1);
+  const repository = repositoryOf(tab, repositories);
+  const named = repositories.filter((each) => each.name === repository.name);
+  const start = named.length > 1 ? repository.path : repository.name;
+  return `${start}/${tab.path}`.slice(0, -name.length - 1);
+}
+
+/** A tab is closed when its repository is unlinked, so there is always one. */
+function repositoryOf(tab: Tab, repositories: Repository[]): Repository {
+  return repositories.find(({ id }) => id === tab.repository) as Repository;
 }
 
 function FilePanel({ tab, files }: { tab: Tab; files: OpenFiles }) {

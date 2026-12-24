@@ -94,6 +94,50 @@ test("tabs of the same name say where their files are", async () => {
     .toEqual(["c.py shared/a/b", "c.py shared/d", "c.py shared", "e.py"]);
 });
 
+test("tabs of repositories with the same name say where those are", async () => {
+  const one = { ...shared, path: "/code/one/shared" };
+  const two = { ...missingSvcLive, ...one, id: missingSvcLive.id };
+  const repositories = [one, { ...two, path: "/code/two/shared" }];
+  await showFiles(
+    { "src/a.py": "" },
+    {
+      "workspace.list": () => ({
+        ok: true,
+        value: { found: [{ ...services, repositories }], problems: [] },
+      }),
+    },
+  );
+  await button("shared").last().click();
+  await expect.poll(() => row("src").elements()).toHaveLength(2);
+  await row("src").first().click();
+  await row("src").last().click();
+  for (const each of row("a.py").elements()) await userEvent.dblClick(each);
+  const [first, second] = ["/code/one/shared/src", "/code/two/shared/src"];
+  await expect.poll(names).toEqual([`a.py ${first}`, `a.py ${second}`]);
+  await expect.element(tabs.last()).toHaveAttribute("title", `${second}/a.py`);
+  await button(`Close a.py ${first}`).click();
+  await expect.element(tabs).toHaveAttribute("title", `${second}/a.py`);
+  await expect.poll(names).toEqual(["a.py"]);
+});
+
+test("the tab shown is in sight, with the button that closes it", async () => {
+  const disk = Object.fromEntries(
+    Array.from({ length: 15 }, (_, index) => [`module_${index + 10}.py`, ""]),
+  );
+  await showFiles(disk);
+  await openLasting(...Object.keys(disk));
+  const strip = page.getByRole("tablist").element();
+  const inSight = (name: string) => {
+    const { left, right } = button(name).element().getBoundingClientRect();
+    const bounds = strip.getBoundingClientRect();
+    return left >= bounds.left && right <= bounds.right;
+  };
+  await expect.poll(() => inSight("Close module_24.py")).toBe(true);
+  expect(inSight("Close module_10.py")).toBe(false);
+  await row("module_10.py").click();
+  await expect.poll(() => inSight("Close module_10.py")).toBe(true);
+});
+
 const present = { ...missingSvcLive, state: "present" as const };
 const both = { ...services, repositories: [shared, present] };
 const tools = {
