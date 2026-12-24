@@ -54,8 +54,9 @@ export function desktopHandlers(
     );
   }
 
+  const workspaces = workspaceParts(store, windows, followed);
   const handlers: Handlers = {
-    ...workspaceHandlers(store, windows, followed),
+    ...workspaces.handlers,
     "files.list": ({ repository }) =>
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
     "files.read": ({ repository, path }) =>
@@ -69,17 +70,21 @@ export function desktopHandlers(
   };
   return {
     handlers,
-    showFirst: async () =>
-      windows.show((await store.last()) === null ? "manage" : "main"),
+    showFirst: workspaces.showFirst,
     stop: () => followed.stopAll(),
   };
 }
 
-function workspaceHandlers(
+function workspaceParts(
   store: WorkspaceStore,
   windows: Windows,
   followed: Followed,
-): Pick<Handlers, WorkspaceRequest> {
+): {
+  handlers: Pick<Handlers, WorkspaceRequest>;
+  showFirst(): Promise<void>;
+} {
+  let open: string | null = null;
+
   function changed({
     unlinked = [],
     located = [],
@@ -96,19 +101,21 @@ function workspaceHandlers(
     return result;
   }
 
-  return {
+  const handlers: Pick<Handlers, WorkspaceRequest> = {
     "workspace.list": () => store.list(),
     "workspace.create": ({ name }) => changedBy(store.create(name)),
     "workspace.rename": ({ workspace, name }) =>
       changedBy(store.rename(workspace, name)),
     "workspace.remove": async ({ workspace }) => {
       changed({ unlinked: await store.remove(workspace) });
-      if ((await store.last()) !== null) return;
+      if (workspace !== open) return;
       await windows.show("manage");
       windows.close("main");
     },
     "workspace.open": async ({ workspace }) => {
-      await changedBy(store.open(workspace));
+      await store.open(workspace);
+      open = workspace;
+      changed();
       await windows.show("main");
       windows.close("manage");
     },
@@ -130,6 +137,13 @@ function workspaceHandlers(
     },
     "workspace.trust": ({ repository }) => changedBy(store.trust(repository)),
   };
+
+  async function showFirst(): Promise<void> {
+    open = await store.last();
+    await windows.show(open === null ? "manage" : "main");
+  }
+
+  return { handlers, showFirst };
 }
 
 async function read(

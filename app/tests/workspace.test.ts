@@ -175,6 +175,29 @@ test("removing another workspace leaves the open one open", async () => {
   expect(windows).toEqual(new Set(["main", "manage"]));
 });
 
+test.each([
+  ["another workspace leaves the open one", "two", ["main", "manage"]],
+  ["the open workspace closes it", "one", ["manage"]],
+] as const)(
+  "with an unreadable record of the last workspace, removing %s",
+  async (_, removed, left) => {
+    const { handlers, windows, ...made } = await runWithTwo();
+    await handlers["workspace.manage"]({});
+    await writeFile(lastFile(), "{");
+    await handlers["workspace.remove"]({ workspace: made[removed].id });
+    expect(windows).toEqual(new Set(left));
+  },
+);
+
+test("the workspace the app started with is the open one", async () => {
+  const { one } = await runWithTwo();
+  const { handlers, windows, showFirst } = run();
+  await showFirst();
+  await writeFile(lastFile(), "{");
+  await handlers["workspace.remove"]({ workspace: one.id });
+  expect(windows).toEqual(new Set(["manage"]));
+});
+
 const lastFile = () => join(data, "last-workspace.json");
 
 test.each<[string, (id: string) => Promise<unknown>, string]>([
