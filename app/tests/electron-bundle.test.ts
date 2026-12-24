@@ -54,7 +54,7 @@ beforeEach(async () => {
     'args="$*"; shift 8; echo "$args" > "$1"',
   );
   await standIn(join(programs, "iconutil"), '/bin/cat "$3"/* > "$5"');
-  await standIn(join(programs, "plutil"), 'echo "$2=$4" >> "$5"');
+  await standIn(join(programs, "plutil"), 'echo "$2=$4 $3" >> "$5"');
   await standIn(join(programs, "codesign"), 'echo "$*" > "$4/Contents/signed"');
   vi.stubEnv("PATH", programs);
 });
@@ -69,8 +69,8 @@ const read = (path: string) => readFile(join(bundle, path), "utf8");
 
 async function expectBranded() {
   const properties = await read("Contents/Info.plist");
-  expect(properties).toContain("CFBundleName=Mental\n");
-  expect(properties).toContain("CFBundleDisplayName=Mental\n");
+  expect(properties).toContain("CFBundleName=Mental -string\n");
+  expect(properties).toContain("CFBundleDisplayName=Mental -string\n");
   const drawn = await read("Contents/Resources/electron.icns");
   expect(
     drawn.replaceAll(/icon\.svg --out .*\/(.*)\.png/g, "$1").split("\n"),
@@ -189,7 +189,7 @@ test("a copy without a place in the Dock leaves the bundle as it was", async () 
   const copy = join(root, "copy.app");
   copyWithoutDock(bundle, copy);
   expect(await readFile(join(copy, "Contents/Info.plist"), "utf8")).toBe(
-    "Electron's\nLSUIElement=true\nCFBundleIdentifier=dev.mentalvm.mental.test\n",
+    "Electron's\nLSUIElement=true -bool\nCFBundleIdentifier=dev.mentalvm.mental.test -string\n",
   );
   expect(await readFile(join(copy, "Contents/signed"), "utf8")).toBe(
     `--force --sign - ${copy}\n`,
