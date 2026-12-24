@@ -420,6 +420,63 @@ test("a repository that can't be followed says so, and its links show", async ()
   expect(await found()).toEqual(["svc-live -> shared by path"]);
 });
 
+/** Lets every watch end right after it started, as the page then asks again. */
+async function endingWatches() {
+  const { shared, svcLive } = fixture;
+  const app = await linked([svcLive, shared]);
+  const reason = new Failure({ category: "unavailable", message: "No more." });
+  vi.mocked(watchRepository).mockClear();
+  vi.mocked(watchRepository).mockImplementation((_path, _changed, onEnd) => {
+    setImmediate(() => onEnd(reason));
+    return () => {};
+  });
+  onTestFinished(() => void vi.mocked(watchRepository).mockReset());
+  const searches: Promise<unknown>[] = [];
+  app.send.mockImplementation((event) => {
+    if (event === "files.changed") searches.push(app.links());
+  });
+  return {
+    ...app,
+    searches,
+    outOfDate: [svcLive, shared].map((folder) => ({
+      repository: folder.slice(fixture.root.length + 1),
+      message: expect.stringContaining("can be out of date: No more."),
+      command: null,
+    })),
+  };
+}
+
+test("a repository whose watch ends isn't watched again by a search for links", async () => {
+  const { links, problems, searches, outOfDate } = await endingWatches();
+  await links();
+  await expect.poll(() => searches.length).toBe(2);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(watchRepository).toHaveBeenCalledTimes(2);
+  expect(searches).toHaveLength(2);
+  expect(await problems()).toEqual(outOfDate);
+});
+
+test("a repository whose watch ended is watched again once the user acts", async () => {
+  const { shared } = fixture;
+  const { ask, idOf, links, problems, searches, outOfDate, workspace } =
+    await endingWatches();
+  await links();
+  await expect.poll(() => searches.length).toBe(2);
+  vi.mocked(watchRepository).mockReset();
+
+  await ask("files.list", { repository: idOf(shared) });
+  expect(await problems()).toEqual(
+    outOfDate.filter(({ repository }) => repository !== "shared"),
+  );
+
+  const { value: other } = (await ask("workspace.create", {
+    name: "Other",
+  })) as { value: { id: string } };
+  await ask("links.list", { workspace: other.id });
+  await ask("links.list", { workspace });
+  expect(await problems()).toEqual([]);
+});
+
 test("a search for links waits once for the watches it starts, and a second starts none", async () => {
   const { shared, svcLive } = fixture;
   const { links } = await linked([svcLive, shared]);

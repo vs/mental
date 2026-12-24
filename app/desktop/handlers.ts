@@ -235,6 +235,8 @@ class Followed {
   readonly #windows: Windows;
   readonly #watchers = new Map<string, () => void>();
   readonly #opened = new Set<string>();
+  /** Why the system ended a watch that no search for links starts again. */
+  readonly #failed = new Map<string, Failure>();
   #linksOf: string | undefined;
 
   constructor(windows: Windows) {
@@ -242,6 +244,7 @@ class Followed {
   }
 
   open(repository: Repository): void {
+    this.#failed.delete(repository.id);
     this.#start(repository);
     this.#opened.add(repository.id);
   }
@@ -249,6 +252,7 @@ class Followed {
   showLinksOf(workspace: string): void {
     if (workspace === this.#linksOf) return;
     this.#linksOf = workspace;
+    this.#failed.clear();
     for (const repository of this.#watchers.keys()) {
       if (!this.#opened.has(repository)) this.stop(repository);
     }
@@ -256,7 +260,10 @@ class Followed {
 
   /** Follows nothing for a workspace whose links came late. */
   followForLinks(workspace: string, repository: Repository): void {
-    if (workspace === this.#linksOf) this.#start(repository);
+    if (workspace !== this.#linksOf) return;
+    const failure = this.#failed.get(repository.id);
+    if (failure) throw failure;
+    this.#start(repository);
   }
 
   #start({ id, path }: Repository): void {
@@ -270,7 +277,9 @@ class Followed {
   }
 
   /** The files of one never opened aren't shown, so only its links change. */
-  #end(repository: string, { category, message }: Failure): void {
+  #end(repository: string, failure: Failure): void {
+    const { category, message } = failure;
+    if (category !== "not-found") this.#failed.set(repository, failure);
     const wasOpened = this.#opened.delete(repository);
     this.#watchers.delete(repository);
     if (wasOpened) {
@@ -285,6 +294,7 @@ class Followed {
     this.#watchers.get(repository)?.();
     this.#watchers.delete(repository);
     this.#opened.delete(repository);
+    this.#failed.delete(repository);
   }
 
   stopAll(): void {

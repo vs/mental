@@ -12,10 +12,11 @@ import {
   vi,
 } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
+import { Failure } from "../desktop/failure.ts";
 import { watchRepository } from "../desktop/files/watch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
-import type { Workspace } from "../host/contract.ts";
+import type { Links, Workspace } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { silentFolders } from "./support/silent-folders.ts";
 import { standIn } from "./support/stand-in.ts";
@@ -266,6 +267,26 @@ test("a folder that doesn't answer is neither followed nor waited for again", as
   const watched = vi.mocked(watchRepository).mock.calls.map(([path]) => path);
   expect(watched).toContain(tool);
   expect(watched).not.toContain(shared);
+});
+
+test("a repository whose watch ended is watched again where it is located", async () => {
+  const { workspace, ask, locate } = await openedWithTool();
+  const message = "No more.";
+  vi.mocked(watchRepository).mockImplementation((_path, _changed, onEnd) => {
+    setImmediate(() =>
+      onEnd(new Failure({ category: "unavailable", message })),
+    );
+    return () => {};
+  });
+  onTestFinished(() => void vi.mocked(watchRepository).mockReset());
+  await ask("links.list", { workspace });
+  const problems = async () =>
+    ((await ask("links.list", { workspace })) as { value: Links }).value
+      .problems;
+  await expect.poll(problems).toHaveLength(2);
+  vi.mocked(watchRepository).mockReset();
+  await locate();
+  expect(await problems()).toHaveLength(1);
 });
 
 test("a search for links that ends late follows nothing for a workspace left", async () => {
