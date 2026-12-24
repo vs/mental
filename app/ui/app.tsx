@@ -20,11 +20,6 @@ export function App({ host }: { host: Host }) {
   const files = useOpenFiles(host, workspace, list);
   const manage = () => ask("workspace.manage", {});
 
-  async function trust(repository: string) {
-    const trusted = await ask("workspace.trust", { repository });
-    if (trusted?.ok) files.relist(repository);
-  }
-
   return (
     <div className="app" aria-busy={busy}>
       <WindowCorner sidebar={workspace && sidebar} />
@@ -35,7 +30,7 @@ export function App({ host }: { host: Host }) {
             shown={workspace}
             repositoriesRef={repositories}
             files={files}
-            onTrust={trust}
+            onTrust={(repository) => ask("workspace.trust", { repository })}
             onMissing={(repository) => ask("workspace.manage", { repository })}
           >
             <Switcher

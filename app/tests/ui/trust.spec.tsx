@@ -117,6 +117,31 @@ test("a trust that can't be stored says why, and can be given again", async () =
   await expect.element(waiting).toHaveTextContent("");
 });
 
+test("a trust stored after its request was given up shows the libraries", async () => {
+  let trusted = false;
+  const message = "The change took too long.";
+  const host = await showUntrusted({
+    "workspace.list": () =>
+      workspaceList([{ ...services, repositories: [{ ...tool, trusted }] }]),
+    "workspace.trust": () => ({
+      ok: false,
+      error: { category: "unavailable", message },
+    }),
+    "libraries.list": () =>
+      listed(
+        trusted
+          ? { found: [serde], problems: [] }
+          : { found: [], problems: [untrusted] },
+      ),
+  });
+  await trust.click();
+  await expect.element(page.getByText(message)).toBeVisible();
+  trusted = true;
+  host.tell("workspace.changed", { unlinked: [], located: [] });
+  await expect.element(row("serde 1.0.0")).toBeVisible();
+  await expect.element(trust).not.toBeInTheDocument();
+});
+
 test("an answer from before the trust is left", async () => {
   const before = Promise.withResolvers<Reply<Libraries>>();
   const after = Promise.withResolvers<Reply<Libraries>>();

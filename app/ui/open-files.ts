@@ -1,10 +1,11 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
   FileContent,
   Host,
   Libraries,
   Payload,
   Reply,
+  Repository,
   Workspace,
 } from "../host/contract.ts";
 import { useAnswers } from "./answers.ts";
@@ -80,6 +81,7 @@ export function useOpenFiles(
     }
   }
   useHostEvents(host, followChange, showUnwatched, followWorkspaces);
+  useTrustGiven(shown?.repositories, relist);
 
   return {
     ...tabs,
@@ -93,7 +95,6 @@ export function useOpenFiles(
       listings.toggle(repository);
     },
     refresh: listAndRead,
-    relist,
   };
 }
 
@@ -128,6 +129,21 @@ function useHostEvents(
       for (const stop of stops) stop();
     };
   }, [host]);
+}
+
+/** Trust given in time, or stored after its request was given up. */
+function useTrustGiven(
+  repositories: Repository[] | undefined,
+  onTrusted: (repository: string) => void,
+): void {
+  const untrusted = useRef(new Set<string>());
+  const tell = useEffectEvent(onTrusted);
+  useEffect(() => {
+    for (const { id, trusted } of repositories ?? []) {
+      if (!trusted) untrusted.current.add(id);
+      else if (untrusted.current.delete(id)) tell(id);
+    }
+  }, [repositories]);
 }
 
 /** A list per repository, and which folders are open in the tree of it. */

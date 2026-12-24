@@ -32,8 +32,8 @@ type WorkspaceRequest = Extract<RequestName, `workspace.${string}`>;
 /**
  * Answers every request, and tells the pages what changes: in the workspaces,
  * and in a repository from the first time its files are listed. `stop` ends
- * the latter. `showFirst` opens the window the app starts with. The limit on a
- * request for files is longer than a list's own, which says more.
+ * the latter. `showFirst` opens the window the app starts with. The limit on
+ * each request is longer than a list's own, which says more.
  */
 export function desktopHandlers(
   store: WorkspaceStore,
@@ -55,7 +55,7 @@ export function desktopHandlers(
   }
 
   const handlers: Handlers = {
-    ...workspaceHandlers(store, windows, followed),
+    ...workspaceHandlers(store, windows, followed, limitMs),
     "files.list": ({ repository }) =>
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
     "files.read": ({ repository, path }) =>
@@ -96,47 +96,65 @@ function changeTeller(windows: Windows, followed: Followed) {
   return { changed, changedBy };
 }
 
+/** A change that took too long can still be made, and is told then. */
 function workspaceHandlers(
   store: WorkspaceStore,
   windows: Windows,
   followed: Followed,
+  limitMs: number,
 ): Pick<Handlers, WorkspaceRequest> {
   const { changed, changedBy } = changeTeller(windows, followed);
+  const change = <T>(work: (signal: AbortSignal) => Promise<T>) =>
+    answerWithin(limitMs, changeIsSlow, work);
+
+  /** The time the user takes to pick a folder doesn't count. */
+  async function changeToPicked<T>(work: (folder: string) => Promise<T>) {
+    const folder = await windows.pickFolder();
+    return folder === null ? null : change(() => work(folder));
+  }
 
   return {
-    "workspace.list": () => store.list(),
-    "workspace.create": ({ name }) => changedBy(store.create(name)),
+    "workspace.list": () =>
+      answerWithin(limitMs, diskIsSlow, () => store.list()),
+    "workspace.create": ({ name }) =>
+      change(() => changedBy(store.create(name))),
     "workspace.rename": ({ workspace, name }) =>
-      changedBy(store.rename(workspace, name)),
-    "workspace.remove": async ({ workspace }) => {
-      changed({ unlinked: await store.remove(workspace) });
-      if (!store.isOpen(workspace)) return;
-      await windows.show("manage");
-      windows.close("main");
-    },
-    "workspace.open": async ({ workspace }) => {
-      await changedBy(store.open(workspace));
-      await windows.show("main");
-      windows.close("manage");
-    },
-    "workspace.switch": ({ workspace }) => changedBy(store.open(workspace)),
-    "workspace.manage": ({ repository }) => windows.show("manage", repository),
-    "workspace.link": async ({ workspace }) => {
-      const folder = await windows.pickFolder();
-      return folder === null ? null : changedBy(store.link(workspace, folder));
-    },
-    "workspace.unlink": async ({ repository }) => {
-      await store.unlink(repository);
-      changed({ unlinked: [repository] });
-    },
-    "workspace.locate": async ({ repository }) => {
-      const folder = await windows.pickFolder();
-      if (folder === null) return null;
-      const located = await store.locate(repository, folder);
-      changed({ located: [repository] });
-      return located;
-    },
-    "workspace.trust": ({ repository }) => changedBy(store.trust(repository)),
+      change(() => changedBy(store.rename(workspace, name))),
+    "workspace.remove": ({ workspace }) =>
+      change(async () => {
+        changed({ unlinked: await store.remove(workspace) });
+        if (!store.isOpen(workspace)) return;
+        await windows.show("manage");
+        windows.close("main");
+      }),
+    "workspace.open": ({ workspace }) =>
+      change(async (signal) => {
+        await changedBy(store.open(workspace));
+        if (signal.aborted) return;
+        await windows.show("main");
+        windows.close("manage");
+      }),
+    "workspace.switch": ({ workspace }) =>
+      change(() => changedBy(store.open(workspace))),
+    "workspace.manage": ({ repository }) =>
+      answerWithin(limitMs, manageIsSlow, () =>
+        windows.show("manage", repository),
+      ),
+    "workspace.link": ({ workspace }) =>
+      changeToPicked((folder) => changedBy(store.link(workspace, folder))),
+    "workspace.unlink": ({ repository }) =>
+      change(async () => {
+        await store.unlink(repository);
+        changed({ unlinked: [repository] });
+      }),
+    "workspace.locate": ({ repository }) =>
+      changeToPicked(async (folder) => {
+        const located = await store.locate(repository, folder);
+        changed({ located: [repository] });
+        return located;
+      }),
+    "workspace.trust": ({ repository }) =>
+      change(() => changedBy(store.trust(repository))),
   };
 }
 
@@ -158,6 +176,12 @@ async function read(
 
 const diskIsSlow = (limit: string) =>
   `Reading the disk took longer than ${limit}. A network volume or a disk may not answer: connect it again or eject it, then try again.`;
+
+const changeIsSlow = (limit: string) =>
+  `The change took longer than ${limit}. It can still be made once the disk answers, and is shown then. Connect a network volume or a disk that doesn't answer again, or eject it, then try again.`;
+
+const manageIsSlow = (limit: string) =>
+  `Opening Manage Workspaces took longer than ${limit}. Try again; if it happens again, restart the app.`;
 
 const librariesAreSlow = (limit: string) =>
   `Listing the libraries took longer than ${limit}, so the app ended it. Try again; if it happens again, connect or eject any network volume that holds them, or restart the app.`;
