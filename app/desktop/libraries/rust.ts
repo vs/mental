@@ -262,7 +262,8 @@ async function cargoFailure(folder: string, stderr: string): Promise<Failure> {
           "cargo generate-lockfile",
         );
   }
-  if (/--offline|offline mode/.test(stderr)) {
+  const missesFolder = /^location searched: \//m.test(stderr);
+  if (!missesFolder && /--offline|offline mode/.test(stderr)) {
     return new Failure(
       {
         category: "unavailable",

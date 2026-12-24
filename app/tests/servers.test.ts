@@ -121,12 +121,21 @@ test("F15 runs no repository code", async () => {
   expect(await everyFile(tool)).toEqual(unlocked);
 });
 
+const itsManifest = (dependency: string) =>
+  `[package]\nname = "tool"\nversion = "0.1.0"\n\n[dependencies]\n${dependency}\n`;
+
 test.each([
+  [
+    "a local library whose folder is gone",
+    "cargo tree --locked --offline",
+    "Cargo.toml",
+    itsManifest('gone = { path = "../gone" }'),
+  ],
   [
     "a library that isn't downloaded",
     "cargo fetch",
     "Cargo.toml",
-    '[package]\nname = "tool"\nversion = "0.1.0"\n\n[dependencies]\nitoa = "1"\n',
+    itsManifest('itoa = "1"'),
   ],
   [
     "a lockfile that doesn't match",

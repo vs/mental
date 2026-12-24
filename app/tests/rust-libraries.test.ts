@@ -375,6 +375,26 @@ test.each<[string, (tool: string) => string, (tool: string) => object]>([
     }),
   ],
   [
+    "a local library whose folder is gone",
+    (tool) => `error: no matching package named \`gone\` found
+location searched: ${dirname(tool)}/gone
+required by package \`tool v0.1.0 (${tool})\`
+note: offline mode (via \`--offline\`) can sometimes cause surprising resolution failures
+`,
+    (tool) => ({
+      message: `Cargo can't list the libraries of ${tool}. Run cargo tree --locked --offline there to see why, then correct what it names.`,
+      command: "cargo tree --locked --offline",
+    }),
+  ],
+  [
+    "a library of the registry that isn't downloaded",
+    () => `error: no matching package named \`itoa\` found
+location searched: crates.io index
+note: offline mode (via \`--offline\`) can sometimes cause surprising resolution failures
+`,
+    () => ({ command: "cargo fetch" }),
+  ],
+  [
     "a toolchain that isn't installed",
     () => "error: toolchain '1.80.0-aarch64-apple-darwin' is not installed\n",
     (tool) => ({
