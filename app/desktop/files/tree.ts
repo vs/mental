@@ -1,12 +1,23 @@
 import type { Stats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Repository } from "../../host/contract.ts";
 import { Failure, isMissing } from "../failure.ts";
-import { run, userPath } from "../programs.ts";
+import { type RunResult, run, userPath } from "../programs.ts";
 
 /** Left out of a folder that Git doesn't manage, whose rules are unknown. */
 const GENERATED_FOLDERS = [".venv", "target", "node_modules"];
+
+/** Parts of a path that no file of a repository has. */
+const REFUSED_PARTS = ["", ".", "..", ".git"];
+
+/** What the steps of one list share. */
+interface Listing {
+  /** The environment of each Git that runs. */
+  env: NodeJS.ProcessEnv;
+  /** Gives the milliseconds that are left, and throws when none are. */
+  timeLeft(): number;
+}
 
 /**
  * The repository's files without the ones Git ignores, as paths relative to it
@@ -15,28 +26,37 @@ const GENERATED_FOLDERS = [".venv", "target", "node_modules"];
  */
 export async function listFiles(
   { path }: Repository,
-  gitLimitMs = 30_000,
+  limitMs = 30_000,
 ): Promise<string[]> {
-  const files = await listWithGit(path, gitLimitMs);
+  const env = await gitEnvironment();
+  const listing = { env, timeLeft: countDown(path, limitMs) };
+  let files = await listWithGit(path, listing);
+  if (files.length === 0 && !(await look(join(path, ".git")))) {
+    // A repository around the folder can ignore all of it.
+    files = await walk(path, listing);
+  }
   return [...new Set(files.map((file) => file.normalize("NFC")))].sort();
 }
 
-async function listWithGit(folder: string, limitMs: number): Promise<string[]> {
-  const { code, stdout, stderr } = await run(
-    "git",
-    [
-      "-c",
-      "core.fsmonitor=false",
-      "ls-files",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "-z",
-    ],
-    { cwd: folder, timeoutMs: limitMs, env: await gitEnvironment() },
-  );
+function countDown(folder: string, limitMs: number): () => number {
+  const end = performance.now() + limitMs;
+  return () => {
+    const left = end - performance.now();
+    if (left > 0) return left;
+    throw new Failure({
+      category: "unavailable",
+      message: `Listing the files of ${folder} took longer than ${limitMs / 1000} s, so the app ended it. Try again; if it happens again, run git status there in a terminal to see why, or link a smaller folder.`,
+    });
+  };
+}
+
+async function listWithGit(
+  folder: string,
+  listing: Listing,
+): Promise<string[]> {
+  const { code, stdout, stderr } = await runGit(folder, listing);
   if (/^fatal: not a git repository \(or any /m.test(stderr)) {
-    return walk(folder);
+    return walk(folder, listing);
   }
   if (code !== 0 || stderr.includes("could not open directory")) {
     throw new Failure({
@@ -45,32 +65,77 @@ async function listWithGit(folder: string, limitMs: number): Promise<string[]> {
     });
   }
   // Git tells no more of a submodule whose own .git is no repository.
-  if (stdout === "./\0") return walk(folder);
-  const entries = stdout.split("\0").slice(0, -1);
+  if (stdout === "./\0") return walk(folder, listing);
+  const isWithin = withinFolder(folder);
   const listed = await Promise.all(
-    entries.map(async (entry) => ({
-      entry,
-      found: await look(join(folder, entry)),
-    })),
+    stdout
+      .split("\0")
+      .slice(0, -1)
+      .map(async (printed) => {
+        const entry = printed.replace(/\/$/, "");
+        const found =
+          (await isWithin(entry)) && (await look(join(folder, entry)));
+        return { entry, found };
+      }),
   );
-  const files: string[] = [];
+  const lists: string[][] = [];
   for (const { entry, found } of listed) {
-    if (found?.isDirectory()) {
-      files.push(...(await listNested(folder, entry, limitMs)));
-    } else if (found) files.push(entry);
+    if (!found) continue;
+    // Git gives a submodule or a repository inside this one as a folder.
+    lists.push(
+      found.isDirectory()
+        ? below(entry, await listWithGit(join(folder, entry), listing))
+        : [entry],
+    );
   }
-  return files;
+  return lists.flat();
 }
 
-/** Git gives a submodule or a repository inside this one as a folder. */
-async function listNested(
+async function runGit(
   folder: string,
-  entry: string,
-  limitMs: number,
-): Promise<string[]> {
-  const nested = join(folder, entry);
-  if (!(await look(join(nested, ".git")))) return [];
-  return below(entry, await listWithGit(nested, limitMs));
+  { env, timeLeft }: Listing,
+): Promise<RunResult> {
+  const args = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "protocol.allow=never",
+    "ls-files",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "-z",
+  ];
+  // A timer may fire a millisecond early.
+  const timeoutMs = Math.ceil(timeLeft()) + 2;
+  try {
+    return await run("git", args, { cwd: folder, timeoutMs, env });
+  } catch (error) {
+    timeLeft();
+    throw error;
+  }
+}
+
+/**
+ * Tells whether an entry is reached through real folders only. A tracked folder
+ * can have become a link since, and an index edited by hand can name anything.
+ */
+function withinFolder(folder: string): (entry: string) => Promise<boolean> {
+  const known = new Map([[".", Promise.resolve(true)]]);
+  const isRealFolder = (path: string): Promise<boolean> => {
+    const found = known.get(path) ?? lookAt(path);
+    known.set(path, found);
+    return found;
+  };
+  const lookAt = async (path: string) => {
+    if (!(await isRealFolder(dirname(path)))) return false;
+    return (await look(join(folder, path)))?.isDirectory() === true;
+  };
+  return async (entry) => {
+    const parts = entry.toLowerCase().split("/");
+    if (parts.some((part) => REFUSED_PARTS.includes(part))) return false;
+    return isRealFolder(dirname(entry));
+  };
 }
 
 async function gitEnvironment(): Promise<NodeJS.ProcessEnv> {
@@ -85,7 +150,8 @@ async function gitEnvironment(): Promise<NodeJS.ProcessEnv> {
   };
 }
 
-async function walk(folder: string): Promise<string[]> {
+async function walk(folder: string, listing: Listing): Promise<string[]> {
+  listing.timeLeft();
   const entries = await readdir(folder, { withFileTypes: true }).catch(
     (error: unknown) => {
       if (isMissing(error)) return [];
@@ -98,7 +164,7 @@ async function walk(folder: string): Promise<string[]> {
       if (name === ".git") return [];
       if (!entry.isDirectory()) return [name];
       if (GENERATED_FOLDERS.includes(name)) return [];
-      return below(name, await walk(join(folder, name)));
+      return below(name, await walk(join(folder, name), listing));
     }),
   );
   return files.flat();

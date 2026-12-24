@@ -34,7 +34,7 @@ import { readSource } from "../desktop/files/read.ts";
 import { listFiles } from "../desktop/files/tree.ts";
 import { watchRepository } from "../desktop/files/watch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
-import { userPath } from "../desktop/programs.ts";
+import { run, userPath } from "../desktop/programs.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { events, type Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
@@ -95,6 +95,13 @@ async function put(...paths: string[]): Promise<void> {
 }
 
 const list = (path = folder) => listFiles(repositoryAt(path));
+
+/** Records a submodule, as a clone holds one whose files weren't fetched. */
+function trackSubmodule(path: string): void {
+  const commit = "1234567890123456789012345678901234567890";
+  const entry = `160000,${commit},${path}`;
+  git(folder, ["update-index", "--add", "--cacheinfo", entry]);
+}
 
 test("Git's files are listed, with untracked ones and without ignored ones", async () => {
   git(folder, ["init", "-q"]);
@@ -157,11 +164,8 @@ test("the files of submodules and nested repositories are listed", async () => {
   }
   await put("not-fetched/.keep");
   await rm(join(folder, "not-fetched/.keep"));
-  const commit = "1234567890123456789012345678901234567890";
-  for (const name of ["module", "not-fetched"]) {
-    const entry = `160000,${commit},${name}`;
-    git(folder, ["update-index", "--add", "--cacheinfo", entry]);
-  }
+  trackSubmodule("module");
+  trackSubmodule("not-fetched");
   expect(await list()).toEqual([
     "module/deep/d.py",
     "module/m.py",
@@ -173,12 +177,58 @@ test("the files of submodules and nested repositories are listed", async () => {
 test("a submodule whose .git is empty is walked", async () => {
   git(folder, ["init", "-q"]);
   await put("part/a.py");
-  const commit = "1234567890123456789012345678901234567890";
-  const entry = `160000,${commit},part`;
-  git(folder, ["update-index", "--add", "--cacheinfo", entry]);
+  trackSubmodule("part");
   await mkdir(join(folder, "part/.git"));
   expect(await list(join(folder, "part"))).toEqual(["a.py"]);
   expect(await list()).toEqual(["part/a.py"]);
+});
+
+test("files in a submodule's folder that has no .git are listed", async () => {
+  git(folder, ["init", "-q"]);
+  await put("part/a.py");
+  trackSubmodule("part");
+  expect(await list()).toEqual(["part/a.py"]);
+});
+
+test("a submodule can hold more files than a call takes arguments", async () => {
+  git(folder, ["init", "-q"]);
+  await put("part/.git/HEAD");
+  trackSubmodule("part");
+  const files = Array.from({ length: 150_000 }, (_, number) => ({
+    name: `${number}`,
+    isDirectory: () => false,
+  }));
+  vi.mocked(readdir).mockResolvedValueOnce(files as never);
+  expect(await list()).toHaveLength(150_000);
+});
+
+test("a linked folder that the repository around it ignores is walked", async () => {
+  git(folder, ["init", "-q"]);
+  await put("part/a.py", "part/node_modules/x.js");
+  await writeFile(join(folder, ".gitignore"), "part/\n");
+  expect(await list(join(folder, "part"))).toEqual(["a.py"]);
+});
+
+test("a repository that ignores all its files has none to list", async () => {
+  git(folder, ["init", "-q"]);
+  await writeFile(join(folder, ".gitignore"), "*\n");
+  expect(await list()).toEqual([]);
+});
+
+test("what Git tracks behind a link isn't listed, only the link", async () => {
+  const outside = join(fixture.root, "outside");
+  await mkdir(join(outside, "module"), { recursive: true });
+  git(join(outside, "module"), ["init", "-q"]);
+  await writeFile(join(outside, "module/private.py"), "");
+  git(folder, ["init", "-q"]);
+  await put("was-folder/module/private.py", "was-folder/deep/a.py");
+  git(folder, ["add", "was-folder/deep"]);
+  trackSubmodule("was-folder/module");
+  await rm(join(folder, "was-folder"), { recursive: true });
+  await symlink(outside, join(folder, "was-folder"));
+  await mkdir(join(outside, "deep"));
+  await writeFile(join(outside, "deep/a.py"), "");
+  expect(await list()).toEqual(["was-folder"]);
 });
 
 test("outside Git, environments, builds and packages are left out", async () => {
@@ -291,6 +341,24 @@ async function withGit(body: string): Promise<string> {
   return path;
 }
 
+test.each([
+  "../outside",
+  "../work",
+  "part/../../outside",
+  ".",
+  "./part",
+  "/part",
+  "part//deep",
+  ".git",
+  ".GIT/hooks",
+])("an entry that Git itself refuses is no file: %s", async (entry) => {
+  await put("a.py", "part/deep/b.py", ".git/hooks/run", "../outside/c.py");
+  await withGit(`printf 'a.py\\0${entry}\\0'`);
+  const started = vi.mocked(run).mock.calls.length;
+  expect(await list()).toEqual(["a.py"]);
+  expect(vi.mocked(run).mock.calls.length).toBe(started + 1);
+});
+
 test("Git's own variables don't lead it elsewhere", async () => {
   await put("args", "env");
   await withGit(
@@ -299,7 +367,7 @@ test("Git's own variables don't lead it elsewhere", async () => {
   vi.stubEnv("GIT_DIR", "/elsewhere");
   expect(await list()).toEqual(["env"]);
   expect(await readFile(join(folder, "args"), "utf8")).toBe(
-    "-c core.fsmonitor=false ls-files --cached --others --exclude-standard -z ",
+    "-c core.fsmonitor=false -c protocol.allow=never ls-files --cached --others --exclude-standard -z ",
   );
   const env = (await readFile(join(folder, "env"), "utf8")).split("\n");
   expect(env.filter((line) => line.startsWith("GIT_"))).toEqual([
@@ -343,6 +411,33 @@ test("Git past its limit is a failure", async () => {
   await expect(listFiles(repositoryAt(folder), 200)).rejects.toMatchObject({
     category: "unavailable",
     message: expect.stringContaining("0.2 s"),
+  });
+});
+
+test("the limit is one for all repositories in a list", async () => {
+  const names = ["a", "b", "c", "d", "e", "f"];
+  await put(...names.map((name) => `${name}/x`));
+  const printed = names.map((name) => `${name}/\\0`).join("");
+  await withGit(
+    `if [ -d a ]; then printf '${printed}'; else sleep 0.1; printf 'x\\0'; fi`,
+  );
+  await expect(listFiles(repositoryAt(folder), 300)).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringMatching(/files of .*work took longer than 0\.3 s/),
+  });
+});
+
+test("the limit also ends a walk", async () => {
+  await put("part/a.py");
+  const found = await readdir(folder, { withFileTypes: true });
+  await withGit("echo 'fatal: not a git repository (or any parent)' >&2");
+  vi.mocked(readdir).mockImplementationOnce((async () => {
+    await pause(600);
+    return found;
+  }) as never);
+  await expect(listFiles(repositoryAt(folder), 500)).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining("0.5 s"),
   });
 });
 
