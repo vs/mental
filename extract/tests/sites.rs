@@ -27,6 +27,8 @@ use mental_model::{
     Python, PythonFrom, Reason, Runs, Site, SiteKind, Source, StandsFor, TransitionFrom, Verdict,
     Written, jsonl,
 };
+use proptest::collection::vec;
+use proptest::prelude::*;
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{Decorator, ExceptHandler, Expr, PySourceType, Stmt};
 use ruff_python_parser::parse_unchecked_source;
@@ -677,6 +679,21 @@ fn a_dependency_installed_as_a_copy_or_editable_resolves_alike() {
             PINNED,
             "{pth}"
         );
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 12, ..ProptestConfig::default() })]
+
+    #[test]
+    fn a_pth_line_keeps_its_folder_whatever_lines_are_around_it(
+        before in vec(".*", 0..4),
+        after in vec(".*", 0..4),
+    ) {
+        let files = [("app/app.py", USES_LIB), ("lib/lib_x/__init__.py", LIB)];
+        let pth = [before.join("\n"), "{repo}/lib".to_owned(), after.join("\n")].join("\n");
+        let installed = [RECORD_X, ("lib_x.pth", pth.as_str())];
+        prop_assert_eq!(outcomes_of_app("app", &files, &["lib-x"], &installed), PINNED);
     }
 }
 
