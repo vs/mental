@@ -1,7 +1,7 @@
 //! Hashes the source `mentalc` is built from into `MENTALC_SOURCE`. A pack's
 //! generator hash includes it, so a pack that a build of other source
 //! generated has other coordinates and is never read back, though the
-//! version stays the same between releases (specification 6.6).
+//! version stays the same between releases.
 
 #[path = "src/source.rs"]
 mod source;

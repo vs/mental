@@ -1,5 +1,5 @@
 # Stopgap: a hand-written declaration, until mentalc builds full packs from
-# a library's own source and documentation (specification 6.6). The rest of
+# a library's own source and documentation. The rest of
 # the standard library tracks nothing the model holds.
 package = "stdlib"
 versions = ">=3.12"

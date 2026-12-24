@@ -1,4 +1,4 @@
-//! The static checks of spec 8.2, on the records of stages 2 and 3: the
+//! The static checks, on the records of stages 2 and 3: the
 //! structural and anchor checks find a broken model, and the atomicity,
 //! composition and machine checks predict what `mentalvm` may witness.
 
@@ -17,7 +17,7 @@ use mental_model::{
 use crate::mechanical::{Mechanical, handler};
 use crate::python::{Facts, PythonFile, Sites};
 
-/// The findings of every check of spec 8.2, sorted. A model that fails
+/// The findings of every check, sorted. A model that fails
 /// the structural or anchor check gets only those errors, as the
 /// predictions read a model whose references all hold.
 #[must_use]

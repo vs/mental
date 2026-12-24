@@ -416,7 +416,7 @@ pub struct Facts {
 }
 
 /// What stage 3 needs of the rules behind the facts to give a move its
-/// evidence (spec 8.1), which no record of stage 2 holds: the exceptions
+/// evidence, which no record of stage 2 holds: the exceptions
 /// as the checker found them in the unit, and the database's default.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guards {
@@ -986,7 +986,7 @@ fn first(mut answers: Vec<BTreeSet<Outcome>>) -> BTreeSet<Outcome> {
 }
 
 impl Analysis<'_> {
-    /// The gate (specification 6.4): a diagnostic per root cause of the
+    /// The gate: a diagnostic per root cause of the
     /// counting gaps among the unit's sites, with the size of its effect,
     /// given its `facts`, the `pins` it was opened with and the packages
     /// with a declaration it `reached`. A gap whose package has no
@@ -1203,7 +1203,7 @@ fn group(slug: &str) -> String {
 }
 
 /// The module a file is, as [`module_of`] gives it, or for a file that is
-/// no module its path under the root (specification 6.2).
+/// no module its path under the root.
 fn module_name(path: &str, roots: &BTreeSet<String>) -> String {
     module_of(path, roots).unwrap_or_else(str::to_owned)
 }

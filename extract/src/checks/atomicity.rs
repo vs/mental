@@ -1,4 +1,4 @@
-//! The atomicity check (spec 8.2): a `non-atomic` move races when another
+//! The atomicity check: a `non-atomic` move races when another
 //! activation can change the variable it writes from a value it read.
 
 use std::collections::{BTreeMap, BTreeSet};

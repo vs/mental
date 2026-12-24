@@ -39,12 +39,8 @@ fn error(text: &str) -> GuardError {
 }
 
 #[test]
-fn f3_the_glossary_example_round_trips() {
-    let glossary = include_str!("../../../docs/glossary.md");
-    let (_, after) = glossary
-        .split_once("the stored form uses full IDs: `")
-        .expect("the glossary's Guard entry gives the stored form of its example");
-    let (text, _) = after.split_once('`').unwrap();
+fn f3_a_stored_guard_with_full_ids_round_trips() {
+    let text = "!reports/api/pred:app-api-create-report-condition-req-end-req-start-days-366 & reports/api/pred:app-api-create-report-condition-existing";
     assert_eq!(
         round_trip(text),
         Guard::And(vec![

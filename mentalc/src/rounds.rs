@@ -1,4 +1,4 @@
-//! The round driver (specification 9.3): asks stage 4's tasks round by
+//! The round driver: asks stage 4's tasks round by
 //! round, from the cache first and the backend for the rest, logs each call
 //! in the ledger and keeps each accepted item in the cache. Under the `agent`
 //! backend it settles stage 4 from the cache and the agent's logged answers.
@@ -131,7 +131,7 @@ pub struct Settled {
 /// tasks from `cache`, then each task left open settled by the agent's
 /// answer to it in `lines`, the call ledger's, as many rounds as these
 /// settle. The agent answers each task in its own process, so a unit's
-/// tries are counted from its failed lines (specification 9.4): those since
+/// tries are counted from its failed lines: those since
 /// its last acceptance, each to the task the unit was asked then. A line
 /// to a task the unit is no longer asked, as before its code changed,
 /// counts none, so a fix asks a unit out of tries anew. A line whose

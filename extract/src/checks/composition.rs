@@ -1,4 +1,4 @@
-//! The composition check (spec 8.2): what a store raises from its own
+//! The composition check: what a store raises from its own
 //! state, because of another activation, is handled where the move that
 //! causes it closes.
 

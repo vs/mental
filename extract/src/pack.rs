@@ -1,7 +1,7 @@
 //! A library's declaration to the rules of its pack: the stopgap a pack is
-//! generated from until `mentalc` builds packs from a library's own source
-//! (specification 6.6). A declaration is TOML; it reads into typed rules,
-//! each with its ID, before any symbol is checked; `generate` checks them.
+//! generated from until `mentalc` builds packs from a library's own source.
+//! A declaration is TOML; it reads into typed rules, each with its ID,
+//! before any symbol is checked; `generate` checks them.
 
 mod generate;
 mod versions;

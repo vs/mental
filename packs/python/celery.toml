@@ -1,5 +1,5 @@
 # Stopgap: a hand-written declaration, until mentalc builds full packs from
-# a library's own source and documentation (specification 6.6).
+# a library's own source and documentation.
 package = "celery"
 versions = ">=5.3, <6"
 closed = true

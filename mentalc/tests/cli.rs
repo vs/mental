@@ -109,7 +109,7 @@ fn reference(name: &str) -> String {
 /// Goal 1: without `.venv`, the reference without its `environment`, and
 /// the one gap with its fix.
 #[test]
-fn test_r1_build_without_an_environment() {
+fn test_r4_build_without_an_environment() {
     let dir = report_jobs();
     assert_cmd_snapshot!(mentalc(&dir, &["build"]), @r"
     success: false

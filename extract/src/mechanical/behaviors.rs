@@ -1,4 +1,4 @@
-//! Predicates and behaviors (spec 8.3): a behavior per provided port, made
+//! Predicates and behaviors: a behavior per provided port, made
 //! from its handler's own flow, and a predicate per test, per exception
 //! edge out of an effect and per loop in it.
 
@@ -308,7 +308,7 @@ impl<'f> Index<'f> {
     }
 
     /// Whether `handler` takes `raised`: its types name it, `Exception` or
-    /// `BaseException`, or it has none. Shortcut (spec 8.3): a handler of
+    /// `BaseException`, or it has none. Shortcut: a handler of
     /// another base class takes nothing, until a project catches one.
     pub(super) fn takes(&self, handler: &Handler, raised: &External) -> bool {
         handler.types.is_empty()

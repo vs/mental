@@ -1,4 +1,4 @@
-//! The machine check (spec 8.2): no state is stranded, left by an exit
+//! The machine check: no state is stranded, left by an exit
 //! that some way into it is not sure to be followed by.
 
 use std::collections::{BTreeMap, BTreeSet};

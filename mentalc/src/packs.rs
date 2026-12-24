@@ -164,8 +164,8 @@ pub(crate) fn used(unit: &Id, reached: &Reached, pack: &Generated) -> PackUse {
 /// The model's record that the unit `unit`, which has a stored class,
 /// used the pack of the database, with the pack's rule of the level a
 /// unit takes when its code sets none, and that level: the one database
-/// whose declaration `mentalc` ships, Postgres, until a second has one
-/// (specification 6.6). The pack is generated in every build, as it has no version to be
+/// whose declaration `mentalc` ships, Postgres, until a second has one.
+/// The pack is generated in every build, as it has no version to be
 /// kept under.
 ///
 /// # Panics

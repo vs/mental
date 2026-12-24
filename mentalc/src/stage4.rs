@@ -1,4 +1,4 @@
-//! Stage 4 (specification 9): what the LLM writes into the model, the
+//! Stage 4: what the LLM writes into the model, the
 //! tasks that ask for it, and the checks each answer passes before it is
 //! accepted.
 
@@ -45,7 +45,7 @@ const REPAIRS: usize = 3;
 
 const OPEN: &str = "accept and fail take a task of ready_tasks, while its unit is open";
 
-/// Stage 4 of one system as rounds of tasks (specification 9.3): the
+/// Stage 4 of one system as rounds of tasks: the
 /// vocabulary alone, then every name and summary and each build unit's
 /// group, each step class's name once its children are named, and each
 /// level's charter once its classes are, each failed answer asked again
@@ -199,7 +199,7 @@ impl Stage4 {
     /// settled.
     // shortcut: summaries are asked in one round, not bottom-up along calls,
     // since a summary task does not yet show its callees' summaries; order
-    // them when it does (specification 9.1).
+    // them when it does.
     pub fn ready_tasks(&self) -> Vec<Task> {
         (self.units.values())
             .filter_map(Unit::asking)

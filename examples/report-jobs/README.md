@@ -1,6 +1,6 @@
 # report-jobs
 
-A small sample system that every example in the [specification](../../docs/specification.md) and its acceptance tests uses. It is about 190 lines of Python with four real bugs, listed in the [findings](../../docs/findings.md#s-the-hand-compiled-model-of-report-jobs).
+A small sample system that every example in the docs and its acceptance tests uses. It is about 190 lines of Python with four real bugs.
 
 | Part | File | What it does |
 |---|---|---|

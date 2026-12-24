@@ -1,4 +1,4 @@
-//! The backends that answer stage 4's tasks (specification 9.3): the one
+//! The backends that answer stage 4's tasks: the one
 //! `--llm` picks, behind one trait, so the round driver asks each the same
 //! way.
 
