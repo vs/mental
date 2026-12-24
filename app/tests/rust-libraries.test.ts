@@ -5,6 +5,7 @@ import {
   readFile,
   realpath,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -30,6 +31,8 @@ import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { standIn } from "./support/stand-in.ts";
+
+vi.mock("node:fs/promises", { spy: true });
 
 /** Holds the stand-ins for `cargo` and `rustc`: the app asks for PATH once. */
 let programs: string;
@@ -717,6 +720,55 @@ test("a link can't pass the home folder off as a library", async () => {
     expect(await read(path)).not.toMatchObject({ ok: true });
   }
 });
+
+test("a folder whose links can't be followed isn't a library", async () => {
+  const secret = join(fixture.root, "secret");
+  await put(secret, "secret");
+  const root = registry("one");
+  await put(join(root, "Cargo.toml"));
+  await symlink(secret, join(root, "link"));
+  // So it is on macOS for a folder's path by its number, below `/.vol`.
+  const { realpath: actual } =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  vi.mocked(realpath).mockImplementation(async (path) => {
+    if (!String(path).startsWith(root)) return actual(path);
+    throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+  });
+  onTestFinished(() => void vi.mocked(realpath).mockReset());
+  await cargoLists(toolCrate("one"), { id: "one", at: root });
+  const { ask, read } = await trusted();
+  expect(await ask("libraries.list")).toMatchObject({
+    value: {
+      found: [{ name: "Rust" }],
+      problems: [
+        {
+          message: `one 1.0.0 isn't listed: ${root} has no path without links, so the app can't tell what its files lead to. Name the library by the usual path of its folder.`,
+        },
+      ],
+    },
+  });
+  expect(await read(join(root, "link"))).not.toMatchObject({ ok: true });
+});
+
+test.runIf(process.platform === "darwin")(
+  "a library named by its folder's number opens no file",
+  async () => {
+    const secret = join(fixture.root, "secret");
+    await put(secret, "secret");
+    await put(join(registry("one"), "Cargo.toml"));
+    await symlink(secret, join(registry("one"), "link"));
+    const { dev, ino } = await stat(registry("one"), { bigint: true });
+    const root = `/.vol/${dev}/${ino}`;
+    await cargoLists(toolCrate("one"), { id: "one", at: root });
+    const { ask, read } = await trusted();
+    expect(await ask("libraries.list")).toMatchObject({
+      value: { found: [{ name: "Rust" }] },
+    });
+    expect(await read(join(root, "link"))).not.toMatchObject({ ok: true });
+  },
+);
 
 test("libraries in the home folder and beside it are listed", async () => {
   const home = await homeAt(join(fixture.root, "users/me"));

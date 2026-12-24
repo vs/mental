@@ -172,16 +172,24 @@ function nameOf({ name, version }: Source): string {
 }
 
 /**
- * The canonical path of a library's folder. A repository's files name it, and
- * every file in it opens, so the user's home folder is never all in one.
+ * The canonical path of a library's folder, or of one that is gone. A
+ * repository's files name it, and every file in it opens, so the user's home
+ * folder is never all in one.
  */
 async function libraryRoot(
   folder: string,
   aroundHome: Set<string | undefined>,
 ): Promise<string> {
-  const root = await standing(folder);
-  const identity = await identityOf(root);
-  if (identity === undefined || !aroundHome.has(identity)) return root;
+  const root = await canonicalPath(folder);
+  const identity = await identityOf(root ?? folder);
+  if (identity === undefined) return folder;
+  if (root === undefined) {
+    throw new Failure({
+      category: "validation",
+      message: `${folder} has no path without links, so the app can't tell what its files lead to. Name the library by the usual path of its folder.`,
+    });
+  }
+  if (!aroundHome.has(identity)) return root;
   throw new Failure({
     category: "validation",
     message: `${root} takes in your whole home folder, so the app doesn't list it as a library. Keep the library in a folder of its own, and correct the path that leads to it.`,
@@ -190,7 +198,7 @@ async function libraryRoot(
 
 /** The identities of the home folder and of every folder that holds it. */
 async function foldersAroundHome(): Promise<Set<string | undefined>> {
-  const home = await standing(homedir());
+  const home = (await canonicalPath(homedir())) ?? homedir();
   const folders = [home, join(DATA_VOLUME, home)].flatMap(withFoldersAbove);
   return new Set(await Promise.all(folders.map(identityOf)));
 }
@@ -210,11 +218,6 @@ async function identityOf(folder: string): Promise<string | undefined> {
     stat(`${folder}/`, { bigint: true }),
   );
   return found && `${found.dev} ${found.ino}`;
-}
-
-/** The path without links. One that leads to nothing stands as it is written. */
-async function standing(path: string): Promise<string> {
-  return (await canonicalPath(path)) ?? path;
 }
 
 /** What the packages in the repository's folder need, themselves left out. */
