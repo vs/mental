@@ -1,8 +1,10 @@
 import {
+  chmod,
   mkdir,
   readdir,
   readFile,
   rename,
+  rm,
   stat,
   symlink,
   writeFile,
@@ -105,10 +107,125 @@ test("a new data folder holds no workspaces", async () => {
   expect(await store.list()).toEqual({ found: [], problems: [] });
 });
 
-test("a workspaces folder that can't be listed is an error", async () => {
-  await mkdir(data);
-  await writeFile(join(data, "workspaces"), "");
-  await expect(store.list()).rejects.toThrow("ENOTDIR");
+async function requestsOnLinkedFolder() {
+  const { id } = await store.create("Work");
+  const { id: repository } = await store.link(id, fixture.shared);
+  const changes = {
+    create: () => store.create("Other"),
+    link: () => store.link(id, fixture.base),
+    locate: () => store.locate(repository, fixture.tool),
+    unlink: () => store.unlink(repository),
+  };
+  return { list: () => store.list(), ...changes };
+}
+
+async function expectAllToFailAlike(
+  requests: Record<string, () => Promise<unknown>>,
+  failure: object,
+) {
+  const messages = new Set<string>();
+  for (const request of Object.values(requests)) {
+    const error = await request().catch((thrown: unknown) => thrown);
+    expect(error).toMatchObject(failure);
+    messages.add(String(error));
+  }
+  expect(messages.size).toBe(1);
+}
+
+const folderAdvice =
+  "Make it a folder you can read and write to, then try again.";
+const spaceAdvice = "Free some space on its disk, then try again.";
+
+function folderFailure(access: "read" | "written", why: string, fix: string) {
+  const path = join(data, "workspaces");
+  const start = `The workspaces folder ${path} can't be ${access}: Error: ${why}`;
+  return {
+    category: "unavailable",
+    message: expect.toSatisfy(
+      (message: string) => message.startsWith(start) && message.endsWith(fix),
+      `${start} … ${fix}`,
+    ),
+  };
+}
+
+test.each([
+  ["can't be listed", 0o300],
+  ["can't be entered", 0o600],
+])("a workspaces folder that %s fails every request alike", async (_, mode) => {
+  const requests = await requestsOnLinkedFolder();
+  await chmod(join(data, "workspaces"), mode);
+  await expectAllToFailAlike(
+    requests,
+    folderFailure("read", "EACCES", folderAdvice),
+  );
+  await chmod(join(data, "workspaces"), 0o700);
+  for (const request of Object.values(requests)) await request();
+});
+
+test("a file in the workspaces folder's place fails every request alike", async () => {
+  const requests = await requestsOnLinkedFolder();
+  const folder = join(data, "workspaces");
+  await rename(folder, join(data, "kept"));
+  await writeFile(folder, "");
+  await expectAllToFailAlike(
+    requests,
+    folderFailure("read", "ENOTDIR", folderAdvice),
+  );
+  await rm(folder);
+  await rename(join(data, "kept"), folder);
+  for (const request of Object.values(requests)) await request();
+});
+
+test("a read-only workspaces folder is listed, and refuses each change", async () => {
+  const { list, ...changes } = await requestsOnLinkedFolder();
+  const before = await list();
+  await chmod(join(data, "workspaces"), 0o500);
+  for (const change of Object.values(changes)) {
+    await expect(change()).rejects.toMatchObject(
+      folderFailure("written", "EACCES", folderAdvice),
+    );
+  }
+  expect(await list()).toEqual(before);
+  await chmod(join(data, "workspaces"), 0o700);
+  for (const change of Object.values(changes)) await change();
+});
+
+function systemError(code: string): Error {
+  return Object.assign(new Error(`${code}: injected`), { code });
+}
+
+test.each([
+  ["ENOSPC", spaceAdvice],
+  ["EDQUOT", spaceAdvice],
+  ["EACCES", folderAdvice],
+  ["EPERM", folderAdvice],
+  ["EROFS", folderAdvice],
+  ["EEXIST", folderAdvice],
+  ["ENOTDIR", folderAdvice],
+])(
+  "each change that fails to write with %s says how to fix it",
+  async (code, advice) => {
+    const { list, ...changes } = await requestsOnLinkedFolder();
+    const before = await list();
+    for (const change of Object.values(changes)) {
+      vi.mocked(writeFile).mockRejectedValueOnce(systemError(code));
+      await expect(change()).rejects.toMatchObject(
+        folderFailure("written", code, advice),
+      );
+    }
+    expect(await list()).toEqual(before);
+    for (const change of Object.values(changes)) await change();
+  },
+);
+
+test.each([
+  ["another code", systemError("EIO")],
+  ["no code", new Error("broken")],
+])("an error with %s is passed on as it is", async (_, unknown) => {
+  vi.mocked(readdir).mockRejectedValueOnce(unknown);
+  await expect(store.list()).rejects.toBe(unknown);
+  vi.mocked(writeFile).mockRejectedValueOnce(unknown);
+  await expect(store.create("Work")).rejects.toBe(unknown);
 });
 
 test("workspaces are listed by name, then by id", async () => {
@@ -212,8 +329,10 @@ test.each([
 ])("a failed %s leaves the old file and nothing else", async (_, step) => {
   const { id } = await store.create("Work");
   const old = await readFile(workspaceFile(id));
-  vi.mocked(step).mockRejectedValueOnce(new Error("disk full"));
-  await expect(store.link(id, fixture.shared)).rejects.toThrow("disk full");
+  vi.mocked(step).mockRejectedValueOnce(systemError("ENOSPC"));
+  await expect(store.link(id, fixture.shared)).rejects.toMatchObject(
+    folderFailure("written", "ENOSPC", spaceAdvice),
+  );
   expect(await readFile(workspaceFile(id))).toEqual(old);
   expect(await readdir(join(data, "workspaces"))).toEqual([`${id}.json`]);
   await store.link(id, fixture.shared);

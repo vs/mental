@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import {
+  access,
+  constants,
+  readdir,
+  readFile,
+  realpath,
+  stat,
+} from "node:fs/promises";
 import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type {
@@ -30,6 +37,18 @@ const storedWorkspace = z.strictObject({
 type StoredFolder = z.infer<typeof storedFolder>;
 type StoredWorkspace = z.infer<typeof storedWorkspace>;
 
+const folderFix = "Make it a folder you can read and write to";
+const spaceFix = "Free some space on its disk";
+const fixes = new Map<unknown, string>([
+  ["EACCES", folderFix],
+  ["EPERM", folderFix],
+  ["EROFS", folderFix],
+  ["EEXIST", folderFix],
+  ["ENOTDIR", folderFix],
+  ["ENOSPC", spaceFix],
+  ["EDQUOT", spaceFix],
+]);
+
 /** Workspaces and their linked folders, one file each in the data folder. */
 export class WorkspaceStore {
   readonly #folder: string;
@@ -50,6 +69,7 @@ export class WorkspaceStore {
 
   create(name: string): Promise<Workspace> {
     return this.#change(async () => {
+      await this.#openFolder();
       const workspace: StoredWorkspace = {
         format: 1,
         id: randomUUID(),
@@ -63,6 +83,7 @@ export class WorkspaceStore {
 
   link(workspace: string, folder: string): Promise<Repository> {
     return this.#change(async () => {
+      await this.#openFolder();
       const read = await this.#read(workspace);
       if (!read.ok) throw new Failure(read.error);
       const { folders } = read.value;
@@ -132,11 +153,28 @@ export class WorkspaceStore {
     return { stored, problems };
   }
 
-  async #ids(): Promise<string[]> {
-    const names = await readdir(this.#folder).catch((error: unknown) => {
+  async #openFolder(): Promise<string[]> {
+    try {
+      const names = await readdir(this.#folder);
+      await access(this.#folder, constants.X_OK);
+      return names;
+    } catch (error) {
       if (isMissing(error)) return [];
-      throw error;
+      throw this.#folderFailure("read", error);
+    }
+  }
+
+  #folderFailure(action: "read" | "written", error: unknown): unknown {
+    const fix = fixes.get(errorCode(error));
+    if (fix === undefined) return error;
+    return new Failure({
+      category: "unavailable",
+      message: `The workspaces folder ${this.#folder} can't be ${action}: ${error}. ${fix}, then try again.`,
     });
+  }
+
+  async #ids(): Promise<string[]> {
+    const names = await this.#openFolder();
     return names
       .filter((name) => name.endsWith(".json"))
       .map((name) => basename(name, ".json"))
@@ -174,9 +212,13 @@ export class WorkspaceStore {
         };
   }
 
-  #write(workspace: StoredWorkspace): Promise<void> {
+  async #write(workspace: StoredWorkspace): Promise<void> {
     const text = `${JSON.stringify(workspace, null, 2)}\n`;
-    return writeAtomically(this.#path(workspace.id), text);
+    try {
+      await writeAtomically(this.#path(workspace.id), text);
+    } catch (error) {
+      throw this.#folderFailure("written", error);
+    }
   }
 
   #path(id: string): string {
@@ -207,7 +249,11 @@ export function workspaceHandlers(
 }
 
 function isMissing(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
+  return errorCode(error) === "ENOENT";
+}
+
+function errorCode(error: unknown): unknown {
+  return error instanceof Error && "code" in error ? error.code : undefined;
 }
 
 /** What the file named after `id` must hold. */

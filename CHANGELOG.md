@@ -55,4 +55,4 @@ Nothing is released yet. The first release will hold the following.
 
 ### `app`
 
-- The desktop app, in progress: a window that names workspaces, links folders into them, and locates or unlinks a folder. Workspaces are kept in the app's own data folder, and nothing is written to the folders. A workspace file that can't be read is reported by its path and left as it is. Starting the app again on the same data folder shows the window that is already open.
+- The desktop app, in progress: a window that names workspaces, links folders into them, and locates or unlinks a folder. Workspaces are kept in the app's own data folder, and nothing is written to the folders. A workspace file that can't be read is reported by its path and left as it is, and a workspaces folder that can't be read or written, or whose disk is full, is reported by its path with what to do about it. Starting the app again on the same data folder shows the window that is already open.
