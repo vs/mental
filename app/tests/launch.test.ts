@@ -42,3 +42,11 @@ test("an app that quits by itself is fine", async () => {
   await endApp(app, quitting);
   await endApp(app, quitting);
 });
+
+test("an app that doesn't quit in time is killed and fails its test once", async () => {
+  const hanging = await program();
+  const app = closing(() => {});
+  await expect(endApp(app, hanging)).rejects.toThrow("didn't quit within");
+  expect(hanging.signalCode).toBe("SIGKILL");
+  await endApp(app, hanging);
+});

@@ -8,7 +8,7 @@ import { onTestFinished } from "vitest";
 const LAUNCH_LIMIT_MS = 20_000;
 const CLOSE_LIMIT_MS = 2_000;
 
-/** The programs that didn't close by themselves. */
+/** The programs that didn't quit in time, which has failed their tests. */
 const killed = new WeakSet<ChildProcess>();
 
 /**
@@ -64,13 +64,14 @@ async function programArguments(dataFolder: string): Promise<string[]> {
 }
 
 /**
- * Closes the app, and kills its process if it doesn't close by itself. Fails if
- * the app ended in any other way than by quitting.
+ * Closes the app, and kills its process if it doesn't quit in time. Fails if the
+ * app ended in any other way than by quitting, and only once for a kill.
  */
 export async function endApp(
   app: Pick<ElectronApplication, "close">,
   program: ChildProcess,
 ): Promise<void> {
+  if (killed.has(program)) return;
   if (program.exitCode === null && program.signalCode === null) {
     const ended = once(program, "exit");
     const limit = setTimeout(() => {
@@ -81,7 +82,12 @@ export async function endApp(
     await ended;
     clearTimeout(limit);
   }
-  if (program.exitCode === 0 || killed.has(program)) return;
+  if (killed.has(program)) {
+    throw new Error(
+      `The app didn't quit within ${CLOSE_LIMIT_MS} ms and was killed. Find what keeps it from quitting.`,
+    );
+  }
+  if (program.exitCode === 0) return;
   const how = program.signalCode ?? `code ${program.exitCode}`;
   throw new Error(
     `The app ended with ${how} instead of quitting. On macOS a crash leaves a report in ~/Library/Logs/DiagnosticReports.`,

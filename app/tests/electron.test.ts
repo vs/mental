@@ -218,6 +218,6 @@ test("an app that hangs is ended", async () => {
       for (;;);
     });
   });
-  await endApp(app, program);
+  await expect(endApp(app, program)).rejects.toThrow("didn't quit within");
   expect(() => process.kill(program.pid as number, 0)).toThrow("ESRCH");
 }, 30_000);
