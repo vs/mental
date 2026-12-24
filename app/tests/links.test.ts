@@ -507,6 +507,28 @@ test("a search for links waits once for the watches it starts, and a second star
   expect(watchRepository).toHaveBeenCalledTimes(2);
 });
 
+test.each([
+  { reader: fs.open, name: "links.list", of: "workspace" },
+  { reader: fs.readdir, name: "files.list", of: "repository" },
+] as const)(
+  "watches are waited for before $name reads a file",
+  async ({ reader, name, of }) => {
+    const { shared } = fixture;
+    const { ask, idOf, workspace } = await linked([shared]);
+    const read = vi.mocked(reader as (path: string) => unknown).mockClear();
+    const waited = vi.mocked(awaitWatches).mockClear();
+    const ids = { workspace, repository: idOf(shared) };
+    expect(await ask(name, { [of]: ids[of] })).toMatchObject({ ok: true });
+    const first = read.mock.calls.findIndex(([path]) =>
+      path.startsWith(shared),
+    );
+    expect(waited).toHaveBeenCalledOnce();
+    expect(waited.mock.invocationCallOrder[0]).toBeLessThan(
+      Number(read.mock.invocationCallOrder[first]),
+    );
+  },
+);
+
 test("a repository never opened that is moved away tells only of a change", async () => {
   followFolders();
   const { shared, svcLive } = fixture;
