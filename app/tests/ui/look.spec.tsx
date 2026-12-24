@@ -150,6 +150,7 @@ test.each([
   expect(press({ ...b, ...both })).toBe(false);
   expect(press(b)).toBe(false);
   expect(press({ keyCode: 67, ...held })).toBe(false);
+  expect(press({ ...b, ...held, repeat: true })).toBe(true);
   await expect.element(repositories).toBeVisible();
   expect(press({ ...b, ...held })).toBe(true);
   await expect.element(repositories).not.toBeInTheDocument();

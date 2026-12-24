@@ -12,7 +12,7 @@ export function SidebarToggle(props: {
   const press = useEffectEvent((event: KeyboardEvent) => {
     if (!isShortcut(event)) return;
     event.preventDefault();
-    props.onToggle();
+    if (!event.repeat) props.onToggle();
   });
   useEffect(() => {
     const listen = (event: KeyboardEvent) => press(event);
