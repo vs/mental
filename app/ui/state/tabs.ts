@@ -77,7 +77,8 @@ const EDGE = "\0";
 export function shortDetail(detail: string, others: string[]): string {
   if (detail.length <= LONGEST_DETAIL) return detail;
   const marked = others.map((other) => EDGE + other + EDGE);
-  for (const part of partsOf(detail.match(PIECE) ?? [])) {
+  const pieces = Array.from(detail.matchAll(PIECE), ([piece]) => piece);
+  for (const part of partsOf(pieces)) {
     if (!marked.some((other) => other.includes(part.marked))) return part.shown;
   }
   return detail;
