@@ -24,7 +24,7 @@ function standInElectron() {
   });
   const kept: Record<string, Listener> = {};
   const windows: StandInWindow[] = [];
-  class StandInWindow {
+  class StandInWindow extends EventEmitter {
     guardsAtLoad: unknown[] = [];
     loadFile = vi.fn(async (_path: string) => {
       const listened = this.webContents.eventNames();
@@ -37,6 +37,7 @@ function standInElectron() {
     });
     readonly options: Options;
     constructor(options: Options) {
+      super();
       this.options = options;
       windows.push(this);
     }
@@ -108,6 +109,22 @@ test("the window shows the page without Node", async () => {
     nodeIntegration: false,
   });
   expect(window?.loadFile).toHaveBeenCalledWith(join(uiFolder, "index.html"));
+});
+
+test.each([
+  ["a page that can't load stops the start", false],
+  ["closing the window while the page loads is no failure", true],
+])("%s", async (_, closed) => {
+  const { BrowserWindow } = electron.parts;
+  electron.parts.BrowserWindow = class extends BrowserWindow {
+    override loadFile = vi.fn(async () => {
+      if (closed) this.emit("close");
+      throw new Error("ERR_FAILED");
+    });
+  };
+  const started = start();
+  if (closed) await expect(started).resolves.toBeUndefined();
+  else await expect(started).rejects.toThrow("ERR_FAILED");
 });
 
 test("the page is loaded once every guard is set", async () => {

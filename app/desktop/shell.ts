@@ -40,7 +40,13 @@ export async function startShell(
   window.webContents.on("will-frame-navigate", (event) =>
     event.preventDefault(),
   );
-  await window.loadFile(page);
+  let closing = false;
+  window.once("close", () => {
+    closing = true;
+  });
+  await window.loadFile(page).catch((error: unknown) => {
+    if (!closing) throw error;
+  });
 }
 
 /** Leaves the page the app's own files, and no permission. */
