@@ -123,9 +123,9 @@ test("a process out of reach that holds the output can't outlast the limit", asy
 });
 
 test("a program ended by a signal names it", async () => {
-  await expect(sh("kill -SEGV $$")).rejects.toMatchObject({
+  await expect(sh("kill -TERM $$")).rejects.toMatchObject({
     category: "unavailable",
-    message: expect.stringContaining("SIGSEGV"),
+    message: expect.stringContaining("SIGTERM"),
   });
 });
 
