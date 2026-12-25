@@ -5,7 +5,11 @@ import { innermost, isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { pythonCopy, pythonInstalled } from "../libraries/python.ts";
 import type { InstalledFile } from "../libraries/reading.ts";
-import { type RustFile, rustInstalled, rustSource } from "../libraries/rust.ts";
+import {
+  notInLibraries,
+  rustInstalled,
+  rustSource,
+} from "../libraries/rust.ts";
 import { dependentsOf } from "../links.ts";
 import { lastLinksOf, packagesOf } from "../repository-links.ts";
 import { stubsIn } from "../servers/launch.ts";
@@ -221,7 +225,8 @@ async function libraryOf(
   find: (repository: LinkedRepository) => Promise<InstalledFile[]>;
 }> {
   if (document.language === "rust") {
-    const wanted = rustSource(repository, path) as RustFile;
+    const wanted = rustSource(repository, path);
+    if (!wanted) throw notInLibraries(repository, path);
     return {
       version: wanted.version,
       find: (each) => rustInstalled(each, wanted),

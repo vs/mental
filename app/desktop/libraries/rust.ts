@@ -130,7 +130,15 @@ export async function rustLibraryFile(
     return holds(sources, canonical) ? canonical : undefined;
   }
   if (!IN_LIBRARIES.test(path)) return undefined;
-  throw new Failure({
+  throw notInLibraries(repository, path);
+}
+
+/** Why a file that a library had can't be used: the libraries are others now. */
+export function notInLibraries(
+  repository: LinkedRepository,
+  path: string,
+): Failure {
+  return new Failure({
     category: "not-found",
     message: `${path} isn't a file that the libraries of ${repository.path} have now. Open the one you need from the list of them.`,
   });
@@ -157,7 +165,10 @@ export interface RustFile
   file: string;
 }
 
-/** The library that has a file which `rustLibraryFile` found. */
+/**
+ * The library that has a file which `rustLibraryFile` found, `null` once a
+ * newer list has replaced the one it was found in.
+ */
 export function rustSource(
   repository: LinkedRepository,
   path: string,

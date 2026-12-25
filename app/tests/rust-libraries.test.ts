@@ -32,6 +32,7 @@ import {
   rustInstalled,
   rustSource,
 } from "../desktop/libraries/rust.ts";
+import { factsAbout } from "../desktop/navigation/usage-facts.ts";
 import { linksOf } from "../desktop/repository-links.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Repository } from "../host/contract.ts";
@@ -663,6 +664,27 @@ test("a file is of the innermost crate around it, in whatever order Cargo names 
       expect(holderOf(registry(path))).toMatchObject({ name, file });
     }
   }
+});
+
+test("a file whose crate left the libraries while its usages were looked for says so", async () => {
+  await cargoLists(toolCrate("one"), { id: "one", at: registry("one") });
+  await libraries();
+  await cargoLists(toolCrate("two"), { id: "two", at: registry("two") });
+  await libraries();
+  const linked = stayingLinked(repository);
+  const path = join(registry("one"), "src/lib.rs");
+  const document = { path, language: "rust", text: "" } as const;
+  await expect(
+    factsAbout(
+      { repository: linked.id, path, document },
+      { repository: linked, around: [linked], caches: fixture.root },
+    ),
+  ).rejects.toEqual(
+    new Failure({
+      category: "not-found",
+      message: `${path} isn't a file that the libraries of ${fixture.tool} have now. Open the one you need from the list of them.`,
+    }),
+  );
 });
 
 test("a library's file is in each version that has it", async () => {
