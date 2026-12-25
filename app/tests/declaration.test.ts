@@ -205,10 +205,10 @@ test("opens what the server names last, though it names another file each time",
   expect(await ask()).toEqual([own(repository, "three.py")]);
 });
 
-describe("a file that is gone but that the server still names", () => {
-  const asksOf = async (server: StandInServer) =>
-    (await server.received()).filter(({ method }) => method === DEFINITION);
+const asksOf = async (server: StandInServer) =>
+  (await server.received()).filter(({ method }) => method === DEFINITION);
 
+describe("a file that is gone but that the server still names", () => {
   test.each([0, 1, 2, 5])(
     "is told once, and asked for again: %i more times it is named",
     async (more) => {
@@ -263,6 +263,27 @@ describe("a file that is gone but that the server still names", () => {
     await pause(300);
     expect((await asksOf(server)).length).toBeLessThanOrEqual(length + 1);
   });
+});
+
+test("a file that was gone is where it is declared once it is back", async () => {
+  const path = join(fixture.shared, "back.py");
+  const { ask, server, linked } = await openStandIn(answers([location(path)]));
+  const found = ask();
+  await expect
+    .poll(async () => (await asksOf(server)).length)
+    .toBeGreaterThan(2);
+  await writeFile(path, "class Client: ...\n");
+  expect(await found).toEqual([own(linked, "back.py")]);
+  const received = await server.received();
+  const opened = received.findIndex(
+    ({ method, params }) =>
+      method === "textDocument/didOpen" &&
+      JSON.stringify(params).includes("back.py"),
+  );
+  expect(opened).toBeGreaterThan(0);
+  expect(received.slice(opened).map(({ method }) => method)).toContain(
+    DEFINITION,
+  );
 });
 
 describe("a copy that can't be matched in time or at all", () => {

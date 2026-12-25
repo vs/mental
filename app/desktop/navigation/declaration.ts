@@ -67,10 +67,9 @@ export function declarationsAt(
     const around = await app.store.repositoriesAround(place.repository);
     return async (server, repository) => {
       const surroundings = { repository, around, caches: app.caches };
-      const declared = await answerWithin(answerMs, serverIsSlow, (signal) => {
-        const ask = askerOf(server, definition, goneMs, signal);
-        return declaredAt(server, document, ask, surroundings);
-      });
+      const declared = await answerWithin(answerMs, serverIsSlow, () =>
+        declaredAt(server, document, { definition, goneMs }, surroundings),
+      );
       return withOriginals(server, declared, surroundings, matchMs);
     };
   });
@@ -78,67 +77,70 @@ export function declarationsAt(
 
 /**
  * Asks until each file that the server names is open in it: only then does it
- * count the columns in them as the page does, and know what is there now.
+ * count the columns in them as the page does, and know what is there now. It is
+ * asked again too while it names a file that is gone: rust-analyzer can answer
+ * from before it was told.
  */
 async function declaredAt(
   server: Conversation,
   asked: Document,
-  ask: ReturnType<typeof askerOf>,
+  { definition, goneMs }: { definition: Question<Location[]>; goneMs: number },
   surroundings: Surroundings,
 ): Promise<Answer> {
   const files = new Map<string, OpenedFile | Failure>();
+  const read = (uri: string) => openedAt(uri, asked.language, surroundings);
   server.open(asked);
-  for (let round = 1; ; round += 1) {
-    const answer = await ask((uri) => isMissing(files.get(uri)));
-    const seen = files.size;
-    const answers = [];
-    for (const { uri, range } of answer) {
-      const file =
-        files.get(uri) ?? (await opened(server, uri, asked, surroundings));
-      files.set(uri, file);
-      answers.push({ file, position: range.start });
+  let end: number | undefined;
+  for (let round = 1; ; ) {
+    const answer = await server.ask(definition);
+    const news = await readNews(server, answer, files, read);
+    if (news.isStale) {
+      end ??= performance.now() + goneMs;
+      if (performance.now() < end) {
+        await pause(ASK_AGAIN_MS);
+        continue;
+      }
     }
-    if (files.size === seen || round === MOST_ROUNDS) return openable(answers);
+    if (!news.isAny || round === MOST_ROUNDS) {
+      return openable(
+        answer.map(({ uri, range }) => ({
+          file: files.get(uri) as OpenedFile | Failure,
+          position: range.start,
+        })),
+      );
+    }
+    round += 1;
   }
 }
 
 /**
- * Asks where the declaration is, and again while the server names a file that is
- * gone: rust-analyzer can answer from before it was told.
+ * Opens the files of an answer that aren't open yet, and tells the server once
+ * of each that is gone. An answer that names one after that is stale.
  */
-function askerOf(
+async function readNews(
   server: Conversation,
-  definition: Question<Location[]>,
-  goneMs: number,
-  signal: AbortSignal,
-) {
-  let end: number | undefined;
-  return async (isGone: (uri: string) => boolean): Promise<Location[]> => {
-    for (;;) {
-      const answer = await server.ask(definition);
-      if (!answer.some(({ uri }) => isGone(uri))) return answer;
-      end ??= performance.now() + goneMs;
-      if (performance.now() >= end) return answer;
-      await pause(ASK_AGAIN_MS, undefined, { signal });
+  answer: Location[],
+  files: Map<string, OpenedFile | Failure>,
+  read: (uri: string) => Promise<OpenedFile | Failure>,
+): Promise<{ isAny: boolean; isStale: boolean }> {
+  const news = { isAny: false, isStale: false };
+  for (const uri of new Set(answer.map(({ uri }) => uri))) {
+    const before = files.get(uri);
+    if (before && !isMissing(before)) continue;
+    const file = await read(uri);
+    files.set(uri, file);
+    if (before && isMissing(file)) news.isStale = true;
+    else {
+      news.isAny = true;
+      if (!(file instanceof Failure)) server.open(file.document);
+      else if (isMissing(file)) server.tellGone(fileURLToPath(uri));
     }
-  };
+  }
+  return news;
 }
 
-const isMissing = (file: OpenedFile | Failure | undefined) =>
+const isMissing = (file: OpenedFile | Failure) =>
   file instanceof Failure && file.category === "not-found";
-
-/** A declaration's file, open in the server too, or why it can't be. */
-async function opened(
-  server: Conversation,
-  uri: string,
-  { language }: Document,
-  surroundings: Surroundings,
-): Promise<OpenedFile | Failure> {
-  const file = await openedAt(uri, language, surroundings);
-  if (!(file instanceof Failure)) server.open(file.document);
-  else if (isMissing(file)) server.tellGone(fileURLToPath(uri));
-  return file;
-}
 
 /** The declarations the page can open. Throws why not, if there are only others. */
 function openable(
