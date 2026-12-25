@@ -125,6 +125,32 @@ test("the workspace that is open isn't opened again", async () => {
   expect(asked).toEqual([]);
 });
 
+test("a workspace chosen during another request waits until it can be opened", async () => {
+  const opened = Promise.withResolvers<void>();
+  const { asked } = showApp([services, tools], {
+    "workspace.manage": async () => {
+      await opened.promise;
+      return { ok: true, value: undefined };
+    },
+  });
+  await mark.click();
+  await button("Workspace: Services").click();
+  for (const each of [item("Tools"), manage]) {
+    await expect.element(each).toBeDisabled();
+    each.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(each).toHaveFocus();
+  }
+  opened.resolve();
+  await expect.element(item("Tools")).toBeEnabled();
+  await item("Tools").click();
+  await expect.element(menu).not.toBeInTheDocument();
+  expect(asked).toEqual([
+    ["workspace.manage", { repository: missingSvcLive.id }],
+    ["workspace.switch", { workspace: tools.id }],
+  ]);
+});
+
 test("the switcher opens Manage Workspaces", async () => {
   const { asked } = showApp([services]);
   await button("Workspace: Services").click();

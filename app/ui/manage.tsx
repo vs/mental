@@ -175,6 +175,7 @@ function WorkspaceDetails(props: {
     <>
       <WorkspaceHeader
         workspace={workspace}
+        busy={props.busy}
         folderWanted={repositories.some(({ id }) => id === props.folder)}
         headingRef={heading}
         ask={ask}
@@ -221,6 +222,7 @@ function WorkspaceDetails(props: {
 
 function WorkspaceHeader(props: {
   workspace: Workspace;
+  busy: boolean;
   folderWanted: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
   ask: Ask;
@@ -274,6 +276,7 @@ function WorkspaceHeader(props: {
       <ConfirmRemoval
         dialogRef={removal}
         name={workspace.name}
+        busy={props.busy}
         onRemove={() => ask("workspace.remove", { workspace: workspace.id })}
       />
     </header>
@@ -283,8 +286,14 @@ function WorkspaceHeader(props: {
 function ConfirmRemoval(props: {
   dialogRef: RefObject<HTMLDialogElement | null>;
   name: string;
+  busy: boolean;
   onRemove: () => void;
 }) {
+  const { busy, onRemove } = props;
+  function submit(event: SubmitEvent) {
+    if (busy) event.preventDefault();
+    else onRemove();
+  }
   return (
     <dialog
       className="removal"
@@ -297,11 +306,11 @@ function ConfirmRemoval(props: {
         The app forgets this workspace. Its folders stay where they are, and no
         file in them is changed.
       </p>
-      <form method="dialog" onSubmit={props.onRemove}>
+      <form method="dialog" onSubmit={submit}>
         <button type="button" onClick={() => props.dialogRef.current?.close()}>
           Cancel
         </button>
-        <button type="submit" className="primary">
+        <button type="submit" className="primary" aria-disabled={busy}>
           Remove
         </button>
       </form>

@@ -1,6 +1,7 @@
 import { Check, ChevronsUpDown, Settings } from "lucide-react";
 import {
   type KeyboardEvent,
+  type MouseEvent,
   type ToggleEvent,
   useId,
   useLayoutEffect,
@@ -12,6 +13,8 @@ import { folderCount } from "./workspaces.tsx";
 interface SwitcherProps {
   workspaces: Workspace[];
   shown: Workspace;
+  /** Nothing chosen would be sent now. */
+  busy: boolean;
   onOpen: (workspace: string) => void;
   onManage: () => void;
 }
@@ -37,7 +40,7 @@ export function Switcher(props: SwitcherProps) {
 }
 
 function SwitcherMenu(props: SwitcherProps & { id: string }) {
-  const { id, workspaces, shown, onOpen, onManage } = props;
+  const { id, workspaces, shown, busy, onOpen, onManage } = props;
   const menu = useRef<HTMLDivElement>(null);
   const hides = {
     type: "button",
@@ -45,7 +48,12 @@ function SwitcherMenu(props: SwitcherProps & { id: string }) {
     tabIndex: -1,
     popoverTarget: id,
     popoverTargetAction: "hide",
+    "aria-disabled": busy,
   } as const;
+  const choice = (choose: () => void) => (event: MouseEvent) => {
+    if (busy) event.preventDefault();
+    else choose();
+  };
 
   // A hidden sidebar hides an open menu, which would come back with it.
   useLayoutEffect(() => {
@@ -70,7 +78,7 @@ function SwitcherMenu(props: SwitcherProps & { id: string }) {
           {...hides}
           role="menuitemradio"
           aria-checked={each === shown}
-          onClick={() => each !== shown && onOpen(each.id)}
+          onClick={choice(() => each !== shown && onOpen(each.id))}
         >
           <Check size={15} />
           <span>{each.name}</span>
@@ -78,7 +86,7 @@ function SwitcherMenu(props: SwitcherProps & { id: string }) {
         </button>
       ))}
       <hr />
-      <button {...hides} role="menuitem" onClick={onManage}>
+      <button {...hides} role="menuitem" onClick={choice(onManage)}>
         <Settings size={15} />
         <span>Manage workspaces…</span>
       </button>

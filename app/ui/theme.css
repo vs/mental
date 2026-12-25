@@ -82,6 +82,10 @@ button:hover {
   background: var(--chosen);
 }
 
+button[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
 input {
   border: 1px solid var(--line);
   background: var(--page);

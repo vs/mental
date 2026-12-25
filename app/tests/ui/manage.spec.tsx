@@ -487,6 +487,32 @@ test("a removal is sent only once it's confirmed", async () => {
   expect(asked).toEqual([]);
 });
 
+test("a removal confirmed during another request waits until it can be sent", async () => {
+  const picked = Promise.withResolvers<void>();
+  const { asked } = showManage([services], {
+    "workspace.link": async () => {
+      await picked.promise;
+      return { ok: true, value: null };
+    },
+  });
+  await button("Choose a folder to link").click();
+  await button("Remove workspace").click();
+  const remove = confirmation.getByRole("button", { name: "Remove" });
+  await expect.element(remove).toBeDisabled();
+  (remove.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(remove).toHaveFocus();
+  picked.resolve();
+  await expect.element(remove).toBeEnabled();
+  await expect.element(remove).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(confirmation).not.toBeInTheDocument();
+  expect(asked).toEqual([
+    ["workspace.link", { workspace: services.id }],
+    ["workspace.remove", { workspace: services.id }],
+  ]);
+});
+
 test("a removal that fails says why and keeps the workspace", async () => {
   showManage([services], {
     "workspace.remove": () => ({ ok: false, error: unread }),

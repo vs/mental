@@ -43,6 +43,7 @@ export function App({ host }: { host: Host }) {
             <Switcher
               workspaces={found}
               shown={workspace}
+              busy={busy}
               onOpen={(id) => ask("workspace.switch", { workspace: id })}
               onManage={manage}
             />
