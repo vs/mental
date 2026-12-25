@@ -16,31 +16,35 @@ import { isShortcut, revealActive, useKeptPlace } from "./rows-in-sight.ts";
 
 const ROW_PITCH = 30;
 
-export interface PickerItem {
+export interface PickerItem<Value> {
   key: string;
+  /** What choosing it gives. */
+  value: Value;
   /** What a screen reader says for it. */
   spoken: string;
   shown: ReactNode;
 }
 
 /** The best first. */
-interface PickerItems {
+interface PickerItems<Value> {
   /** Where another one is typed by now, these stay until its own are there. */
   query: string;
-  items: PickerItem[];
+  items: PickerItem<Value>[];
+  /** The item that the arrows reached stays without being listed, unless gone. */
+  isGone: (value: Value) => boolean;
 }
 
-interface PickerProps {
+interface PickerProps<Value> {
   label: string;
   placeholder: string;
   query: string;
   onQuery: (query: string) => void;
-  found: PickerItems;
+  found: PickerItems<Value>;
   /** Whether better items can still come. */
   isBusy: boolean;
   status: string;
   /** The picker is closed by then. */
-  onChoose: (key: string) => void;
+  onChoose: (value: Value) => void;
   onClose: () => void;
   /** What takes the focus if what had it before is gone. */
   focusAfterwards: RefObject<HTMLElement | null>[];
@@ -49,7 +53,7 @@ interface PickerProps {
 }
 
 /** A query over a list to choose one thing from, above the rest of the page. */
-export function Picker(props: PickerProps) {
+export function Picker<Value>(props: PickerProps<Value>) {
   const { label, query, found, isBusy } = props;
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -101,16 +105,16 @@ export function Picker(props: PickerProps) {
 }
 
 /** What typing, the arrows, Enter and a click do. */
-function usePicking(props: PickerProps, close: () => void) {
+function usePicking<Value>(props: PickerProps<Value>, close: () => void) {
   const { query, onQuery, found, isBusy, onChoose } = props;
   const list = useRef<HTMLDivElement>(null);
   const { items, active, isReached, reach } = useReached(found);
   const isNewest = found.query === query;
 
-  function choose(item: PickerItem | undefined) {
+  function choose(item: PickerItem<Value> | undefined) {
     if (!item) return;
     close();
-    onChoose(item.key);
+    onChoose(item.value);
   }
   const wish = useWishForFirst(!isBusy && isNewest, () => choose(items[0]));
 
@@ -157,9 +161,14 @@ function useModal(
 }
 
 /** The item that the arrows reached, or the first. */
-function useReached({ query, items: found }: PickerItems) {
-  const [held, setHeld] = useState<{ query: string; item: PickerItem }>();
-  const reached = held?.query === query ? held.item : undefined;
+function useReached<Value>(newest: PickerItems<Value>) {
+  const { query, items: found, isGone } = newest;
+  const [held, setHeld] = useState<{
+    query: string;
+    item: PickerItem<Value>;
+  }>();
+  const isKept = held?.query === query && !isGone(held.item.value);
+  const reached = isKept ? held.item : undefined;
   const items = useMemo(() => {
     const isListed = found.some(({ key }) => key === reached?.key);
     return reached && !isListed ? [...found, reached] : found;
@@ -194,7 +203,7 @@ function PickerList(props: {
   id: string;
   label: string;
   isBusy: boolean;
-  items: PickerItem[];
+  items: PickerItem<unknown>[];
   active: number;
   isReached: boolean;
 }) {
@@ -233,7 +242,7 @@ function PickerList(props: {
 function PickerRow(props: {
   id: string;
   index: number;
-  item: PickerItem;
+  item: PickerItem<unknown>;
   isActive: boolean;
 }) {
   const { id, index, item, isActive } = props;

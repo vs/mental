@@ -215,8 +215,6 @@ export function NameSearch(props: {
     () => results.map((found) => itemOf(found, labels)),
     [results, labels],
   );
-  const open = (key: string) =>
-    onOpen(results.find((each) => keyOf(each) === key) as NamedPlace);
 
   function manage() {
     onClose();
@@ -229,10 +227,14 @@ export function NameSearch(props: {
       placeholder={`Search ${what} by name`}
       query={names.query}
       onQuery={names.setQuery}
-      found={{ query: heard.query, items }}
+      found={{
+        query: heard.query,
+        items,
+        isGone: ({ place }) => !labels.has(place.repository),
+      }}
       isBusy={isBusy}
       status={names.status}
-      onChoose={open}
+      onChoose={onOpen}
       onClose={onClose}
       focusAfterwards={props.focusAfterwards}
     >
@@ -331,10 +333,7 @@ function Missed(props: {
   );
 }
 
-const keyOf = ({ place }: NamedPlace) =>
-  `${tabId(place)}:${place.line}:${place.column}`;
-
-function itemOf(found: NamedPlace, labels: Labels): PickerItem {
+function itemOf(found: NamedPlace, labels: Labels): PickerItem<NamedPlace> {
   const { place, symbol } = found;
   const { path } = place;
   const line = place.line + 1;
@@ -347,7 +346,8 @@ function itemOf(found: NamedPlace, labels: Labels): PickerItem {
     ? [name, kind, repository, `${path} line ${line}`]
     : [name, repository, path];
   return {
-    key: keyOf(found),
+    key: `${tabId(place)}:${place.line}:${place.column}`,
+    value: found,
     spoken: spoken.join(", "),
     shown: (
       <>

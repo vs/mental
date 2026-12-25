@@ -365,6 +365,37 @@ test("the reader's place in the list is kept while other results come, and is ne
   await expect.poll(activeOption).toBe("a4, shared, a4");
 });
 
+test("a row that the reader reached opens even if better ones took its place", async () => {
+  const { host, search: asked } = await search("a");
+  tell(host, asked, { results: some("a1", "client.py"), waiting: [base.id] });
+  await expect.element(options).toHaveLength(2);
+  await press("{ArrowDown}");
+  tell(host, asked, { results: some("a1", "a2") });
+  await expect.element(options).toHaveLength(3);
+  expect(activeOption()).toBe("client.py, shared, client.py");
+  await press("{Enter}");
+  await expect.element(picker).not.toBeInTheDocument();
+  await expect.element(shownTab).toHaveAccessibleName("client.py");
+});
+
+test("a row that the reader reached is gone once its repository is unlinked", async () => {
+  let list = [linked];
+  const { host, search: asked } = await search("a", {
+    answers: { "workspace.list": () => workspaceList(list) },
+  });
+  const inBase = file("b.rs", base);
+  tell(host, asked, { results: [file("a1"), inBase], waiting: [base.id] });
+  await expect.element(options).toHaveLength(2);
+  await press("{ArrowDown}");
+  tell(host, asked, { results: some("a1", "a2") });
+  await expect.element(options).toHaveLength(3);
+  expect(activeOption()).toBe("b.rs, base, b.rs");
+  list = [{ ...linked, repositories: [shared] }];
+  host.tell("workspace.changed", { unlinked: [base.id], located: [] });
+  await expect.element(options).toHaveLength(2);
+  expect(activeOption()).toBe("a1, shared, a1");
+});
+
 test("the reader's place in the list stays as it is while an input method composes a word", async () => {
   await findTwo();
   const compose = (key: string) =>
