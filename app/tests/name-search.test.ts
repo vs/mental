@@ -17,10 +17,10 @@ import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { listFiles } from "../desktop/files/tree.ts";
 import { FileNames } from "../desktop/navigation/file-names.ts";
 import { NameSearches } from "../desktop/navigation/name-searches.ts";
-import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { MOST_NAMES } from "../host/contract.ts";
 import { heardNames, inShort } from "./support/heard-names.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { linkFolders } from "./support/linked-folders.ts";
 import type { ServerPlan } from "./support/servers.ts";
 import { standInPool } from "./support/stand-in-pool.ts";
 
@@ -66,13 +66,12 @@ async function openSearch(
     trusted = [],
   }: Options = {},
 ) {
-  const store = new WorkspaceStore(join(root, "data"));
-  const { id: workspace } = await store.create("Tools");
-  const names = new Map<string, string>();
-  for (const folder of folders) {
-    const { id } = await store.link(workspace, join(root, folder));
-    if (trusted.includes(folder)) await store.trust(id, join(root, folder));
-    names.set(id, basename(folder));
+  const { store, workspace, nameOf, idOf } = await linkFolders(
+    root,
+    folders.map((folder) => join(root, folder)),
+  );
+  for (const folder of trusted) {
+    await store.trust(idOf(basename(folder)), join(root, folder));
   }
   const { pool, caches, ...servers } = await standInPool(root, plans, {
     mostRunning: { python: mostRunning, rust: mostRunning },
@@ -86,9 +85,6 @@ async function openSearch(
     limits,
   );
   onTestFinished(() => searches.stop());
-  const nameOf = (id: string) => names.get(id) as string;
-  const idOf = (name: string) =>
-    [...names].find(([, each]) => each === name)?.[0] as string;
 
   const begin = async (what: "files" | "symbols", query: string) => {
     const search = randomUUID();

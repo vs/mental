@@ -320,10 +320,14 @@ describe("Enter before the results are there", () => {
 
 const some = (...names: string[]) => names.map((name) => file(name));
 
-test("the reader's place in the list moves by the arrows, between the first and the last", async () => {
+async function findTwo() {
   const { host, search: asked } = await search("a");
   tell(host, asked, { results: some("a1", "a2") });
   await expect.element(options).toHaveLength(2);
+}
+
+test("the reader's place in the list moves by the arrows, between the first and the last", async () => {
+  await findTwo();
   const goes = async (keys: string, name: string) => {
     await press(keys);
     expect(activeOption()).toBe(`${name}, shared, ${name}`);
@@ -362,9 +366,7 @@ test("the reader's place in the list is kept while other results come, and is ne
 });
 
 test("the reader's place in the list stays as it is while an input method composes a word", async () => {
-  const { host, search: asked } = await search("a");
-  tell(host, asked, { results: some("a1", "a2") });
-  await expect.element(options).toHaveLength(2);
+  await findTwo();
   const compose = (key: string) =>
     field.element().dispatchEvent(
       new KeyboardEvent("keydown", {

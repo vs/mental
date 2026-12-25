@@ -9,7 +9,7 @@ import {
   truncate,
   writeFile,
 } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
@@ -19,10 +19,11 @@ import {
 } from "../desktop/navigation/usage-searches.ts";
 import { linksOf } from "../desktop/repository-links.ts";
 import { stubsIn } from "../desktop/servers/launch.ts";
-import { WorkspaceStore } from "../desktop/workspaces.ts";
+import type { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Place } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { heardUsages, shortly } from "./support/heard-usages.ts";
+import { linkFolders } from "./support/linked-folders.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import type { ServerPlan } from "./support/servers.ts";
 import { standInPool } from "./support/stand-in-pool.ts";
@@ -126,12 +127,7 @@ async function openSearch(
   }: SearchLimits & { folders?: string[]; diskMs?: number } = {},
 ) {
   const { root } = fixture;
-  const store = new WorkspaceStore(join(root, "data"));
-  const { id: workspace } = await store.create("Tools");
-  const names = new Map<string, string>();
-  for (const folder of folders) {
-    names.set((await store.link(workspace, folder)).id, basename(folder));
-  }
+  const { store, workspace, nameOf, idOf } = await linkFolders(root, folders);
   const { pool, caches, got, received, starts } = await standInPool(
     root,
     plans,
@@ -145,9 +141,6 @@ async function openSearch(
   };
   const searches = new UsageSearches(app, heard.hear, limits);
   onTestFinished(() => searches.stop());
-  const nameOf = (id: string) => names.get(id) as string;
-  const idOf = (name: string) =>
-    [...names].find(([, each]) => each === name)?.[0] as string;
   const place = {
     repository: idOf("shared"),
     path: "src/shared/client.py",

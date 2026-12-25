@@ -314,10 +314,17 @@ const usagesInCopy = [
   "svc-copy main.py:2:9 client = [Client]() (matched by name)",
 ];
 
-test("F6 finds usages", async () => {
+/** Every repository is linked, with no file open and no server running. */
+async function openAll() {
   const { shared, svcLive, svcCopy, base, tool } = fixture;
   const app = await openApp([shared, svcLive, svcCopy, base, tool]);
   expect(app.servers()).toEqual([]);
+  return app;
+}
+
+test("F6 finds usages", async () => {
+  const { shared, svcLive, svcCopy, tool } = fixture;
+  const app = await openAll();
   const all = [...usagesInShared, ...usagesInLive, ...usagesInCopy].sort();
   const declared = await app.usages(shared, "src/shared/client.py", "Client:");
   assert(declared.ok);
@@ -695,9 +702,7 @@ test("usages in Rust's library name a repository whose toolchain hasn't its sour
 });
 
 test("F8 searches by name", async () => {
-  const { shared, svcLive, svcCopy, base, tool } = fixture;
-  const app = await openApp([shared, svcLive, svcCopy, base, tool]);
-  expect(app.servers()).toEqual([]);
+  const app = await openAll();
   expect(await app.named("files", "client.py")).toEqual({
     results: ["shared src/shared/client.py"],
     more: 0,
