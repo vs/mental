@@ -8,6 +8,7 @@ import {
   leave,
   noHistory,
   type Spot,
+  update,
   visit,
 } from "../ui/state/history.ts";
 
@@ -90,6 +91,21 @@ test("a file opened without a jump is left between the places around it", () => 
   expect(visit(history, d, a).spots).toEqual([a, b, d, a]);
 });
 
+test("a place is kept as it is left without back or forward", () => {
+  const history = back(jumps(a, b, c));
+  const left = spot("b.py", 70, 900);
+  expect(update(history, left)).toEqual({ spots: [a, left, c], at: 1 });
+});
+
+test.each([
+  ["another file", jumps(a, b), c],
+  ["the file of an older place", jumps(a, b), spot("a.py", 9)],
+  ["nothing", jumps(a, b), undefined],
+  ["a file before any jump", noHistory, a],
+])("leaving %s changes no place", (_, history, left) => {
+  expect(update(history, left)).toBe(history);
+});
+
 test("nothing is left while nothing is shown", () => {
   const history = jumps(a, b);
   expect(leave(history, undefined)).toBe(history);
@@ -142,6 +158,11 @@ const anyStep: fc.Arbitrary<Step> = fc.oneof(
     (now): Step =>
       (history) =>
         leave(history, now),
+  ),
+  fc.option(anySpot, { nil: undefined }).map(
+    (now): Step =>
+      (history) =>
+        update(history, now),
   ),
   fc.constantFrom("a", "b").map(
     (gone): Step =>

@@ -8,6 +8,7 @@ import {
   leave,
   noHistory,
   type Spot,
+  update,
   visit,
 } from "./state/history.ts";
 
@@ -15,7 +16,7 @@ import {
 export function useVisits(shown: {
   workspace: string;
   isLinked: (place: Place) => boolean;
-  /** Where the user is; not known of a tab that holds no source. */
+  /** Where the user is; nowhere while no tab is open. */
   here: () => Spot | undefined;
   open: (spot: Spot) => void;
 }) {
@@ -46,6 +47,10 @@ export function useVisits(shown: {
     goBack: () => move(back),
     goForward: () => move(forward),
     visit: (spot: Spot) => arrive(visit(history, here(), spot), spot),
+    /** For a file that is left by other ways than these. */
+    leaveFile(): void {
+      setHistoryOf(new Map(historyOf).set(workspace, update(history, here())));
+    },
     dropPlaces(isKept: (place: Place) => boolean): void {
       setHistoryOf(
         (held) =>

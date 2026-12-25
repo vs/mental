@@ -43,10 +43,16 @@ export function leave(history: History, now: Spot | undefined): History {
   const { spots, at } = history;
   const current = spots[at];
   if (!current) return { spots: [now], at: 0 };
-  if (isSameFile(current.place, now.place)) {
-    return { spots: spots.with(at, now), at };
-  }
+  if (isSameFile(current.place, now.place)) return update(history, now);
   return latest(spots.toSpliced(at + 1, 0, now), at + 1);
+}
+
+/** Keeps where the user is now, if it is the file of the current place. */
+export function update(history: History, now: Spot | undefined): History {
+  const { spots, at } = history;
+  const current = spots[at];
+  const isCurrent = current && now && isSameFile(current.place, now.place);
+  return isCurrent ? { spots: spots.with(at, now), at } : history;
 }
 
 export function back({ spots, at }: History): History {

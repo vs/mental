@@ -230,7 +230,7 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     next.tabs.filter(({ id }) => !wereOpen.has(id)).forEach(held.read);
   }
 
-  const { dropPlaces, ...visits } = useVisits({
+  const { dropPlaces, leaveFile, ...visits } = useVisits({
     workspace,
     isLinked,
     here: () => selected && held.spotOf(selected),
@@ -240,14 +240,19 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     },
   });
 
+  function choose(next: TabsState): void {
+    leaveFile();
+    setTabs(next);
+  }
+
   return {
     ...held,
     ...visits,
     tabs,
     selected,
-    openTemporary: (file: OpenFile) => setTabs(openTemporary(tabs, file)),
-    openLasting: (file: OpenFile) => setTabs(openLasting(tabs, file)),
-    close: ({ id }: { id: string }) => setTabs(closeTab(tabs, id)),
+    openTemporary: (file: OpenFile) => choose(openTemporary(tabs, file)),
+    openLasting: (file: OpenFile) => choose(openLasting(tabs, file)),
+    close: ({ id }: { id: string }) => choose(closeTab(tabs, id)),
     /** Their paths start at the folder that the repository had. */
     closeLibraryFiles(repository: string): void {
       const isKept = (file: OpenFile) =>

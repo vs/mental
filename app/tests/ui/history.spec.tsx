@@ -264,6 +264,66 @@ test("back opens a tab again that was closed", async () => {
   await expectCursorAt(5);
 });
 
+/** Jumps to line 150 of `b.py`, and reads on to line 300. */
+async function readOn() {
+  await showJumps({ "a.py:5": found(direct("b.py", 150)) });
+  await row("d.py").dblClick();
+  await row("a.py").dblClick();
+  await expect.element(source("a.py")).toBeVisible();
+  await pressName(5);
+  await expectCursorAt(150);
+  await scrollToLine(300);
+  await clickInPlace("line_305 = 305");
+  await expectCursorAt(305);
+  return scroller().scrollTop;
+}
+
+async function expectLeftAt(scrollTop: number) {
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  expect(scroller().scrollTop).toBe(scrollTop);
+  await expectCursorAt(305);
+  expect(scroller().scrollTop).toBe(scrollTop);
+}
+
+test.each<[string, () => Promise<void>]>([
+  ["the sidebar", () => row("c.py").click()],
+  ["the sidebar, for good", () => row("c.py").dblClick()],
+  ["another tab", () => tab("d.py").click()],
+  ["closing its tab", () => button("Close b.py").click()],
+])("a place left by %s is found again as it was", async (_, leaveIt) => {
+  const scrollTop = await readOn();
+  await leaveIt();
+  await expect.element(shownTab).not.toHaveAccessibleName("b.py");
+  await goBack.click();
+  await expectLeftAt(scrollTop);
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+});
+
+test("a place left is found again also while its tab stays open", async () => {
+  const scrollTop = await readOn();
+  await tab("b.py").dblClick();
+  await row("c.py").click();
+  await expect.element(source("c.py")).toBeVisible();
+  await expect.element(tab("b.py")).toBeVisible();
+  await goBack.click();
+  await expectLeftAt(scrollTop);
+});
+
+test("leaving another file keeps the place of the last jump", async () => {
+  await readOn();
+  await row("c.py").click();
+  await expect.element(source("c.py")).toBeVisible();
+  await scrollToLine(40);
+  await tab("d.py").click();
+  await expect.element(source("d.py")).toBeVisible();
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await expectCursorAt(305);
+  await goForward.click();
+  await expect.element(shownTab).toHaveAccessibleName("d.py");
+});
+
 test("a file chosen in the sidebar is no jump, and back and forward pass it", async () => {
   await showJumps({
     "a.py:5": found(direct("b.py", 150)),
