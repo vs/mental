@@ -11,7 +11,11 @@ import { ServerPool } from "../desktop/servers/pool.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
-import { type ServerPlan, standInServer } from "./support/servers.ts";
+import {
+  type ServerPlan,
+  type StandInServer,
+  standInServer,
+} from "./support/servers.ts";
 import { silentFolders } from "./support/silent-folders.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -45,6 +49,7 @@ interface Limits {
   diskMs?: number;
   answerMs?: number;
   matchMs?: number;
+  goneMs?: number;
 }
 
 /** Asks from the use of `Client` in `svc-copy`, of a server with these plans. */
@@ -137,6 +142,7 @@ describe("a server's answer", () => {
   ])("whose address %s is an error that names it", async (_, uri, named) => {
     const { ask } = await openStandIn(
       answers([{ uri: uri(), range: at(0, 0) }]),
+      { goneMs: 0 },
     );
     await expect(ask()).rejects.toThrow(named);
   });
@@ -199,18 +205,64 @@ test("opens what the server names last, though it names another file each time",
   expect(await ask()).toEqual([own(repository, "three.py")]);
 });
 
-test("tells the server of a file that is gone, and asks again", async () => {
-  const gone = join(fixture.shared, "gone.py");
-  const { ask, server } = await openStandIn(answers([location(gone)]));
-  await expect(ask()).rejects.toThrow("is gone");
-  const received = await server.received();
-  const told = received.filter(({ method }) => method?.endsWith("Files"));
-  expect(told[0]?.params).toEqual({
-    changes: [{ uri: pathToFileURL(gone).href, type: 3 }],
+describe("a file that is gone but that the server still names", () => {
+  const asksOf = async (server: StandInServer) =>
+    (await server.received()).filter(({ method }) => method === DEFINITION);
+
+  test.each([0, 1, 2, 5])(
+    "is told once, and asked for again: %i more times it is named",
+    async (more) => {
+      const gone = location(join(fixture.shared, "gone.py"));
+      const { ask, server } = await openStandIn([
+        {
+          answersInTurn: {
+            [DEFINITION]: [...Array(1 + more).fill([gone]), []],
+          },
+        },
+      ]);
+      expect(await ask()).toEqual([]);
+      expect(await asksOf(server)).toHaveLength(2 + more);
+      const told = (await server.received()).filter(({ method }) =>
+        method?.endsWith("Files"),
+      );
+      expect(told.map(({ params }) => params)).toEqual([
+        { changes: [{ uri: gone.uri, type: 3 }] },
+      ]);
+    },
+  );
+
+  test("leaves as many rounds for the files that it names then", async () => {
+    const { shared, svcCopy } = fixture;
+    const gone = location(join(shared, "gone.py"));
+    const main = location(join(svcCopy, "main.py"));
+    const turns = [[gone], [gone], [gone], [gone], [location(copy)], [main]];
+    const { ask, repository } = await openStandIn([
+      { answersInTurn: { [DEFINITION]: turns } },
+    ]);
+    expect(await ask()).toEqual([own(repository)]);
   });
-  expect(
-    received.filter(({ method }) => method === DEFINITION).length,
-  ).toBeGreaterThan(1);
+
+  test("is an error once the time for it is over", async () => {
+    const gone = location(join(fixture.shared, "gone.py"));
+    const { ask, server } = await openStandIn(answers([gone]), {
+      goneMs: 300,
+    });
+    await expect(ask()).rejects.toThrow("is gone");
+    const { length } = await asksOf(server);
+    expect(length).toBeGreaterThan(2);
+    expect(length).toBeLessThanOrEqual(8);
+  });
+
+  test("isn't asked for any more once the jump's own time is over", async () => {
+    const gone = location(join(fixture.shared, "gone.py"));
+    const { ask, server } = await openStandIn(answers([gone]), {
+      answerMs: 400,
+    });
+    await expect(ask()).rejects.toThrow("within 0.4 s");
+    const { length } = await asksOf(server);
+    await pause(300);
+    expect((await asksOf(server)).length).toBeLessThanOrEqual(length + 1);
+  });
 });
 
 describe("a copy that can't be matched in time or at all", () => {

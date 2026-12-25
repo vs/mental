@@ -1,3 +1,4 @@
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Found, Place } from "../../host/contract.ts";
 import { asFailure, Failure } from "../failure.ts";
@@ -21,10 +22,15 @@ interface Limits {
   /** A jump has 10 s in all, once its server is ready. */
   answerMs?: number;
   matchMs?: number;
+  /** How long a server may still name a file that it was told is gone. */
+  goneMs?: number;
 }
 
 /** How often the declaration is asked for again, once more files are open. */
 const MOST_ROUNDS = 3;
+
+/** Between two questions while the server still names a file that is gone. */
+const ASK_AGAIN_MS = 50;
 
 /** A declaration's file and the start of its name there. */
 interface Declared {
@@ -43,7 +49,12 @@ interface Answer {
  * linked repository is looked for there, by its module and qualified name.
  */
 export function declarationsAt(
-  { answerMs = 7_000, matchMs = 3_000, ...app }: Navigation & Limits,
+  {
+    answerMs = 7_000,
+    matchMs = 3_000,
+    goneMs = 3_000,
+    ...app
+  }: Navigation & Limits,
   place: Place,
 ): Promise<Found[]> {
   return converseAbout(app, place, async ({ document, position }) => {
@@ -56,9 +67,10 @@ export function declarationsAt(
     const around = await app.store.repositoriesAround(place.repository);
     return async (server, repository) => {
       const surroundings = { repository, around, caches: app.caches };
-      const declared = await answerWithin(answerMs, serverIsSlow, () =>
-        declaredAt(server, document, definition, surroundings),
-      );
+      const declared = await answerWithin(answerMs, serverIsSlow, (signal) => {
+        const ask = askerOf(server, definition, goneMs, signal);
+        return declaredAt(server, document, ask, surroundings);
+      });
       return withOriginals(server, declared, surroundings, matchMs);
     };
   });
@@ -71,13 +83,13 @@ export function declarationsAt(
 async function declaredAt(
   server: Conversation,
   asked: Document,
-  definition: Question<Location[]>,
+  ask: ReturnType<typeof askerOf>,
   surroundings: Surroundings,
 ): Promise<Answer> {
   const files = new Map<string, OpenedFile | Failure>();
   server.open(asked);
   for (let round = 1; ; round += 1) {
-    const answer = await server.ask(definition);
+    const answer = await ask((uri) => isMissing(files.get(uri)));
     const seen = files.size;
     const answers = [];
     for (const { uri, range } of answer) {
@@ -90,6 +102,31 @@ async function declaredAt(
   }
 }
 
+/**
+ * Asks where the declaration is, and again while the server names a file that is
+ * gone: rust-analyzer can answer from before it was told.
+ */
+function askerOf(
+  server: Conversation,
+  definition: Question<Location[]>,
+  goneMs: number,
+  signal: AbortSignal,
+) {
+  let end: number | undefined;
+  return async (isGone: (uri: string) => boolean): Promise<Location[]> => {
+    for (;;) {
+      const answer = await server.ask(definition);
+      if (!answer.some(({ uri }) => isGone(uri))) return answer;
+      end ??= performance.now() + goneMs;
+      if (performance.now() >= end) return answer;
+      await pause(ASK_AGAIN_MS, undefined, { signal });
+    }
+  };
+}
+
+const isMissing = (file: OpenedFile | Failure | undefined) =>
+  file instanceof Failure && file.category === "not-found";
+
 /** A declaration's file, open in the server too, or why it can't be. */
 async function opened(
   server: Conversation,
@@ -99,7 +136,7 @@ async function opened(
 ): Promise<OpenedFile | Failure> {
   const file = await openedAt(uri, language, surroundings);
   if (!(file instanceof Failure)) server.open(file.document);
-  else if (file.category === "not-found") server.tellGone(fileURLToPath(uri));
+  else if (isMissing(file)) server.tellGone(fileURLToPath(uri));
   return file;
 }
 
