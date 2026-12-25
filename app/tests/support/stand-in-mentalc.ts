@@ -18,7 +18,7 @@ export interface Built {
 
 /**
  * Writes a `mentalc` that does what is given, as often as it is run. One that
- * waits ends once `finish` is called.
+ * waits ends once `finish` is called, or `folder` or what started it is gone.
  */
 export async function standInMentalc(
   folder: string,
@@ -33,7 +33,9 @@ export async function standInMentalc(
     at("mentalc"),
     [
       `printf '%s\\n' "$$|$PWD|$*|$PATH" >> '${at("runs")}'`,
-      waits ? `while [ ! -e '${at("go")}' ]; do sleep 0.02; done` : "",
+      waits
+        ? `while [ ! -e '${at("go")}' ]; do [ -d '${folder}' ] && kill -0 $PPID || exit; sleep 0.02; done`
+        : "",
       "mkdir -p .mental/model",
       ...files.map(
         ([name, text]) => `printf '${text}' > .mental/model/${name}`,

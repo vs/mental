@@ -1,10 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
   chmod,
   cp,
   mkdir,
   readFile,
   rename,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -604,6 +605,24 @@ async function runsOf(
     return found[count - 1] as { pid: number };
   }, 10_000);
 }
+
+test.each([
+  [
+    "its folder, as after a failed test",
+    () => rm(programs, { recursive: true }),
+  ],
+  [
+    "the program that started it, as after a run that was ended",
+    async (starter: ChildProcess) => starter.kill(),
+  ],
+])("a stand-in that waits ends with %s", async (_, end) => {
+  const { path, runs } = await standInMentalc(programs, {}, true);
+  const options = { cwd: fixture.shared, stdio: "ignore" } as const;
+  const starter = spawn("/bin/sh", ["-c", `'${path}' & wait`], options);
+  const { pid } = await runsOf(runs, 1);
+  await end(starter);
+  await expectEnded(pid);
+});
 
 test("an unlinked repository's ended build, and another's, stay", async () => {
   const { path } = await standInMentalc(programs);
