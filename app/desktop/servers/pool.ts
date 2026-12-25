@@ -131,7 +131,6 @@ export class ServerPool {
     for (const [key, seat] of this.#seats) {
       if (seat.repository !== repository) continue;
       this.#seats.delete(key);
-      clearTimeout(seat.idle);
       seat.server?.end();
       this.#tell();
     }
@@ -173,7 +172,7 @@ export class ServerPool {
   #restIfIdle(seat: Seat): void {
     clearTimeout(seat.idle);
     const isNeeded = seat.waiting > 0 || this.#kept.has(keyOf(seat));
-    if (isNeeded || this.#isForgotten(seat)) return;
+    if (isNeeded) return;
     seat.idle = setTimeout(() => seat.server?.end(), this.#limits.idleMs);
   }
 
