@@ -325,11 +325,14 @@ test("any file name is listed, the same with Git and without", async () => {
         () => false,
       );
       fc.pre(made);
-      await writeFile(join(folder, name), "");
-      expect(await list(walked)).toEqual([name]);
-      expect(await list()).toEqual([name]);
-      await rm(join(walked, name));
-      await rm(join(folder, name));
+      try {
+        await writeFile(join(folder, name), "");
+        expect(await list(walked)).toEqual([name]);
+        expect(await list()).toEqual([name]);
+      } finally {
+        await rm(join(walked, name), { force: true });
+        await rm(join(folder, name), { force: true });
+      }
     }),
     { numRuns: 20 },
   );

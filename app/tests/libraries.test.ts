@@ -1122,17 +1122,20 @@ test("any text in an environment's files gives libraries or a problem", async ()
     fc.asyncProperty(file, anyText, async (path, content) => {
       const target = join(folder, path);
       const before = await readFile(target).catch(() => undefined);
-      await writeFile(target, content);
-      const { found, problems } = await libraries();
-      expect(found.length > 0 || problems.length > 0).toBe(true);
-      expect((problems[0]?.message ?? "").length).toBeLessThan(1_000);
-      for (const { files } of found) {
-        for (const each of files) {
-          expect(each).not.toMatch(/^\/|^\.\.(\/|$)|\/\.\.(\/|$)/);
+      try {
+        await writeFile(target, content);
+        const { found, problems } = await libraries();
+        expect(found.length > 0 || problems.length > 0).toBe(true);
+        expect((problems[0]?.message ?? "").length).toBeLessThan(1_000);
+        for (const { files } of found) {
+          for (const each of files) {
+            expect(each).not.toMatch(/^\/|^\.\.(\/|$)|\/\.\.(\/|$)/);
+          }
         }
+      } finally {
+        if (before) await writeFile(target, before);
+        else await rm(target, { force: true });
       }
-      if (before) await writeFile(target, before);
-      else await rm(target);
     }),
     { numRuns: 300 },
   );
