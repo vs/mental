@@ -18,6 +18,7 @@ import type {
   HostError,
   Language,
   Params,
+  Reply,
   Repository,
   ServerStatus,
   Workspace,
@@ -29,11 +30,27 @@ import { Problem } from "./problem.tsx";
 import type { OpenFile } from "./state/tabs.ts";
 
 type Server = Params<"servers.restart">;
-type ServerRequest = "servers.keep" | "servers.restart" | "servers.pick";
 
 interface Refusal {
   error: HostError;
   again: () => void;
+}
+
+/** Makes requests, and holds why the newest one was refused, if it was. */
+function useRefusal() {
+  const [refusal, setRefusal] = useState<Refusal>();
+  const newest = useRef<Promise<Reply<void>>>(undefined);
+
+  async function ask(request: () => Promise<Reply<void>>): Promise<void> {
+    const asked = request();
+    newest.current = asked;
+    const reply = await asked.catch(brokenOff);
+    if (newest.current !== asked) return;
+    const again = () => ask(request);
+    setRefusal(reply.ok ? undefined : { error: reply.error, again });
+  }
+
+  return { refusal, ask };
 }
 
 const LANGUAGE_NAMES: Record<Language, string> = {
@@ -48,29 +65,21 @@ export function useServers(
   files: OpenFile[],
 ) {
   const [statuses, setStatuses] = useState<ServerStatus[]>([]);
-  const [refusal, setRefusal] = useState<Refusal>();
+  const { refusal, ask } = useRefusal();
   const repositories = workspace?.repositories;
   const needed = JSON.stringify(neededServers(files, repositories ?? []));
-
-  async function ask<N extends ServerRequest>(
-    name: N,
-    params: Params<N>,
-  ): Promise<void> {
-    const reply = await host.request(name, params).catch(brokenOff);
-    const again = () => ask(name, params);
-    setRefusal(reply.ok ? undefined : { error: reply.error, again });
-  }
+  const keep = (servers: Server[]) =>
+    ask(() => host.request("servers.keep", { servers }));
 
   useEffect(() => host.on("servers.changed", setStatuses), [host]);
-  const keep = useEffectEvent((servers: Server[]) =>
-    ask("servers.keep", { servers }),
-  );
+  const keepNeeded = useEffectEvent(keep);
   // Asked again with each list: a folder that was located lost its servers.
   useEffect(() => {
-    if (repositories) keep(JSON.parse(needed));
+    if (repositories) keepNeeded(JSON.parse(needed));
   }, [repositories, needed]);
 
-  return { statuses, refusal, ask };
+  const again = () => keep(JSON.parse(needed));
+  return { host, statuses, refusal: refusal && { ...refusal, again } };
 }
 
 /** Those that the open files need and that may run, each once. */
@@ -156,7 +165,7 @@ function Failures(props: {
   focusAfterLast: RefObject<HTMLElement | null>[];
 }) {
   const { failed, servers, focusAfterLast } = props;
-  const { refusal, ask } = servers;
+  const { host, refusal } = servers;
   const [isOpen, setIsOpen] = useState(true);
   const toggle = useRef<HTMLButtonElement>(null);
   useRestoreLostFocusAfter(refusal !== undefined, toggle);
@@ -173,16 +182,11 @@ function Failures(props: {
             <FailedServer
               key={`${each.status.repository} ${each.language}`}
               failed={each}
-              ask={ask}
+              host={host}
               toggle={toggle}
             />
           ))}
-          {refusal && (
-            <Problem
-              message={refusal.error.message}
-              buttons={[{ label: "Try again", onClick: refusal.again }]}
-            />
-          )}
+          {refusal && <Refused {...refusal} />}
         </section>
       )}
       <button
@@ -209,23 +213,26 @@ function titleOf(failed: Shown[]): string {
 
 function FailedServer(props: {
   failed: Shown;
-  ask: ReturnType<typeof useServers>["ask"];
+  host: Host;
   toggle: RefObject<HTMLElement | null>;
 }) {
-  const { failed, ask, toggle } = props;
+  const { failed, host, toggle } = props;
+  const { refusal, ask } = useRefusal();
   const { repository, language, problem } = failed.status;
   // The contract gives every failed server its problem.
   const { message, command, said, asksProgram } = problem as NonNullable<
     ServerStatus["problem"]
   >;
   useRestoreLostFocusAfter(true, toggle);
+  useRestoreLostFocusAfter(refusal !== undefined, toggle);
   const restart = {
     label: "Restart",
-    onClick: () => ask("servers.restart", { repository, language }),
+    onClick: () =>
+      ask(() => host.request("servers.restart", { repository, language })),
   };
   const pick = {
     label: "Pick another program…",
-    onClick: () => ask("servers.pick", {}),
+    onClick: () => ask(() => host.request("servers.pick", {})),
   };
   const title = useId();
   return (
@@ -239,6 +246,16 @@ function FailedServer(props: {
         said={said}
         buttons={asksProgram ? [restart, pick] : [restart]}
       />
+      {refusal && <Refused {...refusal} />}
     </article>
+  );
+}
+
+function Refused({ error, again }: Refusal) {
+  return (
+    <Problem
+      message={error.message}
+      buttons={[{ label: "Try again", onClick: again }]}
+    />
   );
 }

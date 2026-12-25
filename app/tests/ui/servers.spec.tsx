@@ -95,6 +95,12 @@ async function showServers(
   return { host, kept, asked, change, keeps };
 }
 
+const done: Reply<void> = { ok: true, value: undefined };
+const refused = (message: string): Reply<void> => ({
+  ok: false,
+  error: { category: "unavailable", message },
+});
+
 const tell = (host: RecordedHost, ...statuses: ServerStatus[]) =>
   host.tell("servers.changed", statuses);
 
@@ -295,14 +301,74 @@ test("a request that is refused says why, and can be made again", async () => {
   tell(host, status(rust, "failed", missing));
   await button("Pick another program…").click();
   await expect.element(page.getByText("That is a folder.")).toBeVisible();
-  tell(host, status(rust, "ready"));
   const again = button("Try again");
-  await expect.element(button("Language servers failed")).toBeVisible();
   await again.click();
   await expect.element(page.getByText(/no answer/)).toBeVisible();
   await again.click();
-  await expect.element(problems).not.toBeInTheDocument();
+  await expect.element(again).not.toBeInTheDocument();
   expect(picks).toBe(3);
+});
+
+test("a refused restart stays until it is made, whatever else is asked", async () => {
+  const replies = [refused("The disk is slow."), done];
+  const { host, keeps } = await showServers(both, {
+    "servers.restart": () => replies.shift() as Reply<void>,
+  });
+  tell(host, status(python, "failed", crashed));
+  await button("Restart").click();
+  const refusal = problems.getByText("The disk is slow.");
+  await expect.element(refusal).toBeVisible();
+  await row("lib.rs").dblClick();
+  await keeps(rust);
+  await expect.element(panel).toMatchTextContent("fn main");
+  await expect.element(refusal).toBeVisible();
+  await button("Try again").click();
+  await expect.element(refusal).not.toBeInTheDocument();
+  await expect.element(button("Python failed in shared")).toHaveFocus();
+});
+
+/** Shows the files, where each list of servers is answered by the test. */
+async function answerKeeps() {
+  const kept: { servers: Server[]; answer: (reply: Reply<void>) => void }[] =
+    [];
+  await showServers(both, {
+    "servers.keep": ({ servers }) =>
+      new Promise((answer) => {
+        kept.push({ servers, answer });
+      }),
+  });
+  await row("app.py").dblClick();
+  await expect.poll(() => kept.at(-1)?.servers).toEqual([python]);
+  const answer = (at: number, reply: Reply<void>) => kept.at(at)?.answer(reply);
+  const openRust = async () => {
+    await row("lib.rs").dblClick();
+    await expect.poll(() => kept.at(-1)?.servers).toEqual([python, rust]);
+  };
+  return { kept, answer, openRust };
+}
+
+test("servers that were refused are asked for as they are needed now", async () => {
+  const { kept, answer, openRust } = await answerKeeps();
+  answer(-1, refused("The disk is slow."));
+  await expect.element(button("Try again")).toBeVisible();
+  await expect.element(button("Language servers failed")).toBeVisible();
+  await openRust();
+  const before = kept.length;
+  await button("Try again").click();
+  await expect.poll(() => kept.length).toBe(before + 1);
+  expect(kept.at(-1)?.servers).toEqual([python, rust]);
+  answer(-1, done);
+  await expect.element(problems).not.toBeInTheDocument();
+});
+
+test("a late answer to an older request counts for nothing", async () => {
+  const { answer, openRust } = await answerKeeps();
+  await openRust();
+  answer(-1, refused("The newest one."));
+  await expect.element(problems.getByText("The newest one.")).toBeVisible();
+  answer(-2, done);
+  await new Promise(requestAnimationFrame);
+  await expect.element(problems.getByText("The newest one.")).toBeVisible();
 });
 
 test("a change of state moves nothing else on the page", async () => {
