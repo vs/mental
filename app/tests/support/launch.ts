@@ -10,7 +10,7 @@ import { finished } from "node:stream/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { _electron, type ElectronApplication } from "playwright";
-import { onTestFinished } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import { ENDED_ITSELF } from "../../desktop/quit.ts";
 
 export const LAUNCH_LIMIT_MS = 20_000;
@@ -231,8 +231,9 @@ export async function endApp(
     throw await endedOtherwise(started, "quitting");
   }
   settled.add(program);
-  console.warn(
-    `An app that was told to quit ended its own process:\n${started.errors()}`,
+  // Vitest hides what a passing test writes to the console from an agent.
+  process.stderr.write(
+    `In "${expect.getState().currentTestName}", an app that was told to quit ended its own process:\n${started.errors()}`,
   );
 }
 

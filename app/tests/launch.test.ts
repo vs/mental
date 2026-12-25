@@ -153,14 +153,14 @@ const endingItself = () =>
   })`);
 
 test("an app that says why it ends its own process passes, and the output shows it", async () => {
-  const warned = vi.spyOn(console, "warn").mockReturnValue();
-  onTestFinished(() => warned.mockRestore());
+  const shown = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  onTestFinished(() => shown.mockRestore());
   const busy = await endingItself();
   const app = closing(() => busy.program.kill("SIGUSR2"));
   await endApp(app, busy);
   await endApp(app, busy);
-  expect(warned).toHaveBeenCalledExactlyOnceWith(
-    `An app that was told to quit ended its own process:\n${ENDED_ITSELF}, for a reason.\n`,
+  expect(shown).toHaveBeenCalledExactlyOnceWith(
+    `In "an app that says why it ends its own process passes, and the output shows it", an app that was told to quit ended its own process:\n${ENDED_ITSELF}, for a reason.\n`,
   );
 });
 
