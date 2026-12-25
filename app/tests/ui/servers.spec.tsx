@@ -331,7 +331,7 @@ test("a refused restart stays until it is made, whatever else is asked", async (
 async function answerKeeps() {
   const kept: { servers: Server[]; answer: (reply: Reply<void>) => void }[] =
     [];
-  await showServers(both, {
+  const { host } = await showServers(both, {
     "servers.keep": ({ servers }) =>
       new Promise((answer) => {
         kept.push({ servers, answer });
@@ -344,7 +344,7 @@ async function answerKeeps() {
     await row("lib.rs").dblClick();
     await expect.poll(() => kept.at(-1)?.servers).toEqual([python, rust]);
   };
-  return { kept, answer, openRust };
+  return { host, kept, answer, openRust };
 }
 
 test("servers that were refused are asked for as they are needed now", async () => {
@@ -359,6 +359,17 @@ test("servers that were refused are asked for as they are needed now", async () 
   expect(kept.at(-1)?.servers).toEqual([python, rust]);
   answer(-1, done);
   await expect.element(problems).not.toBeInTheDocument();
+});
+
+test("servers kept on a second try leave the focus beside what still failed", async () => {
+  const { host, answer } = await answerKeeps();
+  tell(host, status(rust, "failed", missing));
+  answer(-1, refused("The disk is slow."));
+  await button("Try again").click();
+  answer(-1, done);
+  await expect.element(button("Try again")).not.toBeInTheDocument();
+  await expect.element(problems).toBeVisible();
+  await expect.element(button("Rust failed in shared")).toHaveFocus();
 });
 
 test("a late answer to an older request counts for nothing", async () => {
