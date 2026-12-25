@@ -118,7 +118,7 @@ async function usagesFrom(
     Result<"usages.find">
   >;
   if (!reply.ok) return reply;
-  const { searching, problems: skipped } = reply.value;
+  const { searching, problems: skipped, omitsKeywords } = reply.value;
   await heard.ended(search, searching.length);
   const nameOf = (id: string) => {
     const [folder] = [...ids].find(([, each]) => each === id) as [
@@ -131,6 +131,7 @@ async function usagesFrom(
     ok: true as const,
     usages: heard.usagesOf(search).map((each) => shortly(each, nameOf)),
     searching: searching.map(nameOf).sort(),
+    omitsKeywords,
     skipped: skipped.map(({ repository, ...why }) => ({
       ...why,
       name: nameOf(repository),
@@ -395,22 +396,64 @@ test("usages are found from a declaration whose own repository's server fails", 
   expect(from.problems).toEqual([expect.objectContaining({ name: "base" })]);
 });
 
-test("usages of what is declared in a function are searched in its repository alone", async () => {
-  const { shared, svcLive, svcCopy, base, tool } = fixture;
-  const app = await openApp([shared, svcLive, svcCopy, base, tool]);
-  const alone = { ok: true, skipped: [], problems: [] };
+test("usages of a parameter are searched where it is declared and where the search began", async () => {
+  const { shared, svcLive, svcCopy } = fixture;
+  for (const folder of [svcLive, svcCopy]) {
+    await write(
+      join(folder, "named.py"),
+      'from shared.client import Client\n\nClient().fetch(name="a")\n',
+    );
+  }
+  const inShared = "shared src/shared/client.py:4:15 return [name]";
+  const inLive = 'svc-live named.py:2:15 Client().fetch([name]="a")';
+  const app = await openApp([shared, svcLive, svcCopy]);
+  const whole = { ok: true, skipped: [], problems: [], omitsKeywords: true };
   expect(await app.usages(shared, "src/shared/client.py", "name:")).toEqual({
-    ...alone,
+    ...whole,
     searching: ["shared"],
-    usages: ["shared src/shared/client.py:4:15 return [name]"],
+    usages: [inShared],
   });
   expect(app.servers()).toHaveLength(1);
+  const used = await app.usages(svcLive, "named.py", "name=");
+  expect(used).toEqual({
+    ...whole,
+    searching: ["shared", "svc-live"],
+    usages: expect.arrayContaining([inShared, inLive]),
+  });
+  assert(used.ok);
+  expect(used.usages).toHaveLength(2);
+  expect(app.servers()).toHaveLength(2);
+  // F12 stays in an installed copy, which nobody else uses.
+  expect(await app.usages(svcCopy, "named.py", "name=")).toEqual({
+    ...whole,
+    omitsKeywords: false,
+    searching: ["svc-copy"],
+    usages: ['svc-copy named.py:2:15 Client().fetch([name]="a")'],
+  });
+});
+
+test("usages of a parameter by keyword are all listed when nobody else can use it", async () => {
+  const { shared, svcLive, base, tool } = fixture;
+  await write(
+    join(svcLive, "named.py"),
+    'from shared.client import Client\n\nClient().fetch(name="a")\n',
+  );
+  const app = await openApp([shared, svcLive, base, tool]);
+  expect(await app.usages(svcLive, "named.py", "name=")).toMatchObject({
+    searching: ["shared", "svc-live"],
+    omitsKeywords: false,
+  });
   expect(await app.usages(base, "src/lib.rs", "name:")).toEqual({
-    ...alone,
+    ok: true,
     searching: ["base"],
+    omitsKeywords: false,
+    skipped: [],
+    problems: [],
     usages: ["base src/lib.rs:3:13 Greeting([name].to_owned())"],
   });
-  expect(app.servers()).toHaveLength(2);
+  expect(
+    await app.usages(shared, "src/shared/client.py", "Client:"),
+  ).toMatchObject({ omitsKeywords: false });
 });
 
 test("usages of an attribute that a method declares are in each repository", async () => {

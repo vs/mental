@@ -181,7 +181,11 @@ export function UsagesPanel(props: {
           onOpen={onOpen}
         />
       </div>
-      <p className="usages-note">Usages inside libraries aren't searched.</p>
+      <p className="usages-note">
+        Usages inside libraries aren't searched.
+        {said.omitsKeywords &&
+          " Uses of a parameter by keyword in other repositories aren't listed."}
+      </p>
     </SidePanel>
   );
 }
@@ -194,9 +198,9 @@ const labelsOf = (repositories: Repository[]): Labels =>
 
 /** How a search is getting on, in the repositories that are still linked. */
 function saidOf({ reply, finished }: Heard, labels: Labels) {
-  const { searching, problems } = reply?.ok
+  const { searching, problems, omitsKeywords } = reply?.ok
     ? reply.value
-    : { searching: [], problems: [] };
+    : { searching: [], problems: [], omitsKeywords: false };
   const ended = new Set(finished.map(({ repository }) => repository));
   const names = searching
     .filter((id) => !ended.has(id))
@@ -208,6 +212,7 @@ function saidOf({ reply, finished }: Heard, labels: Labels) {
   const isBusy = !reply || names.length > 0;
   return {
     names,
+    omitsKeywords,
     refusal,
     isBusy,
     isFinding: !reply,
@@ -226,7 +231,10 @@ function Said({
   isBusy,
   labels,
   onAgain,
-}: Omit<ReturnType<typeof saidOf>, "names" | "isFinding" | "isOver"> & {
+}: Pick<
+  ReturnType<typeof saidOf>,
+  "refusal" | "problems" | "omitted" | "isBusy"
+> & {
   labels: Labels;
   onAgain: () => void;
 }) {

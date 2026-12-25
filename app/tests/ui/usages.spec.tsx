@@ -100,7 +100,12 @@ const asking = (
   "workspace.list": () => workspaceList([linked]),
   "usages.find": () => ({
     ok: true,
-    value: { searching: [shared.id, copying.id], problems: [], ...value },
+    value: {
+      searching: [shared.id, copying.id],
+      problems: [],
+      omitsKeywords: false,
+      ...value,
+    },
   }),
 });
 
@@ -168,6 +173,26 @@ test("lists usages by repository and file as they come", async () => {
     .element(panel.getByText("Usages inside libraries aren't searched."))
     .toBeVisible();
 });
+
+test.each([true, false])(
+  "says whether usages by keyword can be missing: %s",
+  async (omitsKeywords) => {
+    await search(asking({ omitsKeywords }));
+    await expect
+      .element(status)
+      .toHaveTextContent("Still searching shared and svc-copy…");
+    await expect
+      .poll(() =>
+        panel
+          .getByText(
+            "Uses of a parameter by keyword in other repositories aren't listed.",
+            { exact: false },
+          )
+          .elements(),
+      )
+      .toHaveLength(omitsKeywords ? 1 : 0);
+  },
+);
 
 test("marks the one usage of a file that was matched by name", async () => {
   const host = await search();

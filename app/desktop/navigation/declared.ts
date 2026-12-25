@@ -26,7 +26,7 @@ export interface Declared {
   name: string;
   /** The names around it and its own, or why nobody says them. */
   path: string[] | Failure;
-  /** Whether it is declared in a function, and so for its repository alone. */
+  /** Whether a function declares it, as a parameter or a name of its own. */
   isLocal: boolean;
 }
 

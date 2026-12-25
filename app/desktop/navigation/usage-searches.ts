@@ -75,7 +75,8 @@ export class UsageSearches {
     const searching = [...plan.questions.keys()];
     search.open = new Set(searching);
     void this.#run(search, plan);
-    return { searching, problems: plan.problems };
+    const { problems, omitsKeywords } = plan;
+    return { searching, problems, omitsKeywords };
   }
 
   cancel(search: string): void {

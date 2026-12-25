@@ -104,7 +104,7 @@ export const recorded: Answers = {
   "navigation.hover": () => ({ ok: true, value: "class Client" }),
   "usages.find": () => ({
     ok: true,
-    value: { searching: [shared.id], problems: [] },
+    value: { searching: [shared.id], problems: [], omitsKeywords: false },
   }),
   "usages.cancel": () => ({ ok: true, value: undefined }),
   "libraries.list": () => ({

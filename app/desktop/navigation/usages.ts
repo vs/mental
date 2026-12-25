@@ -49,6 +49,7 @@ export interface UsagePlan {
   /** By repository, in the order to ask them. */
   questions: Map<string, (UsageQuestion & { declared: Declared })[]>;
   problems: Result<"usages.find">["problems"];
+  omitsKeywords: boolean;
 }
 
 /** Finds the declaration first. Throws without one whose usages can be found. */
@@ -79,14 +80,20 @@ export async function planSearch(
           ? []
           : [{ repository: place.repository, message: problem, command: null }],
       ),
+      omitsKeywords: false,
     };
     for (const each of declared) {
-      const { questions, problems } = await questionsAbout(each, {
-        repository: repositoryIn(around, each.file.repository),
-        around,
-        caches,
-      });
+      const { questions, problems, omitsKeywords } = await questionsAbout(
+        each,
+        place.repository,
+        {
+          repository: repositoryIn(around, each.file.repository),
+          around,
+          caches,
+        },
+      );
       plan.problems.push(...problems);
+      plan.omitsKeywords ||= omitsKeywords;
       for (const question of questions) {
         const { repository } = question;
         const others = plan.questions.get(repository) ?? [];
@@ -98,25 +105,34 @@ export async function planSearch(
   });
 }
 
-/** Only its own repository can use what a function declares. */
+/**
+ * A name that a function declares is asked for in its own repository and in the
+ * asker's: elsewhere, only a parameter can be used, by keyword in Python.
+ */
 async function questionsAbout(
   { file, position, isLocal }: Declared,
+  asker: string,
   surroundings: Surroundings,
-): Promise<{
-  questions: UsageQuestion[];
-  problems: UsagePlan["problems"];
-}> {
-  const { repository, path } = file;
-  if (isLocal) {
-    const question = {
-      repository,
-      file: { repository, path },
-      isByName: false,
-    };
-    return { questions: [question], problems: [] };
-  }
+): Promise<
+  Pick<UsagePlan, "problems" | "omitsKeywords"> & { questions: UsageQuestion[] }
+> {
   const { facts, problems } = await factsAbout(file, surroundings);
-  return { questions: planUsages(placeAt(file, position), facts), problems };
+  const place = placeAt(file, position);
+  const questions = planUsages(place, facts);
+  if (!isLocal) return { questions, problems, omitsKeywords: false };
+  const isNear = ({ repository }: { repository: string }) =>
+    repository === file.repository || repository === asker;
+  // No server says where a parameter is in another copy of its file.
+  const near = questions.filter((each) => isNear(each) && !each.isByName);
+  const users = planUsages(place, { ...facts, unsearched: new Set() });
+  return {
+    questions: near,
+    problems: problems.filter(
+      (each) => isNear(each) && facts.unsearched.has(each.repository),
+    ),
+    omitsKeywords:
+      file.document.language === "python" && users.length > near.length,
+  };
 }
 
 /** Several declarations can say the same. */

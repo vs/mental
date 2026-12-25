@@ -113,9 +113,13 @@ function askingOf(
   place: Place,
 ) {
   async function find(search: string = randomUUID(), at = place) {
-    const { searching, problems } = await searches.find({ search, place: at });
+    const { searching, problems, omitsKeywords } = await searches.find({
+      search,
+      place: at,
+    });
     return {
       search,
+      omitsKeywords,
       searching: searching.map(nameOf).sort(),
       problems: problems.map(({ repository, ...why }) => ({
         ...why,
@@ -127,12 +131,13 @@ function askingOf(
   /** What was told once every repository has finished. */
   async function whole(at = place) {
     const started = await find(randomUUID(), at);
-    const { search, searching, problems } = started;
+    const { search, searching, problems, omitsKeywords } = started;
     await heard.ended(search, searching.length);
     const finished = heard.finishedOf(search);
     return {
       searching,
       problems,
+      omitsKeywords,
       usages: heard.usagesOf(search).map((each) => shortly(each, nameOf)),
       failed: finished.flatMap(({ repository, problem }) =>
         problem ? [`${nameOf(repository)}: ${problem.message}`] : [],
@@ -233,6 +238,7 @@ test("a search gives usages but not the declaration or what is in a library", as
   expect(rest).toEqual({
     searching: ["shared", "svc-copy", "svc-live"],
     problems: [],
+    omitsKeywords: false,
     failed: [],
     omitted: 0,
   });
@@ -305,6 +311,46 @@ test("a search names a repository without an environment, and lists the others",
     },
   ]);
   expect(await starts("svc-copy")).toEqual([]);
+});
+
+/** A search from `main.py` of what a function in shared's file declares. */
+async function searchOfLocal(name: string) {
+  const symbols = [
+    {
+      ...{ name: "fetch", kind: 12, range: location("/").range },
+      selectionRange: location("/", 9).range,
+    },
+  ];
+  const plan = finding([], { answers: { [SYMBOLS]: symbols } });
+  const { whole, idOf } = await openSearch({
+    ...three(),
+    shared: plan,
+    [name]: plan,
+  });
+  const place = { path: "main.py", line: 0, column: 5 };
+  return whole({ ...place, repository: idOf(name) });
+}
+
+test("a search of a parameter names only the asker without an environment", async () => {
+  for (const folder of [fixture.svcLive, fixture.svcCopy]) {
+    await rm(join(folder, ".venv"), { recursive: true });
+  }
+  const { searching, omitsKeywords, problems } =
+    await searchOfLocal("svc-live");
+  expect(searching).toEqual(["shared"]);
+  expect(omitsKeywords).toBe(true);
+  expect(problems).toEqual([
+    expect.objectContaining({ name: "svc-live", command: "uv sync" }),
+  ]);
+});
+
+test("a search of a parameter leaves out an asker that has a copy of its file", async () => {
+  expect(await searchOfLocal("svc-copy")).toMatchObject({
+    searching: ["shared"],
+    omitsKeywords: true,
+    problems: [],
+    failed: [],
+  });
 });
 
 test("a search names a folder that is gone, and one whose links can't be read", async () => {

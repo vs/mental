@@ -88,6 +88,7 @@ test("both hosts keep the contract", async () => {
     expect(await ask("usages.find", { search, place })).toEqual({
       searching: [repository],
       problems: [],
+      omitsKeywords: false,
     });
     await ask("usages.cancel", { search });
     await ask("libraries.list", { repository });
