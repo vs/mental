@@ -3,10 +3,11 @@ import { pathToFileURL } from "node:url";
 import type { Language } from "../../host/contract.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { pythonCopy } from "../libraries/python.ts";
+import { normalized } from "../libraries/python-project.ts";
 import type { InstalledCopy } from "../libraries/reading.ts";
 import { rustCopy } from "../libraries/rust.ts";
 import { closestRepository } from "../links.ts";
-import { packagesIn, readableLanguages } from "../repository-links.ts";
+import { packagesOf, readableLanguages } from "../repository-links.ts";
 import { type OpenedFile, openedAt, type Surroundings } from "./places.ts";
 
 const copyIn = { python: pythonCopy, rust: rustCopy };
@@ -36,30 +37,34 @@ export async function originalsOf(
   return { found: found.filter((each) => each !== null), problems };
 }
 
-/** The folders of the packages of its name, in the linked repositories. */
+/**
+ * The folders of the packages of its name, in the linked repositories. One that
+ * can't be read has a problem only if it has the name itself: any could hold
+ * the package, and the links say already that some of theirs can be missing.
+ */
 async function foldersNamed(
   { name }: InstalledCopy,
   language: Language,
   { around }: Surroundings,
 ): Promise<{ folders: string[]; problems: Failure[] }> {
-  const readable = around.filter(
-    (each) =>
-      each.state === "present" && readableLanguages(each).includes(language),
+  const readable = around.filter((each) =>
+    readableLanguages(each).includes(language),
   );
+  const problems: Failure[] = [];
   const read = await Promise.all(
     readable.map(async (each) => {
-      const listed = await packagesIn[language](each).catch(asFailure);
-      if (listed instanceof Failure) return listed;
+      const listed = await packagesOf(each, language).catch(asFailure);
+      if (listed instanceof Failure) {
+        if (normalized(each.name) === normalized(name)) problems.push(listed);
+        return [];
+      }
       return listed.packages
         .filter((found) => found.name === name)
         .map(({ path }) => path)
         .filter((path) => closestRepository(path, around));
     }),
   );
-  return {
-    folders: read.flatMap((each) => (each instanceof Failure ? [] : each)),
-    problems: read.filter((each) => each instanceof Failure),
-  };
+  return { folders: read.flat(), problems };
 }
 
 /** The file of the same module, in the package's `src` folder or beside it. */

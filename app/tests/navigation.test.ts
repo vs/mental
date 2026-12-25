@@ -451,6 +451,27 @@ async function installStandardLibrary(crate = ""): Promise<string> {
   return realpath(library);
 }
 
+/** Counts Cargo's runs in a folder, and has them wait until they are let go. */
+async function watchCargo(folder: string) {
+  const { root } = fixture;
+  const [log, hold] = [join(root, "cargo-runs"), join(root, "cargo-waits")];
+  const cargo = join(programs, "cargo");
+  onTestFinished(() => rm(cargo));
+  await write(log, "");
+  await write(
+    cargo,
+    `#!/bin/sh\nPATH="\${PATH#*:}"\nif [ "$(pwd -P)" = '${await realpath(folder)}' ]; then\n  echo run >> '${log}'\n  while [ -e '${hold}' ]; do sleep 0.1; done\nfi\nexec cargo "$@"\n`,
+  );
+  await chmod(cargo, 0o755);
+  return {
+    runs: async () => (await readFile(log, "utf8")).split("\n").length - 1,
+    hang: async () => {
+      await writeFile(hold, "");
+      return () => rm(hold);
+    },
+  };
+}
+
 /** Has `tool` use a copy of `base` that Cargo gets from a registry. */
 async function installBase(): Promise<string> {
   const { root, base, tool } = fixture;
@@ -814,6 +835,71 @@ test("an installed copy opens and says which repository can't be read for its so
       problem: expect.stringContaining(join(shared, "pyproject.toml")),
     }),
   );
+});
+
+describe("a jump into a library", () => {
+  test("has no problem from a repository that can't be read, of another name", async () => {
+    const { root, svcLive } = fixture;
+    const other = join(root, "other");
+    await write(join(other, "pyproject.toml"), "[project\n");
+    const app = await openApp([svcLive, other]);
+    const alib = join(svcLive, PACKAGES, "alib/__init__.py");
+    expect(await app.jump(svcLive, "main.py", "Alpha()")).toEqual(
+      found(direct(await app.at(svcLive, alib, "Alpha:"))),
+    );
+  });
+
+  test("knows a repository by its names of when the links were last found", async () => {
+    const { shared, svcCopy } = fixture;
+    await rm(join(shared, "uv.lock"));
+    const app = await openApp([shared, svcCopy]);
+    const inCopy = join(svcCopy, PACKAGES, "shared/client.py");
+    const copy = await app.at(svcCopy, inCopy, "Client:");
+    const client = await app.at(shared, "src/shared/client.py", "Client:");
+    const jump = () => app.jump(svcCopy, "main.py", "Client()");
+    const manifest = join(shared, "pyproject.toml");
+    const text = await readFile(manifest, "utf8");
+    expect(await jump()).toEqual(found(matched(client, copy)));
+
+    await writeFile(manifest, text.replace('"shared"', '"renamed"'));
+    await app.ask("links.list", { workspace: app.workspace });
+    expect(await jump()).toEqual(found(direct(copy)));
+
+    await writeFile(manifest, "[project\n");
+    await app.ask("links.list", { workspace: app.workspace });
+    const problem = expect.stringContaining(manifest);
+    expect(await jump()).toEqual(found({ ...direct(copy), problem }));
+
+    await writeFile(manifest, text);
+    await app.ask("links.list", { workspace: app.workspace });
+    expect(await jump()).toEqual(found(matched(client, copy)));
+  });
+});
+
+describe("a jump into a registry crate", () => {
+  test("runs no Cargo in another repository once its links were found", async () => {
+    const { root, tool } = fixture;
+    const other = join(root, "other");
+    await cp(tool, other, { recursive: true });
+    const copy = await installBase();
+    const { hang, runs } = await watchCargo(other);
+    const app = await openApp([tool, other]);
+    const links = () => app.ask("links.list", { workspace: app.workspace });
+    await links();
+    expect(await runs()).toBe(1);
+    const letGo = await hang();
+    const again = links();
+    await vi.waitFor(async () => expect(await runs()).toBe(2), {
+      timeout: 10_000,
+    });
+    const lib = join(copy, "src/lib.rs");
+    expect(await app.jump(tool, "src/main.rs", "greet;")).toEqual(
+      found(direct(await app.at(tool, lib, "greet("))),
+    );
+    expect(await runs()).toBe(2);
+    await letGo();
+    await again;
+  });
 });
 
 test("a declaration in a folder that isn't linked says which to link", async () => {

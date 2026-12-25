@@ -14,6 +14,7 @@ import * as fc from "fast-check";
 import {
   afterEach,
   beforeEach,
+  describe,
   expect,
   type Mock,
   onTestFinished,
@@ -30,7 +31,7 @@ import {
   findLinks,
   type RepositoryFacts,
 } from "../desktop/links.ts";
-import { linksOf } from "../desktop/repository-links.ts";
+import { linksOf, packagesOf } from "../desktop/repository-links.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Link, Links, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
@@ -252,6 +253,54 @@ test("a repository that is slow to read holds back no other's links", async () =
         command: null,
       },
     ],
+  });
+});
+
+/** Has the first read of a manifest wait, and then find this one. */
+async function firstReads(manifest: string, text: string) {
+  const old = join(fixture.root, "old.toml");
+  await writeFile(old, text);
+  const { open } = await vi.importActual<typeof fs>("node:fs/promises");
+  const isRead = Promise.withResolvers<void>();
+  let count = 0;
+  vi.mocked(fs.open).mockImplementation(async (path, ...rest) => {
+    if (path !== manifest) return open(path, ...rest);
+    count += 1;
+    if (count > 1) return open(path, ...rest);
+    await isRead.promise;
+    return open(old, ...rest);
+  });
+  onTestFinished(() => void vi.mocked(fs.open).mockReset());
+  return { letGo: isRead.resolve, count: () => count };
+}
+
+describe("the packages of a repository", () => {
+  test("are read once for the links and a jump at the same time", async () => {
+    const { shared } = fixture;
+    const manifest = join(shared, "pyproject.toml");
+    const { letGo, count } = await firstReads(manifest, pyproject("shared"));
+    const repository = stayingLinked(repositoryAt(shared));
+    const links = linksOf([repository]);
+    const packages = packagesOf(repository, "python");
+    letGo();
+    await links;
+    expect((await packages).packages).toMatchObject([{ name: "shared" }]);
+    expect(count()).toBe(1);
+  });
+
+  test("stay those of the newest read, though an older one ends later", async () => {
+    const { shared } = fixture;
+    await rm(join(shared, "uv.lock"));
+    const manifest = join(shared, "pyproject.toml");
+    const { letGo, count } = await firstReads(manifest, pyproject("old"));
+    const repository = stayingLinked(repositoryAt(shared));
+    const slow = linksOf([repository]);
+    await vi.waitFor(() => expect(count()).toBe(1));
+    await linksOf([repository]);
+    letGo();
+    await slow;
+    const { packages } = await packagesOf(repository, "python");
+    expect(packages).toMatchObject([{ name: "shared" }]);
   });
 });
 

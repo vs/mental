@@ -7,16 +7,18 @@ import { answerWithin } from "./limit.ts";
 import { findLinks, type RepositoryFacts } from "./links.ts";
 import type { LinkedRepository } from "./trust.ts";
 
-export const packagesIn = { python: pythonPackages, rust: rustPackages };
+const packagesIn = { python: pythonPackages, rust: rustPackages };
+
+/** Longer than Cargo's own, which says more. */
+const LIMIT_MS = 25_000;
 
 /**
  * The links between repositories. What can't be read in one of them, in time,
- * is a problem of that one alone. The limit is longer than Cargo's own, which
- * says more.
+ * is a problem of that one alone.
  */
 export async function linksOf(
   repositories: LinkedRepository[],
-  limitMs = 25_000,
+  limitMs = LIMIT_MS,
 ): Promise<Links> {
   const read = await Promise.all(
     repositories.map((repository) => factsOf(repository, limitMs)),
@@ -26,6 +28,50 @@ export async function linksOf(
     problems: read.flatMap(({ problems }) => problems),
   };
 }
+
+/** The newest read of each repository's packages that has ended, or the first. */
+const lastReads = new Map<
+  string,
+  { number: number; packages: Promise<LanguagePackages> }
+>();
+let reads = 0;
+
+/**
+ * What the links last found, which the page asks for again when a file changes
+ * them. Reading it here can take Cargo seconds.
+ */
+export function packagesOf(
+  repository: LinkedRepository,
+  language: Language,
+): Promise<LanguagePackages> {
+  return (
+    lastReads.get(keyOf(repository, language))?.packages ??
+    readPackages(repository, language, LIMIT_MS)
+  );
+}
+
+function readPackages(
+  repository: LinkedRepository,
+  language: Language,
+  limitMs: number,
+): Promise<LanguagePackages> {
+  const key = keyOf(repository, language);
+  const packages = answerWithin(limitMs, filesAreSlow, () =>
+    packagesIn[language](repository),
+  );
+  reads += 1;
+  const read = { number: reads, packages };
+  const keep = () => {
+    const last = lastReads.get(key);
+    if (!last || last.number < read.number) lastReads.set(key, read);
+  };
+  if (!lastReads.has(key)) keep();
+  packages.then(keep, keep);
+  return packages;
+}
+
+const keyOf = ({ id, path }: LinkedRepository, language: Language) =>
+  `${language} ${id} ${path}`;
 
 /** Cargo, which says what is in a Rust repository, runs only in a trusted one. */
 export function readableLanguages({
@@ -43,9 +89,7 @@ async function factsOf(
   const read = await Promise.all(
     readableLanguages(repository).map(async (language) => {
       const { packages, problems } = await orProblem(
-        answerWithin(limitMs, filesAreSlow, () =>
-          packagesIn[language](repository),
-        ),
+        readPackages(repository, language, limitMs),
       );
       return {
         packages: packages.map((each) => ({ ...each, language })),
