@@ -308,6 +308,55 @@ describe("a build that can't start", () => {
   });
 });
 
+describe("the reason why a build can't start", () => {
+  const refusing: Partial<LiveAnswers> = { "build.start": breakOff };
+
+  test("is shown until a build of its folder is told of", async () => {
+    const host = await showFiles(disk(), refusing);
+    await buildShared.click();
+    await expect.element(alert).toBeVisible();
+    await expect.element(button("The build of shared failed")).toBeVisible();
+    tell(host, finished(), jobs);
+    await expect.element(alert).toBeVisible();
+    tell(host, finished());
+    await expect.element(options).toHaveLength(5);
+    await expect.element(alert).not.toBeInTheDocument();
+    await expect.element(result).toBeVisible();
+  });
+
+  test("isn't shown once its build is told of before the answer", async () => {
+    let refuse = () => {};
+    const host = await showFiles(disk(), {
+      "build.start": () =>
+        new Promise((_, reject) => {
+          refuse = () => reject(new Error("Late."));
+        }),
+    });
+    await buildShared.click();
+    tell(host, finished());
+    await expect.element(options).toHaveLength(5);
+    refuse();
+    // By the time that a key was pressed, the page has the answer.
+    await press("{Shift}");
+    await expect.element(result).toBeVisible();
+    await expect.element(alert).not.toBeInTheDocument();
+  });
+
+  test("isn't shown beside a build that is listed as running", async () => {
+    let answer: LiveAnswers["build.list"] = breakOff;
+    await showFiles(disk(), {
+      ...refusing,
+      "build.list": () => answer({}),
+    });
+    await buildShared.click();
+    await expect.element(alert).toBeVisible();
+    answer = () => ({ ok: true, value: [built(null)] });
+    await button("Try again").click();
+    await expect.element(timer).toBeVisible();
+    await expect.element(alert).not.toBeInTheDocument();
+  });
+});
+
 describe("the builds that ran before the page did", () => {
   test("are shown, with the time since they started", async () => {
     await showFiles(

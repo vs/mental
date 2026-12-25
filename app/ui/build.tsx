@@ -49,15 +49,11 @@ export function useBuilds(
   const repository = repositories.find(({ id }) => id === shown?.id);
   if (shown && !repository) setShown(undefined);
 
-  function stateOf({ id, path }: Repository): BuildState {
+  function stateOf({ path }: Repository): BuildState {
     const build = builds.get(path);
-    const pressed = presses.get(id);
-    const isStarting = pressed === "starting";
-    return {
-      build,
-      isBusy: isStarting || build?.end === null,
-      refusal: isStarting ? undefined : pressed,
-    };
+    const pressed = presses.get(path);
+    const isBusy = pressed === "starting" || build?.end === null;
+    return { build, isBusy, refusal: isBusy ? undefined : pressed };
   }
 
   const buildable = repositories.filter(canBuild);
@@ -114,20 +110,29 @@ function useToldBuilds(host: Host) {
   return { builds, news, unlisted, list };
 }
 
-/** What became of the newest press for each repository, until it started one. */
-type Press = "starting" | HostError | undefined;
-
+/** The newest press for each folder, until a build there is told of. */
 function usePresses(host: Host) {
-  const [presses, setPresses] = useState<ReadonlyMap<string, Press>>(new Map());
+  const [presses, setPresses] = useState<
+    ReadonlyMap<string, "starting" | HostError>
+  >(new Map());
 
-  async function press({ id }: Repository): Promise<void> {
-    const note = (press: Press) =>
-      setPresses((held) => new Map(held).set(id, press));
-    note("starting");
+  useEffect(
+    () =>
+      host.on("build.changed", ({ path }) =>
+        setPresses((held) => new Map([...held].filter(([at]) => at !== path))),
+      ),
+    [host],
+  );
+
+  async function press({ id, path }: Repository): Promise<void> {
+    setPresses((held) => new Map(held).set(path, "starting"));
     const reply = await host
       .request("build.start", { repository: id })
       .catch(brokenOff);
-    note(reply.ok ? undefined : reply.error);
+    if (reply.ok) return;
+    setPresses((held) =>
+      held.has(path) ? new Map(held).set(path, reply.error) : held,
+    );
   }
 
   return { presses, press };
