@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
   FileContent,
   Host,
+  HostError,
   Libraries,
   Payload,
   Reply,
@@ -51,10 +52,9 @@ export function useOpenFiles(
     if (paths.some(changesLibraries)) libraries.listIfOpen(repository);
   }
 
-  /** Asked in turn, or a list on its way would hide the error. */
   function showUnwatched(end: Payload<"files.unwatched">): void {
-    const { repository, error } = end;
-    listings.list(repository, async () => ({ ok: false, error }));
+    listings.showError(end.repository, end.error);
+    listWorkspaces();
   }
 
   function listAndRead(repository: string): void {
@@ -66,7 +66,7 @@ export function useOpenFiles(
   /** For a repository whose folder or trust can be another one now. */
   function relist(repository: string): void {
     libraries.dropAnswer(repository);
-    if (listings.answers.has(repository)) listAndRead(repository);
+    if (listings.wasAsked(repository)) listAndRead(repository);
   }
 
   function followWorkspaces(change: Payload<"workspace.changed">): void {
@@ -170,8 +170,8 @@ function useFolders<T>(
     setFoldersOf(new Map(foldersOf).set(repository, open));
   }
 
-  function list(repository: string, answer = () => request(repository)): void {
-    ask(repository, answer);
+  function list(repository: string): void {
+    ask(repository, () => request(repository));
   }
 
   function dropAnswer(repository: string): void {
@@ -188,9 +188,16 @@ function useFolders<T>(
       toggleFolder(repository, { path: "", name: "", open });
     },
     list,
+    /** Asked in turn, or a list on its way would hide the error. */
+    showError(repository: string, error: HostError): void {
+      ask(repository, async () => ({ ok: false, error }));
+    },
     listIfOpen(repository: string): void {
       if (isOpen(repository)) list(repository);
     },
+    /** Also when the first answer is still on its way, or it was closed. */
+    wasAsked: (repository: string) =>
+      isOpen(repository) || answers.has(repository),
     dropAnswer,
     forget(repository: string): void {
       dropAnswer(repository);

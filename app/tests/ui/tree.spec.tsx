@@ -234,6 +234,54 @@ test("a repository no longer followed is listed and read again", async () => {
   await expect.element(page.getByText(refused.message)).not.toBeInTheDocument();
 });
 
+test("a repository whose folder moved away is marked as missing", async () => {
+  const found = [services];
+  const asked = { workspaces: 0, files: 0 };
+  const host = await showFiles(smallDisk(), {
+    "workspace.list": () => {
+      asked.workspaces += 1;
+      return workspaceList(found);
+    },
+    "files.list": () => {
+      asked.files += 1;
+      return { ok: true, value: ["a.py"] };
+    },
+  });
+  await expect.element(row("a.py")).toBeVisible();
+  await expect.poll(() => asked).toEqual({ workspaces: 2, files: 1 });
+  found[0] = { ...services, repositories: [{ ...shared, state: "missing" }] };
+  host.tell("files.unwatched", { repository: shared.id, error: refused });
+  await expect
+    .element(button("shared is missing: locate or unlink it"))
+    .toBeVisible();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(asked).toEqual({ workspaces: 3, files: 1 });
+});
+
+test("a repository that can never be followed is listed once per press", async () => {
+  const asked = { workspaces: 0, files: 0 };
+  const host: RecordedHost = recordedHost({
+    ...recorded,
+    "workspace.list": () => {
+      asked.workspaces += 1;
+      return workspaceList([services]);
+    },
+    "files.list": () => {
+      asked.files += 1;
+      host.tell("files.unwatched", { repository: shared.id, error: refused });
+      return { ok: true, value: ["a.py"] };
+    },
+  });
+  show(<App host={host} />);
+  await button("shared").click();
+  await expect.element(page.getByText(refused.message)).toBeVisible();
+  await expect.poll(() => asked).toEqual({ workspaces: 3, files: 1 });
+  await button("List shared again").click();
+  await expect.poll(() => asked).toEqual({ workspaces: 4, files: 2 });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(asked).toEqual({ workspaces: 4, files: 2 });
+});
+
 test("a list that breaks off says so, and can be asked for again", async () => {
   let broken = true;
   await showFiles(smallDisk(), {

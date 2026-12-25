@@ -217,6 +217,14 @@ test("an answer from before the trust is left", async () => {
   await expect.element(row("serde 1.0.0")).toBeVisible();
 });
 
+test("trust given while the files are listed still lists the libraries", async () => {
+  await showUntrusted({ "files.list": () => new Promise(() => {}) });
+  await expect.element(page.getByText("Listing files")).toBeVisible();
+  await trust.click();
+  await expect.element(row("serde 1.0.0")).toBeVisible();
+  await expect.element(trust).not.toBeInTheDocument();
+});
+
 test("the problem of each language is shown beside the libraries", async () => {
   await showUntrusted({
     "libraries.list": () =>
