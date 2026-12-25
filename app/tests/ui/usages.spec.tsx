@@ -219,7 +219,7 @@ test("names repositories of one name by their folders", async () => {
 });
 
 test("counts the repositories when many are searched", async () => {
-  const repositories = Array.from({ length: 5 }, (_, index) => ({
+  const repositories = Array.from({ length: 4 }, (_, index) => ({
     ...shared,
     id: `6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c10${index}`,
     name: `svc-${index}`,
@@ -232,7 +232,7 @@ test("counts the repositories when many are searched", async () => {
   });
   await expect
     .element(status)
-    .toHaveTextContent("Still searching svc-0, svc-1, svc-2 and 2 more…");
+    .toHaveTextContent("Still searching svc-0, svc-1, svc-2 and 1 more…");
 });
 
 test("lists what is told before it is known who is asked", async () => {
@@ -425,6 +425,8 @@ test("opens the usage that is pressed, and closes by its button", async () => {
   const host = await search();
   tellFound(host, usage(9), usage(120));
   await list.getByText("report.py").click();
+  await expect.element(shownTab).toMatchTextContent("client.py");
+  await list.click({ position: { x: 20, y: 200 } });
   await expect.element(shownTab).toMatchTextContent("client.py");
   await options.nth(1).click();
   await expect.element(shownTab).toMatchTextContent("report.py");

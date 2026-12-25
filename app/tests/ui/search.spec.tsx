@@ -207,8 +207,9 @@ test("a search by name leaves the place in an open file that it goes to", async 
   await clickInPlace("line_4 = 4");
   await row("report.py").click();
   await press(FILES);
-  tell(host, await searched(host, ""), { results: [file("client.py")] });
-  await options.click();
+  const results = [file("report.py"), file("client.py")];
+  tell(host, await searched(host, ""), { results });
+  await options.nth(1).click();
   await expect.element(shownTab).toHaveAccessibleName("client.py");
   await expect.poll(cursorLine).toBe("line_4 = 4");
 });
@@ -981,6 +982,26 @@ test.each<[string, LiveAnswers["names.search"], string]>([
     await expect.element(alert).not.toBeInTheDocument();
   },
 );
+
+test("a refusal that comes after a newer query was typed isn't told", async () => {
+  const older =
+    Promise.withResolvers<Awaited<ReturnType<LiveAnswers["names.search"]>>>();
+  const searching = vi.fn<LiveAnswers["names.search"]>(
+    recorded["names.search"],
+  );
+  searching.mockReturnValueOnce(older.promise);
+  const { host } = await search("a", {
+    answers: { ...inTwo, "names.search": searching },
+  });
+  await userEvent.fill(field, "ab");
+  tell(host, await searched(host, "ab"), { results: [file("ab.py")] });
+  await expect.element(options).toBeVisible();
+  const error = { category: "unavailable" as const, message: "Slow." };
+  older.resolve({ ok: false, error });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await expect.element(alert).not.toBeInTheDocument();
+  expect(optionLabels()).toEqual(["ab.py, shared, ab.py"]);
+});
 
 test("what a search by name misses isn't told of a repository that is unlinked by now", async () => {
   const { host, search: asked, unlinkBase } = await searchUntilUnlinked();

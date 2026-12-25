@@ -547,7 +547,7 @@ test("the first of two jumps does nothing when it is answered first", async () =
   await expect.element(shownTab).toHaveAccessibleName("c.py");
 });
 
-test.each<[string, () => Promise<unknown>, string | null]>([
+test.each<[string, () => Promise<unknown>, string]>([
   ["chose another tab", () => tab("d.py").click(), "d.py"],
   [
     "chose another tab and came back",
@@ -564,14 +564,18 @@ test.each<[string, () => Promise<unknown>, string | null]>([
     async () => {
       await button("Workspace: Services").click();
       await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
-      await expect.element(button("Workspace: Tools")).toBeVisible();
+      await button("core").click();
+      await row("c.py").click();
     },
-    null,
+    "c.py",
   ],
 ])("a late answer does nothing once the user %s", async (_, act, shown) => {
   const later = held();
   await showJumps({ "a.py:5": later.answer }, undefined, {
-    ...switchable([{ ...services, repositories: [shared] }, tools]),
+    ...switchable([
+      { ...services, repositories: [shared] },
+      { ...tools, repositories: [core] },
+    ]),
   });
   await row("d.py").dblClick();
   await row("a.py").dblClick();
@@ -581,8 +585,8 @@ test.each<[string, () => Promise<unknown>, string | null]>([
   later.give(found(direct("b.py", 150)));
   await settle();
   await expect.element(tab("b.py")).not.toBeInTheDocument();
-  if (shown) await expect.element(shownTab).toHaveAccessibleName(shown);
-  else await expect.element(shownTab).not.toBeInTheDocument();
+  await expect.element(alert).not.toBeInTheDocument();
+  await expect.element(shownTab).toHaveAccessibleName(shown);
 });
 
 test("a late answer does nothing once the user went back", async () => {
