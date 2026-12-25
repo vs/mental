@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import {
+  cp,
   mkdir,
   rename,
   rm,
@@ -384,6 +385,49 @@ test("a search names the declaring repository whose packages can't be read", asy
     message: expect.stringContaining("pyproject.toml can't be read"),
     command: null,
   });
+});
+
+test("a search goes on beyond a repository whose links can't be read", async () => {
+  const { root, svcCopy } = fixture;
+  const middle = join(root, "Middle");
+  await mkdir(middle);
+  await writeFile(join(middle, "pyproject.toml"), "[project");
+  const depending = async (name: string, source: string) => {
+    const folder = join(root, name);
+    await mkdir(folder);
+    await writeFile(
+      join(folder, "pyproject.toml"),
+      `[project]\nname = "${name}"\nversion = "1"\ndependencies = ["middle"]\n`,
+    );
+    await writeFile(
+      join(folder, "uv.lock"),
+      `version = 1\n[[package]]\nname = "middle"\nversion = "1"\nsource = { ${source} }\n[[package]]\nname = "${name}"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "middle" }]\n`,
+    );
+    await cp(join(svcCopy, ".venv"), join(folder, ".venv"), {
+      recursive: true,
+    });
+  };
+  await depending("by-path", 'editable = "../Middle"');
+  await depending("by-name", 'registry = "https://pypi.org/simple"');
+  const names = ["shared", "Middle", "by-path", "by-name"];
+  const { whole } = await openSearch(
+    {
+      ...three(),
+      "by-path": finding([]),
+      "by-name": finding([]),
+      Middle: finding([]),
+    },
+    { folders: names.map((name) => join(root, name)) },
+  );
+  const { searching, problems } = await whole();
+  expect(searching).toEqual(["by-name", "by-path", "shared"]);
+  expect(problems).toEqual([
+    {
+      name: "Middle",
+      message: expect.stringContaining("Some links of Middle can be missing"),
+      command: null,
+    },
+  ]);
 });
 
 test("a search names a repository for which the app itself fails", async () => {

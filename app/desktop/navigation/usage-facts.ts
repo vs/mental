@@ -71,28 +71,40 @@ async function factsOfLibrary(
 
 async function factsOfLinked(
   declaring: OpenedFile,
-  { repository, able, refused }: Asked,
+  { repository, around, able, refused }: Asked,
 ): ReturnType<typeof factsAbout> {
   const { id } = repository;
   const { language } = declaring.document;
-  const last = await lastLinksOf(able, language);
-  const dependents = dependentsOf(last.found, id);
+  const last = await lastLinksOf(around, language);
+  const beside = overlapping(repository, able);
+  const known = [id, ...dependentsOf([...last.found, ...beside], id)];
+  const unknown = idsOf(
+    [...refused, ...last.problems].filter(
+      (each) => !known.includes(each.repository),
+    ),
+  );
+  // What depends on one of these can depend on the declaring one through it.
+  const assumed = Array.from(
+    unknown,
+    (from): Link => ({ from, to: id, by: "path" }),
+  );
+  const links = [...last.found, ...assumed];
+  const linked = dependentsOf(links, id);
   const { installed, problems } = await copiesIn(
-    able.filter((each) => dependents.includes(each.id)),
+    able.filter((each) => linked.includes(each.id) && !unknown.has(each.id)),
     await packageLookup(repository, declaring, language),
   );
   const refusals = [...refused, ...problems];
-  const unsearched = idsOf(refusals);
-  const links = [...last.found, ...overlapping(repository, able)];
-  const searched = new Set([id, ...dependentsOf(links, id)]);
   return {
-    facts: { links, installed, unsearched },
+    facts: {
+      links: [...links, ...beside],
+      installed,
+      unsearched: new Set([...unknown, ...idsOf(refusals)]),
+    },
     problems: [
       ...refusals,
       ...last.problems.filter(
-        (each) =>
-          each.repository === id ||
-          !(searched.has(each.repository) || unsearched.has(each.repository)),
+        (each) => each.repository === id || unknown.has(each.repository),
       ),
     ],
   };

@@ -382,6 +382,39 @@ test("usages of a repository whose server fails are missed, and it is named", as
   expect(from.problems).toEqual([expect.objectContaining({ name: "base" })]);
 });
 
+test("usages are searched beyond a repository that can't be asked", async () => {
+  const { root, base, tool } = fixture;
+  const top = join(root, "top");
+  await cp(tool, top, { recursive: true });
+  await write(join(tool, "src/lib.rs"), "pub use base::greet;\n");
+  await write(
+    join(top, "Cargo.toml"),
+    '[package]\nname = "top"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\ntool = { path = "../tool" }\n',
+  );
+  await write(
+    join(top, "Cargo.lock"),
+    `${await readFile(join(tool, "Cargo.lock"), "utf8")}\n[[package]]\nname = "top"\nversion = "0.1.0"\ndependencies = [\n "tool",\n]\n`,
+  );
+  await write(
+    join(top, "src/main.rs"),
+    'use tool::greet;\n\nfn main() {\n    greet("top");\n}\n',
+  );
+  const app = await openApp([base, tool, top], false);
+  for (const folder of [base, top]) {
+    await app.store.trust(app.idOf(folder), folder);
+  }
+  const found = await app.usages(base, "src/lib.rs", "greet(");
+  assert(found.ok);
+  expect(found.searching).toEqual(["base", "top"]);
+  expect(found.skipped).toEqual([expect.objectContaining({ name: "tool" })]);
+  expect(found.usages).toEqual(
+    expect.arrayContaining([
+      "top src/main.rs:0:10 use tool::[greet];",
+      'top src/main.rs:3:4 [greet]("top");',
+    ]),
+  );
+});
+
 test("usages in Rust are searched only where the repository is trusted", async () => {
   const { base, tool } = fixture;
   const app = await openApp([base, tool], false);

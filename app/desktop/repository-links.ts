@@ -1,6 +1,7 @@
 import type { Language, Links } from "../host/contract.ts";
 import { asFailure } from "./failure.ts";
 import { pythonPackages } from "./libraries/python.ts";
+import { normalized } from "./libraries/python-project.ts";
 import type { LanguagePackages } from "./libraries/reading.ts";
 import { rustPackages } from "./libraries/rust.ts";
 import { answerWithin } from "./limit.ts";
@@ -25,14 +26,31 @@ export function linksOf(
   );
 }
 
-/** The links by packages of one language, as `linksOf` last found them. */
+/**
+ * The links by packages of one language, as `linksOf` last found them. What a
+ * repository that can't be read has counts as one package of its own name.
+ */
 export function lastLinksOf(
   repositories: LinkedRepository[],
   language: Language,
 ): Promise<Links> {
-  const only = (repository: LinkedRepository) =>
-    readableLanguages(repository).filter((each) => each === language);
-  return linksFrom(repositories, only, packagesOf);
+  return linksFrom(
+    repositories,
+    ({ languages, state }) =>
+      state === "missing" || languages.includes(language) ? [language] : [],
+    async (repository) => {
+      const { name, path, state } = repository;
+      const known = language === "python" ? normalized(name) : name;
+      const unread = [{ name: known, path, needs: [] }];
+      const isReadable =
+        state === "present" && readableLanguages(repository).includes(language);
+      if (!isReadable) return { packages: unread, problems: [] };
+      return packagesOf(repository, language).catch((error: unknown) => ({
+        packages: unread,
+        problems: [asFailure(error)],
+      }));
+    },
+  );
 }
 
 async function linksFrom(
