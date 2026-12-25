@@ -437,7 +437,10 @@ async function insideWorkspace(member = "svc-live"): Promise<void> {
   await rm(join(folder, "uv.lock"));
   await writeFile(
     join(fixture.root, "uv.lock"),
-    text.replace('virtual = "."', `virtual = "${member}"`),
+    `${text.replace('virtual = "."', `virtual = "${member}"`)}
+[manifest]
+members = ["other", "svc-live"]
+`,
   );
   await rename(join(folder, ".venv"), join(fixture.root, ".venv"));
 }
@@ -457,6 +460,23 @@ test("a folder in a uv workspace that isn't its member stands alone", async () =
     problems: [{ message: expect.stringContaining(join(folder, ".venv")) }],
   });
 });
+
+test.each([
+  ["with other members", '[manifest]\nmembers = ["other"]\n'],
+  ["whose root is the only member", ""],
+])(
+  "a dependency's folder in a uv workspace %s stands alone",
+  async (_, manifest) => {
+    await insideWorkspace();
+    const lock = join(fixture.root, "uv.lock");
+    const text = await readFile(lock, "utf8");
+    await writeFile(lock, text.replace(/\[manifest\]\n.*\n/, manifest));
+    expect(await libraries()).toMatchObject({
+      found: [],
+      problems: [{ message: expect.stringContaining(join(folder, ".venv")) }],
+    });
+  },
+);
 
 test("a workspace without a uv.lock has no members yet", async () => {
   await insideWorkspace();

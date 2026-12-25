@@ -341,7 +341,10 @@ test("ty finds what a member of a uv workspace uses, whatever environment is act
     (name) =>
       `\n[[package]]\nname = "${name}"\nversion = "1.0.0"\nsource = { virtual = "${name}" }\n`,
   );
-  await appendFile(join(workspace, "uv.lock"), locked.join(""));
+  await appendFile(
+    join(workspace, "uv.lock"),
+    `${locked.join("")}\n[manifest]\nmembers = ["one", "two"]\n`,
+  );
   const { pool } = realServers();
   for (const name of ["one", "two"]) {
     const member = join(workspace, name);

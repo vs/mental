@@ -44,6 +44,10 @@ const lockFile = z.object({
     1,
     "Expected format version 1: update the app, or lock with a uv that writes version 1",
   ),
+  /** Left out when the root is the only member. */
+  manifest: z
+    .object({ members: z.array(z.string()).default([]) })
+    .default({ members: [] }),
   package: z
     .array(
       z.object({
@@ -147,7 +151,7 @@ async function rootOf(
     around = await readPyproject(root, reader);
   }
   const lock = await lockIn(root);
-  return lock && lockedAt(folder, root, lock) ? { root, lock } : alone();
+  return lock && isMember(folder, root, lock) ? { root, lock } : alone();
 }
 
 function readPyproject(
@@ -157,8 +161,12 @@ function readPyproject(
   return reader.toml(join(folder, "pyproject.toml"), pyprojectFile);
 }
 
-function lockedAt(folder: string, root: string, lock: Lock) {
-  return lock.package.find((each) => localFolder(each, root) === folder);
+/** What a member depends on is locked with its folder too. */
+function isMember(folder: string, root: string, lock: Lock): boolean {
+  const locked = lock.package.find(
+    (each) => localFolder(each, root) === folder,
+  );
+  return locked !== undefined && lock.manifest.members.includes(locked.name);
 }
 
 function localFolder({ source }: Locked, root: string): string | undefined {
