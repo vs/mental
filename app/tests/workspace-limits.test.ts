@@ -60,11 +60,9 @@ async function opened(given: Partial<Windows> = {}) {
     close: vi.fn(),
     ...given,
   };
-  const { handlers, stop } = desktopHandlers(
-    store,
-    standInWindows(windows),
-    LIMIT_MS,
-  );
+  const { handlers, stop } = desktopHandlers(store, standInWindows(windows), {
+    limitMs: LIMIT_MS,
+  });
   onTestFinished(stop);
   const ask = (name: string, params: object) =>
     dispatch(handlers, name, params);

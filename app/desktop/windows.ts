@@ -42,6 +42,8 @@ const pages: Record<
       "servers.keep",
       "servers.restart",
       "servers.pick",
+      "build.start",
+      "build.list",
     ],
   },
   manage: {

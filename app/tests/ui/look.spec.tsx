@@ -175,7 +175,14 @@ test("the keyboard goes from the sidebar to the tabs, and then to the page", asy
     page.getByRole("textbox", { name: "Source of api.py" }),
   ];
   sidebar.element().focus();
-  for (const name of ["Search files", "Search symbols", "shared"]) {
+  for (const name of [
+    "Search files",
+    "Search symbols",
+    "Build model: shared",
+    "Problems",
+    "shared",
+    "Build the model of shared",
+  ]) {
     await userEvent.tab();
     await expect.element(button(name)).toHaveFocus();
   }

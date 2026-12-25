@@ -1,0 +1,616 @@
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import type {
+  Build,
+  BuildEnd,
+  BuildProblem,
+  Repository,
+} from "../../host/contract.ts";
+import { App } from "../../ui/app.tsx";
+import { showIn, textsInSight } from "../support/contrast.ts";
+import { breakOff } from "../support/failing-host.ts";
+import {
+  type LiveAnswers,
+  missingSvcLive,
+  type RecordedHost,
+  recorded,
+  recordedHost,
+  services,
+  shared,
+  tools,
+} from "../support/recorded-host.ts";
+import { show } from "../support/show.ts";
+import {
+  button,
+  type Disk,
+  row,
+  showFiles,
+  shownTab,
+} from "../support/shown-files.tsx";
+import { clickInPlace, cursorLine } from "../support/source.ts";
+import { switchable, workspaceList } from "../support/workspace-list.ts";
+import "../../ui/theme.css";
+
+const jobs: Repository = {
+  ...shared,
+  id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c009",
+  name: "jobs",
+  path: "/code/jobs",
+};
+const rusty: Repository = {
+  ...shared,
+  id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c010",
+  name: "rusty",
+  path: "/code/rusty",
+  languages: ["rust"],
+};
+
+beforeEach(() => page.viewport(1280, 800));
+
+const disk = (): Disk => ({
+  "client.py": "class Client: ...\nvalue = Client\n",
+  "rates.py": "first = 1\nsecond = 2\nthird = 3\n",
+});
+
+const LOST = "A move of this record can be lost:\ntwo actions race.";
+const five: BuildProblem[] = [
+  { code: "outcome-unhandled", message: "Not handled.", place: at(0) },
+  { code: "state-stranded", message: "Nothing leaves this.", place: null },
+  { code: "config-optional", message: "It can be unset.", place: at(1) },
+  { code: "move-race", message: LOST, place: at(2) },
+  { code: "move-race", message: "Another race.", place: at(0) },
+];
+
+function at(line: number): BuildProblem["place"] {
+  return { path: "rates.py", line, column: 0 };
+}
+
+const finished = (
+  how: Partial<Extract<BuildEnd, { kind: "finished" }>> = {},
+): BuildEnd => ({
+  kind: "finished",
+  code: 0,
+  problems: five,
+  hasModel: true,
+  whyUnplaced: null,
+  ...how,
+});
+
+const failed = (command: string | null): BuildEnd => ({
+  kind: "failed",
+  message: "No `claude` is on PATH.",
+  command,
+});
+
+const built = (end: BuildEnd | null, { path, ago = 0 } = { ...shared }) =>
+  ({ path, startedAt: Date.now() - ago, end }) satisfies Build;
+
+const tell = (host: RecordedHost, ...told: Parameters<typeof built>) =>
+  host.tell("build.changed", built(...told));
+
+const linking = (...repositories: Repository[]): Partial<LiveAnswers> => ({
+  "workspace.list": () => workspaceList([{ ...services, repositories }]),
+});
+
+const listing = (...builds: Build[]): Partial<LiveAnswers> => ({
+  "build.list": () => ({ ok: true, value: builds }),
+});
+
+const panel = page.getByRole("complementary", { name: "Model of shared" });
+const list = panel.getByRole("listbox", { name: "Problems" });
+const options = list.getByRole("option");
+const detail = panel.getByRole("region", { name: "The chosen problem" });
+const alert = panel.getByRole("alert");
+const timer = panel.getByRole("timer");
+const news = page.getByRole("status", { name: "Model builds" });
+const source = page.getByRole("textbox", { name: /^Source of/ });
+const main = page.getByRole("main");
+const buildShared = button("Build the model of shared");
+const result = button("5 problems in shared");
+const strip = page.getByRole("region", { name: "Actions" });
+const press = (keys: string) => userEvent.keyboard(keys);
+const PROBLEMS = "{ControlOrMeta>}j{/ControlOrMeta}";
+const USAGES = "{Shift>}{F12}{/Shift}";
+
+const started = ({ asked }: RecordedHost) =>
+  asked.filter(([name]) => name === "build.start");
+
+const activeOption = () => {
+  const id = document.activeElement?.getAttribute("aria-activedescendant");
+  return document.getElementById(id ?? "")?.textContent;
+};
+
+/** With the end of a build that ran before the page was there. */
+async function showEnded(end: BuildEnd, answers: Partial<LiveAnswers> = {}) {
+  const host = await showFiles(disk(), { ...listing(built(end)), ...answers });
+  await press(PROBLEMS);
+  await expect.element(panel).toBeVisible();
+  return host;
+}
+
+test("a press builds the model, and its problems come in the panel", async () => {
+  const host = await showFiles(disk());
+  await expect.element(panel).not.toBeInTheDocument();
+  await buildShared.click();
+  expect(started(host)).toEqual([["build.start", { repository: shared.id }]]);
+  tell(host, null, { ...shared, ago: 65_000 });
+  await expect.element(timer).toMatchTextContent(/^1 min [5-9] s$/);
+  await expect.element(news).toHaveTextContent("Building the model of shared…");
+  const building = button("Building the model of shared");
+  for (const each of building.all()) {
+    await expect.element(each).toHaveAttribute("aria-disabled", "true");
+    await each.click({ force: true });
+  }
+  expect(building.elements()).toHaveLength(2);
+  expect(started(host)).toHaveLength(1);
+  await building.nth(1).click({ force: true });
+
+  tell(host, finished());
+  await expect
+    .element(panel.getByRole("heading", { name: "5 problems" }))
+    .toBeVisible();
+  await expect.element(timer).not.toBeInTheDocument();
+  await expect
+    .element(news)
+    .toHaveTextContent("The model of shared is built: 5 problems.");
+  expect(options.elements().map(({ textContent }) => textContent)).toEqual([
+    "outcome-unhandledrates.py:1Not handled.",
+    "state-strandedno placeNothing leaves this.",
+    "config-optionalrates.py:2It can be unset.",
+    `move-racerates.py:3${LOST}`,
+    "move-racerates.py:1Another race.",
+  ]);
+  // What had the focus keeps it: the user can be at something else by now.
+  await expect.element(buildShared).toHaveFocus();
+});
+
+describe("the strip builds", () => {
+  const pressed = async (host: RecordedHost) => {
+    await strip.getByRole("button", { name: /^Build model/ }).click();
+    return started(host).map(([, params]) => params);
+  };
+
+  test("the only Python repository", async () => {
+    const host = await showFiles(disk(), linking(rusty, shared));
+    expect(await pressed(host)).toEqual([{ repository: shared.id }]);
+    await expect.element(panel).toBeVisible();
+  });
+
+  test("the Python repository of the open file, if there are more", async () => {
+    const host = await showFiles(disk(), linking(jobs, shared));
+    const unclear = strip.getByRole("button", {
+      name: "Build model: open a file of a Python repository first",
+    });
+    await expect.element(unclear).toHaveAttribute("aria-disabled", "true");
+    await unclear.click({ force: true });
+    expect(started(host)).toEqual([]);
+    await row("client.py").click();
+    expect(await pressed(host)).toEqual([{ repository: shared.id }]);
+  });
+
+  test("nothing without a workspace", async () => {
+    show(
+      <App
+        host={recordedHost({
+          ...recorded,
+          "workspace.list": () => workspaceList([]),
+        })}
+      />,
+    );
+    await expect
+      .element(strip.getByRole("button", { name: /^Build model/ }))
+      .toHaveAttribute("aria-disabled", "true");
+    await press(PROBLEMS);
+    await expect
+      .element(strip.getByRole("button", { name: "Problems" }))
+      .toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+test("only a Python repository that is there has the button", async () => {
+  await showFiles(disk(), linking(shared, rusty, missingSvcLive));
+  await expect.element(buildShared).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: /^Build the model/ }))
+    .toHaveLength(1);
+});
+
+describe("says how a build ended:", () => {
+  test("errors in the project and no model", async () => {
+    await showEnded(
+      finished({ code: 1, hasModel: false, problems: five.slice(0, 1) }),
+    );
+    await expect
+      .element(panel.getByRole("heading", { name: "Errors in the project" }))
+      .toBeVisible();
+    await expect.element(panel.getByText("There is no model.")).toBeVisible();
+    await expect.element(options).toHaveLength(1);
+    await expect.element(button("1 problem in shared")).toBeVisible();
+  });
+
+  test("errors in the project beside a model", async () => {
+    await showEnded(finished({ code: 1 }));
+    await expect
+      .element(panel.getByRole("heading", { name: "Errors in the project" }))
+      .toBeVisible();
+    await expect
+      .element(panel.getByText("There is no model."))
+      .not.toBeInTheDocument();
+  });
+});
+
+describe("says that a build ended with", () => {
+  test("no problems", async () => {
+    const host = await showEnded(finished({ problems: [] }));
+    await expect
+      .element(panel.getByRole("heading", { name: "No problems" }))
+      .toBeVisible();
+    await expect.element(list).not.toBeInTheDocument();
+    await expect.element(button("No problems in shared")).toBeVisible();
+    tell(host, finished({ problems: [] }));
+    await expect
+      .element(news)
+      .toHaveTextContent("The model of shared is built: no problems.");
+    tell(host, finished({ problems: [], hasModel: false }));
+    await expect
+      .element(news)
+      .toHaveTextContent("shared has no model: no problems.");
+  });
+
+  test("why the places aren't known", async () => {
+    await showEnded(finished({ whyUnplaced: "anchors.jsonl is gone." }));
+    await expect
+      .element(panel.getByText("anchors.jsonl is gone."))
+      .toBeVisible();
+    await expect.element(options).toHaveLength(5);
+  });
+
+  test.each(["mentalc build", null])(
+    "a failure, with what to run: %s",
+    async (command) => {
+      const host = await showEnded(failed(command));
+      await expect
+        .element(alert)
+        .toMatchTextContent(`No \`claude\` is on PATH.${command ?? ""}`);
+      await expect.element(button("The build of shared failed")).toBeVisible();
+      await expect
+        .element(buildShared)
+        .not.toHaveAttribute("aria-disabled", "true");
+      tell(host, failed(command));
+      await expect
+        .element(news)
+        .toHaveTextContent("The model of shared couldn't be built.");
+    },
+  );
+});
+
+describe("a build that can't start", () => {
+  test("says why, until it is started again", async () => {
+    let answer: LiveAnswers["build.start"] = breakOff;
+    const host = await showFiles(disk(), {
+      "build.start": (asked) => answer(asked),
+    });
+    await buildShared.click();
+    await expect.element(alert).toMatchTextContent("no answer");
+    await expect.element(news).toHaveTextContent("");
+    const error = { category: "not-found", message: "It is gone." } as const;
+    answer = () => ({ ok: false, error });
+    await buildShared.click();
+    await expect.element(alert).toMatchTextContent("It is gone.");
+    await expect.element(alert).toHaveLength(1);
+    let start = () => {};
+    answer = () =>
+      new Promise((resolve) => {
+        start = () => resolve({ ok: true, value: undefined });
+      });
+    await buildShared.click();
+    await expect.element(panel.getByText("Starting the build…")).toBeVisible();
+    await expect.element(alert).not.toBeInTheDocument();
+    await expect
+      .element(button("Building the model of shared"))
+      .toHaveLength(2);
+    expect(started(host)).toHaveLength(3);
+    tell(host, null);
+    start();
+    await expect.element(timer).toBeVisible();
+    tell(host, finished());
+    await expect.element(options).toHaveLength(5);
+  });
+});
+
+describe("the builds that ran before the page did", () => {
+  test("are shown, with the time since they started", async () => {
+    await showFiles(
+      disk(),
+      listing(built(null, { ...shared, ago: 3_725_000 })),
+    );
+    await button("The model of shared is being built").click();
+    await expect.element(timer).toHaveTextContent("1 h 2 min");
+    await expect.element(news).toHaveTextContent("");
+  });
+
+  test("don't replace what came since", async () => {
+    let list = () => {};
+    const late: LiveAnswers["build.list"] = () =>
+      new Promise((resolve) => {
+        list = () =>
+          resolve({ ok: true, value: [built(null), built(null, jobs)] });
+      });
+    const host = await showFiles(disk(), {
+      ...linking(shared, jobs),
+      "build.list": late,
+    });
+    tell(host, finished());
+    await expect.element(result).toBeVisible();
+    list();
+    await expect
+      .element(button("The model of jobs is being built"))
+      .toBeVisible();
+    await expect.element(result).toBeVisible();
+  });
+
+  test("can be asked for again", async () => {
+    let answer: LiveAnswers["build.list"] = breakOff;
+    await showFiles(disk(), { "build.list": () => answer({}) });
+    const refusal = main.getByText(/no answer/);
+    await expect.element(refusal).toBeVisible();
+    answer = () => ({ ok: true, value: [built(finished())] });
+    await button("Try again").click();
+    await expect.element(result).toBeVisible();
+    await expect.element(refusal).not.toBeInTheDocument();
+  });
+});
+
+describe("a clock that was set back", () => {
+  test("shows no time below zero", async () => {
+    await showFiles(disk(), listing(built(null, { ...shared, ago: -60_000 })));
+    await press(PROBLEMS);
+    await expect.element(timer).toHaveTextContent("0 s");
+  });
+});
+
+test("the time goes on without a word to a screen reader", async () => {
+  await showFiles(disk(), listing(built(null)));
+  await press(PROBLEMS);
+  await expect.element(timer).toBeVisible();
+  const said = vi.fn();
+  const spoken = new MutationObserver(said);
+  onTestFinished(() => spoken.disconnect());
+  for (const each of document.querySelectorAll("[role=status], [aria-live]")) {
+    spoken.observe(each, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  }
+  const before = timer.element().textContent;
+  await expect
+    .poll(() => timer.element().textContent, { timeout: 5_000 })
+    .not.toBe(before);
+  expect(said).not.toHaveBeenCalled();
+  expect(timer.element().closest("[role=status], [aria-live]")).toBeNull();
+});
+
+const hasPanelFocus = () => panel.element().contains(document.activeElement);
+
+describe("the keyboard", () => {
+  test("goes through the problems and opens their places", async () => {
+    await showEnded(finished());
+    await expect.element(list).toHaveFocus();
+    expect(activeOption()).toContain("Not handled.");
+    await expect.element(detail).toHaveTextContent("Not handled.");
+    await press("{ArrowDown}{ArrowDown}{ArrowDown}");
+    await expect.element(detail).toHaveTextContent(LOST.replace("\n", " "));
+    await press("{Enter}");
+    await expect.element(shownTab).toHaveTextContent("rates.py");
+    await expect.element(source).toHaveFocus();
+    await expect.poll(cursorLine).toBe("third = 3");
+    await expect.element(list).toBeVisible();
+    await press(PROBLEMS);
+    await expect.element(panel).not.toBeInTheDocument();
+    await expect.element(source).toHaveFocus();
+    await press(PROBLEMS);
+    await expect.element(list).toHaveFocus();
+    await press("{Escape}");
+    await expect.element(panel).not.toBeInTheDocument();
+    await expect.element(source).toHaveFocus();
+  });
+
+  test("stays at a problem that has no place", async () => {
+    await showEnded(finished());
+    await press("{ArrowDown}{Enter}");
+    await expect
+      .element(detail)
+      .toHaveTextContent("Nothing leaves this.mentalc names no place for it.");
+    await expect.element(list).toHaveFocus();
+    await expect.element(shownTab).not.toBeInTheDocument();
+  });
+});
+
+describe("the keyboard and what is beside the page", () => {
+  test("goes between usages and problems, and keeps both", async () => {
+    await showFiles(disk(), listing(built(finished())));
+    await row("client.py").click();
+    await clickInPlace("value = Client");
+    await press(USAGES);
+    const usages = page.getByRole("listbox", { name: "Usages of Client" });
+    await expect.element(usages).toHaveFocus();
+    await press(PROBLEMS);
+    await expect.element(list).toHaveFocus();
+    await expect.element(usages).not.toBeInTheDocument();
+    await press(PROBLEMS);
+    await expect.element(usages).toHaveFocus();
+    await expect.element(list).not.toBeInTheDocument();
+    await press(PROBLEMS);
+    await clickInPlace("value = Client");
+    await press(USAGES);
+    await expect.element(usages).toHaveFocus();
+    await expect.element(list).not.toBeInTheDocument();
+  });
+
+  test("keeps a focus when the list goes for the next build", async () => {
+    const host = await showEnded(finished());
+    await expect.element(list).toHaveFocus();
+    tell(host, null);
+    await expect.element(timer).toBeVisible();
+    await expect.poll(hasPanelFocus).toBe(true);
+  });
+
+  test("reaches the panel of a build that runs", async () => {
+    await showFiles(disk(), listing(built(null)));
+    await press(PROBLEMS);
+    await expect.element(timer).toBeVisible();
+    await expect.poll(hasPanelFocus).toBe(true);
+  });
+});
+
+test("a click on a problem opens its place", async () => {
+  await showEnded(finished());
+  await options.nth(2).click();
+  await expect.element(shownTab).toHaveTextContent("rates.py");
+  await expect.poll(cursorLine).toBe("second = 2");
+  await expect.element(options.nth(2)).toHaveAttribute("aria-selected", "true");
+});
+
+describe("a build of a repository that isn't in front", () => {
+  const jobsPanel = page.getByRole("complementary", { name: "Model of jobs" });
+
+  test("shows how it ended at its repository", async () => {
+    const host = await showFiles(disk(), linking(shared, jobs));
+    await row("client.py").click();
+    tell(host, finished(), jobs);
+    await expect
+      .element(news)
+      .toHaveTextContent("The model of jobs is built: 5 problems.");
+    await expect.element(jobsPanel).not.toBeInTheDocument();
+    await button("5 problems in jobs").click();
+    await expect.element(jobsPanel).toBeVisible();
+    await expect.element(jobsPanel.getByRole("listbox")).toHaveFocus();
+  });
+
+  test("comes after the one in front, and the newest before others", async () => {
+    await showFiles(disk(), {
+      ...linking(shared, jobs),
+      ...listing(
+        built(finished(), { ...shared, ago: 9_000 }),
+        built(finished(), jobs),
+      ),
+    });
+    await press(PROBLEMS);
+    await expect.element(jobsPanel).toBeVisible();
+    await press(PROBLEMS);
+    await expect.element(jobsPanel).not.toBeInTheDocument();
+    await row("client.py").click();
+    await press(PROBLEMS);
+    await expect.element(panel).toBeVisible();
+  });
+
+  test("is told of in each workspace that links its folder", async () => {
+    const there = { ...tools, repositories: [{ ...shared, id: jobs.id }] };
+    const host = await showFiles(disk(), switchable([services, there]));
+    tell(host, finished());
+    await expect.element(news).toMatchTextContent("is built");
+    tell(host, finished(), jobs);
+    await expect.element(news).toHaveTextContent("");
+    await result.click();
+    await expect.element(panel).toBeVisible();
+    await button("Workspace: Services").click();
+    await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
+    await expect.element(button("Workspace: Tools")).toBeVisible();
+    await expect.element(panel).not.toBeInTheDocument();
+    await expect.element(result).toBeVisible();
+  });
+});
+
+test("an unlinked repository takes its panel away", async () => {
+  let repositories = [shared, jobs];
+  const host = await showEnded(finished(), {
+    "workspace.list": () => workspaceList([{ ...services, repositories }]),
+  });
+  repositories = [jobs];
+  host.tell("workspace.changed", { unlinked: [shared.id], located: [] });
+  await expect.element(panel).not.toBeInTheDocument();
+  await expect.element(main).toHaveFocus();
+});
+
+test("draws only the problems in sight", async () => {
+  const problems = Array.from({ length: 5_000 }, (_, index) => ({
+    code: "move-race",
+    message: `Race ${index + 1}. ${"It can be lost. ".repeat(20)}`,
+    place: at(index % 3),
+  }));
+  await showEnded(finished({ problems }));
+  await expect
+    .element(panel.getByRole("heading", { name: "5,000 problems" }))
+    .toBeVisible();
+  await expect.element(options.first()).toHaveAttribute("aria-setsize", "5000");
+  expect(list.element().childElementCount).toBeLessThan(100);
+  await press("{End}");
+  await expect.poll(activeOption).toContain("Race 5000.");
+  await expect
+    .element(list.getByRole("option", { name: /Race 5000\./ }))
+    .toBeInViewport();
+  await press("{PageUp}");
+  await expect.poll(activeOption).not.toContain("Race 5000.");
+  await press("{Home}");
+  await expect.poll(activeOption).toContain("Race 1.");
+  await press("a");
+  expect(activeOption()).toContain("Race 1.");
+  expect(list.element().childElementCount).toBeLessThan(100);
+});
+
+test("a long message is cut in its row and whole below", async () => {
+  const message = `${"It goes on.\n".repeat(400)}${"x".repeat(4_000)} the end`;
+  await showEnded(
+    finished({ problems: [{ code: "long", message, place: at(0) }, ...five] }),
+  );
+  const first = options.first().element();
+  const { height, top, bottom } = first.getBoundingClientRect();
+  const inside = [...first.children].map((each) =>
+    each.getBoundingClientRect(),
+  );
+  expect(Math.min(...inside.map((each) => each.top)) - top).toBeGreaterThan(3);
+  expect(
+    bottom - Math.max(...inside.map((each) => each.bottom)),
+  ).toBeGreaterThan(3);
+  expect(first.textContent?.length).toBeLessThan(400);
+  expect(height).toBeLessThan(70);
+  expect(options.nth(1).element().getBoundingClientRect().top).toBeCloseTo(
+    bottom,
+    0,
+  );
+  const whole = detail.element();
+  expect(whole.textContent).toContain(message);
+  expect(whole.scrollWidth).toBeLessThanOrEqual(whole.clientWidth);
+  expect(whole.scrollHeight).toBeGreaterThan(whole.clientHeight);
+  expect(list.element().parentElement?.clientHeight).toBeGreaterThan(250);
+  whole.scrollTop = 500;
+  await press("{ArrowDown}");
+  await expect.element(detail).toHaveTextContent("Not handled.");
+  expect(detail.element().scrollTop).toBe(0);
+});
+
+describe("the look", () => {
+  const states: [string, BuildEnd | null][] = [
+    ["running", null],
+    ["problems", finished({ whyUnplaced: "No places." })],
+    ["errors", finished({ code: 1, hasModel: false })],
+    ["failure", failed("mentalc build")],
+  ];
+  const looks = ["light", "dark"].flatMap((scheme) =>
+    states.map(([name, end]) => ({ scheme, name, end })),
+  );
+
+  test.each(looks)(
+    "has readable text in $scheme: $name",
+    async ({ scheme, end }) => {
+      showIn(scheme);
+      await showFiles(disk(), listing(built(end)));
+      await press(PROBLEMS);
+      await expect.element(panel).toBeVisible();
+      for (const { text, contrast } of textsInSight()) {
+        expect(contrast, text).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
+});

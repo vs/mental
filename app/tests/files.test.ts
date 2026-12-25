@@ -257,6 +257,16 @@ test("outside Git, environments, builds and packages are left out", async () => 
 });
 
 test.each([true, false])(
+  "what mentalc writes isn't listed (Git: %s)",
+  async (withGit) => {
+    if (withGit) git(folder, ["init", "-q"]);
+    await put(".mental/model/a.jsonl", "sub/.mental/b", ".mentalist", "a.py");
+    if (withGit) git(folder, ["add", "."]);
+    expect(await list()).toEqual([".mentalist", "a.py"]);
+  },
+);
+
+test.each([true, false])(
   "links are listed and not followed (Git: %s)",
   async (withGit) => {
     if (withGit) git(folder, ["init", "-q"]);
@@ -561,7 +571,7 @@ async function opened(path: string, limitMs?: number): Promise<Opened> {
         sent.push({ event, payload });
       },
     }),
-    limitMs,
+    { limitMs },
   );
   onTestFinished(stop);
   return {
@@ -822,6 +832,19 @@ test("Git's own files are no change", async () => {
   send(".gitignore");
   vi.advanceTimersByTime(100);
   expect(calls).toEqual([[".gitignore"]]);
+});
+
+test("what mentalc writes is no change, but counts in a burst", async () => {
+  const { calls, send } = sentByHand();
+  for (const name of [".mental", ".mental/a", "sub/.mental/a"]) send(name);
+  vi.advanceTimersByTime(200);
+  expect(calls).toEqual([]);
+  send(".mentalist");
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([[".mentalist"]]);
+  for (let sent = 0; sent < 101; sent += 1) send(".mental/model/a");
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([[".mentalist"], [""]]);
 });
 
 test("a change the system gives no name for is one of the whole folder", async () => {

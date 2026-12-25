@@ -8,8 +8,11 @@ import { type RunResult, run, userPath } from "../programs.ts";
 /** Left out of a folder that Git doesn't manage, whose rules are unknown. */
 const GENERATED_FOLDERS = [".venv", "target", "node_modules"];
 
+/** What Git and mentalc keep for themselves in a repository. */
+export const HIDDEN_FOLDERS = [".git", ".mental"];
+
 /** Parts of a path that no file of a repository has. */
-const REFUSED_PARTS = ["", ".", "..", ".git"];
+const REFUSED_PARTS = ["", ".", "..", ...HIDDEN_FOLDERS];
 
 /** More at once make the list of a large repository no faster, but larger. */
 const LOOKS_AT_ONCE = 1_000;
@@ -28,9 +31,9 @@ interface Listing {
 }
 
 /**
- * The repository's files without the ones Git ignores, as paths relative to it
- * in the order of their UTF-16 code units, accents composed (NFC). A symbolic
- * link is listed as a file and not followed.
+ * The repository's files without the ones Git ignores or `mentalc` writes, as
+ * paths relative to it in the order of their UTF-16 code units, accents
+ * composed (NFC). A symbolic link is listed as a file and not followed.
  */
 export async function listFiles(
   { path }: Pick<Repository, "path">,
@@ -179,7 +182,7 @@ async function walk(folder: string, listing: Listing): Promise<string[]> {
   const files = await Promise.all(
     entries.map(async (entry) => {
       const { name } = entry;
-      if (name === ".git") return [];
+      if (HIDDEN_FOLDERS.includes(name)) return [];
       if (!entry.isDirectory()) return [name];
       if (GENERATED_FOLDERS.includes(name)) return [];
       return below(name, await walk(join(folder, name), listing));

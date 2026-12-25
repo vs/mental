@@ -120,8 +120,7 @@ function run(startLimitMs?: number) {
       isOpen: (page) => windows.has(page),
       close: (page) => void windows.delete(page),
     }),
-    undefined,
-    startLimitMs,
+    { startLimitMs },
   );
   return { windows, shown, handlers, showFirst };
 }

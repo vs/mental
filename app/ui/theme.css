@@ -1188,6 +1188,46 @@ h1:focus-visible {
   font-weight: 600;
 }
 
+.build {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+}
+
+.side-panel p {
+  margin: 0;
+}
+
+.problem-row code {
+  flex: 1;
+  overflow: hidden;
+  font: var(--small-code);
+  text-overflow: ellipsis;
+}
+
+.problem-text {
+  flex: 0 0 100%;
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.chosen-problem {
+  flex: none;
+  max-height: 40%;
+  padding: 9px 14px 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+
 .side-said {
   flex: none;
   max-height: 45%;
@@ -1242,16 +1282,25 @@ h1:focus-visible {
   border-radius: 5px;
 }
 
+.row-list > .problem-row {
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 2px 8px;
+  padding-top: 5px;
+}
+
 /* An active row brings its two headings into sight. */
 .usage {
   scroll-margin-top: 50px;
 }
 
-.usage:hover {
+.usage:hover,
+.problem-row:hover {
   background: var(--hovered);
 }
 
-.usage.active {
+.usage.active,
+.problem-row.active {
   background: var(--chosen);
 }
 
@@ -1279,6 +1328,7 @@ h1:focus-visible {
   text-align: right;
 }
 
+.problem-row.active small,
 .usage.active small:not(.warning) {
   color: var(--text);
 }
@@ -1300,6 +1350,15 @@ h1:focus-visible {
   font-size: 12px;
   color: var(--muted-text);
   border-top: 1px solid var(--line);
+}
+
+/* For screen readers, where the page shows the same in another way. */
+.only-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* Over the page, so that nothing moves when a server changes. */

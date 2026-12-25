@@ -669,6 +669,8 @@ test("the app's page gets an answer to its request", async () => {
 });
 
 const ofMain = [
+  "build.list",
+  "build.start",
   "files.list",
   "files.read",
   "navigation.declaration",

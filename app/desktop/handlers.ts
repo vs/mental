@@ -7,6 +7,7 @@ import type {
   Repository,
   RequestName,
 } from "../host/contract.ts";
+import { Builds } from "./builds/build.ts";
 import { asFailure, type Failure } from "./failure.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
@@ -19,13 +20,13 @@ import { FileNames } from "./navigation/file-names.ts";
 import { signatureAt } from "./navigation/hover.ts";
 import { NameSearches } from "./navigation/name-searches.ts";
 import { UsageSearches } from "./navigation/usage-searches.ts";
-import { endProgramsOf } from "./programs.ts";
+import { endProgramsOf, userPath } from "./programs.ts";
 import { readableFile } from "./readable.ts";
 import { linksOf } from "./repository-links.ts";
 import { launchRustAnalyzer, launchTy } from "./servers/launch.ts";
 import { ServerPool } from "./servers/pool.ts";
 import { Settings } from "./settings.ts";
-import { toolPath } from "./tools.ts";
+import { mentalcPath, toolPath } from "./tools.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
 export type PageName = "main" | "manage";
@@ -50,7 +51,16 @@ const START_LIMIT_MS = 30_000;
 const VERSION_LIMIT_MS = 10_000;
 
 type WorkspaceRequest = Extract<RequestName, `workspace.${string}`>;
+type BuildRequest = Extract<RequestName, `build.${string}`>;
 type ServerRequest = Extract<RequestName, `servers.${string}`>;
+
+/** What a test sets to its own. */
+interface Settable {
+  limitMs?: number | undefined;
+  startLimitMs?: number | undefined;
+  /** The path of the program. */
+  mentalc?: string;
+}
 
 /**
  * Answers every request, and tells the pages what changes: in the workspaces,
@@ -63,8 +73,11 @@ type ServerRequest = Extract<RequestName, `servers.${string}`>;
 export function desktopHandlers(
   store: WorkspaceStore,
   windows: Windows,
-  limitMs = LIST_LIMIT_MS + 5_000,
-  startLimitMs = START_LIMIT_MS,
+  {
+    limitMs = LIST_LIMIT_MS + 5_000,
+    startLimitMs = START_LIMIT_MS,
+    mentalc = mentalcPath,
+  }: Settable = {},
 ): {
   handlers: Handlers;
   showFirst(): Promise<void>;
@@ -78,38 +91,21 @@ export function desktopHandlers(
   const navigation = { store, servers, caches, diskMs: limitMs };
   const searches = searchesFor(windows, navigation, fileNames);
   windows.onMainClosed(searches.stop);
-
-  const linked = (repository: string) =>
-    store.withRepository(repository, (found) => found);
-
-  async function list(repository: string): Promise<string[]> {
-    const opened = await store.withRepository(repository, (found) => {
-      followed.open(found);
-      return found;
-    });
-    awaitWatches();
-    return listFiles(opened);
-  }
+  const builds = new Builds(mentalc, (build) =>
+    windows.send("build.changed", build),
+  );
 
   const handlers: Handlers = {
     ...workspaceHandlers(
       store,
       windows,
-      { followed, servers, searches },
+      { followed, servers, searches, builds },
       limitMs,
     ),
     ...serverHandlers(store, windows, { servers, settings }, limitMs),
-    "files.list": ({ repository }) =>
-      answerWithin(limitMs, diskIsSlow, () => list(repository)),
-    "files.read": ({ repository, path }) =>
-      answerWithin(limitMs, diskIsSlow, async () =>
-        readSource(await readableFile(await linked(repository), path, caches)),
-      ),
+    ...buildHandlers(store, builds, limitMs),
+    ...fileHandlers(store, followed, caches, limitMs),
     ...nameHandlers(navigation, searches),
-    "libraries.list": ({ repository }) =>
-      answerWithin(limitMs, librariesAreSlow, async (signal) =>
-        librariesOf(await linked(repository), signal),
-      ),
     "links.list": ({ workspace }) =>
       answerWithin(limitMs, diskIsSlow, () =>
         followedLinks(store, followed, workspace),
@@ -123,6 +119,38 @@ export function desktopHandlers(
       followed.stopAll();
       servers.stopAll();
     },
+  };
+}
+
+function fileHandlers(
+  store: WorkspaceStore,
+  followed: Followed,
+  caches: string,
+  limitMs: number,
+): Pick<Handlers, "files.list" | "files.read" | "libraries.list"> {
+  const linked = (repository: string) =>
+    store.withRepository(repository, (found) => found);
+
+  async function list(repository: string): Promise<string[]> {
+    const opened = await store.withRepository(repository, (found) => {
+      followed.open(found);
+      return found;
+    });
+    awaitWatches();
+    return listFiles(opened);
+  }
+
+  return {
+    "files.list": ({ repository }) =>
+      answerWithin(limitMs, diskIsSlow, () => list(repository)),
+    "files.read": ({ repository, path }) =>
+      answerWithin(limitMs, diskIsSlow, async () =>
+        readSource(await readableFile(await linked(repository), path, caches)),
+      ),
+    "libraries.list": ({ repository }) =>
+      answerWithin(limitMs, librariesAreSlow, async (signal) =>
+        librariesOf(await linked(repository), signal),
+      ),
   };
 }
 
@@ -233,6 +261,7 @@ interface Running {
   followed: Followed;
   servers: ServerPool;
   searches: Searches;
+  builds: Builds;
 }
 
 /**
@@ -241,7 +270,7 @@ interface Running {
  */
 function changeTeller(
   windows: Windows,
-  { followed, servers, searches }: Running,
+  { followed, servers, searches, builds }: Running,
 ) {
   function changed({
     unlinked = [],
@@ -253,6 +282,7 @@ function changeTeller(
       followed.stop(repository);
       servers.forget(repository);
       endProgramsOf(repository);
+      builds.forget(repository);
     }
     windows.send("workspace.changed", { unlinked, located });
   }
@@ -371,6 +401,24 @@ function serverHandlers(
       );
       servers.restartFailed("rust");
     },
+  };
+}
+
+/** A build starts between two changes, so that an unlink ends it. */
+function buildHandlers(
+  store: WorkspaceStore,
+  builds: Builds,
+  limitMs: number,
+): Pick<Handlers, BuildRequest> {
+  return {
+    "build.start": ({ repository }) =>
+      answerWithin(limitMs, diskIsSlow, async () => {
+        const programs = await userPath();
+        await store.withRepository(repository, (found) =>
+          builds.start(found, programs),
+        );
+      }),
+    "build.list": async () => builds.list(),
   };
 }
 

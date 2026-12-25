@@ -191,6 +191,39 @@ const namedPlace = z.strictObject({
     .nullable(),
 });
 
+const buildProblem = z.strictObject({
+  /** The kind of problem, as `move-race`. */
+  code: z.string(),
+  message: z.string(),
+  /** In the repository. `null` if `mentalc` names no place that can be opened. */
+  place: place.omit({ repository: true }).nullable(),
+});
+
+const buildEnd = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("finished"),
+    /** 1 when some of the problems are errors in the project. */
+    code: z.union([z.literal(0), z.literal(1)]),
+    /** In the order of `mentalc`. */
+    problems: z.array(buildProblem),
+    /** Whether there are records to run. */
+    hasModel: z.boolean(),
+    /** Why the places of some problems aren't known, if that went wrong. */
+    whyUnplaced: z.string().nullable(),
+  }),
+  z.strictObject({ kind: z.literal("failed"), ...whyNot }),
+]);
+
+/** The newest build of a folder since the app started. */
+const build = z.strictObject({
+  /** The repository's folder, which can be linked in more than one workspace. */
+  path: z.string(),
+  /** In milliseconds since 1970. */
+  startedAt: z.int(),
+  /** `null` while it runs. */
+  end: buildEnd.nullable(),
+});
+
 /** What the page can ask the desktop part for. */
 export const requests = {
   /**
@@ -364,6 +397,17 @@ export const requests = {
     params: z.strictObject({}),
     result: z.void(),
   },
+  /**
+   * Builds the model of a Python repository. It answers once the build has
+   * started, and fails while one runs in its folder. The rest comes in
+   * `build.changed`.
+   */
+  "build.start": {
+    params: z.strictObject({ repository: z.uuid() }),
+    result: z.void(),
+  },
+  /** The newest build of each folder, also of those that run. */
+  "build.list": { params: z.strictObject({}), result: z.array(build) },
 } satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 /** What the desktop part tells the page without being asked. */
@@ -436,6 +480,8 @@ export const events = {
   }),
   /** Every language server the app has started, or tried to. */
   "servers.changed": z.array(serverStatus),
+  /** A build that started or ended. */
+  "build.changed": build,
 } satisfies Record<string, z.ZodType>;
 
 export type HostError = z.infer<typeof hostError>;
@@ -454,6 +500,10 @@ export type FileContent = z.infer<typeof fileContent>;
 export type Language = z.infer<typeof language>;
 export type ServerState = z.infer<typeof serverState>;
 export type ServerStatus = z.infer<typeof serverStatus>;
+
+export type Build = z.infer<typeof build>;
+export type BuildEnd = z.infer<typeof buildEnd>;
+export type BuildProblem = z.infer<typeof buildProblem>;
 
 export type RequestName = keyof typeof requests;
 export type Params<N extends RequestName> = z.infer<

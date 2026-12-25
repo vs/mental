@@ -21,6 +21,7 @@ import {
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { recorded, recordedHost } from "./support/recorded-host.ts";
+import { standInMentalc } from "./support/stand-in-mentalc.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -37,11 +38,13 @@ afterEach(async () => {
   await fixture.remove();
 });
 
-function desktopHost(): Host {
+async function desktopHost(): Promise<Host> {
+  const { path: mentalc } = await standInMentalc(fixture.root);
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { handlers, stop } = desktopHandlers(
     store,
     standInWindows({ pickFolder: async () => fixture.shared }),
+    { mentalc },
   );
   onTestFinished(stop);
   return {
@@ -54,7 +57,7 @@ function desktopHost(): Host {
 }
 
 test("both hosts keep the contract", async () => {
-  for (const host of [desktopHost(), recordedHost(recorded)]) {
+  for (const host of [await desktopHost(), recordedHost(recorded)]) {
     const answered = new Set<string>();
     const ask = async <N extends RequestName>(name: N, params: Params<N>) => {
       const reply = await host.request(name, params);
@@ -101,6 +104,8 @@ test("both hosts keep the contract", async () => {
     await ask("servers.keep", { servers: [server] });
     await ask("servers.restart", server);
     await ask("servers.pick", {});
+    await ask("build.start", { repository });
+    await ask("build.list", {});
     await ask("workspace.unlink", { repository });
     await ask("workspace.remove", { workspace: workspace.id });
     expect([...answered].sort()).toEqual(Object.keys(requests).sort());

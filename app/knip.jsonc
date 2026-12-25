@@ -7,6 +7,7 @@
   // Knip can't see that dependency-cruiser loads @swc/core: its config's
   // `parser: "swc"` is how it reads TypeScript 7 sources.
   "ignoreDependencies": ["@swc/core"],
-  // The virtual display of the Electron test on Linux, a system program.
-  "ignoreBinaries": ["Xvfb"]
+  // System programs: the virtual display of the Electron test on Linux, and
+  // what makes the environment of the project that a slow test builds.
+  "ignoreBinaries": ["Xvfb", "uv"]
 }

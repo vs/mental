@@ -18,7 +18,7 @@
 | Obligation | A branch, loop, handler or exit that a summary must cover. | |
 | Pack | A model of a library, which `mentalc` generates. | |
 | Gap | Something unknown that could change the model. | |
-| Diagnostic | One problem a build reports, with a stable code. | |
+| Diagnostic | One problem a build reports, with a stable code. The app's window calls it a problem. | |
 | Task | One request from `mentalc` to an LLM. A Celery task is always called a Celery task. | |
 | Backend | What answers tasks: Claude Code, your coding agent, the Anthropic API or a replay file. | |
 | Reference model | The records an example must build to. Tests read it and never write it. | |

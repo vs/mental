@@ -103,7 +103,7 @@ async function opened(path: string, limitMs?: number) {
   const { handlers, stop } = desktopHandlers(
     store,
     standInWindows({ pickFolder: async () => fixture.svcCopy }),
-    limitMs,
+    { limitMs },
   );
   onTestFinished(stop);
   const ask = (name: string, params: object) =>

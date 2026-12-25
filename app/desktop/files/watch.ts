@@ -1,6 +1,7 @@
 import { type FSWatcher, lstatSync, type Stats, watch } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { Failure, isMissing } from "../failure.ts";
+import { HIDDEN_FOLDERS } from "./tree.ts";
 
 const GATHER_MS = 100;
 const GATHER_AFTER_BURST_MS = 1_000;
@@ -28,10 +29,11 @@ let gathering: NodeJS.Timeout | undefined;
 
 /**
  * Reports changes as paths relative to `path`, a folder for everything below
- * it, and leaves out Git's own files. `""` is the whole repository: changes can
- * have been lost. The watch is at work once `awaitWatches` was called. When the
- * folder is gone, or the system ends the watch, `onEnd` is told why and nothing
- * more is reported. Returns the function that stops watching.
+ * it, and leaves out what Git and `mentalc` keep for themselves. `""` is the
+ * whole repository: changes can have been lost. The watch is at work once
+ * `awaitWatches` was called. When the folder is gone, or the system ends the
+ * watch, `onEnd` is told why and nothing more is reported. Returns the function
+ * that stops watching.
  */
 export function watchRepository(
   path: string,
@@ -41,7 +43,10 @@ export function watchRepository(
 ): () => void {
   const { watcher, folder } = open(path, (_, name) => {
     const file = (name ?? "").normalize("NFC");
-    if (!file.split("/").includes(".git")) watched.changed.add(file);
+    const isHidden = file
+      .split("/")
+      .some((part) => HIDDEN_FOLDERS.includes(part));
+    if (!isHidden) watched.changed.add(file);
     changes += 1;
     gather();
   });

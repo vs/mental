@@ -15,6 +15,7 @@ const UNPRESSED: RequestName[] = [
   "workspace.list",
   "links.list",
   "servers.keep",
+  "build.list",
 ];
 
 export type Answers = {
@@ -133,6 +134,8 @@ export const recorded: Answers = {
   "servers.keep": () => ({ ok: true, value: undefined }),
   "servers.restart": () => ({ ok: true, value: undefined }),
   "servers.pick": () => ({ ok: true, value: undefined }),
+  "build.start": () => ({ ok: true, value: undefined }),
+  "build.list": () => ({ ok: true, value: [] }),
 };
 
 export interface RecordedHost extends Host {

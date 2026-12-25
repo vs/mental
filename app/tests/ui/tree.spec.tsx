@@ -58,7 +58,7 @@ test("the tree is used from the keyboard", async () => {
   await showFiles(smallDisk());
   await expect.element(tree).toBeVisible();
   button("shared").element().focus();
-  await userEvent.keyboard("{Tab}");
+  await userEvent.keyboard("{Tab}{Tab}");
   await expect.element(tree).toHaveFocus();
   expect(activeName()).toBe("src/app");
   await userEvent.keyboard("{ArrowRight}");
@@ -79,7 +79,7 @@ test("the tree is used from the keyboard", async () => {
   await expect.element(row("main.py")).toBeVisible();
   await userEvent.keyboard("u");
   await expect.poll(activeName).toBe("uv.lock");
-  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await userEvent.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
   await expect.element(button("shared")).toHaveFocus();
 });
 
@@ -93,7 +93,7 @@ test.each(["{ArrowRight}", "{Enter}"])(
     await button("shared").click();
     await expect.element(tree).not.toBeInTheDocument();
     await button("shared").click();
-    await userEvent.keyboard("{Tab}");
+    await userEvent.keyboard("{Tab}{Tab}");
     await expect.element(tree).toHaveFocus();
     expect(activeName()).toBe("src/app");
     await userEvent.keyboard(key);
@@ -510,7 +510,7 @@ test("the active row comes into sight when the tree gets the focus", async () =>
   button("shared").element().focus();
   sidebar.scrollTop = 6_000;
   await expect.element(row("file-100.py")).not.toBeInViewport();
-  await userEvent.keyboard("{Tab}");
+  await userEvent.keyboard("{Tab}{Tab}");
   await expect.element(tree).toHaveFocus();
   await expect.element(row("file-100.py")).toBeInViewport();
 });

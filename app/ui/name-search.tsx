@@ -11,6 +11,7 @@ import type {
   Workspace,
 } from "../host/contract.ts";
 import { brokenOff } from "./answers.ts";
+import { BuildActions, type KnownBuilds } from "./build.tsx";
 import { IconButton } from "./icon-button.tsx";
 import { Picker, type PickerItem } from "./picker.tsx";
 import { Problem, RepositoryProblems } from "./problem.tsx";
@@ -46,7 +47,11 @@ export function useNameSearch(workspace: Workspace | undefined) {
 }
 
 /** The strip at the left of the window. */
-export function Actions({ onSearch }: { onSearch: (what: What) => void }) {
+export function Actions(props: {
+  onSearch: (what: What) => void;
+  builds: KnownBuilds;
+}) {
+  const { onSearch, builds } = props;
   useShortcut("P", () => onSearch("files"));
   useShortcut("T", () => onSearch("symbols"));
   return (
@@ -65,6 +70,7 @@ export function Actions({ onSearch }: { onSearch: (what: What) => void }) {
       >
         <Braces size={18} />
       </IconButton>
+      <BuildActions builds={builds} />
     </section>
   );
 }

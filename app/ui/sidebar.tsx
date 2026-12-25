@@ -1,6 +1,7 @@
 import { ChevronRight, TriangleExclamationPoint } from "lucide-react";
 import { type ReactNode, type Ref, type RefObject, useRef } from "react";
 import type { Repository, Workspace } from "../host/contract.ts";
+import { type KnownBuilds, RepositoryBuild } from "./build.tsx";
 import { IconButton } from "./icon-button.tsx";
 import { RepositoryLibraries } from "./libraries.tsx";
 import {
@@ -16,6 +17,7 @@ import { FileTree } from "./tree.tsx";
 interface RepositoryActions {
   files: OpenFiles;
   links: WorkspaceLinks;
+  builds: KnownBuilds;
   onTrust: (repository: Repository) => void;
   onMissing: (repository: string) => void;
 }
@@ -89,6 +91,7 @@ function RepositoryRow(props: RepositoryRowProps) {
             }}
           />
         )}
+        <RepositoryBuild repository={props.repository} builds={props.builds} />
       </div>
       {state === "present" && <RepositoryFiles {...props} />}
       {state === "present" && <RepositoryLinks {...props} open={open} />}

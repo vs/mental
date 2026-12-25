@@ -6,14 +6,23 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Host, Reply, Repository, Workspace } from "../host/contract.ts";
+import type {
+  Host,
+  Place,
+  Reply,
+  Repository,
+  Workspace,
+} from "../host/contract.ts";
+import { type KnownBuilds, useBuilds } from "./build.tsx";
 import { useJumps } from "./jumps.ts";
 import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Actions, NameSearch, useNameSearch } from "./name-search.tsx";
 import { useOpenFiles } from "./open-files.ts";
+import { ProblemsPanel } from "./problems.tsx";
 import { type KnownServers, Servers, useServers } from "./servers.tsx";
 import { Sidebar } from "./sidebar.tsx";
+import type { SidePanelProps } from "./side-panel.tsx";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
 import type { Spot } from "./state/history.ts";
@@ -31,6 +40,7 @@ export function App({ host }: { host: Host }) {
   const links = useLinks(host, workspace);
   const servers = useServers(host, workspace, files.tabs.tabs);
   const search = useNameSearch(workspace);
+  const builds = useBuilds(host, workspace, files.selected?.repository);
   const manage = () => ask("workspace.manage", {});
   const trust = ({ id, path }: Repository) =>
     ask("workspace.trust", { repository: id, path });
@@ -38,7 +48,7 @@ export function App({ host }: { host: Host }) {
   return (
     <div className="app" aria-busy={busy}>
       <WindowCorner sidebar={workspace && sidebar} />
-      <Actions onSearch={search.toggle} />
+      <Actions onSearch={search.toggle} builds={builds} />
       {workspace && (
         <Activity mode={sidebar.shown ? "visible" : "hidden"}>
           <Sidebar
@@ -47,6 +57,7 @@ export function App({ host }: { host: Host }) {
             repositoriesRef={sidebar.repositories}
             files={files}
             links={links}
+            builds={builds}
             onTrust={trust}
             onMissing={(repository) => ask("workspace.manage", { repository })}
           >
@@ -60,17 +71,14 @@ export function App({ host }: { host: Host }) {
           </Sidebar>
         </Activity>
       )}
-      <TabRow
-        files={files}
-        repositories={workspace?.repositories}
-        focusAfterLast={sidebar.besidePage}
-      />
+      <TabRow files={files} workspace={workspace} sidebar={sidebar} />
       <Page
         host={host}
         workspace={workspace}
         files={files}
         servers={servers}
         search={search}
+        builds={builds}
         isListed={listed}
         onTrust={trust}
         onManage={manage}
@@ -129,17 +137,22 @@ function WindowCorner(props: {
 }
 
 /** A region with a name is a landmark, which an empty one shouldn't be. */
-function TabRow({
-  repositories,
-  ...row
-}: Omit<ComponentProps<typeof SourceTabs>, "repositories"> & {
-  /** None if no workspace is open. */
-  repositories: Repository[] | undefined;
+function TabRow(props: {
+  files: ReturnType<typeof useOpenFiles>;
+  workspace: Workspace | undefined;
+  sidebar: ReturnType<typeof useSidebar>;
 }) {
-  const hasTabs = row.files.tabs.tabs.length > 0;
+  const { files, workspace, sidebar } = props;
+  const hasTabs = files.tabs.tabs.length > 0;
   return (
     <section className="top-row" aria-label={hasTabs ? "Tabs" : undefined}>
-      {repositories && <SourceTabs repositories={repositories} {...row} />}
+      {workspace && (
+        <SourceTabs
+          files={files}
+          repositories={workspace.repositories}
+          focusAfterLast={sidebar.besidePage}
+        />
+      )}
     </section>
   );
 }
@@ -149,12 +162,14 @@ function Page({
   host,
   isListed,
   search,
+  builds,
   children,
   ...page
 }: Omit<ComponentProps<typeof OpenPage>, "jumps" | "onUsages" | "textRef"> & {
   host: Host;
   servers: KnownServers;
   search: ReturnType<typeof useNameSearch>;
+  builds: KnownBuilds;
   onTrust: (repository: Repository) => Promise<Reply<unknown> | undefined>;
   isListed: boolean;
   /** Above what is open. */
@@ -165,7 +180,6 @@ function Page({
   const usages = useUsages(host, workspace);
   const source = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
-  const { asked } = usages;
 
   function open(spot: Spot) {
     // The source takes the focus from what is around it.
@@ -177,27 +191,28 @@ function Page({
     <>
       <main ref={main} tabIndex={-1}>
         {children}
+        {builds.unlisted && (
+          <Problems problems={[builds.unlisted]} onRetry={builds.list} />
+        )}
         {isListed && (
           <OpenPage
             jumps={jumps}
-            onUsages={usages.find}
+            onUsages={(name, place) => {
+              builds.close();
+              usages.find(name, place);
+            }}
             textRef={source}
             {...page}
           />
         )}
       </main>
-      {workspace && asked && (
-        <UsagesPanel
-          key={asked.search}
-          asked={asked}
-          heard={usages.heard}
-          repositories={workspace.repositories}
-          onOpen={(place) => open({ place })}
-          onAgain={() => usages.again(asked)}
-          onClose={usages.close}
-          focusAfterwards={[source, main]}
-        />
-      )}
+      <SidePanels
+        workspace={workspace}
+        usages={usages}
+        builds={builds}
+        onOpen={(place) => open({ place })}
+        focusAfterwards={[source, main]}
+      />
       {search.what && (
         <NameSearch
           key={search.what}
@@ -212,6 +227,47 @@ function Page({
           onManage={page.onManage}
           onClose={search.close}
           focusAfterwards={[source, main]}
+        />
+      )}
+    </>
+  );
+}
+
+/** The usages, or a build that was asked for after them. */
+function SidePanels(
+  props: Omit<SidePanelProps, "onClose"> & {
+    workspace: Workspace | undefined;
+    usages: ReturnType<typeof useUsages>;
+    builds: KnownBuilds;
+    onOpen: (place: Place) => void;
+  },
+) {
+  const { workspace, usages, builds, ...panel } = props;
+  const { asked } = usages;
+  const { shown } = builds;
+  return (
+    <>
+      {workspace && asked && (
+        <Activity mode={shown ? "hidden" : "visible"}>
+          <UsagesPanel
+            key={asked.search}
+            asked={asked}
+            heard={usages.heard}
+            repositories={workspace.repositories}
+            onAgain={() => usages.again(asked)}
+            onClose={usages.close}
+            {...panel}
+          />
+        </Activity>
+      )}
+      {shown && (
+        <ProblemsPanel
+          key={shown.opening}
+          repository={shown.repository}
+          takesFocus={shown.takesFocus}
+          state={builds.stateOf(shown.repository)}
+          onClose={builds.close}
+          {...panel}
         />
       )}
     </>

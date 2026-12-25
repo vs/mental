@@ -55,7 +55,7 @@ const serde: Library = {
 const trustsAsked: Params<"workspace.trust">[] = [];
 const section = button("Libraries of shared");
 const trust = button("Trust shared");
-const waiting = page.getByRole("status").nth(1);
+const waiting = page.getByRole("navigation").getByRole("status").nth(1);
 const alerts = page.getByRole("alert");
 
 const listed = (value: Libraries): Reply<Libraries> => ({ ok: true, value });

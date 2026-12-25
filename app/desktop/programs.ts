@@ -68,7 +68,7 @@ export async function run(
   const stdout = collect(child.stdout, count);
   const stderr = collect(child.stderr, count);
   const limit = setTimeout(
-    () => endFor(`didn't finish within ${timeoutMs / 1000} s`),
+    () => endFor(`didn't finish within ${spelled(timeoutMs)}`),
     timeoutMs,
   );
   const [code, signal] = await once(child, "close");
@@ -86,6 +86,11 @@ export async function run(
     });
   }
   return { code, stdout: stdout(), stderr: stderr() };
+}
+
+function spelled(ms: number): string {
+  const hours = ms / 3_600_000;
+  return hours < 1 ? `${ms / 1000} s` : `${hours} h`;
 }
 
 export interface LastingProgram {
