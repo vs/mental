@@ -130,6 +130,22 @@ interface SearchOptions {
   answers?: Partial<LiveAnswers>;
 }
 
+/** One whose workspace can lose a repository meanwhile. */
+async function searchUntilUnlinked() {
+  let list = [linked];
+  const started = await search("a", {
+    answers: { "workspace.list": () => workspaceList(list) },
+  });
+  const unlinkBase = () => {
+    list = [{ ...linked, repositories: [shared] }];
+    started.host.tell("workspace.changed", {
+      unlinked: [base.id],
+      located: [],
+    });
+  };
+  return { ...started, unlinkBase };
+}
+
 const optionLabels = () =>
   options.elements().map((each) => each.getAttribute("aria-label"));
 const activeOption = () => {
@@ -365,33 +381,29 @@ test("the reader's place in the list is kept while other results come, and is ne
   await expect.poll(activeOption).toBe("a4, shared, a4");
 });
 
-test("a row that the reader reached opens even if better ones took its place", async () => {
-  const { host, search: asked } = await search("a");
-  tell(host, asked, { results: some("a1", "client.py"), waiting: [base.id] });
+/** The arrows reach it, and then two better ones are all that is listed. */
+async function reachUnlisted(reached: NamedPlace) {
+  const { host, search: asked, unlinkBase } = await searchUntilUnlinked();
+  const [first, second] = some("a1", "a2") as [NamedPlace, NamedPlace];
+  tell(host, asked, { results: [first, reached], waiting: [base.id] });
   await expect.element(options).toHaveLength(2);
   await press("{ArrowDown}");
-  tell(host, asked, { results: some("a1", "a2") });
+  tell(host, asked, { results: [first, second] });
   await expect.element(options).toHaveLength(3);
-  expect(activeOption()).toBe("client.py, shared, client.py");
+  expect(activeOption()).toMatch(reached.place.path);
+  return unlinkBase;
+}
+
+test("a row that the reader reached opens even if better ones took its place", async () => {
+  await reachUnlisted(file("client.py"));
   await press("{Enter}");
   await expect.element(picker).not.toBeInTheDocument();
   await expect.element(shownTab).toHaveAccessibleName("client.py");
 });
 
 test("a row that the reader reached is gone once its repository is unlinked", async () => {
-  let list = [linked];
-  const { host, search: asked } = await search("a", {
-    answers: { "workspace.list": () => workspaceList(list) },
-  });
-  const inBase = file("b.rs", base);
-  tell(host, asked, { results: [file("a1"), inBase], waiting: [base.id] });
-  await expect.element(options).toHaveLength(2);
-  await press("{ArrowDown}");
-  tell(host, asked, { results: some("a1", "a2") });
-  await expect.element(options).toHaveLength(3);
-  expect(activeOption()).toBe("b.rs, base, b.rs");
-  list = [{ ...linked, repositories: [shared] }];
-  host.tell("workspace.changed", { unlinked: [base.id], located: [] });
+  const unlinkBase = await reachUnlisted(file("b.rs", base));
+  unlinkBase();
   await expect.element(options).toHaveLength(2);
   expect(activeOption()).toBe("a1, shared, a1");
 });
@@ -610,19 +622,15 @@ test.each<[string, LiveAnswers["names.search"], string]>([
 );
 
 test("what a search by name misses isn't told of a repository that is unlinked by now", async () => {
-  let list = [linked];
-  const { host, search: before } = await search("a", {
-    answers: { "workspace.list": () => workspaceList(list) },
-  });
+  const { host, search: asked, unlinkBase } = await searchUntilUnlinked();
   const told = {
     results: [file("a.py"), file("b.rs", base)],
     problems,
     waiting: [base.id],
   };
-  tell(host, before, told);
+  tell(host, asked, told);
   await expect.element(options).toHaveLength(2);
-  list = [{ ...linked, repositories: [shared] }];
-  host.tell("workspace.changed", { unlinked: [base.id], located: [] });
+  unlinkBase();
   await expect.element(options).toHaveLength(1);
   await expect.element(alert).toHaveLength(1);
   await expect.element(status).not.toHaveTextContent("base");
