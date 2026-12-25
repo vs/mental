@@ -67,6 +67,17 @@ function showManage(
   return host;
 }
 
+function showWithSlowPicker() {
+  const picked = Promise.withResolvers<void>();
+  const { asked } = showManage([services], {
+    "workspace.link": async () => {
+      await picked.promise;
+      return { ok: true, value: null };
+    },
+  });
+  return { asked, pickNothing: picked.resolve };
+}
+
 /** Opens the page as the mark on a missing folder does. */
 function openAt(repository: string): void {
   window.location.hash = repository;
@@ -378,13 +389,7 @@ test("the name field is next once a list read again is empty", async () => {
 });
 
 test("a request keeps the focus, and no other is sent meanwhile", async () => {
-  const picked = Promise.withResolvers<void>();
-  const { asked } = showManage([services], {
-    "workspace.link": async () => {
-      await picked.promise;
-      return { ok: true, value: null };
-    },
-  });
+  const { asked, pickNothing } = showWithSlowPicker();
   const link = button("Choose a folder to link");
   await link.click();
   await expect.element(whole()).toHaveAttribute("aria-busy", "true");
@@ -392,7 +397,7 @@ test("a request keeps the focus, and no other is sent meanwhile", async () => {
   await userEvent.keyboard("{Enter}");
   await button("Unlink shared").click();
   await link.click();
-  picked.resolve();
+  pickNothing();
   await expect.element(whole()).toHaveAttribute("aria-busy", "false");
   await expect.element(link).toHaveFocus();
   expect(asked).toEqual([["workspace.link", { workspace: services.id }]]);
@@ -468,13 +473,7 @@ test("a removal is sent only once it's confirmed", async () => {
 });
 
 test("a removal confirmed during another request waits until it can be sent", async () => {
-  const picked = Promise.withResolvers<void>();
-  const { asked } = showManage([services], {
-    "workspace.link": async () => {
-      await picked.promise;
-      return { ok: true, value: null };
-    },
-  });
+  const { asked, pickNothing } = showWithSlowPicker();
   await button("Choose a folder to link").click();
   await button("Remove workspace").click();
   const remove = confirmation.getByRole("button", { name: "Remove" });
@@ -482,7 +481,7 @@ test("a removal confirmed during another request waits until it can be sent", as
   (remove.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(remove).toHaveFocus();
-  picked.resolve();
+  pickNothing();
   await expect.element(remove).toBeEnabled();
   await expect.element(remove).toHaveFocus();
   await userEvent.keyboard("{Enter}");
