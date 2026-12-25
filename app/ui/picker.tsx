@@ -95,10 +95,10 @@ export function Picker<Value>(props: PickerProps<Value>) {
           items={items}
           active={active}
           isReached={picking.isReached}
-          onScroll={picking.waitNoMore}
+          scrolling={picking.scrolling}
         />
       </search>
-      <footer onScroll={picking.waitNoMore}>
+      <footer {...picking.scrolling}>
         <p role="status">{props.status}</p>
         {props.children}
       </footer>
@@ -142,7 +142,18 @@ function usePicking<Value>(props: PickerProps<Value>, close: () => void) {
     onQuery(text);
   }
   const waitNoMore = () => wish(false);
-  return { list, items, active, isReached, choose, press, type, waitNoMore };
+  return {
+    list,
+    items,
+    active,
+    isReached,
+    choose,
+    press,
+    type,
+    waitNoMore,
+    /** Only the user's: the browser scrolls too, where the content shrinks. */
+    scrolling: { onWheel: waitNoMore, onPointerDown: waitNoMore },
+  };
 }
 
 /** Closing it gives the focus back to what had it. */
@@ -215,7 +226,7 @@ function PickerList(props: {
   items: PickerItem<unknown>[];
   active: number;
   isReached: boolean;
-  onScroll: () => void;
+  scrolling: { onWheel: () => void; onPointerDown: () => void };
 }) {
   const { ref, id, items, active, isReached } = props;
   const indexes = useMemo(
@@ -234,7 +245,7 @@ function PickerList(props: {
       className="picker-list scrolls-rows"
       // The browser keeps the place of the rows, where no row is kept.
       style={{ overflowAnchor: isReached ? "none" : "auto" }}
-      onScroll={props.onScroll}
+      {...props.scrolling}
       onMouseDown={(event) => event.preventDefault()}
     >
       {items.map((item, at) => (

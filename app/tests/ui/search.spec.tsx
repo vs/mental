@@ -340,8 +340,8 @@ test.each<[string, Partial<Told>, string]>([
 
 const some = (...names: string[]) => names.map((name) => file(name));
 
-/** The results and problems of the query before are still shown. */
-async function enterAnother() {
+/** The results of the query before are still shown. */
+async function enterAnother(betweenQueries = async () => {}, stillMissed = 20) {
   const { host, search: before } = await search("rep");
   const names = Array.from({ length: 50 }, (_, at) => `rep${at}`);
   const missed = Array.from({ length: 20 }, (_, at) => ({
@@ -352,23 +352,43 @@ async function enterAnother() {
   }));
   tell(host, before, { results: some(...names), problems: missed });
   await expect.element(options).toHaveLength(50);
+  await betweenQueries();
   await userEvent.fill(field, "cli");
   await press("{Enter}");
   const next = await searched(host, "cli");
-  tell(host, next, { waiting: [shared.id, base.id], problems: missed });
+  tell(host, next, {
+    waiting: [shared.id, base.id],
+    problems: missed.slice(0, stillMissed),
+  });
   await expect
     .element(status)
     .toHaveTextContent("Still searching shared and base…");
   return { host, search: next };
 }
 
-const scroll = (selector: string) => () => {
-  const scrolled = picker.element().querySelector(selector) as Element;
+const inPicker = (selector: string) =>
+  picker.element().querySelector(selector) as Element;
+
+const scrollOf = (selector: string) => {
   const { promise, resolve } = Promise.withResolvers<unknown>();
-  scrolled.addEventListener("scroll", resolve, { once: true });
-  scrolled.scrollTop = 40;
+  inPicker(selector).addEventListener("scroll", resolve, { once: true });
   return promise;
 };
+
+const scroll = (selector: string, top = 40) => {
+  const scrolled = scrollOf(selector);
+  inPicker(selector).scrollTop = top;
+  return scrolled;
+};
+
+const turnWheel = (selector: string) => () =>
+  userEvent.wheel(inPicker(selector), { delta: { y: 40 } });
+
+/** As a scrollbar gets it, which the browser of the tests doesn't draw. */
+const pressOn = (selector: string) => async () =>
+  inPicker(selector).dispatchEvent(
+    new PointerEvent("pointerdown", { bubbles: true }),
+  );
 
 describe("Enter before the results are there", () => {
   test("opens the first one as soon as there is one", async () => {
@@ -384,8 +404,10 @@ describe("Enter before the results are there", () => {
   test.each<[string, () => Promise<unknown>, string]>([
     ["another letter", () => press("x"), "clix"],
     ["an arrow", () => press("{ArrowDown}"), "cli"],
-    ["scrolling the results", scroll(".picker-list"), "cli"],
-    ["scrolling what is missed", scroll("footer"), "cli"],
+    ["scrolling the results", turnWheel(".picker-list"), "cli"],
+    ["scrolling what is missed", turnWheel("footer"), "cli"],
+    ["a press on the results", pressOn(".picker-list"), "cli"],
+    ["a press on what is missed", pressOn("footer"), "cli"],
     [
       "a click on Trust",
       () => picker.getByRole("button", { name: "Trust base" }).first().click(),
@@ -411,6 +433,21 @@ describe("Enter before the results are there", () => {
     await expect.element(picker).toBeVisible();
   });
 });
+
+test.each([".picker-list", "footer"])(
+  "Enter before the results are there opens the first one though the browser moves %s",
+  async (selector) => {
+    let moved: Promise<unknown> | undefined;
+    const { host, search: asked } = await enterAnother(async () => {
+      await scroll(selector, 10_000);
+      moved = scrollOf(selector);
+    }, 0);
+    await moved;
+    tell(host, asked, { results: some("client.py") });
+    await expect.element(shownTab).toHaveAccessibleName("client.py");
+    await expect.element(picker).not.toBeInTheDocument();
+  },
+);
 
 test("Enter that is still held from opening the picker opens nothing", async () => {
   const { host, search: asked } = await search("cli");
@@ -508,7 +545,7 @@ describe("the place in the list of a reader who uses no arrows", () => {
 
   test("stays at the rows that a scrolling reached", async () => {
     const { host, search: asked } = await findFifty();
-    await scroll(".picker-list")();
+    await scroll(".picker-list");
     const row = options.filter({ hasText: "a55" }).element();
     const { top } = row.getBoundingClientRect();
     tell(host, asked, { results: rows(40, 100) });
@@ -518,7 +555,7 @@ describe("the place in the list of a reader who uses no arrows", () => {
 
   test("is new for another query", async () => {
     const { host } = await findFifty();
-    await scroll(".picker-list")();
+    await scroll(".picker-list");
     await userEvent.fill(field, "ab");
     tell(host, await searched(host, "ab"), { results: rows(50, 90) });
     await expect.element(options).toHaveLength(40);
