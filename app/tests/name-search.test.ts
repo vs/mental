@@ -608,7 +608,7 @@ describe("a search by name that was stopped", () => {
         {
           name: "two",
           message:
-            "The search was stopped before this repository was finished: the workspace changed. Search again.",
+            "The search was stopped before it was finished: the workspace changed. Search again.",
           asksTrust: false,
         },
       ],

@@ -37,7 +37,7 @@ export const stopped = () =>
   new Failure({
     category: "unavailable",
     message:
-      "The search was stopped before this repository was finished: the workspace changed. Search again.",
+      "The search was stopped before it was finished: the workspace changed. Search again.",
   });
 
 /** Does the work for each of them, so many at the same time. */

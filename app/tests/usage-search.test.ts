@@ -885,7 +885,7 @@ test("the end of a search by the app is told for each repository that goes on", 
       repository: idOf("shared"),
       problem: {
         message:
-          "The search was stopped before this repository was finished: the workspace changed. Search again.",
+          "The search was stopped before it was finished: the workspace changed. Search again.",
         command: null,
       },
       omitted: 0,
