@@ -10,7 +10,15 @@ import {
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import * as fc from "fast-check";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import {
   askShellForPath,
   endPrograms,
@@ -19,6 +27,7 @@ import {
   userPath,
 } from "../desktop/programs.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { assertOnDisk } from "./support/on-disk.ts";
 import { expectEnded, standIn } from "./support/stand-in.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -29,12 +38,12 @@ let folder: string;
 
 beforeEach(async () => {
   folder = await realpath(await mkdtemp(join(tmpdir(), "mental-programs-")));
+  onTestFinished(() => rm(folder, { recursive: true }));
 });
 
 afterEach(async () => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  await rm(folder, { recursive: true });
 });
 
 const sh = (script: string, timeoutMs = 5_000) =>
@@ -272,6 +281,31 @@ test.each([
     "/bin",
     ...fallback,
   ]);
+});
+
+test("whatever a login shell prints, only full paths are searched", async () => {
+  const shell = await standIn(join(folder, "shell"), `cat '${folder}/printed'`);
+  vi.stubEnv("SHELL", shell);
+  const place = fc.oneof(
+    fc.string({ unit: "binary" }),
+    fc.constantFrom("", ".", "bin", "../bin", "/usr/bin", " /bin", "~/bin"),
+  );
+  const path = fc.array(place).map((places) => `PATH=${places.join(":")}`);
+  const variables = fc.array(fc.oneof(path, fc.string({ unit: "binary" })));
+  const printed = variables.map((each) => ["", ...each, ""].join("\0"));
+  await assertOnDisk(
+    fc.asyncProperty(
+      fc.oneof(fc.string({ unit: "binary" }), printed),
+      async (text) => {
+        await writeFile(join(folder, "printed"), text);
+        const found = await askShellForPath();
+        for (const each of found === "" ? [] : found.split(":")) {
+          expect(each).toMatch(/^\//);
+        }
+      },
+    ),
+    { numRuns: 30 },
+  );
 });
 
 test("with no login shell named, zsh is asked", async () => {

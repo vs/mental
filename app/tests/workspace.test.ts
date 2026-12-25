@@ -145,7 +145,7 @@ test("F17 opens the last workspace", async () => {
     open: one.id,
     problems: [],
   });
-  await first.handlers["workspace.open"]({ workspace: two.id });
+  await first.handlers["workspace.switch"]({ workspace: two.id });
 
   const second = run();
   await second.showFirst();
@@ -324,6 +324,34 @@ test.each<[string, (id: string) => Promise<unknown>, string]>([
     expect(await openAfterRestart()).toBe(id);
   },
 );
+
+test("any JSON for the last workspace is its record or one problem", async () => {
+  await mkdir(data, { recursive: true });
+  const record = fc.record({
+    format: fc.oneof(fc.constant(1), fc.jsonValue()),
+    workspace: fc.oneof(fc.uuid(), fc.jsonValue()),
+  });
+  const valid = {
+    format: 1,
+    workspace: expect.stringMatching(
+      /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+    ),
+  };
+  const message = expect.stringContaining(lastFile());
+  await assertOnDisk(
+    fc.asyncProperty(fc.oneof(fc.jsonValue(), record), async (value) => {
+      await writeFile(lastFile(), JSON.stringify(value));
+      const { problems } = await store.list();
+      if (problems.length === 0) {
+        expect(value).toEqual(valid);
+      } else {
+        expect(value).not.toEqual(valid);
+        expect(problems).toEqual([{ category: "validation", message }]);
+      }
+    }),
+    { numRuns: 300 },
+  );
+});
 
 test("a folder where the last workspace is noted is said to be moved away", async () => {
   const { id } = await store.create("Work");

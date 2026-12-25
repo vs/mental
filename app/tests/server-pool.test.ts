@@ -431,11 +431,16 @@ describe("a server's last words", () => {
     expect(problem()?.said?.text).toBe("The end.");
   });
 
-  test("one endless line is shown not at all", async () => {
-    const stderr = "x".repeat(1_901);
-    const { pool, problem } = await poolOf([{ stderr, exitsAtStart: true }]);
+  test.each([
+    [1_899, true],
+    [1_900, true],
+    [1_901, false],
+  ])("one line of %i characters is shown: %s", async (length, isShown) => {
+    const text = "x".repeat(length);
+    const plan = { stderr: text, exitsAtStart: true };
+    const { pool, problem } = await poolOf([plan]);
     await pool.ask(repository(), "python", find());
-    expect(problem()?.said).toBe(null);
+    expect(problem()?.said).toEqual(isShown ? { by: "ty", text } : null);
   });
 });
 
@@ -500,6 +505,23 @@ describe("a server that", () => {
     expect(problem()?.message).toContain("at capabilities.positionEncoding");
   });
 });
+
+test.each([499, 500, 501])(
+  "a server's message of %i characters is quoted up to 500",
+  async (length) => {
+    const text = "x".repeat(length);
+    const quoted = `: ${"x".repeat(Math.min(length, 500))}. `;
+    const asked = await poolOf([{ errors: { a: text }, ...works }]);
+    const a = { ...find(), method: "a" };
+    expect(await asked.pool.ask(repository(), "python", a)).toMatchObject({
+      error: { message: expect.stringContaining(quoted) },
+    });
+    const statuses = [{ health: "error", quiescent: true, message: text }];
+    const loaded = await poolOf([{ statuses }], { launch: loads });
+    await loaded.pool.restart(repository(), "python");
+    expect(loaded.problem()?.message).toContain(quoted);
+  },
+);
 
 describe("a repository that is unlinked", () => {
   test("ends its server, and what waits for it", async () => {
