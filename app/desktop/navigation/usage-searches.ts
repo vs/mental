@@ -1,9 +1,14 @@
 import type { Language, Params, Payload, Result } from "../../host/contract.ts";
 import { Failure } from "../failure.ts";
-import { answerWithin, diskIsSlow } from "../limit.ts";
-import { Gone } from "../servers/failures.ts";
-import { DISK_MS, type Navigation } from "./asked.ts";
+import type { Navigation } from "./asked.ts";
 import { repositoryIn } from "./declared.ts";
+import {
+  AT_ONCE,
+  askIn,
+  NewestSearch,
+  whyNot,
+  workThrough,
+} from "./searching.ts";
 import {
   Collected,
   planSearch,
@@ -27,16 +32,6 @@ type Tell = <E extends "usages.found" | "usages.finished">(
 /** More than anyone reads, and little enough for the page to hold. */
 const MOST_USAGES = 10_000;
 
-/** rust-analyzer can take 1.8 GB for one repository, ty a tenth of it. */
-const AT_ONCE = { python: 4, rust: 2 };
-
-interface Search {
-  id: string;
-  over: AbortController;
-  /** The repositories that aren't finished. */
-  open: Set<string>;
-}
-
 /**
  * The app's one search for usages: the next one ends it. Once one is over, the
  * servers are told so, and nothing more of what they find is.
@@ -45,7 +40,9 @@ export class UsageSearches {
   readonly #app: Navigation;
   readonly #tell: Tell;
   readonly #limits: Required<SearchLimits>;
-  #current: Search | undefined;
+  readonly #newest = new NewestSearch(stopped);
+  /** The repositories the newest search still searches. */
+  #open = new Set<string>();
 
   constructor(
     app: Navigation,
@@ -66,69 +63,48 @@ export class UsageSearches {
     search: id,
     place,
   }: Params<"usages.find">): Promise<Result<"usages.find">> {
-    this.#end();
-    const search = { id, over: new AbortController(), open: new Set<string>() };
-    this.#current = search;
-    const { signal } = search.over;
+    const signal = this.#newest.begin(id);
+    this.#open = new Set();
     const plan = await planSearch({ ...this.#app, signal }, place);
     signal.throwIfAborted();
     const searching = [...plan.questions.keys()];
-    search.open = new Set(searching);
-    void this.#run(search, plan);
+    this.#open = new Set(searching);
+    void this.#run(id, plan, signal);
     const { problems, omitsUses } = plan;
     return { searching, problems, omitsUses };
   }
 
   cancel(search: string): void {
-    if (this.#current?.id === search) this.#end();
+    this.#newest.cancel(search);
   }
 
   /** Ends the search for another reason than the page's, which is told. */
   stop(): void {
-    const search = this.#current;
-    this.#end();
-    for (const repository of search?.open ?? []) {
-      const { message } = stopped();
+    const search = this.#newest.end();
+    if (search === undefined) return;
+    for (const repository of this.#open) {
       this.#tell("usages.finished", {
-        search: (search as Search).id,
+        search,
         repository,
-        problem: { message, command: null },
+        problem: whyNot(stopped()),
         omitted: 0,
       });
     }
   }
 
-  #end(): void {
-    this.#current?.over.abort(stopped());
-    this.#current = undefined;
-  }
-
-  async #run({ id, over, open }: Search, plan: UsagePlan): Promise<void> {
-    const { signal } = over;
+  async #run(id: string, plan: UsagePlan, signal: AbortSignal): Promise<void> {
     const { mostUsages, atOnce } = this.#limits;
+    const open = this.#open;
     const collected = new Collected(mostUsages, (usages) =>
       this.#tell("usages.found", { search: id, usages }),
     );
-    const waiting = plan.questions.keys();
-    const work = async () => {
-      for (const repository of waiting) {
-        const { problem, omitted } = await this.#searchIn(
-          repository,
-          plan,
-          collected,
-          signal,
-        );
-        if (signal.aborted) return;
-        open.delete(repository);
-        this.#tell("usages.finished", {
-          search: id,
-          repository,
-          problem,
-          omitted,
-        });
-      }
+    const search = async (repository: string) => {
+      const found = await this.#searchIn(repository, plan, collected, signal);
+      if (signal.aborted) return;
+      open.delete(repository);
+      this.#tell("usages.finished", { search: id, repository, ...found });
     };
-    await Promise.all(Array.from({ length: atOnce[plan.language] }, work));
+    await workThrough([...open], atOnce[plan.language], signal, search);
   }
 
   async #searchIn(
@@ -137,40 +113,22 @@ export class UsageSearches {
     collected: Collected,
     signal: AbortSignal,
   ): Promise<Pick<Payload<"usages.finished">, "problem" | "omitted">> {
-    const { store, servers, caches, diskMs = DISK_MS } = this.#app;
     const { language, around } = plan;
-    const { answerMs } = this.#limits;
-    const late = new AbortController();
-    const over = AbortSignal.any([signal, late.signal]);
-    const search = new RepositorySearch(
-      plan,
-      collected,
-      { repository: repositoryIn(around, id), around, caches },
-      over,
-    );
+    const search = new RepositorySearch(plan, collected, {
+      repository: repositoryIn(around, id),
+      around,
+      caches: this.#app.caches,
+    });
     try {
-      const { talk } = await answerWithin(diskMs, diskIsSlow, () =>
-        store.withRepository(id, (repository) => ({
-          talk: servers.converse(
-            repository,
-            language,
-            (server) =>
-              answerWithin(answerMs, serverIsSlow, () =>
-                search.run(server, answerMs),
-              ).catch((error: unknown) => {
-                if (!(error instanceof Gone)) late.abort(error);
-                throw error;
-              }),
-            over,
-          ),
-        })),
+      await askIn(
+        { ...this.#app, signal },
+        { repository: id, language },
+        { limitMs: this.#limits.answerMs, isSlow: serverIsSlow },
+        (asking) => search.run(asking),
       );
-      await talk;
       return { problem: search.problem, omitted: search.omitted };
     } catch (error) {
-      const { message, command } =
-        error instanceof Failure ? error : broken(error);
-      return { problem: { message, command }, omitted: search.omitted };
+      return { problem: whyNot(error), omitted: search.omitted };
     }
   }
 }
@@ -180,13 +138,6 @@ const stopped = () =>
     category: "unavailable",
     message:
       "The search was stopped before this repository was finished: the workspace changed. Search again.",
-  });
-
-/** A mistake of the app's: without it, the page would wait for this one. */
-const broken = (error: unknown) =>
-  new Failure({
-    category: "internal",
-    message: `The search failed: ${error}\nTry again; if it fails again, restart the app.`,
   });
 
 const serverIsSlow = (limit: string) =>

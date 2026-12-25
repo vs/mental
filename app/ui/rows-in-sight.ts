@@ -2,6 +2,7 @@ import {
   type KeyboardEvent,
   type RefObject,
   useLayoutEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -19,7 +20,7 @@ export function useRowsInSight(
 
   useLayoutEffect(() => {
     const drawn = list.current as HTMLElement;
-    const scroller = drawn.closest(".scrolls-rows") as HTMLElement;
+    const scroller = scrollerOf(drawn);
     const measure = () => {
       const top =
         scroller.getBoundingClientRect().top -
@@ -58,6 +59,42 @@ export function rowsToDraw(
   if (active < first) return [active, ...drawn];
   if (active >= end) return [...drawn, active];
   return drawn;
+}
+
+export const scrollerOf = (list: HTMLElement) =>
+  list.closest(".scrolls-rows") as HTMLElement;
+
+/**
+ * Rows that come in above it don't move the active row, if it is in sight, or
+ * else the first row that is.
+ */
+export function useKeptPlace(
+  list: RefObject<HTMLElement | null>,
+  pitch: number,
+  shown: {
+    rows: { key: string }[];
+    /** Of the rows to keep in place, by their key. */
+    indexes: ReadonlyMap<string, number>;
+    active: number;
+  },
+): void {
+  const { rows, indexes, active } = shown;
+  const before = useRef(rows);
+  useLayoutEffect(() => {
+    const scroller = scrollerOf(list.current as HTMLElement);
+    const held = before.current;
+    before.current = rows;
+    const first = Math.floor(scroller.scrollTop / pitch);
+    const end = (scroller.scrollTop + scroller.clientHeight) / pitch;
+    const activeKey = rows[active]?.key;
+    const wasActive = held.findIndex(({ key }) => key === activeKey);
+    const isActiveInSight = wasActive >= first && wasActive < end;
+    const watched = isActiveInSight ? wasActive : first;
+    const now = indexes.get(held[watched]?.key ?? "");
+    if (now !== undefined) {
+      scroller.scrollTop += (now - watched) * pitch;
+    }
+  }, [list, pitch, rows, indexes, active]);
 }
 
 export function revealActive(list: RefObject<HTMLElement | null>): void {

@@ -1,4 +1,5 @@
 import { TriangleExclamationPoint } from "lucide-react";
+import type { ComponentProps } from "react";
 
 /** What went wrong or is missing, and what the user can do about it. */
 export function Problem(props: {
@@ -33,5 +34,18 @@ export function Problem(props: {
         </figure>
       )}
     </>
+  );
+}
+
+/** What went wrong in one repository. */
+export function RepositoryProblem({
+  name,
+  ...problem
+}: { name: string | undefined } & ComponentProps<typeof Problem>) {
+  return (
+    <article aria-label={name}>
+      <h3>{name}</h3>
+      <Problem {...problem} />
+    </article>
   );
 }

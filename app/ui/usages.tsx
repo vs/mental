@@ -25,24 +25,26 @@ import type {
 import { brokenOff } from "./answers.ts";
 import { IconButton } from "./icon-button.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
-import { Problem } from "./problem.tsx";
+import { Problem, RepositoryProblem } from "./problem.tsx";
 import {
   isShortcut,
   revealActive,
   rowsToDraw,
+  scrollerOf,
+  useKeptPlace,
   useRowsInSight,
 } from "./rows-in-sight.ts";
-import { fileName, labelOf } from "./state/tabs.ts";
+import { fileName, type Labels, labelsOf } from "./state/tabs.ts";
 import {
   mergeUsages,
   type UsageRow,
   usageAfterKey,
   usageRows,
 } from "./state/usages.ts";
+import { counted, listed } from "./wording.ts";
 
 /** From the top of a row to the top of the next. */
 const ROW_PITCH = 25;
-const MOST_NAMED = 3;
 
 interface Asked {
   search: string;
@@ -190,12 +192,6 @@ export function UsagesPanel(props: {
   );
 }
 
-/** What each repository is called, by its id. */
-type Labels = ReadonlyMap<string, string>;
-
-const labelsOf = (repositories: Repository[]): Labels =>
-  new Map(repositories.map((each) => [each.id, labelOf(each, repositories)]));
-
 /** How a search is getting on, in the repositories that are still linked. */
 function saidOf({ reply, finished }: Heard, labels: Labels) {
   const { searching, problems, omitsUses } = reply?.ok
@@ -242,13 +238,12 @@ function Said({
     <>
       {refusal && <Problem message={refusal.message} />}
       {problems.map(({ repository, message, command }) => (
-        <article
+        <RepositoryProblem
           key={`${repository} ${message}`}
-          aria-label={labels.get(repository)}
-        >
-          <h3>{labels.get(repository)}</h3>
-          <Problem message={message} command={command} />
-        </article>
+          name={labels.get(repository)}
+          message={message}
+          command={command}
+        />
       ))}
       {omitted > 0 && (
         <p>
@@ -270,16 +265,6 @@ function totalOf(usages: number, repositories: number): string {
   return `${counted(usages, "usage", "usages")} in ${counted(repositories, "repository", "repositories")}.`;
 }
 
-function listed(names: string[]): string {
-  const more = names.length - MOST_NAMED;
-  const parts =
-    more > 0 ? [...names.slice(0, MOST_NAMED), `${more} more`] : names;
-  return new Intl.ListFormat("en-GB").format(parts);
-}
-
-const counted = (count: number, one: string, more: string) =>
-  `${count.toLocaleString("en")} ${count === 1 ? one : more}`;
-
 /** The usage that was reached, or the first: none (-1) while there is none. */
 function useActiveRow(list: RefObject<HTMLElement | null>, rows: UsageRow[]) {
   const [reached, setReached] = useState<string>();
@@ -289,7 +274,7 @@ function useActiveRow(list: RefObject<HTMLElement | null>, rows: UsageRow[]) {
   );
   const firstUsage = rows.findIndex(({ kind }) => kind === "usage");
   const active = indexes.get(reached ?? "") ?? firstUsage;
-  useKeptPlace(list, rows, indexes, active);
+  useKeptPlace(list, ROW_PITCH, { rows, indexes, active });
 
   function reach(index: number) {
     flushSync(() => setReached(rows[index]?.key));
@@ -427,37 +412,6 @@ function Row(props: {
       <UsageLine usage={row.usage} isMarked={row.isMarked} />
     </div>
   );
-}
-
-const scrollerOf = (list: HTMLElement) =>
-  list.closest(".scrolls-rows") as HTMLElement;
-
-/**
- * Rows that come in above it don't move the active row, if it is in sight, or
- * else the first row that is.
- */
-function useKeptPlace(
-  list: RefObject<HTMLElement | null>,
-  rows: UsageRow[],
-  indexes: ReadonlyMap<string, number>,
-  active: number,
-): void {
-  const before = useRef(rows);
-  useLayoutEffect(() => {
-    const scroller = scrollerOf(list.current as HTMLElement);
-    const held = before.current;
-    before.current = rows;
-    const first = Math.floor(scroller.scrollTop / ROW_PITCH);
-    const end = (scroller.scrollTop + scroller.clientHeight) / ROW_PITCH;
-    const activeKey = rows[active]?.key;
-    const wasActive = held.findIndex(({ key }) => key === activeKey);
-    const isActiveInSight = wasActive >= first && wasActive < end;
-    const watched = isActiveInSight ? wasActive : first;
-    const now = indexes.get(held[watched]?.key ?? "");
-    if (now !== undefined) {
-      scroller.scrollTop += (now - watched) * ROW_PITCH;
-    }
-  }, [list, rows, indexes, active]);
 }
 
 function spoken({ line, place, matchedByName }: Usage, labels: Labels): string {

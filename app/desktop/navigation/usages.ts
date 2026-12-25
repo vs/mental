@@ -17,7 +17,6 @@ import {
   locations,
   type Position,
 } from "../servers/messages.ts";
-import type { Conversation } from "../servers/server.ts";
 import type { LinkedRepository } from "../trust.ts";
 import { DISK_MS, type Navigation, symbolsOf, uriOf } from "./asked.ts";
 import { originalsOf } from "./copies.ts";
@@ -38,6 +37,7 @@ import {
   type Surroundings,
 } from "./places.ts";
 import { planUsages, type UsageQuestion } from "./plan-usages.ts";
+import type { Asking } from "./searching.ts";
 import { findByNamePath, linesOf } from "./symbols.ts";
 import { factsAbout } from "./usage-facts.ts";
 
@@ -214,7 +214,6 @@ export class RepositorySearch {
   readonly #plan: UsagePlan;
   readonly #collected: Collected;
   readonly #surroundings: Surroundings;
-  readonly #signal: AbortSignal;
   #failures: Failure[] = [];
   #unread: Failure[] = [];
   omitted = 0;
@@ -223,12 +222,10 @@ export class RepositorySearch {
     plan: UsagePlan,
     collected: Collected,
     surroundings: Surroundings,
-    signal: AbortSignal,
   ) {
     this.#plan = plan;
     this.#collected = collected;
     this.#surroundings = surroundings;
-    this.#signal = signal;
   }
 
   /** What keeps some of its usages from the list, if anything does. */
@@ -244,31 +241,24 @@ export class RepositorySearch {
   }
 
   /** One question that fails doesn't keep the next from being asked. */
-  async run(server: Conversation, limitMs: number): Promise<void> {
+  async run(asking: Asking): Promise<void> {
     this.#failures = [];
     this.#unread = [];
     const { id } = this.#surroundings.repository;
     for (const question of this.#plan.questions.get(id) as Question[]) {
       try {
-        await this.#ask(server, question, limitMs);
+        await this.#ask(asking, question);
       } catch (error) {
-        this.#signal.throwIfAborted();
+        asking.signal.throwIfAborted();
         if (error instanceof Gone) throw error;
         this.#failures.push(asFailure(error));
       }
     }
   }
 
-  async #ask(
-    server: Conversation,
-    question: Question,
-    limitMs: number,
-  ): Promise<void> {
-    const { file, position } = await this.#declarationIn(
-      server,
-      question,
-      limitMs,
-    );
+  async #ask(asking: Asking, question: Question): Promise<void> {
+    const { server, limitMs, signal } = asking;
+    const { file, position } = await this.#declarationIn(asking, question);
     server.open(file.document);
     const references = () =>
       server.ask({
@@ -282,7 +272,12 @@ export class RepositorySearch {
         answer: locations,
         limitMs,
       });
-    const counted = await this.#take(await references(), question, false);
+    const counted = await this.#take(
+      await references(),
+      question,
+      signal,
+      false,
+    );
     if (counted.length === 0) return;
     const { language } = this.#plan;
     for (const { path, text } of counted) server.open({ path, language, text });
@@ -291,14 +286,14 @@ export class RepositorySearch {
     await this.#take(
       again.filter(({ uri }) => uris.has(uri)),
       question,
+      signal,
       true,
     );
   }
 
   async #declarationIn(
-    server: Conversation,
+    { server, limitMs }: Asking,
     { file: asked, isByName, declared }: Question,
-    limitMs: number,
   ): Promise<{ file: OpenedFile; position: Position }> {
     if (asked.path === declared.file.path) return declared;
     const { language } = this.#plan;
@@ -325,12 +320,13 @@ export class RepositorySearch {
   async #take(
     answer: Location[],
     { isByName, declared }: Question,
+    signal: AbortSignal,
     isCounted: boolean,
   ): Promise<{ uri: string; path: string; text: string }[]> {
     const uncounted: { uri: string; path: string; text: string }[] = [];
     let ready: Usage[] = [];
     const flush = () => {
-      this.#signal.throwIfAborted();
+      signal.throwIfAborted();
       this.omitted += this.#collected.add(ready);
       ready = [];
     };
@@ -339,7 +335,7 @@ export class RepositorySearch {
       one < other ? -1 : 1,
     )) {
       const at = await this.#newIn(uri, located, isByName);
-      this.#signal.throwIfAborted();
+      signal.throwIfAborted();
       if (!at) continue;
       const { file, asNamed, found } = at;
       if (this.#collected.isFullWith(ready.length)) {

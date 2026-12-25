@@ -1,4 +1,5 @@
 import type { EventName, Payload, Usage } from "../../host/contract.ts";
+import { untilSo } from "./heard-events.ts";
 
 type Finished = Payload<"usages.finished">;
 
@@ -17,24 +18,12 @@ export function shortly(
 export function heardUsages() {
   const found: Payload<"usages.found">[] = [];
   const finished: Finished[] = [];
-  const waiting = new Set<() => void>();
+  const { look, until } = untilSo();
 
   function hear(event: EventName, payload: unknown): void {
     if (event === "usages.found") found.push(payload as (typeof found)[number]);
     if (event === "usages.finished") finished.push(payload as Finished);
-    for (const look of [...waiting]) look();
-  }
-
-  function until(isSo: () => boolean): Promise<void> {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    const look = () => {
-      if (!isSo()) return;
-      waiting.delete(look);
-      resolve();
-    };
-    waiting.add(look);
     look();
-    return promise;
   }
 
   const usagesOf = (search: string): Usage[] =>

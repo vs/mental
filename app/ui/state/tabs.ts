@@ -117,3 +117,9 @@ export function labelOf(
   const named = repositories.filter((each) => each.name === name);
   return named.length > 1 ? path : name;
 }
+
+/** What each repository is called, by its id. */
+export type Labels = ReadonlyMap<string, string>;
+
+export const labelsOf = (repositories: Repository[]): Labels =>
+  new Map(repositories.map((each) => [each.id, labelOf(each, repositories)]));

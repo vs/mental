@@ -18,14 +18,14 @@ import {
   UsageSearches,
 } from "../desktop/navigation/usage-searches.ts";
 import { linksOf } from "../desktop/repository-links.ts";
-import { launchTy, stubsIn } from "../desktop/servers/launch.ts";
-import { ServerPool } from "../desktop/servers/pool.ts";
+import { stubsIn } from "../desktop/servers/launch.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Place } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { heardUsages, shortly } from "./support/heard-usages.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
-import { type ServerPlan, standInServer } from "./support/servers.ts";
+import type { ServerPlan } from "./support/servers.ts";
+import { standInPool } from "./support/stand-in-pool.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -72,40 +72,6 @@ const finding = (found: unknown, more: ServerPlan = {}): ServerPlan => ({
     ...more.answers,
   },
 });
-
-async function standInServers(plans: Record<string, ServerPlan>) {
-  return new Map(
-    await Promise.all(
-      Object.entries(plans).map(
-        async ([name, plan]) =>
-          [
-            name,
-            await standInServer(join(fixture.root, "servers", name), [plan]),
-          ] as const,
-      ),
-    ),
-  );
-}
-
-function poolOf(
-  servers: Awaited<ReturnType<typeof standInServers>>,
-  caches: string,
-) {
-  const serverOf = (name: string) => {
-    const server = servers.get(name);
-    if (!server) throw new Error(`No server for ${name}.`);
-    return server;
-  };
-  const pool = new ServerPool(
-    {
-      python: (found, signal) =>
-        launchTy(serverOf(basename(found.path)).program, caches, found, signal),
-      rust: () => Promise.reject(new Error("No Rust here.")),
-    },
-    () => {},
-  );
-  return { serverOf, pool };
-}
 
 function askingOf(
   searches: UsageSearches,
@@ -160,15 +126,16 @@ async function openSearch(
   }: SearchLimits & { folders?: string[]; diskMs?: number } = {},
 ) {
   const { root } = fixture;
-  const servers = await standInServers(plans);
   const store = new WorkspaceStore(join(root, "data"));
   const { id: workspace } = await store.create("Tools");
   const names = new Map<string, string>();
   for (const folder of folders) {
     names.set((await store.link(workspace, folder)).id, basename(folder));
   }
-  const caches = join(root, "caches");
-  const { serverOf, pool } = poolOf(servers, caches);
+  const { pool, caches, got, received, starts } = await standInPool(
+    root,
+    plans,
+  );
   const heard = heardUsages();
   const app = {
     store,
@@ -177,10 +144,7 @@ async function openSearch(
     ...(diskMs === undefined ? {} : { diskMs }),
   };
   const searches = new UsageSearches(app, heard.hear, limits);
-  onTestFinished(() => {
-    searches.stop();
-    pool.stopAll();
-  });
+  onTestFinished(() => searches.stop());
   const nameOf = (id: string) => names.get(id) as string;
   const idOf = (name: string) =>
     [...names].find(([, each]) => each === name)?.[0] as string;
@@ -190,16 +154,6 @@ async function openSearch(
     line: 0,
     column: 6,
   };
-  /** Settles once a server got a message of this method. */
-  const got = (name: string, method: string) =>
-    vi.waitFor(
-      async () => {
-        const received = await serverOf(name).received();
-        expect(received.map((each) => each.method)).toContain(method);
-      },
-      { timeout: 20_000, interval: 20 },
-    );
-
   return {
     ...askingOf(searches, heard, nameOf, place),
     searches,
@@ -210,8 +164,8 @@ async function openSearch(
     place,
     idOf,
     got,
-    received: (name: string) => serverOf(name).received(),
-    starts: (name: string) => serverOf(name).starts(),
+    received,
+    starts,
   };
 }
 
