@@ -5,7 +5,7 @@ import { answerWithin } from "../limit.ts";
 import { type FileChange, gone } from "./changes.ts";
 import { type Connection, connect } from "./connection.ts";
 import { type Document, Documents } from "./documents.ts";
-import { Crash, Gone } from "./failures.ts";
+import { Crash, Gone, lackOf } from "./failures.ts";
 import type { Launched } from "./launch.ts";
 import {
   initialized,
@@ -48,6 +48,7 @@ export class Server {
   #connection: Connection | undefined;
   #documents: Documents | undefined;
   #said = "";
+  #lack: Failure | null = null;
 
   /** `onOver` is told first, so what waits for this server finds the next. */
   constructor(
@@ -79,6 +80,11 @@ export class Server {
       },
       () => {},
     );
+  }
+
+  /** What it can't do although it is ready. */
+  get lack(): Failure | null {
+    return this.#lack;
   }
 
   /** Calls `talk` once the server is ready, and closes what it opened. */
@@ -182,7 +188,10 @@ export class Server {
       try {
         const status = readAnswer(this.#name, method, serverStatus, params);
         if (!status.quiescent) return;
-        if (status.health !== "error") return resolve();
+        if (status.health !== "error") {
+          this.#lack = lackOf(root, status.message);
+          return resolve();
+        }
         throw new Failure({
           category: "unavailable",
           message: `${this.#name} can't load ${root}: ${status.message?.slice(0, 500) ?? "it doesn't say why"}. Correct that, then restart it.`,

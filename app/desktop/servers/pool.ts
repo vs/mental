@@ -269,12 +269,16 @@ export class ServerPool {
   #tell(): void {
     this.#onChanged(
       [...this.#seats.values()].map(
-        ({ repository, language, state, failure }) => ({
-          repository,
-          language,
-          state,
-          problem: failure && problemOf(failure),
-        }),
+        ({ repository, language, state, failure, server }) => {
+          const lack = state === "ready" ? server?.lack : null;
+          const problem = failure ?? lack;
+          return {
+            repository,
+            language,
+            state,
+            problem: problem ? problemOf(problem) : null,
+          };
+        },
       ),
     );
   }

@@ -517,6 +517,75 @@ describe("a server that", () => {
   });
 });
 
+const SYSROOT =
+  "Failed to read Cargo metadata with dependencies for sysroot of";
+const OLD = "Workspace `/a` is using an outdated toolchain version `1.93.0`";
+
+/** A server that is ready, with a warning. */
+const readyWith = async (message: string | null) => {
+  const statuses = [{ health: "warning", quiescent: true, message }];
+  const app = await poolOf([{ ...works, statuses }], { launch: loads });
+  await app.pool.restart(repository(), "python");
+  await app.until("ready");
+  return app;
+};
+
+describe("a server that is ready but can't load Rust's standard library", () => {
+  test.each([
+    "no matching package named `hashbrown` found\nAs a reminder, you're using offline mode (--offline)",
+    "no matching package named `hashbrown` found\nnote: offline mode (via `--offline`) can fail",
+    "failed to download `cc v1.2.0`\n\nCaused by:\n  attempting to make an HTTP request, but --offline was specified",
+  ])("names what downloads its crates, and answers: %s", async (why) => {
+    const message = `${OLD}.\n\n${SYSROOT} \`/a/Cargo.toml\`: \`cargo metadata\` exited with an error: ${why}`;
+    const { pool, problem } = await readyWith(message);
+    expect(problem()).toEqual({
+      message: expect.stringContaining(`${fixture.shared}, then restart`),
+      command:
+        'RUSTC_BOOTSTRAP=1 cargo fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"',
+      asksProgram: false,
+      said: null,
+    });
+    expect(await answerOf(pool, repository(), "python", find())).toEqual(found);
+  });
+
+  test("says so until it is started again and can", async () => {
+    const status = (message: string | null) => ({
+      statuses: [{ health: "warning", quiescent: true, message }],
+    });
+    const { pool, told } = await poolOf(
+      [status(`${SYSROOT} \`/a\`: --offline was specified`), status(null)],
+      { launch: loads },
+    );
+    await pool.restart(repository(), "python");
+    await pool.restart(repository(), "python");
+    const states = told.map(([seat]) => [seat?.state, seat?.problem !== null]);
+    expect(states).toEqual([
+      ["loading", false],
+      ["ready", true],
+      ["stopped", false],
+      ["loading", false],
+      ["ready", false],
+    ]);
+  });
+
+  test.each([
+    ["no message", null],
+    ["another warning", OLD],
+    ["another cause", `${SYSROOT} \`/a\`: failed to parse manifest`],
+    [
+      "a missing lockfile",
+      `${SYSROOT} \`/a\`: cannot create the lock file; remove --locked and use --offline instead.`,
+    ],
+    [
+      "crates of its own",
+      "Failed to read Cargo metadata: --offline was specified",
+    ],
+  ])("names nothing for %s", async (_, message) => {
+    const { problem } = await readyWith(message);
+    expect(problem()).toBeNull();
+  });
+});
+
 test.each([499, 500, 501])(
   "a server's message of %i characters is quoted up to 500",
   async (length) => {

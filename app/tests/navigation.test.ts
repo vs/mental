@@ -30,7 +30,7 @@ import { desktopHandlers } from "../desktop/handlers.ts";
 import { watchRepository } from "../desktop/files/watch.ts";
 import { Settings } from "../desktop/settings.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
-import type { Found, Place, Reply, Result } from "../host/contract.ts";
+import type { Found, Payload, Place, Reply, Result } from "../host/contract.ts";
 import { tools } from "../scripts/tools.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
@@ -75,6 +75,24 @@ async function write(path: string, text: string): Promise<void> {
   await writeFile(path, text);
 }
 
+/** Asks the desktop part, and gives the problem of the first server. */
+function handlersOf(store: WorkspaceStore) {
+  let servers: Payload<"servers.changed"> = [];
+  const { handlers, stop } = desktopHandlers(
+    store,
+    standInWindows({
+      send: (event, payload) => {
+        if (event === "servers.changed") servers = payload as typeof servers;
+      },
+    }),
+  );
+  onTestFinished(stop);
+  return {
+    ask: (name: string, params: object) => dispatch(handlers, name, params),
+    problem: () => servers[0]?.problem,
+  };
+}
+
 /** The app with these folders linked in one workspace, and trusted. */
 async function openApp(folders: string[], isTrusted = true) {
   const data = join(fixture.root, "data");
@@ -88,10 +106,7 @@ async function openApp(folders: string[], isTrusted = true) {
     if (isTrusted) await store.trust(id, folder);
     ids.set(folder, id);
   }
-  const { handlers, stop } = desktopHandlers(store, standInWindows());
-  onTestFinished(stop);
-  const ask = (name: string, params: object) =>
-    dispatch(handlers, name, params);
+  const { ask, problem } = handlersOf(store);
 
   /** Where a text first is in a file, which is a repository's or a library's. */
   async function at(folder: string, path: string, text: string) {
@@ -131,6 +146,7 @@ async function openApp(folders: string[], isTrusted = true) {
     store,
     workspace,
     idOf: (folder: string) => ids.get(folder) as string,
+    problem,
     jumpFrom,
     jump: async (folder: string, path: string, text: string) =>
       jumpFrom(await at(folder, path, text)),
@@ -401,7 +417,7 @@ const NO_SUM = "0".repeat(64);
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
 
 /** Has Cargo and rust-analyzer find a standard library with a `Vec` only. */
-async function installStandardLibrary(): Promise<string> {
+async function installStandardLibrary(crate = ""): Promise<string> {
   const { root } = fixture;
   const sysroot = join(root, "toolchain");
   const library = join(sysroot, "lib/rustlib/src/rust/library");
@@ -415,7 +431,7 @@ async function installStandardLibrary(): Promise<string> {
     const needed = needs.map((need) => `${need} = { path = "../${need}" }\n`);
     await write(
       join(library, name, "Cargo.toml"),
-      `[package]\nname = "${name}"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\n${needed.join("")}`,
+      `[package]\nname = "${name}"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\n${needed.join("")}${name === "std" ? crate : ""}`,
     );
     await write(join(library, name, "src/lib.rs"), "pub struct Vec;\n");
   }
@@ -480,6 +496,20 @@ test("a jump in Rust opens a registry crate and the standard library", async () 
   expect(await app.jump(tool, "src/main.rs", "Vec")).toEqual(
     found(direct(await app.at(tool, join(library, "std/src/lib.rs"), "Vec"))),
   );
+  expect(app.problem()).toBeNull();
+});
+
+test("a standard library whose crates aren't downloaded says what downloads them", async () => {
+  const { base, tool } = fixture;
+  await installStandardLibrary('itoa = "1"\n');
+  const app = await openApp([base, tool]);
+  expect(await app.jump(tool, "src/main.rs", "greet;")).toEqual(
+    found(direct(await app.at(base, "src/lib.rs", "greet("))),
+  );
+  expect(app.problem()).toMatchObject({
+    message: expect.stringContaining(tool),
+    command: expect.stringContaining("cargo fetch --locked --manifest-path"),
+  });
 });
 
 describe("a registry's copy of a linked crate", () => {

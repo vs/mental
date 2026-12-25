@@ -107,7 +107,7 @@ const serverState = z.enum(["stopped", "loading", "ready", "failed"]);
 const serverStatus = z.strictObject({
   ...server.shape,
   state: serverState,
-  /** Why it failed; `null` in every other state. */
+  /** Why it failed, or what it lacks although it is `ready`. */
   problem: z
     .strictObject({
       message: z.string(),

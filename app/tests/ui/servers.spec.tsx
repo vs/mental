@@ -46,6 +46,12 @@ const missing: Problem = {
   asksProgram: true,
   said: null,
 };
+const incomplete: Problem = {
+  message: "The crates of Rust's standard library aren't downloaded.",
+  command: "cargo fetch --locked",
+  asksProgram: false,
+  said: null,
+};
 
 const disk = {
   "README.md": "",
@@ -54,7 +60,9 @@ const disk = {
   "lib.rs": "fn main() {}\n",
 };
 const spoken = page.getByRole("status", { name: "Language servers" });
-const problems = page.getByRole("region", { name: "Failed language servers" });
+const problems = page.getByRole("region", {
+  name: "Language server problems",
+});
 
 const status = (
   server: Server,
@@ -236,6 +244,29 @@ test("a failed server shows its error and restarts, while files still open", asy
   await expect.element(problems).not.toBeInTheDocument();
   await expect.element(button("Sidebar")).toBeVisible();
   expect(document.activeElement).not.toBe(document.body);
+});
+
+test("a server that is ready but lacks something says what, and restarts", async () => {
+  const { host, asked } = await showServers();
+  tell(host, status(rust, "ready", incomplete));
+  await expect.element(problems.getByText(incomplete.message)).toBeVisible();
+  await expect
+    .element(problems.getByText(incomplete.command as string))
+    .toBeVisible();
+  await expect.element(spoken).toHaveTextContent("Rust ready");
+  await expect.element(button("Rust is incomplete in shared")).toBeVisible();
+  await button("Restart").click();
+  expect(asked).toEqual([rust]);
+  tell(
+    host,
+    status(rust, "ready", incomplete),
+    status(python, "failed", crashed),
+  );
+  await expect
+    .element(button("2 language servers have problems"))
+    .toBeVisible();
+  tell(host, status(rust, "ready"), status(python, "ready"));
+  await expect.element(problems).not.toBeInTheDocument();
 });
 
 test("a missing rust-analyzer says how to install it, or takes another", async () => {

@@ -116,13 +116,13 @@ export function Servers(props: {
     const language = LANGUAGE_NAMES[status.language];
     return [{ status, language, repository: repository.name }];
   });
-  const failed = shown.filter(({ status }) => status.state === "failed");
+  const troubled = shown.filter(({ status }) => status.problem);
   return (
     <div className="servers">
       <Running shown={shown} />
-      {(failed.length > 0 || servers.refusal) && (
-        <Failures
-          failed={failed}
+      {(troubled.length > 0 || servers.refusal) && (
+        <Problems
+          troubled={troubled}
           servers={servers}
           focusAfterLast={focusAfterLast}
         />
@@ -159,12 +159,12 @@ function Running({ shown }: { shown: Shown[] }) {
 }
 
 /** Open from the first failure on, until the user puts it away. */
-function Failures(props: {
-  failed: Shown[];
+function Problems(props: {
+  troubled: Shown[];
   servers: ReturnType<typeof useServers>;
   focusAfterLast: RefObject<HTMLElement | null>[];
 }) {
-  const { failed, servers, focusAfterLast } = props;
+  const { troubled, servers, focusAfterLast } = props;
   const { host, refusal } = servers;
   const [isOpen, setIsOpen] = useState(true);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -176,12 +176,12 @@ function Failures(props: {
       {isOpen && (
         <section
           className="server-problems"
-          aria-label="Failed language servers"
+          aria-label="Language server problems"
         >
-          {failed.map((each) => (
-            <FailedServer
+          {troubled.map((each) => (
+            <TroubledServer
               key={`${each.status.repository} ${each.language}`}
-              failed={each}
+              troubled={each}
               host={host}
               toggle={toggle}
             />
@@ -197,29 +197,32 @@ function Failures(props: {
         onClick={() => setIsOpen(!isOpen)}
       >
         <TriangleExclamationPoint size={14} className="warning" />
-        {titleOf(failed)}
+        {titleOf(troubled)}
         <Arrow size={14} />
       </button>
     </>
   );
 }
 
-function titleOf(failed: Shown[]): string {
-  const [first] = failed;
+function titleOf(troubled: Shown[]): string {
+  const [first] = troubled;
   if (!first) return "Language servers failed";
-  if (failed.length > 1) return `${failed.length} language servers failed`;
-  return `${first.language} failed in ${first.repository}`;
+  const isAll = troubled.every(({ status }) => status.state === "failed");
+  if (troubled.length > 1) {
+    return `${troubled.length} language servers ${isAll ? "failed" : "have problems"}`;
+  }
+  return `${first.language} ${isAll ? "failed" : "is incomplete"} in ${first.repository}`;
 }
 
-function FailedServer(props: {
-  failed: Shown;
+function TroubledServer(props: {
+  troubled: Shown;
   host: Host;
   toggle: RefObject<HTMLElement | null>;
 }) {
-  const { failed, host, toggle } = props;
+  const { troubled, host, toggle } = props;
   const { refusal, ask } = useRefusal();
-  const { repository, language, problem } = failed.status;
-  // The contract gives every failed server its problem.
+  const { repository, language, problem } = troubled.status;
+  // Only servers with a problem are shown here.
   const { message, command, said, asksProgram } = problem as NonNullable<
     ServerStatus["problem"]
   >;
@@ -238,7 +241,7 @@ function FailedServer(props: {
   return (
     <article aria-labelledby={title}>
       <h2 id={title}>
-        {failed.language} in {failed.repository}
+        {troubled.language} in {troubled.repository}
       </h2>
       <Problem
         message={message}
