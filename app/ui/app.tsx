@@ -16,6 +16,7 @@ import type {
 import { useJumps } from "./jumps.ts";
 import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
+import type { Spot } from "./state/history.ts";
 import { Actions, NameSearch, useNameSearch } from "./name-search.tsx";
 import { useOpenFiles } from "./open-files.ts";
 import { type KnownServers, Servers, useServers } from "./servers.tsx";
@@ -172,15 +173,10 @@ function Page({
   const main = useRef<HTMLElement>(null);
   const { asked } = usages;
 
-  function open(place: Place) {
+  function open(spot: Spot) {
     // The source takes the focus from what is around it.
     main.current?.focus();
-    jumps.goTo({
-      place,
-      matchedByName: false,
-      installedCopy: null,
-      problem: null,
-    });
+    jumps.goTo(spot);
   }
 
   return (
@@ -202,8 +198,8 @@ function Page({
           asked={asked}
           heard={usages.heard}
           repositories={workspace.repositories}
-          onOpen={open}
-          onAgain={usages.again}
+          onOpen={(place) => open({ place })}
+          onAgain={() => usages.again(asked)}
           onClose={usages.close}
           focusAfterwards={[source, main]}
         />
@@ -216,7 +212,7 @@ function Page({
           workspace={workspace}
           onOpen={({ place, symbol }) => {
             search.close();
-            open(symbol ? place : files.spotOf(place).place);
+            open(symbol ? { place } : files.spotOf(place));
           }}
           onTrust={page.onTrust}
           onManage={page.onManage}

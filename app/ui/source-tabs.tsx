@@ -229,16 +229,10 @@ function MatchedByName(props: {
 }) {
   const { installedCopy, goTo } = props;
   if (!installedCopy) return null;
-  const copy = {
-    place: installedCopy,
-    matchedByName: false,
-    installedCopy: null,
-    problem: null,
-  };
   return (
     <>
       <span className="warning">Matched by name</span>
-      <button type="button" onClick={() => goTo(copy)}>
+      <button type="button" onClick={() => goTo({ place: installedCopy })}>
         Open the installed copy
       </button>
     </>

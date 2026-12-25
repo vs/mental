@@ -11,7 +11,7 @@ import { brokenOff } from "./answers.ts";
 import { languageOf } from "./highlight.ts";
 import type { Corner } from "./names.ts";
 import type { OpenFiles } from "./open-files.ts";
-import { isSamePlace } from "./state/history.ts";
+import { isSamePlace, type Spot } from "./state/history.ts";
 import { fileName, tabId } from "./state/tabs.ts";
 
 /** A name whose declaration is asked for, and where it stands. */
@@ -29,6 +29,11 @@ type Outcome =
       untrusted?: Repository | undefined;
     }
   | { asked: Asked; choices: Found[] };
+
+/** Where to go. What is found has no scroll or text of its own. */
+interface Goal extends Spot {
+  problem?: string | null;
+}
 
 const NO_NAME =
   "There is no name at the cursor. Put the cursor on a name, then";
@@ -55,7 +60,8 @@ export function useJumps(
     setShown(undefined);
   }
 
-  function goTo({ place, installedCopy, problem }: Found): void {
+  function goTo(goal: Goal): void {
+    const { place, scrollTop, text, installedCopy, problem } = goal;
     forget();
     if (!isLinked(place, repositories)) {
       say({
@@ -63,7 +69,7 @@ export function useJumps(
       });
       return;
     }
-    files.visit({ place, installedCopy });
+    files.visit({ place, scrollTop, text, installedCopy });
     const reached = pageOf(tabId(place));
     if (problem) setShown({ outcome: { message: problem }, page: reached });
   }

@@ -28,6 +28,7 @@ import {
   row,
   showFiles,
   shownTab,
+  tab,
 } from "../support/shown-files.tsx";
 import {
   clickInPlace,
@@ -211,6 +212,50 @@ test("a search by name leaves the place in an open file that it goes to", async 
   await expect.element(shownTab).toHaveAccessibleName("client.py");
   await expect.poll(cursorLine).toBe("line_4 = 4");
 });
+
+test.each([
+  ["kept", "dblClick"],
+  ["passing", "click"],
+] as const)(
+  "a search by name shows the file of a %s tab as it was left, and so do back and forward",
+  async (_, open) => {
+    const host = await showFiles(disk(), inTwo);
+    const goToClient = async () => {
+      const before = searches(host).length;
+      await press(FILES);
+      await expect.poll(() => searches(host).length).toBe(before + 1);
+      tell(host, await searched(host, ""), { results: [file("client.py")] });
+      await options.click();
+      await expect.element(source).toHaveFocus();
+    };
+    const expectShown = async (path: string, scrollTop: number) => {
+      await expect.element(shownTab).toHaveAccessibleName(path);
+      await expect.poll(() => scroller().scrollTop).toBe(scrollTop);
+    };
+    await row("report.py").dblClick();
+    await clickInPlace("line_4 = 4");
+    await scrollToLine(80);
+    const report = scroller().scrollTop;
+    await row("client.py")[open]();
+    await clickInPlace("line_4 = 4");
+    await scrollToLine(120);
+    const client = scroller().scrollTop;
+
+    await goToClient();
+    await expectShown("client.py", client);
+    await tab("report.py").click();
+    await expectShown("report.py", report);
+    await goToClient();
+    await expectShown("client.py", client);
+    await button("Back").click();
+    await expectShown("report.py", report);
+    await button("Forward").click();
+    await expectShown("client.py", client);
+    await scrollToLine(1);
+    focusSource();
+    await expect.poll(cursorLine).toBe("line_4 = 4");
+  },
+);
 
 test("a search by name goes to a symbol, and tells it from its namesakes", async () => {
   const { host, search: asked } = await search("Client", { keys: SYMBOLS });
