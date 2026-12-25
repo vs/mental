@@ -31,6 +31,7 @@ export async function installTool(
   cache: string,
   name: string,
   { version, builds }: Tool,
+  limitMs = LIMIT_MS,
 ): Promise<string> {
   const folder = join(cache, `${name}-${version}`);
   const program = join(folder, name);
@@ -38,21 +39,30 @@ export async function installTool(
   const system = `${process.platform}-${process.arch}`;
   const build = builds[system];
   if (!build) throw new Error(`${name} ${version} has no build for ${system}`);
-  const packed = await download(build);
+  const packed = await download(build, limitMs);
   await mkdir(cache, { recursive: true });
   const staging = await mkdtemp(join(cache, "unpacking-"));
   try {
     await unpack(packed, build.url, staging, name);
     await chmod(join(staging, name), 0o755);
-    await rename(staging, folder);
+    await rename(staging, folder).catch((error: unknown) => {
+      const isInstalledMeanwhile = existsSync(program);
+      if (isInstalledMeanwhile) return;
+      throw new Error(
+        `${folder} can't be made: ${error}. Delete it if it's there`,
+      );
+    });
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
   return program;
 }
 
-async function download({ url, bytes, sha256 }: Build): Promise<Buffer> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(LIMIT_MS) });
+async function download(
+  { url, bytes, sha256 }: Build,
+  limitMs: number,
+): Promise<Buffer> {
+  const response = await fetch(url, { signal: AbortSignal.timeout(limitMs) });
   if (!response.ok || !response.body) {
     throw new Error(`${url} answered ${response.status}`);
   }

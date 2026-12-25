@@ -11,7 +11,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,15 +30,17 @@ let server: Server;
 let served: Buffer;
 let status: number;
 let asked: number;
+let answer: (response: ServerResponse) => void;
 
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), "mental-tools-"));
   served = gzipSync(PROGRAM);
   status = 200;
   asked = 0;
+  answer = (response) => response.writeHead(status).end(served);
   server = createServer((_, response) => {
     asked += 1;
-    response.writeHead(status).end(served);
+    answer(response);
   });
   await new Promise<void>((resolve) => {
     server.listen(0, "127.0.0.1", resolve);
@@ -108,11 +110,50 @@ test.each([-1, 1])("a file %i bytes off is refused", async (more) => {
   await expect(stat(cache())).rejects.toThrow("ENOENT");
 });
 
-test.each([404, 204])("a server that answers %i is named", async (answer) => {
-  status = answer;
+test.each([404, 204])("a server that answers %i is named", async (code) => {
+  status = code;
   await expect(installTool(cache(), "rust-analyzer", tool())).rejects.toThrow(
-    `/rust-analyzer.gz answered ${answer}`,
+    `/rust-analyzer.gz answered ${code}`,
   );
+});
+
+test("two installs at once both end with the tool", async () => {
+  const install = () => installTool(cache(), "rust-analyzer", tool());
+  const path = join(cache(), "rust-analyzer-1", "rust-analyzer");
+  expect(await Promise.all([install(), install()])).toEqual([path, path]);
+  expect(asked).toBe(2);
+  expect(await readdir(cache())).toEqual(["rust-analyzer-1"]);
+});
+
+test("a folder without its program is named, to be deleted", async () => {
+  const folderOfTool = join(cache(), "rust-analyzer-1");
+  await mkdir(folderOfTool, { recursive: true });
+  await writeFile(join(folderOfTool, "other"), "");
+  await expect(installTool(cache(), "rust-analyzer", tool())).rejects.toThrow(
+    /rust-analyzer-1 can't be made: .*ENOTEMPTY.* Delete it if it's there/,
+  );
+  expect(await readdir(cache())).toEqual(["rust-analyzer-1"]);
+});
+
+test("a server that stalls is given up", async () => {
+  answer = (response) => response.write(served.subarray(0, 1));
+  await expect(
+    installTool(cache(), "rust-analyzer", tool(), 300),
+  ).rejects.toThrow("due to timeout");
+  await expect(stat(cache())).rejects.toThrow("ENOENT");
+});
+
+test("a server that never ends its answer is left early", async () => {
+  answer = (response) => {
+    const send = () => {
+      while (response.write(Buffer.alloc(10_000)));
+    };
+    response.on("drain", send);
+    send();
+  };
+  await expect(
+    installTool(cache(), "rust-analyzer", tool(), 5_000),
+  ).rejects.toThrow(`bytes, not the ${served.length} it should have`);
 });
 
 test("a computer without a build is named", async () => {

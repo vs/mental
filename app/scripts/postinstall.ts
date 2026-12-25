@@ -29,7 +29,7 @@ for (const [name, tool] of Object.entries(tools)) {
   await attempt(
     () => installTool(join(app, "node_modules/.cache/mental"), name, tool),
     `download ${name}`,
-    CHECK_NETWORK,
+    "Delete the folder it names, or check the network if it names none",
   );
 }
 

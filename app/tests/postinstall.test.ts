@@ -93,7 +93,7 @@ test("a tool that can't be downloaded is named, and the next is tried", async ()
   expect(installTool).toHaveBeenCalledTimes(2);
   expect(process.exitCode).toBe(1);
   expect(printed).toEqual([
-    "Can't download ty: Error: no network\nCheck the network, then run `pnpm run postinstall` in app/.",
+    "Can't download ty: Error: no network\nDelete the folder it names, or check the network if it names none, then run `pnpm run postinstall` in app/.",
   ]);
 });
 
