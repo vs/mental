@@ -17,6 +17,7 @@ import {
   type SearchLimits,
   UsageSearches,
 } from "../desktop/navigation/usage-searches.ts";
+import { linksOf } from "../desktop/repository-links.ts";
 import { launchTy, stubsIn } from "../desktop/servers/launch.ts";
 import { ServerPool } from "../desktop/servers/pool.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
@@ -446,11 +447,21 @@ test("a search names the declaring repository whose packages can't be read", asy
   });
 });
 
-test("a search goes on beyond a repository whose links can't be read", async () => {
+test.each([
+  [
+    "whose links can't be read",
+    (middle: string) => writeFile(join(middle, "pyproject.toml"), "[project"),
+    "Some links of Middle can be missing",
+  ],
+  [
+    "whose folder is gone",
+    (middle: string) => rename(middle, `${middle}-moved`),
+    "can't be found. Put it back",
+  ],
+])("a search goes on beyond a repository %s", async (_, spoil, message) => {
   const { root, svcCopy } = fixture;
   const middle = join(root, "Middle");
   await mkdir(middle);
-  await writeFile(join(middle, "pyproject.toml"), "[project");
   const depending = async (name: string, source: string) => {
     const folder = join(root, name);
     await mkdir(folder);
@@ -478,15 +489,49 @@ test("a search goes on beyond a repository whose links can't be read", async () 
     },
     { folders: names.map((name) => join(root, name)) },
   );
+  await spoil(middle);
   const { searching, problems } = await whole();
   expect(searching).toEqual(["by-name", "by-path", "shared"]);
   expect(problems).toEqual([
     {
       name: "Middle",
-      message: expect.stringContaining("Some links of Middle can be missing"),
+      message: expect.stringContaining(message),
       command: null,
     },
   ]);
+});
+
+test("a search asks a repository of which some links can't be read", async () => {
+  const site = ".venv/lib/python3.13/site-packages";
+  await writeFile(
+    join(fixture.svcLive, site, "alib-1.2.0.dist-info/direct_url.json"),
+    "{",
+  );
+  const { store, workspace, whole } = await openSearch(three());
+  const { problems } = await linksOf(await store.repositoriesOf(workspace));
+  expect(problems).toHaveLength(1);
+  const { searching, usages, ...rest } = await whole();
+  expect(searching).toEqual(["shared", "svc-copy", "svc-live"]);
+  expect(usages).toContain(inLive);
+  expect(rest).toMatchObject({ problems: [], failed: [] });
+});
+
+test("a search asks an overlapping repository whose links can't be read", async () => {
+  const inner = join(fixture.shared, "src");
+  await writeFile(
+    join(inner, "pyproject.toml"),
+    '[project]\nname = "in"\nversion = "1"\n',
+  );
+  const plans = { shared: finding([]), src: finding([]) };
+  const { whole } = await openSearch(plans, {
+    folders: [fixture.shared, inner],
+  });
+  await writeFile(join(fixture.shared, "uv.lock"), "[");
+  expect(await whole()).toMatchObject({
+    searching: ["shared", "src"],
+    problems: [],
+    failed: [expect.stringMatching(/^shared: .*uv\.lock can't be read/)],
+  });
 });
 
 test("a search is asked of what uses the file when its own server fails", async () => {
@@ -530,6 +575,31 @@ test("a search that is over asks nobody else when its server fails", async () =>
   searches.cancel(search);
   await refused;
   expect(await starts("svc-live")).toEqual([]);
+});
+
+test("a search fails when only a copy of the file could tell more", async () => {
+  const plans = three();
+  plans.shared = { errors: { [DEFINITION]: "it is confused" } };
+  const { shared, svcCopy } = fixture;
+  const { find, starts } = await openSearch(plans, {
+    folders: [shared, svcCopy],
+  });
+  await expect(find()).rejects.toThrow("it is confused");
+  expect(await starts("svc-copy")).toEqual([]);
+});
+
+test("a search that ends while another's server is asked says so", async () => {
+  const plans = three();
+  plans.shared = { errors: { [DEFINITION]: "it is confused" } };
+  plans["svc-live"] = { neverAnswers: DEFINITION };
+  const { find, searches, got } = await openSearch(plans);
+  const search = randomUUID();
+  const refused = expect(find(search)).rejects.toThrow(
+    "The search was stopped",
+  );
+  await got("svc-live", DEFINITION);
+  searches.cancel(search);
+  await refused;
 });
 
 test("a search names a repository for which the app itself fails", async () => {
