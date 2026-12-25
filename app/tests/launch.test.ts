@@ -201,6 +201,13 @@ test("an app that starts to another end than expected says how it ended", async 
   );
 });
 
+test("an app that never comes to its end is killed and fails its test", async () => {
+  await electronRuns("echo still here >&2; exec sleep 60");
+  await expect(runToEnd(dataFolder, 0, undefined, 100)).rejects.toThrow(
+    /didn't quit within 100 ms.*still here/s,
+  );
+});
+
 test("an app that doesn't start says why", async () => {
   await leaveReport("one.dmp", "");
   // The error of a real launch lists the app's stderr and how it ended.

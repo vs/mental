@@ -10,6 +10,7 @@ import {
   endApp,
   endStuckApp,
   follow,
+  LAUNCH_LIMIT_MS,
   launchApp,
   runToEnd,
 } from "./support/launch.ts";
@@ -66,7 +67,7 @@ test("is named Mental, in its menu too", async () => {
     for (const name of ["CFBundleName", "CFBundleDisplayName"]) {
       const args = ["-extract", name, "raw", properties];
       expect(
-        execFileSync("plutil", args, { encoding: "utf8" }),
+        execFileSync("plutil", args, { encoding: "utf8", timeout: 10_000 }),
         "run `pnpm run postinstall` once in app/",
       ).toBe("Mental\n");
     }
@@ -169,7 +170,7 @@ test("the built app runs its own ty for an open file, and ends it", async () => 
 /** The process ids of the `ty` servers that the app has started. */
 function serversOf(app: ElectronApplication): string[] {
   const args = ["-A", "-o", "pid=,ppid=,command="];
-  return execFileSync("ps", args, { encoding: "utf8" })
+  return execFileSync("ps", args, { encoding: "utf8", timeout: 10_000 })
     .split("\n")
     .map((line) => line.trim().split(/\s+/))
     .filter(([, parent]) => parent === String(app.process().pid))
@@ -276,7 +277,7 @@ test("an app whose disk never answers ends its own process", async () => {
   const dataFolder = join(fixture.root, "data");
   const app = await launchApp(dataFolder);
   const pipe = join(fixture.root, "pipe");
-  execFileSync("mkfifo", [pipe]);
+  execFileSync("mkfifo", [pipe], { timeout: 10_000 });
   await app.evaluate((_, pipe) => {
     process.getBuiltinModule("node:fs").readFile(pipe, () => {});
   }, pipe);
@@ -291,17 +292,19 @@ const isLoading = ({ BrowserWindow }: typeof Electron) =>
 test("an app whose page never loads ends its own process", async () => {
   const { fixture, dataFolder } = await openServices();
   const copy = join(fixture.root, "app");
-  await mkdir(copy);
-  for (const name of ["dist", "package.json"]) {
+  for (const name of ["dist/desktop", "dist/ui", "package.json"]) {
     const from = join(import.meta.dirname, "..", name);
     await cp(from, join(copy, name), { recursive: true });
   }
   const page = join(copy, "dist/ui/index.html");
   await rm(page);
-  execFileSync("mkfifo", [page]);
+  execFileSync("mkfifo", [page], { timeout: 10_000 });
   const app = await launchApp(dataFolder, {
     folder: copy,
-    hasWindow: (app) => expect.poll(() => app.evaluate(isLoading)).toBe(true),
+    hasWindow: (app) =>
+      expect
+        .poll(() => app.evaluate(isLoading), { timeout: LAUNCH_LIMIT_MS })
+        .toBe(true),
   });
   await endStuckApp(app, follow(app.process(), dataFolder), 10_000);
 });

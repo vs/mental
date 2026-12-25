@@ -659,7 +659,9 @@ test("each member of a Cargo workspace is the repository's own", async () => {
   await put(join(mono, "two/src/lib.rs"), "");
   execFileSync("cargo", ["generate-lockfile", "--offline"], {
     cwd: mono,
+    env: { ...process.env, RUSTUP_AUTO_INSTALL: "0" },
     stdio: "ignore",
+    timeout: 30_000,
   });
   const { found, problems } = await linked([mono, base], [mono]);
   expect(await problems()).toEqual([]);

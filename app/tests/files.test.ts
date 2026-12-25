@@ -86,6 +86,7 @@ function git(cwd: string, args: string[], input: string | Buffer = ""): string {
     input,
     encoding: "utf8",
     stdio: ["pipe", "pipe", "pipe"],
+    timeout: 30_000,
   });
 }
 
@@ -684,7 +685,11 @@ test("any bytes are the text they encode, or not text", async () => {
 
 test.each([
   ["a folder", (path: string) => mkdir(path)],
-  ["a pipe", async (path: string) => void execFileSync("mkfifo", [path])],
+  [
+    "a pipe",
+    async (path: string) =>
+      void execFileSync("mkfifo", [path], { timeout: 10_000 }),
+  ],
 ])("%s is refused at once, not read", async (_, make) => {
   const path = join(folder, "special");
   await make(path);

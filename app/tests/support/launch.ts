@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { _electron, type ElectronApplication } from "playwright";
 import { onTestFinished } from "vitest";
 
-const LAUNCH_LIMIT_MS = 20_000;
+export const LAUNCH_LIMIT_MS = 20_000;
 /** With the whole suite running, a healthy app took up to 8 s to quit. */
 const QUIT_LIMIT_MS = 20_000;
 const SAMPLE_LIMIT_MS = 10_000;
@@ -87,6 +87,7 @@ export async function runToEnd(
   dataFolder: string,
   expected: number,
   app?: string,
+  limitMs = QUIT_LIMIT_MS,
 ): Promise<string> {
   const args = await programArguments(dataFolder, app);
   const electron: string = createRequire(import.meta.url)("electron");
@@ -95,19 +96,25 @@ export async function runToEnd(
   });
   onTestFinished(() => void program.kill("SIGKILL"));
   const started = follow(program, dataFolder);
-  await once(program, "close");
+  await close({ close: async () => {} }, started, limitMs);
+  await lastErrors(program);
   if (program.exitCode !== expected) {
     throw await endedOtherwise(started, `code ${expected}`);
   }
   return started.errors();
 }
 
+/** Waits for all that an ended app wrote to stderr. */
+async function lastErrors({ stderr }: ChildProcess): Promise<void> {
+  // A helper of the app that lives longer holds stderr open.
+  await Promise.race([finished(stderr as Readable), wait(1_000)]);
+}
+
 async function endedOtherwise(
   { program, dataFolder, errors }: Started,
   expected: string,
 ): Promise<Error> {
-  // A helper of the app that lives longer holds stderr open.
-  await Promise.race([finished(program.stderr as Readable), wait(1_000)]);
+  await lastErrors(program);
   const how = program.signalCode ?? `code ${program.exitCode}`;
   const traces = await tracesOf(dataFolder, errors());
   return new Error(
