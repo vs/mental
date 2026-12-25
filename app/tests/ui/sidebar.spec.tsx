@@ -1,12 +1,7 @@
 /// <reference types="vite/client" />
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type {
-  HostError,
-  Params,
-  RequestName,
-  Workspace,
-} from "../../host/contract.ts";
+import type { HostError, Workspace } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import { reduceMotion, showIn, textsInSight } from "../support/contrast.ts";
 import {
@@ -19,12 +14,12 @@ import {
   unreadable,
 } from "../support/failing-host.ts";
 import {
-  isAskedUnpressed,
   type LiveAnswers,
   missingSvcLive,
   recorded,
   recordedHost,
   services,
+  shared,
   tools,
 } from "../support/recorded-host.ts";
 import { show } from "../support/show.ts";
@@ -47,21 +42,13 @@ const manage = page.getByRole("menuitem", { name: "Manage workspaces…" });
 const mark = button("svc-live is missing: locate or unlink it");
 
 function showApp(found: Workspace[], changed: Partial<LiveAnswers> = {}) {
-  const asked: [RequestName, unknown][] = [];
-  const { request, on, tell } = recordedHost({
+  const host = recordedHost({
     ...recorded,
     "workspace.list": () => workspaceList(found),
     ...changed,
   });
-  const host = {
-    request: <N extends RequestName>(name: N, params: Params<N>) => {
-      if (!isAskedUnpressed(name)) asked.push([name, params]);
-      return request(name, params);
-    },
-    on,
-  };
   show(<App host={host} />);
-  return { asked, tell };
+  return host;
 }
 
 test("F14 shows the workspace in a plain browser", async () => {
@@ -102,7 +89,8 @@ test("the mark on a missing folder opens Manage Workspaces there", async () => {
 });
 
 test("another workspace is chosen in the switcher", async () => {
-  const { asked } = showApp([], switchable([services, tools]));
+  const one = { ...tools, id: shared.id, name: "One", repositories: [shared] };
+  const { asked } = showApp([], switchable([services, tools, one]));
   await button("Workspace: Services").click();
   await expect
     .element(item("Services"))
@@ -110,6 +98,7 @@ test("another workspace is chosen in the switcher", async () => {
   await expect.element(item("Services")).toMatchTextContent("2 folders");
   await expect.element(item("Tools")).toHaveAttribute("aria-checked", "false");
   await expect.element(item("Tools")).toMatchTextContent("0 folders");
+  await expect.element(item("One")).toMatchTextContent(/1 folder$/);
   await item("Tools").click();
   await expect.element(menu).not.toBeInTheDocument();
   await expect.element(button("Workspace: Tools")).toHaveFocus();

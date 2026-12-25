@@ -1,16 +1,12 @@
 import { EditorView } from "@codemirror/view";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { App } from "../../ui/app.tsx";
 import {
   missingSvcLive,
-  recorded,
-  recordedHost,
   services,
   shared,
   tools,
 } from "../support/recorded-host.ts";
-import { show } from "../support/show.ts";
 import {
   button,
   panel,
@@ -213,30 +209,17 @@ test("each workspace keeps its own tabs", async () => {
 
 test("an answer that comes after its tab was replaced or closed is left", async () => {
   const slow = Promise.withResolvers<void>();
-  const { request, on } = recordedHost({
-    ...recorded,
-    "files.list": () => ({ ok: true, value: ["a.py", "b.py"] }),
-    "files.read": ({ path }) => ({
-      ok: true,
-      value: { kind: "text", text: `# ${path}`, highlight: true },
-    }),
-  });
   const answered: string[] = [];
-  show(
-    <App
-      host={{
-        on,
-        request: async (name, params) => {
-          const path = "path" in params ? params.path : "";
-          if (path === "a.py") await slow.promise;
-          const reply = await request(name, params);
-          answered.push(path);
-          return reply;
-        },
-      }}
-    />,
-  );
-  await button("shared").click();
+  await showFiles(disk, {
+    "files.read": async ({ path }) => {
+      if (path === "a.py") await slow.promise;
+      answered.push(path);
+      return {
+        ok: true,
+        value: { kind: "text", text: `# ${path}`, highlight: true },
+      };
+    },
+  });
   await row("a.py").click();
   await expect.element(panel).toHaveAttribute("aria-busy", "true");
   await row("b.py").click();

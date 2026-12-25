@@ -10,10 +10,12 @@ import type {
   Workspace,
 } from "../../host/contract.ts";
 
-/** Whether the page asks for it without a press, so a test of presses leaves it. */
-export function isAskedUnpressed(name: RequestName): boolean {
-  return ["workspace.list", "links.list", "servers.keep"].includes(name);
-}
+/** What the page asks for without a press. */
+const UNPRESSED: RequestName[] = [
+  "workspace.list",
+  "links.list",
+  "servers.keep",
+];
 
 export type Answers = {
   [N in RequestName]: (params: Params<N>) => Reply<Result<N>>;
@@ -120,6 +122,8 @@ export const recorded: Answers = {
 };
 
 export interface RecordedHost extends Host {
+  /** What presses asked for so far. */
+  asked: [RequestName, unknown][];
   /** Sends an event to the page. */
   tell<E extends EventName>(event: E, payload: Payload<E>): void;
 }
@@ -130,9 +134,13 @@ export interface RecordedHost extends Host {
  */
 export function recordedHost(answers: LiveAnswers): RecordedHost {
   const events = new EventTarget();
+  const asked: RecordedHost["asked"] = [];
   return {
-    request: async (name, params) =>
-      structuredClone(await answers[name](params)),
+    asked,
+    request: async (name, params) => {
+      if (!UNPRESSED.includes(name)) asked.push([name, params]);
+      return structuredClone(await answers[name](params));
+    },
     on: (event, listener) => {
       const hear = (told: Event) => listener((told as CustomEvent).detail);
       events.addEventListener(event, hear);

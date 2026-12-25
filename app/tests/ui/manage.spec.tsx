@@ -1,13 +1,7 @@
 /// <reference types="vite/client" />
 import { expect, onTestFinished, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type {
-  HostError,
-  Params,
-  Repository,
-  RequestName,
-  Workspace,
-} from "../../host/contract.ts";
+import type { HostError, Repository, Workspace } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import { ManageWorkspaces } from "../../ui/manage.tsx";
 import { reduceMotion, showIn, textsInSight } from "../support/contrast.ts";
@@ -21,7 +15,6 @@ import {
   unreadable,
 } from "../support/failing-host.ts";
 import {
-  isAskedUnpressed,
   type LiveAnswers,
   missingSvcLive,
   type RecordedHost,
@@ -56,32 +49,19 @@ const confirmation = page.getByRole("dialog");
 const alert = page.getByRole("alert");
 const whole = () => document.querySelector<HTMLElement>(".manage");
 
-interface Shown extends RecordedHost {
-  asked: [RequestName, unknown][];
-}
-
 /** A host whose workspaces a test changes, and which tells of each change. */
-function hostOf(found: Workspace[], answers: Partial<LiveAnswers> = {}): Shown {
-  const asked: [RequestName, unknown][] = [];
-  const host = recordedHost({
+function hostOf(found: Workspace[], answers: Partial<LiveAnswers> = {}) {
+  return recordedHost({
     ...recorded,
     "workspace.list": () => workspaceList(found),
     ...answers,
   });
-  return {
-    ...host,
-    asked,
-    request: <N extends RequestName>(name: N, params: Params<N>) => {
-      if (!isAskedUnpressed(name)) asked.push([name, params]);
-      return host.request(name, params);
-    },
-  };
 }
 
 function showManage(
   found: Workspace[],
   answers: Partial<LiveAnswers> = {},
-): Shown {
+): RecordedHost {
   const host = hostOf(found, answers);
   show(<ManageWorkspaces host={host} />);
   return host;
@@ -97,7 +77,7 @@ function openAt(repository: string): void {
 
 test("F16 manages workspaces", async () => {
   const found = [services, tools];
-  const host: Shown = hostOf(found, {
+  const host: RecordedHost = hostOf(found, {
     "workspace.rename": ({ name }) => {
       found[0] = { ...(found[0] as Workspace), name };
       host.tell("workspace.changed", nothing);
@@ -548,7 +528,13 @@ test("a change made elsewhere is shown without being asked for", async () => {
 
 test("the page opens at the folder asked for, each time it is asked", async () => {
   openAt(missingSvcLive.id);
-  showManage([tools, services]);
+  const found = [tools, services];
+  showManage(found, {
+    "workspace.unlink": () => {
+      found[1] = { ...services, repositories: [shared] };
+      return { ok: true, value: undefined };
+    },
+  });
   const missing = folders.getByRole("listitem").nth(1);
   await expect.element(heading("Services")).toBeVisible();
   await expect.element(missing).toHaveFocus();
@@ -561,6 +547,7 @@ test("the page opens at the folder asked for, each time it is asked", async () =
   await expect.element(missing).toHaveFocus();
   await expect.element(nameField).not.toBeInTheDocument();
   await button("Unlink svc-live").click();
+  await expect.element(button("Unlink svc-live")).not.toBeInTheDocument();
   await expect.element(heading("Services")).toBeVisible();
 });
 
