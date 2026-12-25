@@ -66,19 +66,22 @@ export class ServerPool {
   /**
    * Talks with the server of a repository, which starts first if it doesn't run.
    * If it ends meanwhile, `talk` begins again with the next one. Call it between
-   * two changes of the workspaces, so that an unlink ends what it starts.
+   * two changes of the workspaces, so that an unlink ends what it starts. Once
+   * the signal is aborted, it throws its reason, and the server is told to stop.
    */
   async converse<T>(
     repository: LinkedRepository,
     language: Language,
     talk: (conversation: Conversation) => Promise<T>,
+    signal = new AbortController().signal,
   ): Promise<T> {
+    signal.throwIfAborted();
     const seat = this.#seat({ repository: repository.id, language });
     return this.#whileWaiting(seat, async () => {
       for (;;) {
         const server = this.#running(seat, repository);
         try {
-          return await server.converse(talk);
+          return await server.converse(talk, signal);
         } catch (error) {
           if (!(error instanceof Gone)) throw error;
         }

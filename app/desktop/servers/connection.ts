@@ -13,7 +13,7 @@ import {
   StreamMessageWriter,
 } from "vscode-jsonrpc/node";
 import { Failure } from "../failure.ts";
-import { answerWithin } from "../limit.ts";
+import { answerWithin, unlessAborted } from "../limit.ts";
 
 const LARGEST_HEADER_BYTES = 1_000;
 const HEADER_END = "\r\n\r\n";
@@ -101,8 +101,16 @@ function message(text: string) {
 }
 
 export interface Connection {
-  /** Throws a `Failure` without an answer in time, or for one that is an error. */
-  ask(method: string, params: object, limitMs: number): Promise<unknown>;
+  /**
+   * Throws a `Failure` without an answer in time, or for one that is an error.
+   * The server is told to give up a question that nobody waits for any longer.
+   */
+  ask(
+    method: string,
+    params: object,
+    limitMs: number,
+    signal: AbortSignal,
+  ): Promise<unknown>;
   tell(method: string, params: object): void;
   onNotice(method: string, listener: (params: unknown) => void): void;
   close(): void;
@@ -136,13 +144,18 @@ export function connect(
       return new Promise<never>(() => {});
     });
   return {
-    ask: async (method, params, limitMs) => {
+    ask: async (method, params, limitMs, signal) => {
       const cancel = new CancellationTokenSource();
       const isSlow = (limit: string) =>
         `${name} didn't answer ${method} within ${limit}. Try again; if it happens again, restart the app.`;
       try {
         return await answerWithin(limitMs, isSlow, () =>
-          untilCurrent(() => send(method, params, cancel.token), cancel.token),
+          unlessAborted(signal, () =>
+            untilCurrent(
+              () => send(method, params, cancel.token),
+              cancel.token,
+            ),
+          ),
         );
       } catch (error) {
         if (error instanceof ResponseError) {
@@ -152,7 +165,8 @@ export function connect(
           });
         }
         cancel.cancel();
-        if (stdin.writableNeedDrain || stdin.destroyed) {
+        const isLate = !signal.aborted;
+        if (isLate && (stdin.writableNeedDrain || stdin.destroyed)) {
           onBroken("no longer reads what it's sent");
         }
         throw error;

@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { Failure } from "../failure.ts";
 import { cargoMessage } from "../libraries/cargo-message.ts";
-import { answerWithin } from "../limit.ts";
+import { answerWithin, unlessAborted } from "../limit.ts";
 import { type FileChange, gone } from "./changes.ts";
 import { type Connection, connect } from "./connection.ts";
 import { type Document, Documents } from "./documents.ts";
@@ -95,8 +95,9 @@ export class Server {
   /** Calls `talk` once the server is ready, and closes what it opened. */
   async converse<T>(
     talk: (conversation: Conversation) => Promise<T>,
+    signal: AbortSignal,
   ): Promise<T> {
-    await this.ready;
+    await unlessAborted(signal, () => this.ready);
     const connection = this.#connection as Connection;
     const documents = this.#documents as Documents;
     const closes: (() => void)[] = [];
@@ -108,7 +109,7 @@ export class Server {
       return await talk({
         ask: async (question) => {
           requireGoing();
-          return this.#ask(connection, question);
+          return this.#ask(connection, question, signal);
         },
         open: (document) => {
           requireGoing();
@@ -131,10 +132,11 @@ export class Server {
   async #ask<T>(
     connection: Connection,
     { method, params, answer, limitMs }: Question<T>,
+    signal: AbortSignal,
   ): Promise<T> {
     const given = await Promise.race([
       this.#gone.promise,
-      connection.ask(method, params, limitMs),
+      connection.ask(method, params, limitMs, signal),
     ]);
     return readAnswer(this.#name, method, answer, given);
   }
@@ -181,7 +183,12 @@ export class Server {
       initializationOptions,
     };
     const { readyMs } = this.#limits;
-    const answer = await connection.ask("initialize", params, readyMs);
+    const answer = await connection.ask(
+      "initialize",
+      params,
+      readyMs,
+      this.#over.signal,
+    );
     readAnswer(this.#name, "initialize", initialized, answer);
     connection.tell("initialized", {});
   }

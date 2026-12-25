@@ -271,6 +271,65 @@ describe("time", () => {
   });
 });
 
+const stopped = new Error("stopped");
+
+test("a talk that nobody waits for any longer cancels its question, and the server answers the next", async () => {
+  const plan = { neverAnswers: FIND, answers: { b: "b" } };
+  const { pool, server } = await poolOf([plan]);
+  const asks = new AbortController();
+  const talk = pool.converse(
+    repository(),
+    "python",
+    ({ ask }) => ask(find()),
+    asks.signal,
+  );
+  const asked = await vi.waitFor(async () => {
+    const messages = await server.received();
+    return messages.find(({ method }) => method === FIND) ?? Promise.reject();
+  });
+  asks.abort(stopped);
+  await expect(talk).rejects.toBe(stopped);
+  await vi.waitFor(async () =>
+    expect(await server.received()).toContainEqual(
+      expect.objectContaining({
+        method: "$/cancelRequest",
+        params: { id: asked.id },
+      }),
+    ),
+  );
+  const b = { ...find(), method: "b" };
+  expect(await answerOf(pool, repository(), "python", b)).toEqual({
+    ok: true,
+    value: "b",
+  });
+  expect(await server.starts()).toHaveLength(1);
+});
+
+test("a talk that nobody waits for any longer ends while its server is still loading, and asks nothing", async () => {
+  const { pool, server, until } = await poolOf([works], {
+    launch: async (usual) => ({ ...(await usual()), loads: true }),
+  });
+  const asks = new AbortController();
+  const talk = vi.fn(async () => {});
+  const waits = pool.converse(repository(), "python", talk, asks.signal);
+  await until("loading");
+  asks.abort(stopped);
+  await expect(waits).rejects.toBe(stopped);
+  expect(talk).not.toHaveBeenCalled();
+  expect(await server.received()).not.toContainEqual(
+    expect.objectContaining({ method: FIND }),
+  );
+});
+
+test("a talk that nobody waits for any longer starts no server if it was over before", async () => {
+  const { pool, states } = await poolOf([works]);
+  const talk = async () => {};
+  await expect(
+    pool.converse(repository(), "python", talk, AbortSignal.abort(stopped)),
+  ).rejects.toBe(stopped);
+  expect(states()).toEqual([]);
+});
+
 describe("an idle server", () => {
   test("stops, and a new question starts another", async () => {
     const { pool, server, until } = await poolOf([works], {
@@ -461,7 +520,8 @@ test("a server that has closed its input is said to read no more", async () => {
   const onBroken = vi.fn();
   const streams = { stdin, stdout: new PassThrough() };
   const { ask } = connect("ty", streams, 1_000, onBroken);
-  await expect(ask(FIND, {}, 50)).rejects.toThrow("didn't answer");
+  const { signal } = new AbortController();
+  await expect(ask(FIND, {}, 50, signal)).rejects.toThrow("didn't answer");
   expect(onBroken.mock.calls).toEqual([["no longer reads what it's sent"]]);
 });
 
