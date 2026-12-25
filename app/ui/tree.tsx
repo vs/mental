@@ -129,8 +129,10 @@ function handlers(
       const row = rows[active] as Row;
       const turn = row.open ? "ArrowLeft" : "ArrowRight";
       if (event.key === "Enter" || event.key === " ") {
+        reach(row);
         use(row, event.key === "Enter");
       } else if (row.kind === "folder" && event.key === turn) {
+        reach(row);
         onToggle(row);
       } else {
         const next = rows[rowAfterKey(rows, active, event.key) ?? -1];

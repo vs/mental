@@ -83,6 +83,25 @@ test("the tree is used from the keyboard", async () => {
   await expect.element(button("shared")).toHaveFocus();
 });
 
+test.each(["{ArrowRight}", "{Enter}"])(
+  "the active row stays on a folder that %s opens",
+  async (key) => {
+    await showFiles(smallDisk());
+    await row("src/app").click();
+    await row("main.py").click();
+    await row("src/app").click();
+    await button("shared").click();
+    await expect.element(tree).not.toBeInTheDocument();
+    await button("shared").click();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(tree).toHaveFocus();
+    expect(activeName()).toBe("src/app");
+    await userEvent.keyboard(key);
+    await expect.element(row("main.py")).toBeVisible();
+    expect(activeName()).toBe("src/app");
+  },
+);
+
 test("a shortcut on the tree is left to others", async () => {
   await showFiles(smallDisk());
   await row("uv.lock").click();
