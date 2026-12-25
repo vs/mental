@@ -160,6 +160,8 @@ test("the keyboard goes from the sidebar to the tabs, and then to the page", asy
   const inOrder = [
     button("Workspace: Services"),
     shownTab,
+    button("Back"),
+    button("Forward"),
     page.getByRole("textbox", { name: "Source of api.py" }),
   ];
   sidebar.element().focus();

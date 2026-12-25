@@ -133,6 +133,11 @@ small {
   background: var(--hovered);
 }
 
+.icon-button[aria-disabled="true"] {
+  color: var(--muted-text);
+  background: none;
+}
+
 .app {
   position: relative;
   display: grid;
@@ -573,17 +578,42 @@ small {
 .tab-page {
   flex: 1;
   align-self: stretch;
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
-.trail {
+.page-top {
   flex: none;
+  display: grid;
+  grid-template-columns: minmax(auto, 1fr) minmax(0, auto) minmax(auto, 1fr);
+  align-items: center;
+  height: 40px;
+  padding: 0 12px;
+}
+
+.page-top > div {
   display: flex;
   align-items: center;
-  justify-content: center;
-  height: 40px;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.page-top > .remark {
+  justify-content: end;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.remark button {
+  height: 26px;
+  padding: 0 10px;
+}
+
+.trail {
+  display: flex;
+  min-width: 0;
   margin: 0;
   padding: 0 12px;
   white-space: pre;
@@ -608,6 +638,20 @@ small {
 .source {
   flex: 1;
   min-height: 0;
+}
+
+.notice {
+  position: absolute;
+  top: 48px;
+  right: 16px;
+  z-index: 1;
+  width: min(420px, 100% - 32px);
+}
+
+.notice .unlisted {
+  margin: 0;
+  border-radius: 8px;
+  box-shadow: var(--raised);
 }
 
 .no-source {
@@ -714,6 +758,42 @@ small {
 .menu-item:hover,
 .switcher:has(+ :popover-open) {
   background: var(--hovered);
+}
+
+.choices-anchor {
+  position: fixed;
+  pointer-events: none;
+}
+
+.choices {
+  position-area: bottom span-right;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+  width: max-content;
+  max-width: min(560px, 100vw - 16px);
+  max-height: min(320px, 45vh);
+  margin: 4px 0;
+}
+
+.choices .menu-item {
+  flex-wrap: wrap;
+  gap: 0 10px;
+  height: auto;
+  min-height: 29px;
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+}
+
+.choices .menu-item > * {
+  flex: none;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.choices .menu-item span {
+  font: var(--small-code);
 }
 
 .menu-item[aria-checked="false"] svg {

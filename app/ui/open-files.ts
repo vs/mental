@@ -10,7 +10,7 @@ import type {
   Workspace,
 } from "../host/contract.ts";
 import { useAnswers } from "./answers.ts";
-import type { Spot } from "./source.tsx";
+import type { Spot } from "./state/history.ts";
 import { changesLanguages, changesLibraries } from "./state/libraries.ts";
 import {
   closeTab,
@@ -24,6 +24,7 @@ import {
   tabId,
 } from "./state/tabs.ts";
 import { type Row, toggled } from "./state/tree.ts";
+import { useVisits } from "./visits.ts";
 
 type FolderRow = Pick<Row, "path" | "name" | "open">;
 
@@ -212,12 +213,12 @@ function useTabs(host: Host, shown: Workspace | undefined) {
   const [tabsOf, setTabsOf] = useState<ReadonlyMap<string, TabsState>>(
     new Map(),
   );
-  const { contents, spots, read, keepOnly, forgetContents } = useContents(host);
+  const { keepOnly, ...held } = useContents(host);
   const workspace = shown?.id ?? "";
   const linked = shown?.repositories.map(({ id }) => id) ?? [];
-  const tabs = keepTabs(tabsOf.get(workspace) ?? noTabs, ({ repository }) =>
-    linked.includes(repository),
-  );
+  const isLinked = ({ repository }: OpenFile) => linked.includes(repository);
+  const tabs = keepTabs(tabsOf.get(workspace) ?? noTabs, isLinked);
+  const selected = tabs.tabs.find(({ id }) => id === tabs.selected);
   const everyTab = [...tabsOf.values()].flatMap((each) => each.tabs);
 
   function setTabs(next: TabsState): void {
@@ -226,29 +227,39 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     const open = [...after.values()].flatMap((each) => each.tabs);
     keepOnly(new Set(open.map(({ id }) => id)));
     const wereOpen = new Set(everyTab.map(({ id }) => id));
-    next.tabs.filter(({ id }) => !wereOpen.has(id)).forEach(read);
+    next.tabs.filter(({ id }) => !wereOpen.has(id)).forEach(held.read);
   }
 
+  const { dropPlaces, ...visits } = useVisits({
+    workspace,
+    isLinked,
+    here: () => selected && held.spotOf(selected),
+    open(spot) {
+      setTabs(openTemporary(tabs, spot.place));
+      held.setSpot(spot);
+    },
+  });
+
   return {
+    ...held,
+    ...visits,
     tabs,
-    contents,
-    spots,
-    read,
+    selected,
     openTemporary: (file: OpenFile) => setTabs(openTemporary(tabs, file)),
     openLasting: (file: OpenFile) => setTabs(openLasting(tabs, file)),
     close: ({ id }: { id: string }) => setTabs(closeTab(tabs, id)),
-    forgetContents,
     /** Their paths start at the folder that the repository had. */
     closeLibraryFiles(repository: string): void {
-      const isKept = (tab: OpenFile) =>
-        tab.repository !== repository || !isLibraryFile(tab);
+      const isKept = (file: OpenFile) =>
+        file.repository !== repository || !isLibraryFile(file);
+      dropPlaces(isKept);
       setTabsOf(
         (held) =>
           new Map([...held].map(([id, each]) => [id, keepTabs(each, isKept)])),
       );
     },
     readChanged(change: Payload<"files.changed">): void {
-      everyTab.filter((tab) => isChanged(tab, change)).forEach(read);
+      everyTab.filter((tab) => isChanged(tab, change)).forEach(held.read);
     },
   };
 }
@@ -260,7 +271,10 @@ function useContents(host: Host) {
 
   return {
     contents: contents.answers,
-    spots,
+    spotOf: (file: OpenFile): Spot => spots.get(tabId(file)) ?? startOf(file),
+    setSpot(spot: Spot): void {
+      spots.set(tabId(spot.place), spot);
+    },
     read({ repository, path }: OpenFile): void {
       contents.ask(tabId({ repository, path }), () =>
         host.request("files.read", { repository, path }),
@@ -276,6 +290,10 @@ function useContents(host: Host) {
       );
     },
   };
+}
+
+function startOf({ repository, path }: OpenFile): Spot {
+  return { place: { repository, path, line: 0, column: 0 }, scrollTop: 0 };
 }
 
 function isChanged(

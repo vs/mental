@@ -1,33 +1,45 @@
 import { search, searchKeymap } from "@codemirror/search";
 import {
   Compartment,
-  EditorSelection,
   EditorState,
   type Extension,
   type Text,
 } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
-import { useEffectEvent, useLayoutEffect, useRef } from "react";
-import type { FileContent } from "../host/contract.ts";
+import {
+  type Ref,
+  useEffectEvent,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+} from "react";
+import type { FileContent, Place } from "../host/contract.ts";
 import { highlighting } from "./highlight.ts";
-import { fileName, type OpenFile } from "./state/tabs.ts";
+import { signatures } from "./hover.ts";
+import { type Corner, jumpFromNames, type Name } from "./names.ts";
+import type { Spot } from "./state/history.ts";
+import { fileName } from "./state/tabs.ts";
 import { positionAfter, smallestChange } from "./state/text-change.ts";
-
-/** A place in a file, counted from 0; columns are in UTF-16 units. */
-export interface Spot {
-  line: number;
-  column: number;
-  scrollTop: number;
-  /** The text the place was left in; without it, the place is in the content. */
-  text?: string | undefined;
-}
 
 interface SourceViewProps {
   content: FileContent;
   /** Where the view opens. Later, the view keeps its own place. */
-  place: OpenFile & Spot;
+  spot: Spot;
+  /** Where the newest jump went. The view goes there, also once it is open. */
+  arrived: Spot | undefined;
+  /** For the focus: the text, while there is one. */
+  textRef: Ref<HTMLElement>;
+  actions: SourceActions;
+}
+
+export interface SourceActions {
   onCursor: (line: number, column: number) => void;
   onScroll: (scrollTop: number) => void;
+  /** The user put the cursor elsewhere. */
+  onMove: () => void;
+  /** The user asked where the name is declared; without one, only by key. */
+  onJump: (name: Name | undefined, corner: Corner) => void;
+  signatureOf: (name: Name) => Promise<string | null>;
 }
 
 /** A file's text, read-only, or why it isn't shown. */
@@ -61,25 +73,38 @@ type TextContent = Extract<FileContent, { kind: "text" }>;
 
 function TextView({
   content,
-  place,
-  ...reports
+  spot,
+  arrived,
+  textRef,
+  ...props
 }: SourceViewProps & { content: TextContent }) {
   const holder = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor>(null);
-  const onCursor = useEffectEvent(reports.onCursor);
-  const onScroll = useEffectEvent(reports.onScroll);
-  const open = useEffectEvent((parent: HTMLElement) =>
-    openEditor(parent, content, place, {
-      onCursor: (line, column) => onCursor(line, column),
-      onScroll: (scrollTop) => onScroll(scrollTop),
-    }),
-  );
+  const lastArrived = useRef(arrived);
+  const actions = useEffectEvent(() => props.actions);
 
+  const open = useEffectEvent((parent: HTMLElement) => {
+    const opened = openEditor(parent, content, spot.place.path, () =>
+      actions(),
+    );
+    opened.moveTo(spot, content);
+    if (spot === arrived) opened.focusFrom(parent);
+    return opened;
+  });
   useLayoutEffect(() => {
     const opened = open(holder.current as HTMLDivElement);
     editor.current = opened;
     return () => opened.close();
   }, []);
+  useImperativeHandle(textRef, () => (editor.current as Editor).text, []);
+
+  const follow = useEffectEvent((to: Spot | undefined) => {
+    if (!to || to === lastArrived.current) return;
+    lastArrived.current = to;
+    editor.current?.moveTo(to, content);
+    editor.current?.focusFrom(holder.current as HTMLDivElement);
+  });
+  useLayoutEffect(() => follow(arrived), [arrived]);
   useLayoutEffect(() => editor.current?.show(content), [content]);
 
   return <div ref={holder} className="source" />;
@@ -90,26 +115,25 @@ type Editor = ReturnType<typeof openEditor>;
 function openEditor(
   parent: HTMLElement,
   content: TextContent,
-  place: OpenFile & Spot,
-  { onCursor, onScroll }: Pick<SourceViewProps, "onCursor" | "onScroll">,
+  path: string,
+  actions: () => SourceActions,
 ) {
   const colors = new Compartment();
   const colorsOf = ({ highlight }: TextContent) =>
-    highlight ? highlighting(place.path) : [];
+    highlight ? highlighting(path) : [];
   const view = new EditorView({
     parent,
-    doc: place.text ?? content.text,
+    doc: content.text,
     extensions: [
-      readOnlySource(fileName(place.path)),
-      reportCursor(onCursor),
+      readOnlySource(fileName(path)),
+      jumpFromNames((name, corner) => actions().onJump(name, corner)),
+      signatures((name) => actions().signatureOf(name)),
+      reportCursor(actions),
       colors.of(colorsOf(content)),
     ],
   });
   let highlighted = content.highlight;
-  const cursor = positionOf(place, view.state.doc);
-  view.dispatch({ selection: EditorSelection.cursor(cursor) });
-  scrollTo(view, place.scrollTop);
-  const tellScroll = () => onScroll(view.scrollDOM.scrollTop);
+  const tellScroll = () => actions().onScroll(view.scrollDOM.scrollTop);
   view.scrollDOM.addEventListener("scroll", tellScroll);
 
   function show(next: TextContent): void {
@@ -117,12 +141,27 @@ function openEditor(
       highlighted = next.highlight;
       view.dispatch({ effects: colors.reconfigure(colorsOf(next)) });
     }
-    replaceText(view, next.text.replace(/\r\n?/g, "\n"));
+    replaceText(view, next.text);
     tellScroll();
   }
 
+  /** Finds the place in the text it was left in, then in the text now. */
+  function moveTo({ place, scrollTop, text }: Spot, now: TextContent): void {
+    if (text !== undefined) replaceText(view, text);
+    const anchor = positionOf(place, view.state.doc);
+    view.dispatch({ selection: { anchor } });
+    scrollTo(view, scrollTop ?? middleTop(view, anchor));
+    show(now);
+  }
+
   return {
+    text: view.contentDOM,
     show,
+    moveTo,
+    /** Takes the focus from what is around the view, and from nothing else. */
+    focusFrom(around: HTMLElement): void {
+      if (document.activeElement?.contains(around)) view.focus();
+    },
     close(): void {
       view.scrollDOM.removeEventListener("scroll", tellScroll);
       view.destroy();
@@ -133,7 +172,10 @@ function openEditor(
 /** Changes only the text that differs, and leaves the rest in its place. */
 function replaceText(view: EditorView, text: string): void {
   const before = view.state.doc;
-  const change = smallestChange(before.toString(), text);
+  const change = smallestChange(
+    before.toString(),
+    text.replace(/\r\n?/g, "\n"),
+  );
   if (!change) return;
   const { scrollTop } = view.scrollDOM;
   const first = view.lineBlockAtHeight(scrollTop);
@@ -155,7 +197,14 @@ function scrollTo(view: EditorView, top: number): void {
   view.scrollDOM.scrollTop = top;
 }
 
-function positionOf({ line, column }: Spot, doc: Text): number {
+/** The scroll that puts a position's line in the middle of the view. */
+function middleTop(view: EditorView, position: number): number {
+  measureNow(view);
+  const { top, height } = view.lineBlockAt(position);
+  return top - (view.scrollDOM.clientHeight - height) / 2;
+}
+
+function positionOf({ line, column }: Place, doc: Text): number {
   const { from, to } = doc.line(Math.min(line + 1, doc.lines));
   return Math.min(from + column, to);
 }
@@ -170,12 +219,16 @@ const readOnlySource = (name: string): Extension => [
   looks,
 ];
 
-const reportCursor = (onCursor: SourceViewProps["onCursor"]): Extension =>
-  EditorView.updateListener.of(({ docChanged, selectionSet, state }) => {
+const reportCursor = (actions: () => SourceActions): Extension =>
+  EditorView.updateListener.of((update) => {
+    const { docChanged, selectionSet, state, transactions } = update;
     if (!docChanged && !selectionSet) return;
     const { head } = state.selection.main;
     const { number, from } = state.doc.lineAt(head);
-    onCursor(number - 1, head - from);
+    actions().onCursor(number - 1, head - from);
+    if (transactions.some((each) => each.isUserEvent("select"))) {
+      actions().onMove();
+    }
   });
 
 /** Reading a position makes the view measure its lines at once. */
@@ -221,6 +274,23 @@ const looks = EditorView.theme({
   ".cm-line": { padding: "0 24px 0 0" },
   ".cm-line:hover": {
     background: "color-mix(in srgb, var(--text) 3%, transparent)",
+  },
+  ".cm-tooltip.cm-tooltip-hover": {
+    overflow: "hidden",
+    background: "var(--page)",
+    border: "1px solid var(--line)",
+    borderRadius: "8px",
+    boxShadow: "var(--raised)",
+  },
+  ".signature": {
+    maxWidth: "min(72ch, 100vw - 32px)",
+    maxHeight: "40vh",
+    padding: "8px 11px",
+    font: "var(--small-code)",
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+    overflowY: "auto",
+    scrollbarWidth: "thin",
   },
   ".cm-searchMatch": {
     background: "none",

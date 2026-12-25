@@ -18,6 +18,7 @@ import type {
   HostError,
   Language,
   Params,
+  Place,
   Reply,
   Repository,
   ServerStatus,
@@ -78,8 +79,28 @@ export function useServers(
     if (repositories) keepNeeded(JSON.parse(needed));
   }, [repositories, needed]);
 
+  /** `null` too while its server isn't ready: a hover waits for nothing. */
+  async function signatureOf(place: Place): Promise<string | null> {
+    const isReady = statuses.some(
+      ({ repository, language, state }) =>
+        repository === place.repository &&
+        language === languageOf(place.path) &&
+        state === "ready",
+    );
+    if (!isReady) return null;
+    const reply = await host
+      .request("navigation.hover", place)
+      .catch(brokenOff);
+    return reply.ok ? reply.value : null;
+  }
+
   const again = () => keep(JSON.parse(needed));
-  return { host, statuses, refusal: refusal && { ...refusal, again } };
+  return {
+    host,
+    statuses,
+    signatureOf,
+    refusal: refusal && { ...refusal, again },
+  };
 }
 
 /** Those that the open files need and that may run, each once. */

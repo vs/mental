@@ -14,35 +14,19 @@ import {
   tab,
   tellChanged,
 } from "../support/shown-files.tsx";
+import {
+  clickInPlace,
+  cursorLine,
+  fileOf,
+  firstVisibleLine,
+  focusSource,
+  LINE_HEIGHT,
+  lines,
+  scroller,
+  scrollToLine,
+} from "../support/source.ts";
 
-const LINE_HEIGHT = 20.8;
-const ABOVE_FIRST_LINE = 10;
 const source = page.getByRole("textbox", { name: "Source of long.py" });
-
-function lines(from: number, to: number): string[] {
-  return Array.from(
-    { length: to - from + 1 },
-    (_, index) => `line_${from + index} = ${from + index}`,
-  );
-}
-
-const fileOf = (...parts: string[][]) => parts.flat().join("\n");
-
-function scroller(): HTMLElement {
-  return document.querySelector(".cm-scroller") as HTMLElement;
-}
-
-function firstVisibleLine(): string | null | undefined {
-  const { top } = scroller().getBoundingClientRect();
-  return [...document.querySelectorAll(".cm-line")].find(
-    (line) => line.getBoundingClientRect().bottom > top + 1,
-  )?.textContent;
-}
-
-function cursorLine(): string | null | undefined {
-  const text = getSelection()?.anchorNode?.parentElement;
-  return text?.closest(".cm-line")?.textContent;
-}
 
 async function showLongFile(disk: Disk) {
   const host = await showFiles(disk);
@@ -51,16 +35,6 @@ async function showLongFile(disk: Disk) {
     .element(page.getByText("line_1 = 1", { exact: true }))
     .toBeVisible();
   return host;
-}
-
-async function scrollToLine(line: number) {
-  scroller().scrollTop = ABOVE_FIRST_LINE + (line - 1) * LINE_HEIGHT;
-  await expect.poll(firstVisibleLine).toBe(`line_${line} = ${line}`);
-}
-
-/** A click that Playwright has to try again scrolls the line elsewhere. */
-async function clickInPlace(line: string) {
-  await page.getByText(line).click({ scroll: "none" });
 }
 
 test("F13 keeps the scroll position", async () => {
@@ -154,7 +128,7 @@ test("each tab comes back to its line, scroll position and cursor", async () => 
   await expect.element(panel).toMatchTextContent("other = 1");
   await tab("long.py").click();
   await expect.poll(firstVisibleLine).toBe("line_200 = 200");
-  source.element().focus();
+  focusSource();
   await expect.poll(cursorLine).toBe("line_205 = 205");
 });
 
@@ -187,7 +161,7 @@ test("a file changed behind another tab comes back to its line", async () => {
   }
   await tab("long.py").click();
   await expect.poll(firstVisibleLine).toBe("line_200 = 200");
-  source.element().focus();
+  focusSource();
   await expect.poll(cursorLine).toBe("line_205 = 205");
 });
 

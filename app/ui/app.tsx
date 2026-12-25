@@ -1,11 +1,18 @@
 import { FileText } from "lucide-react";
-import { Activity, type ReactNode, useRef, useState } from "react";
-import type { Host, Repository } from "../host/contract.ts";
+import {
+  Activity,
+  type ComponentProps,
+  type ReactNode,
+  useRef,
+  useState,
+} from "react";
+import type { Host, Repository, Workspace } from "../host/contract.ts";
+import { useJumps } from "./jumps.ts";
 import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
-import { type OpenFiles, useOpenFiles } from "./open-files.ts";
-import { Sidebar } from "./sidebar.tsx";
+import { useOpenFiles } from "./open-files.ts";
 import { Servers, useServers } from "./servers.tsx";
+import { Sidebar } from "./sidebar.tsx";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
 import { Switcher } from "./switcher.tsx";
@@ -23,6 +30,8 @@ export function App({ host }: { host: Host }) {
   const links = useLinks(host, workspace);
   const servers = useServers(host, workspace, files.tabs.tabs);
   const manage = () => ask("workspace.manage", {});
+  const trust = ({ id, path }: Repository) =>
+    ask("workspace.trust", { repository: id, path });
 
   return (
     <div className="app" aria-busy={busy}>
@@ -35,9 +44,7 @@ export function App({ host }: { host: Host }) {
             repositoriesRef={repositories}
             files={files}
             links={links}
-            onTrust={({ id, path }) =>
-              ask("workspace.trust", { repository: id, path })
-            }
+            onTrust={trust}
             onMissing={(repository) => ask("workspace.manage", { repository })}
           >
             <Switcher
@@ -50,28 +57,22 @@ export function App({ host }: { host: Host }) {
           </Sidebar>
         </Activity>
       )}
-      <TabRow hasTabs={files.tabs.tabs.length > 0}>
-        {workspace && (
-          <SourceTabs
-            files={files}
-            repositories={workspace.repositories}
-            focusAfterLast={besidePage}
-          />
-        )}
-      </TabRow>
+      <TabRow
+        files={files}
+        repositories={workspace?.repositories}
+        focusAfterLast={besidePage}
+      />
       <main>
         <Problems problems={problems} onRetry={retry} />
-        {workspace && (
+        {listed && (
           <OpenPage
+            host={host}
+            workspace={workspace}
             files={files}
-            repositories={workspace.repositories}
+            signatureOf={servers.signatureOf}
+            onTrust={trust}
             onManage={manage}
           />
-        )}
-        {listed && !workspace && (
-          <EmptyPage title="No workspace is open" onManage={manage}>
-            Open one in Manage Workspaces, or name a new one there.
-          </EmptyPage>
         )}
       </main>
       <Servers
@@ -117,32 +118,49 @@ function WindowCorner(props: {
 }
 
 /** A region with a name is a landmark, which an empty one shouldn't be. */
-function TabRow(props: { hasTabs: boolean; children: ReactNode }) {
+function TabRow({
+  repositories,
+  ...row
+}: Omit<ComponentProps<typeof SourceTabs>, "repositories"> & {
+  /** None if no workspace is open. */
+  repositories: Repository[] | undefined;
+}) {
+  const hasTabs = row.files.tabs.tabs.length > 0;
   return (
-    <section
-      className="top-row"
-      aria-label={props.hasTabs ? "Tabs" : undefined}
-    >
-      {props.children}
+    <section className="top-row" aria-label={hasTabs ? "Tabs" : undefined}>
+      {repositories && <SourceTabs repositories={repositories} {...row} />}
     </section>
   );
 }
 
-function OpenPage(props: {
-  files: OpenFiles;
-  repositories: Repository[];
-  onManage: () => void;
-}) {
-  const { files, repositories, onManage } = props;
-  const { tabs, selected } = files.tabs;
-  const shown = tabs.find(({ id }) => id === selected);
-  if (shown) {
+function OpenPage(
+  props: Omit<
+    ComponentProps<typeof SourcePage>,
+    "tab" | "repositories" | "jumps"
+  > & {
+    host: Host;
+    workspace: Workspace | undefined;
+    onManage: () => void;
+  },
+) {
+  const { host, workspace, onManage, ...page } = props;
+  const { selected } = page.files;
+  const jumps = useJumps(host, page.files, workspace);
+  if (!workspace) {
+    return (
+      <EmptyPage title="No workspace is open" onManage={onManage}>
+        Open one in Manage Workspaces, or name a new one there.
+      </EmptyPage>
+    );
+  }
+  const { repositories } = workspace;
+  if (selected) {
     return (
       <SourcePage
-        key={shown.id}
-        tab={shown}
-        files={files}
+        tab={selected}
         repositories={repositories}
+        jumps={jumps}
+        {...page}
       />
     );
   }

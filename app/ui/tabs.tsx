@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import {
   type ComponentPropsWithRef,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
   useEffect,
   useRef,
@@ -140,9 +141,15 @@ function focusTabAfter(event: KeyboardEvent<HTMLElement>): void {
 
 /** The page of the tab selected: where its view is, and below it the view. */
 export function TabPage(
-  props: ComponentPropsWithRef<"div"> & { trail: string[] },
+  props: ComponentPropsWithRef<"div"> & {
+    /** Buttons before the trail. */
+    controls: ReactNode;
+    trail: string[];
+    /** What the view has to say of what it shows, after the trail. */
+    remark: ReactNode;
+  },
 ) {
-  const { trail, children, ...panel } = props;
+  const { controls, trail, remark, children, ...panel } = props;
   const above = trail.slice(0, -1).map((part) => `${part} / `);
   return (
     <div
@@ -152,10 +159,14 @@ export function TabPage(
       aria-labelledby={`${PAGE_ID}-tab`}
       className="tab-page"
     >
-      <p className="trail">
-        <span>{above.join("")}</span>
-        <b>{trail.at(-1)}</b>
-      </p>
+      <div className="page-top">
+        <div>{controls}</div>
+        <p className="trail">
+          <span>{above.join("")}</span>
+          <b>{trail.at(-1)}</b>
+        </p>
+        <div className="remark">{remark}</div>
+      </div>
       {children}
     </div>
   );

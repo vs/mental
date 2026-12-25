@@ -1,17 +1,21 @@
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { type RefObject, useRef } from "react";
-import type { Repository } from "../host/contract.ts";
+import type { Place, Repository } from "../host/contract.ts";
+import { Choices } from "./choices.tsx";
+import { IconButton } from "./icon-button.tsx";
+import type { Jumps } from "./jumps.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
-import { SourceView, type Spot } from "./source.tsx";
+import { Problem } from "./problem.tsx";
+import { type SourceActions, SourceView } from "./source.tsx";
 import {
   fileName,
   isLibraryFile,
+  type OpenFile,
   shortDetail,
   type Tab,
 } from "./state/tabs.ts";
 import { TabList, type TabLook, TabPage } from "./tabs.tsx";
-
-const START: Spot = { line: 0, column: 0, scrollTop: 0 };
 
 export function SourceTabs(props: {
   files: OpenFiles;
@@ -78,11 +82,11 @@ function detailOf(
  * The tab's repository and folder, the repository by its path if another has
  * the same name. A library's folder can be outside the repository.
  */
-function placeOf(tab: Tab, repositories: Repository[]): string {
-  const repository = repositoryOf(tab, repositories);
+function placeOf(file: OpenFile, repositories: Repository[]): string {
+  const repository = repositoryOf(file, repositories);
   const named = repositories.filter((each) => each.name === repository.name);
   const start = named.length > 1 ? repository.path : repository.name;
-  const path = pathFrom(repository, tab);
+  const path = pathFrom(repository, file);
   const place = isLibraryFile({ path })
     ? `${start} ${path}`
     : `${start}/${path}`;
@@ -90,40 +94,58 @@ function placeOf(tab: Tab, repositories: Repository[]): string {
 }
 
 /** The path inside the repository; of a file outside it, the whole path. */
-function pathFrom(repository: Repository, { path }: Tab): string {
+function pathFrom(repository: Repository, { path }: OpenFile): string {
   const inside = path.startsWith(`${repository.path}/`);
   return inside ? path.slice(repository.path.length + 1) : path;
 }
 
 /** A tab is closed when its repository is unlinked, so there is always one. */
-function repositoryOf(tab: Tab, repositories: Repository[]): Repository {
-  return repositories.find(({ id }) => id === tab.repository) as Repository;
+function repositoryOf(file: OpenFile, repositories: Repository[]): Repository {
+  return repositories.find(({ id }) => id === file.repository) as Repository;
 }
 
-export function SourcePage(props: {
+interface SourcePageProps {
   tab: Tab;
   files: OpenFiles;
   repositories: Repository[];
-}) {
-  const { tab, files, repositories } = props;
-  const { contents, spots, read } = files;
+  jumps: Jumps;
+  signatureOf: (place: Place) => Promise<string | null>;
+  onTrust: (repository: Repository) => void;
+}
+
+export function SourcePage(props: SourcePageProps) {
+  const { tab, files, repositories, jumps } = props;
+  const { contents, spotOf, read } = files;
   const answer = contents.get(tab.id);
   const page = useRef<HTMLDivElement>(null);
+  const source = useRef<HTMLElement>(null);
   const text = answer?.value?.kind === "text" ? answer.value.text : undefined;
   const isText = text !== undefined;
   useRestoreLostFocusAfter(isText, page);
   useRestoreLostFocusAfter(answer?.error !== undefined, page);
-  const spot = () => spots.get(tab.id) ?? START;
-  const leave = (moved: Partial<Spot>) =>
-    spots.set(tab.id, { ...spot(), ...moved, text });
+  useRestoreLostFocusAfter(jumps.outcome !== undefined, source, page);
+
+  const actions = actionsIn(tab, text, props);
 
   return (
     <TabPage
       ref={page}
+      controls={<History files={files} jumps={jumps} />}
       trail={trailOf(tab, repositories)}
+      remark={
+        <MatchedByName
+          installedCopy={spotOf(tab).installedCopy}
+          goTo={jumps.goTo}
+        />
+      }
       aria-busy={answer === undefined}
       tabIndex={isText ? -1 : 0}
     >
+      <Outcome
+        jumps={jumps}
+        repositories={repositories}
+        onTrust={props.onTrust}
+      />
       {answer?.error && (
         <div role="alert" className="unread">
           <p className="problem">{answer.error.message}</p>
@@ -134,13 +156,124 @@ export function SourcePage(props: {
       )}
       {answer?.value && (
         <SourceView
+          key={tab.id}
           content={answer.value}
-          place={{ ...tab, ...spot() }}
-          onCursor={(line, column) => leave({ line, column })}
-          onScroll={(scrollTop) => leave({ scrollTop })}
+          spot={spotOf(tab)}
+          arrived={files.arrived}
+          textRef={source}
+          actions={actions}
         />
       )}
     </TabPage>
+  );
+}
+
+/** What is done in the source, of the file that it is the source of. */
+function actionsIn(
+  { repository, path }: Tab,
+  text: string | undefined,
+  { files, jumps, signatureOf }: SourcePageProps,
+): SourceActions {
+  const { spotOf, setSpot } = files;
+  const placeAt = ({ line, column }: Pick<Place, "line" | "column">) => ({
+    repository,
+    path,
+    line,
+    column,
+  });
+  const spot = () => spotOf({ repository, path });
+  return {
+    onCursor: (line, column) =>
+      setSpot({ ...spot(), place: placeAt({ line, column }), text }),
+    onScroll: (scrollTop) => setSpot({ ...spot(), scrollTop, text }),
+    onMove: jumps.forget,
+    onJump(name, corner) {
+      if (!name) jumps.sayNoName();
+      else jumps.ask({ name: name.text, place: placeAt(name), corner });
+    },
+    signatureOf: (name) => signatureOf(placeAt(name)),
+  };
+}
+
+function History({ files, jumps }: { files: OpenFiles; jumps: Jumps }) {
+  return (
+    <>
+      <IconButton
+        label="Back"
+        disabled={!files.canGoBack}
+        onClick={jumps.goBack}
+      >
+        <ArrowLeft size={16} />
+      </IconButton>
+      <IconButton
+        label="Forward"
+        disabled={!files.canGoForward}
+        onClick={jumps.goForward}
+      >
+        <ArrowRight size={16} />
+      </IconButton>
+    </>
+  );
+}
+
+/** For a declaration that was looked for by name: it is a guess. */
+function MatchedByName(props: {
+  installedCopy: Place | null | undefined;
+  goTo: Jumps["goTo"];
+}) {
+  const { installedCopy, goTo } = props;
+  if (!installedCopy) return null;
+  const copy = {
+    place: installedCopy,
+    matchedByName: false,
+    installedCopy: null,
+    problem: null,
+  };
+  return (
+    <>
+      <span className="warning">Matched by name</span>
+      <button type="button" onClick={() => goTo(copy)}>
+        Open the installed copy
+      </button>
+    </>
+  );
+}
+
+/** What the newest jump has to say, over the source. */
+function Outcome(props: {
+  jumps: Jumps;
+  repositories: Repository[];
+  onTrust: (repository: Repository) => void;
+}) {
+  const { jumps, repositories, onTrust } = props;
+  const { outcome, forget } = jumps;
+  if (!outcome) return null;
+  if ("choices" in outcome) {
+    const { asked, choices } = outcome;
+    return (
+      <Choices
+        label={`Declarations of ${asked.name}`}
+        corner={asked.corner}
+        found={choices}
+        folderOf={(place) => placeOf(place, repositories)}
+        onChoose={(chosen) => jumps.choose(asked, chosen)}
+        onClose={forget}
+      />
+    );
+  }
+  const { message, untrusted } = outcome;
+  const trust = untrusted && {
+    label: `Trust ${untrusted.name}`,
+    onClick() {
+      onTrust(untrusted);
+      forget();
+    },
+  };
+  const close = { label: "Close", onClick: forget };
+  return (
+    <div className="notice">
+      <Problem message={message} buttons={trust ? [trust, close] : [close]} />
+    </div>
   );
 }
 

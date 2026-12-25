@@ -3,6 +3,8 @@ import type { ReactNode, Ref } from "react";
 export function IconButton(props: {
   ref?: Ref<HTMLButtonElement>;
   label: string;
+  /** Does nothing then, but keeps the focus. */
+  disabled?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -13,7 +15,8 @@ export function IconButton(props: {
       className="icon-button"
       aria-label={props.label}
       title={props.label}
-      onClick={props.onClick}
+      aria-disabled={props.disabled}
+      onClick={() => props.disabled || props.onClick()}
     >
       {props.children}
     </button>

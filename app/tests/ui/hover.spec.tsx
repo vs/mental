@@ -1,0 +1,289 @@
+import { expect, test, vi } from "vitest";
+import { cdp, page, userEvent } from "vitest/browser";
+import type { Reply, ServerStatus } from "../../host/contract.ts";
+import { showIn, textsInSight } from "../support/contrast.ts";
+import {
+  type LiveAnswers,
+  type RecordedHost,
+  shared,
+} from "../support/recorded-host.ts";
+import {
+  button,
+  type Disk,
+  panel,
+  row,
+  showFiles,
+  shownTab,
+  tellChanged,
+} from "../support/shown-files.tsx";
+import { fileOf, lines, scroller } from "../support/source.ts";
+
+type Answer = Reply<string | null> | Promise<Reply<string | null>>;
+
+const signature = (value: string): Answer => ({ ok: true, value });
+const tip = page.getByRole("tooltip");
+
+const python: ServerStatus = {
+  repository: shared.id,
+  language: "python",
+  state: "ready",
+  problem: null,
+};
+
+/** Shows `a.py`, whose server is ready, with these answers by line. */
+async function showNames(
+  answers: Record<number, Answer>,
+  { disk = {}, server = python }: { disk?: Disk; server?: ServerStatus } = {},
+  others: Partial<LiveAnswers> = {},
+) {
+  const whole = { "a.py": fileOf(lines(1, 400)), "b.py": "other = 1", ...disk };
+  const host = await showFiles(whole, {
+    "navigation.hover": ({ line }) =>
+      answers[line + 1] ?? { ok: true, value: null },
+    ...others,
+  });
+  host.tell("servers.changed", [server]);
+  await row("b.py").dblClick();
+  await row("a.py").dblClick();
+  await expect.element(page.getByRole("textbox")).toBeVisible();
+  return { host, disk: whole };
+}
+
+const line = (at: number) =>
+  page.getByText(`line_${at} = ${at}`, { exact: true });
+const rest = (at: number, x = 20) =>
+  line(at).hover({ position: { x, y: 10 }, scroll: "none" });
+const hovers = (host: RecordedHost) =>
+  host.asked.filter(([name]) => name === "navigation.hover");
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function held() {
+  const { promise, resolve } = Promise.withResolvers<Reply<string | null>>();
+  return {
+    answer: promise,
+    give: (text: string) => resolve({ ok: true, value: text }),
+  };
+}
+
+test("a signature shows once the pointer rests for 300 ms", async () => {
+  const { host } = await showNames({ 5: signature("line_5: int") });
+  const started = performance.now();
+  await rest(5);
+  await expect.poll(() => hovers(host), { interval: 5 }).toHaveLength(1);
+  expect(performance.now() - started).toBeGreaterThanOrEqual(290);
+  await expect.element(tip).toHaveTextContent("line_5: int");
+  expect(hovers(host)).toEqual([
+    [
+      "navigation.hover",
+      { repository: shared.id, path: "a.py", line: 4, column: 0 },
+    ],
+  ]);
+  const name = line(5).element().getBoundingClientRect();
+  const box = tip.element().getBoundingClientRect();
+  expect(
+    Math.min(Math.abs(box.top - name.bottom), Math.abs(box.bottom - name.top)),
+  ).toBeLessThan(12);
+});
+
+test("a pointer that only passes asks nothing", async () => {
+  const { host } = await showNames({});
+  for (const at of [5, 6, 7, 8, 9]) await rest(at);
+  await button("shared").first().hover();
+  await pause(500);
+  expect(hovers(host)).toEqual([]);
+});
+
+test("a pointer beside a name asks nothing", async () => {
+  await page.viewport(1280, 800);
+  const { host } = await showNames({}, { disk: { "a.py": "name = 1\n" } });
+  const name = page.getByText("name = 1");
+  await name.hover({ position: { x: 43, y: 10 } });
+  await pause(500);
+  await name.hover({ position: { x: 34, y: 10 } });
+  await pause(500);
+  await name.hover({ position: { x: 300, y: 10 } });
+  await pause(500);
+  expect(hovers(host)).toEqual([]);
+});
+
+test.each<[string, (at: number) => Promise<unknown>]>([
+  ["Escape", () => userEvent.keyboard("{Escape}")],
+  ["a shortcut", () => userEvent.keyboard("{Meta>}f{/Meta}")],
+  ["leaving the source", () => button("shared").first().hover()],
+  ["leaving the name", () => rest(20, 300)],
+  ["scrolling", async () => scroller().scrollBy({ top: 21 })],
+  [
+    "a press",
+    (at) => line(at).click({ position: { x: 20, y: 10 }, scroll: "none" }),
+  ],
+  [
+    "another tab",
+    async () =>
+      (page.getByRole("tab").first().element() as HTMLElement).focus(),
+  ],
+])("%s closes it, and drops an answer on its way", async (_, end) => {
+  await page.viewport(1280, 800);
+  const later = held();
+  const { host } = await showNames({
+    5: signature("line_5: int"),
+    7: later.answer,
+  });
+  await rest(5);
+  await expect.element(tip).toBeVisible();
+  await end(5);
+  await expect.element(tip).not.toBeInTheDocument();
+
+  await page.getByRole("tab", { name: "a.py" }).click();
+  await expect.element(line(7)).toBeVisible();
+  await rest(7);
+  await expect.poll(() => hovers(host)).toHaveLength(2);
+  await end(7);
+  later.give("line_7: too late");
+  await pause(200);
+  await expect.element(tip).not.toBeInTheDocument();
+});
+
+test("an old answer doesn't show at a new place", async () => {
+  const later = held();
+  const { host } = await showNames({
+    5: later.answer,
+    7: signature("line_7: int"),
+  });
+  await rest(5);
+  await expect.poll(() => hovers(host)).toHaveLength(1);
+  await rest(7);
+  await expect.element(tip).toHaveTextContent("line_7: int");
+  later.give("line_5: int");
+  await pause(200);
+  await expect.element(tip).toHaveTextContent("line_7: int");
+});
+
+test("an answer about text that has changed since doesn't show", async () => {
+  const later = held();
+  const hover = vi
+    .fn<() => Answer>(() => ({ ok: true, value: null }))
+    .mockReturnValueOnce(later.answer);
+  const { host, disk } = await showNames({}, {}, { "navigation.hover": hover });
+  await rest(5);
+  await expect.poll(() => hovers(host)).toHaveLength(1);
+  disk["a.py"] = fileOf(["above = 1"], lines(1, 400));
+  tellChanged(host, "a.py");
+  await expect.element(page.getByText("above = 1")).toBeVisible();
+  later.give("line_5: int");
+  await pause(200);
+  await expect.element(tip).not.toBeInTheDocument();
+});
+
+test("the answer is text, whatever it holds", async () => {
+  const markup = "<img src=x onerror=\"document.title='run'\"><b>bold</b>";
+  await showNames({ 5: signature(`${markup}\n  second`) });
+  await rest(5);
+  await expect.element(tip).toBeVisible();
+  expect(tip.element().textContent).toBe(`${markup}\n  second`);
+  expect(tip.element().querySelector("img, b")).toBeNull();
+  expect(document.title).not.toBe("run");
+});
+
+test("a long signature stays inside the window, and can be scrolled", async () => {
+  const wide = `${"a_long_type_name".repeat(40)}\n`.repeat(60);
+  await showNames({ 2: signature(wide), 20: signature(wide) });
+  for (const at of [2, 20]) {
+    await rest(at);
+    await expect.element(tip).toBeVisible();
+    const box = tip.element().getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(innerWidth);
+    expect(box.bottom).toBeLessThanOrEqual(innerHeight);
+    const text = tip.element();
+    expect(text.scrollWidth).toBe(text.clientWidth);
+    expect(text.scrollHeight).toBeGreaterThan(text.clientHeight);
+    await tip.hover();
+    await cdp().send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      ...middleOf(text),
+      deltaX: 0,
+      deltaY: 60,
+    });
+    await expect.poll(() => text.scrollTop).toBeGreaterThan(0);
+    await expect.element(tip).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(tip).not.toBeInTheDocument();
+  }
+});
+
+function middleOf(element: Element) {
+  const box = element.getBoundingClientRect();
+  const { left, top } = (
+    window.frameElement as HTMLElement
+  ).getBoundingClientRect();
+  return {
+    x: left + box.left + box.width / 2,
+    y: top + box.top + box.height / 2,
+  };
+}
+
+test.each([
+  ["loads", { ...python, state: "loading" as const }],
+  ["has stopped", { ...python, state: "stopped" as const }],
+  ["is another one's", { ...python, language: "rust" as const }],
+  ["is of another folder", { ...python, repository: crypto.randomUUID() }],
+])("nothing is asked while the server %s", async (_, server) => {
+  const { host } = await showNames({ 5: signature("x") }, { server });
+  await rest(5);
+  await pause(500);
+  expect(hovers(host)).toEqual([]);
+  host.tell("servers.changed", [python]);
+  await rest(6);
+  await rest(5);
+  await expect.element(tip).toBeVisible();
+});
+
+test.each<[string, Answer | (() => never)]>([
+  ["none", { ok: true, value: null }],
+  [
+    "a failure",
+    { ok: false, error: { category: "unavailable", message: "Late." } },
+  ],
+  [
+    "no reply",
+    () => {
+      throw new Error("gone");
+    },
+  ],
+])("a hover that gets %s shows nothing", async (_, answer) => {
+  const { host } = await showNames(
+    {},
+    {},
+    {
+      "navigation.hover": () =>
+        typeof answer === "function" ? answer() : answer,
+    },
+  );
+  await rest(5);
+  await expect.poll(() => hovers(host)).toHaveLength(1);
+  await pause(200);
+  await expect.element(tip).not.toBeInTheDocument();
+  await expect.element(panel.getByRole("alert")).not.toBeInTheDocument();
+});
+
+test("a file that is no source of a known language has no hover", async () => {
+  const { host } = await showNames({}, { disk: { "c.txt": "name here" } });
+  await row("c.txt").click();
+  await expect.element(shownTab).toHaveAccessibleName("c.txt");
+  await page.getByText("name here").hover({ position: { x: 10, y: 10 } });
+  await pause(500);
+  expect(hovers(host)).toEqual([]);
+});
+
+test.each(["light", "dark"])(
+  "a signature can be read in %s",
+  async (scheme) => {
+    await showIn(scheme);
+    await showNames({ 5: signature("line_5: int") });
+    await rest(5);
+    await expect.element(tip).toBeVisible();
+    const shown = textsInSight().find(({ text }) => text === "line_5: int");
+    expect(shown?.contrast).toBeGreaterThanOrEqual(4.5);
+  },
+);

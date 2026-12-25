@@ -1,0 +1,169 @@
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
+import type {
+  Found,
+  Host,
+  Place,
+  Reply,
+  Repository,
+  Workspace,
+} from "../host/contract.ts";
+import { brokenOff } from "./answers.ts";
+import { languageOf } from "./highlight.ts";
+import type { Corner } from "./names.ts";
+import type { OpenFiles } from "./open-files.ts";
+import { isSamePlace } from "./state/history.ts";
+import { fileName, tabId } from "./state/tabs.ts";
+
+/** A name whose declaration is asked for, and where it stands. */
+interface Asked {
+  name: string;
+  place: Place;
+  corner: Corner;
+}
+
+/** What a jump leaves to say or to choose. */
+type Outcome =
+  | {
+      message: string;
+      /** Trust in it would let the jump go on. */
+      untrusted?: Repository | undefined;
+    }
+  | { asked: Asked; choices: Found[] };
+
+const NO_NAME =
+  "There is no name at the cursor. Put the cursor on a name, then press F12 to go to its declaration.";
+
+export type Jumps = ReturnType<typeof useJumps>;
+
+/** Goes to declarations. The newest jump counts, until the user moves on. */
+export function useJumps(
+  host: Host,
+  files: OpenFiles,
+  workspace: Workspace | undefined,
+) {
+  const [shown, setShown] = useState<{ outcome: Outcome; page: string }>();
+  const repositories = workspace?.repositories ?? [];
+  const pageOf = (tab: string | undefined) => `${workspace?.id} ${tab}`;
+  const page = pageOf(files.tabs.selected);
+  const { ask, drop } = useNewestAnswer(host, (asked, reply) =>
+    follow(resultOf(asked, reply, repositories)),
+  );
+  const say = (outcome: Outcome) => setShown({ outcome, page });
+
+  function forget(): void {
+    drop();
+    setShown(undefined);
+  }
+
+  function goTo({ place, installedCopy, problem }: Found): void {
+    forget();
+    if (!isLinked(place, repositories)) {
+      say({
+        message: `${fileName(place.path)} is in a repository that this workspace doesn't link any more. Link it again in Manage Workspaces.`,
+      });
+      return;
+    }
+    files.visit({ place, installedCopy });
+    const reached = pageOf(tabId(place));
+    if (problem) setShown({ outcome: { message: problem }, page: reached });
+  }
+
+  function follow(result: Outcome | Found): void {
+    if ("place" in result) goTo(result);
+    else say(result);
+  }
+
+  const leavePage = useEffectEvent((reached: string) => {
+    drop();
+    setShown((held) => (held?.page === reached ? held : undefined));
+  });
+  useLayoutEffect(() => leavePage(page), [page]);
+
+  return {
+    outcome: stillLinked(shown?.outcome, repositories),
+    forget,
+    goTo,
+    ask(asked: Asked): void {
+      setShown(undefined);
+      ask(asked);
+    },
+    choose: (asked: Asked, found: Found) => follow(onlyResult(asked, found)),
+    sayNoName(): void {
+      forget();
+      say({ message: NO_NAME });
+    },
+    goBack(): void {
+      forget();
+      files.goBack();
+    },
+    goForward(): void {
+      forget();
+      files.goForward();
+    },
+  };
+}
+
+/** Asks for declarations, and tells the answer unless it was dropped. */
+function useNewestAnswer(
+  host: Host,
+  onAnswer: (asked: Asked, reply: Reply<Found[]>) => void,
+) {
+  const [asked, setAsked] = useState<Asked>();
+  const tell = useEffectEvent(onAnswer);
+  useEffect(() => {
+    if (!asked) return;
+    let isNewest = true;
+    host
+      .request("navigation.declaration", asked.place)
+      .catch(brokenOff)
+      .then((reply) => isNewest && tell(asked, reply));
+    return () => {
+      isNewest = false;
+    };
+  }, [host, asked]);
+  return { ask: setAsked, drop: () => setAsked(undefined) };
+}
+
+function resultOf(
+  asked: Asked,
+  reply: Reply<Found[]>,
+  repositories: Repository[],
+): Outcome | Found {
+  if (!reply.ok) {
+    const { repository, path } = asked.place;
+    const untrusted =
+      languageOf(path) === "rust"
+        ? repositories.find(({ id, trusted }) => id === repository && !trusted)
+        : undefined;
+    return { message: reply.error.message, untrusted };
+  }
+  const linked = reply.value.filter(({ place }) =>
+    isLinked(place, repositories),
+  );
+  if (linked.length > 1) return { asked, choices: linked };
+  const only = linked[0] ?? reply.value[0];
+  if (only) return onlyResult(asked, only);
+  return { message: `No declaration found for ${asked.name}.` };
+}
+
+function onlyResult({ name, place }: Asked, found: Found): Outcome | Found {
+  if (!isSamePlace(found.place, place)) return found;
+  const here = `${name} is declared here.`;
+  return { message: [here, found.problem ?? []].flat().join(" ") };
+}
+
+/** A list closes when one of its repositories is unlinked. */
+function stillLinked(
+  outcome: Outcome | undefined,
+  repositories: Repository[],
+): Outcome | undefined {
+  const isWhole =
+    !outcome ||
+    !("choices" in outcome) ||
+    outcome.choices.every(({ place }) => isLinked(place, repositories));
+  return isWhole ? outcome : undefined;
+}
+
+function isLinked({ repository }: Place, repositories: Repository[]): boolean {
+  return repositories.some(({ id }) => id === repository);
+}

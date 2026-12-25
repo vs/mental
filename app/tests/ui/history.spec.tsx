@@ -1,0 +1,974 @@
+import { expect, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import type {
+  Found,
+  HostError,
+  Place,
+  Reply,
+  Repository,
+} from "../../host/contract.ts";
+import { showIn, textsInSight } from "../support/contrast.ts";
+import {
+  type LiveAnswers,
+  services,
+  shared,
+  tools,
+} from "../support/recorded-host.ts";
+import {
+  button,
+  type Disk,
+  panel,
+  row,
+  showFiles,
+  shownTab,
+  tab,
+  tellChanged,
+} from "../support/shown-files.tsx";
+import {
+  clickInPlace,
+  cursorLine,
+  fileOf,
+  firstVisibleLine,
+  focusSource,
+  lines,
+  scroller,
+  scrollToLine,
+} from "../support/source.ts";
+import { switchable, workspaceList } from "../support/workspace-list.ts";
+
+type Answer = Reply<Found[]> | Promise<Reply<Found[]>>;
+
+const core: Repository = {
+  ...shared,
+  id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c006",
+  name: "core",
+  path: "/code/core",
+};
+const goBack = button("Back");
+const goForward = button("Forward");
+const choices = page.getByRole("menu", { name: /^Declarations of/ });
+const byName = page.getByText("Matched by name");
+const installed = button("Open the installed copy");
+const alert = panel.getByRole("alert");
+
+const placeIn = (path: string, line: number, column = 0): Place => ({
+  repository: shared.id,
+  path,
+  line: line - 1,
+  column,
+});
+const direct = (path: string, line: number): Found => ({
+  place: placeIn(path, line),
+  matchedByName: false,
+  installedCopy: null,
+  problem: null,
+});
+const found = (...value: Found[]): Reply<Found[]> => ({ ok: true, value });
+const refused = (
+  message: string,
+  category: HostError["category"] = "unavailable",
+): Reply<Found[]> => ({ ok: false, error: { category, message } });
+
+const long = () => fileOf(lines(1, 400));
+const fourFiles = (): Disk => ({
+  "a.py": long(),
+  "b.py": long(),
+  "c.py": long(),
+  "d.py": long(),
+});
+
+/** Shows files whose names are declared as `answers` says, by file and line. */
+async function showJumps(
+  answers: Record<string, Answer>,
+  disk: Disk = fourFiles(),
+  others: Partial<LiveAnswers> = {},
+) {
+  const host = await showFiles(disk, {
+    "navigation.declaration": ({ path, line }) =>
+      answers[`${path}:${line + 1}`] ?? found(),
+    ...others,
+  });
+  const jumpsAsked = () =>
+    host.asked.filter(([name]) => name === "navigation.declaration");
+  return { host, disk, jumpsAsked };
+}
+
+const source = (name: string) =>
+  page.getByRole("textbox", { name: `Source of ${name}` });
+
+/** Opens a file from the sidebar and scrolls it to a line. */
+async function open(path: string, line = 1) {
+  await row(path).click();
+  await expect.element(source(path)).toBeVisible();
+  await scrollToLine(line);
+}
+
+const pressName = (line: number) =>
+  page.getByText(`line_${line} = ${line}`, { exact: true }).click({
+    modifiers: ["Meta"],
+    position: { x: 20, y: 10 },
+    scroll: "none",
+  });
+
+async function expectCursorAt(line: number) {
+  focusSource();
+  await expect.poll(cursorLine).toBe(`line_${line} = ${line}`);
+}
+
+const isEnabled = (which: typeof goBack, enabled: boolean) =>
+  expect
+    .element(which)
+    .toHaveAttribute("aria-disabled", enabled ? "false" : "true");
+
+/** An answer that the test gives later. */
+function held() {
+  const { promise, resolve } = Promise.withResolvers<Reply<Found[]>>();
+  return { answer: promise, give: resolve };
+}
+
+/** Long enough for an answer that came too late to have done something. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+test("F7 goes back and forward", async () => {
+  await showJumps({
+    "a.py:205": found(direct("b.py", 150)),
+    "b.py:155": found(direct("c.py", 300)),
+    "b.py:158": found(direct("d.py", 20)),
+  });
+  await open("a.py", 200);
+  await isEnabled(goBack, false);
+  await isEnabled(goForward, false);
+  const leftA = scroller().scrollTop;
+  await pressName(205);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await expect.element(page.getByText("line_150 = 150")).toBeVisible();
+  await expectCursorAt(150);
+
+  await scrollToLine(148);
+  const leftB = scroller().scrollTop;
+  await pressName(155);
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+  await expectCursorAt(300);
+  await isEnabled(goForward, false);
+
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await isEnabled(goBack, false);
+  expect(scroller().scrollTop).toBe(leftA);
+  await goForward.click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  expect(scroller().scrollTop).toBe(leftB);
+  await expectCursorAt(155);
+  expect(scroller().scrollTop).toBe(leftB);
+  await isEnabled(goForward, true);
+
+  await pressName(158);
+  await expect.element(shownTab).toHaveAccessibleName("d.py");
+  await isEnabled(goForward, false);
+  await isEnabled(goBack, true);
+});
+
+test("F12 jumps from the name at the cursor, and the source keeps the focus", async () => {
+  const { jumpsAsked } = await showJumps({
+    "a.py:5": found(direct("b.py", 150)),
+    "b.py:150": found(direct("b.py", 390)),
+  });
+  await open("a.py");
+  await page
+    .getByText("line_5 = 5")
+    .click({ position: { x: 20, y: 10 }, scroll: "none" });
+  await userEvent.keyboard("{ArrowLeft}");
+  await settle();
+  await userEvent.keyboard("{F12}");
+  await expect.element(source("b.py")).toHaveFocus();
+  expect(jumpsAsked()).toEqual([
+    ["navigation.declaration", placeIn("a.py", 5)],
+  ]);
+  await userEvent.keyboard("{F12}");
+  await expect.poll(cursorLine).toBe("line_390 = 390");
+  await expect.element(page.getByText("line_390 = 390")).toBeVisible();
+  await expect.element(source("b.py")).toHaveFocus();
+});
+
+test("back in one file is to where the cursor and the scroll were", async () => {
+  await showJumps({ "a.py:205": found(direct("a.py", 20)) });
+  await open("a.py", 200);
+  const { scrollTop } = scroller();
+  await pressName(205);
+  await expectCursorAt(20);
+  await goBack.click();
+  await expect.poll(() => scroller().scrollTop).toBe(scrollTop);
+  await expectCursorAt(205);
+  expect(scroller().scrollTop).toBe(scrollTop);
+  await goForward.click();
+  await expectCursorAt(20);
+});
+
+test("the place left is where the view is when the answer comes", async () => {
+  const later = held();
+  await showJumps({ "a.py:205": later.answer });
+  await open("a.py", 200);
+  await pressName(205);
+  await scrollToLine(210);
+  const { scrollTop } = scroller();
+  await settle();
+  later.give(found(direct("b.py", 1)));
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  expect(scroller().scrollTop).toBe(scrollTop);
+});
+
+test("back finds the line that a change on disk moved", async () => {
+  const { host, disk } = await showJumps({
+    "a.py:205": found(direct("b.py", 1)),
+  });
+  await open("a.py", 200);
+  await row("a.py").dblClick();
+  await scrollToLine(200);
+  await pressName(205);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  disk["a.py"] = fileOf(["above = 1", "above = 2"], lines(1, 400));
+  tellChanged(host, "a.py");
+  await settle();
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  expect(firstVisibleLine()).toBe("line_200 = 200");
+  await expectCursorAt(205);
+});
+
+test("a jump opens a tab that is open already, and keeps a lasting one", async () => {
+  await showJumps({ "a.py:5": found(direct("b.py", 390)) });
+  await row("b.py").dblClick();
+  await row("a.py").dblClick();
+  await expect.element(source("a.py")).toBeVisible();
+  await pressName(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await expectCursorAt(390);
+  await expect.element(tab("a.py")).toBeVisible();
+  expect(page.getByRole("tab").elements()).toHaveLength(2);
+});
+
+test("back opens a tab again that was closed", async () => {
+  await showJumps({ "a.py:5": found(direct("b.py", 150)) });
+  await row("a.py").dblClick();
+  await expect.element(source("a.py")).toBeVisible();
+  await pressName(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await button("Close a.py").click();
+  await expect.element(tab("a.py")).not.toBeInTheDocument();
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expectCursorAt(5);
+});
+
+test("a file chosen in the sidebar is no jump, and back and forward pass it", async () => {
+  await showJumps({
+    "a.py:5": found(direct("b.py", 150)),
+    "b.py:150": found(direct("c.py", 20)),
+  });
+  await open("a.py");
+  await pressName(5);
+  await expectCursorAt(150);
+  await userEvent.keyboard("{F12}");
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await open("d.py", 70);
+  await isEnabled(goForward, true);
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await goForward.click();
+  await expect.element(shownTab).toHaveAccessibleName("d.py");
+  expect(firstVisibleLine()).toBe("line_70 = 70");
+  await goForward.click();
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+});
+
+test("a file that is gone says so when back leads to it", async () => {
+  const { host, disk } = await showJumps({
+    "a.py:5": found(direct("b.py", 150)),
+  });
+  await open("a.py");
+  await pressName(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  delete disk["a.py"];
+  tellChanged(host, "a.py");
+  await goBack.click();
+  await expect.element(panel.getByText(/^This file was deleted/)).toBeVisible();
+  await isEnabled(goForward, true);
+});
+
+test("a file that can't be read says so when back leads to it", async () => {
+  let isBroken = false;
+  await showJumps({ "a.py:5": found(direct("b.py", 1)) }, undefined, {
+    "files.read": () =>
+      isBroken
+        ? {
+            ok: false,
+            error: { category: "unavailable", message: "The disk is gone." },
+          }
+        : { ok: true, value: { kind: "text", text: long(), highlight: true } },
+  });
+  await open("a.py");
+  await pressName(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  isBroken = true;
+  await goBack.click();
+  await expect.element(alert.getByText("The disk is gone.")).toBeVisible();
+  isBroken = false;
+  await button("Try again").click();
+  await expectCursorAt(5);
+});
+
+test("places of a repository that is unlinked are left out", async () => {
+  let repositories = [shared, core];
+  const { host } = await showJumps(
+    {
+      "a.py:5": found({
+        ...direct("b.py", 9),
+        place: { ...placeIn("b.py", 9), repository: core.id },
+      }),
+      "b.py:9": found(direct("c.py", 1)),
+    },
+    undefined,
+    {
+      "workspace.list": () => workspaceList([{ ...services, repositories }]),
+    },
+  );
+  await open("a.py");
+  await pressName(5);
+  await expectCursorAt(9);
+  await userEvent.keyboard("{F12}");
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+  repositories = [shared];
+  host.tell("workspace.changed", { unlinked: [core.id], located: [] });
+  await expect.element(button("core")).not.toBeInTheDocument();
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await isEnabled(goBack, false);
+});
+
+test("library files of a folder that was located are left out", async () => {
+  const library = "/code/shared/.venv/lib/alib.py";
+  const { host } = await showJumps(
+    {
+      "a.py:5": found(direct(library, 9)),
+      [`${library}:9`]: found(direct("c.py", 1)),
+    },
+    { ...fourFiles(), [library]: long() },
+  );
+  await open("a.py");
+  await pressName(5);
+  await expectCursorAt(9);
+  await userEvent.keyboard("{F12}");
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+  host.tell("workspace.changed", { unlinked: [], located: [shared.id] });
+  await settle();
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+});
+
+test("each workspace has its own history", async () => {
+  await showJumps({ "a.py:5": found(direct("b.py", 150)) }, undefined, {
+    ...switchable([
+      { ...services, repositories: [shared] },
+      { ...tools, repositories: [core] },
+    ]),
+  });
+  await open("a.py");
+  await pressName(5);
+  await isEnabled(goBack, true);
+  await button("Workspace: Services").click();
+  await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
+  await button("core").click();
+  await row("d.py").click();
+  await expect.element(source("d.py")).toBeVisible();
+  await isEnabled(goBack, false);
+  await button("Workspace: Tools").click();
+  await page.getByRole("menuitemradio", { name: /^Services/ }).click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+});
+
+test("back and forward keep the focus, also when they come to an end", async () => {
+  await showJumps({ "a.py:5": found(direct("b.py", 150)) });
+  await open("a.py");
+  await pressName(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  (goBack.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expect.element(source("a.py")).toBeVisible();
+  await isEnabled(goBack, false);
+  await expect.element(goBack).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await settle();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await isEnabled(goForward, true);
+  await expect.element(goBack).toHaveFocus();
+});
+
+/** Two jumps in flight, from the lines 5 and 9. */
+async function jumpTwice() {
+  const [first, second] = [held(), held()];
+  await showJumps({ "a.py:5": first.answer, "a.py:9": second.answer });
+  await open("a.py");
+  await pressName(5);
+  await pressName(9);
+  return [first, second] as const;
+}
+
+test("a second jump replaces the first, whose answer comes later", async () => {
+  const [first, second] = await jumpTwice();
+  second.give(found(direct("c.py", 150)));
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+  first.give(found(direct("b.py", 150)));
+  await settle();
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+});
+
+test("the first of two jumps does nothing when it is answered first", async () => {
+  const [first, second] = await jumpTwice();
+  first.give(refused("Too slow."));
+  await settle();
+  await expect.element(alert).not.toBeInTheDocument();
+  second.give(found(direct("c.py", 150)));
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+});
+
+test.each<[string, () => Promise<unknown>, string | null]>([
+  ["chose another tab", () => tab("d.py").click(), "d.py"],
+  [
+    "chose another tab and came back",
+    async () => {
+      await tab("d.py").click();
+      await tab("a.py").click();
+    },
+    "a.py",
+  ],
+  ["closed the tab", () => button("Close a.py").click(), "d.py"],
+  ["moved the cursor", () => clickInPlace("line_12 = 12"), "a.py"],
+  [
+    "changed the workspace",
+    async () => {
+      await button("Workspace: Services").click();
+      await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
+      await expect.element(button("Workspace: Tools")).toBeVisible();
+    },
+    null,
+  ],
+])("a late answer does nothing once the user %s", async (_, act, shown) => {
+  const later = held();
+  await showJumps({ "a.py:5": later.answer }, undefined, {
+    ...switchable([{ ...services, repositories: [shared] }, tools]),
+  });
+  await row("d.py").dblClick();
+  await row("a.py").dblClick();
+  await expect.element(source("a.py")).toBeVisible();
+  await pressName(5);
+  await act();
+  later.give(found(direct("b.py", 150)));
+  await settle();
+  await expect.element(tab("b.py")).not.toBeInTheDocument();
+  if (shown) await expect.element(shownTab).toHaveAccessibleName(shown);
+  else await expect.element(shownTab).not.toBeInTheDocument();
+});
+
+test("a late answer does nothing once the user went back", async () => {
+  const later = held();
+  await showJumps({
+    "a.py:5": found(direct("a.py", 20)),
+    "a.py:20": later.answer,
+  });
+  await open("a.py");
+  await pressName(5);
+  await expectCursorAt(20);
+  await userEvent.keyboard("{F12}");
+  await goBack.click();
+  await expectCursorAt(5);
+  later.give(found(direct("b.py", 150)));
+  await settle();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+});
+
+test("a change on disk doesn't drop a jump", async () => {
+  const later = held();
+  const { host, disk } = await showJumps({ "a.py:5": later.answer });
+  await open("a.py");
+  await pressName(5);
+  disk["a.py"] = fileOf(["above = 1"], lines(1, 400));
+  tellChanged(host, "a.py");
+  await expect.element(page.getByText("above = 1")).toBeVisible();
+  later.give(found(direct("b.py", 150)));
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+});
+
+test("a late answer leaves the focus where the user took it", async () => {
+  const later = held();
+  await showJumps({ "a.py:5": later.answer });
+  await open("a.py");
+  await pressName(5);
+  (button("shared").element() as HTMLElement).focus();
+  later.give(found(direct("b.py", 150)));
+  await expect.element(source("b.py")).toBeVisible();
+  await expect.element(button("shared")).toHaveFocus();
+});
+
+test("a line past the end of a file is its last line", async () => {
+  await showJumps(
+    { "a.py:5": found(direct("b.py", 900)) },
+    { "a.py": long(), "b.py": fileOf(lines(1, 60)) },
+  );
+  await open("a.py");
+  await pressName(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await expectCursorAt(60);
+  await expect.element(page.getByText("line_60 = 60")).toBeVisible();
+});
+
+test("a jump opens a file without colors, and one that is too large", async () => {
+  await showJumps(
+    {
+      "a.py:5": found(direct("b.py", 150)),
+      "b.py:150": found(direct("c.py", 9)),
+    },
+    {
+      "a.py": long(),
+      "b.py": { kind: "text", text: long(), highlight: false },
+      "c.py": { kind: "too-large", bytes: 30_000_000 },
+    },
+  );
+  await open("a.py");
+  await pressName(5);
+  await expectCursorAt(150);
+  await userEvent.keyboard("{F12}");
+  await expect.element(panel.getByText(/30,000,000 bytes/)).toBeVisible();
+  await expect.element(panel).toHaveFocus();
+  await goBack.click();
+  await expectCursorAt(150);
+});
+
+test("no declaration is said, and nothing moves", async () => {
+  await showJumps({});
+  await open("a.py", 200);
+  const { scrollTop } = scroller();
+  await pressName(205);
+  await expect
+    .element(alert.getByText("No declaration found for line_205."))
+    .toBeVisible();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  expect(scroller().scrollTop).toBe(scrollTop);
+  await isEnabled(goBack, false);
+  await button("Close").click();
+  await expect.element(alert).not.toBeInTheDocument();
+  await expect.element(source("a.py")).toHaveFocus();
+});
+
+test("what a jump says goes with the tab, the cursor and the next jump", async () => {
+  const later = held();
+  await showJumps({ "a.py:9": later.answer });
+  await open("a.py");
+  await pressName(5);
+  await expect.element(alert).toBeVisible();
+  await clickInPlace("line_12 = 12");
+  await expect.element(alert).not.toBeInTheDocument();
+  await pressName(5);
+  await expect.element(alert).toBeVisible();
+  await pressName(9);
+  await expect.element(alert).not.toBeInTheDocument();
+  later.give(refused("ty ended by itself."));
+  await expect.element(alert.getByText("ty ended by itself.")).toBeVisible();
+  await row("b.py").dblClick();
+  await expect.element(alert).not.toBeInTheDocument();
+  await open("a.py");
+  await expect.element(alert).not.toBeInTheDocument();
+});
+
+test("a jump that gets no answer says so", async () => {
+  await showJumps({}, undefined, {
+    "navigation.declaration": () => {
+      throw new Error("gone");
+    },
+  });
+  await open("a.py");
+  await pressName(5);
+  await expect
+    .element(alert.getByText(/^The app gave no answer/))
+    .toBeVisible();
+});
+
+test("a name that is declared where it stands is said to be", async () => {
+  await showJumps({ "a.py:5": found(direct("a.py", 5)) });
+  await open("a.py");
+  await pressName(5);
+  await expect
+    .element(alert.getByText("line_5 is declared here."))
+    .toBeVisible();
+  await isEnabled(goBack, false);
+});
+
+test("a press beside a name asks nothing and says nothing", async () => {
+  await page.viewport(1280, 800);
+  const { jumpsAsked } = await showJumps(
+    {},
+    {
+      "a.py": "name = 1\n    indented\n",
+    },
+  );
+  await row("a.py").click();
+  const line = (text: string) => page.getByText(text, { exact: true });
+  const press = (text: string, x: number) =>
+    line(text).click({ modifiers: ["Meta"], position: { x, y: 10 } });
+  await press("name = 1", 300);
+  await press("name = 1", 58);
+  await press("    indented", 300);
+  await press("name = 1", 43);
+  await press("name = 1", 34);
+  await press("    indented", 4);
+  await press("    indented", 30);
+  await line("name = 1").click({ position: { x: 5, y: 10 } });
+  await settle();
+  expect(jumpsAsked()).toEqual([]);
+  await expect.element(alert).not.toBeInTheDocument();
+  await press("    indented", 60);
+  await expect.poll(jumpsAsked).toHaveLength(1);
+});
+
+test("F12 without a name at the cursor says what to do", async () => {
+  const { jumpsAsked } = await showJumps({}, { "a.py": "\nname = 1\n" });
+  await row("a.py").click();
+  await expect.element(source("a.py")).toBeVisible();
+  focusSource();
+  await userEvent.keyboard("{F12}");
+  await expect
+    .element(alert.getByText(/Put the cursor on a name/))
+    .toBeVisible();
+  expect(jumpsAsked()).toEqual([]);
+});
+
+test("a refused jump in untrusted Rust can give the trust", async () => {
+  const trusted: unknown[] = [];
+  const tool = { ...shared, languages: ["rust" as const] };
+  await showJumps(
+    { "lib.rs:1": refused("Only once you trust it.", "check-failed") },
+    { "lib.rs": "main\n", "a.py": "name\n" },
+    {
+      "workspace.list": () =>
+        workspaceList([{ ...services, repositories: [tool] }]),
+      "workspace.trust": (given) => {
+        trusted.push(given);
+        return { ok: true, value: { ...tool, trusted: true } };
+      },
+    },
+  );
+  await row("lib.rs").click();
+  await page
+    .getByText("main")
+    .click({ modifiers: ["Meta"], position: { x: 20, y: 10 } });
+  await expect
+    .element(alert.getByText("Only once you trust it."))
+    .toBeVisible();
+  await alert.getByRole("button", { name: "Trust shared" }).click();
+  expect(trusted).toEqual([{ repository: shared.id, path: shared.path }]);
+  await expect.element(alert).not.toBeInTheDocument();
+});
+
+test.each([
+  ["Python in an untrusted repository", "a.py", false],
+  ["Rust in a trusted one", "lib.rs", true],
+])("a refused jump in %s offers no trust", async (_, path, trusted) => {
+  await showJumps(
+    { [`${path}:1`]: refused("Not now.") },
+    { [path]: "main\n" },
+    {
+      "workspace.list": () =>
+        workspaceList([
+          { ...services, repositories: [{ ...shared, trusted }] },
+        ]),
+    },
+  );
+  await row(path).click();
+  await page
+    .getByText("main")
+    .click({ modifiers: ["Meta"], position: { x: 20, y: 10 } });
+  await expect.element(alert.getByText("Not now.")).toBeVisible();
+  await expect.element(button("Trust shared")).not.toBeInTheDocument();
+});
+
+const matched: Found = {
+  ...direct("b.py", 150),
+  matchedByName: true,
+  installedCopy: placeIn("/code/shared/.venv/lib/b.py", 40),
+};
+
+test("a place matched by name says so, and opens the installed copy", async () => {
+  await showJumps(
+    { "a.py:5": found(matched) },
+    { ...fourFiles(), "/code/shared/.venv/lib/b.py": long() },
+  );
+  await open("a.py");
+  await expect.element(byName).not.toBeInTheDocument();
+  await pressName(5);
+  await expect.element(byName).toBeVisible();
+  await expectCursorAt(150);
+  await clickInPlace("line_152 = 152");
+  await expect.element(byName).toBeVisible();
+
+  await installed.click();
+  await expect
+    .element(shownTab)
+    .toHaveAccessibleName(/read-only library code$/);
+  await expect.element(byName).not.toBeInTheDocument();
+  await expect.element(source("b.py")).toHaveFocus();
+  await expectCursorAt(40);
+
+  await goBack.click();
+  await expect.element(byName).toBeVisible();
+  await expectCursorAt(152);
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expect.element(byName).not.toBeInTheDocument();
+});
+
+test("the mark goes when a jump comes to the file without a match", async () => {
+  await showJumps({
+    "a.py:5": found(matched),
+    "b.py:150": found(direct("b.py", 20)),
+  });
+  await open("a.py");
+  await pressName(5);
+  await expect.element(byName).toBeVisible();
+  await expectCursorAt(150);
+  await userEvent.keyboard("{F12}");
+  await expectCursorAt(20);
+  await expect.element(byName).not.toBeInTheDocument();
+});
+
+test("what is wrong with a place is said where the jump goes", async () => {
+  const problem = "Another declaration can't be opened: it is gone.";
+  await showJumps({
+    "a.py:5": found({ ...direct("b.py", 150), problem }),
+    "b.py:150": found({ ...direct("b.py", 20), problem }),
+  });
+  await open("a.py");
+  await pressName(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await expect.element(alert.getByText(problem)).toBeVisible();
+  await expectCursorAt(150);
+  await goBack.click();
+  await expect.element(alert).not.toBeInTheDocument();
+  await goForward.click();
+  await expectCursorAt(150);
+  await userEvent.keyboard("{F12}");
+  await expectCursorAt(20);
+  await expect.element(alert.getByText(problem)).toBeVisible();
+});
+
+const several = found(
+  direct("src/one/client.py", 12),
+  { ...matched, place: placeIn("src/two/client.py", 7) },
+  { ...direct("c.py", 300), problem: "Not all is known." },
+);
+
+test("several declarations are listed, and one is chosen by keyboard", async () => {
+  await page.viewport(1280, 800);
+  await showJumps({ "a.py:205": several });
+  await open("a.py", 200);
+  await pressName(205);
+  await expect
+    .element(choices)
+    .toHaveAccessibleName("Declarations of line_205");
+  const items = choices.getByRole("menuitem");
+  await expect.element(items.first()).toHaveFocus();
+  expect(items.elements().map(({ textContent }) => textContent)).toEqual([
+    "client.py:12shared/src/one",
+    "client.py:7shared/src/twoMatched by name",
+    "c.py:300sharedNot all is known.",
+  ]);
+  const { left, top } = choices.element().getBoundingClientRect();
+  const name = page.getByText("line_205 = 205").element();
+  expect(top).toBeGreaterThanOrEqual(name.getBoundingClientRect().bottom - 2);
+  const fromName = left - name.getBoundingClientRect().left;
+  expect(fromName).toBeGreaterThanOrEqual(0);
+  expect(fromName).toBeLessThan(60);
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(items.nth(1)).toHaveFocus();
+  await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+  await expect.element(items.last()).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+  await expect.element(choices).not.toBeInTheDocument();
+  await expect.element(source("c.py")).toHaveFocus();
+  await expectCursorAt(300);
+  await expect.element(alert.getByText("Not all is known.")).toBeVisible();
+  await goBack.click();
+  await expectCursorAt(205);
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  ["Escape", () => userEvent.keyboard("{Escape}")],
+  ["Tab", () => userEvent.keyboard("{Tab}")],
+  ["a click outside", () => clickInPlace("line_20 = 20")],
+])("%s closes the list, and nothing moves", async (_, close) => {
+  await showJumps({ "a.py:2": several });
+  await open("a.py");
+  await pressName(2);
+  await expect.element(choices).toBeVisible();
+  await close();
+  await expect.element(choices).not.toBeInTheDocument();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expect.element(source("a.py")).toHaveFocus();
+  await isEnabled(goBack, false);
+  await pressName(2);
+  await expect.element(choices).toBeVisible();
+});
+
+test("a choice in the same file goes there and gives the focus back", async () => {
+  await showJumps({
+    "a.py:2": found(direct("a.py", 300), direct("a.py", 390)),
+  });
+  await open("a.py");
+  await pressName(2);
+  await choices.getByRole("menuitem").last().click();
+  await expect.poll(cursorLine).toBe("line_390 = 390");
+  await expect.element(source("a.py")).toHaveFocus();
+});
+
+test("many long declarations stay inside the window", async () => {
+  const folder = "a_long_folder_name/".repeat(12);
+  const many = Array.from({ length: 150 }, (_, line) =>
+    direct(`${folder}client.py`, line + 1),
+  );
+  await showJumps({ "a.py:2": found(...many), "a.py:30": found(...many) });
+  await open("a.py");
+  for (const line of [2, 30]) {
+    await pressName(line);
+    await expect.element(choices).toBeVisible();
+    const box = choices.element().getBoundingClientRect();
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(innerWidth);
+    expect(box.bottom).toBeLessThanOrEqual(innerHeight);
+    await userEvent.keyboard("{End}");
+    const last = choices.getByRole("menuitem").last();
+    await expect.element(last).toHaveFocus();
+    await expect.element(last).toBeInViewport();
+    expect(last.element().scrollWidth).toBe(last.element().clientWidth);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(choices).not.toBeInTheDocument();
+  }
+});
+
+test.each(["light", "dark"] as const)(
+  "what jumps show can be read in %s",
+  async (scheme) => {
+    await showIn(scheme);
+    await showJumps({
+      "a.py:5": found(matched),
+      "b.py:150": several,
+    });
+    await open("a.py");
+    await pressName(6);
+    await expect.element(alert).toBeVisible();
+    expectReadable();
+    await pressName(5);
+    await expect.element(byName).toBeVisible();
+    await expectCursorAt(150);
+    await userEvent.keyboard("{F12}");
+    await expect.element(choices).toBeVisible();
+    expectReadable();
+  },
+);
+
+function expectReadable() {
+  const texts = textsInSight();
+  expect(texts).not.toEqual([]);
+  for (const { text, contrast } of texts) {
+    expect(contrast, text).toBeGreaterThanOrEqual(4.5);
+  }
+}
+
+test("the list stays in the window for a cursor scrolled out of sight", async () => {
+  await showJumps({ "a.py:5": several });
+  await open("a.py");
+  await page
+    .getByText("line_5 = 5")
+    .click({ position: { x: 20, y: 10 }, scroll: "none" });
+  await scrollToLine(300);
+  await userEvent.keyboard("{F12}");
+  await expect.element(choices).toBeVisible();
+  const box = choices.element().getBoundingClientRect();
+  expect(box.top).toBeGreaterThanOrEqual(0);
+  expect(box.bottom).toBeLessThanOrEqual(innerHeight);
+});
+
+test("a jump works far along a very long line", async () => {
+  const far = "word ".repeat(20_000);
+  const { jumpsAsked } = await showJumps(
+    { "a.py:1": several },
+    { ...fourFiles(), "a.py": `${far}\n${far}` },
+  );
+  await row("a.py").click();
+  await expect.element(source("a.py")).toBeVisible();
+  scroller().scrollLeft = 300_000;
+  await settle();
+  const { top } = scroller().getBoundingClientRect();
+  await page.elementLocator(scroller()).click({
+    modifiers: ["Meta"],
+    position: { x: 200, y: 20 },
+  });
+  await expect.element(choices).toBeVisible();
+  expect(jumpsAsked()).toHaveLength(1);
+  await userEvent.keyboard("{Escape}");
+  scroller().scrollLeft = 0;
+  await settle();
+  await userEvent.keyboard("{F12}");
+  await expect.element(choices).toBeVisible();
+  expect(jumpsAsked()).toHaveLength(2);
+  const box = choices.element().getBoundingClientRect();
+  expect(box.left).toBeGreaterThanOrEqual(0);
+  expect(box.right).toBeLessThanOrEqual(innerWidth);
+  expect(box.top).toBeGreaterThan(top);
+});
+
+const elsewhere = (line: number): Found => ({
+  ...direct("b.py", line),
+  place: { ...placeIn("b.py", line), repository: core.id },
+});
+
+test("a declaration in a repository that was unlinked says so", async () => {
+  await showJumps({ "a.py:5": found(elsewhere(9)) });
+  await open("a.py");
+  await pressName(5);
+  await expect
+    .element(alert.getByText(/^b.py is in a repository that this workspace/))
+    .toBeVisible();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await isEnabled(goBack, false);
+});
+
+test("the list closes when one of its repositories is unlinked", async () => {
+  let repositories = [shared, core];
+  const { host } = await showJumps(
+    { "a.py:5": found(elsewhere(9), direct("c.py", 20), direct("d.py", 20)) },
+    undefined,
+    {
+      "workspace.list": () => workspaceList([{ ...services, repositories }]),
+    },
+  );
+  await open("a.py");
+  await pressName(5);
+  const items = choices.getByRole("menuitem");
+  await expect.element(items.first()).toHaveFocus();
+  expect(items.elements()).toHaveLength(3);
+  repositories = [shared];
+  host.tell("workspace.changed", { unlinked: [core.id], located: [] });
+  await expect.element(choices).not.toBeInTheDocument();
+  await expect.element(source("a.py")).toHaveFocus();
+  await pressName(5);
+  await expect.poll(() => items.elements().length).toBe(2);
+});
