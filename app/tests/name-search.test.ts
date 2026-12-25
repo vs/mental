@@ -11,10 +11,14 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import {
+  setImmediate as nextTurn,
+  setTimeout as pause,
+} from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { listFiles } from "../desktop/files/tree.ts";
+import { DISK_MS } from "../desktop/navigation/asked.ts";
 import { FileNames } from "../desktop/navigation/file-names.ts";
 import { NameSearches } from "../desktop/navigation/name-searches.ts";
 import { MOST_SYMBOLS } from "../desktop/servers/launch.ts";
@@ -54,6 +58,7 @@ interface Options {
   mostRunning?: number;
   isFollowed?: boolean;
   trusted?: string[];
+  diskMs?: number;
 }
 
 /** Searches in these folders, linked in one workspace in this order. */
@@ -65,6 +70,7 @@ async function openSearch(
     mostRunning = 8,
     isFollowed = true,
     trusted = [],
+    diskMs = DISK_MS,
   }: Options = {},
 ) {
   const { store, workspace, nameOf, idOf } = await linkFolders(
@@ -80,7 +86,7 @@ async function openSearch(
   const heard = heardNames();
   const files = new FileNames(() => isFollowed);
   const searches = new NameSearches(
-    { store, servers: pool, caches },
+    { store, servers: pool, caches, diskMs },
     files,
     heard.hear,
     limits,
@@ -233,6 +239,65 @@ test("a search for files keeps no list that was begun before a change", async ()
     expect(await before).toEqual(["old"]);
     expect(await after).toEqual(["a.py"]);
   }
+});
+
+test("a list that fails late leaves the newer one", async () => {
+  await write("one/a.py");
+  const names = new FileNames(() => true);
+  const one = { path: join(root, "one"), id: "1" } as Parameters<
+    FileNames["of"]
+  >[0];
+  const listed = Promise.withResolvers<string[]>();
+  vi.mocked(listFiles).mockReturnValueOnce(listed.promise);
+  const before = names.of(one);
+  names.forget("1");
+  const after = names.of(one);
+  listed.reject(new Error("too late"));
+  await expect(before).rejects.toThrow("too late");
+  expect(names.of(one)).toBe(after);
+});
+
+const slowDisk = (limit: string) =>
+  `Reading the disk took longer than ${limit}. A network volume or a disk may not answer: connect it again or eject it, then try again.`;
+
+test("a search for files names a folder whose disk doesn't answer, and the next one lists it anew", async () => {
+  await write("one/client.py", "two/client.py");
+  const { find } = await openSearch(["one", "two"], { diskMs: 300 });
+  vi.mocked(listFiles)
+    .mockResolvedValue(["client.py"])
+    .mockReturnValueOnce(new Promise(() => {}));
+  expect(await find("files", "client")).toEqual({
+    results: ["two client.py"],
+    more: 0,
+    problems: [{ name: "one", message: slowDisk("0.3 s"), asksTrust: false }],
+  });
+  const { results, problems } = await find("files", "client");
+  expect(results.toSorted()).toEqual(["one client.py", "two client.py"]);
+  expect(problems).toEqual([]);
+});
+
+test("a search for files keeps a slow list that an earlier query began", async () => {
+  await write("one/client.py");
+  const { begin, heard, shown } = await openSearch(["one"], { diskMs: 600 });
+  const listed = Promise.withResolvers<string[]>();
+  vi.mocked(listFiles).mockReturnValueOnce(listed.promise);
+  await begin("files", "c");
+  await pause(400);
+  const next = await begin("files", "cl");
+  await pause(300);
+  listed.resolve(["client.py"]);
+  expect(shown(await heard.ended(next))).toMatchObject({
+    results: ["one client.py"],
+    problems: [],
+  });
+  await heard.ended(await begin("files", "cli"));
+  expect(listFiles).toHaveBeenCalledOnce();
+});
+
+test("a search whose workspace's disk doesn't answer says so", async () => {
+  const { store, begin } = await openSearch([], { diskMs: 300 });
+  vi.spyOn(store, "repositoriesOf").mockReturnValue(new Promise(() => {}));
+  await expect(begin("files", "client")).rejects.toThrow(slowDisk("0.3 s"));
 });
 
 const at = (line: number, character: number) => ({ line, character });

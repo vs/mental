@@ -20,9 +20,14 @@ export class FileNames {
     if (known) return known;
     const list = listFiles(repository);
     this.#lists.set(id, list);
-    const drop = () => this.forget(id);
+    const drop = () => this.drop(id, list);
     list.then(this.#isFollowed(id) ? () => {} : drop, drop);
     return list;
+  }
+
+  /** Forgets this list, but not one that has replaced it. */
+  drop(repository: string, list: Promise<string[]>): void {
+    if (this.#lists.get(repository) === list) this.forget(repository);
   }
 
   forget(repository: string): void {

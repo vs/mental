@@ -102,8 +102,12 @@ export class NameSearches {
       repository: LinkedRepository,
     ): Promise<Names<NamedPlace>> => {
       requirePresent(repository);
-      const listed = await answerWithin(diskMs, diskIsSlow, () =>
-        this.#files.of(repository),
+      const list = this.#files.of(repository);
+      const listed = await answerWithin(diskMs, diskIsSlow, () => list).catch(
+        (error: unknown) => {
+          if (!signal.aborted) this.#files.drop(repository.id, list);
+          throw error;
+        },
       );
       signal.throwIfAborted();
       const files = ownFiles(listed, repository, around).map((path) => ({
