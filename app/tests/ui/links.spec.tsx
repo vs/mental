@@ -194,20 +194,17 @@ test("the place that says links are awaited is there before it says so", async (
 });
 
 test("another workspace shows its own links", async () => {
-  const others = { ...tools, repositories: [{ ...shared, id: copy.id }] };
-  const asked: string[] = [];
+  const other = { ...copy, id: tools.id, name: "svc-tools" };
+  const others = { ...tools, repositories: [shared, other] };
   await showLinks(() => found(both), {
     ...switchable([workspace, others]),
-    "links.list": ({ workspace }) => {
-      asked.push(workspace);
-      return found(both);
-    },
+    "links.list": ({ workspace }) =>
+      found(workspace === tools.id ? [to(other, "path")] : both),
   });
   await expect.element(links).toBeVisible();
   await button("Workspace: Services").click();
   await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
-  await expect.poll(() => asked).toContain(tools.id);
-  await expect.element(links).not.toBeInTheDocument();
+  await expect.poll(shownLinks).toEqual(["svc-tools"]);
 });
 
 test("no links are asked for once no workspace is open", async () => {

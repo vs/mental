@@ -293,7 +293,7 @@ test("the open tab has the page's color, and the others the top row's", async ()
   expect(colorAt(100, 700)).not.toBe(colorOfPage);
 });
 
-test("tabs are narrower when they are many, and keep where they differ", async () => {
+test("tabs are narrower when they are many", async () => {
   await page.viewport(1280, 800);
   const names = Array.from({ length: 9 }, (_, index) => `module_${index}.py`);
   await showFiles(Object.fromEntries(names.map((name) => [name, ""])));

@@ -501,17 +501,22 @@ test.each(["pyproject.toml", "Cargo.toml", ""])(
   "a change of %j can give a repository a language",
   async (changed) => {
     let repository: Repository = { ...shared, languages: [] };
+    let lists = 0;
     const host = await showFiles(
       { "main.py": "" },
       {
-        "workspace.list": () =>
-          workspaceList([{ ...services, repositories: [repository] }]),
+        "workspace.list": () => {
+          lists += 1;
+          return workspaceList([{ ...services, repositories: [repository] }]);
+        },
       },
     );
     await expect.element(row("main.py")).toBeVisible();
     await expect.element(section).not.toBeInTheDocument();
     repository = shared;
+    const before = lists;
     tellChanged(host, "docs/pyproject.toml");
+    expect(lists).toBe(before);
     tellChanged(host, changed);
     await expect.element(section).toBeVisible();
     repository = { ...shared, languages: [] };

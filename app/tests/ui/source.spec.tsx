@@ -108,13 +108,13 @@ test("changes on both sides keep the line in sight and the cursor", async () => 
   await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
   const chosen = getSelection()?.toString();
   expect(chosen).toHaveLength(1);
-  const top = scroller().scrollTop;
-  disk["long.py"] = fileOf(["first = 1"], lines(2, 399), ["last = 1"]);
+  const { scrollTop: top, scrollHeight } = scroller();
+  const below = ["last = 1", "more = 1"];
+  disk["long.py"] = fileOf(["first = 1"], lines(2, 399), below);
   tellChanged(host, "long.py");
   await expect
-    .poll(() => scroller().querySelector(".cm-content")?.textContent)
-    .not.toContain("line_400");
-  await new Promise((resolve) => setTimeout(resolve, 100));
+    .poll(() => scroller().scrollHeight)
+    .toBeGreaterThan(scrollHeight);
   expect(scroller().scrollTop).toBe(top);
   expect(getSelection()?.toString()).toBe(chosen);
   expect(cursorLine()).toBe("line_205 = 205");
