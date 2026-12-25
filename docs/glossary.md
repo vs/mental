@@ -41,4 +41,4 @@
 | Trusted | Said of a Rust repository in which the user has allowed the app to run Cargo and `rust-analyzer`. | |
 | Language server | A program that answers questions about code, such as where a name is defined. The app runs `ty` for Python and `rust-analyzer` for Rust. | |
 | Link | A dependency of one repository on another in the same workspace. | |
-| Place | A file in a repository or a library, with a line and column. Tabs, jumps, usages, history, search results and problems all hold places. | |
+| Place | A file in a repository or a library, with a line and column. Source tabs, jumps, usages, history, search results and problems all hold places. | |
