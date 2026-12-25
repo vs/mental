@@ -281,6 +281,18 @@ test("a search by name keeps the results of before until there are new ones", as
   await expect.element(options).not.toBeInTheDocument();
 });
 
+test("a search by name for what was searched before is a new one", async () => {
+  const { host, search: first } = await search("a");
+  tell(host, first, {});
+  await expect.element(status).toHaveTextContent("No files found.");
+  const searching = "Still searching shared and base…";
+  for (const query of ["ab", "a"]) {
+    await userEvent.fill(field, query);
+    begins(host, await searched(host, query), shared, base);
+    await expect.element(status).toHaveTextContent(searching);
+  }
+});
+
 test("a search by name counts what isn't listed", async () => {
   const { host, search: asked } = await search("a");
   const results = Array.from({ length: MOST_NAMES }, (_, at) =>
@@ -613,19 +625,41 @@ test("what a search by name misses is named, with a button that trusts", async (
   await expect.element(field).toHaveFocus();
 });
 
+test("what a search by name misses is told at once, beside the results of before", async () => {
+  const { host, search: before } = await search("cli");
+  tell(host, before, { results: some("client.py"), problems });
+  await expect.element(alert).toHaveLength(2);
+  await userEvent.fill(field, "clip");
+  tell(host, await searched(host, "clip"), {
+    waiting: [shared.id],
+    problems: problems.slice(1),
+  });
+  await expect.element(alert).toHaveLength(1);
+  await expect
+    .element(picker.getByRole("button", { name: "Trust base" }))
+    .toBeVisible();
+  expect(optionLabels()).toEqual(["client.py, shared, client.py"]);
+});
+
 test("what a search by name misses still is if the trust is refused, which it says", async () => {
   const message = "The folder is another one.";
-  const refused = () =>
-    ({ ok: false, error: { category: "not-found", message } }) as const;
+  const trust = vi.fn(recorded["workspace.trust"]);
+  trust.mockReturnValueOnce({
+    ok: false,
+    error: { category: "not-found", message },
+  });
   const { host, search: asked } = await search("a", {
     keys: SYMBOLS,
-    answers: { ...inTwo, "workspace.trust": refused },
+    answers: { ...inTwo, "workspace.trust": trust },
   });
   tell(host, asked, { problems });
-  await picker.getByRole("button", { name: "Trust base" }).click();
+  const button = picker.getByRole("button", { name: "Trust base" });
+  await button.click();
   await expect.element(alert).toHaveLength(3);
   await expect.element(picker.getByText(message)).toBeVisible();
   expect(queries(host)).toEqual(["a"]);
+  await button.click();
+  await expect.element(alert).toHaveLength(2);
 });
 
 test("what a search by name misses can be searched again", async () => {
@@ -660,13 +694,18 @@ test.each<[string, LiveAnswers["names.search"], string]>([
 ])(
   "what a search by name misses is all if it %s",
   async (_, answer, message) => {
+    const searching = vi.fn(recorded["names.search"] as typeof answer);
+    searching.mockImplementationOnce(answer);
     const { host } = await search("a", {
-      answers: { ...inTwo, "names.search": answer },
+      answers: { ...inTwo, "names.search": searching },
     });
     await expect.element(alert).toHaveTextContent(message);
     await expect.element(status).toHaveTextContent("");
     await picker.getByRole("button", { name: "Search again" }).click();
     await askedTwice(host, "a");
+    begins(host, await searched(host, "a"), base);
+    await expect.element(status).toHaveTextContent("Still searching base…");
+    await expect.element(alert).not.toBeInTheDocument();
   },
 );
 

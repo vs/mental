@@ -87,13 +87,14 @@ const nothingHeard: Heard = {
   problems: [],
 };
 
+/** The results of before stay until there are new ones, but nothing else does. */
 function heardOf(held: Heard, told: Payload<"names.found">, asked: Asked) {
-  const { waiting } = told;
+  const { waiting, problems } = told;
   const isOver = waiting.length === 0;
   const { over, refusal: _, ...before } = held;
   const isNews = isOver || told.results.length > 0 || held === nothingHeard;
-  if (!isNews) return { ...before, waiting };
-  const { results, more, problems } = told;
+  if (!isNews) return { ...before, waiting, problems };
+  const { results, more } = told;
   const { query, attempt } = asked;
   const news = { query, results, more, waiting, problems };
   return isOver ? { ...news, over: attempt } : news;
