@@ -14,7 +14,14 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { Failure } from "../desktop/failure.ts";
 import type { PageName } from "../desktop/handlers.ts";
 import { startShell } from "../desktop/shell.ts";
@@ -47,6 +54,7 @@ function standInElectron(dataFolder: string) {
     quit: vi.fn(),
     exit: vi.fn(),
     requestSingleInstanceLock: vi.fn(() => true),
+    releaseSingleInstanceLock: vi.fn(),
     focus: vi.fn(),
     commandLine: { hasSwitch: vi.fn((_name: string) => false) },
   });
@@ -859,7 +867,9 @@ test("the window hears of changes until the program quits", async () => {
   });
   const ended = expect(program).rejects.toThrow("SIGKILL");
   await new Promise((resolve) => setTimeout(resolve, 200));
-  electron.parts.app.emit("quit");
+  const exit = vi.spyOn(process, "reallyExit").mockReturnValue();
+  onTestFinished(() => exit.mockRestore());
+  electron.parts.app.emit("quit", {}, 0);
   await ended;
   send?.mockClear();
   await writeFile(join(folder, "b.py"), "");

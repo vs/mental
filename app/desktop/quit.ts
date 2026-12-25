@@ -1,6 +1,15 @@
 import type * as Electron from "electron";
 import { isWriting } from "./files/atomic.ts";
 
+declare global {
+  namespace NodeJS {
+    interface Process {
+      /** Ends the process at once: Electron has `process.exit` quit the app first. */
+      reallyExit(code: number): void;
+    }
+  }
+}
+
 const CHECK_MS = 50;
 const DISK_LIMIT_MS = 2_000;
 
@@ -14,11 +23,17 @@ const DISK_REQUEST = /^FSReq|^CloseReq$/;
  * writes a file.
  */
 export function quitWithoutDisk(
-  app: Pick<Electron.App, "on" | "quit">,
+  app: Pick<Electron.App, "on" | "quit" | "releaseSingleInstanceLock">,
   stop: () => void,
   limitMs = DISK_LIMIT_MS,
 ): void {
-  app.on("quit", stop);
+  app.on("quit", (_event, code) => {
+    stop();
+    // Chromium would now wait, without a limit, for threads that macOS leaves
+    // waiting while other programs keep the processor busy.
+    app.releaseSingleInstanceLock();
+    process.reallyExit(code);
+  });
   let waiting = false;
   app.on("will-quit", async (event) => {
     if (!isBusy()) return;

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Electron from "electron";
 import type { ElectronApplication } from "playwright";
@@ -244,8 +244,20 @@ test("a second copy on the same data ends, and the first stays", async () => {
   const app = await launchApp(dataFolder);
   const window = await app.firstWindow();
   await runToEnd(dataFolder, 0);
+  // Had that one released the first one's lock, the next would stay.
+  await runToEnd(dataFolder, 0);
   expect(app.windows()).toEqual([window]);
   expect(await window.title()).toBe("Manage Workspaces");
+});
+
+test("an app that quits leaves no lock on its data", async () => {
+  const { dataFolder } = await openServices();
+  const app = await launchApp(dataFolder);
+  const locks = async () =>
+    (await readdir(dataFolder)).filter((name) => name.startsWith("Singleton"));
+  expect(await locks()).toContain("SingletonLock");
+  await endApp(app, follow(app.process(), dataFolder));
+  expect(await locks()).toEqual([]);
 });
 
 test("an app that can't start says why on stderr and fails", async () => {
