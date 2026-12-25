@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import {
   chmod,
+  mkdir,
   mkdtemp,
   readFile,
   realpath,
@@ -166,6 +167,34 @@ test.each(["gone", "a-file"])(
     });
   },
 );
+
+test("a folder that can't be entered isn't taken for a missing program", async () => {
+  const cwd = join(folder, "locked");
+  await mkdir(cwd, { mode: 0 });
+  const started = run("/bin/sh", ["-c", ":"], { cwd, timeoutMs: 5_000 });
+  await expect(started.finally(() => chmod(cwd, 0o700))).rejects.toMatchObject({
+    category: "unavailable",
+    message: `/bin/sh can't be started in ${cwd}: Error: EACCES: permission denied, access '${cwd}/.'. Make it and every folder around it one you can open, then try again.`,
+  });
+});
+
+test.each([
+  [
+    "of the app",
+    () => join(folder, "ty"),
+    "Install the app again, or run pnpm install in its app folder if you run it from its source.",
+  ],
+  [
+    "on the PATH",
+    () => "no-such-program",
+    "Install it, or correct the PATH your login shell sets, then restart the app.",
+  ],
+])("a missing program %s says how to get it", async (_, program, fix) => {
+  const started = run(program(), [], { cwd: folder, timeoutMs: 5_000 });
+  await expect(started).rejects.toMatchObject({
+    message: `${program()} can't be started: Error: spawn ${program()} ENOENT. ${fix}`,
+  });
+});
 
 test("quitting ends every program that runs", async () => {
   const programs = [1, 2].map(() =>

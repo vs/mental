@@ -5,11 +5,11 @@ import {
   spawn,
 } from "node:child_process";
 import { once } from "node:events";
-import { stat } from "node:fs/promises";
+import { access, constants } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Readable } from "node:stream";
-import { errorCode, Failure } from "./failure.ts";
+import { errorCode, Failure, isMissing } from "./failure.ts";
 
 export interface RunResult {
   code: number;
@@ -140,25 +140,38 @@ async function start<C extends ChildProcess>(
     assert(pid !== undefined, "A program that started has an ID.");
     return { child, pid };
   } catch (error) {
-    if (await isFolder(options.cwd)) {
-      const failure = new Failure({
-        category: "unavailable",
-        message: `${program} can't be started: ${error}. Install it, or correct the PATH your login shell sets, then restart the app.`,
-      });
-      throw Object.assign(failure, { cause: error });
-    }
-    throw new Failure({
-      category: "not-found",
-      message: `${program} can't be started in ${options.cwd}, which isn't a folder: ${error}. Put the folder back, or locate the repository again.`,
+    await requireFolder(options.cwd, program);
+    const failure = new Failure({
+      category: "unavailable",
+      message: `${program} can't be started: ${error}. ${isAbsolute(program) ? APP_FIX : PATH_FIX}`,
     });
+    throw Object.assign(failure, { cause: error });
   }
 }
 
-function isFolder(path: string): Promise<boolean> {
-  return stat(path).then(
-    (found) => found.isDirectory(),
-    () => false,
-  );
+/** For a program named by its whole path, which only the app's own are. */
+const APP_FIX =
+  "Install the app again, or run pnpm install in its app folder if you run it from its source.";
+const PATH_FIX =
+  "Install it, or correct the PATH your login shell sets, then restart the app.";
+
+async function requireFolder(path: string, program: string): Promise<void> {
+  try {
+    await access(`${path}/.`, constants.X_OK);
+  } catch (error) {
+    const failed = `${program} can't be started in ${path}`;
+    throw new Failure(
+      isMissing(error)
+        ? {
+            category: "not-found",
+            message: `${failed}, which isn't a folder: ${error}. Put the folder back, or locate the repository again.`,
+          }
+        : {
+            category: "unavailable",
+            message: `${failed}: ${error}. Make it and every folder around it one you can open, then try again.`,
+          },
+    );
+  }
 }
 
 function collect(
