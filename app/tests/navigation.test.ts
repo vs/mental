@@ -907,6 +907,68 @@ describe("a jump into a library", () => {
   });
 });
 
+describe("a jump into an installed copy", () => {
+  test("finds its repository in the folder it was located in, before the links do", async () => {
+    const { root, shared, svcCopy } = fixture;
+    const app = await openApp([shared, svcCopy]);
+    await app.ask("links.list", { workspace: app.workspace });
+    const located = join(root, "located");
+    await cp(shared, located, { recursive: true });
+    await app.store.locate(app.idOf(shared), located);
+    const client = await app.at(shared, "src/shared/client.py", "Client:");
+    const copy = join(svcCopy, PACKAGES, "shared/client.py");
+    expect(await app.jump(svcCopy, "main.py", "Client()")).toEqual(
+      found(matched(client, await app.at(svcCopy, copy, "Client:"))),
+    );
+  });
+
+  test("finds the package of its language in a repository with both", async () => {
+    const { base, shared, svcCopy, tool } = fixture;
+    const crate = join(await installBase(), "src/lib.rs");
+    await cp(shared, base, { recursive: true });
+    const app = await openApp([base, svcCopy, tool]);
+    const module = join(svcCopy, PACKAGES, "shared/client.py");
+    expect(await app.jump(svcCopy, "main.py", "Client()")).toEqual(
+      found(
+        matched(
+          await app.at(base, "src/shared/client.py", "Client:"),
+          await app.at(svcCopy, module, "Client:"),
+        ),
+      ),
+    );
+    expect(await app.jump(tool, "src/main.rs", "greet;")).toEqual(
+      found(
+        matched(
+          await app.at(base, "src/lib.rs", "greet("),
+          await app.at(tool, crate, "greet("),
+        ),
+      ),
+    );
+  });
+});
+
+describe("a jump into an installed copy of a repository that can't be read", () => {
+  test("names the repository, though its folder writes the name otherwise", async () => {
+    const { root, svcCopy } = fixture;
+    const folder = join(root, "My_Lib");
+    await write(join(folder, "pyproject.toml"), "[project\n");
+    const copy = join(svcCopy, PACKAGES, "my_lib/__init__.py");
+    await write(copy, METHOD);
+    await write(
+      join(svcCopy, PACKAGES, "my_lib-1.0.0.dist-info/RECORD"),
+      "my_lib/__init__.py,,\n",
+    );
+    await write(join(svcCopy, "use.py"), "from my_lib import Client\n");
+    const app = await openApp([folder, svcCopy]);
+    expect(await app.jump(svcCopy, "use.py", "Client")).toEqual(
+      found({
+        ...direct(await app.at(svcCopy, copy, "Client:")),
+        problem: expect.stringContaining(join(folder, "pyproject.toml")),
+      }),
+    );
+  });
+});
+
 describe("a jump into a registry crate", () => {
   test("runs no Cargo in another repository once its links were found", async () => {
     const { root, tool } = fixture;
