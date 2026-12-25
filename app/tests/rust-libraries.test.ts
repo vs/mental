@@ -26,7 +26,11 @@ import { dispatch } from "../desktop/dispatch.ts";
 import { Failure } from "../desktop/failure.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { librariesOf } from "../desktop/libraries/index.ts";
-import { cargoMetadata, rustCopy } from "../desktop/libraries/rust.ts";
+import {
+  cargoMetadata,
+  rustCopy,
+  rustInstalled,
+} from "../desktop/libraries/rust.ts";
 import { linksOf } from "../desktop/repository-links.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Repository } from "../host/contract.ts";
@@ -635,6 +639,30 @@ test("only a crate that Cargo keeps is a copy, named as its package", async () =
   });
   expect(copyOf(join(fixture.base, "src/lib.rs"))).toBeNull();
   expect(copyOf(join(standard(), "core/src/lib.rs"))).toBeNull();
+});
+
+test("a library's file is in each version that has it", async () => {
+  const at = (version: string) => registry(`rand-${version}`);
+  await cargoLists(
+    toolCrate("rand@1", "rand@2", "rand@3"),
+    ...["1", "2", "3"].map((version) => ({
+      id: `rand@${version}`,
+      at: at(version),
+      version,
+    })),
+  );
+  for (const version of ["1", "3"]) await put(join(at(version), "src/new.rs"));
+  await mkdir(at("2"), { recursive: true });
+  const wanted = { name: "rand", standard: false, local: false };
+  expect(
+    await rustInstalled(stayingLinked(repository), {
+      ...wanted,
+      file: "src/new.rs",
+    }),
+  ).toEqual([
+    { path: join(at("1"), "src/new.rs"), version: "1" },
+    { path: join(at("3"), "src/new.rs"), version: "3" },
+  ]);
 });
 
 test("a file outside the libraries last listed is looked for once more", async () => {
