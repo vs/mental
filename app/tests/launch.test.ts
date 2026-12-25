@@ -15,6 +15,7 @@ import {
   test,
   vi,
 } from "vitest";
+import { ENDED_ITSELF } from "../desktop/quit.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import {
   endApp,
@@ -144,10 +145,38 @@ test("an app that doesn't quit in time is killed and fails its test once", async
   await endApp(app, hanging);
 });
 
-test("an app that ends its own process passes only where that is expected", async () => {
-  const stuck = await started();
+/** An app that says that it ends its own process, and does so on SIGUSR2. */
+const endingItself = () =>
+  started(`process.on("SIGUSR2", () => {
+    console.error(${JSON.stringify(`${ENDED_ITSELF}, for a reason.`)});
+    process.kill(process.pid, "SIGKILL");
+  })`);
+
+test("an app that says why it ends its own process passes, and the output shows it", async () => {
+  const warned = vi.spyOn(console, "warn").mockReturnValue();
+  onTestFinished(() => warned.mockRestore());
+  const busy = await endingItself();
+  const app = closing(() => busy.program.kill("SIGUSR2"));
+  await endApp(app, busy);
+  await endApp(app, busy);
+  expect(warned).toHaveBeenCalledExactlyOnceWith(
+    `An app that was told to quit ended its own process:\n${ENDED_ITSELF}, for a reason.\n`,
+  );
+});
+
+test("an app that says it ends its own process and ends otherwise fails its test", async () => {
+  const other = await started(`process.on("SIGUSR2", () => {
+    console.error(${JSON.stringify(ENDED_ITSELF)});
+    process.exit(3);
+  })`);
+  const app = closing(() => other.program.kill("SIGUSR2"));
+  await expect(endApp(app, other)).rejects.toThrow("code 3 instead of");
+});
+
+test("an app whose disk never answers passes only if it says so", async () => {
+  const stuck = await endingItself();
   await endStuckApp(
-    closing(() => stuck.program.kill("SIGKILL")),
+    closing(() => stuck.program.kill("SIGUSR2")),
     stuck,
     20_000,
   );
@@ -155,12 +184,20 @@ test("an app that ends its own process passes only where that is expected", asyn
     closing(() => {}),
     stuck,
   );
+  const killed = await started();
+  await expect(
+    endStuckApp(
+      closing(() => killed.program.kill("SIGKILL")),
+      killed,
+      20_000,
+    ),
+  ).rejects.toThrow("The app ended with SIGKILL instead of its own SIGKILL.");
   const quitting = await started(
     'process.on("SIGUSR2", () => process.exit(0))',
   );
   const app = closing(() => quitting.program.kill("SIGUSR2"));
   await expect(endStuckApp(app, quitting, 20_000)).rejects.toThrow(
-    "The app ended with code 0 instead of SIGKILL.",
+    "The app ended with code 0 instead of its own SIGKILL.",
   );
   const hanging = await started();
   await expect(

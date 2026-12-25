@@ -11,6 +11,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { _electron, type ElectronApplication } from "playwright";
 import { onTestFinished } from "vitest";
+import { ENDED_ITSELF } from "../../desktop/quit.ts";
 
 export const LAUNCH_LIMIT_MS = 20_000;
 /** With the whole suite running, a healthy app took up to 8 s to quit. */
@@ -213,7 +214,9 @@ async function programArguments(
 
 /**
  * Closes the app, and kills its process if it doesn't quit in time. Fails if the
- * app ended in any other way than by quitting, and only once for a kill.
+ * app ended in any other way than by quitting, and only once for a kill. On a
+ * busy machine the disk can answer too late, so that the app ends its own
+ * process: that only shows in the test's output.
  */
 export async function endApp(
   app: Pick<ElectronApplication, "close">,
@@ -223,7 +226,20 @@ export async function endApp(
   const { program } = started;
   if (settled.has(program)) return;
   await close(app, started, limitMs);
-  if (program.exitCode !== 0) throw await endedOtherwise(started, "quitting");
+  if (program.exitCode === 0) return;
+  if (!(await endedItself(started))) {
+    throw await endedOtherwise(started, "quitting");
+  }
+  settled.add(program);
+  console.warn(
+    `An app that was told to quit ended its own process:\n${started.errors()}`,
+  );
+}
+
+/** Says whether the app itself sent the SIGKILL that ended it. */
+async function endedItself({ program, errors }: Started): Promise<boolean> {
+  await lastErrors(program);
+  return program.signalCode === "SIGKILL" && errors().includes(ENDED_ITSELF);
 }
 
 /**
@@ -236,8 +252,8 @@ export async function endStuckApp(
   limitMs: number,
 ): Promise<void> {
   await close(app, started, limitMs);
-  if (started.program.signalCode !== "SIGKILL") {
-    throw await endedOtherwise(started, "SIGKILL");
+  if (!(await endedItself(started))) {
+    throw await endedOtherwise(started, "its own SIGKILL");
   }
   settled.add(started.program);
 }

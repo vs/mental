@@ -13,6 +13,9 @@ declare global {
 const CHECK_MS = 50;
 const DISK_LIMIT_MS = 2_000;
 
+/** How the app's last words begin when it ends its own process. */
+export const ENDED_ITSELF = "Mental ended its own process";
+
 /** What Node calls the requests of `node:fs`. A file handle's close has its own. */
 const DISK_REQUEST = /^FSReq|^CloseReq$/;
 
@@ -64,6 +67,9 @@ async function stopWithDisk(stop: () => void, limitMs: number): Promise<void> {
     if (performance.now() - start >= limitMs && !isWriting()) {
       // Work still going on can have started a program meanwhile.
       stop();
+      console.error(
+        `${ENDED_ITSELF}, since a disk didn't answer within ${limitMs / 1_000} s (${diskRequests().join(", ")}). If a linked folder is on a network or an external disk, check that disk.`,
+      );
       process.kill(process.pid, "SIGKILL");
     }
     await new Promise((resolve) => setTimeout(resolve, CHECK_MS));
@@ -71,8 +77,11 @@ async function stopWithDisk(stop: () => void, limitMs: number): Promise<void> {
 }
 
 function isBusy(): boolean {
-  return (
-    isWriting() ||
-    process.getActiveResourcesInfo().some((name) => DISK_REQUEST.test(name))
-  );
+  return isWriting() || diskRequests().length > 0;
+}
+
+function diskRequests(): string[] {
+  return process
+    .getActiveResourcesInfo()
+    .filter((name) => DISK_REQUEST.test(name));
 }

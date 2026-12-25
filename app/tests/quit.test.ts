@@ -22,12 +22,14 @@ vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 const resources = vi.spyOn(process, "getActiveResourcesInfo");
 const kill = vi.spyOn(process, "kill");
 const exit = vi.spyOn(process, "reallyExit");
+const said = vi.spyOn(console, "error");
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "performance"] });
   resources.mockReturnValue(["PipeWrap", "Timeout"]);
   kill.mockReturnValue(true);
   exit.mockReturnValue();
+  said.mockReturnValue();
 });
 
 afterEach(() => {
@@ -60,6 +62,7 @@ test("an app that waits for no disk quits at once", async () => {
   app.quit();
   expect(exit).toHaveBeenCalledExactlyOnceWith(7);
   expect(stop).toHaveBeenCalledOnce();
+  expect(said).not.toHaveBeenCalled();
   expect(exit).toHaveBeenCalledAfter(stop);
   expect(exit).toHaveBeenCalledAfter(app.releaseSingleInstanceLock);
   await vi.advanceTimersByTimeAsync(10_000);
@@ -98,7 +101,7 @@ test("an app that asks the disk again as it quits is waited for again", async ()
 
 test("an app whose disk never answers ends itself after 2 s", async () => {
   const { app, stop } = quittingApp();
-  resources.mockReturnValue(["FSReqPromise"]);
+  resources.mockReturnValue(["Timeout", "FSReqPromise", "CloseReq"]);
   const stopsAtKill: number[] = [];
   kill.mockImplementation(() => {
     stopsAtKill.push(stop.mock.calls.length);
@@ -111,6 +114,10 @@ test("an app whose disk never answers ends itself after 2 s", async () => {
   expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
   expect(exit).not.toHaveBeenCalled();
   expect(stopsAtKill[0]).toBe(2);
+  expect(said).toHaveBeenCalledWith(
+    "Mental ended its own process, since a disk didn't answer within 2 s (FSReqPromise, CloseReq). If a linked folder is on a network or an external disk, check that disk.",
+  );
+  expect(said).toHaveBeenCalledBefore(kill);
 });
 
 test("an app never ends itself while it writes a file", async () => {
@@ -245,4 +252,5 @@ test("a failed app whose disk never answers ends its own process", async () => {
   await vi.advanceTimersByTimeAsync(100);
   expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
   expect(app.exit).not.toHaveBeenCalled();
+  expect(said).toHaveBeenCalledBefore(kill);
 });
