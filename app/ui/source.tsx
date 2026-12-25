@@ -275,7 +275,9 @@ const looks = EditorView.theme({
   ".cm-line:hover": {
     background: "color-mix(in srgb, var(--text) 3%, transparent)",
   },
-  ".cm-tooltip.cm-tooltip-hover": {
+  "&.cm-editor .cm-tooltip": {
+    display: "flex",
+    flexDirection: "column",
     overflow: "hidden",
     background: "var(--page)",
     border: "1px solid var(--line)",
@@ -283,7 +285,6 @@ const looks = EditorView.theme({
     boxShadow: "var(--raised)",
   },
   ".signature": {
-    maxWidth: "min(72ch, 100vw - 32px)",
     maxHeight: "40vh",
     padding: "8px 11px",
     font: "var(--small-code)",

@@ -109,6 +109,7 @@ test("a pointer beside a name asks nothing", async () => {
 test.each<[string, (at: number) => Promise<unknown>]>([
   ["Escape", () => userEvent.keyboard("{Escape}")],
   ["a shortcut", () => userEvent.keyboard("{Meta>}f{/Meta}")],
+  ["Command-C elsewhere", async () => pressCopy()],
   ["leaving the source", () => button("shared").first().hover()],
   ["leaving the name", () => rest(20, 300)],
   ["scrolling", async () => scroller().scrollBy({ top: 21 })],
@@ -184,33 +185,98 @@ test("the answer is text, whatever it holds", async () => {
   expect(document.title).not.toBe("run");
 });
 
-test("a long signature stays inside the window, and can be scrolled", async () => {
-  const wide = `${"a_long_type_name".repeat(40)}\n`.repeat(60);
-  await showNames({ 2: signature(wide), 20: signature(wide) });
-  for (const at of [2, 20]) {
+test("a signature leaves the tabs and what is above the source in sight", async () => {
+  await showNames({ 1: signature("line_1: int"), 2: signature("line_2: int") });
+  for (const at of [1, 2]) {
     await rest(at);
-    await expect.element(tip).toBeVisible();
-    const box = tip.element().getBoundingClientRect();
-    expect(box.left).toBeGreaterThanOrEqual(0);
-    expect(box.top).toBeGreaterThanOrEqual(0);
-    expect(box.right).toBeLessThanOrEqual(innerWidth);
-    expect(box.bottom).toBeLessThanOrEqual(innerHeight);
-    const text = tip.element();
-    expect(text.scrollWidth).toBe(text.clientWidth);
-    expect(text.scrollHeight).toBeGreaterThan(text.clientHeight);
-    await tip.hover();
-    await cdp().send("Input.dispatchMouseEvent", {
-      type: "mouseWheel",
-      ...middleOf(text),
-      deltaX: 0,
-      deltaY: 60,
-    });
-    await expect.poll(() => text.scrollTop).toBeGreaterThan(0);
-    await expect.element(tip).toBeVisible();
+    await expect.element(tip).toHaveTextContent(`line_${at}: int`);
+    expectInSource(tip.element());
+    expect(tip.element().getBoundingClientRect().top).toBeGreaterThan(
+      middleOf(line(at).element()).y,
+    );
     await userEvent.keyboard("{Escape}");
-    await expect.element(tip).not.toBeInTheDocument();
   }
 });
+
+/** Presses Command-C without touching the clipboard of this computer. */
+function pressCopy(key = "c") {
+  const press = { key, metaKey: true, bubbles: true };
+  document.body.dispatchEvent(new KeyboardEvent("keydown", press));
+}
+
+test("the text of a signature can be selected and copied", async () => {
+  await page.viewport(1280, 800);
+  await showNames({ 5: signature("line_5: int") });
+  await rest(5);
+  await expect.element(tip).toBeVisible();
+  const { x, y } = middleOf(tip.element());
+  const drag = (type: string, at: number) =>
+    cdp().send("Input.dispatchMouseEvent", {
+      type,
+      x: at,
+      y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    } as never);
+  await drag("mousePressed", x - 20);
+  await drag("mouseMoved", x + 10);
+  await drag("mouseMoved", x + 20);
+  await drag("mouseReleased", x + 20);
+  expect("line_5: int").toContain(String(getSelection()));
+  expect(String(getSelection())).not.toBe("");
+  for (const key of ["Shift", "Control", "Alt", "Meta", "CapsLock"]) {
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true }),
+    );
+  }
+  pressCopy();
+  pressCopy("C");
+  await pause(100);
+  await expect.element(tip).toBeVisible();
+  pressCopy("x");
+  await expect.element(tip).not.toBeInTheDocument();
+});
+
+test.each([
+  ["window", 1280, 800],
+  ["small window", 640, 360],
+])(
+  "a long signature stays inside the source in a %s, and can be scrolled",
+  async (_, width, height) => {
+    await page.viewport(width, height);
+    const wide = `${"a_long_type_name".repeat(40)}\n`.repeat(60);
+    await showNames({ 2: signature(wide), 9: signature(wide) });
+    for (const at of [2, 9]) {
+      await rest(at);
+      await expect.element(tip).toBeVisible();
+      expectInSource(tip.element());
+      const text = tip.element();
+      expect(text.scrollWidth).toBe(text.clientWidth);
+      expect(text.scrollHeight).toBeGreaterThan(text.clientHeight);
+      await tip.hover();
+      await cdp().send("Input.dispatchMouseEvent", {
+        type: "mouseWheel",
+        ...middleOf(text),
+        deltaX: 0,
+        deltaY: 60,
+      });
+      await expect.poll(() => text.scrollTop).toBeGreaterThan(0);
+      await expect.element(tip).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(tip).not.toBeInTheDocument();
+    }
+  },
+);
+
+function expectInSource(element: Element) {
+  const box = element.getBoundingClientRect();
+  const around = scroller().getBoundingClientRect();
+  expect(box.left).toBeGreaterThanOrEqual(around.left);
+  expect(box.top).toBeGreaterThanOrEqual(around.top);
+  expect(box.right).toBeLessThanOrEqual(around.right);
+  expect(box.bottom).toBeLessThanOrEqual(around.bottom);
+}
 
 function middleOf(element: Element) {
   const box = element.getBoundingClientRect();
