@@ -309,6 +309,31 @@ describe("an idle server", () => {
   });
 });
 
+test("an idle server stops though the page tells again and again which are kept", async () => {
+  const { pool, states } = await poolOf([works], { limits: { idleMs: 500 } });
+  await pool.ask(repository(), "python", find());
+  const isStopped = () => {
+    pool.keep([]);
+    return states().at(-1);
+  };
+  await expect
+    .poll(isStopped, { interval: 100, timeout: 5_000 })
+    .toBe("stopped");
+});
+
+test("a server nobody keeps ends a whole idle time after its last question", async () => {
+  const idleMs = 1_500;
+  const { pool, states, until } = await poolOf([works], {
+    limits: { idleMs },
+  });
+  await pool.ask(repository(), "python", find());
+  await pause(0.7 * idleMs);
+  await pool.ask(repository(), "python", find());
+  await pause(0.7 * idleMs);
+  expect(states().at(-1)).toBe("ready");
+  await until("stopped");
+});
+
 describe("a server that failed", () => {
   test("isn't started by a file that is open, and stays failed", async () => {
     const { pool, server, states } = await poolOf(endsTwice);

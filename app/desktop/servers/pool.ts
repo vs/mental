@@ -113,8 +113,11 @@ export class ServerPool {
 
   /** Lets these servers run on without a question, and no others. */
   keep(servers: ServerKey[]): void {
+    const before = this.#kept;
     this.#kept = new Set(servers.map(keyOf));
-    for (const seat of this.#seats.values()) this.#restIfIdle(seat);
+    for (const [key, seat] of this.#seats) {
+      if (before.has(key) !== this.#kept.has(key)) this.#restIfIdle(seat);
+    }
     this.#tell();
   }
 
