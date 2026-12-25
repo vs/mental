@@ -96,12 +96,12 @@ test("the sidebar collapses and comes back, by pointer and keyboard", async () =
   await showOpenFiles();
   await expect.element(sidebar).toHaveAttribute("aria-expanded", "true");
   const { left } = boxOf(panel);
-  expect(left).toBe(260);
+  expect(left).toBe(304);
   await sidebar.click();
   await expect.element(repositories).not.toBeInTheDocument();
   await expect.element(sidebar).toHaveAttribute("aria-expanded", "false");
   await expect.element(sidebar).toHaveFocus();
-  expect(boxOf(panel)).toMatchObject({ left: 0, width: 1280 });
+  expect(boxOf(panel)).toMatchObject({ left: 44, width: 1236 });
   await userEvent.keyboard("{Enter}");
   await expect.element(repositories).toBeVisible();
   await expect.element(sidebar).toHaveFocus();
@@ -126,17 +126,22 @@ test("the shortcut keeps the focus, unless the sidebar takes it away", async () 
 });
 
 test.each([
-  ["MacIntel", { metaKey: true }, "⌘B"],
-  ["Linux x86_64", { ctrlKey: true }, "Ctrl+B"],
-])("on %s the shortcut is the system's own", async (platform, held, label) => {
+  ["MacIntel", { metaKey: true }, "⌘"],
+  ["Linux x86_64", { ctrlKey: true }, "Ctrl+"],
+])("on %s the shortcuts are the system's own", async (platform, held, sign) => {
   const system = vi.spyOn(navigator, "platform", "get");
   system.mockReturnValue(platform);
   onTestFinished(() => system.mockRestore());
   show(<App host={recordedHost(recorded)} />);
   await expect.element(repositories).toBeVisible();
-  await expect
-    .element(sidebar)
-    .toHaveAttribute("title", `Show or hide the sidebar (${label})`);
+  const titles = [
+    [sidebar, `Show or hide the sidebar (${sign}B)`],
+    [button("Search files"), `Search files (${sign}P)`],
+    [button("Search symbols"), `Search symbols (${sign}T)`],
+  ] as const;
+  for (const [control, title] of titles) {
+    await expect.element(control).toHaveAttribute("title", title);
+  }
   const press = (init: KeyboardEventInit) => {
     const event = new KeyboardEvent("keydown", { cancelable: true, ...init });
     dispatchEvent(event);
@@ -153,6 +158,13 @@ test.each([
   await expect.element(repositories).toBeVisible();
   expect(press({ ...b, ...held })).toBe(true);
   await expect.element(repositories).not.toBeInTheDocument();
+  for (const [keyCode, name] of [
+    [80, "Search files"],
+    [84, "Search symbols"],
+  ] as const) {
+    expect(press({ keyCode, ...held })).toBe(true);
+    await expect.element(page.getByRole("dialog", { name })).toBeVisible();
+  }
 });
 
 test("the keyboard goes from the sidebar to the tabs, and then to the page", async () => {
@@ -165,8 +177,10 @@ test("the keyboard goes from the sidebar to the tabs, and then to the page", asy
     page.getByRole("textbox", { name: "Source of api.py" }),
   ];
   sidebar.element().focus();
-  await userEvent.tab();
-  await expect.element(button("shared")).toHaveFocus();
+  for (const name of ["Search files", "Search symbols", "shared"]) {
+    await userEvent.tab();
+    await expect.element(button(name)).toHaveFocus();
+  }
   button("Workspace: Services").element().focus();
   for (const next of inOrder.slice(1)) {
     await userEvent.tab();
@@ -187,6 +201,23 @@ test("the open tabs are a region that a screen reader can jump to", async () => 
   await expect
     .element(region.getByRole("tablist", { name: "Open files" }))
     .toBeVisible();
+});
+
+test("the actions keep their place below the corner, beside the sidebar", async () => {
+  await showOpenFiles();
+  const actions = page.getByRole("region", { name: "Actions" });
+  const files = actions.getByRole("button", { name: "Search files" });
+  const symbols = actions.getByRole("button", { name: "Search symbols" });
+  const expectInPlace = () => {
+    expect(boxOf(actions)).toMatchObject({ left: 0, top: 40, right: 44 });
+    expect(boxOf(files)).toMatchObject({ left: 8, top: 50, width: 28 });
+    expect(boxOf(symbols)).toMatchObject({ left: 8, top: 81, height: 26 });
+  };
+  expectInPlace();
+  await sidebar.click();
+  await expect.element(repositories).not.toBeInTheDocument();
+  expectInPlace();
+  expect(boxOf(sidebar).right).toBeLessThanOrEqual(boxOf(tab("api.py")).left);
 });
 
 test("a sidebar that comes back is as it was left", async () => {

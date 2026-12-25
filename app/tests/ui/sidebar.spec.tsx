@@ -73,6 +73,8 @@ test("the main window can't create, link, locate or unlink", async () => {
     .map((each) => each.getAttribute("aria-label") ?? each.textContent);
   expect(names).toEqual([
     "Sidebar",
+    "Search files",
+    "Search symbols",
     "shared",
     "svc-live is missing: locate or unlink it",
     "Workspace: Services",
@@ -176,7 +178,7 @@ test("the switcher is used from the keyboard", async () => {
   await expect.element(item("Tools")).toHaveFocus();
   await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
   await expect.element(menu).not.toBeInTheDocument();
-  await expect.element(button("Sidebar")).toHaveFocus();
+  await expect.element(button("Search symbols")).toHaveFocus();
   expect(asked).toEqual([]);
 });
 

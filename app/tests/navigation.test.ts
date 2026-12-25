@@ -28,17 +28,26 @@ import {
   vi,
 } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
-import { desktopHandlers } from "../desktop/handlers.ts";
 import { watchRepository } from "../desktop/files/watch.ts";
+import { desktopHandlers } from "../desktop/handlers.ts";
 import { Settings } from "../desktop/settings.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
-import type { Found, Payload, Place, Reply, Result } from "../host/contract.ts";
+import type {
+  Found,
+  Params,
+  Payload,
+  Place,
+  Reply,
+  Result,
+} from "../host/contract.ts";
 import { tools } from "../scripts/tools.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { heardNames, inShort } from "./support/heard-names.ts";
 import { heardUsages, shortly } from "./support/heard-usages.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standInServer } from "./support/servers.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+import { untilTold } from "./support/until-told.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -83,6 +92,7 @@ async function write(path: string, text: string): Promise<void> {
 function handlersOf(store: WorkspaceStore) {
   let servers: Payload<"servers.changed"> = [];
   const heard = heardUsages();
+  const names = heardNames();
   const onClosed: (() => void)[] = [];
   const { handlers, stop } = desktopHandlers(
     store,
@@ -91,6 +101,7 @@ function handlersOf(store: WorkspaceStore) {
       send: (event, payload) => {
         if (event === "servers.changed") servers = payload as typeof servers;
         heard.hear(event, payload);
+        names.hear(event, payload);
       },
     }),
   );
@@ -100,6 +111,7 @@ function handlersOf(store: WorkspaceStore) {
     problem: () => servers[0]?.problem,
     servers: () => servers,
     heard,
+    names,
     stop,
     closeMain: () => {
       for (const tell of onClosed) tell();
@@ -164,6 +176,28 @@ async function placeOf(
   };
 }
 
+/** Searches by name, with no file open. */
+async function namedIn(
+  { ask, names }: ReturnType<typeof handlersOf>,
+  ids: Map<string, string>,
+  asked: Omit<Params<"names.search">, "search">,
+) {
+  const search = randomUUID();
+  const reply = await ask("names.search", { search, ...asked });
+  expect(reply).toEqual({ ok: true, value: undefined });
+  const { results, more, problems } = await names.ended(search);
+  const nameOf = (id: string) =>
+    basename([...ids].find(([, each]) => each === id)?.[0] as string);
+  return {
+    results: results.map((each) => inShort(each, nameOf)),
+    more,
+    problems: problems.map(({ repository, message }) => ({
+      name: nameOf(repository),
+      message,
+    })),
+  };
+}
+
 /** The app with these folders linked in one workspace, and trusted. */
 async function openApp(
   folders: string[],
@@ -207,6 +241,8 @@ async function openApp(
   return {
     ...app,
     at,
+    named: (what: "files" | "symbols", query: string) =>
+      namedIn(app, ids, { workspace, what, query }),
     usages: async (folder: string, path: string, text: string) =>
       usagesFrom(app, ids, await at(folder, path, text)),
     store,
@@ -340,15 +376,21 @@ test.each<[string, (app: App) => unknown]>([
   ],
   ["the main window closes", ({ closeMain }) => closeMain()],
   ["the app stops", ({ stop }) => stop()],
-])("usages are searched no further once %s", async (_, change) => {
+])("usages and names are searched no further once %s", async (_, change) => {
   const { base, tool } = fixture;
   const app = await openApp(
     [base, tool],
     true,
     await strangeIn(base, "exec sleep 600"),
   );
-  const { heard } = app;
+  const { heard, names } = app;
   const search = randomUUID();
+  const named = { search, workspace: app.workspace, query: "greet" };
+  await app.ask("names.search", { ...named, what: "symbols" });
+  const byName = () => names.of(search).at(-1)?.waiting;
+  await names.until(() => byName()?.length === 1);
+  expect(byName()).toEqual([app.idOf(base)]);
+  const toldOfNames = names.of(search).length;
   const place = await app.at(tool, "src/main.rs", "greet;");
   expect(await app.ask("usages.find", { search, place })).toMatchObject({
     ok: true,
@@ -368,6 +410,7 @@ test.each<[string, (app: App) => unknown]>([
       },
     }),
   ]);
+  expect(names.of(search)).toHaveLength(toldOfNames);
 });
 
 test("usages of a repository whose server fails are missed, and it is named", async () => {
@@ -649,6 +692,73 @@ test("usages in Rust's library name a repository whose toolchain hasn't its sour
     ],
     problems: [],
   });
+});
+
+test("F8 searches by name", async () => {
+  const { shared, svcLive, svcCopy, base, tool } = fixture;
+  const app = await openApp([shared, svcLive, svcCopy, base, tool]);
+  expect(app.servers()).toEqual([]);
+  expect(await app.named("files", "client.py")).toEqual({
+    results: ["shared src/shared/client.py"],
+    more: 0,
+    problems: [],
+  });
+  expect(app.servers()).toEqual([]);
+  const { results, ...rest } = await app.named("symbols", "Client");
+  expect(rest).toEqual({ more: 0, problems: [] });
+  expect(results[0]).toBe("class Client shared src/shared/client.py:0:6");
+  // Repositories with the same path are in the order of their made-up ids.
+  expect(results.slice(1, 3).toSorted()).toEqual([
+    "variable client svc-copy main.py:2:0",
+    "variable client svc-live main.py:3:0",
+  ]);
+  expect(results.slice(3)).toEqual([
+    "variable client shared src/shared/report.py:2:0",
+    "function default_client shared src/shared/client.py:7:4",
+  ]);
+  expect(await app.named("symbols", "greet")).toEqual({
+    results: [
+      "function greet base src/lib.rs:2:7",
+      "struct Greeting base src/lib.rs:0:11",
+    ],
+    more: 0,
+    problems: [],
+  });
+});
+
+test("symbols are found with what they are declared in", async () => {
+  const { shared, base } = fixture;
+  await write(
+    join(shared, "src/shared/box.py"),
+    "class Box:\n    def unpack(self): ...\n",
+  );
+  await write(
+    join(base, "src/lib.rs"),
+    "pub struct Case;\n\nimpl Case {\n    pub fn unpack(&self) {}\n}\n\npub const UNPACKED: u8 = 1;\n",
+  );
+  const app = await openApp([shared, base]);
+  const { results } = await app.named("symbols", "unpack");
+  expect(results).toEqual([
+    "function Case.unpack base src/lib.rs:3:11",
+    "method Box.unpack shared src/shared/box.py:1:8",
+    "constant UNPACKED base src/lib.rs:6:10",
+  ]);
+});
+
+test("a new file is found once its folder's change is told", async () => {
+  const { shared } = fixture;
+  const app = await openApp([shared]);
+  await app.ask("files.list", { repository: app.idOf(shared) });
+  const named = async () => (await app.named("files", "brand.py")).results;
+  expect(await named()).toEqual([]);
+  await untilTold(
+    () => write(join(shared, "brand.py"), ""),
+    (limit) =>
+      vi.waitFor(
+        async () => expect(await named()).toEqual(["shared brand.py"]),
+        limit,
+      ),
+  );
 });
 
 test("F8 shows the signature on hover", async () => {

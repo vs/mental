@@ -5,6 +5,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { z } from "zod";
+import { Failure } from "../desktop/failure.ts";
 import { connect } from "../desktop/servers/connection.ts";
 import { lackOf } from "../desktop/servers/failures.ts";
 import { type Launched, launchTy } from "../desktop/servers/launch.ts";
@@ -47,6 +48,7 @@ const endsTwice: ServerPlan[] = [
   { exitsAtStart: true },
 ];
 const works: ServerPlan = { answers: { [FIND]: ["found"] } };
+const refused = { category: "unavailable", message: "no server" } as const;
 const found = { ok: true, value: ["found"] };
 const fails = (message: string) => ({
   ok: false,
@@ -59,6 +61,7 @@ interface Options {
   launch?: (
     usual: () => Promise<Launched>,
     signal: AbortSignal,
+    linked: LinkedRepository,
   ) => Promise<Launched>;
 }
 
@@ -74,6 +77,7 @@ async function poolOf(
       () =>
         launchTy(server.program, join(fixture.root, "caches"), linked, signal),
       signal,
+      linked,
     );
   const pool = new ServerPool(
     { python: start, rust: start },
@@ -361,6 +365,48 @@ describe("the servers that nobody needs", () => {
     await asked;
     await answerOf(pool, at("next"), "python", b);
     expect(running(told)).toEqual(["kept", "rust", "next"]);
+  });
+});
+
+describe("those there is room to ask", () => {
+  const at = (id: string) => ({ ...repository(true), id });
+  const roomIn = (pool: ServerPool) =>
+    pool.withRoom("python", ["a", "b", "c", "d"].map(at)).map(({ id }) => id);
+
+  test("are the ones that run, and as many more as may", async () => {
+    const limits = { mostRunning: { python: 2, rust: 1 } };
+    const { pool } = await poolOf([works], { limits });
+    expect(roomIn(pool)).toEqual(["a", "b"]);
+    await answerOf(pool, at("d"), "python", find());
+    await answerOf(pool, at("rust"), "rust", find());
+    expect(roomIn(pool)).toEqual(["d", "a"]);
+    await answerOf(pool, at("c"), "python", find());
+    expect(roomIn(pool)).toEqual(["c", "d"]);
+    pool.keep([
+      { repository: "kept", language: "python" },
+      { repository: "c", language: "python" },
+      { repository: "d", language: "python" },
+    ]);
+    await answerOf(pool, at("kept"), "python", find());
+    expect(roomIn(pool)).toEqual(["c", "d"]);
+  });
+
+  test("are a ready one, one that starts, one that failed, then others", async () => {
+    const limits = { mostRunning: { python: 3, rust: 1 } };
+    const starting = Promise.withResolvers<never>();
+    const { pool } = await poolOf([works], {
+      limits,
+      launch: async (usual, _, { id }) => {
+        if (id === "a") throw new Failure(refused);
+        return id === "b" ? starting.promise : usual();
+      },
+    });
+    await answerOf(pool, at("a"), "python", find());
+    const waits = answerOf(pool, at("b"), "python", find());
+    await answerOf(pool, at("d"), "python", find());
+    expect(roomIn(pool)).toEqual(["d", "b", "a", "c"]);
+    starting.reject(new Failure(refused));
+    await waits;
   });
 });
 

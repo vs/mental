@@ -11,6 +11,7 @@ import {
   locations,
   readAnswer,
   serverStatus,
+  workspaceSymbols,
 } from "../desktop/servers/messages.ts";
 
 const METHOD = "workspace/symbol";
@@ -30,6 +31,50 @@ test.each([
   ["several", [one, one], [one, one]],
 ])("a declaration's answer can be %s", (_, answer, read) => {
   expect(readAnswer("ty", METHOD, locations, answer)).toEqual(read);
+});
+
+test("found symbols are a list, or none", () => {
+  const read = (answer: unknown) =>
+    readAnswer("ty", METHOD, workspaceSymbols, answer);
+  const bare = { name: "fetch", kind: 6, location: one };
+  const symbols = [bare, { ...bare, containerName: null }];
+  expect(read(symbols)).toEqual(symbols);
+  expect(read(null)).toEqual([]);
+  expect(() => read([{ ...bare, location: { uri: "file:///a.py" } }])).toThrow(
+    `ty answers ${METHOD} in a way`,
+  );
+});
+
+test("found symbols are read whole or refused, whatever a server gives", async () => {
+  const text = fc.string({ unit: "binary" });
+  const number = fc.oneof(fc.nat(), fc.integer(), fc.double(), fc.string());
+  const place = fc.record({ line: number, character: number });
+  const symbol = fc.record(
+    {
+      name: fc.oneof(text, fc.anything()),
+      kind: number,
+      containerName: fc.option(text),
+      location: fc.record({
+        uri: text,
+        range: fc.record({ start: place, end: place }),
+      }),
+    },
+    { requiredKeys: ["location"] },
+  );
+  await fc.assert(
+    fc.property(fc.oneof(fc.array(symbol), fc.anything()), (answer) => {
+      try {
+        const read = readAnswer("ty", METHOD, workspaceSymbols, answer);
+        expect(read).toEqual(answer ?? []);
+        for (const { name, kind } of read) {
+          expect(typeof name).toBe("string");
+          expect(Number.isInteger(kind)).toBe(true);
+        }
+      } catch (error) {
+        expect(error).toBeInstanceOf(Failure);
+      }
+    }),
+  );
 });
 
 test("symbols are a tree, or none", () => {

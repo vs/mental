@@ -137,6 +137,7 @@ test("a rust-analyzer that works starts with the app's own settings", async () =
     initializationOptions: {
       cargo: { buildScripts: { enable: false }, extraArgs: ["--locked"] },
       procMacro: { enable: false },
+      workspace: { symbol: { search: { kind: "all_symbols", limit: 10_000 } } },
     },
   });
   await vi.waitFor(async () =>

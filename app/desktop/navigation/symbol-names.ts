@@ -1,0 +1,175 @@
+import { realpath } from "node:fs/promises";
+import { relative } from "node:path";
+import { MOST_NAMES, type NamedPlace } from "../../host/contract.ts";
+import { isMissing } from "../failure.ts";
+import { IN_LIBRARIES } from "../libraries/python.ts";
+import { closestRepository } from "../links.ts";
+import {
+  type DocumentSymbol,
+  documentSymbols,
+  type WorkspaceSymbol,
+  workspaceSymbols,
+} from "../servers/messages.ts";
+import type { LinkedRepository } from "../trust.ts";
+import { filePathOf } from "./places.ts";
+import { rankSymbols } from "./search.ts";
+import type { Asking } from "./searching.ts";
+import { findDeclared } from "./symbols.ts";
+
+/** What one repository has for a query. */
+export interface Names {
+  /** Its best, and no more than one search shows. */
+  best: NamedPlace[];
+  count: number;
+}
+
+interface Where {
+  repository: LinkedRepository;
+  /** The repositories whose servers of this language are asked. */
+  asked: LinkedRepository[];
+  /** All of the workspace. */
+  around: LinkedRepository[];
+}
+
+/** The protocol's numbers for what ty and rust-analyzer find. */
+const KINDS = new Map([
+  [2, "module"],
+  [4, "crate"],
+  [5, "class"],
+  [6, "method"],
+  [7, "property"],
+  [8, "field"],
+  [9, "constructor"],
+  [10, "enum"],
+  [11, "trait"],
+  [12, "function"],
+  [13, "variable"],
+  [14, "constant"],
+  [22, "variant"],
+  [23, "struct"],
+  [26, "type"],
+]);
+
+/**
+ * The symbols that a repository's server finds, without those of a repository
+ * linked inside it, whose own server is asked. ty gives no container, and the
+ * start of the whole declaration instead of its name's: the file's tree has both.
+ */
+export async function symbolsIn(
+  { server, limitMs }: Asking,
+  where: Where,
+  query: string,
+): Promise<Names> {
+  const look = async (uri: string) => {
+    const file = await linkedFile(uri, where);
+    if (!file) return null;
+    const symbols = await server.ask({
+      method: "textDocument/documentSymbol",
+      params: { textDocument: { uri } },
+      answer: documentSymbols,
+      limitMs,
+    });
+    return { ...file, symbols };
+  };
+  const files = new Map<string, ReturnType<typeof look>>();
+  const named = async ({ uri, given }: Candidate) => {
+    const looked = files.get(uri) ?? look(uri);
+    files.set(uri, looked);
+    const file = await looked;
+    return file && declaredIn(file, given);
+  };
+
+  const found = await server.ask({
+    method: "workspace/symbol",
+    params: { query },
+    answer: workspaceSymbols,
+    limitMs,
+  });
+  const ranked = rankSymbols(candidatesOf(found, where));
+  const best = new Map<string, NamedPlace>();
+  let count = ranked.length;
+  for (let next = 0; next < ranked.length && best.size < MOST_NAMES; ) {
+    const some = ranked.slice(next, next + MOST_NAMES - best.size);
+    next += some.length;
+    const places = await Promise.all(some.map(named));
+    for (const each of places) {
+      const key = each && JSON.stringify(each.place);
+      if (key === null || best.has(key)) count -= 1;
+      else best.set(key, each as NamedPlace);
+    }
+  }
+  return { best: [...best.values()], count };
+}
+
+interface Candidate extends NamedPlace {
+  uri: string;
+  given: WorkspaceSymbol;
+}
+
+/** By their address alone: the disk is asked only about those that are shown. */
+function candidatesOf(
+  found: WorkspaceSymbol[],
+  { repository, asked }: Where,
+): Candidate[] {
+  const paths = new Map<string, string | null>();
+  const pathIn = (uri: string) => {
+    const path = filePathOf(uri);
+    const isOwn =
+      path !== undefined &&
+      !IN_LIBRARIES.test(path) &&
+      closestRepository(path, asked) === repository;
+    return isOwn ? relative(repository.path, path) : null;
+  };
+  return found.flatMap((given) => {
+    const { uri, range } = given.location;
+    const path = paths.has(uri) ? paths.get(uri) : pathIn(uri);
+    paths.set(uri, path ?? null);
+    if (!path) return [];
+    const { line, character } = range.start;
+    const place = { repository: repository.id, path, line, column: character };
+    return [{ place, symbol: symbolOf(given), uri, given }];
+  });
+}
+
+/** `null` for one that is gone, or that a link leads out of the repository. */
+async function linkedFile(uri: string, { repository, asked, around }: Where) {
+  const path = filePathOf(uri) as string;
+  const file = await realpath(path).catch((error: unknown) =>
+    isMissing(error) ? undefined : path,
+  );
+  if (file === undefined || closestRepository(file, asked) !== repository) {
+    return null;
+  }
+  const holder = closestRepository(file, around) as LinkedRepository;
+  return { repository: holder.id, path: relative(holder.path, file) };
+}
+
+function declaredIn(
+  {
+    symbols,
+    ...file
+  }: Pick<NamedPlace["place"], "repository" | "path"> & {
+    symbols: DocumentSymbol[];
+  },
+  given: WorkspaceSymbol,
+): NamedPlace {
+  const { start } = given.location.range;
+  const declared = findDeclared(symbols, given.name, start);
+  const { line, character } = declared?.position ?? start;
+  const symbol = symbolOf(given);
+  return {
+    place: { ...file, line, column: character },
+    symbol: {
+      ...symbol,
+      container: symbol.container ?? declared?.container ?? null,
+    },
+  };
+}
+
+function symbolOf({ name, kind, containerName }: WorkspaceSymbol) {
+  return {
+    name,
+    kind: KINDS.get(kind) ?? "symbol",
+    container: containerName ?? null,
+  };
+}

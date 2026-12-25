@@ -1,0 +1,365 @@
+import { Braces, FileSearch } from "lucide-react";
+import { type RefObject, useEffect, useMemo, useState } from "react";
+import type {
+  Host,
+  NamedPlace,
+  Params,
+  Payload,
+  Reply,
+  Repository,
+  Workspace,
+} from "../host/contract.ts";
+import { brokenOff } from "./answers.ts";
+import { IconButton } from "./icon-button.tsx";
+import { Picker, type PickerItem } from "./picker.tsx";
+import { Problem, RepositoryProblem } from "./problem.tsx";
+import { shortcutText, useShortcut } from "./shortcuts.ts";
+import { fileName, type Labels, labelsOf, tabId } from "./state/tabs.ts";
+import { counted, listed } from "./wording.ts";
+
+/** So that the letters of a word typed at once ask for one search. */
+const PAUSE_MS = 100;
+
+type What = Params<"names.search">["what"];
+
+const WORDS = {
+  files: { label: "Search files", one: "file", more: "files" },
+  symbols: { label: "Search symbols", one: "symbol", more: "symbols" },
+};
+
+/** What is searched by name, until the workspace is another one. */
+export function useNameSearch(workspace: Workspace | undefined) {
+  const [open, setOpen] = useState<{ what: What; workspace?: string }>();
+  if (open && open.workspace !== workspace?.id) setOpen(undefined);
+  return {
+    what: open?.what,
+    toggle: (what: What) =>
+      setOpen(
+        open?.what === what
+          ? undefined
+          : { what, ...(workspace && { workspace: workspace.id }) },
+      ),
+    close: () => setOpen(undefined),
+  };
+}
+
+/** The strip at the left of the window. */
+export function Actions({ onSearch }: { onSearch: (what: What) => void }) {
+  useShortcut("P", () => onSearch("files"));
+  useShortcut("T", () => onSearch("symbols"));
+  return (
+    <section className="actions" aria-label="Actions">
+      <IconButton
+        label={WORDS.files.label}
+        shortcut={shortcutText("P")}
+        onClick={() => onSearch("files")}
+      >
+        <FileSearch size={18} />
+      </IconButton>
+      <IconButton
+        label={WORDS.symbols.label}
+        shortcut={shortcutText("T")}
+        onClick={() => onSearch("symbols")}
+      >
+        <Braces size={18} />
+      </IconButton>
+    </section>
+  );
+}
+
+/** What a search has told so far, or the one before it had. */
+interface Heard {
+  query: string;
+  results: NamedPlace[];
+  more: number;
+  waiting: string[];
+  problems: Payload<"names.found">["problems"];
+  refusal?: string;
+  /** The attempt that ended last. */
+  over?: string;
+}
+
+const nothingHeard: Heard = {
+  query: "",
+  results: [],
+  more: 0,
+  waiting: [],
+  problems: [],
+};
+
+function heardOf(held: Heard, told: Payload<"names.found">, asked: Asked) {
+  const { waiting } = told;
+  const isOver = waiting.length === 0;
+  const { over, refusal: _, ...before } = held;
+  const isNews = isOver || told.results.length > 0 || held === nothingHeard;
+  if (!isNews) return { ...before, waiting };
+  const { results, more, problems } = told;
+  const { query, attempt } = asked;
+  const news = { query, results, more, waiting, problems };
+  return isOver ? { ...news, over: attempt } : news;
+}
+
+interface Asked {
+  query: string;
+  /** Another one asks again. */
+  attempt: string;
+}
+
+/** Asks for the newest query, unless there is no workspace to ask about. */
+function useHeard(
+  host: Host,
+  what: What,
+  workspace: string | undefined,
+  { query, attempt }: Asked,
+): Heard {
+  const [heard, setHeard] = useState(nothingHeard);
+  useEffect(() => {
+    if (!workspace) {
+      setHeard(nothingHeard);
+      return;
+    }
+    let end = () => {};
+    const typing = setTimeout(() => {
+      end = searchNames(host, { workspace, what, query }, (told) =>
+        setHeard((held) =>
+          typeof told === "string"
+            ? { ...nothingHeard, query, refusal: told, over: attempt }
+            : heardOf(held, told, { query, attempt }),
+        ),
+      );
+    }, PAUSE_MS);
+    return () => {
+      clearTimeout(typing);
+      end();
+    };
+  }, [host, what, workspace, query, attempt]);
+  return heard;
+}
+
+/** Hears what is found, or why the search was refused. The result ends it. */
+function searchNames(
+  host: Host,
+  asked: Omit<Params<"names.search">, "search">,
+  hear: (told: Payload<"names.found"> | string) => void,
+): () => void {
+  const search = crypto.randomUUID();
+  let isOver = false;
+  const stop = host.on("names.found", (told) => {
+    if (told.search === search) hear(told);
+  });
+  host
+    .request("names.search", { search, ...asked })
+    .catch(brokenOff)
+    .then((reply) => {
+      if (!isOver && !reply.ok) hear(reply.error.message);
+    });
+  return () => {
+    isOver = true;
+    stop();
+    host.request("names.cancel", { search }).catch(brokenOff);
+  };
+}
+
+/** The query, and what is known of it in the repositories still linked. */
+function useNames(host: Host, what: What, workspace: Workspace | undefined) {
+  const [query, setQuery] = useState("");
+  const [again, setAgain] = useState(0);
+  const repositories = workspace?.repositories ?? [];
+  // Another trust or folder can find what was missed before.
+  const attempt = JSON.stringify([again, query, repositories]);
+  const isAsked =
+    repositories.length > 0 && (what === "files" || query.trim() !== "");
+  const asked = isAsked ? workspace?.id : undefined;
+  const heard = useHeard(host, what, asked, { query, attempt });
+  const labels = useMemo(
+    () => labelsOf(workspace?.repositories ?? []),
+    [workspace],
+  );
+  const results = useMemo(
+    () => heard.results.filter(({ place }) => labels.has(place.repository)),
+    [heard.results, labels],
+  );
+  return {
+    query,
+    setQuery,
+    askAgain: () => setAgain(again + 1),
+    isBusy: isAsked && heard.over !== attempt,
+    status: isAsked
+      ? statusOf(WORDS[what], heard, {
+          names: heard.waiting.flatMap((id) => labels.get(id) ?? []),
+          count: heard.query === query ? results.length : 0,
+          isOver: heard.over === attempt,
+        })
+      : whyNotAsked(workspace),
+    heard,
+    results,
+    labels,
+  };
+}
+
+/** Finds files or symbols by name, in all repositories of the workspace. */
+export function NameSearch(props: {
+  host: Host;
+  what: What;
+  workspace: Workspace | undefined;
+  onOpen: (found: NamedPlace) => void;
+  onTrust: (repository: Repository) => Promise<Reply<unknown> | undefined>;
+  onManage: () => void;
+  onClose: () => void;
+  focusAfterwards: RefObject<HTMLElement | null>[];
+}) {
+  const { what, workspace, onOpen, onClose } = props;
+  const names = useNames(props.host, what, workspace);
+  const { heard, results, labels, isBusy } = names;
+  const items = useMemo(
+    () => results.map((found) => itemOf(found, labels)),
+    [results, labels],
+  );
+  const open = (key: string) =>
+    onOpen(results.find((each) => keyOf(each) === key) as NamedPlace);
+
+  function manage() {
+    onClose();
+    props.onManage();
+  }
+
+  return (
+    <Picker
+      label={WORDS[what].label}
+      placeholder={`Search ${what} by name`}
+      query={names.query}
+      onQuery={names.setQuery}
+      found={{ query: heard.query, items }}
+      isBusy={isBusy}
+      status={names.status}
+      onChoose={open}
+      onClose={onClose}
+      focusAfterwards={props.focusAfterwards}
+    >
+      {!workspace?.repositories.length && (
+        <button type="button" onClick={manage}>
+          Manage workspaces…
+        </button>
+      )}
+      <Missed
+        heard={heard}
+        isBusy={isBusy}
+        repositories={workspace?.repositories ?? []}
+        labels={labels}
+        onTrust={props.onTrust}
+        onAgain={names.askAgain}
+      />
+    </Picker>
+  );
+}
+
+function statusOf(
+  { one, more }: (typeof WORDS)[What],
+  heard: Heard,
+  now: { names: string[]; count: number; isOver: boolean },
+): string {
+  const { names, count, isOver } = now;
+  if (heard.refusal) return "";
+  if (isOver && count === 0) return `No ${more} found.`;
+  const all = counted(count + heard.more, one, more);
+  const found =
+    heard.more > 0
+      ? `The best ${count} of ${all}. Type more of the name to see others.`
+      : `${all}.`;
+  return [
+    ...(count > 0 ? [found] : []),
+    ...(names.length > 0 ? [`Still searching ${listed(names)}…`] : []),
+  ].join(" ");
+}
+
+function whyNotAsked(workspace: Workspace | undefined): string {
+  if (!workspace) return "No workspace is open, so there is nothing to search.";
+  return workspace.repositories.length > 0
+    ? "Type a part of a symbol's name."
+    : "No folder is linked, so there is nothing to search.";
+}
+
+/** Why names can be missing, and what the user can do about it. */
+function Missed(props: {
+  heard: Heard;
+  isBusy: boolean;
+  repositories: Repository[];
+  labels: Labels;
+  onTrust: (repository: Repository) => Promise<Reply<unknown> | undefined>;
+  onAgain: () => void;
+}) {
+  const { heard, repositories, labels, onTrust } = props;
+  const { refusal, problems } = heard;
+  const [distrust, setDistrust] = useState<string>();
+  const linked = repositories.flatMap((repository) =>
+    problems
+      .filter((problem) => problem.repository === repository.id)
+      .map((problem) => ({ ...problem, repository })),
+  );
+
+  async function trust(repository: Repository) {
+    const reply = await onTrust(repository);
+    setDistrust(reply?.ok === false ? reply.error.message : undefined);
+  }
+
+  return (
+    <>
+      {refusal && <Problem message={refusal} />}
+      {distrust && <Problem message={distrust} />}
+      {linked.map(({ repository, message, command, asksTrust }) => {
+        const name = labels.get(repository.id);
+        const button = {
+          label: `Trust ${name}`,
+          onClick: () => trust(repository),
+        };
+        return (
+          <RepositoryProblem
+            key={`${repository.id} ${message}`}
+            name={name}
+            message={message}
+            command={command}
+            buttons={asksTrust ? [button] : []}
+          />
+        );
+      })}
+      {!props.isBusy && (refusal || linked.length > 0) && (
+        <button type="button" onClick={props.onAgain}>
+          Search again
+        </button>
+      )}
+    </>
+  );
+}
+
+const keyOf = ({ place }: NamedPlace) =>
+  `${tabId(place)}:${place.line}:${place.column}`;
+
+function itemOf(found: NamedPlace, labels: Labels): PickerItem {
+  const { place, symbol } = found;
+  const { path } = place;
+  const line = place.line + 1;
+  const repository = labels.get(place.repository);
+  const name = symbol?.name ?? fileName(path);
+  const container = symbol?.container;
+  const kind =
+    symbol && (container ? `${symbol.kind} in ${container}` : symbol.kind);
+  const spoken = symbol
+    ? [name, kind, repository, `${path} line ${line}`]
+    : [name, repository, path];
+  return {
+    key: keyOf(found),
+    spoken: spoken.join(", "),
+    shown: (
+      <>
+        <span>
+          {name}
+          {kind && <small>{kind}</small>}
+        </span>
+        <small>{repository}</small>
+        <small className="path-end">
+          <bdi dir="ltr">{symbol ? `${path}:${line}` : path}</bdi>
+        </small>
+      </>
+    ),
+  };
+}

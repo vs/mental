@@ -6,10 +6,17 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Host, Place, Repository, Workspace } from "../host/contract.ts";
+import type {
+  Host,
+  Place,
+  Reply,
+  Repository,
+  Workspace,
+} from "../host/contract.ts";
 import { useJumps } from "./jumps.ts";
 import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
+import { Actions, NameSearch, useNameSearch } from "./name-search.tsx";
 import { useOpenFiles } from "./open-files.ts";
 import { Servers, useServers } from "./servers.tsx";
 import { Sidebar } from "./sidebar.tsx";
@@ -23,13 +30,12 @@ export function App({ host }: { host: Host }) {
   const { listed, found, open, problems, busy, ask, retry, list } =
     useWorkspaces(host);
   const sidebar = useSidebar();
-  const repositories = useRef<HTMLUListElement>(null);
-  const besidePage = [repositories, sidebar.toggleButton];
-  useRestoreLostFocusAfter(busy, ...besidePage);
+  useRestoreLostFocusAfter(busy, ...sidebar.besidePage);
   const workspace = found.find(({ id }) => id === open);
   const files = useOpenFiles(host, workspace, list);
   const links = useLinks(host, workspace);
   const servers = useServers(host, workspace, files.tabs.tabs);
+  const search = useNameSearch(workspace);
   const manage = () => ask("workspace.manage", {});
   const trust = ({ id, path }: Repository) =>
     ask("workspace.trust", { repository: id, path });
@@ -37,12 +43,13 @@ export function App({ host }: { host: Host }) {
   return (
     <div className="app" aria-busy={busy}>
       <WindowCorner sidebar={workspace && sidebar} />
+      <Actions onSearch={search.toggle} />
       {workspace && (
         <Activity mode={sidebar.shown ? "visible" : "hidden"}>
           <Sidebar
             ref={sidebar.whole}
             shown={workspace}
-            repositoriesRef={repositories}
+            repositoriesRef={sidebar.repositories}
             files={files}
             links={links}
             onTrust={trust}
@@ -61,13 +68,14 @@ export function App({ host }: { host: Host }) {
       <TabRow
         files={files}
         repositories={workspace?.repositories}
-        focusAfterLast={besidePage}
+        focusAfterLast={sidebar.besidePage}
       />
       <Page
         host={host}
         workspace={workspace}
         files={files}
         servers={servers}
+        search={search}
         isListed={listed}
         onTrust={trust}
         onManage={manage}
@@ -77,7 +85,7 @@ export function App({ host }: { host: Host }) {
       <Servers
         servers={servers}
         repositories={workspace?.repositories ?? []}
-        focusAfterLast={besidePage}
+        focusAfterLast={sidebar.besidePage}
       />
     </div>
   );
@@ -86,6 +94,7 @@ export function App({ host }: { host: Host }) {
 function useSidebar() {
   const [shown, setShown] = useState(true);
   const whole = useRef<HTMLElement>(null);
+  const repositories = useRef<HTMLUListElement>(null);
   const toggleButton = useRef<HTMLButtonElement>(null);
 
   function toggle() {
@@ -95,7 +104,15 @@ function useSidebar() {
     setShown(!shown);
   }
 
-  return { shown, whole, toggleButton, toggle };
+  return {
+    shown,
+    whole,
+    repositories,
+    toggleButton,
+    /** What takes the focus when what had it is gone. */
+    besidePage: [repositories, toggleButton],
+    toggle,
+  };
 }
 
 /** Where the window's own buttons are, in place of a title bar. */
@@ -136,10 +153,13 @@ function TabRow({
 function Page({
   host,
   isListed,
+  search,
   children,
   ...page
 }: Omit<ComponentProps<typeof OpenPage>, "jumps" | "onUsages" | "textRef"> & {
   host: Host;
+  search: ReturnType<typeof useNameSearch>;
+  onTrust: (repository: Repository) => Promise<Reply<unknown> | undefined>;
   isListed: boolean;
   /** Above what is open. */
   children: ReactNode;
@@ -151,7 +171,7 @@ function Page({
   const main = useRef<HTMLElement>(null);
   const { asked } = usages;
 
-  function openUsage(place: Place) {
+  function open(place: Place) {
     // The source takes the focus from what is around it.
     main.current?.focus();
     jumps.goTo({
@@ -181,9 +201,25 @@ function Page({
           asked={asked}
           heard={usages.heard}
           repositories={workspace.repositories}
-          onOpen={openUsage}
+          onOpen={open}
           onAgain={usages.again}
           onClose={usages.close}
+          focusAfterwards={[source, main]}
+        />
+      )}
+      {search.what && (
+        <NameSearch
+          key={search.what}
+          host={host}
+          what={search.what}
+          workspace={workspace}
+          onOpen={({ place, symbol }) => {
+            search.close();
+            open(symbol ? place : files.spotOf(place).place);
+          }}
+          onTrust={page.onTrust}
+          onManage={page.onManage}
+          onClose={search.close}
           focusAfterwards={[source, main]}
         />
       )}

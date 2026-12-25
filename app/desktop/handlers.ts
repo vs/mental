@@ -15,7 +15,9 @@ import { librariesOf } from "./libraries/index.ts";
 import { answerWithin, diskIsSlow } from "./limit.ts";
 import type { Navigation } from "./navigation/asked.ts";
 import { declarationsAt } from "./navigation/declaration.ts";
+import { FileNames } from "./navigation/file-names.ts";
 import { signatureAt } from "./navigation/hover.ts";
+import { NameSearches } from "./navigation/name-searches.ts";
 import { UsageSearches } from "./navigation/usage-searches.ts";
 import { endProgramsOf } from "./programs.ts";
 import { readableFile } from "./readable.ts";
@@ -71,12 +73,11 @@ export function desktopHandlers(
   const settings = new Settings(store.dataFolder);
   const caches = join(store.dataFolder, "cache");
   const servers = serversFor(windows, settings, caches);
-  const followed = new Followed(windows, servers);
+  const fileNames = new FileNames((repository) => followed.has(repository));
+  const followed = new Followed(windows, servers, fileNames);
   const navigation = { store, servers, caches, diskMs: limitMs };
-  const usages = new UsageSearches(navigation, (event, payload) =>
-    windows.send(event, payload),
-  );
-  windows.onMainClosed(() => usages.stop());
+  const searches = searchesFor(windows, navigation, fileNames);
+  windows.onMainClosed(searches.stop);
 
   const linked = (repository: string) =>
     store.withRepository(repository, (found) => found);
@@ -94,7 +95,7 @@ export function desktopHandlers(
     ...workspaceHandlers(
       store,
       windows,
-      { followed, servers, usages },
+      { followed, servers, searches },
       limitMs,
     ),
     ...serverHandlers(store, windows, { servers, settings }, limitMs),
@@ -104,7 +105,7 @@ export function desktopHandlers(
       answerWithin(limitMs, diskIsSlow, async () =>
         readSource(await readableFile(await linked(repository), path, caches)),
       ),
-    ...nameHandlers(navigation, usages),
+    ...nameHandlers(navigation, searches),
     "libraries.list": ({ repository }) =>
       answerWithin(limitMs, librariesAreSlow, async (signal) =>
         librariesOf(await linked(repository), signal),
@@ -118,29 +119,52 @@ export function desktopHandlers(
     handlers,
     showFirst: () => openFirst(store, windows, startLimitMs),
     stop: () => {
-      usages.stop();
+      searches.stop();
       followed.stopAll();
       servers.stopAll();
     },
   };
 }
 
-/** For what is asked about a name in the source. */
+/** The searches that go on for the open workspace, which `stop` ends. */
+type Searches = ReturnType<typeof searchesFor>;
+
+function searchesFor(
+  windows: Windows,
+  navigation: Navigation,
+  fileNames: FileNames,
+) {
+  const tell = <E extends EventName>(event: E, payload: Payload<E>) =>
+    windows.send(event, payload);
+  const usages = new UsageSearches(navigation, tell);
+  const names = new NameSearches(navigation, fileNames, tell);
+  const stop = () => {
+    usages.stop();
+    names.stop();
+  };
+  return { usages, names, stop };
+}
+
+/** For what is asked about a name in the source, or by a part of one. */
 function nameHandlers(
   navigation: Navigation,
-  usages: UsageSearches,
+  { usages, names }: Searches,
 ): Pick<
   Handlers,
   | "navigation.declaration"
   | "navigation.hover"
   | "usages.find"
   | "usages.cancel"
+  | "names.search"
+  | "names.cancel"
 > {
   return {
     "navigation.declaration": (place) => declarationsAt(navigation, place),
     "navigation.hover": (place) => signatureAt(navigation, place),
     "usages.find": (asked) => usages.find(asked),
     "usages.cancel": async ({ search }) => usages.cancel(search),
+    "names.search": (asked) => names.search(asked),
+    "names.cancel": async ({ search }) => names.cancel(search),
   };
 }
 
@@ -208,7 +232,7 @@ function serversFor(
 interface Running {
   followed: Followed;
   servers: ServerPool;
-  usages: UsageSearches;
+  searches: Searches;
 }
 
 /**
@@ -217,14 +241,14 @@ interface Running {
  */
 function changeTeller(
   windows: Windows,
-  { followed, servers, usages }: Running,
+  { followed, servers, searches }: Running,
 ) {
   function changed({
     unlinked = [],
     located = [],
   }: Partial<Payload<"workspace.changed">> = {}): void {
     const gone = [...unlinked, ...located];
-    if (gone.length > 0) usages.stop();
+    if (gone.length > 0) searches.stop();
     for (const repository of gone) {
       followed.stop(repository);
       servers.forget(repository);
@@ -241,7 +265,7 @@ function changeTeller(
 
   /** What is searched for belongs to the workspace that was open. */
   function opening(change: Promise<void>): Promise<void> {
-    usages.stop();
+    searches.stop();
     return changedBy(change);
   }
 
@@ -383,15 +407,21 @@ async function problemOf(
 class Followed {
   readonly #windows: Windows;
   readonly #servers: ServerPool;
+  readonly #fileNames: FileNames;
   readonly #watchers = new Map<string, () => void>();
   readonly #opened = new Set<string>();
   /** Why the system ended a watch that no search for links starts again. */
   readonly #failed = new Map<string, Failure>();
   #linksOf: string | undefined;
 
-  constructor(windows: Windows, servers: ServerPool) {
+  constructor(windows: Windows, servers: ServerPool, fileNames: FileNames) {
     this.#windows = windows;
     this.#servers = servers;
+    this.#fileNames = fileNames;
+  }
+
+  has(repository: string): boolean {
+    return this.#watchers.has(repository);
   }
 
   open(repository: Repository): void {
@@ -422,6 +452,7 @@ class Followed {
     const stop = watchRepository(
       path,
       (paths) => {
+        this.#fileNames.forget(id);
         this.#windows.send("files.changed", { repository: id, paths });
         this.#servers.tellChanged(path, paths);
       },
@@ -433,6 +464,7 @@ class Followed {
   /** The files of one never opened aren't shown, so only its links change. */
   #end(repository: string, failure: Failure): void {
     const { category, message } = failure;
+    this.#fileNames.forget(repository);
     if (category !== "not-found") this.#failed.set(repository, failure);
     const wasOpened = this.#opened.delete(repository);
     this.#watchers.delete(repository);
@@ -445,6 +477,7 @@ class Followed {
   }
 
   stop(repository: string): void {
+    this.#fileNames.forget(repository);
     this.#watchers.get(repository)?.();
     this.#watchers.delete(repository);
     this.#opened.delete(repository);

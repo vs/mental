@@ -91,6 +91,9 @@ test("both hosts keep the contract", async () => {
       omitsUses: false,
     });
     await ask("usages.cancel", { search });
+    const named = { search, workspace: workspace.id, query: "Client" };
+    await ask("names.search", { ...named, what: "symbols" });
+    await ask("names.cancel", { search });
     await ask("libraries.list", { repository });
     await ask("links.list", { workspace: workspace.id });
     await ask("workspace.trust", { repository, path: String(located?.path) });

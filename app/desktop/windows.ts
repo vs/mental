@@ -35,6 +35,8 @@ const pages: Record<
       "navigation.hover",
       "usages.find",
       "usages.cancel",
+      "names.search",
+      "names.cancel",
       "libraries.list",
       "links.list",
       "servers.keep",

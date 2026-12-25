@@ -2,6 +2,7 @@ import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import {
   findByNamePath,
+  findDeclared,
   hasNameAtStart,
   isInFunction,
   isInText,
@@ -27,6 +28,11 @@ const symbol = (
   ...(children && { children }),
 });
 
+const over = (from: number, to: number) => ({
+  start: { line: from, character: 0 },
+  end: { line: to, character: 0 },
+});
+
 const tree = [
   symbol("Client", 0, [
     symbol("fetch", 1, [symbol("retry", 2)]),
@@ -35,6 +41,37 @@ const tree = [
   symbol("fetch", 9),
   symbol("Client", 12, [symbol("close", 13)]),
 ];
+
+test.each([
+  ["Client", [0, 0], 0, null],
+  ["Client", [2, 0], 0, null],
+  ["fetch", [1, 0], 1, "Client"],
+  ["retry", [3, 0], 2, "fetch"],
+  ["fetch", [5, 4], 5, null],
+  ["fetch", [9, 0], 9, null],
+  ["close", [14, 0], 13, "Client"],
+] as const)(
+  "%s around %j is named on line %i, in %s",
+  (name, at, named, container) => {
+    const [line, character] = at;
+    const nested = [
+      { ...symbol("Client", 0, tree[0]?.children), range: over(0, 4) },
+      symbol("fetch", 5),
+      ...tree.slice(1),
+    ];
+    expect(findDeclared(nested, name, { line, character })).toEqual({
+      position: { line: named, character: 4 },
+      container,
+    });
+  },
+);
+
+test.each([
+  ["Client", 30],
+  ["close", 0],
+])("%s isn't declared around line %i", (name, line) => {
+  expect(findDeclared(tree, name, { line, character: 0 })).toBeNull();
+});
 
 test.each([
   [0, 4, ["Client"]],

@@ -107,6 +107,8 @@ export const recorded: Answers = {
     value: { searching: [shared.id], problems: [], omitsUses: false },
   }),
   "usages.cancel": () => ({ ok: true, value: undefined }),
+  "names.search": () => ({ ok: true, value: undefined }),
+  "names.cancel": () => ({ ok: true, value: undefined }),
   "libraries.list": () => ({
     ok: true,
     value: {

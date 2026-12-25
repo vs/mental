@@ -148,6 +148,8 @@ test("a tab stays narrow when only two long folders tell it apart", async () => 
 });
 
 test("the tab shown is in sight, with the button that closes it", async () => {
+  await page.viewport(600, 800);
+  onTestFinished(() => page.viewport(1280, 800));
   const disk = Object.fromEntries(
     Array.from({ length: 15 }, (_, index) => [`module_${index + 10}.py`, ""]),
   );

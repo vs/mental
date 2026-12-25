@@ -27,6 +27,28 @@ export function findByNamePath(
   return null;
 }
 
+/**
+ * Where the name of the innermost symbol around a position is, among those of
+ * this name, and the name of the symbol it is declared in.
+ */
+export function findDeclared(
+  symbols: DocumentSymbol[],
+  name: string,
+  position: Position,
+  container: string | null = null,
+): { position: Position; container: string | null } | null {
+  for (const symbol of symbols) {
+    if (!holds(symbol.range, position)) continue;
+    const { children = [], selectionRange } = symbol;
+    const below = findDeclared(children, name, position, symbol.name);
+    if (below) return below;
+    if (symbol.name === name) {
+      return { position: selectionRange.start, container };
+    }
+  }
+  return null;
+}
+
 /** The protocol's numbers for a method, a constructor and a function. */
 const FUNCTIONS = [6, 9, 12];
 

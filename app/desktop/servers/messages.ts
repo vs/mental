@@ -56,6 +56,19 @@ export const documentSymbols = z
   .nullable()
   .transform((symbols) => symbols ?? []);
 
+const workspaceSymbol = z.object({
+  name: z.string(),
+  kind: z.int(),
+  containerName: z.string().nullish(),
+  location: z.object({ uri: z.string(), range }),
+});
+
+/** What a server finds for a part of a name. */
+export const workspaceSymbols = z
+  .array(workspaceSymbol)
+  .nullable()
+  .transform((symbols) => symbols ?? []);
+
 const said = z.union([
   z.string(),
   z.object({ value: z.string() }).transform(({ value }) => value),
@@ -73,6 +86,7 @@ export const hover = z
 export type Location = z.infer<typeof locations>[number];
 export type Position = z.infer<typeof position>;
 export type Range = z.infer<typeof range>;
+export type WorkspaceSymbol = z.infer<typeof workspaceSymbol>;
 export type DocumentSymbol = z.infer<typeof documentSymbol>;
 
 /** Throws a failure that names the method, for an answer of another shape. */

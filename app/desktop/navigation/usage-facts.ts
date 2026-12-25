@@ -132,7 +132,8 @@ async function copiesIn(repositories: LinkedRepository[], lookup: Lookup) {
   return { installed, problems };
 }
 
-function refusalOf(
+/** Why its server of a language can't be asked. */
+export function refusalOf(
   repository: LinkedRepository,
   language: Language,
 ): Failure | null {

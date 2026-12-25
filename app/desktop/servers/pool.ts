@@ -101,6 +101,22 @@ export class ServerPool {
   }
 
   /**
+   * Those that can be asked now without ending another's server: the ones that
+   * run, a ready one first, and as many more as there is room for.
+   */
+  withRoom<T extends Pick<LinkedRepository, "id">>(
+    language: Language,
+    repositories: T[],
+  ): T[] {
+    const stateOf = ({ id: repository }: T) =>
+      this.#seats.get(keyOf({ repository, language }))?.state ?? "stopped";
+    const by = Object.groupBy(repositories, stateOf);
+    const { ready = [], loading = [], failed = [], stopped = [] } = by;
+    const starting = stopped.slice(0, Math.max(0, this.#roomFor(language)));
+    return [...ready, ...loading, ...failed, ...starting];
+  }
+
+  /**
    * Tells the servers that run, of any repository, what changed in a folder:
    * they don't notice it, or late. One that ends before it is told needs
    * nothing, since the next reads everything anew.
@@ -197,12 +213,22 @@ export class ServerPool {
     return seat.waiting > 0 || this.#kept.has(keyOf(seat));
   }
 
-  #makeRoom(language: Language): void {
-    const running = [...this.#seats.values()].filter(
+  #runningOf(language: Language): Seat[] {
+    return [...this.#seats.values()].filter(
       (seat) => seat.server && seat.language === language,
     );
-    const tooMany = running.length + 1 - this.#limits.mostRunning[language];
-    const unneeded = running
+  }
+
+  /** Below 0 while more run than there is room for. */
+  #roomFor(language: Language): number {
+    return (
+      this.#limits.mostRunning[language] - this.#runningOf(language).length
+    );
+  }
+
+  #makeRoom(language: Language): void {
+    const tooMany = 1 - this.#roomFor(language);
+    const unneeded = this.#runningOf(language)
       .filter((seat) => !this.#isNeeded(seat))
       .sort((one, other) => one.idleSince - other.idleSince);
     for (const { server } of unneeded.slice(0, Math.max(0, tooMany))) {

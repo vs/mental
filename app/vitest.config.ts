@@ -26,6 +26,8 @@ export default defineConfig({
             enabled: true,
             headless: true,
             screenshotFailures: false,
+            // The size of the app's main window.
+            viewport: { width: 1280, height: 800 },
             provider: playwright(),
             instances: [{ browser: "chromium" }],
           },

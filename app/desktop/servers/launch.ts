@@ -77,6 +77,9 @@ const RUNS_NO_CODE = {
   procMacro: { enable: false },
 };
 
+/** One letter finds about as many in the largest repositories. */
+const MOST_SYMBOLS = 10_000;
+
 /** Cargo has to know the repository first: its words name what is missing. */
 export async function launchRustAnalyzer(
   picked: string | null,
@@ -103,6 +106,10 @@ export async function launchRustAnalyzer(
       diagnostics: { enable: false },
       // Ready then means that the first answer doesn't wait for the libraries.
       cachePriming: { enable: true },
+      // It finds only types without this, and no more than 128 of them.
+      workspace: {
+        symbol: { search: { kind: "all_symbols", limit: MOST_SYMBOLS } },
+      },
     },
     capabilities: {
       ...SHOWS_TREES,

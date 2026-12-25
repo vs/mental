@@ -675,6 +675,8 @@ const ofMain = [
   "navigation.hover",
   "libraries.list",
   "links.list",
+  "names.cancel",
+  "names.search",
   "servers.keep",
   "servers.pick",
   "servers.restart",

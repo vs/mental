@@ -1,0 +1,245 @@
+import { setTimeout as pause } from "node:timers/promises";
+import {
+  type EventName,
+  type Language,
+  MOST_NAMES,
+  type NamedPlace,
+  type Params,
+  type Payload,
+} from "../../host/contract.ts";
+import { Failure } from "../failure.ts";
+import { answerWithin, diskIsSlow } from "../limit.ts";
+import type { LinkedRepository } from "../trust.ts";
+import { requirePresent } from "../workspaces.ts";
+import { DISK_MS, type Navigation } from "./asked.ts";
+import { type FileNames, ownFiles } from "./file-names.ts";
+import { rankFiles, rankSymbols } from "./search.ts";
+import {
+  AT_ONCE,
+  askIn,
+  NewestSearch,
+  whyNot,
+  workThrough,
+} from "./searching.ts";
+import { type Names, symbolsIn } from "./symbol-names.ts";
+import { refusalOf } from "./usage-facts.ts";
+
+type Told = Payload<"names.found">;
+type Tell = (event: Extract<EventName, "names.found">, payload: Told) => void;
+
+interface NameLimits {
+  /** How long a server that is ready has. */
+  answerMs: number;
+  /** How long the user pauses before a server is ended to start another. */
+  pauseMs: number;
+}
+
+const LIMITS: NameLimits = { answerMs: 10_000, pauseMs: 1_000 };
+
+/** Letters that rust-analyzer takes for a wish, or that are in no name. */
+const NOT_IN_NAMES = /[\s#*]/gu;
+
+/** More at once make Git's lists no faster. */
+const LISTS_AT_ONCE = 4;
+
+/** The app's one search by name: the next one ends it, as `cancel` does. */
+export class NameSearches {
+  readonly #app: Navigation;
+  readonly #files: FileNames;
+  readonly #tell: Tell;
+  readonly #limits: NameLimits;
+  readonly #newest = new NewestSearch(over);
+
+  constructor(
+    app: Navigation,
+    files: FileNames,
+    tell: Tell,
+    limits: Partial<NameLimits> = {},
+  ) {
+    this.#app = app;
+    this.#files = files;
+    this.#tell = tell;
+    this.#limits = { ...LIMITS, ...limits };
+  }
+
+  /** Settles once it is known where to look. */
+  async search(asked: Params<"names.search">): Promise<void> {
+    const signal = this.#newest.begin(asked.search);
+    const { store, diskMs = DISK_MS } = this.#app;
+    const around = await answerWithin(diskMs, diskIsSlow, () =>
+      store.repositoriesOf(asked.workspace),
+    );
+    signal.throwIfAborted();
+    if (asked.what === "files") this.#searchFiles(asked, around, signal);
+    else this.#searchSymbols(asked, around, signal);
+  }
+
+  cancel(search: string): void {
+    this.#newest.cancel(search);
+  }
+
+  /** The page asks again if it still shows a search. */
+  stop(): void {
+    this.#newest.end();
+  }
+
+  #searchFiles(
+    { search, query }: Params<"names.search">,
+    around: LinkedRepository[],
+    signal: AbortSignal,
+  ): void {
+    const rank = (files: NamedPlace[]) =>
+      rankFiles(
+        query,
+        files.map(({ place }) => place),
+      ).map(asFile);
+    const found = new FoundNames(search, rank, this.#tell, signal);
+    const { diskMs = DISK_MS } = this.#app;
+    const look = async (repository: LinkedRepository): Promise<Names> => {
+      requirePresent(repository);
+      const listed = await answerWithin(diskMs, diskIsSlow, () =>
+        this.#files.of(repository),
+      );
+      signal.throwIfAborted();
+      const files = ownFiles(listed, repository, around).map((path) => ({
+        repository: repository.id,
+        path,
+      }));
+      const ranked = rankFiles(query, files);
+      const best = ranked
+        .slice(0, MOST_NAMES)
+        .map((file) => asFile({ ...file, line: 0, column: 0 }));
+      return { best, count: ranked.length };
+    };
+    found.waitFor(around);
+    found.tell();
+    void workThrough(around, LISTS_AT_ONCE, signal, (each) =>
+      found.take(each, () => look(each)),
+    );
+  }
+
+  #searchSymbols(
+    { search, query }: Params<"names.search">,
+    around: LinkedRepository[],
+    signal: AbortSignal,
+  ): void {
+    const letters = query.replaceAll(NOT_IN_NAMES, "");
+    const found = new FoundNames(search, rankSymbols, this.#tell, signal);
+    const refused = new Set<LinkedRepository>();
+    for (const repository of around) {
+      const refusal = refusalOf(repository, "rust");
+      if (!refusal) continue;
+      refused.add(repository);
+      found.fail(repository, refusal, repository.state === "present");
+    }
+    const ask = async (language: Language, asked: LinkedRepository[]) => {
+      const { servers } = this.#app;
+      const { answerMs, pauseMs } = this.#limits;
+      const paused = pause(pauseMs, undefined, { signal }).catch(() => {});
+      const askEach = (some: LinkedRepository[]) =>
+        workThrough(some, AT_ONCE[language], signal, (repository) =>
+          found.take(repository, () =>
+            askIn(
+              { ...this.#app, signal },
+              { repository: repository.id, language },
+              { limitMs: answerMs, isSlow: serverIsSlow },
+              (asking) =>
+                symbolsIn(asking, { repository, asked, around }, letters),
+            ),
+          ),
+        );
+      const now = servers.withRoom(language, asked);
+      await askEach(now);
+      await paused;
+      await askEach(asked.filter((each) => !now.includes(each)));
+    };
+    const asks = LANGUAGES.map((language) => ({
+      language,
+      asked: around.filter(
+        (each) =>
+          letters !== "" &&
+          each.languages.includes(language) &&
+          !(language === "rust" && refused.has(each)),
+      ),
+    }));
+    for (const { asked } of asks) found.waitFor(asked);
+    found.tell();
+    for (const { language, asked } of asks) void ask(language, asked);
+  }
+}
+
+const LANGUAGES: Language[] = ["python", "rust"];
+
+const asFile = (place: NamedPlace["place"]): NamedPlace => ({
+  place,
+  symbol: null,
+});
+
+/** What a search has found so far, told anew each time there is more. */
+class FoundNames {
+  readonly #search: string;
+  readonly #rank: (names: NamedPlace[]) => NamedPlace[];
+  readonly #tell: Tell;
+  readonly #signal: AbortSignal;
+  readonly #waiting: string[] = [];
+  readonly #problems: Told["problems"] = [];
+  #best: NamedPlace[] = [];
+  #count = 0;
+
+  constructor(
+    search: string,
+    rank: (names: NamedPlace[]) => NamedPlace[],
+    tell: Tell,
+    signal: AbortSignal,
+  ) {
+    this.#search = search;
+    this.#rank = rank;
+    this.#tell = tell;
+    this.#signal = signal;
+  }
+
+  /** A repository with two languages is waited for twice. */
+  waitFor(repositories: LinkedRepository[]): void {
+    this.#waiting.push(...repositories.map(({ id }) => id));
+  }
+
+  fail({ id }: LinkedRepository, error: unknown, asksTrust = false): void {
+    this.#problems.push({ repository: id, ...whyNot(error), asksTrust });
+  }
+
+  async take(
+    repository: LinkedRepository,
+    look: () => Promise<Names>,
+  ): Promise<void> {
+    try {
+      const { best, count } = await look();
+      this.#best = this.#rank([...this.#best, ...best]).slice(0, MOST_NAMES);
+      this.#count += count;
+    } catch (error) {
+      this.fail(repository, error);
+    }
+    if (this.#signal.aborted) return;
+    this.#waiting.splice(this.#waiting.indexOf(repository.id), 1);
+    this.tell();
+  }
+
+  tell(): void {
+    this.#tell("names.found", {
+      search: this.#search,
+      results: this.#best,
+      more: this.#count - this.#best.length,
+      waiting: [...new Set(this.#waiting)],
+      problems: [...this.#problems],
+    });
+  }
+}
+
+/** The search was ended: its page has another, or shows none. */
+const over = () =>
+  new Failure({
+    category: "unavailable",
+    message: "The search was ended. Search again.",
+  });
+
+const serverIsSlow = (limit: string) =>
+  `The language server didn't find the symbols within ${limit}. Search again: it can answer faster once it knows more.`;

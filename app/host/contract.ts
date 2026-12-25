@@ -32,6 +32,9 @@ const workspace = z.strictObject({
 /** So that no message is much larger than the text of a file. */
 export const MOST_USAGES_AT_ONCE = 500;
 
+/** The best results of a search by name: a query with more needs more letters. */
+export const MOST_NAMES = 100;
+
 const workspaceName = z
   .string()
   .trim()
@@ -139,7 +142,7 @@ const place = z.strictObject({
   column: z.int().min(0),
 });
 
-/** The page's name for one search for usages. */
+/** The page's name for one search. */
 const search = z.uuid();
 
 const usage = z.strictObject({
@@ -172,6 +175,20 @@ const found = z.strictObject({
    * several also says why another declaration can't be opened.
    */
   problem: z.string().nullable(),
+});
+
+/** A file, at its start, or a symbol, where its name is declared. */
+const namedPlace = z.strictObject({
+  place,
+  symbol: z
+    .strictObject({
+      name: z.string(),
+      /** One word for it: `class`, `function` or `method`, for example. */
+      kind: z.string(),
+      /** What it is declared in, as a method in its class. */
+      container: z.string().nullable(),
+    })
+    .nullable(),
 });
 
 /** What the page can ask the desktop part for. */
@@ -296,6 +313,22 @@ export const requests = {
   },
   /** Ends a search that goes on. Nothing more is told of it. */
   "usages.cancel": { params: z.strictObject({ search }), result: z.void() },
+  /**
+   * Finds the files or the symbols of a workspace whose name has the letters of
+   * the query in this order. It answers before anything is found, and ends the
+   * search before it. The results come in `names.found`.
+   */
+  "names.search": {
+    params: z.strictObject({
+      search,
+      workspace: z.uuid(),
+      what: z.enum(["files", "symbols"]),
+      query: z.string(),
+    }),
+    result: z.void(),
+  },
+  /** Ends a search that goes on. Nothing more is told of it. */
+  "names.cancel": { params: z.strictObject({ search }), result: z.void() },
   /** Sorted by name, with the standard library last. */
   "libraries.list": {
     params: z.strictObject({ repository: z.uuid() }),
@@ -377,6 +410,28 @@ export const events = {
     /** How many it knows of beyond the most that one search gives. */
     omitted: z.int().min(0),
   }),
+  /**
+   * All that a search by name has found so far, instead of what was told before.
+   * It is over once it waits for no repository.
+   */
+  "names.found": z.strictObject({
+    search,
+    /** The best of all repositories, the best first. */
+    results: z.array(namedPlace).max(MOST_NAMES),
+    /** How many were found beyond them. */
+    more: z.int().min(0),
+    /** The repositories whose answer isn't there yet. */
+    waiting: z.array(z.uuid()),
+    /** Why names of a repository can be missing. */
+    problems: z.array(
+      z.strictObject({
+        repository: z.uuid(),
+        ...whyNot,
+        /** Whether `workspace.trust` solves it. */
+        asksTrust: z.boolean(),
+      }),
+    ),
+  }),
   /** Every language server the app has started, or tried to. */
   "servers.changed": z.array(serverStatus),
 } satisfies Record<string, z.ZodType>;
@@ -391,6 +446,7 @@ export type Links = z.infer<typeof links>;
 export type Place = z.infer<typeof place>;
 export type Found = z.infer<typeof found>;
 export type Usage = z.infer<typeof usage>;
+export type NamedPlace = z.infer<typeof namedPlace>;
 export type FileContent = z.infer<typeof fileContent>;
 
 export type Language = z.infer<typeof language>;

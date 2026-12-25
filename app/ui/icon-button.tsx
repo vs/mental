@@ -3,6 +3,8 @@ import type { ReactNode, Ref } from "react";
 export function IconButton(props: {
   ref?: Ref<HTMLButtonElement>;
   label: string;
+  /** What else presses it, as the user reads it. */
+  shortcut?: string;
   /** Does nothing then, but keeps the focus. */
   disabled?: boolean;
   onClick: () => void;
@@ -14,7 +16,9 @@ export function IconButton(props: {
       type="button"
       className="icon-button"
       aria-label={props.label}
-      title={props.label}
+      title={
+        props.shortcut ? `${props.label} (${props.shortcut})` : props.label
+      }
       aria-disabled={props.disabled}
       onClick={() => props.disabled || props.onClick()}
     >
