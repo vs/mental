@@ -487,6 +487,51 @@ async function reachUnlisted(reached: NamedPlace) {
   return unlinkBase;
 }
 
+describe("the place in the list of a reader who uses no arrows", () => {
+  const rows = (start: number, end: number) =>
+    some(...Array.from({ length: end - start }, (_, at) => `a${start + at}`));
+
+  async function findFifty() {
+    const { host, search: asked } = await search("a");
+    tell(host, asked, { results: rows(50, 100), waiting: [base.id] });
+    await expect.element(options).toHaveLength(50);
+    return { host, search: asked };
+  }
+
+  test("is at the best row before any scrolling", async () => {
+    const { host, search: asked } = await findFifty();
+    tell(host, asked, { results: rows(40, 100) });
+    await expect.element(options).toHaveLength(60);
+    expect(list.element().scrollTop).toBe(0);
+    expect(activeOption()).toBe("a40, shared, a40");
+  });
+
+  test("stays at the rows that a scrolling reached", async () => {
+    const { host, search: asked } = await findFifty();
+    await scroll(".picker-list")();
+    const row = options.filter({ hasText: "a55" }).element();
+    const { top } = row.getBoundingClientRect();
+    tell(host, asked, { results: rows(40, 100) });
+    await expect.element(options).toHaveLength(60);
+    await expect.poll(() => row.getBoundingClientRect().top).toBe(top);
+  });
+
+  test("is new for another query", async () => {
+    const { host } = await findFifty();
+    await scroll(".picker-list")();
+    await userEvent.fill(field, "ab");
+    tell(host, await searched(host, "ab"), { results: rows(50, 90) });
+    await expect.element(options).toHaveLength(40);
+    expect(list.element().scrollTop).toBe(0);
+  });
+
+  test("leaves the focus in the field where the list is pressed", async () => {
+    await findFifty();
+    await list.click({ position: { x: 3, y: 3 } });
+    await expect.element(field).toHaveFocus();
+  });
+});
+
 test("a row that the reader reached opens even if better ones took its place", async () => {
   await reachUnlisted(file("client.py"));
   await press("{Enter}");
