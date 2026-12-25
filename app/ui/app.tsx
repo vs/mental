@@ -166,7 +166,7 @@ function EmptyPage(props: {
 }) {
   return (
     <div className="empty-page">
-      <FileText size={32} strokeWidth={1.25} />
+      <FileText size={32} />
       <h2>{props.title}</h2>
       <p>{props.children}</p>
       {props.onManage && (
