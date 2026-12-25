@@ -108,9 +108,7 @@ async function openSearch(
     pool,
     heard,
     files,
-    workspace,
     idOf,
-    nameOf,
     begin,
     shown,
     waitingAt: (search: string) =>
@@ -152,7 +150,6 @@ test("a search for files names a folder that is gone and one that can't be liste
     if (path === join(root, "bad")) throw new Error("no list");
     return ["client.py"];
   });
-  onTestFinished(() => void vi.mocked(listFiles).mockReset());
   expect(await find("files", "client")).toEqual({
     results: ["one client.py"],
     more: 0,
