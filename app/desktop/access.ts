@@ -71,3 +71,14 @@ export function isInside(root: string, path: string): boolean {
   const [first] = relative(root, path).split("/");
   return first !== "..";
 }
+
+/** The candidate whose folder has the path and is inside the others that do. */
+export function innermost<Candidate>(
+  path: string,
+  candidates: Candidate[],
+  folderOf: (candidate: Candidate) => string,
+): Candidate | undefined {
+  return candidates
+    .filter((each) => isInside(folderOf(each), path))
+    .sort((one, other) => folderOf(other).length - folderOf(one).length)[0];
+}

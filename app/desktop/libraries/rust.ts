@@ -3,7 +3,7 @@ import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import type { HostError, Library } from "../../host/contract.ts";
-import { isInside } from "../access.ts";
+import { innermost, isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { LIST_LIMIT_MS, listFiles } from "../files/tree.ts";
 import { type LinkedRepository, runTrusted } from "../trust.ts";
@@ -162,9 +162,8 @@ export function rustSource(
   repository: LinkedRepository,
   path: string,
 ): RustFile | null {
-  const holder = lastSources
-    .get(keyOf(repository))
-    ?.find(({ root }) => isInside(root, path));
+  const sources = lastSources.get(keyOf(repository)) ?? [];
+  const holder = innermost(path, sources, ({ root }) => root);
   if (!holder) return null;
   const { name, version, standard, local, root } = holder;
   return { name, version, standard, local, file: relative(root, path) };

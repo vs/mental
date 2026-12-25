@@ -1,5 +1,5 @@
 import type { Link, Repository } from "../host/contract.ts";
-import { isInside } from "./access.ts";
+import { innermost } from "./access.ts";
 import type { LocalPackage } from "./libraries/reading.ts";
 
 export interface RepositoryFacts {
@@ -61,15 +61,9 @@ export function dependentsOf(links: Link[], repository: string): string[] {
 }
 
 /** The innermost repository around a canonical path. */
-export function closestRepository(
+export function closestRepository<Known extends Repository>(
   path: string,
-  repositories: Repository[],
-): Repository | null {
-  return repositories
-    .filter((each) => isInside(each.path, path))
-    .reduce<Repository | null>(
-      (closest, each) =>
-        closest && closest.path.length > each.path.length ? closest : each,
-      null,
-    );
+  repositories: Known[],
+): Known | null {
+  return innermost(path, repositories, (each) => each.path) ?? null;
 }

@@ -1,7 +1,7 @@
 import { isAbsolute, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Language, Link, Result } from "../../host/contract.ts";
-import { isInside } from "../access.ts";
+import { innermost, isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { pythonCopy, pythonInstalled } from "../libraries/python.ts";
 import type { InstalledFile } from "../libraries/reading.ts";
@@ -170,9 +170,7 @@ async function packageLookup(
   const file = join(repository.path, path);
   const listed = await packagesOf(repository, language).catch(asFailure);
   const packages = listed instanceof Failure ? [] : listed.packages;
-  const holder = packages
-    .filter((each) => isInside(each.path, file))
-    .sort((one, other) => other.path.length - one.path.length)[0];
+  const holder = innermost(file, packages, (each) => each.path);
   const name = holder?.name;
   if (!holder || !name) return async () => [];
   const inPackage = relative(holder.path, file);

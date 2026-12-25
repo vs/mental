@@ -30,6 +30,7 @@ import {
   cargoMetadata,
   rustCopy,
   rustInstalled,
+  rustSource,
 } from "../desktop/libraries/rust.ts";
 import { linksOf } from "../desktop/repository-links.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
@@ -639,6 +640,29 @@ test("only a crate that Cargo keeps is a copy, named as its package", async () =
   });
   expect(copyOf(join(fixture.base, "src/lib.rs"))).toBeNull();
   expect(copyOf(join(standard(), "core/src/lib.rs"))).toBeNull();
+});
+
+test("a file is of the innermost crate around it, in whatever order Cargo names them", async () => {
+  const outer = registry("shared-1");
+  const crates = [
+    { id: "shared", at: outer },
+    { id: "macros", at: join(outer, "macros") },
+    { id: "beside", at: `${outer}-macros` },
+  ];
+  for (const listed of [crates, crates.toReversed()]) {
+    await cargoLists(toolCrate("shared", "macros", "beside"), ...listed);
+    await libraries();
+    const holderOf = (path: string) =>
+      rustSource(stayingLinked(repository), path);
+    for (const [path, name, file] of [
+      ["shared-1/src/lib.rs", "shared", "src/lib.rs"],
+      ["shared-1/macros/src/lib.rs", "macros", "src/lib.rs"],
+      ["shared-1/macros-old/lib.rs", "shared", "macros-old/lib.rs"],
+      ["shared-1-macros/src/lib.rs", "beside", "src/lib.rs"],
+    ] as const) {
+      expect(holderOf(registry(path))).toMatchObject({ name, file });
+    }
+  }
 });
 
 test("a library's file is in each version that has it", async () => {
