@@ -75,7 +75,6 @@ const RUNS_NO_CODE = {
     extraArgs: ["--locked"],
   },
   procMacro: { enable: false },
-  cachePriming: { enable: false },
 };
 
 /** Cargo has to know the repository first: its words name what is missing. */
@@ -99,7 +98,12 @@ export async function launchRustAnalyzer(
   return {
     ...(await starting),
     root,
-    initializationOptions: { ...RUNS_NO_CODE, diagnostics: { enable: false } },
+    initializationOptions: {
+      ...RUNS_NO_CODE,
+      diagnostics: { enable: false },
+      // Ready then means that the first answer doesn't wait for the libraries.
+      cachePriming: { enable: true },
+    },
     capabilities: {
       ...SHOWS_TREES,
       experimental: { serverStatusNotification: true },
