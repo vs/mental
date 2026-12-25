@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { relative } from "node:path";
 import {
   type Language,
@@ -246,7 +247,9 @@ export class RepositorySearch {
     this.#failures = [];
     this.#unread.clear();
     const { id } = this.#surroundings.repository;
-    for (const question of this.#plan.questions.get(id) as Question[]) {
+    const questions = this.#plan.questions.get(id);
+    assert(questions, "A repository that is searched has a question.");
+    for (const question of questions) {
       try {
         await this.#ask(asking, question);
       } catch (error) {

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
 import { type Language, MOST_NAMES } from "../../host/contract.ts";
@@ -64,8 +65,8 @@ export async function symbolsIn(
   where: Where,
   query: string,
 ): Promise<Names<NamedSymbol>> {
-  const look = async (uri: string) => {
-    const file = await linkedFile(uri, where);
+  const look = async ({ uri, path }: Candidate) => {
+    const file = await linkedFile(path, where);
     if (!file) return null;
     const symbols = await server.ask({
       method: "textDocument/documentSymbol",
@@ -76,11 +77,11 @@ export async function symbolsIn(
     return { ...file, symbols };
   };
   const files = new Map<string, ReturnType<typeof look>>();
-  const named = async ({ uri, given }: Candidate) => {
-    const looked = files.get(uri) ?? look(uri);
-    files.set(uri, looked);
+  const named = async (candidate: Candidate) => {
+    const looked = files.get(candidate.uri) ?? look(candidate);
+    files.set(candidate.uri, looked);
     const file = await looked;
-    return file && declaredIn(file, given);
+    return file && declaredIn(file, candidate.given);
   };
 
   const found = await server.ask({
@@ -97,9 +98,9 @@ export async function symbolsIn(
     next += some.length;
     const places = await Promise.all(some.map(named));
     for (const each of places) {
-      const key = each && JSON.stringify(each.place);
-      if (key === null || best.has(key)) count -= 1;
-      else best.set(key, each as NamedSymbol);
+      const key = JSON.stringify(each?.place);
+      if (each === null || best.has(key)) count -= 1;
+      else best.set(key, each);
     }
   }
   const isCut = where.language === "rust" && found.length >= MOST_SYMBOLS;
@@ -108,6 +109,8 @@ export async function symbolsIn(
 
 interface Candidate extends NamedSymbol {
   uri: string;
+  /** Of its file, as the server named it. */
+  path: string;
   given: WorkspaceSymbol;
 }
 
@@ -123,7 +126,7 @@ function candidatesOf(
       path !== undefined &&
       !IN_LIBRARIES.test(path) &&
       closestRepository(path, asked) === repository;
-    return isOwn ? relative(repository.path, path) : null;
+    return isOwn ? path : null;
   };
   return found.flatMap((given) => {
     const { uri, range } = given.location;
@@ -131,21 +134,26 @@ function candidatesOf(
     paths.set(uri, path ?? null);
     if (!path) return [];
     const { line, character } = range.start;
-    const place = { repository: repository.id, path, line, column: character };
-    return [{ place, symbol: symbolOf(given), uri, given }];
+    const place = {
+      repository: repository.id,
+      path: relative(repository.path, path),
+      line,
+      column: character,
+    };
+    return [{ place, symbol: symbolOf(given), uri, path, given }];
   });
 }
 
 /** `null` for one that is gone, or that a link leads out of the repository. */
-async function linkedFile(uri: string, { repository, asked, around }: Where) {
-  const path = filePathOf(uri) as string;
+async function linkedFile(path: string, { repository, asked, around }: Where) {
   const file = await realpath(path).catch((error: unknown) =>
     isMissing(error) ? undefined : path,
   );
   if (file === undefined || closestRepository(file, asked) !== repository) {
     return null;
   }
-  const holder = closestRepository(file, around) as LinkedRepository;
+  const holder = closestRepository(file, around);
+  assert(holder !== null, "The asked repositories are of the workspace.");
   return { repository: holder.id, path: relative(holder.path, file) };
 }
 
