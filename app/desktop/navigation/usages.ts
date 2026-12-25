@@ -215,7 +215,8 @@ export class RepositorySearch {
   readonly #collected: Collected;
   readonly #surroundings: Surroundings;
   #failures: Failure[] = [];
-  #unread: Failure[] = [];
+  /** By its path, since each question can name the file. */
+  #unread = new Map<string, Failure>();
   omitted = 0;
 
   constructor(
@@ -232,7 +233,7 @@ export class RepositorySearch {
   get problem(): { message: string; command: string | null } | null {
     const [failure] = this.#failures;
     if (failure) return { message: failure.message, command: failure.command };
-    const [first, ...more] = this.#unread;
+    const [first, ...more] = this.#unread.values();
     if (!first) return null;
     const files = more.length === 1 ? "file" : "files";
     const others =
@@ -243,7 +244,7 @@ export class RepositorySearch {
   /** One question that fails doesn't keep the next from being asked. */
   async run(asking: Asking): Promise<void> {
     this.#failures = [];
-    this.#unread = [];
+    this.#unread.clear();
     const { id } = this.#surroundings.repository;
     for (const question of this.#plan.questions.get(id) as Question[]) {
       try {
@@ -405,7 +406,7 @@ export class RepositorySearch {
       asFailure,
     );
     if (!(read instanceof Failure)) return read.text;
-    if (read.category !== "not-found") this.#unread.push(read);
+    if (read.category !== "not-found") this.#unread.set(file, read);
     return undefined;
   }
 

@@ -1074,6 +1074,27 @@ test("a file with usages that can't be read beside others says so", async () => 
   ]);
 });
 
+test("a file with usages that can't be read is counted once, whatever number of declarations it has them of", async () => {
+  const { shared } = fixture;
+  const file = join(shared, "a.py");
+  await writeFile(file, Buffer.from([0, 1]));
+  const { whole } = await openSearch({
+    shared: {
+      answers: {
+        [DEFINITION]: [
+          location(client),
+          location(join(shared, "src/shared/report.py")),
+        ],
+        [REFERENCES]: [location(file)],
+        [SYMBOLS]: [],
+      },
+    },
+  });
+  expect((await whole()).failed).toEqual([
+    `shared: ${file} isn't text, so the app doesn't open it. Open another file.`,
+  ]);
+});
+
 test("a file with usages through a link or with an address of nothing is where it leads to", async () => {
   const link = join(fixture.svcLive, "link.py");
   const report = join(fixture.shared, "src/shared/report.py");
