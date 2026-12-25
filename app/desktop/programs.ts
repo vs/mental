@@ -149,7 +149,10 @@ async function start<C extends ChildProcess>(
   }
 }
 
-/** For a program named by its whole path, which only the app's own are. */
+/**
+ * For the app's own programs, which are named by their whole path. So are the
+ * login shell and a picked rust-analyzer, whose callers word their own failures.
+ */
 const APP_FIX =
   "Install the app again, or run pnpm install in its app folder if you run it from its source.";
 const PATH_FIX =

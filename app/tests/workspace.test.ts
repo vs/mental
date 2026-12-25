@@ -300,6 +300,15 @@ test.each<[string, (id: string) => Promise<unknown>, string]>([
     (id) => writeFile(lastFile(), JSON.stringify({ format: 2, workspace: id })),
     "validation",
   ],
+  [
+    "has an unknown field",
+    (id) =>
+      writeFile(
+        lastFile(),
+        JSON.stringify({ format: 1, workspace: id, name: "Work" }),
+      ),
+    "validation",
+  ],
   ["can't be opened", () => chmod(lastFile(), 0), "unavailable"],
 ])(
   "a record of the last workspace that %s opens Manage Workspaces and says so",

@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 import { _electron, type ElectronApplication } from "playwright";
 import {
   afterEach,
@@ -202,10 +204,16 @@ test("an app that starts to another end than expected says how it ended", async 
 });
 
 test("an app that never comes to its end is killed and fails its test", async () => {
-  await electronRuns("echo still here >&2; exec sleep 60");
-  await expect(runToEnd(dataFolder, 0, undefined, 100)).rejects.toThrow(
-    /didn't quit within 100 ms.*still here/s,
-  );
+  const written = join(fixture.root, "written");
+  await electronRuns(`echo still here >&2; : > '${written}'; exec sleep 60`);
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const failed = expect(
+    runToEnd(dataFolder, 0, undefined, 100),
+  ).rejects.toThrow(/didn't quit within 100 ms.*still here/s);
+  while (!existsSync(written)) await setImmediate();
+  vi.advanceTimersByTime(100);
+  await failed;
 });
 
 test("an app that doesn't start says why", async () => {

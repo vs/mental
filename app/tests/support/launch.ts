@@ -264,6 +264,7 @@ async function close(
   await ended;
   clearTimeout(limit);
   if (settled.has(program)) {
+    await lastErrors(program);
     const traces = await tracesOf(started.dataFolder, started.errors());
     throw new Error(
       `${refusal}The app didn't quit within ${limitMs} ms and was killed. Find what keeps it from quitting. ${await stack}${traces}`,
