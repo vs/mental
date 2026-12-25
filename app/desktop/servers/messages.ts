@@ -53,6 +53,20 @@ export const documentSymbols = z
   .nullable()
   .transform((symbols) => symbols ?? []);
 
+const said = z.union([
+  z.string(),
+  z.object({ value: z.string() }).transform(({ value }) => value),
+]);
+
+/** What is said about a name, in one text; `null` if there is nothing. */
+export const hover = z
+  .object({ contents: z.union([said, z.array(said)]) })
+  .nullable()
+  .transform((answer) => {
+    const parts = [answer?.contents ?? []].flat().map((part) => part.trim());
+    return parts.filter((part) => part !== "").join("\n\n") || null;
+  });
+
 export type Location = z.infer<typeof locations>[number];
 export type Position = z.infer<typeof position>;
 export type Range = z.infer<typeof range>;

@@ -101,6 +101,7 @@ export const recorded: Answers = {
       { place, matchedByName: false, installedCopy: null, problem: null },
     ],
   }),
+  "navigation.hover": () => ({ ok: true, value: "class Client" }),
   "libraries.list": () => ({
     ok: true,
     value: {

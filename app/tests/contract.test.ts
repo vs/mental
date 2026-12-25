@@ -82,6 +82,7 @@ test("both hosts keep the contract", async () => {
     expect(await ask("navigation.declaration", place)).toEqual([
       { place, matchedByName: false, installedCopy: null, problem: null },
     ]);
+    expect(await ask("navigation.hover", place)).toContain("Client");
     await ask("libraries.list", { repository });
     await ask("links.list", { workspace: workspace.id });
     await ask("workspace.trust", { repository, path: String(located?.path) });

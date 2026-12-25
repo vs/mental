@@ -1,9 +1,7 @@
-import { resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import type { Found, Place } from "../../host/contract.ts";
 import { asFailure, Failure } from "../failure.ts";
-import { answerWithin, diskIsSlow } from "../limit.ts";
-import { readableFile } from "../readable.ts";
+import { answerWithin } from "../limit.ts";
 import type { Document } from "../servers/documents.ts";
 import {
   type DocumentSymbol,
@@ -13,26 +11,13 @@ import {
   type Position,
   type Question,
 } from "../servers/messages.ts";
-import type { ServerPool } from "../servers/pool.ts";
 import type { Conversation } from "../servers/server.ts";
-import type { WorkspaceStore } from "../workspaces.ts";
+import { converseAbout, type Navigation, uriOf } from "./asked.ts";
 import { originalsOf } from "./copies.ts";
-import {
-  documentAt,
-  languageOf,
-  type OpenedFile,
-  openedAt,
-  type Surroundings,
-} from "./places.ts";
-import { findByNamePath, isInText, namePath } from "./symbols.ts";
+import { type OpenedFile, openedAt, type Surroundings } from "./places.ts";
+import { findByNamePath, namePath } from "./symbols.ts";
 
-interface App {
-  store: WorkspaceStore;
-  servers: ServerPool;
-  /** The folder that ty writes its stubs in. */
-  caches: string;
-  /** How long the disk has before a server is asked. */
-  diskMs?: number;
+interface Limits {
   /** A jump has 10 s in all, once its server is ready. */
   answerMs?: number;
   matchMs?: number;
@@ -57,47 +42,25 @@ interface Answer {
  * Where the name at a place is declared. A declaration in an installed copy of a
  * linked repository is looked for there, by its module and qualified name.
  */
-export async function declarationsAt(
-  { store, servers, caches, ...limits }: App,
+export function declarationsAt(
+  { answerMs = 7_000, matchMs = 3_000, ...app }: Navigation & Limits,
   place: Place,
 ): Promise<Found[]> {
-  const { diskMs = 35_000, answerMs = 7_000, matchMs = 3_000 } = limits;
-  const position = { line: place.line, character: place.column };
-  const { answer } = await answerWithin(diskMs, diskIsSlow, async (signal) => {
-    const found = await store.withRepository(place.repository, (each) => each);
-    const path = resolve(found.path, place.path);
-    const file = await readableFile(found, place.path, caches);
-    const language = languageOf(place.path);
-    const document = await documentAt(path, file, language);
-    requireInText(document, position);
+  return converseAbout(app, place, async ({ document, position }) => {
     const definition = {
       method: "textDocument/definition",
       params: { textDocument: { uri: uriOf(document) }, position },
       answer: locations,
       limitMs: answerMs,
     };
-    const around = await store.repositoriesAround(place.repository);
-    return store.withRepository(place.repository, (repository) => {
-      signal.throwIfAborted();
-      const surroundings = { repository, around, caches };
-      return {
-        answer: servers.converse(repository, language, async (server) => {
-          const declared = await answerWithin(answerMs, serverIsSlow, () =>
-            declaredAt(server, document, definition, surroundings),
-          );
-          return withOriginals(server, declared, surroundings, matchMs);
-        }),
-      };
-    });
-  });
-  return answer;
-}
-
-function requireInText({ path, text }: Document, position: Position): void {
-  if (isInText(text, position)) return;
-  throw new Failure({
-    category: "validation",
-    message: `${path} has no line ${position.line + 1} with a column ${position.character + 1}. It may have changed: open it again.`,
+    const around = await app.store.repositoriesAround(place.repository);
+    return async (server, repository) => {
+      const surroundings = { repository, around, caches: app.caches };
+      const declared = await answerWithin(answerMs, serverIsSlow, () =>
+        declaredAt(server, document, definition, surroundings),
+      );
+      return withOriginals(server, declared, surroundings, matchMs);
+    };
   });
 }
 
@@ -244,8 +207,6 @@ function placeAt(
 ): Place {
   return { repository, path, line, column: character };
 }
-
-const uriOf = ({ path }: Document) => pathToFileURL(path).href;
 
 const serverIsSlow = (limit: string) =>
   `The language server didn't answer within ${limit}. Try again in a moment.`;

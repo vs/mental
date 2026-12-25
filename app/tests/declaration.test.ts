@@ -5,6 +5,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { declarationsAt } from "../desktop/navigation/declaration.ts";
+import { signatureAt } from "../desktop/navigation/hover.ts";
 import { launchTy } from "../desktop/servers/launch.ts";
 import { ServerPool } from "../desktop/servers/pool.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
@@ -75,6 +76,7 @@ async function openStandIn(
     linked,
     repository,
     ask: () => declarationsAt({ store, servers, caches, ...limits }, place),
+    hover: () => signatureAt({ store, servers, caches, ...limits }, place),
   };
 }
 
@@ -282,4 +284,44 @@ test("the asked file is open in the server that answers after a crash", async ()
     second.indexOf(DEFINITION),
   );
   expect(await server.starts()).toHaveLength(2);
+});
+
+describe("the signature at a place", () => {
+  const HOVER = "textDocument/hover";
+  const contents = { kind: "plaintext", value: "class Client" };
+
+  test("is asked of the text that is on disk now", async () => {
+    const { server, hover } = await openStandIn([
+      { answers: { [HOVER]: { contents } } },
+    ]);
+    expect(await hover()).toBe("class Client");
+    const main = pathToFileURL(join(fixture.svcCopy, "main.py")).href;
+    const received = await server.received();
+    expect(received.find(({ method }) => method === HOVER)?.params).toEqual({
+      textDocument: { uri: main },
+      position: { line: 2, character: 9 },
+    });
+    await expect
+      .poll(async () => (await server.received()).map(({ method }) => method))
+      .toEqual(
+        expect.arrayContaining([
+          "textDocument/didOpen",
+          "textDocument/didClose",
+        ]),
+      );
+  });
+
+  test("is given up when the server doesn't answer in time", async () => {
+    const { hover } = await openStandIn([{ neverAnswers: HOVER }], {
+      answerMs: 200,
+    });
+    await expect(hover()).rejects.toThrow("within 0.2 s");
+  });
+
+  test("is given up when the disk doesn't answer in time", async () => {
+    const { hover, server } = await openStandIn([{}], { diskMs: 200 });
+    (await silentFolders()).set(fixture.svcCopy, () => new Promise(() => {}));
+    await expect(hover()).rejects.toThrow("longer than 0.2 s");
+    expect(await server.starts()).toEqual([]);
+  });
 });

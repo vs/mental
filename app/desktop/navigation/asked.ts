@@ -1,0 +1,71 @@
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Place } from "../../host/contract.ts";
+import { Failure } from "../failure.ts";
+import { answerWithin, diskIsSlow } from "../limit.ts";
+import { readableFile } from "../readable.ts";
+import type { Document } from "../servers/documents.ts";
+import type { Position } from "../servers/messages.ts";
+import type { ServerPool } from "../servers/pool.ts";
+import type { Conversation } from "../servers/server.ts";
+import type { LinkedRepository } from "../trust.ts";
+import type { WorkspaceStore } from "../workspaces.ts";
+import { documentAt, languageOf } from "./places.ts";
+import { isInText } from "./symbols.ts";
+
+export interface Navigation {
+  store: WorkspaceStore;
+  servers: ServerPool;
+  /** The folder that ty writes its stubs in. */
+  caches: string;
+  /** How long the disk has before a server is asked. */
+  diskMs?: number;
+}
+
+/** The name a server is asked about: its file as it is on disk, and where. */
+export interface Asked {
+  document: Document;
+  position: Position;
+}
+
+type Talk<T> = (
+  server: Conversation,
+  repository: LinkedRepository,
+) => Promise<T>;
+
+/** Talks with the place's server, once `prepare` has read what it needs. */
+export async function converseAbout<T>(
+  { store, servers, caches, diskMs = 35_000 }: Navigation,
+  place: Place,
+  prepare: (asked: Asked) => Promise<Talk<T>>,
+): Promise<T> {
+  const position = { line: place.line, character: place.column };
+  const { answer } = await answerWithin(diskMs, diskIsSlow, async (signal) => {
+    const found = await store.withRepository(place.repository, (each) => each);
+    const path = resolve(found.path, place.path);
+    const file = await readableFile(found, place.path, caches);
+    const language = languageOf(place.path);
+    const document = await documentAt(path, file, language);
+    requireInText(document, position);
+    const talk = await prepare({ document, position });
+    return store.withRepository(place.repository, (repository) => {
+      signal.throwIfAborted();
+      return {
+        answer: servers.converse(repository, language, (server) =>
+          talk(server, repository),
+        ),
+      };
+    });
+  });
+  return answer;
+}
+
+function requireInText({ path, text }: Document, position: Position): void {
+  if (isInText(text, position)) return;
+  throw new Failure({
+    category: "validation",
+    message: `${path} has no line ${position.line + 1} with a column ${position.character + 1}. It may have changed: open it again.`,
+  });
+}
+
+export const uriOf = ({ path }: Document) => pathToFileURL(path).href;

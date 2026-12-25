@@ -672,6 +672,7 @@ const ofMain = [
   "files.list",
   "files.read",
   "navigation.declaration",
+  "navigation.hover",
   "libraries.list",
   "links.list",
   "servers.keep",

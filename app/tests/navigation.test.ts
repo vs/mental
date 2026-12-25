@@ -203,6 +203,43 @@ test("F5 jumps to declarations", async () => {
   );
 });
 
+test("F8 shows the signature on hover", async () => {
+  const { shared, svcLive, svcCopy, base, tool } = fixture;
+  await write(
+    join(shared, "src/shared/typed.py"),
+    'def fetch(name: str) -> int:\n    """Fetches it."""\n    return 1\n',
+  );
+  await write(
+    join(svcLive, "typed.py"),
+    "from shared.typed import fetch\n\nfetch('a')\n",
+  );
+  const app = await openApp([shared, svcLive, svcCopy, base, tool]);
+  const hover = async (folder: string, path: string, text: string) =>
+    app.ask("navigation.hover", await app.at(folder, path, text));
+  const says = (text: string) => ({
+    ok: true,
+    value: expect.stringContaining(text),
+  });
+  expect(await hover(svcLive, "main.py", "Client()")).toEqual(
+    says("class Client"),
+  );
+  expect(await hover(svcCopy, "main.py", "Client()")).toEqual(
+    says("class Client"),
+  );
+  const fetched = await hover(svcLive, "typed.py", "fetch('a')");
+  expect(fetched).toEqual(says("def fetch(name: str) -> int"));
+  expect(fetched).toEqual(says("Fetches it."));
+  const greeted = await hover(tool, "src/main.rs", "greet;");
+  expect(greeted).toEqual(says("pub fn greet"));
+  for (const shown of [fetched, greeted]) {
+    expect(shown).not.toEqual(says("```"));
+  }
+  expect(await hover(svcLive, "typed.py", "\nfetch")).toEqual({
+    ok: true,
+    value: null,
+  });
+});
+
 test("jumps in a folder whose name needs escaping", async () => {
   await prepare("Mes dépôts");
   const { shared, svcLive, svcCopy, base, tool } = fixture;
@@ -406,15 +443,19 @@ describe("a place the page can't mean", () => {
       const app = await openApp([svcLive]);
       const place = { repository: app.idOf(svcLive), path, line, column };
       expect(await app.jumpFrom(place)).toEqual(refused(category, message));
+      expect(await app.ask("navigation.hover", place)).toEqual(
+        refused(category, message),
+      );
     },
   );
 
   test("a Rust file of a repository that isn't trusted is refused", async () => {
     const { base, tool } = fixture;
     const app = await openApp([base, tool], false);
-    expect(await app.jump(tool, "src/main.rs", "greet;")).toEqual(
-      refused("check-failed", "only once you trust it"),
-    );
+    const place = await app.at(tool, "src/main.rs", "greet;");
+    const untrusted = refused("check-failed", "only once you trust it");
+    expect(await app.jumpFrom(place)).toEqual(untrusted);
+    expect(await app.ask("navigation.hover", place)).toEqual(untrusted);
   });
 });
 

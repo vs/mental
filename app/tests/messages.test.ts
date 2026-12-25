@@ -6,6 +6,7 @@ import { asFailure, Failure } from "../desktop/failure.ts";
 import { connect } from "../desktop/servers/connection.ts";
 import {
   documentSymbols,
+  hover,
   initialized,
   locations,
   readAnswer,
@@ -42,6 +43,24 @@ test("symbols are a tree, or none", () => {
   );
 });
 
+const python = { language: "python", value: "class Client" };
+
+test.each([
+  ["nothing", null, null],
+  ["no text", { contents: { kind: "plaintext", value: " \n" } }, null],
+  ["none of several", { contents: [] }, null],
+  ["plain text", { contents: { kind: "plaintext", value: "a\n" } }, "a"],
+  ["a string", { contents: "a" }, "a"],
+  ["code", { contents: python }, "class Client"],
+  [
+    "several",
+    { contents: [python, "", "A client."] },
+    "class Client\n\nA client.",
+  ],
+])("what is said about a name can be %s", (_, answer, read) => {
+  expect(readAnswer("ty", METHOD, hover, answer)).toBe(read);
+});
+
 const nearlyAt = fc.record({
   line: fc.integer({ min: -1 }),
   character: fc.oneof(fc.nat(), fc.float()),
@@ -67,6 +86,7 @@ test("any JSON as an answer gives a value or an error with the method", async ()
       ),
     ),
     fc.record({ uri: fc.string(), range: nearlyRange }),
+    fc.record({ contents: fc.oneof(fc.string(), fc.jsonValue()) }),
     fc.record({ health: fc.constantFrom("ok", 1), quiescent: fc.boolean() }),
   );
   await fc.assert(
@@ -74,6 +94,7 @@ test("any JSON as an answer gives a value or an error with the method", async ()
       fc.constantFrom<z.ZodType>(
         locations,
         documentSymbols,
+        hover,
         initialized,
         serverStatus,
       ),

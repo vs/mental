@@ -250,6 +250,11 @@ export const requests = {
     params: place,
     result: z.array(found),
   },
+  /**
+   * The signature and documentation of the name at a place, as plain text, and
+   * `null` if the language server has none. It waits while the server loads.
+   */
+  "navigation.hover": { params: place, result: z.string().nullable() },
   /** Sorted by name, with the standard library last. */
   "libraries.list": {
     params: z.strictObject({ repository: z.uuid() }),

@@ -14,6 +14,7 @@ import { awaitWatches, watchRepository } from "./files/watch.ts";
 import { librariesOf } from "./libraries/index.ts";
 import { answerWithin, diskIsSlow } from "./limit.ts";
 import { declarationsAt } from "./navigation/declaration.ts";
+import { signatureAt } from "./navigation/hover.ts";
 import { endProgramsOf } from "./programs.ts";
 import { readableFile } from "./readable.ts";
 import { linksOf } from "./repository-links.ts";
@@ -93,6 +94,8 @@ export function desktopHandlers(
       ),
     "navigation.declaration": (place) =>
       declarationsAt({ store, servers, caches, diskMs: limitMs }, place),
+    "navigation.hover": (place) =>
+      signatureAt({ store, servers, caches, diskMs: limitMs }, place),
     "libraries.list": ({ repository }) =>
       answerWithin(limitMs, librariesAreSlow, async (signal) =>
         librariesOf(await linked(repository), signal),
