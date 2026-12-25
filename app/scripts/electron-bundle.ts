@@ -63,8 +63,8 @@ function copyWhole(bundle: string, copy: string) {
   }
 }
 
-// Has no images of 16 and 32 pixels: macOS scales the 128 one down to them with
-// a cleaner edge.
+// Has no images of 16 and 32 pixels: macOS shrinks those onto a gray tile of its
+// own, and scales the 128 one down without it.
 function drawIcon(icon: string, staging: string, target: string) {
   const images = join(staging, "icon.iconset");
   mkdirSync(images);
