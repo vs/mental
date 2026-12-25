@@ -1,17 +1,11 @@
-import { X } from "lucide-react";
 import {
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
   type RefObject,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { flushSync } from "react-dom";
 import type {
   Host,
   Payload,
@@ -23,17 +17,10 @@ import type {
   Workspace,
 } from "../host/contract.ts";
 import { brokenOff } from "./answers.ts";
-import { IconButton } from "./icon-button.tsx";
-import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Problem, RepositoryProblems } from "./problem.tsx";
-import {
-  isShortcut,
-  revealActive,
-  rowsToDraw,
-  scrollerOf,
-  useKeptPlace,
-  useRowsInSight,
-} from "./rows-in-sight.ts";
+import { type PlacedRow, RowList, reachRow } from "./row-list.tsx";
+import { useKeptPlace } from "./rows-in-sight.ts";
+import { SidePanel, type SidePanelProps } from "./side-panel.tsx";
 import { fileName, type Labels, labelsOf } from "./state/tabs.ts";
 import {
   mergeUsages,
@@ -114,43 +101,15 @@ function useHeard(host: Host, asked: Asked | undefined): Heard {
   return heard.search === asked?.search ? heard : nothing;
 }
 
-/** The place at the right for what isn't a tab's: closed until it is needed. */
-function SidePanel(props: {
-  title: string;
-  onClose: () => void;
-  focusAfterwards: RefObject<HTMLElement | null>[];
-  children: ReactNode;
-}) {
-  const { title, onClose, focusAfterwards, children } = props;
-  const id = useId();
-  useRestoreLostFocusAfter(true, ...focusAfterwards);
-  return (
-    <aside
-      className="side-panel"
-      aria-labelledby={id}
-      onKeyDown={(event) => event.key === "Escape" && onClose()}
-    >
-      <header>
-        <h2 id={id}>{title}</h2>
-        <IconButton label="Close" onClick={onClose}>
-          <X size={16} />
-        </IconButton>
-      </header>
-      {children}
-    </aside>
-  );
-}
-
-export function UsagesPanel(props: {
-  asked: Asked;
-  heard: Heard;
-  repositories: Repository[];
-  onOpen: (place: Place) => void;
-  onAgain: () => void;
-  onClose: () => void;
-  /** What takes the focus when the panel closes with it. */
-  focusAfterwards: RefObject<HTMLElement | null>[];
-}) {
+export function UsagesPanel(
+  props: SidePanelProps & {
+    asked: Asked;
+    heard: Heard;
+    repositories: Repository[];
+    onOpen: (place: Place) => void;
+    onAgain: () => void;
+  },
+) {
   const { asked, heard, repositories, onOpen, onAgain, ...panel } = props;
   const title = `Usages of ${asked.name}`;
   const labels = useMemo(() => labelsOf(repositories), [repositories]);
@@ -165,7 +124,7 @@ export function UsagesPanel(props: {
 
   return (
     <SidePanel title={title} {...panel}>
-      <div className="usages-said">
+      <div className="side-said">
         <p role="status">
           {said.isFinding && `Looking for where ${asked.name} is declared…`}
           {said.names.length > 0 && `Still searching ${listed(said.names)}…`}
@@ -173,7 +132,7 @@ export function UsagesPanel(props: {
         </p>
         <Said {...said} labels={labels} onAgain={onAgain} />
       </div>
-      <div className="usages scrolls-rows">
+      <div className="side-rows scrolls-rows">
         <UsageList
           label={title}
           isBusy={said.isBusy}
@@ -183,7 +142,7 @@ export function UsagesPanel(props: {
           onOpen={onOpen}
         />
       </div>
-      <p className="usages-note">
+      <p className="side-note">
         Usages inside libraries aren't searched.
         {said.omitsUses &&
           " Some uses of a parameter in other repositories can be missing."}
@@ -270,26 +229,23 @@ function useActiveRow(list: RefObject<HTMLElement | null>, rows: UsageRow[]) {
   const active = indexes.get(reached ?? "") ?? firstUsage;
   useKeptPlace(list, ROW_PITCH, { rows, indexes, active });
 
-  function reach(index: number) {
-    flushSync(() => setReached(rows[index]?.key));
-    revealActive(list);
-  }
+  const reach = (index: number) =>
+    reachRow(list, () => setReached(rows[index]?.key));
 
   return { active, reach };
 }
 
-/** Only the rows in sight are drawn. It has the focus from the start. */
+/** It has the focus from the start. */
 function UsageList(props: {
   label: string;
   isBusy: boolean;
   rows: UsageRow[];
+  /** Of all usages. */
   count: number;
   labels: Labels;
   onOpen: (place: Place) => void;
 }) {
-  const { label, isBusy, onOpen, ...drawn } = props;
-  const { rows } = drawn;
-  const id = useId();
+  const { label, isBusy, rows, onOpen, ...rest } = props;
   const list = useRef<HTMLDivElement>(null);
   const { active, reach } = useActiveRow(list, rows);
   useLayoutEffect(() => list.current?.focus(), []);
@@ -301,86 +257,43 @@ function UsageList(props: {
     onOpen(row.usage.place);
   }
 
-  function move(event: KeyboardEvent<HTMLElement>) {
-    if (isShortcut(event)) return;
-    if (event.key === "Enter") open(active);
-    const { clientHeight } = scrollerOf(event.currentTarget);
-    const page = Math.floor(clientHeight / ROW_PITCH) - 1;
-    const next = usageAfterKey(rows, active, event.key, page);
-    if (next === undefined) return;
-    event.preventDefault();
-    reach(next);
-  }
-
   return (
-    <div
-      ref={list}
-      role="listbox"
-      aria-label={label}
-      aria-busy={isBusy}
-      aria-activedescendant={active < 0 ? undefined : `${id}-${active}`}
-      tabIndex={0}
-      className="usage-list"
-      style={{ height: rows.length * ROW_PITCH }}
-      onKeyDown={move}
-      onMouseDown={(event) => {
-        event.preventDefault();
-        event.currentTarget.focus({ preventScroll: true });
-      }}
-      onClick={(event: MouseEvent) => {
-        const row = (event.target as Element).closest<HTMLElement>(
-          "[data-row]",
+    <RowList
+      list={list}
+      label={label}
+      isBusy={isBusy}
+      count={rows.length}
+      pitch={ROW_PITCH}
+      active={active}
+      rowAfterKey={(key, page) => usageAfterKey(rows, active, key, page)}
+      onReach={reach}
+      onOpen={open}
+      drawRow={(index, placed) => {
+        const row = rows[index] as UsageRow;
+        const isActive = index === active;
+        return (
+          <Row
+            key={row.key}
+            row={row}
+            placed={placed}
+            isActive={isActive}
+            {...rest}
+          />
         );
-        open(Number(row?.dataset.row));
       }}
-    >
-      {active >= 0 && (
-        <DrawnRows list={list} active={active} id={id} {...drawn} />
-      )}
-    </div>
+    />
   );
-}
-
-function DrawnRows(props: {
-  list: RefObject<HTMLElement | null>;
-  rows: UsageRow[];
-  active: number;
-  id: string;
-  count: number;
-  labels: Labels;
-}) {
-  const { list, rows, active, id, ...row } = props;
-  const inSight = useRowsInSight(list, ROW_PITCH);
-  return rowsToDraw(rows.length, inSight, active).map((index) => {
-    const drawn = rows[index] as UsageRow;
-    return (
-      <Row
-        key={drawn.key}
-        row={drawn}
-        index={index}
-        id={`${id}-${index}`}
-        isActive={index === active}
-        {...row}
-      />
-    );
-  });
 }
 
 function Row(props: {
   row: UsageRow;
-  index: number;
-  id: string;
+  placed: PlacedRow;
   isActive: boolean;
   /** Of all usages. */
   count: number;
   labels: Labels;
 }) {
-  const { row, index, id, isActive, count, labels } = props;
-  const placed = {
-    id,
-    "data-row": index,
-    style: { top: index * ROW_PITCH, height: ROW_PITCH },
-  };
+  const { row, placed, isActive, count, labels } = props;
   if (row.kind !== "usage") {
     return (
       <div

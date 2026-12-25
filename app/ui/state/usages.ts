@@ -1,4 +1,5 @@
 import type { Usage } from "../../host/contract.ts";
+import { afterKey } from "./after-key.ts";
 
 /** The usages in one repository, by file. */
 export interface UsageGroup {
@@ -84,21 +85,11 @@ export function usageAfterKey(
   key: string,
   page: number,
 ): number | undefined {
-  const steps: Record<string, number> = {
-    ArrowDown: 1,
-    ArrowUp: -1,
-    PageDown: page,
-    PageUp: -page,
-    Home: -Infinity,
-    End: Infinity,
-  };
-  const step = steps[key];
-  if (step === undefined) return undefined;
   const usages = rows.flatMap(({ kind }, index) =>
     kind === "usage" ? [index] : [],
   );
-  const wanted = usages.indexOf(from) + step;
-  return usages[Math.max(Math.min(wanted, usages.length - 1), 0)];
+  const next = afterKey(usages.length, usages.indexOf(from), key, page);
+  return next === undefined ? undefined : usages[next];
 }
 
 function entry<K, V>(map: Map<K, V>, key: K, make: () => V): V {

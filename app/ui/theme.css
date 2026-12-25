@@ -1188,7 +1188,7 @@ h1:focus-visible {
   font-weight: 600;
 }
 
-.usages-said {
+.side-said {
   flex: none;
   max-height: 45%;
   padding: 0 14px 8px;
@@ -1197,22 +1197,22 @@ h1:focus-visible {
   color: var(--muted-text);
 }
 
-:is(.usages-said, .picker footer) p {
+:is(.side-said, .picker footer) p {
   margin: 0;
 }
 
-:is(.usages-said, .picker footer) h3 {
+:is(.side-said, .picker footer) h3 {
   margin: 8px 0 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--text);
 }
 
-:is(.usages-said, .picker footer) .unlisted {
+:is(.side-said, .picker footer) .unlisted {
   margin-left: 0;
 }
 
-.usages {
+.side-rows {
   flex: 1;
   min-height: 0;
   padding: 0 8px;
@@ -1222,13 +1222,13 @@ h1:focus-visible {
   scrollbar-color: var(--line) transparent;
 }
 
-.usage-list {
+.row-list {
   position: relative;
   min-height: 100%;
   outline: none;
 }
 
-.usage-list > div {
+.row-list > div {
   position: absolute;
   right: 0;
   left: 0;
@@ -1255,7 +1255,7 @@ h1:focus-visible {
   background: var(--chosen);
 }
 
-.usage-list:focus-visible .active {
+.row-list:focus-visible .active {
   outline: 2px solid var(--accent-text);
   outline-offset: -2px;
 }
@@ -1294,7 +1294,7 @@ h1:focus-visible {
   border-radius: 3px;
 }
 
-.usages-note {
+.side-note {
   margin: 0;
   padding: 7px 14px;
   font-size: 12px;
