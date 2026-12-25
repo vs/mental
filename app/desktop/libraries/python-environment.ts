@@ -3,7 +3,6 @@ import { dirname, isAbsolute, join } from "node:path";
 import { isInside } from "../access.ts";
 import {
   canonicalPath,
-  LONGEST_PATH,
   namesIn,
   type Reader,
   unlessMissing,
@@ -83,9 +82,8 @@ async function programIn(
   home: string,
   python: string,
 ): Promise<string | undefined> {
-  const path = join(home, python);
   const canBe = isAbsolute(home) && !home.includes("\0");
-  return canBe && path.length <= LONGEST_PATH ? canonicalPath(path) : undefined;
+  return canBe ? canonicalPath(join(home, python)) : undefined;
 }
 
 /**

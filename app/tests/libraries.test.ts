@@ -837,8 +837,7 @@ test("the standard library is the interpreter's own source", async () => {
   });
 });
 
-/** Makes the environment's `home` a folder that links to the interpreter. */
-async function useHome(home: string): Promise<void> {
+async function setHome(home: string): Promise<void> {
   await writeFile(join(folder, ".venv/pyvenv.cfg"), `HOME = ${home}\nx\n`);
 }
 
@@ -846,14 +845,14 @@ test("an interpreter is found through the links to it", async () => {
   const lib = join(fixture.root, "python/lib/python3.13");
   // As uv does: the folder of a version links to that of its patch version.
   await symlink("python", join(fixture.root, "latest"));
-  await useHome(join(fixture.root, "latest/bin"));
+  await setHome(join(fixture.root, "latest/bin"));
   expect(named(await libraries(), "Python").root).toBe(lib);
   // As Homebrew does: the program is a link, and the lib beside it is another.
   const opt = join(fixture.root, "opt");
   await mkdir(join(opt, "lib/python3.13/site-packages"), { recursive: true });
   await mkdir(join(opt, "bin"));
   await symlink("../../python/bin/python3.13", join(opt, "bin/python3.13"));
-  await useHome(join(opt, "bin"));
+  await setHome(join(opt, "bin"));
   expect(named(await libraries(), "Python").root).toBe(lib);
 });
 
@@ -875,15 +874,17 @@ test("without its interpreter, an environment has its packages only", async () =
   };
   await writeFile(join(folder, ".venv/pyvenv.cfg"), "");
   expect(await libraries()).toEqual(gone);
-  await useHome(relative(process.cwd(), join(fixture.root, "python/bin")));
+  await setHome(relative(process.cwd(), join(fixture.root, "python/bin")));
   expect(await libraries()).toEqual(gone);
-  await useHome(`/${"x".repeat(5_000)}`);
+  for (const length of [255, 256, 5_000]) {
+    await setHome(`/${"x".repeat(length)}`);
+    expect(await libraries()).toEqual(gone);
+  }
+  await setHome("/x\0");
   expect(await libraries()).toEqual(gone);
-  await useHome("/x\0");
+  await setHome(join(fixture.root, "nowhere"));
   expect(await libraries()).toEqual(gone);
-  await useHome(join(fixture.root, "nowhere"));
-  expect(await libraries()).toEqual(gone);
-  await useHome(join(fixture.root, "python/bin"));
+  await setHome(join(fixture.root, "python/bin"));
   await rm(join(fixture.root, "python/lib/python3.13/os.py"));
   expect(await libraries()).toEqual(gone);
   await rm(join(fixture.root, "python/lib/python3.13"), { recursive: true });
@@ -893,7 +894,7 @@ test("without its interpreter, an environment has its packages only", async () =
 test("a folder that isn't a Python's can't pass for a standard library", async () => {
   await put(join(fixture.root, "private/python3.13"), "secret");
   await put(join(fixture.root, "lib/python3.13/notes.txt"), "secret");
-  await useHome(join(fixture.root, "private"));
+  await setHome(join(fixture.root, "private"));
   expect((await libraries()).found.map(({ name }) => name)).not.toContain(
     "Python",
   );

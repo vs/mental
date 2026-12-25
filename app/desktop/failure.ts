@@ -26,9 +26,13 @@ export function asFailure(error: unknown): Failure {
   throw error;
 }
 
-/** Whether a path names nothing, or goes on below something that's no folder. */
+/**
+ * Whether a path names nothing: it goes on below something that's no folder, or
+ * is longer than the system lets one be.
+ */
 export function isMissing(error: unknown): boolean {
-  return ["ENOENT", "ENOTDIR"].includes(String(errorCode(error)));
+  const codes = ["ENOENT", "ENOTDIR", "ENAMETOOLONG"];
+  return codes.includes(String(errorCode(error)));
 }
 
 export function errorCode(error: unknown): unknown {
