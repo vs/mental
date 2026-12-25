@@ -450,10 +450,14 @@ const many = (count: number, repository = shared.id) =>
   Array.from({ length: count }, (_, index) =>
     usage(index + 1, { repository, path: `file-${Math.floor(index / 10)}.py` }),
   );
+  tellFinished(host, copying.id, { omitted: 1200 });
+  const isFull = panel.getByText(/^The list is full/);
 
+  await expect.element(isFull).toBeVisible();
 const scroller = () => list.element().parentElement as HTMLElement;
 const topOf = (text: RegExp) =>
   list.getByRole("option", { name: text }).element().getBoundingClientRect()
+  await expect.element(isFull).not.toBeInTheDocument();
     .top;
 
 test("draws only the rows in sight", async () => {

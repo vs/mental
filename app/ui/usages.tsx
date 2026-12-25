@@ -193,7 +193,10 @@ export function UsagesPanel(props: {
 }
 
 /** How a search is getting on, in the repositories that are still linked. */
-function saidOf({ reply, finished }: Heard, labels: Labels) {
+function saidOf({ reply, ...heard }: Heard, labels: Labels) {
+  const isLinked = ({ repository }: { repository: string }) =>
+    labels.has(repository);
+  const finished = heard.finished.filter(isLinked);
   const { searching, problems, omitsUses } = reply?.ok
     ? reply.value
     : { searching: [], problems: [], omitsUses: false };
@@ -213,9 +216,7 @@ function saidOf({ reply, finished }: Heard, labels: Labels) {
     isBusy,
     isFinding: !reply,
     isOver: !isBusy && !refusal,
-    problems: [...problems, ...failed].filter(({ repository }) =>
-      labels.has(repository),
-    ),
+    problems: [...problems.filter(isLinked), ...failed],
     omitted: finished.reduce((sum, each) => sum + each.omitted, 0),
   };
 }
