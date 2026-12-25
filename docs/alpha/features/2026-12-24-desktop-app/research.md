@@ -129,7 +129,7 @@ Each opened the same workspace and a 50,000-line Python file. Electron and Tauri
 
 Claude's desktop app, the reference for look and feel, is an Electron app (its installed copy, version 19.56994.1, contains Electron 45.8.2).
 
-Electron stops drawing when its window is fully covered, so measurements and screenshots need a visible window.
+Electron stops drawing when its window is fully covered, but a window that was never shown does draw, about 61 frames in 500 ms, so tests and screenshots need no visible window.
 
 ## Views from other people
 

@@ -151,7 +151,7 @@ Chosen by the user:
 - **Views come right after version one:** first the view interface with two very different model views, then the browser bundle, then comparisons for pull requests. A view is a web package that says what it can show, gets its data, the selection and the theme from the app, and has no file or network access. No kind of view, such as a diagram, is built into the design.
 - **Workspaces are managed apart from the main window,** which belongs to the open workspace.
 - **The code reader is one view of several.**
-- **The look:** the layout above, system fonts, Lucide icons, and as app icon the yarn ball alone, whole, with a darker M and no tile.
+- **The look:** the layout above, system fonts, Lucide icons, and as app icon a square with rounded corners, filled edge to edge with yarn, its M darker.
 - **Builds start only on request,** because they use the user's Claude Code allowance.
 
 Settled while writing, as proposals the user can change:
