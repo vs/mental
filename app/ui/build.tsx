@@ -154,8 +154,7 @@ function firstToShow(
   return built.find(({ id }) => id === inFront) ?? built[0];
 }
 
-const canBuild = ({ state, languages }: Repository) =>
-  state === "present" && languages.includes("python");
+const canBuild = ({ languages }: Repository) => languages.includes("python");
 
 /** In the strip at the left of the window. */
 export function BuildActions({ builds }: { builds: KnownBuilds }) {
