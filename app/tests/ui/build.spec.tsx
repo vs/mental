@@ -355,6 +355,69 @@ describe("the reason why a build can't start", () => {
     await expect.element(timer).toBeVisible();
     await expect.element(alert).not.toBeInTheDocument();
   });
+
+  test("is in a panel that Command-J closes", async () => {
+    await showFiles(disk(), refusing);
+    await buildShared.click();
+    await expect.element(alert).toBeVisible();
+    await press(PROBLEMS);
+    await expect.element(panel).not.toBeInTheDocument();
+  });
+});
+
+describe("a repository that is located somewhere else", () => {
+  const moved = { ...shared, path: "/code/moved" };
+
+  /** Shows it, and what locates it. */
+  async function showLocatable(answers: Partial<LiveAnswers>) {
+    let repositories = [shared];
+    const host = await showFiles(disk(), {
+      "workspace.list": () => workspaceList([{ ...services, repositories }]),
+      ...answers,
+    });
+    const locate = () => {
+      repositories = [moved];
+      host.tell("workspace.changed", { unlinked: [], located: [shared.id] });
+    };
+    return { host, locate };
+  }
+
+  test("still shows why its build was ended", async () => {
+    const { host, locate } = await showLocatable(listing(built(null)));
+    await press(PROBLEMS);
+    await expect.element(timer).toBeVisible();
+    tell(host, failed(null));
+    tell(host, failed(null), { ...moved, ago: 0 });
+    locate();
+    await expect
+      .element(news)
+      .toHaveTextContent("The model of shared couldn't be built.");
+    await expect.element(alert).toMatchTextContent("No `claude` is on PATH.");
+    await press(PROBLEMS);
+    await expect.element(panel).not.toBeInTheDocument();
+    await press(PROBLEMS);
+    await expect.element(alert).toBeVisible();
+  });
+
+  test("doesn't show the problems of the folder before", async () => {
+    const { locate } = await showLocatable(listing(built(finished())));
+    await press(PROBLEMS);
+    await expect.element(options).toHaveLength(5);
+    locate();
+    await expect.element(panel).not.toBeInTheDocument();
+    await expect.element(result).not.toBeInTheDocument();
+  });
+
+  test("doesn't show why the folder before wasn't built", async () => {
+    const { locate } = await showLocatable({ "build.start": breakOff });
+    await buildShared.click();
+    await expect.element(alert).toBeVisible();
+    locate();
+    await expect.element(panel).not.toBeInTheDocument();
+    await expect
+      .element(button("The build of shared failed"))
+      .not.toBeInTheDocument();
+  });
 });
 
 describe("the builds that ran before the page did", () => {
@@ -558,6 +621,11 @@ describe("a build of a repository that isn't in front", () => {
     await expect.element(button("Workspace: Tools")).toBeVisible();
     await expect.element(panel).not.toBeInTheDocument();
     await expect.element(result).toBeVisible();
+    await button("Workspace: Tools").click();
+    await page.getByRole("menuitemradio", { name: /^Services/ }).click();
+    await expect.element(button("Workspace: Services")).toBeVisible();
+    await expect.element(result).toBeVisible();
+    await expect.element(panel).not.toBeInTheDocument();
   });
 });
 

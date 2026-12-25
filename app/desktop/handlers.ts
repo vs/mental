@@ -275,16 +275,21 @@ function changeTeller(
   function changed({
     unlinked = [],
     located = [],
-  }: Partial<Payload<"workspace.changed">> = {}): void {
-    const gone = [...unlinked, ...located];
+  }: {
+    unlinked?: string[];
+    located?: Pick<Repository, "id" | "path">[];
+  } = {}): void {
+    const moved = located.map(({ id }) => id);
+    const gone = [...unlinked, ...moved];
     if (gone.length > 0) searches.stop();
     for (const repository of gone) {
       followed.stop(repository);
       servers.forget(repository);
       endProgramsOf(repository);
-      builds.forget(repository);
     }
-    windows.send("workspace.changed", { unlinked, located });
+    for (const repository of unlinked) builds.forget(repository);
+    for (const { id, path } of located) builds.forget(id, path);
+    windows.send("workspace.changed", { unlinked, located: moved });
   }
 
   async function changedBy<T>(change: Promise<T>): Promise<T> {
@@ -356,8 +361,8 @@ function workspaceHandlers(
       }),
     "workspace.locate": ({ repository }) =>
       changeToPicked((folder) =>
-        store.locate(repository, folder, () =>
-          changed({ located: [repository] }),
+        store.locate(repository, folder, (path) =>
+          changed({ located: [{ id: repository, path }] }),
         ),
       ),
     "workspace.trust": ({ repository, path }) =>

@@ -48,14 +48,21 @@ export class Builds {
     void this.#endOf(started, programs).then((end) => this.#end(started, end));
   }
 
-  /** For a repository whose programs were ended, as it is linked no more. */
-  forget(repository: string): void {
+  /**
+   * For a repository whose programs were ended, as it was unlinked or located
+   * at `folder`. The located one still says why, unless a build runs there.
+   */
+  forget(repository: string, folder?: string): void {
     const message =
       "The app ended the build, since its repository was unlinked or located somewhere else. Build the model again.";
-    for (const started of this.#newest.values()) {
-      if (started.repository === repository && started.build.end === null) {
-        this.#end(started, { kind: "failed", message, command: null });
-      }
+    const end: BuildEnd = { kind: "failed", message, command: null };
+    for (const started of [...this.#newest.values()]) {
+      const { build } = started;
+      if (started.repository !== repository || build.end !== null) continue;
+      this.#end(started, end);
+      if (folder === undefined || folder === build.path) continue;
+      if (this.#newest.get(folder)?.build.end === null) continue;
+      this.#set({ repository, build: { ...build, path: folder, end } });
     }
   }
 

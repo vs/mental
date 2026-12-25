@@ -47,7 +47,6 @@ export function useBuilds(
   }>();
   const repositories = workspace?.repositories ?? [];
   const repository = repositories.find(({ id }) => id === shown?.id);
-  if (shown && !repository) setShown(undefined);
 
   function stateOf({ path }: Repository): BuildState {
     const build = builds.get(path);
@@ -55,6 +54,11 @@ export function useBuilds(
     const isBusy = pressed === "starting" || build?.end === null;
     return { build, isBusy, refusal: isBusy ? undefined : pressed };
   }
+
+  const isKnown = ({ path }: Repository) =>
+    builds.has(path) || presses.has(path);
+  // Otherwise it would come back, and take the focus, with its repository.
+  if (shown && !(repository && isKnown(repository))) setShown(undefined);
 
   const buildable = repositories.filter(canBuild);
   const open = ({ id }: Repository, takesFocus: boolean) =>
@@ -74,7 +78,7 @@ export function useBuilds(
     shown: shown && repository && { ...shown, repository },
     show,
     close,
-    toggle: next && (() => (shown ? close() : show(next))),
+    toggle: shown ? close : next && (() => show(next)),
     /** The focus stays at the button, for the build takes a while. */
     start(repository: Repository): void {
       open(repository, false);

@@ -162,11 +162,11 @@ export class WorkspaceStore {
     });
   }
 
-  /** Calls `onStored` once the new folder counts, before it is described. */
+  /** Calls `onStored` with the new folder once it counts, before it is described. */
   async locate(
     repository: string,
     folder: string,
-    onStored = () => {},
+    onStored: (path: string) => void = () => {},
   ): Promise<Repository> {
     await this.#afterLastChange(() => this.#holding(repository));
     const path = await this.#folders.canonical(folder);
@@ -174,7 +174,7 @@ export class WorkspaceStore {
       refuseLinked(path, others);
       return { path, trusted: false };
     });
-    onStored();
+    onStored(path);
     return (await this.#folders.describeAnyway(located)).repository;
   }
 

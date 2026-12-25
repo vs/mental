@@ -87,6 +87,7 @@ async function appWith(
       send: (event, payload) => {
         if (event === "build.changed") tell(payload as Build);
       },
+      pickFolder: async () => fixture.tool,
     }),
     { mentalc, limitMs },
   );
@@ -493,6 +494,56 @@ test.each([
   ]);
   await app.handlers["workspace.unlink"]({ repository: id });
   await expectEnded(pid);
+});
+
+test("a located repository's folder says why the build was ended", async () => {
+  const { path, runs } = await standInMentalc(programs, {}, true);
+  const app = await appWith(path);
+  const repository = app.idOf("shared");
+  await app.start(repository);
+  const { pid } = await runsOf(runs, 1);
+  await app.handlers["workspace.locate"]({ repository });
+  await expectEnded(pid);
+  const ended = {
+    startedAt: app.heard[0]?.startedAt,
+    end: expect.objectContaining({
+      kind: "failed",
+      message: expect.stringContaining("located somewhere else"),
+    }),
+  };
+  expect(app.heard.slice(1)).toEqual([
+    { path: fixture.shared, ...ended },
+    { path: fixture.tool, ...ended },
+  ]);
+  expect(await app.list()).toEqual(app.heard.slice(1));
+});
+
+test("a build is ended once if its repository is located where it was", async () => {
+  const { path, runs } = await standInMentalc(programs, {}, true);
+  const app = await appWith(path, [fixture.tool]);
+  const repository = app.idOf("tool");
+  await app.start(repository);
+  await runsOf(runs, 1);
+  await app.handlers["workspace.locate"]({ repository });
+  expect(app.heard.map(({ end }) => end?.kind)).toEqual([undefined, "failed"]);
+});
+
+test("a build in the folder that a repository is located to stays", async () => {
+  const { path, runs, finish } = await standInMentalc(programs, {}, true);
+  const app = await appWith(path);
+  const other = await app.store.create("Other");
+  const { id } = await app.store.link(other.id, fixture.tool);
+  await app.start(app.idOf("shared"));
+  await app.start(id);
+  await runsOf(runs, 2);
+  await app.handlers["workspace.locate"]({ repository: app.idOf("shared") });
+  const ends = (await app.list()).map(({ path, end }) => [path, end?.kind]);
+  expect(ends).toEqual([
+    [fixture.shared, "failed"],
+    [fixture.tool, undefined],
+  ]);
+  await finish();
+  await app.ends(2);
 });
 
 test("no build starts once its request was answered as too slow", async () => {
