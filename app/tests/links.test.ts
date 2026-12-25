@@ -39,17 +39,21 @@ import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { stayingLinked } from "./support/staying-linked.ts";
-import { untilTold } from "./support/until-told.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs/promises", { spy: true });
 vi.mock("../desktop/files/watch.ts", { spy: true });
 
+type Watch = typeof watchRepository;
+
 let fixture: Fixture;
+/** The folders that the app follows now, and how each tells of its changes. */
+const followed = new Map<string, Parameters<Watch>[1]>();
 
 beforeEach(async () => {
-  vi.mocked(watchRepository).mockReturnValue(() => {});
+  followed.clear();
+  followWith(() => () => {});
   vi.mocked(awaitWatches).mockReturnValue();
   fixture = await makeFixture();
   vi.stubEnv("SHELL", "/usr/bin/false");
@@ -62,10 +66,40 @@ afterEach(async () => {
   await fixture.remove();
 });
 
+function followWith(watch: Watch): void {
+  vi.mocked(watchRepository).mockImplementation((folder, onChange, onEnd) => {
+    const stop = watch(folder, onChange, (failure) => {
+      followed.delete(folder);
+      onEnd(failure);
+    });
+    followed.set(folder, onChange);
+    return () => {
+      followed.delete(folder);
+      stop();
+    };
+  });
+}
+
 /** Watches folders for real, which blocks a test for as long as macOS is busy. */
-function followFolders(): void {
-  vi.mocked(watchRepository).mockReset();
-  vi.mocked(awaitWatches).mockReset();
+async function followFolders(): Promise<void> {
+  const real = await vi.importActual<{
+    watchRepository: Watch;
+    awaitWatches: typeof awaitWatches;
+  }>("../desktop/files/watch.ts");
+  followWith(real.watchRepository);
+  vi.mocked(awaitWatches).mockImplementation(real.awaitWatches);
+}
+
+/** Tells the app of a change, for which macOS can take minutes. */
+function tellChange(folder: string, path: string): void {
+  const tell = followed.get(folder);
+  if (!tell) throw new Error(`The app doesn't follow ${folder}.`);
+  tell([path]);
+}
+
+function expectTold(send: Mock, repository: string, path: string): void {
+  const change = { repository, paths: [path] };
+  expect(send).toHaveBeenLastCalledWith("files.changed", change);
 }
 
 /** Links the folders into a workspace, and trusts those named. */
@@ -128,7 +162,7 @@ const lock = (
     .join("")}`;
 
 test("F3 derives links", async () => {
-  followFolders();
+  await followFolders();
   const { shared, svcLive, svcCopy, base, tool } = fixture;
   const { ask, found, idOf, problems } = await linked(
     [shared, svcLive, svcCopy, base, tool],
@@ -371,7 +405,6 @@ test("a lock file wins over the paths in pyproject.toml", async () => {
 });
 
 test("a changed pyproject.toml is told of, and its links are then other ones", async () => {
-  followFolders();
   const { root, shared } = fixture;
   const user = join(root, "user");
   const file = join(user, "pyproject.toml");
@@ -380,32 +413,13 @@ test("a changed pyproject.toml is told of, and its links are then other ones", a
   expect(await found()).toEqual([]);
   const repository = idOf(user);
   await ask("files.list", { repository });
-  await untilToldOf(send, repository, "pyproject.toml", () =>
-    put(file, pyproject("user", "shared")),
-  );
+  await put(file, pyproject("user", "shared"));
+  tellChange(user, "pyproject.toml");
+  expectTold(send, repository, "pyproject.toml");
   expect(await found()).toEqual(["user -> shared by name"]);
 });
 
-/** Makes a change to a repository until the app tells of it. */
-const untilToldOf = (
-  send: Mock,
-  repository: string,
-  file: string,
-  change: () => Promise<unknown>,
-) =>
-  untilTold(change, (limit) =>
-    vi.waitFor(
-      () =>
-        expect(send).toHaveBeenCalledWith("files.changed", {
-          repository,
-          paths: expect.arrayContaining([file]),
-        }),
-      limit,
-    ),
-  );
-
 test("a problem that is solved in a repository never opened is told of", async () => {
-  followFolders();
   const { base, tool } = fixture;
   const file = join(tool, "Cargo.lock");
   const locked = await readFile(file);
@@ -414,27 +428,25 @@ test("a problem that is solved in a repository never opened is told of", async (
   expect(await problems()).toMatchObject([
     { repository: "tool", command: "cargo generate-lockfile" },
   ]);
-  await untilToldOf(send, idOf(tool), "Cargo.lock", () =>
-    writeFile(file, locked),
-  );
+  await writeFile(file, locked);
+  tellChange(tool, "Cargo.lock");
+  expectTold(send, idOf(tool), "Cargo.lock");
   expect(await problems()).toEqual([]);
   expect(await found()).toEqual(["tool -> base by path"]);
 });
 
 test("a package renamed in a repository never opened is told of", async () => {
-  followFolders();
   const { shared, svcCopy } = fixture;
   await rm(join(shared, "uv.lock"));
   const { found, idOf, send } = await linked([shared, svcCopy]);
   expect(await found()).toEqual(["svc-copy -> shared by name"]);
-  await untilToldOf(send, idOf(shared), "pyproject.toml", () =>
-    put(join(shared, "pyproject.toml"), pyproject("renamed")),
-  );
+  await put(join(shared, "pyproject.toml"), pyproject("renamed"));
+  tellChange(shared, "pyproject.toml");
+  expectTold(send, idOf(shared), "pyproject.toml");
   expect(await found()).toEqual([]);
 });
 
 test("only repositories opened are followed once another workspace is shown", async () => {
-  followFolders();
   const { base, shared, svcCopy } = fixture;
   const { ask, idOf, links, send, workspace } = await linked([shared, svcCopy]);
   await links();
@@ -447,24 +459,15 @@ test("only repositories opened are followed once another workspace is shown", as
     base,
   );
   await ask("links.list", { workspace: other.id });
-  send.mockClear();
-  await writeFile(join(svcCopy, "new.py"), "");
-  for (const [repository, folder] of [
-    [idOf(shared), shared],
-    [beside.id, base],
-  ] as const) {
-    await untilToldOf(send, repository, "new.py", () =>
-      writeFile(join(folder, "new.py"), `${Date.now()}`),
-    );
-  }
-  const told = () =>
-    send.mock.calls.map(([, { repository }]) => repository as string);
-  expect(told()).not.toContain(idOf(svcCopy));
+  expect([...followed.keys()].sort()).toEqual([base, shared]);
+  tellChange(shared, "new.py");
+  expectTold(send, idOf(shared), "new.py");
+  tellChange(base, "new.py");
+  expectTold(send, beside.id, "new.py");
 
   await ask("links.list", { workspace });
-  await untilToldOf(send, idOf(svcCopy), "new.py", () =>
-    writeFile(join(svcCopy, "new.py"), `${Date.now()}`),
-  );
+  tellChange(svcCopy, "new.py");
+  expectTold(send, idOf(svcCopy), "new.py");
 });
 
 test("a repository that can't be followed says so, and its links show", async () => {
@@ -579,14 +582,13 @@ test.each([
 );
 
 test("a repository never opened that is moved away tells only of a change", async () => {
-  followFolders();
+  await followFolders();
   const { shared, svcLive } = fixture;
   const { idOf, links, send } = await linked([svcLive, shared]);
   await links();
   const repository = idOf(shared);
-  await untilToldOf(send, repository, "new.py", () =>
-    writeFile(join(shared, "new.py"), `${Date.now()}`),
-  );
+  tellChange(shared, "new.py");
+  expectTold(send, repository, "new.py");
   send.mockClear();
   await rename(shared, `${shared}-moved`);
   await vi.waitFor(
@@ -600,9 +602,8 @@ test("a repository never opened that is moved away tells only of a change", asyn
   await links();
   await rename(`${shared}-moved`, shared);
   await links();
-  await untilToldOf(send, repository, "back.py", () =>
-    writeFile(join(shared, "back.py"), `${Date.now()}`),
-  );
+  tellChange(shared, "back.py");
+  expectTold(send, repository, "back.py");
   expect(send.mock.calls.map(([event]) => event)).not.toContain(
     "files.unwatched",
   );

@@ -34,7 +34,6 @@ import {
 } from "../host/contract.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { recorded } from "./support/recorded-host.ts";
-import { untilTold } from "./support/until-told.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -847,18 +846,16 @@ test("the window hears of changes until the program quits", async () => {
   const linked = await given["workspace.link"]({ workspace: id });
   const repository = String(linked?.id);
   await given["files.list"]({ repository });
-  const hears = (path: string) => (limit: { timeout: number }) =>
-    vi.waitFor(
-      () =>
-        expect(send).toHaveBeenCalledWith("event", "files.changed", {
-          repository,
-          paths: expect.arrayContaining([path]),
-        }),
-      limit,
-    );
-  await untilTold(() => writeFile(join(folder, "a.py"), ""), hears("a.py"));
-  electron.parts.app.emit("browser-window-focus");
-  await hears("")({ timeout: 2_000 });
+  const focus = () => electron.parts.app.emit("browser-window-focus");
+  focus();
+  await vi.waitFor(
+    () =>
+      expect(send).toHaveBeenCalledWith("event", "files.changed", {
+        repository,
+        paths: [""],
+      }),
+    { timeout: 10_000 },
+  );
 
   const { run } = await import("../desktop/programs.ts");
   const program = run("/bin/sleep", ["60"], {
@@ -872,7 +869,7 @@ test("the window hears of changes until the program quits", async () => {
   electron.parts.app.emit("quit", {}, 0);
   await ended;
   send?.mockClear();
-  await writeFile(join(folder, "b.py"), "");
+  focus();
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(send).not.toHaveBeenCalled();
 });

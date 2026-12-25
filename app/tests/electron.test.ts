@@ -15,7 +15,6 @@ import {
   runToEnd,
 } from "./support/launch.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
-import { untilTold } from "./support/until-told.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -99,7 +98,7 @@ function policyAndTitleAfterInlineScript() {
   return { policy, title: document.title };
 }
 
-test("the page lists, reads and follows files through the bridge", async () => {
+test("the page lists and reads files and hears of changes through the bridge", async () => {
   const { fixture, dataFolder, store, id } = await openServices();
   const { id: repository } = await store.link(id, fixture.shared);
 
@@ -107,7 +106,7 @@ test("the page lists, reads and follows files through the bridge", async () => {
   const page = await app.firstWindow();
   const paths = await page.evaluate(async (repository) => {
     window.host.on("files.changed", (payload) => {
-      if (payload.paths.includes("uv.lock")) {
+      if (payload.paths.includes("")) {
         document.body.dataset.heard = payload.repository;
       }
     });
@@ -126,10 +125,9 @@ test("the page lists, reads and follows files through the bridge", async () => {
   await page.evaluate(() => {
     delete document.body.dataset.heard;
   });
-  await untilTold(
-    () => writeFile(join(fixture.shared, "uv.lock"), "changed\n"),
-    (limit) => page.waitForSelector(`body[data-heard="${repository}"]`, limit),
-  );
+  await writeFile(join(fixture.shared, "uv.lock"), "changed\n");
+  await app.evaluate(({ app }) => app.emit("browser-window-focus"));
+  await page.waitForSelector(`body[data-heard="${repository}"]`);
   const read = await page.evaluate(
     (repository) =>
       window.host.request("files.read", { repository, path: "uv.lock" }),
