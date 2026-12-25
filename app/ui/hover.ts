@@ -22,6 +22,11 @@ const NO_NAME =
 
 const MODIFIERS = ["Shift", "Control", "Alt", "Meta", "CapsLock"];
 
+const SCROLL_BY: Partial<Record<string, number>> = {
+  ArrowUp: -60,
+  ArrowDown: 60,
+};
+
 export interface SignatureActions {
   isServerReady: () => boolean;
   signatureOf: (name: Name) => Promise<Reply<string | null>>;
@@ -64,13 +69,18 @@ export function signatures(actions: () => SignatureActions): Extension {
   const pointer: Pointer = { isOver: false };
   /** Where ⌘I scrolled to, until the view tells of it. */
   let ownScroll: number | undefined;
+  /** The key that is down was told of before. */
+  let isHeld = false;
 
-  function putAway(view: EditorView): void {
+  /** Says whether there was anything to put away. */
+  function putAway(view: EditorView): boolean {
     pointer.awaited = undefined;
     pointer.isOver = true;
-    if (hasHoverTooltips(view.state) || view.state.field(askedByKey)) {
+    const isAny = hasHoverTooltips(view.state) || isAsked(view);
+    if (isAny) {
       view.dispatch({ effects: [closeHoverTooltips, setAsked.of(null)] });
     }
+    return isAny;
   }
 
   function onScroll(view: EditorView): void {
@@ -80,6 +90,7 @@ export function signatures(actions: () => SignatureActions): Extension {
   }
 
   function run(view: EditorView): boolean {
+    if (isHeld) return true;
     askAtCursor(view, actions());
     ownScroll = view.scrollDOM.scrollTop;
     return true;
@@ -96,6 +107,9 @@ export function signatures(actions: () => SignatureActions): Extension {
     EditorView.domEventObservers({
       mousemove() {
         pointer.isOver = false;
+      },
+      keydown({ repeat }) {
+        isHeld = repeat;
       },
     }),
   ];
@@ -182,29 +196,28 @@ function tooltipOf(asked: AskedByKey | null): Tooltip | null {
 /** All that ends a hover, and is no move of the pointer inside the source. */
 function endings(
   view: EditorView,
-  putAway: (view: EditorView) => void,
+  putAway: (view: EditorView) => boolean,
   onScroll: (view: EditorView) => void,
 ) {
   const listening = new AbortController();
   const { signal } = listening;
   const everywhere = { signal, capture: true };
-  const isInTooltip = (node: Node | null) =>
-    view.dom.querySelector(".cm-tooltip")?.contains(node);
   document.addEventListener(
     "keydown",
-    ({ key, metaKey }) => {
-      const isCopying =
-        metaKey &&
-        key.toLowerCase() === "c" &&
-        isInTooltip((getSelection() as Selection).anchorNode);
-      if (!MODIFIERS.includes(key) && !isCopying) putAway(view);
+    (event) => {
+      const isDone =
+        scrollAsked(view, event) ||
+        (!keepsOpen(view, event) && putAway(view) && event.key === "Escape");
+      if (!isDone) return;
+      event.preventDefault();
+      event.stopPropagation();
     },
     everywhere,
   );
   document.addEventListener(
     "mousedown",
     ({ target }) => {
-      if (!isInTooltip(target as Node)) putAway(view);
+      if (!isInTooltip(view, target as Node)) putAway(view);
     },
     everywhere,
   );
@@ -212,12 +225,40 @@ function endings(
   view.dom.addEventListener(
     "mouseleave",
     () => {
-      if (!view.state.field(askedByKey)) putAway(view);
+      if (!isAsked(view)) putAway(view);
     },
     { signal },
   );
   return { destroy: () => listening.abort() };
 }
+
+/** A key that is held since it asked, one alone, and a copy of the signature. */
+function keepsOpen(
+  view: EditorView,
+  { key, metaKey, repeat }: KeyboardEvent,
+): boolean {
+  if (MODIFIERS.includes(key) || (repeat && isAsked(view))) return true;
+  const isCopy = metaKey && key.toLowerCase() === "c";
+  return isCopy && isInTooltip(view, (getSelection() as Selection).anchorNode);
+}
+
+/** Scrolls what was asked for by key, if it is too long to be seen whole. */
+function scrollAsked(view: EditorView, event: KeyboardEvent): boolean {
+  const { key, altKey, ctrlKey, metaKey, shiftKey } = event;
+  const top = SCROLL_BY[key];
+  const box = isAsked(view) && view.dom.querySelector(".answer");
+  if (!top || !box || [altKey, ctrlKey, metaKey, shiftKey].includes(true)) {
+    return false;
+  }
+  const overflows = box.scrollHeight > box.clientHeight;
+  if (overflows) box.scrollBy({ top });
+  return overflows;
+}
+
+const isAsked = (view: EditorView) => view.state.field(askedByKey) !== null;
+
+const isInTooltip = (view: EditorView, node: Node | null) =>
+  view.dom.querySelector(".cm-tooltip")?.contains(node) === true;
 
 function showAnswer(
   { scrollDOM }: EditorView,

@@ -1,6 +1,6 @@
 import { expect, onTestFinished, test, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
-import type { Reply, ServerStatus } from "../../host/contract.ts";
+import type { Found, Reply, ServerStatus } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
 import {
   type LiveAnswers,
@@ -16,7 +16,13 @@ import {
   shownTab,
   tellChanged,
 } from "../support/shown-files.tsx";
-import { fileOf, lines, scroller, scrollToLine } from "../support/source.ts";
+import {
+  cursorLine,
+  fileOf,
+  lines,
+  scroller,
+  scrollToLine,
+} from "../support/source.ts";
 
 type Answer = Reply<string | null> | Promise<Reply<string | null>>;
 
@@ -535,3 +541,102 @@ test.each(["light", "dark"])(
     expect(shown?.contrast).toBeGreaterThanOrEqual(4.5);
   },
 );
+
+test("the arrow keys scroll a long signature asked for by key", async () => {
+  const long = "a line of it\n".repeat(100);
+  await showNames({ 5: signature(long) });
+  await putCursor(5);
+  await askByKey();
+  await expect.element(tip).toBeVisible();
+  const box = tip.element();
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+  const reached = box.scrollTop;
+  expect(reached).toBeGreaterThan(0);
+  await userEvent.keyboard("{ArrowUp}");
+  expect(box.scrollTop).toBeLessThan(reached);
+  box.scrollTop = box.scrollHeight;
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(tip).toBeVisible();
+  await expect.poll(cursorLine).toBe("line_5 = 5");
+  await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+  await expect.element(tip).not.toBeInTheDocument();
+});
+
+test.each([
+  ["Down closes a short signature", "{ArrowDown}", "line_5: int", 6],
+  ["Up closes a short signature", "{ArrowUp}", "line_5: int", 4],
+  [
+    "Right closes a long signature",
+    "{ArrowRight}",
+    "a line of it\n".repeat(100),
+    5,
+  ],
+])("%s asked for by key", async (_, key, text, cursor) => {
+  await showNames({ 5: signature(text) });
+  await putCursor(5);
+  await askByKey();
+  await expect.element(tip).toBeVisible();
+  await userEvent.keyboard(key);
+  await expect.element(tip).not.toBeInTheDocument();
+  await expect.poll(cursorLine).toBe(`line_${cursor} = ${cursor}`);
+});
+
+test("Escape closes a signature, and only the next one the search", async () => {
+  await showNames({ 5: signature("line_5: int") });
+  await putCursor(5);
+  await userEvent.keyboard("{Meta>}f{/Meta}");
+  const search = page.getByPlaceholder("Find", { exact: true });
+  await expect.element(search).toBeVisible();
+  await putCursor(5);
+  await askByKey();
+  await expect.element(tip).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(tip).not.toBeInTheDocument();
+  await expect.element(search).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+});
+
+test("⌘I that is held asks once", async () => {
+  const later = held();
+  const { host } = await showNames({ 5: later.answer });
+  await putCursor(5);
+  const source = page.getByRole("textbox").element();
+  const press = (repeat: boolean) =>
+    source.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "i",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+        repeat,
+      }),
+    );
+  press(false);
+  for (let count = 0; count < 5; count += 1) expect(press(true)).toBe(false);
+  later.give("line_5: int");
+  await expect.element(tip).toHaveTextContent("line_5: int");
+  press(true);
+  await pause(100);
+  await expect.element(tip).toBeVisible();
+  expect(hovers(host)).toHaveLength(1);
+});
+
+test("a jump that lands in the same file closes a signature asked for by key", async () => {
+  const { promise, resolve } = Promise.withResolvers<Reply<Found[]>>();
+  const place = { repository: shared.id, path: "a.py", line: 8, column: 0 };
+  const declared = { place, installedCopy: null, problem: null };
+  await showNames(
+    { 5: signature("line_5: int") },
+    {},
+    { "navigation.declaration": () => promise },
+  );
+  await putCursor(5);
+  await userEvent.keyboard("{F12}");
+  await askByKey();
+  await expect.element(tip).toBeVisible();
+  resolve({ ok: true, value: [{ ...declared, matchedByName: false }] });
+  await expect.poll(cursorLine).toBe("line_9 = 9");
+  expect(scroller().scrollTop).toBe(0);
+  await expect.element(tip).not.toBeInTheDocument();
+});
