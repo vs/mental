@@ -6,13 +6,16 @@ import { answerWithin, diskIsSlow } from "../limit.ts";
 import type { DocumentSymbol, Position } from "../servers/messages.ts";
 import type { LinkedRepository } from "../trust.ts";
 import { DISK_MS, type Navigation, requireInText, symbolsOf } from "./asked.ts";
+import { declarationsAt } from "./declaration.ts";
 import {
   languageOf,
   type OpenedFile,
   openedAt,
   type Surroundings,
 } from "./places.ts";
+import { planUsages } from "./plan-usages.ts";
 import { hasNameAtStart, isInFunction, linesOf, namePath } from "./symbols.ts";
+import { factsAbout } from "./usage-facts.ts";
 
 type Searching = Navigation & { signal: AbortSignal };
 
@@ -30,11 +33,55 @@ export interface Declared {
 /** How long a server that just answered has to list the names in a file. */
 const SYMBOLS_MS = 7_000;
 
+/** Each can take minutes to start, and as much memory as the one that failed. */
+const MOST_OTHERS = 2;
+
+/**
+ * What F12 finds, and the repository whose server found it. When the place's own
+ * server fails, the nearest of those that use this very file are asked.
+ */
+export async function foundFrom(
+  app: Searching,
+  place: Place,
+): Promise<{ found: Found[]; by: string }> {
+  try {
+    return { found: await declarationsAt(app, place), by: place.repository };
+  } catch (error) {
+    app.signal.throwIfAborted();
+    const others = await usersOf(app, place).catch(() => []);
+    for (const by of others.slice(0, MOST_OTHERS)) {
+      const found = await declarationsAt(app, place, by).catch(() => []);
+      app.signal.throwIfAborted();
+      if (found.length > 0) return { found, by };
+    }
+    throw error;
+  }
+}
+
+/** The other repositories that use the file itself and not a copy of it. */
+function usersOf(
+  { diskMs = DISK_MS, store, caches }: Searching,
+  place: Place,
+): Promise<string[]> {
+  return answerWithin(diskMs, diskIsSlow, async () => {
+    const around = await store.repositoriesAround(place.repository);
+    const repository = repositoryIn(around, place.repository);
+    const surroundings = { repository, around, caches };
+    const file = await fileAt(place, languageOf(place.path), surroundings);
+    const { facts } = await factsAbout(file, surroundings);
+    return planUsages(place, facts)
+      .filter(({ file }) => file.path === place.path)
+      .map(({ repository }) => repository)
+      .filter((each) => each !== place.repository);
+  });
+}
+
 /**
  * Each declaration, as the server that found it knows it: that one runs, and
  * what a file declares is the same to every server.
  */
 export async function declaredBy(
+  by: string,
   found: Found[],
   app: Searching,
   place: Place,
@@ -59,22 +106,17 @@ export async function declaredBy(
       return { around, name, files };
     },
   );
-  const { listed } = await store.withRepository(
-    place.repository,
-    (repository) => ({
-      listed: servers
-        .converse(
-          repository,
-          language,
-          (server) =>
-            Promise.all(
-              files.map((file) => symbolsOf(server, file, SYMBOLS_MS)),
-            ),
-          signal,
-        )
-        .catch(asFailure),
-    }),
-  );
+  const { listed } = await store.withRepository(by, (repository) => ({
+    listed: servers
+      .converse(
+        repository,
+        language,
+        (server) =>
+          Promise.all(files.map((file) => symbolsOf(server, file, SYMBOLS_MS))),
+        signal,
+      )
+      .catch(asFailure),
+  }));
   const symbols = await listed;
   signal.throwIfAborted();
   return {

@@ -382,6 +382,19 @@ test("usages of a repository whose server fails are missed, and it is named", as
   expect(from.problems).toEqual([expect.objectContaining({ name: "base" })]);
 });
 
+test("usages are found from a declaration whose own repository's server fails", async () => {
+  const { base, tool } = fixture;
+  const app = await openApp(
+    [base, tool],
+    true,
+    await strangeIn(base, "exit 3"),
+  );
+  const from = await app.usages(base, "src/lib.rs", "greet(");
+  assert(from.ok);
+  expect(from.usages).toContain("tool src/main.rs:0:10 use base::[greet];");
+  expect(from.problems).toEqual([expect.objectContaining({ name: "base" })]);
+});
+
 test("usages of what is declared in a function are searched in its repository alone", async () => {
   const { shared, svcLive, svcCopy, base, tool } = fixture;
   const app = await openApp([shared, svcLive, svcCopy, base, tool]);

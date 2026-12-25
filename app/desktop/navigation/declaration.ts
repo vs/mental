@@ -11,7 +11,14 @@ import {
   type Question,
 } from "../servers/messages.ts";
 import type { Conversation } from "../servers/server.ts";
-import { converseAbout, type Navigation, symbolsOf, uriOf } from "./asked.ts";
+import type { LinkedRepository } from "../trust.ts";
+import {
+  type Asked,
+  converseAbout,
+  type Navigation,
+  symbolsOf,
+  uriOf,
+} from "./asked.ts";
 import { originalsOf } from "./copies.ts";
 import {
   type OpenedFile,
@@ -59,8 +66,9 @@ export function declarationsAt(
     ...app
   }: Navigation & Limits,
   place: Place,
+  by = place.repository,
 ): Promise<Found[]> {
-  return converseAbout(app, place, async ({ document, position }) => {
+  const prepare = async ({ document, position }: Asked) => {
     const definition = {
       method: "textDocument/definition",
       params: { textDocument: { uri: uriOf(document) }, position },
@@ -68,14 +76,15 @@ export function declarationsAt(
       limitMs: answerMs,
     };
     const around = await app.store.repositoriesAround(place.repository);
-    return async (server, repository) => {
+    return async (server: Conversation, repository: LinkedRepository) => {
       const surroundings = { repository, around, caches: app.caches };
       const declared = await answerWithin(answerMs, serverIsSlow, () =>
         declaredAt(server, document, { definition, goneMs }, surroundings),
       );
       return withOriginals(server, declared, surroundings, matchMs);
     };
-  });
+  };
+  return converseAbout(app, place, prepare, by);
 }
 
 /**

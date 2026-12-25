@@ -440,6 +440,49 @@ test("a search goes on beyond a repository whose links can't be read", async () 
   ]);
 });
 
+test("a search is asked of what uses the file when its own server fails", async () => {
+  const plans = three();
+  plans.shared = { exitsAtStart: true };
+  const { usages, searching, failed } = await (await openSearch(plans)).whole();
+  expect(usages.sort()).toEqual([inCopy, inLive].sort());
+  expect(searching).toEqual(["shared", "svc-copy", "svc-live"]);
+  expect(failed).toEqual([expect.stringMatching(/^shared: /)]);
+});
+
+test("a search that no server can begin fails as the first one did", async () => {
+  const confused = { errors: { [DEFINITION]: "another" } };
+  const nothing = finding([], { answers: { [DEFINITION]: [] } });
+  const plans: Record<string, ServerPlan> = {
+    ...three(),
+    shared: { errors: { [DEFINITION]: "it is confused" } },
+    "svc-live": confused,
+    "svc-other": nothing,
+    "svc-third": confused,
+  };
+  for (const name of ["svc-other", "svc-third"]) {
+    await cp(fixture.svcLive, join(fixture.root, name), { recursive: true });
+  }
+  const { find, starts } = await openSearch(plans);
+  await expect(find()).rejects.toThrow("it is confused");
+  expect(await starts("svc-copy")).toEqual([]);
+  const live = ["svc-live", "svc-other", "svc-third"];
+  expect((await Promise.all(live.map(starts))).flat()).toHaveLength(2);
+});
+
+test("a search that is over asks nobody else when its server fails", async () => {
+  const plans = three();
+  plans.shared = { neverAnswers: DEFINITION };
+  const { find, searches, got, starts } = await openSearch(plans);
+  const search = randomUUID();
+  const refused = expect(find(search)).rejects.toThrow(
+    "The search was stopped",
+  );
+  await got("shared", DEFINITION);
+  searches.cancel(search);
+  await refused;
+  expect(await starts("svc-live")).toEqual([]);
+});
+
 test("a search names a repository for which the app itself fails", async () => {
   const { whole, store, idOf } = await openSearch(three());
   const using = store.withRepository.bind(store);

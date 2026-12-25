@@ -41,11 +41,15 @@ type Talk<T> = (
   repository: LinkedRepository,
 ) => Promise<T>;
 
-/** Talks with the place's server, once `prepare` has read what it needs. */
+/**
+ * Talks with the place's server, or that of the repository `by`, once `prepare`
+ * has read what it needs.
+ */
 export async function converseAbout<T>(
   { store, servers, caches, diskMs = DISK_MS, signal: over }: Navigation,
   place: Place,
   prepare: (asked: Asked) => Promise<Talk<T>>,
+  by = place.repository,
 ): Promise<T> {
   const position = { line: place.line, character: place.column };
   const { answer } = await answerWithin(diskMs, diskIsSlow, async (signal) => {
@@ -56,7 +60,7 @@ export async function converseAbout<T>(
     const document = await documentAt(path, file, language);
     requireInText(document, position);
     const talk = await prepare({ document, position });
-    return store.withRepository(place.repository, (repository) => {
+    return store.withRepository(by, (repository) => {
       signal.throwIfAborted();
       return {
         answer: servers.converse(

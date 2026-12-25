@@ -20,8 +20,13 @@ import {
 import type { Conversation } from "../servers/server.ts";
 import type { LinkedRepository } from "../trust.ts";
 import { DISK_MS, type Navigation, symbolsOf, uriOf } from "./asked.ts";
-import { declarationsAt } from "./declaration.ts";
-import { type Declared, declaredBy, fileAt, repositoryIn } from "./declared.ts";
+import {
+  type Declared,
+  declaredBy,
+  fileAt,
+  foundFrom,
+  repositoryIn,
+} from "./declared.ts";
 import { lineAround } from "./line.ts";
 import {
   documentAt,
@@ -51,7 +56,7 @@ export async function planSearch(
   app: Navigation & { signal: AbortSignal },
   place: Place,
 ): Promise<UsagePlan> {
-  const found = await declarationsAt(app, place);
+  const { found, by } = await foundFrom(app, place);
   if (found.length === 0) {
     throw new Failure({
       category: "not-found",
@@ -59,7 +64,7 @@ export async function planSearch(
         "Nothing says where this is declared, so its usages can't be found. Choose a name that is declared in your code or in a library.",
     });
   }
-  const { around, declared } = await declaredBy(found, app, place);
+  const { around, declared } = await declaredBy(by, found, app, place);
   const { diskMs = DISK_MS, caches } = app;
   return answerWithin(diskMs, diskIsSlow, async () => {
     const plan: UsagePlan = {
