@@ -74,7 +74,11 @@ function heardBuilds() {
 }
 
 /** The desktop part, with these folders linked and this `mentalc`. */
-async function appWith(mentalc: string, folders = [fixture.shared]) {
+async function appWith(
+  mentalc: string,
+  folders = [fixture.shared],
+  limitMs?: number,
+) {
   const { store, idOf, workspace } = await linkFolders(fixture.root, folders);
   const { heard, tell, ends } = heardBuilds();
   const { handlers, stop } = desktopHandlers(
@@ -84,7 +88,7 @@ async function appWith(mentalc: string, folders = [fixture.shared]) {
         if (event === "build.changed") tell(payload as Build);
       },
     }),
-    { mentalc },
+    { mentalc, limitMs },
   );
   onTestFinished(stop);
   const start = (repository: string) =>
@@ -489,6 +493,28 @@ test.each([
   ]);
   await app.handlers["workspace.unlink"]({ repository: id });
   await expectEnded(pid);
+});
+
+test("no build starts once its request was answered as too slow", async () => {
+  const { path } = await standInMentalc(programs);
+  const app = await appWith(path, [fixture.shared], 200);
+  const disk = Promise.withResolvers<void>();
+  const { store } = app;
+  const use = store.withRepository.bind(store);
+  const late = vi
+    .spyOn(store, "withRepository")
+    .mockImplementation(async (...asked) => {
+      await disk.promise;
+      return use(...asked);
+    });
+  expect(await app.start(app.idOf("shared"))).toMatchObject({
+    ok: false,
+    error: { category: "unavailable" },
+  });
+  disk.resolve();
+  await vi.waitFor(() => expect(late).toHaveBeenCalledOnce());
+  await Promise.allSettled(late.mock.results.map(({ value }) => value));
+  expect(await app.list()).toEqual([]);
 });
 
 /** The last run, once there are this many. */

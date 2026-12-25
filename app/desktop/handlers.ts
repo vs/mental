@@ -412,11 +412,12 @@ function buildHandlers(
 ): Pick<Handlers, BuildRequest> {
   return {
     "build.start": ({ repository }) =>
-      answerWithin(limitMs, diskIsSlow, async () => {
+      answerWithin(limitMs, diskIsSlow, async (signal) => {
         const programs = await userPath();
-        await store.withRepository(repository, (found) =>
-          builds.start(found, programs),
-        );
+        await store.withRepository(repository, (found) => {
+          signal.throwIfAborted();
+          builds.start(found, programs);
+        });
       }),
     "build.list": async () => builds.list(),
   };
