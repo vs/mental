@@ -352,21 +352,27 @@ test("a search for symbols leaves out what is in a library, elsewhere, gone or n
 });
 
 test.each<[string, number, boolean]>([
-  ["one.rs", MOST_SYMBOLS - 1, false],
-  ["one.rs", MOST_SYMBOLS, true],
-  ["one.rs", MOST_SYMBOLS + 1, true],
-  ["one", MOST_SYMBOLS, false],
+  [".rs", MOST_SYMBOLS - 1, false],
+  [".rs", MOST_SYMBOLS, true],
+  [".rs", MOST_SYMBOLS + 1, true],
+  ["", MOST_SYMBOLS, false],
 ])(
-  "a search for symbols of which %s gives %i can lack some: %s",
-  async (server, count, isCut) => {
-    const manifest = server === "one" ? "pyproject.toml" : "Cargo.toml";
-    await write(`one/${manifest}`, "one/a", "two/pyproject.toml");
+  "a search for symbols of which one%s gives %i can lack some: %s",
+  async (ending, count, isCut) => {
+    const manifest = ending === "" ? "pyproject.toml" : "Cargo.toml";
+    await write(`one/${manifest}`, "one/a", `two/${manifest}`);
     const found = Array.from({ length: count }, (_, line) =>
       given("A", "one/a", line),
     );
     const { begin, heard } = await openSearch(["one", "two"], {
-      plans: { [server]: finding(found), two: finding([]) },
-      trusted: ["one"],
+      plans: {
+        [`one${ending}`]: finding(found),
+        [`two${ending}`]: finding([]),
+      },
+      trusted: ["one", "two"],
+      // The second answers after the first.
+      mostRunning: 1,
+      limits: { pauseMs: 0 },
     });
     const told = await heard.ended(await begin("symbols", "A"));
     expect(told).toMatchObject({ more: count - MOST_NAMES, isCut });
@@ -559,6 +565,16 @@ describe("a search by name that is over", () => {
       expect(app.heard.of(search)).toHaveLength(told);
     },
   );
+
+  test("since it was cancelled isn't told as stopped later", async () => {
+    await write("one/a.py");
+    vi.mocked(listFiles).mockReturnValueOnce(new Promise(() => {}));
+    const app = await openSearch(["one"]);
+    const search = await app.begin("files", "a");
+    app.searches.cancel(search);
+    app.searches.stop();
+    expect(app.waitingAt(search)).toEqual([["one"]]);
+  });
 
   test("before it is known where to look asks nobody", async () => {
     await write("one/pyproject.toml");
