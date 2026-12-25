@@ -1,7 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { HostError, Repository } from "../host/contract.ts";
-import { asFailure, Failure } from "./failure.ts";
+import { asFailure, errorCode, Failure, isMissing } from "./failure.ts";
 import { answerWithin } from "./limit.ts";
 
 type LinkedFolder = Pick<Repository, "id" | "path" | "trusted">;
@@ -22,7 +22,7 @@ export class Folders {
 
   describe({ id, path, trusted }: LinkedFolder): Promise<Repository> {
     return this.#ask(path, async () => {
-      const present = await isFolderAtItsCanonicalPath(path);
+      const present = await holdsTrue(path, () => isAtItsCanonicalPath(path));
       return {
         id,
         name: basename(path),
@@ -34,7 +34,7 @@ export class Folders {
     });
   }
 
-  /** Describes a folder that doesn't answer as missing, and says why. */
+  /** Says why a folder can't be described. A silent one counts as missing. */
   async describeAnyway(
     folder: LinkedFolder,
   ): Promise<{ repository: Repository; problems: HostError[] }> {
@@ -43,8 +43,9 @@ export class Folders {
     } catch (error) {
       const { category, message } = asFailure(error);
       const name = basename(folder.path);
+      const state = this.#silences.has(folder.path) ? "missing" : "present";
       return {
-        repository: { ...folder, name, languages: [], state: "missing" },
+        repository: { ...folder, name, languages: [], state },
         problems: [{ category, message }],
       };
     }
@@ -75,6 +76,7 @@ export class Folders {
 
 async function canonicalFolder(folder: string): Promise<string> {
   const path = await realpath(folder).catch((error: unknown) => {
+    if (!leadsNowhere(error)) throw unreadable(folder, error);
     throw new Failure({
       category: "not-found",
       message: `The folder ${folder} can't be opened: ${error}. Pick a folder that exists.`,
@@ -89,24 +91,40 @@ async function canonicalFolder(folder: string): Promise<string> {
   return path;
 }
 
-async function isFolderAtItsCanonicalPath(path: string): Promise<boolean> {
-  try {
-    return (await realpath(path)) === path && (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
+async function isAtItsCanonicalPath(folder: string): Promise<boolean> {
+  return (
+    (await realpath(folder)) === folder && (await stat(folder)).isDirectory()
+  );
 }
 
-async function languagesOf(path: string): Promise<Repository["languages"]> {
+async function languagesOf(folder: string): Promise<Repository["languages"]> {
+  const hasFile = (name: string) =>
+    holdsTrue(folder, async () => (await stat(join(folder, name))).isFile());
   const languages: Repository["languages"] = [];
-  if (await isFile(join(path, "pyproject.toml"))) languages.push("python");
-  if (await isFile(join(path, "Cargo.toml"))) languages.push("rust");
+  if (await hasFile("pyproject.toml")) languages.push("python");
+  if (await hasFile("Cargo.toml")) languages.push("rust");
   return languages;
 }
 
-function isFile(path: string): Promise<boolean> {
-  return stat(path).then(
-    (found) => found.isFile(),
-    () => false,
-  );
+/** Whether something is there and is as asked, unless the disk can't tell. */
+function holdsTrue(
+  folder: string,
+  question: () => Promise<boolean>,
+): Promise<boolean> {
+  return question().catch((error: unknown) => {
+    if (leadsNowhere(error)) return false;
+    throw unreadable(folder, error);
+  });
+}
+
+/** Links that lead round in a circle lead nowhere either. */
+function leadsNowhere(error: unknown): boolean {
+  return isMissing(error) || errorCode(error) === "ELOOP";
+}
+
+function unreadable(folder: string, error: unknown): Failure {
+  return new Failure({
+    category: "unavailable",
+    message: `The folder ${folder} can't be read: ${error}. Make it and every folder around it one you can open, then try again.`,
+  });
 }

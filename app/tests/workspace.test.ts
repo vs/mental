@@ -728,6 +728,76 @@ test("a folder replaced by a file is missing", async () => {
   expect((await onlyWorkspace())?.repositories[0]?.state).toBe("missing");
 });
 
+/** Takes away every right to a folder until the test is over. */
+async function lock(folder: string): Promise<void> {
+  await chmod(folder, 0);
+  onTestFinished(() => chmod(folder, 0o700));
+}
+
+test.each([
+  ["it", () => fixture.shared],
+  ["one around it", () => join(fixture.root, "around")],
+])(
+  "a folder that can't be read (%s is locked) says so and keeps its trust",
+  async (_, locked) => {
+    await mkdir(join(fixture.root, "around"));
+    const isOwn = locked() === fixture.shared;
+    const folder = isOwn ? fixture.shared : join(locked(), "shared");
+    if (!isOwn) await rename(fixture.shared, folder);
+    const { id } = await store.create("Work");
+    const linked = await store.link(id, folder);
+    const trusted = await store.trust(linked.id, folder);
+    await lock(locked());
+
+    const problem = {
+      category: "unavailable",
+      message: expect.stringMatching(
+        /^The folder (.*) can't be read: Error: EACCES: .*\. Make it and every folder around it one you can open, then try again\.$/,
+      ),
+    };
+    const { found, problems } = await store.list();
+    expect(problems).toEqual([problem]);
+    expect(problems[0]?.message).toContain(`The folder ${folder} can't`);
+    expect(found[0]?.repositories).toEqual([{ ...trusted, languages: [] }]);
+    await expect(
+      store.withRepository(linked.id, () => {}),
+    ).rejects.toMatchObject(problem);
+    if (!isOwn) {
+      const picked = store.link(id, folder);
+      await expect(picked).rejects.toMatchObject(problem);
+    }
+
+    await chmod(locked(), 0o700);
+    expect((await onlyWorkspace())?.repositories).toEqual([trusted]);
+  },
+);
+
+test("a folder that can't be found is put back, located or unlinked", async () => {
+  const { id } = await store.create("Work");
+  const { id: repository } = await store.link(id, fixture.shared);
+  await rename(fixture.shared, join(fixture.root, "moved"));
+  await expect(
+    store.withRepository(repository, () => {}),
+  ).rejects.toMatchObject({
+    category: "not-found",
+    message: `The folder ${fixture.shared} can't be found. Put it back if it was moved, or choose Locate or Unlink in Manage Workspaces.`,
+  });
+});
+
+test("links that lead round in a circle hold no folder and no language", async () => {
+  const { id } = await store.create("Work");
+  await store.link(id, fixture.shared);
+  const manifest = join(fixture.shared, "Cargo.toml");
+  await symlink(manifest, manifest);
+  expect((await onlyWorkspace())?.repositories[0]).toMatchObject({
+    languages: ["python"],
+    state: "present",
+  });
+  await rename(fixture.shared, join(fixture.root, "moved"));
+  await symlink(fixture.shared, fixture.shared);
+  expect((await onlyWorkspace())?.repositories[0]?.state).toBe("missing");
+});
+
 test("the same folder linked twice is refused", async () => {
   const { id } = await store.create("Work");
   await store.link(id, fixture.shared);

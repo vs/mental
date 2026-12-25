@@ -194,7 +194,7 @@ export class WorkspaceStore {
     if (found.state === "missing") {
       throw new Failure({
         category: "not-found",
-        message: `The folder ${found.path} is gone. Put it back, or choose Locate or Unlink in Manage Workspaces.`,
+        message: `The folder ${found.path} can't be found. Put it back if it was moved, or choose Locate or Unlink in Manage Workspaces.`,
       });
     }
     return this.#afterLastChange(async () => {
