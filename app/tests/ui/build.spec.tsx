@@ -205,6 +205,17 @@ test("only a Python repository that is there has the button", async () => {
     .toHaveLength(1);
 });
 
+test.each([
+  ["in the strip", strip.getByRole("button", { name: "Build model: shared" })],
+  ["at the repository", buildShared],
+])("a press %s leaves the focus at its button", async (_, pressed) => {
+  await showFiles(disk());
+  const button = pressed.element();
+  await pressed.click();
+  await expect.element(panel).toBeVisible();
+  expect(document.activeElement).toBe(button);
+});
+
 describe("says how a build ended:", () => {
   test("errors in the project and no model", async () => {
     await showEnded(
@@ -226,6 +237,7 @@ describe("says how a build ended:", () => {
     await expect
       .element(panel.getByText("There is no model."))
       .not.toBeInTheDocument();
+    expect(result.element().querySelector(".warning")).not.toBeNull();
   });
 });
 
@@ -559,10 +571,12 @@ describe("the keyboard and what is beside the page", () => {
   });
 
   test("reaches the panel of a build that runs", async () => {
-    await showFiles(disk(), listing(built(null)));
+    const host = await showFiles(disk(), listing(built(null)));
     await press(PROBLEMS);
     await expect.element(timer).toBeVisible();
     await expect.poll(hasPanelFocus).toBe(true);
+    tell(host, finished());
+    await expect.element(list).toHaveFocus();
   });
 });
 
@@ -668,9 +682,9 @@ test("draws only the problems in sight", async () => {
 
 test("a long message is cut in its row and whole below", async () => {
   const message = `${"It goes on.\n".repeat(400)}${"x".repeat(4_000)} the end`;
-  await showEnded(
-    finished({ problems: [{ code: "long", message, place: at(0) }, ...five] }),
-  );
+  const long = { code: "long", message, place: at(0) };
+  const next = { ...long, message: `The next. ${message}` };
+  await showEnded(finished({ problems: [long, next, ...five] }));
   const first = options.first().element();
   const { height, top, bottom } = first.getBoundingClientRect();
   const inside = [...first.children].map((each) =>
@@ -693,7 +707,7 @@ test("a long message is cut in its row and whole below", async () => {
   expect(list.element().parentElement?.clientHeight).toBeGreaterThan(250);
   whole.scrollTop = 500;
   await press("{ArrowDown}");
-  await expect.element(detail).toHaveTextContent("Not handled.");
+  await expect.element(detail).toMatchTextContent("The next.");
   expect(detail.element().scrollTop).toBe(0);
 });
 
