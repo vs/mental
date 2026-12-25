@@ -16,18 +16,23 @@ export type Disk = Record<string, string | FileContent>;
 
 const paths = (disk: Disk) => Object.keys(disk).sort();
 
+/** Shows the app with the recorded answers, but for these. */
+export function showApp(answers: Partial<LiveAnswers>): RecordedHost {
+  const host = recordedHost({ ...recorded, ...answers });
+  show(<App host={host} />);
+  return host;
+}
+
 /** Shows the app with `shared` open in the sidebar and these files in it. */
 export async function showFiles(
   disk: Disk,
   answers: Partial<LiveAnswers> = {},
 ): Promise<RecordedHost> {
-  const host = recordedHost({
-    ...recorded,
+  const host = showApp({
     "files.list": () => ({ ok: true, value: paths(disk) }),
     "files.read": ({ path }) => ({ ok: true, value: contentOf(disk[path]) }),
     ...answers,
   });
-  show(<App host={host} />);
   await button("shared").first().click();
   return host;
 }

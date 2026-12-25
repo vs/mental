@@ -154,6 +154,14 @@ test("F10 builds a model", async () => {
   ]);
 });
 
+/** The code and place of the first four problems of report-jobs. */
+const firstFour = [
+  ["outcome-unhandled", { path: "src/app/api.py", line: 30, column: 0 }],
+  ["state-stranded", null],
+  ["config-optional", { path: "src/app/tasks.py", line: 21, column: 0 }],
+  ["move-race", { path: "src/app/tasks.py", line: 31, column: 0 }],
+];
+
 test("four of the five recorded problems get their place from an anchor", async () => {
   const lines = (await readFile(recording, "utf8")).trimEnd().split("\n");
   const sites: Record<string, [string, number]> = {
@@ -173,10 +181,7 @@ test("four of the five recorded problems get their place from an anchor", async 
   if (end.kind !== "finished") throw new Error("The build failed.");
   expect(end.whyUnplaced).toBeNull();
   expect(end.problems.map(({ code, place }) => [code, place])).toEqual([
-    ["outcome-unhandled", { path: "src/app/api.py", line: 30, column: 0 }],
-    ["state-stranded", null],
-    ["config-optional", { path: "src/app/tasks.py", line: 21, column: 0 }],
-    ["move-race", { path: "src/app/tasks.py", line: 31, column: 0 }],
+    ...firstFour,
     ["move-race", { path: "src/app/tasks.py", line: 31, column: 0 }],
   ]);
 });
@@ -579,10 +584,7 @@ test.runIf(process.env.RUN_SLOW_TESTS)(
     if (end?.kind !== "finished") throw new Error(end?.message);
     expect(end).toMatchObject({ code: 0, hasModel: true, whyUnplaced: null });
     expect(end.problems.map(({ code, place }) => [code, place])).toEqual([
-      ["outcome-unhandled", { path: "src/app/api.py", line: 30, column: 0 }],
-      ["state-stranded", null],
-      ["config-optional", { path: "src/app/tasks.py", line: 21, column: 0 }],
-      ["move-race", { path: "src/app/tasks.py", line: 31, column: 0 }],
+      ...firstFour,
       ["move-race", { path: "src/app/tasks.py", line: 72, column: 0 }],
     ]);
   },

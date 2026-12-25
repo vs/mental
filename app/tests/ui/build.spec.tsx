@@ -6,24 +6,21 @@ import type {
   BuildProblem,
   Repository,
 } from "../../host/contract.ts";
-import { App } from "../../ui/app.tsx";
 import { showIn, textsInSight } from "../support/contrast.ts";
 import { breakOff } from "../support/failing-host.ts";
 import {
   type LiveAnswers,
   missingSvcLive,
   type RecordedHost,
-  recorded,
-  recordedHost,
   services,
   shared,
   tools,
 } from "../support/recorded-host.ts";
-import { show } from "../support/show.ts";
 import {
   button,
   type Disk,
   row,
+  showApp,
   showFiles,
   shownTab,
 } from "../support/shown-files.tsx";
@@ -189,14 +186,7 @@ describe("the strip builds", () => {
   });
 
   test("nothing without a workspace", async () => {
-    show(
-      <App
-        host={recordedHost({
-          ...recorded,
-          "workspace.list": () => workspaceList([]),
-        })}
-      />,
-    );
+    showApp({ "workspace.list": () => workspaceList([]) });
     await expect
       .element(strip.getByRole("button", { name: /^Build model/ }))
       .toHaveAttribute("aria-disabled", "true");

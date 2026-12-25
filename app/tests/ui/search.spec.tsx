@@ -8,7 +8,6 @@ import {
   type Repository,
   type ServerStatus,
 } from "../../host/contract.ts";
-import { App } from "../../ui/app.tsx";
 import { showIn, textsInSight } from "../support/contrast.ts";
 import { breakOff } from "../support/failing-host.ts";
 import {
@@ -16,16 +15,15 @@ import {
   missingSvcLive,
   type RecordedHost,
   recorded,
-  recordedHost,
   services,
   shared,
   tools,
 } from "../support/recorded-host.ts";
-import { show } from "../support/show.ts";
 import {
   button,
   type Disk,
   row,
+  showApp,
   showFiles,
   shownTab,
   tab,
@@ -742,12 +740,10 @@ test("the picker says so if no workspace is open, or nothing is linked", async (
   const list = answers["workspace.list"];
   const open = vi.fn(list);
   open.mockReturnValueOnce(workspaceList([tools], [], null));
-  const host = recordedHost({
-    ...recorded,
+  const host = showApp({
     ...answers,
     "workspace.list": open,
   });
-  show(<App host={host} />);
   await expect.element(page.getByText("No workspace is open")).toBeVisible();
   await press(SYMBOLS);
   await expect
