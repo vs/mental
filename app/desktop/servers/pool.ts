@@ -220,7 +220,10 @@ export class ServerPool {
       NAMES[seat.language],
       (signal) => this.#launchers[seat.language](repository, signal),
       this.#limits,
-      (failure) => this.#ended(seat, repository, failure),
+      {
+        onLackChanged: () => this.#change(seat, seat.state),
+        onOver: (failure) => this.#ended(seat, repository, failure),
+      },
     );
     this.#servers.add(server);
     server.ended.then(() => this.#servers.delete(server));

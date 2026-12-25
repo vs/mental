@@ -32,6 +32,12 @@ export interface Conversation {
   tellGone(path: string): void;
 }
 
+interface Listener {
+  onLackChanged(): void;
+  /** Told first, so what waits for this server finds the next. */
+  onOver(failure: Failure): void;
+}
+
 /** One run of a language server, from what its start needs to its end. */
 export class Server {
   /** Rejects with what `onOver` is told if it ends before it is ready. */
@@ -40,7 +46,7 @@ export class Server {
   readonly ended: Promise<unknown>;
   readonly #name: string;
   readonly #limits: ServerLimits;
-  readonly #onOver: (failure: Failure) => void;
+  readonly #listener: Listener;
   /** Aborted once, with the failure that ended it. */
   readonly #over = new AbortController();
   readonly #gone = Promise.withResolvers<never>();
@@ -50,16 +56,15 @@ export class Server {
   #said = "";
   #lack: Failure | null = null;
 
-  /** `onOver` is told first, so what waits for this server finds the next. */
   constructor(
     name: string,
     launch: (signal: AbortSignal) => Promise<Launched>,
     limits: ServerLimits,
-    onOver: (failure: Failure) => void,
+    listener: Listener,
   ) {
     this.#name = name;
     this.#limits = limits;
-    this.#onOver = onOver;
+    this.#listener = listener;
     const launched = launch(this.#over.signal);
     const isSlow = (limit: string) =>
       `${name} wasn't ready within ${limit}. Restart it; if it happens again, look for what keeps the machine busy.`;
@@ -189,7 +194,7 @@ export class Server {
         const status = readAnswer(this.#name, method, serverStatus, params);
         if (!status.quiescent) return;
         if (status.health !== "error") {
-          this.#lack = lackOf(root, status.message);
+          this.#setLack(lackOf(root, status.message));
           return resolve();
         }
         throw new Failure({
@@ -201,6 +206,12 @@ export class Server {
       }
     });
     return promise;
+  }
+
+  #setLack(lack: Failure | null): void {
+    const isSame = lack?.message === this.#lack?.message;
+    this.#lack = lack;
+    if (!isSame) this.#listener.onLackChanged();
   }
 
   #crash(what: string): void {
@@ -220,7 +231,7 @@ export class Server {
     if (this.#over.signal.aborted) return;
     this.#over.abort(failure);
     this.#launched?.end();
-    this.#onOver(failure);
+    this.#listener.onOver(failure);
     this.#gone.reject(failure);
     this.#connection?.close();
   }

@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { z } from "zod";
 import { connect } from "../desktop/servers/connection.ts";
+import { lackOf } from "../desktop/servers/failures.ts";
 import { type Launched, launchTy } from "../desktop/servers/launch.ts";
 import type { Question } from "../desktop/servers/messages.ts";
 import { ServerPool } from "../desktop/servers/pool.ts";
@@ -521,9 +522,24 @@ const SYSROOT =
   "Failed to read Cargo metadata with dependencies for sysroot of";
 const OLD = "Workspace `/a` is using an outdated toolchain version `1.93.0`";
 
+const LACKS = `${SYSROOT} \`/a\`: --offline was specified`;
+
+const warning = (message: string | null) => ({
+  health: "warning",
+  quiescent: true,
+  message,
+});
+
+/** What rust-analyzer says of itself, as it goes over the wire. */
+function framed(params: object): string {
+  const method = "experimental/serverStatus";
+  const body = JSON.stringify({ jsonrpc: "2.0", method, params });
+  return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
+}
+
 /** A server that is ready, with a warning. */
 const readyWith = async (message: string | null) => {
-  const statuses = [{ health: "warning", quiescent: true, message }];
+  const statuses = [warning(message)];
   const app = await poolOf([{ ...works, statuses }], { launch: loads });
   await app.pool.restart(repository(), "python");
   await app.until("ready");
@@ -549,11 +565,8 @@ describe("a server that is ready but can't load Rust's standard library", () => 
   });
 
   test("says so until it is started again and can", async () => {
-    const status = (message: string | null) => ({
-      statuses: [{ health: "warning", quiescent: true, message }],
-    });
     const { pool, told } = await poolOf(
-      [status(`${SYSROOT} \`/a\`: --offline was specified`), status(null)],
+      [{ statuses: [warning(LACKS)] }, { statuses: [warning(null)] }],
       { launch: loads },
     );
     await pool.restart(repository(), "python");
@@ -561,15 +574,86 @@ describe("a server that is ready but can't load Rust's standard library", () => 
     const states = told.map(([seat]) => [seat?.state, seat?.problem !== null]);
     expect(states).toEqual([
       ["loading", false],
+      ["loading", false],
       ["ready", true],
       ["stopped", false],
       ["loading", false],
       ["ready", false],
     ]);
   });
+});
+
+describe("what a server that is ready lacks", () => {
+  test.each([
+    ["lacks them", null, LACKS],
+    ["no longer does", LACKS, null],
+  ])("tells the page when it %s", async (_, first, then) => {
+    const { pool, told } = await poolOf(
+      [
+        {
+          ...works,
+          statuses: [warning(first)],
+          writesRawOn: FIND,
+          raw: framed(warning(then)).repeat(2),
+        },
+      ],
+      { launch: loads },
+    );
+    await pool.restart(repository(), "python");
+    const before = told.length;
+    expect(told.at(-1)).toMatchObject([{ state: "ready" }]);
+    expect(!!told.at(-1)?.[0]?.problem).toBe(first !== null);
+    await answerOf(pool, repository(), "python", find());
+    expect(told).toHaveLength(before + 1);
+    expect(told.at(-1)).toMatchObject([{ state: "ready" }]);
+    expect(!!told.at(-1)?.[0]?.problem).toBe(then !== null);
+  });
+
+  test("says so only once it is ready", async () => {
+    const { pool, told } = await poolOf(
+      [
+        {
+          writesRawOn: "initialize",
+          raw: framed(warning(LACKS)),
+          answersLate: "initialize",
+          lateMs: 200,
+        },
+      ],
+      { launch: loads },
+    );
+    await pool.restart(repository(), "python");
+    const states = told.map(([seat]) => [seat?.state, !!seat?.problem]);
+    expect(states).toEqual([
+      ["loading", false],
+      ["loading", false],
+      ["ready", true],
+    ]);
+  });
+});
+
+describe("a warning about Rust's standard library", () => {
+  test.each([
+    [99_999, true],
+    [100_000, true],
+    [100_001, false],
+  ])("is known from a warning of %i characters: %s", (length, isKnown) => {
+    const before = `${"x".repeat(length - LACKS.length - 2)}\n\n`;
+    expect(lackOf("/a", before + LACKS) !== null).toBe(isKnown);
+  });
+
+  test("is known at once from a long warning", async () => {
+    const long = `${SYSROOT} `.repeat(480_000 / SYSROOT.length);
+    const start = performance.now();
+    expect(lackOf("/a", long)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(500);
+  });
 
   test.each([
     ["no message", null],
+    [
+      "the offline mode of another warning",
+      `${SYSROOT} \`/a\`: permission denied\n\nFailed to load \`/b\`: --offline was specified`,
+    ],
     ["another warning", OLD],
     ["another cause", `${SYSROOT} \`/a\`: failed to parse manifest`],
     [

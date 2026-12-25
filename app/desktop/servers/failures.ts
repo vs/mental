@@ -26,9 +26,14 @@ export class Gone extends ServerFailure {}
 /** It ended by itself, or in a way that leaves nothing else to do. */
 export class Crash extends Gone {}
 
+/** Between two warnings, but not between Cargo's error and its cause. */
+const NEXT_WARNING = /\n\n(?!Caused by:)/;
+
 /** Cargo names `--offline` for other causes too, but not in these words. */
-const LACKS_STANDARD_CRATES =
-  /dependencies for sysroot of [\s\S]*(offline mode \(|--offline was specified)/;
+const IS_OFFLINE = /offline mode \(|--offline was specified/;
+
+/** Many times what the warnings of a large workspace take. */
+const MOST_CHARACTERS_READ = 100_000;
 
 const FETCH_STANDARD_CRATES =
   'RUSTC_BOOTSTRAP=1 cargo fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"';
@@ -38,7 +43,14 @@ export function lackOf(
   root: string,
   warning: string | null | undefined,
 ): Failure | null {
-  if (!LACKS_STANDARD_CRATES.test(warning ?? "")) return null;
+  const lacksCrates = (warning ?? "")
+    .slice(0, MOST_CHARACTERS_READ)
+    .split(NEXT_WARNING)
+    .some(
+      (each) =>
+        each.includes("dependencies for sysroot of ") && IS_OFFLINE.test(each),
+    );
+  if (!lacksCrates) return null;
   return new Failure(
     {
       category: "unavailable",
