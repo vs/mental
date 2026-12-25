@@ -34,6 +34,10 @@ beforeEach(async () => {
 
 const FIND = "workspace/symbol";
 
+/** On a busy machine a stand-in takes seconds to start and to answer. */
+const eventually = <T>(check: () => T) =>
+  vi.waitFor(check, { timeout: 20_000 });
+
 const find = (limitMs = 20_000, query = "Client"): Question<unknown> => ({
   method: FIND,
   params: { query },
@@ -93,9 +97,11 @@ async function poolOf(
     states,
     problem: () => told.at(-1)?.[0]?.problem,
     until: (state: ServerState) =>
-      vi.waitFor(() => expect(states().at(-1)).toBe(state), {
-        timeout: 20_000,
-      }),
+      eventually(() => expect(states().at(-1)).toBe(state)),
+    untilReceived: (count: number) =>
+      eventually(async () =>
+        expect(await server.received()).toHaveLength(count),
+      ),
   };
 }
 
@@ -134,7 +140,7 @@ describe("a server that ends by itself", () => {
     const { pool, server, until, problem } = await poolOf([works]);
     await answerOf(pool, repository(), "python", find());
     for (const starts of [1, 2]) {
-      const pid = await vi.waitFor(async () => {
+      const pid = await eventually(async () => {
         const pids = await server.starts();
         expect(pids).toHaveLength(starts);
         return pids.at(-1) as number;
@@ -179,12 +185,13 @@ describe("a restart", () => {
   });
 
   test("replaces a server that runs, and what waited asks the new one", async () => {
-    const { pool, server } = await poolOf([{ neverAnswers: FIND }, works]);
+    const { pool, server, untilReceived } = await poolOf([
+      { neverAnswers: FIND },
+      works,
+    ]);
     await pool.restart(repository(), "python");
     const asked = answerOf(pool, repository(), "python", find());
-    await vi.waitFor(async () =>
-      expect(await server.received()).toHaveLength(3),
-    );
+    await untilReceived(3);
     await pool.restart(repository(), "python");
     expect(await asked).toEqual(found);
     const [first] = await server.starts();
@@ -192,9 +199,9 @@ describe("a restart", () => {
   });
 
   test("that fails is told as a problem", async () => {
-    const { pool, states } = await poolOf([{ exitsAtStart: true }]);
+    const { pool, until } = await poolOf([{ exitsAtStart: true }]);
     await pool.restart(repository(), "python");
-    await vi.waitFor(() => expect(states().at(-1)).toBe("failed"));
+    await until("failed");
   });
 
   test("of those that failed leaves the others alone", async () => {
@@ -208,21 +215,22 @@ describe("a restart", () => {
     pool.restartFailed("python");
     expect(states().at(-1)).toBe("ready");
   });
+});
 
-  test("of a server that is starting waits for that one", async () => {
-    const { pool, server, states } = await poolOf([
-      { answersLate: "initialize", lateMs: 500 },
-      { exitsAtStart: true },
-    ]);
-    const first = pool.restart(repository(), "python");
-    await vi.waitFor(async () =>
-      expect(await server.received()).toHaveLength(1),
-    );
-    await pool.restart(repository(), "python");
-    expect(states()).toEqual(["loading", "ready"]);
-    await first;
-    expect(await server.starts()).toHaveLength(1);
-  });
+test("a restart of a server that is starting waits for that one", async () => {
+  const lateUntil = join(fixture.root, "go");
+  const { pool, server, states, untilReceived } = await poolOf([
+    { answersLate: "initialize", lateUntil },
+    { exitsAtStart: true },
+  ]);
+  const first = pool.restart(repository(), "python");
+  await untilReceived(1);
+  const second = pool.restart(repository(), "python");
+  await writeFile(lateUntil, "");
+  await second;
+  expect(states()).toEqual(["loading", "ready"]);
+  await first;
+  expect(await server.starts()).toHaveLength(1);
 });
 
 describe("time", () => {
@@ -235,7 +243,7 @@ describe("time", () => {
       fails("ty wasn't ready within 1 s"),
     );
     expect(states()).toEqual(["loading", "failed"]);
-    await vi.waitFor(async () => expectEnded(...(await server.starts())));
+    await eventually(async () => expectEnded(...(await server.starts())));
   });
 
   test("a question without an answer is canceled, and its late answer dropped", async () => {
@@ -287,13 +295,13 @@ test("a talk that nobody waits for any longer cancels its question, and the serv
     ({ ask }) => ask(find()),
     asks.signal,
   );
-  const asked = await vi.waitFor(async () => {
+  const asked = await eventually(async () => {
     const messages = await server.received();
     return messages.find(({ method }) => method === FIND) ?? Promise.reject();
   });
   asks.abort(stopped);
   await expect(talk).rejects.toBe(stopped);
-  await vi.waitFor(async () =>
+  await eventually(async () =>
     expect(await server.received()).toContainEqual(
       expect.objectContaining({
         method: "$/cancelRequest",
@@ -495,14 +503,16 @@ describe("a server that failed", () => {
 
   test("stops when idle also after a restart that nobody waits for", async () => {
     const idleMs = 300;
-    const { pool, until } = await poolOf([...endsTwice, works], {
+    const refuses = { errors: { initialize: "No." } };
+    const { pool, states, until } = await poolOf([refuses, works], {
       limits: { idleMs },
     });
     await answerOf(pool, repository(), "python", find());
+    expect(states().at(-1)).toBe("failed");
     // The time that began with the failure is over, so it can't end the next.
     await pause(2 * idleMs);
     pool.restartFailed("python");
-    await until("ready");
+    expect(states().at(-1)).toBe("loading");
     await until("stopped");
   });
 });
@@ -539,7 +549,7 @@ describe("what a server says", () => {
     ];
     const { pool, server } = await poolOf([{ ...works, asks }]);
     expect(await answerOf(pool, repository(), "python", find())).toEqual(found);
-    await vi.waitFor(async () => {
+    await eventually(async () => {
       const refused = { error: { code: -32601 } };
       expect(
         (await server.received()).filter(({ method }) => !method),
@@ -1111,15 +1121,15 @@ describe("a change on disk", () => {
 
 describe("a change on disk as a server starts or ends", () => {
   test("while a server starts is told once it is ready", async () => {
-    const plan = { ...works, answersLate: "initialize", lateMs: 300 };
-    const { pool, server, states } = await poolOf([plan]);
+    const lateUntil = join(fixture.root, "go");
+    const plan = { ...works, answersLate: "initialize", lateUntil };
+    const { pool, server, states, untilReceived } = await poolOf([plan]);
     const asked = answerOf(pool, repository(), "python", find());
-    await vi.waitFor(async () =>
-      expect(await server.received()).toHaveLength(1),
-    );
+    await untilReceived(1);
     pool.tellChanged(fixture.shared, ["a.py"]);
+    await writeFile(lateUntil, "");
     expect(await asked).toEqual(found);
-    await vi.waitFor(async () => {
+    await eventually(async () => {
       const methods = (await server.received()).map(({ method }) => method);
       expect(methods.indexOf(TOLD)).toBeGreaterThan(
         methods.indexOf("initialized"),

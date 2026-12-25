@@ -93,10 +93,24 @@ test("a signature shows once the pointer rests for 300 ms", async () => {
   ).toBeLessThan(12);
 });
 
+/** Playwright can take longer than a rest for each move of the real pointer. */
+function passOver(at: number): void {
+  const name = line(at).element();
+  const { left, top } = name.getBoundingClientRect();
+  const position = { clientX: left + 20, clientY: top + 10 };
+  name.dispatchEvent(
+    new MouseEvent("mousemove", { bubbles: true, ...position }),
+  );
+}
+
 test("a pointer that only passes asks nothing", async () => {
   const { host } = await showNames({});
-  for (const at of [5, 6, 7, 8, 9]) await rest(at);
-  await button("shared").first().hover();
+  for (const at of [5, 6, 7, 8, 9]) {
+    passOver(at);
+    await pause(20);
+  }
+  const editor = scroller().closest(".cm-editor");
+  editor?.dispatchEvent(new MouseEvent("mouseleave"));
   await pause(PAST_REST_MS);
   expect(hovers(host)).toEqual([]);
 });

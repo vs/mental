@@ -19,6 +19,8 @@ export interface ServerPlan {
   /** The method it answers after `lateMs` only. */
   answersLate?: string;
   lateMs?: number;
+  /** The file it waits for instead of `lateMs`. */
+  lateUntil?: string;
   answers?: Record<string, unknown>;
   /** Its answers to a method, one for each time it is asked. */
   answersInTurn?: Record<string, unknown[]>;

@@ -498,8 +498,9 @@ test("a search for symbols tells the results as they come, always in the same or
     "two/b.py",
   );
   for (const late of ["one", "two"]) {
+    const lateUntil = join(root, "servers/go");
     const slow = (name: string): ServerPlan =>
-      name === late ? { answersLate: FIND, lateMs: 300 } : {};
+      name === late ? { answersLate: FIND, lateUntil } : {};
     const app = await openSearch(["one", "two"], {
       plans: {
         one: finding([given("A", "one/a.py")], slow("one")),
@@ -507,6 +508,10 @@ test("a search for symbols tells the results as they come, always in the same or
       },
     });
     const search = await app.begin("symbols", "A");
+    await vi.waitFor(() => expect(app.heard.of(search)).toHaveLength(2), {
+      timeout: 20_000,
+    });
+    await writeFile(lateUntil, "");
     const last = app.shown(await app.heard.ended(search));
     expect(last.results).toEqual([
       "class A one a.py:0:0",

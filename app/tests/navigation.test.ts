@@ -1596,16 +1596,19 @@ describe("a jump into a registry crate", () => {
     const app = await openApp([tool, other]);
     const links = () => app.ask("links.list", { workspace: app.workspace });
     await links();
+    const lib = join(copy, "src/lib.rs");
+    const declared = found(direct(await app.at(tool, lib, "greet(")));
+    const jump = () => app.jump(tool, "src/main.rs", "greet;");
+    await vi.waitFor(async () => expect(await jump()).toEqual(declared), {
+      timeout: 30_000,
+    });
     expect(await runs()).toBe(1);
     const letGo = await hang();
     const again = links();
     await vi.waitFor(async () => expect(await runs()).toBe(2), {
       timeout: 10_000,
     });
-    const lib = join(copy, "src/lib.rs");
-    expect(await app.jump(tool, "src/main.rs", "greet;")).toEqual(
-      found(direct(await app.at(tool, lib, "greet("))),
-    );
+    expect(await jump()).toEqual(declared);
     expect(await runs()).toBe(2);
     await letGo();
     await again;

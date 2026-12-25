@@ -53,6 +53,13 @@ function initialized(): void {
   setTimeout(loaded, plan.loadsForMs ?? 0);
 }
 
+function sendLate(given: object): void {
+  const { lateUntil, lateMs } = plan;
+  if (lateUntil === undefined) setTimeout(send, lateMs, given);
+  else if (existsSync(lateUntil)) send(given);
+  else setTimeout(sendLate, 20, given);
+}
+
 let overtakings = plan.times ?? 0;
 
 function answer(id: number, method: string): void {
@@ -67,7 +74,7 @@ function answer(id: number, method: string): void {
   const given = message
     ? { id, error: { code: -32803, message } }
     : { id, result: next ?? plan.answers?.[method] ?? usual };
-  if (method === plan.answersLate) setTimeout(send, plan.lateMs, given);
+  if (method === plan.answersLate) sendLate(given);
   else send(given);
 }
 
