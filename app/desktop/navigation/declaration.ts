@@ -5,17 +5,20 @@ import { asFailure, Failure } from "../failure.ts";
 import { answerWithin } from "../limit.ts";
 import type { Document } from "../servers/documents.ts";
 import {
-  type DocumentSymbol,
-  documentSymbols,
   type Location,
   locations,
   type Position,
   type Question,
 } from "../servers/messages.ts";
 import type { Conversation } from "../servers/server.ts";
-import { converseAbout, type Navigation, uriOf } from "./asked.ts";
+import { converseAbout, type Navigation, symbolsOf, uriOf } from "./asked.ts";
 import { originalsOf } from "./copies.ts";
-import { type OpenedFile, openedAt, type Surroundings } from "./places.ts";
+import {
+  type OpenedFile,
+  openedAt,
+  placeAt,
+  type Surroundings,
+} from "./places.ts";
 import { findByNamePath, namePath } from "./symbols.ts";
 
 interface Limits {
@@ -217,20 +220,6 @@ function startOf(position: Position): Position | null {
   return position.line === 0 && position.character === 0 ? position : null;
 }
 
-function symbolsOf(
-  server: Conversation,
-  { document }: OpenedFile,
-  limitMs: number,
-): Promise<DocumentSymbol[]> {
-  server.open(document);
-  return server.ask({
-    method: "textDocument/documentSymbol",
-    params: { textDocument: { uri: uriOf(document) } },
-    answer: documentSymbols,
-    limitMs,
-  });
-}
-
 function direct({ file, position }: Declared): Found {
   return {
     place: placeAt(file, position),
@@ -238,13 +227,6 @@ function direct({ file, position }: Declared): Found {
     installedCopy: null,
     problem: null,
   };
-}
-
-function placeAt(
-  { repository, path }: OpenedFile,
-  { line, character }: Position,
-): Place {
-  return { repository, path, line, column: character };
 }
 
 const serverIsSlow = (limit: string) =>

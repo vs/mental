@@ -36,10 +36,20 @@ export function nameAt(
   return { text, from, to, line: number - 1, column: from - start };
 }
 
-/** Tells of a ⌘-click on a name, and of F12, also where no name is. */
-export function jumpFromNames(
-  onJump: (name: Name | undefined, corner: Corner) => void,
-): Extension {
+/** What a name in the text can be asked for. */
+export interface NameActions {
+  /** Where it is declared: for a ⌘-click on a name, and for F12. */
+  onJump: (name: Name | undefined, corner: Corner) => void;
+  /** Where it is used: for Shift-F12. */
+  onUsages: (name: Name | undefined) => void;
+}
+
+/** The keys also tell when no name is at the cursor. */
+export function askFromNames(actions: () => NameActions): Extension {
+  const atCursor = (view: EditorView) => {
+    const { head } = view.state.selection.main;
+    return { name: nameAt(view.state, head, 0), head };
+  };
   return [
     EditorView.domEventHandlers({
       // Keeps the editor from selecting, which counts as the user's own move.
@@ -52,7 +62,7 @@ export function jumpFromNames(
         const name = at && nameAt(view.state, at.pos, at.assoc);
         if (!name || isBeyond(view, at, x)) return;
         view.dispatch({ selection: { anchor: at.pos } });
-        onJump(name, cornerOf(view, at.pos));
+        actions().onJump(name, cornerOf(view, at.pos));
       },
     }),
     Prec.high(
@@ -60,8 +70,12 @@ export function jumpFromNames(
         {
           key: "F12",
           run: (view) => {
-            const { head } = view.state.selection.main;
-            onJump(nameAt(view.state, head, 0), cornerOf(view, head));
+            const { name, head } = atCursor(view);
+            actions().onJump(name, cornerOf(view, head));
+            return true;
+          },
+          shift: (view) => {
+            actions().onUsages(atCursor(view).name);
             return true;
           },
         },

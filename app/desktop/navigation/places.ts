@@ -8,11 +8,19 @@ import { standing } from "../libraries/reading.ts";
 import { closestRepository } from "../links.ts";
 import { readableFile } from "../readable.ts";
 import type { Document } from "../servers/documents.ts";
+import type { Position } from "../servers/messages.ts";
 import type { LinkedRepository } from "../trust.ts";
 
 /** A file as `files.read` takes it, and as a server reads it from the app. */
 export interface OpenedFile extends Pick<Place, "repository" | "path"> {
   document: Document;
+}
+
+export function placeAt(
+  { repository, path }: OpenedFile,
+  { line, character }: Position,
+): Place {
+  return { repository, path, line, column: character };
 }
 
 const LANGUAGES = new Map<string, Language>([
@@ -74,16 +82,22 @@ export async function openedAt(
   }
 }
 
-/** Throws for the address of anything but a file on this computer. */
-function pathOf(uri: string): string {
+/** `undefined` for the address of anything but a file on this computer. */
+export function filePathOf(uri: string): string | undefined {
   try {
     return fileURLToPath(uri);
   } catch {
-    throw new Failure({
-      category: "unavailable",
-      message: `The declaration is at ${uri.slice(0, 200)}, which isn't a file on this computer, so the app can't open it.`,
-    });
+    return undefined;
   }
+}
+
+function pathOf(uri: string): string {
+  const path = filePathOf(uri);
+  if (path !== undefined) return path;
+  throw new Failure({
+    category: "unavailable",
+    message: `The declaration is at ${uri.slice(0, 200)}, which isn't a file on this computer, so the app can't open it.`,
+  });
 }
 
 /** A file in an environment is a library's, though a repository holds it. */

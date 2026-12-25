@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   appendFile,
   chmod,
@@ -13,10 +14,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
+  assert,
   beforeAll,
   beforeEach,
   describe,
@@ -33,6 +35,7 @@ import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Found, Payload, Place, Reply, Result } from "../host/contract.ts";
 import { tools } from "../scripts/tools.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { heardUsages, shortly } from "./support/heard-usages.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standInServer } from "./support/servers.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
@@ -79,11 +82,15 @@ async function write(path: string, text: string): Promise<void> {
 /** Asks the desktop part, and gives the problem of the first server. */
 function handlersOf(store: WorkspaceStore) {
   let servers: Payload<"servers.changed"> = [];
+  const heard = heardUsages();
+  const onClosed: (() => void)[] = [];
   const { handlers, stop } = desktopHandlers(
     store,
     standInWindows({
+      onMainClosed: (listener) => onClosed.push(listener),
       send: (event, payload) => {
         if (event === "servers.changed") servers = payload as typeof servers;
+        heard.hear(event, payload);
       },
     }),
   );
@@ -91,6 +98,68 @@ function handlersOf(store: WorkspaceStore) {
   return {
     ask: (name: string, params: object) => dispatch(handlers, name, params),
     problem: () => servers[0]?.problem,
+    servers: () => servers,
+    heard,
+    stop,
+    closeMain: () => {
+      for (const tell of onClosed) tell();
+    },
+  };
+}
+
+/** Each usage in short, by repository, once every one asked has finished. */
+async function usagesFrom(
+  { ask, heard }: ReturnType<typeof handlersOf>,
+  ids: ReadonlyMap<string, string>,
+  place: Place,
+) {
+  const search = randomUUID();
+  const reply = (await ask("usages.find", { search, place })) as Reply<
+    Result<"usages.find">
+  >;
+  if (!reply.ok) return reply;
+  const { searching, problems: skipped } = reply.value;
+  await heard.ended(search, searching.length);
+  const nameOf = (id: string) => {
+    const [folder] = [...ids].find(([, each]) => each === id) as [
+      string,
+      string,
+    ];
+    return basename(folder);
+  };
+  return {
+    ok: true as const,
+    usages: heard.usagesOf(search).map((each) => shortly(each, nameOf)),
+    searching: searching.map(nameOf).sort(),
+    skipped: skipped.map(({ repository, ...why }) => ({
+      ...why,
+      name: nameOf(repository),
+    })),
+    problems: heard
+      .finishedOf(search)
+      .flatMap(({ repository, problem }) =>
+        problem ? [{ ...problem, name: nameOf(repository) }] : [],
+      ),
+  };
+}
+
+/** Where a text first is in a file, which is a repository's or a library's. */
+async function placeOf(
+  repository: string,
+  folder: string,
+  path: string,
+  text: string,
+) {
+  const file = isAbsolute(path) ? path : join(folder, path);
+  const all = (await readFile(file, "utf8")).replace(/^\uFEFF/, "");
+  const index = all.indexOf(text);
+  expect(index, `${text} in ${path}`).toBeGreaterThanOrEqual(0);
+  const lines = all.slice(0, index).split(/\r\n|\r|\n/);
+  return {
+    repository,
+    path,
+    line: lines.length - 1,
+    column: lines.at(-1)?.length as number,
   };
 }
 
@@ -111,22 +180,11 @@ async function openApp(
     if (isTrusted) await store.trust(id, folder);
     ids.set(folder, id);
   }
-  const { ask, problem } = handlersOf(store);
+  const app = handlersOf(store);
+  const { ask } = app;
 
-  /** Where a text first is in a file, which is a repository's or a library's. */
-  async function at(folder: string, path: string, text: string) {
-    const file = isAbsolute(path) ? path : join(folder, path);
-    const all = (await readFile(file, "utf8")).replace(/^\uFEFF/, "");
-    const index = all.indexOf(text);
-    expect(index, `${text} in ${path}`).toBeGreaterThanOrEqual(0);
-    const lines = all.slice(0, index).split(/\r\n|\r|\n/);
-    return {
-      repository: ids.get(folder) as string,
-      path,
-      line: lines.length - 1,
-      column: lines.at(-1)?.length as number,
-    };
-  }
+  const at = (folder: string, path: string, text: string) =>
+    placeOf(ids.get(folder) as string, folder, path, text);
 
   /** Asks from a place, and opens each place it gives as the page would. */
   async function jumpFrom(place: Place) {
@@ -146,12 +204,13 @@ async function openApp(
   }
 
   return {
-    ask,
+    ...app,
     at,
+    usages: async (folder: string, path: string, text: string) =>
+      usagesFrom(app, ids, await at(folder, path, text)),
     store,
     workspace,
     idOf: (folder: string) => ids.get(folder) as string,
-    problem,
     jumpFrom,
     jump: async (folder: string, path: string, text: string) =>
       jumpFrom(await at(folder, path, text)),
@@ -201,6 +260,231 @@ test("F5 jumps to declarations", async () => {
   expect(await app.jump(svcLive, alib, "Beta()")).toEqual(
     found(direct(await app.at(svcLive, blib, "Beta:"))),
   );
+});
+
+const usagesInShared = [
+  "shared src/shared/client.py:7:24 def default_client() -> [Client]:",
+  "shared src/shared/client.py:8:11 return [Client]()",
+  "shared src/shared/report.py:0:26 …om shared.client import [Client]",
+  "shared src/shared/report.py:2:9 client = [Client]()",
+];
+const usagesInLive = [
+  "svc-live main.py:1:26 …om shared.client import [Client]",
+  "svc-live main.py:3:9 client = [Client]()",
+];
+const usagesInCopy = [
+  "svc-copy main.py:0:26 …om shared.client import [Client] (matched by name)",
+  "svc-copy main.py:2:9 client = [Client]() (matched by name)",
+];
+
+test("F6 finds usages", async () => {
+  const { shared, svcLive, svcCopy, base, tool } = fixture;
+  const app = await openApp([shared, svcLive, svcCopy, base, tool]);
+  expect(app.servers()).toEqual([]);
+  const all = [...usagesInShared, ...usagesInLive, ...usagesInCopy].sort();
+  const declared = await app.usages(shared, "src/shared/client.py", "Client:");
+  assert(declared.ok);
+  expect(declared.usages.toSorted()).toEqual(all);
+  expect(declared).toMatchObject({
+    searching: ["shared", "svc-copy", "svc-live"],
+    skipped: [],
+    problems: [],
+  });
+  // At a use of it, in any repository, it is declared in the same place.
+  for (const folder of [svcLive, svcCopy]) {
+    const used = await app.usages(folder, "main.py", "Client()");
+    assert(used.ok);
+    expect(used.usages.toSorted()).toEqual(all);
+  }
+  const greeted = await app.usages(tool, "src/main.rs", "greet;");
+  assert(greeted.ok);
+  expect(greeted.usages).toContain("tool src/main.rs:0:10 use base::[greet];");
+  expect(greeted.searching).toEqual(["base", "tool"]);
+});
+
+/** Gives a rust-analyzer that does something else in one repository. */
+async function strangeIn(repository: string, instead: string): Promise<string> {
+  const program = join(fixture.root, "strange");
+  await write(
+    program,
+    `#!/bin/sh\n[ "$1" != --version ] && [ "$(pwd -P)" = '${await realpath(repository)}' ] && ${instead}\nexec '${RUST_ANALYZER}' "$@"\n`,
+  );
+  await chmod(program, 0o755);
+  return program;
+}
+
+type App = Awaited<ReturnType<typeof openApp>>;
+
+test.each<[string, (app: App) => unknown]>([
+  [
+    "a repository is unlinked",
+    ({ ask, idOf }) =>
+      ask("workspace.unlink", { repository: idOf(fixture.base) }),
+  ],
+  [
+    "another workspace is switched to",
+    async ({ ask, store }) =>
+      ask("workspace.switch", {
+        workspace: (await store.create("Others")).id,
+      }),
+  ],
+  [
+    "another workspace is opened",
+    async ({ ask, store }) =>
+      ask("workspace.open", { workspace: (await store.create("Others")).id }),
+  ],
+  [
+    "the workspace is removed",
+    ({ ask, workspace }) => ask("workspace.remove", { workspace }),
+  ],
+  ["the main window closes", ({ closeMain }) => closeMain()],
+  ["the app stops", ({ stop }) => stop()],
+])("usages are searched no further once %s", async (_, change) => {
+  const { base, tool } = fixture;
+  const app = await openApp(
+    [base, tool],
+    true,
+    await strangeIn(base, "exec sleep 600"),
+  );
+  const { heard } = app;
+  const search = randomUUID();
+  const place = await app.at(tool, "src/main.rs", "greet;");
+  expect(await app.ask("usages.find", { search, place })).toMatchObject({
+    ok: true,
+  });
+  const ofBase = () =>
+    heard
+      .finishedOf(search)
+      .filter(({ repository }) => repository === app.idOf(base));
+  expect(ofBase()).toEqual([]);
+  expect(await change(app)).not.toMatchObject({ ok: false });
+  await heard.until(() => ofBase().length > 0);
+  expect(ofBase()).toEqual([
+    expect.objectContaining({
+      problem: {
+        message: expect.stringContaining("The search was stopped"),
+        command: null,
+      },
+    }),
+  ]);
+});
+
+test("usages of a repository whose server fails are missed, and it is named", async () => {
+  const { base, tool } = fixture;
+  const app = await openApp(
+    [base, tool],
+    true,
+    await strangeIn(base, "exit 3"),
+  );
+  const from = await app.usages(tool, "src/main.rs", "greet;");
+  assert(from.ok);
+  expect(from.usages).toContain("tool src/main.rs:0:10 use base::[greet];");
+  expect(from.problems).toEqual([expect.objectContaining({ name: "base" })]);
+});
+
+test("usages in Rust are searched only where the repository is trusted", async () => {
+  const { base, tool } = fixture;
+  const app = await openApp([base, tool], false);
+  await app.store.trust(app.idOf(base), base);
+  const { ok, ...found } = await app.usages(base, "src/lib.rs", "greet(");
+  expect(ok).toBe(true);
+  expect(found).toMatchObject({
+    searching: ["base"],
+    skipped: [
+      {
+        name: "tool",
+        message: expect.stringContaining("only once you trust it"),
+      },
+    ],
+    problems: [],
+  });
+});
+
+test("usages of one language are asked for of its server alone", async () => {
+  const { tool } = fixture;
+  const app = await openBothLanguages();
+  const inPython = await app.usages(tool, "greet.py", "greet()\n");
+  expect(inPython).toMatchObject({
+    usages: ["tool greet.py:1:0 [greet]()"],
+    searching: ["tool"],
+    problems: [],
+  });
+  expect(app.servers().map(({ language }) => language)).toEqual(["python"]);
+  const inRust = await app.usages(tool, "src/main.rs", "greet;");
+  expect(inRust).toMatchObject({ searching: ["base", "tool"], problems: [] });
+});
+
+test("usages of a library's name are in each repository that has the library", async () => {
+  const { shared, svcLive, svcCopy } = fixture;
+  for (const name of ["alib", "alib-1.2.0.dist-info"]) {
+    await cp(join(svcLive, PACKAGES, name), join(svcCopy, PACKAGES, name), {
+      recursive: true,
+    });
+  }
+  const copy = join(svcCopy, PACKAGES, "alib/__init__.py");
+  await writeFile(copy, `# Newer.\n${await readFile(copy, "utf8")}`);
+  await write(join(svcCopy, "alpha.py"), "from alib import Alpha\nAlpha()\n");
+  const app = await openApp([shared, svcLive, svcCopy]);
+  const result = await app.usages(svcLive, "main.py", "Alpha()");
+  assert(result.ok);
+  expect(result.usages.toSorted()).toEqual([
+    "svc-copy alpha.py:0:17 from alib import [Alpha] (matched by name)",
+    "svc-copy alpha.py:1:0 [Alpha]() (matched by name)",
+    expect.stringMatching(
+      /^svc-live main\.py:\d+:\d+ from alib import \[Alpha\]/,
+    ),
+    expect.stringMatching(/^svc-live main\.py:\d+:\d+ .*\[Alpha\]\(\)/),
+  ]);
+});
+
+test("usages of what Cargo installs are in each repository that uses it", async () => {
+  const { root, tool } = fixture;
+  await installBase();
+  await installStandardLibrary();
+  await write(
+    join(tool, "src/main.rs"),
+    'fn main() { base::greet("a"); let _ = std::Vec; }\n',
+  );
+  const other = join(root, "other");
+  await cp(tool, other, { recursive: true });
+  const app = await openApp([tool, other]);
+  for (const [name, line] of [
+    ["greet", 'fn main() { base::[greet]("a"); let _ = std::Vec; }'],
+    ["Vec", '…reet("a"); let _ = std::[Vec]; }'],
+  ] as const) {
+    const result = await app.usages(tool, "src/main.rs", name);
+    assert(result.ok);
+    expect(result.usages.toSorted()).toEqual([
+      expect.stringMatching(/^other src\/main\.rs:0:\d+ /),
+      expect.stringMatching(/^tool src\/main\.rs:0:\d+ /),
+    ]);
+    for (const usage of result.usages) expect(usage).toContain(line);
+  }
+});
+
+test("usages in Rust's library name a repository whose toolchain hasn't its sources", async () => {
+  const { root, base, tool } = fixture;
+  await installStandardLibrary();
+  await write(join(tool, "src/main.rs"), "fn main() { let _ = std::Vec; }\n");
+  const rustc = join(programs, "rustc");
+  const [shebang, ...rest] = (await readFile(rustc, "utf8")).split("\n");
+  const bare = `[ "$*" = "--print sysroot" ] && [ "$(pwd -P)" = '${await realpath(base)}' ] && echo '${root}' && exit`;
+  await writeFile(rustc, [shebang, bare, ...rest].join("\n"));
+  const app = await openApp([base, tool]);
+  const result = await app.usages(tool, "src/main.rs", "Vec");
+  expect(result).toMatchObject({
+    ok: true,
+    usages: [expect.stringMatching(/^tool src\/main\.rs:0:\d+ .*\[Vec\]/)],
+    searching: ["tool"],
+    skipped: [
+      {
+        name: "base",
+        message: expect.stringContaining("no sources of the standard library"),
+        command: "rustup component add rust-src",
+      },
+    ],
+    problems: [],
+  });
 });
 
 test("F8 shows the signature on hover", async () => {
@@ -651,12 +935,7 @@ describe("a registry's copy of a linked crate", () => {
 describe("in a repository with both languages", () => {
   test("the file says which one answers", async () => {
     const { base, tool } = fixture;
-    await write(
-      join(tool, "pyproject.toml"),
-      '[project]\nname = "tool"\nversion = "1"\n',
-    );
-    await write(join(tool, "greet.py"), "def greet(): ...\ngreet()\n");
-    const app = await openApp([base, tool]);
+    const app = await openBothLanguages();
     expect(await app.jump(tool, "greet.py", "greet()\n")).toEqual(
       found(direct(await app.at(tool, "greet.py", "greet"))),
     );
@@ -665,6 +944,17 @@ describe("in a repository with both languages", () => {
     );
   });
 });
+
+/** Has `tool` hold Python beside its Rust, with a `greet` in each. */
+async function openBothLanguages() {
+  const { base, tool } = fixture;
+  await write(
+    join(tool, "pyproject.toml"),
+    '[project]\nname = "tool"\nversion = "1"\n',
+  );
+  await write(join(tool, "greet.py"), "def greet(): ...\ngreet()\n");
+  return openApp([base, tool]);
+}
 
 /** The module of the copy and of the linked repository, and what uses it. */
 async function copied(

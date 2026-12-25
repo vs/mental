@@ -1,3 +1,5 @@
+import type { Repository } from "../../host/contract.ts";
+
 export interface OpenFile {
   repository: string;
   /** Relative to the repository; of a library's file, absolute. */
@@ -105,4 +107,13 @@ function* partsOf(pieces: string[]) {
       yield { marked: from + part + to, shown: before + part + after };
     }
   }
+}
+
+/** A repository's name, or its folder if another one has the same name. */
+export function labelOf(
+  { name, path }: Pick<Repository, "name" | "path">,
+  repositories: Pick<Repository, "name">[],
+): string {
+  const named = repositories.filter((each) => each.name === name);
+  return named.length > 1 ? path : name;
 }

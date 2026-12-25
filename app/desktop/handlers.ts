@@ -13,8 +13,10 @@ import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { awaitWatches, watchRepository } from "./files/watch.ts";
 import { librariesOf } from "./libraries/index.ts";
 import { answerWithin, diskIsSlow } from "./limit.ts";
+import type { Navigation } from "./navigation/asked.ts";
 import { declarationsAt } from "./navigation/declaration.ts";
 import { signatureAt } from "./navigation/hover.ts";
+import { UsageSearches } from "./navigation/usage-searches.ts";
 import { endProgramsOf } from "./programs.ts";
 import { readableFile } from "./readable.ts";
 import { linksOf } from "./repository-links.ts";
@@ -70,6 +72,11 @@ export function desktopHandlers(
   const caches = join(store.dataFolder, "cache");
   const servers = serversFor(windows, settings, caches);
   const followed = new Followed(windows, servers);
+  const navigation = { store, servers, caches, diskMs: limitMs };
+  const usages = new UsageSearches(navigation, (event, payload) =>
+    windows.send(event, payload),
+  );
+  windows.onMainClosed(() => usages.stop());
 
   const linked = (repository: string) =>
     store.withRepository(repository, (found) => found);
@@ -84,7 +91,12 @@ export function desktopHandlers(
   }
 
   const handlers: Handlers = {
-    ...workspaceHandlers(store, windows, { followed, servers }, limitMs),
+    ...workspaceHandlers(
+      store,
+      windows,
+      { followed, servers, usages },
+      limitMs,
+    ),
     ...serverHandlers(store, windows, { servers, settings }, limitMs),
     "files.list": ({ repository }) =>
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
@@ -92,10 +104,7 @@ export function desktopHandlers(
       answerWithin(limitMs, diskIsSlow, async () =>
         readSource(await readableFile(await linked(repository), path, caches)),
       ),
-    "navigation.declaration": (place) =>
-      declarationsAt({ store, servers, caches, diskMs: limitMs }, place),
-    "navigation.hover": (place) =>
-      signatureAt({ store, servers, caches, diskMs: limitMs }, place),
+    ...nameHandlers(navigation, usages),
     "libraries.list": ({ repository }) =>
       answerWithin(limitMs, librariesAreSlow, async (signal) =>
         librariesOf(await linked(repository), signal),
@@ -109,9 +118,29 @@ export function desktopHandlers(
     handlers,
     showFirst: () => openFirst(store, windows, startLimitMs),
     stop: () => {
+      usages.stop();
       followed.stopAll();
       servers.stopAll();
     },
+  };
+}
+
+/** For what is asked about a name in the source. */
+function nameHandlers(
+  navigation: Navigation,
+  usages: UsageSearches,
+): Pick<
+  Handlers,
+  | "navigation.declaration"
+  | "navigation.hover"
+  | "usages.find"
+  | "usages.cancel"
+> {
+  return {
+    "navigation.declaration": (place) => declarationsAt(navigation, place),
+    "navigation.hover": (place) => signatureAt(navigation, place),
+    "usages.find": (asked) => usages.find(asked),
+    "usages.cancel": async ({ search }) => usages.cancel(search),
   };
 }
 
@@ -179,18 +208,24 @@ function serversFor(
 interface Running {
   followed: Followed;
   servers: ServerPool;
+  usages: UsageSearches;
 }
 
 /**
  * Tells every window of a change. A folder that is gone is followed no more, and
  * what runs there ends.
  */
-function changeTeller(windows: Windows, { followed, servers }: Running) {
+function changeTeller(
+  windows: Windows,
+  { followed, servers, usages }: Running,
+) {
   function changed({
     unlinked = [],
     located = [],
   }: Partial<Payload<"workspace.changed">> = {}): void {
-    for (const repository of [...unlinked, ...located]) {
+    const gone = [...unlinked, ...located];
+    if (gone.length > 0) usages.stop();
+    for (const repository of gone) {
       followed.stop(repository);
       servers.forget(repository);
       endProgramsOf(repository);
@@ -204,7 +239,13 @@ function changeTeller(windows: Windows, { followed, servers }: Running) {
     return result;
   }
 
-  return { changed, changedBy };
+  /** What is searched for belongs to the workspace that was open. */
+  function opening(change: Promise<void>): Promise<void> {
+    usages.stop();
+    return changedBy(change);
+  }
+
+  return { changed, changedBy, opening };
 }
 
 /** A change that took too long can still be made, and is told then. */
@@ -214,7 +255,7 @@ function workspaceHandlers(
   running: Running,
   limitMs: number,
 ): Pick<Handlers, WorkspaceRequest> {
-  const { changed, changedBy } = changeTeller(windows, running);
+  const { changed, changedBy, opening } = changeTeller(windows, running);
   const change = <T>(work: (signal: AbortSignal) => Promise<T>) =>
     answerWithin(limitMs, changeIsSlow, work);
 
@@ -240,14 +281,14 @@ function workspaceHandlers(
       }),
     "workspace.open": ({ workspace }) =>
       change(async (signal) => {
-        await changedBy(store.open(workspace));
+        await opening(store.open(workspace));
         if (signal.aborted) return;
         await windows.show("main");
         const hasReplaced = !signal.aborted && windows.isOpen("main");
         if (hasReplaced) windows.close("manage");
       }),
     "workspace.switch": ({ workspace }) =>
-      change(() => changedBy(store.open(workspace))),
+      change(() => opening(store.open(workspace))),
     "workspace.manage": ({ repository }) =>
       answerWithin(limitMs, manageIsSlow, () =>
         windows.show("manage", repository),

@@ -678,6 +678,8 @@ const ofMain = [
   "servers.keep",
   "servers.pick",
   "servers.restart",
+  "usages.cancel",
+  "usages.find",
   "workspace.manage",
   "workspace.switch",
   "workspace.trust",

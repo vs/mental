@@ -199,12 +199,7 @@ export class WorkspaceStore {
       this.#holding(repository),
     );
     const found = await this.#folders.describe(linked);
-    if (found.state === "missing") {
-      throw new Failure({
-        category: "not-found",
-        message: `The folder ${found.path} can't be found. Put it back if it was moved, or choose Locate or Unlink in Manage Workspaces.`,
-      });
-    }
+    requirePresent(found);
     return this.#afterLastChange(async () => {
       const { linked } = await this.#holding(repository);
       requireFolder(linked, found.path);
@@ -387,4 +382,15 @@ function refuseLinked(path: string, folders: StoredFolder[]): void {
       message: `${path} is already linked in this workspace. Pick another folder.`,
     });
   }
+}
+
+export function requirePresent({
+  path,
+  state,
+}: Pick<Repository, "path" | "state">): void {
+  if (state === "present") return;
+  throw new Failure({
+    category: "not-found",
+    message: `The folder ${path} can't be found. Put it back if it was moved, or choose Locate or Unlink in Manage Workspaces.`,
+  });
 }

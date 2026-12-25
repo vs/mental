@@ -16,16 +16,38 @@ const LIMIT_MS = 25_000;
  * The links between repositories. What can't be read in one of them, in time,
  * is a problem of that one alone.
  */
-export async function linksOf(
+export function linksOf(
   repositories: LinkedRepository[],
   limitMs = LIMIT_MS,
 ): Promise<Links> {
-  const read = await Promise.all(
-    repositories.map((repository) => factsOf(repository, limitMs)),
+  return linksFrom(repositories, readableLanguages, (repository, language) =>
+    readPackages(repository, language, limitMs),
+  );
+}
+
+/** The links by packages of one language, as `linksOf` last found them. */
+export function lastLinksOf(
+  repositories: LinkedRepository[],
+  language: Language,
+): Promise<Links> {
+  const only = (repository: LinkedRepository) =>
+    readableLanguages(repository).filter((each) => each === language);
+  return linksFrom(repositories, only, packagesOf);
+}
+
+async function linksFrom(
+  repositories: LinkedRepository[],
+  languagesOf: (repository: LinkedRepository) => Language[],
+  read: typeof packagesOf,
+): Promise<Links> {
+  const facts = await Promise.all(
+    repositories.map((repository) =>
+      factsOf(repository, languagesOf(repository), read),
+    ),
   );
   return {
-    found: findLinks(read.map(({ facts }) => facts)),
-    problems: read.flatMap(({ problems }) => problems),
+    found: findLinks(facts.map((each) => each.facts)),
+    problems: facts.flatMap(({ problems }) => problems),
   };
 }
 
@@ -83,13 +105,14 @@ export function readableLanguages({
 
 async function factsOf(
   repository: LinkedRepository,
-  limitMs: number,
+  languages: Language[],
+  read: typeof packagesOf,
 ): Promise<{ facts: RepositoryFacts; problems: Links["problems"] }> {
   const { id, name } = repository;
-  const read = await Promise.all(
-    readableLanguages(repository).map(async (language) => {
+  const found = await Promise.all(
+    languages.map(async (language) => {
       const { packages, problems } = await orProblem(
-        readPackages(repository, language, limitMs),
+        read(repository, language),
       );
       return {
         packages: packages.map((each) => ({ ...each, language })),
@@ -98,8 +121,8 @@ async function factsOf(
     }),
   );
   return {
-    facts: { repository, packages: read.flatMap(({ packages }) => packages) },
-    problems: read
+    facts: { repository, packages: found.flatMap(({ packages }) => packages) },
+    problems: found
       .flatMap(({ problems }) => problems)
       .map(({ message, command }) => ({
         repository: id,

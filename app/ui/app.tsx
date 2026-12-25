@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Host, Repository, Workspace } from "../host/contract.ts";
+import type { Host, Place, Repository, Workspace } from "../host/contract.ts";
 import { useJumps } from "./jumps.ts";
 import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
@@ -16,6 +16,7 @@ import { Sidebar } from "./sidebar.tsx";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
 import { Switcher } from "./switcher.tsx";
+import { UsagesPanel, useUsages } from "./usages.tsx";
 import { Problems, useWorkspaces } from "./workspaces.tsx";
 
 export function App({ host }: { host: Host }) {
@@ -62,19 +63,17 @@ export function App({ host }: { host: Host }) {
         repositories={workspace?.repositories}
         focusAfterLast={besidePage}
       />
-      <main>
+      <Page
+        host={host}
+        workspace={workspace}
+        files={files}
+        servers={servers}
+        isListed={listed}
+        onTrust={trust}
+        onManage={manage}
+      >
         <Problems problems={problems} onRetry={retry} />
-        {listed && (
-          <OpenPage
-            host={host}
-            workspace={workspace}
-            files={files}
-            servers={servers}
-            onTrust={trust}
-            onManage={manage}
-          />
-        )}
-      </main>
+      </Page>
       <Servers
         servers={servers}
         repositories={workspace?.repositories ?? []}
@@ -133,19 +132,73 @@ function TabRow({
   );
 }
 
+/** What is open, and at its side what was asked about it. */
+function Page({
+  host,
+  isListed,
+  children,
+  ...page
+}: Omit<ComponentProps<typeof OpenPage>, "jumps" | "onUsages" | "textRef"> & {
+  host: Host;
+  isListed: boolean;
+  /** Above what is open. */
+  children: ReactNode;
+}) {
+  const { workspace, files } = page;
+  const jumps = useJumps(host, files, workspace);
+  const usages = useUsages(host, workspace);
+  const source = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const { asked } = usages;
+
+  function openUsage(place: Place) {
+    // The source takes the focus from what is around it.
+    main.current?.focus();
+    jumps.goTo({
+      place,
+      matchedByName: false,
+      installedCopy: null,
+      problem: null,
+    });
+  }
+
+  return (
+    <>
+      <main ref={main} tabIndex={-1}>
+        {children}
+        {isListed && (
+          <OpenPage
+            jumps={jumps}
+            onUsages={usages.find}
+            textRef={source}
+            {...page}
+          />
+        )}
+      </main>
+      {workspace && asked && (
+        <UsagesPanel
+          key={asked.search}
+          asked={asked}
+          heard={usages.heard}
+          repositories={workspace.repositories}
+          onOpen={openUsage}
+          onAgain={usages.again}
+          onClose={usages.close}
+          focusAfterwards={[source, main]}
+        />
+      )}
+    </>
+  );
+}
+
 function OpenPage(
-  props: Omit<
-    ComponentProps<typeof SourcePage>,
-    "tab" | "repositories" | "jumps"
-  > & {
-    host: Host;
+  props: Omit<ComponentProps<typeof SourcePage>, "tab" | "repositories"> & {
     workspace: Workspace | undefined;
     onManage: () => void;
   },
 ) {
-  const { host, workspace, onManage, ...page } = props;
+  const { workspace, onManage, ...page } = props;
   const { selected } = page.files;
-  const jumps = useJumps(host, page.files, workspace);
   if (!workspace) {
     return (
       <EmptyPage title="No workspace is open" onManage={onManage}>
@@ -155,14 +208,7 @@ function OpenPage(
   }
   const { repositories } = workspace;
   if (selected) {
-    return (
-      <SourcePage
-        tab={selected}
-        repositories={repositories}
-        jumps={jumps}
-        {...page}
-      />
-    );
+    return <SourcePage tab={selected} repositories={repositories} {...page} />;
   }
   if (repositories.length > 0) {
     return (

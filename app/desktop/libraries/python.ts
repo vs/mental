@@ -57,7 +57,7 @@ const directUrl = jsonText
 const NOT_STANDARD = ["__pycache__", "site-packages"];
 
 /** Python's folder for its standard library and `site-packages`. */
-const IN_LIBRARIES = /\/lib\/python3\.\d+t?\//;
+export const IN_LIBRARIES = /\/lib\/python3\.\d+t?\//;
 
 /** How the folder that describes an installed package ends. */
 const INFO = ".dist-info";
@@ -342,6 +342,30 @@ export async function pythonCopy(
     file,
     localPath: localPath === undefined ? null : await standing(localPath),
   };
+}
+
+/**
+ * The first of these files that an installed package of the name has, in none
+ * or one path. Without an environment it throws how to make one.
+ */
+export async function pythonInstalled(
+  { path: repository }: Repository,
+  { name, files }: { name: string; files: string[] },
+): Promise<string[]> {
+  const reader = new Reader();
+  const { root, environment } = await pythonProject(repository, reader);
+  if (!environment) {
+    const { message, command } = await whyNone(join(root, ".venv"));
+    throw new Failure({ category: "unavailable", message }, command);
+  }
+  const { sitePackages } = environment;
+  for (const file of files) {
+    const path = join(sitePackages, file);
+    if (!(await canonicalPath(path))) continue;
+    const info = await infoOf(file, sitePackages, reader);
+    if (info && normalized(nameIn(info)) === name) return [path];
+  }
+  return [];
 }
 
 async function listed(

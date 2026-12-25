@@ -29,6 +29,9 @@ const workspace = z.strictObject({
   repositories: z.array(repository),
 });
 
+/** So that no message is much larger than the text of a file. */
+export const MOST_USAGES_AT_ONCE = 500;
+
 const workspaceName = z
   .string()
   .trim()
@@ -135,6 +138,25 @@ const place = z.strictObject({
   /** Counted from 0, in UTF-16 code units. */
   column: z.int().min(0),
 });
+
+/** The page's name for one search for usages. */
+const search = z.uuid();
+
+const usage = z.strictObject({
+  place,
+  /** Without its indent, and only what is around the name if it is long. */
+  line: z.string(),
+  /** Where the name is in `line`, in UTF-16 code units. */
+  name: z.strictObject({ from: z.int().min(0), to: z.int().min(0) }),
+  /** Whether the server was asked about an installed copy of the declaration. */
+  matchedByName: z.boolean(),
+});
+
+const whyNot = {
+  message: z.string(),
+  /** What to run in a terminal to solve it. */
+  command: z.string().nullable(),
+};
 
 const found = z.strictObject({
   place,
@@ -255,6 +277,23 @@ export const requests = {
    * `null` if the language server has none. It waits while the server loads.
    */
   "navigation.hover": { params: place, result: z.string().nullable() },
+  /**
+   * Finds where the name at a place is used in the linked repositories. It
+   * answers once the declaration is found, and fails without one; the usages
+   * come in `usages.found`. It ends the search before it. It can take minutes
+   * while a server loads.
+   */
+  "usages.find": {
+    params: z.strictObject({ search, place }),
+    result: z.strictObject({
+      /** Each of them is told of in `usages.finished`. */
+      searching: z.array(z.uuid()),
+      /** Why usages can be missing: most are of one that can't be asked. */
+      problems: z.array(z.strictObject({ repository: z.uuid(), ...whyNot })),
+    }),
+  },
+  /** Ends a search that goes on. Nothing more is told of it. */
+  "usages.cancel": { params: z.strictObject({ search }), result: z.void() },
   /** Sorted by name, with the standard library last. */
   "libraries.list": {
     params: z.strictObject({ repository: z.uuid() }),
@@ -320,6 +359,22 @@ export const events = {
     repository: z.uuid(),
     error: hostError,
   }),
+  /**
+   * Usages in linked repositories, and none in a library. One that was matched
+   * by name can come again as one that wasn't, which counts.
+   */
+  "usages.found": z.strictObject({
+    search,
+    usages: z.array(usage).max(MOST_USAGES_AT_ONCE),
+  }),
+  /** All that this repository's server knows of was told, but for a problem. */
+  "usages.finished": z.strictObject({
+    search,
+    repository: z.uuid(),
+    problem: z.strictObject(whyNot).nullable(),
+    /** How many it knows of beyond the most that one search gives. */
+    omitted: z.int().min(0),
+  }),
   /** Every language server the app has started, or tried to. */
   "servers.changed": z.array(serverStatus),
 } satisfies Record<string, z.ZodType>;
@@ -333,6 +388,7 @@ export type Link = z.infer<typeof link>;
 export type Links = z.infer<typeof links>;
 export type Place = z.infer<typeof place>;
 export type Found = z.infer<typeof found>;
+export type Usage = z.infer<typeof usage>;
 export type FileContent = z.infer<typeof fileContent>;
 
 export type Language = z.infer<typeof language>;

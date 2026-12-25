@@ -13,6 +13,7 @@ import {
   fileName,
   isLibraryFile,
   type OpenFile,
+  labelOf,
   shortDetail,
   type Tab,
 } from "./state/tabs.ts";
@@ -79,14 +80,10 @@ function detailOf(
   return { whole, short: shortDetail(whole, places) };
 }
 
-/**
- * The tab's repository and folder, the repository by its path if another has
- * the same name. A library's folder can be outside the repository.
- */
+/** The tab's repository and folder, which can be outside it for a library. */
 function placeOf(file: OpenFile, repositories: Repository[]): string {
   const repository = repositoryOf(file, repositories);
-  const named = repositories.filter((each) => each.name === repository.name);
-  const start = named.length > 1 ? repository.path : repository.name;
+  const start = labelOf(repository, repositories);
   const path = pathFrom(repository, file);
   const place = isLibraryFile({ path })
     ? `${start} ${path}`
@@ -110,21 +107,23 @@ interface SourcePageProps {
   files: OpenFiles;
   repositories: Repository[];
   jumps: Jumps;
+  onUsages: (name: string, place: Place) => void;
+  /** For the focus: the open file's text, while there is one. */
+  textRef: RefObject<HTMLElement | null>;
   servers: Pick<KnownServers, "isReadyFor" | "signatureOf">;
   onTrust: (repository: Repository) => void;
 }
 
 export function SourcePage(props: SourcePageProps) {
-  const { tab, files, repositories, jumps } = props;
+  const { tab, files, repositories, jumps, textRef } = props;
   const { contents, spotOf, read } = files;
   const answer = contents.get(tab.id);
   const page = useRef<HTMLDivElement>(null);
-  const source = useRef<HTMLElement>(null);
   const content = answer?.value;
   const isText = content?.kind === "text";
   useRestoreLostFocusAfter(isText, page);
   useRestoreLostFocusAfter(answer?.error !== undefined, page);
-  useRestoreLostFocusAfter(jumps.outcome !== undefined, source, page);
+  useRestoreLostFocusAfter(jumps.outcome !== undefined, textRef, page);
 
   const keptText = isText && content.highlight ? content.text : undefined;
   const actions = actionsIn(tab, keptText, props);
@@ -162,7 +161,7 @@ export function SourcePage(props: SourcePageProps) {
           content={content}
           spot={spotOf(tab)}
           arrived={files.arrived}
-          textRef={source}
+          textRef={textRef}
           actions={actions}
         />
       )}
@@ -174,7 +173,7 @@ export function SourcePage(props: SourcePageProps) {
 function actionsIn(
   { repository, path }: Tab,
   keptText: string | undefined,
-  { files, jumps, servers }: SourcePageProps,
+  { files, jumps, servers, onUsages }: SourcePageProps,
 ): SourceActions {
   const { spotOf, setSpot } = files;
   const placeAt = ({ line, column }: Pick<Place, "line" | "column">) => ({
@@ -190,8 +189,12 @@ function actionsIn(
     onScroll: (scrollTop) => setSpot({ ...spot(), scrollTop, text: keptText }),
     onMove: jumps.forget,
     onJump(name, corner) {
-      if (!name) jumps.sayNoName();
+      if (!name) jumps.sayNoName("press F12 to go to its declaration.");
       else jumps.ask({ name: name.text, place: placeAt(name), corner });
+    },
+    onUsages(name) {
+      if (name) onUsages(name.text, placeAt(name));
+      else jumps.sayNoName("press Shift-F12 to find its usages.");
     },
     isServerReady: () => servers.isReadyFor({ repository, path }),
     signatureOf: (name) => servers.signatureOf(placeAt(name)),

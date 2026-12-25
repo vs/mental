@@ -144,12 +144,46 @@ export function rustCopy(
   repository: LinkedRepository,
   path: string,
 ): InstalledCopy | null {
+  const found = rustSource(repository, path);
+  if (!found || found.standard || found.local) return null;
+  return { name: found.name, file: found.file, localPath: null };
+}
+
+/** A file of a library, by the library and the file's path in its folder. */
+export interface RustFile extends Pick<Source, "name" | "standard" | "local"> {
+  file: string;
+}
+
+/** The library that has a file which `rustLibraryFile` found. */
+export function rustSource(
+  repository: LinkedRepository,
+  path: string,
+): RustFile | null {
   const holder = lastSources
     .get(keyOf(repository))
     ?.find(({ root }) => isInside(root, path));
-  if (!holder || holder.standard || holder.local) return null;
-  const { name, root } = holder;
-  return { name, file: relative(root, path), localPath: null };
+  if (!holder) return null;
+  const { name, standard, local, root } = holder;
+  return { name, standard, local, file: relative(root, path) };
+}
+
+/** The same file in each version of the library that the repository uses. */
+export async function rustInstalled(
+  repository: LinkedRepository,
+  { name, standard, local, file }: RustFile,
+): Promise<string[]> {
+  const { sources, problems } = await sourcesOf(repository);
+  const [first] = problems;
+  if (standard && first) {
+    const { message, command } = first;
+    throw new Failure({ category: "not-found", message }, command);
+  }
+  const paths = sources
+    .filter((each) => each.standard === standard && each.local === local)
+    .filter((each) => standard || each.name === name)
+    .map(({ root }) => join(root, file));
+  const found = await Promise.all(paths.map(canonicalPath));
+  return found.filter((path) => path !== undefined);
 }
 
 function keyOf({ id, path }: LinkedRepository): string {

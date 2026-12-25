@@ -31,7 +31,7 @@ type Outcome =
   | { asked: Asked; choices: Found[] };
 
 const NO_NAME =
-  "There is no name at the cursor. Put the cursor on a name, then press F12 to go to its declaration.";
+  "There is no name at the cursor. Put the cursor on a name, then";
 
 export type Jumps = ReturnType<typeof useJumps>;
 
@@ -88,9 +88,10 @@ export function useJumps(
       ask(asked);
     },
     choose: (asked: Asked, found: Found) => follow(onlyResult(asked, found)),
-    sayNoName(): void {
+    /** `next` is what to do once the cursor is on a name. */
+    sayNoName(next: string): void {
       forget();
-      say({ message: NO_NAME });
+      say({ message: `${NO_NAME} ${next}` });
     },
     goBack(): void {
       forget();

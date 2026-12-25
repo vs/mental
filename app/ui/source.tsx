@@ -17,7 +17,7 @@ import type { FileContent, Place } from "../host/contract.ts";
 import { highlighting } from "./highlight.ts";
 import { type SignatureActions, signatures } from "./hover.ts";
 import { measureNow } from "./measure-now.ts";
-import { type Corner, jumpFromNames, type Name } from "./names.ts";
+import { askFromNames, type NameActions } from "./names.ts";
 import type { Spot } from "./state/history.ts";
 import { fileName } from "./state/tabs.ts";
 import { positionAfter, smallestChange } from "./state/text-change.ts";
@@ -33,13 +33,11 @@ interface SourceViewProps {
   actions: SourceActions;
 }
 
-export interface SourceActions extends SignatureActions {
+export interface SourceActions extends SignatureActions, NameActions {
   onCursor: (line: number, column: number) => void;
   onScroll: (scrollTop: number) => void;
   /** The user put the cursor elsewhere. */
   onMove: () => void;
-  /** The user asked where the name is declared; without one, only by key. */
-  onJump: (name: Name | undefined, corner: Corner) => void;
 }
 
 /** A file's text, read-only, or why it isn't shown. */
@@ -126,7 +124,7 @@ function openEditor(
     doc: content.text,
     extensions: [
       readOnlySource(fileName(path)),
-      jumpFromNames((name, corner) => actions().onJump(name, corner)),
+      askFromNames(actions),
       signatures(actions),
       reportCursor(actions),
       colors.of(colorsOf(content)),

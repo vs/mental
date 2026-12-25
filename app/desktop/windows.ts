@@ -33,6 +33,8 @@ const pages: Record<
       "files.read",
       "navigation.declaration",
       "navigation.hover",
+      "usages.find",
+      "usages.cancel",
       "libraries.list",
       "links.list",
       "servers.keep",

@@ -5,12 +5,16 @@ import { Failure } from "../failure.ts";
 import { answerWithin, diskIsSlow } from "../limit.ts";
 import { readableFile } from "../readable.ts";
 import type { Document } from "../servers/documents.ts";
-import type { Position } from "../servers/messages.ts";
+import {
+  type DocumentSymbol,
+  documentSymbols,
+  type Position,
+} from "../servers/messages.ts";
 import type { ServerPool } from "../servers/pool.ts";
 import type { Conversation } from "../servers/server.ts";
 import type { LinkedRepository } from "../trust.ts";
 import type { WorkspaceStore } from "../workspaces.ts";
-import { documentAt, languageOf } from "./places.ts";
+import { documentAt, languageOf, type OpenedFile } from "./places.ts";
 import { isInText } from "./symbols.ts";
 
 export interface Navigation {
@@ -20,7 +24,11 @@ export interface Navigation {
   caches: string;
   /** How long the disk has before a server is asked. */
   diskMs?: number;
+  /** Aborted once nobody waits for the answer any longer. */
+  signal?: AbortSignal;
 }
+
+export const DISK_MS = 35_000;
 
 /** The name a server is asked about: its file as it is on disk, and where. */
 export interface Asked {
@@ -35,7 +43,7 @@ type Talk<T> = (
 
 /** Talks with the place's server, once `prepare` has read what it needs. */
 export async function converseAbout<T>(
-  { store, servers, caches, diskMs = 35_000 }: Navigation,
+  { store, servers, caches, diskMs = DISK_MS, signal: over }: Navigation,
   place: Place,
   prepare: (asked: Asked) => Promise<Talk<T>>,
 ): Promise<T> {
@@ -51,8 +59,11 @@ export async function converseAbout<T>(
     return store.withRepository(place.repository, (repository) => {
       signal.throwIfAborted();
       return {
-        answer: servers.converse(repository, language, (server) =>
-          talk(server, repository),
+        answer: servers.converse(
+          repository,
+          language,
+          (server) => talk(server, repository),
+          over,
         ),
       };
     });
@@ -60,11 +71,28 @@ export async function converseAbout<T>(
   return answer;
 }
 
-function requireInText({ path, text }: Document, position: Position): void {
+export function requireInText(
+  { path, text }: Document,
+  position: Position,
+): void {
   if (isInText(text, position)) return;
   throw new Failure({
     category: "validation",
     message: `${path} has no line ${position.line + 1} with a column ${position.character + 1}. It may have changed: open it again.`,
+  });
+}
+
+export function symbolsOf(
+  server: Conversation,
+  { document }: OpenedFile,
+  limitMs: number,
+): Promise<DocumentSymbol[]> {
+  server.open(document);
+  return server.ask({
+    method: "textDocument/documentSymbol",
+    params: { textDocument: { uri: uriOf(document) } },
+    answer: documentSymbols,
+    limitMs,
   });
 }
 

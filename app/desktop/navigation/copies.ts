@@ -90,7 +90,7 @@ async function sameModule(
 }
 
 /** A Python module can become a package, and a package a module. */
-function namesOf(file: string): string[] {
+export function namesOf(file: string): string[] {
   const START = "/__init__.py";
   if (file.endsWith(START)) return [file, `${file.slice(0, -START.length)}.py`];
   return file.endsWith(".py") ? [file, `${file.slice(0, -3)}${START}`] : [file];

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
   afterEach,
@@ -83,6 +84,12 @@ test("both hosts keep the contract", async () => {
       { place, matchedByName: false, installedCopy: null, problem: null },
     ]);
     expect(await ask("navigation.hover", place)).toContain("Client");
+    const search = randomUUID();
+    expect(await ask("usages.find", { search, place })).toEqual({
+      searching: [repository],
+      problems: [],
+    });
+    await ask("usages.cancel", { search });
     await ask("libraries.list", { repository });
     await ask("links.list", { workspace: workspace.id });
     await ask("workspace.trust", { repository, path: String(located?.path) });
