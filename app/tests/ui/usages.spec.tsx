@@ -103,7 +103,7 @@ const asking = (
     value: {
       searching: [shared.id, copying.id],
       problems: [],
-      omitsKeywords: false,
+      omitsUses: false,
       ...value,
     },
   }),
@@ -175,9 +175,9 @@ test("lists usages by repository and file as they come", async () => {
 });
 
 test.each([true, false])(
-  "says whether usages by keyword can be missing: %s",
-  async (omitsKeywords) => {
-    await search(asking({ omitsKeywords }));
+  "says whether uses of a parameter can be missing: %s",
+  async (omitsUses) => {
+    await search(asking({ omitsUses }));
     await expect
       .element(status)
       .toHaveTextContent("Still searching shared and svc-copy…");
@@ -185,12 +185,12 @@ test.each([true, false])(
       .poll(() =>
         panel
           .getByText(
-            "Uses of a parameter by keyword in other repositories aren't listed.",
+            "Some uses of a parameter in other repositories can be missing.",
             { exact: false },
           )
           .elements(),
       )
-      .toHaveLength(omitsKeywords ? 1 : 0);
+      .toHaveLength(omitsUses ? 1 : 0);
   },
 );
 

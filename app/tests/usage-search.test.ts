@@ -114,13 +114,13 @@ function askingOf(
   place: Place,
 ) {
   async function find(search: string = randomUUID(), at = place) {
-    const { searching, problems, omitsKeywords } = await searches.find({
+    const { searching, problems, omitsUses } = await searches.find({
       search,
       place: at,
     });
     return {
       search,
-      omitsKeywords,
+      omitsUses,
       searching: searching.map(nameOf).sort(),
       problems: problems.map(({ repository, ...why }) => ({
         ...why,
@@ -132,13 +132,13 @@ function askingOf(
   /** What was told once every repository has finished. */
   async function whole(at = place) {
     const started = await find(randomUUID(), at);
-    const { search, searching, problems, omitsKeywords } = started;
+    const { search, searching, problems, omitsUses } = started;
     await heard.ended(search, searching.length);
     const finished = heard.finishedOf(search);
     return {
       searching,
       problems,
-      omitsKeywords,
+      omitsUses,
       usages: heard.usagesOf(search).map((each) => shortly(each, nameOf)),
       failed: finished.flatMap(({ repository, problem }) =>
         problem ? [`${nameOf(repository)}: ${problem.message}`] : [],
@@ -239,7 +239,7 @@ test("a search gives usages but not the declaration or what is in a library", as
   expect(rest).toEqual({
     searching: ["shared", "svc-copy", "svc-live"],
     problems: [],
-    omitsKeywords: false,
+    omitsUses: false,
     failed: [],
     omitted: 0,
   });
@@ -315,19 +315,24 @@ test("a search names a repository without an environment, and lists the others",
 });
 
 /** A search from `main.py` of what a function in shared's file declares. */
-async function searchOfLocal(name: string) {
+async function searchOfLocal(
+  name: string,
+  { declaredIn = client, spoil = async () => {} } = {},
+) {
   const symbols = [
     {
       ...{ name: "fetch", kind: 12, range: location("/").range },
       selectionRange: location("/", 9).range,
     },
   ];
-  const plan = finding([], { answers: { [SYMBOLS]: symbols } });
+  const answers = { [SYMBOLS]: symbols, [DEFINITION]: location(declaredIn) };
+  const plan = finding([], { answers });
   const { whole, idOf } = await openSearch({
     ...three(),
     shared: plan,
     [name]: plan,
   });
+  await spoil();
   const place = { path: "main.py", line: 0, column: 5 };
   return whole({ ...place, repository: idOf(name) });
 }
@@ -336,19 +341,38 @@ test("a search of a parameter names only the asker without an environment", asyn
   for (const folder of [fixture.svcLive, fixture.svcCopy]) {
     await rm(join(folder, ".venv"), { recursive: true });
   }
-  const { searching, omitsKeywords, problems } =
-    await searchOfLocal("svc-live");
+  const { searching, omitsUses, problems } = await searchOfLocal("svc-live");
   expect(searching).toEqual(["shared"]);
-  expect(omitsKeywords).toBe(true);
+  expect(omitsUses).toBe(true);
   expect(problems).toEqual([
     expect.objectContaining({ name: "svc-live", command: "uv sync" }),
   ]);
 });
 
+test("a search of a parameter says once that its own repository can't be read", async () => {
+  const project = join(fixture.shared, "pyproject.toml");
+  const spoil = () => writeFile(project, "[project");
+  const { searching, problems, failed } = await searchOfLocal("svc-live", {
+    spoil,
+  });
+  expect(searching).toEqual(["shared", "svc-live"]);
+  expect(problems).toEqual([]);
+  expect(failed).toEqual([
+    expect.stringMatching(/^shared: .*pyproject\.toml can't be read/),
+  ]);
+});
+
+test("a search of a parameter in a copy goes on when the original can't be opened", async () => {
+  const spoil = () => truncate(client, 30_000_000);
+  expect(
+    await searchOfLocal("svc-copy", { declaredIn: copy, spoil }),
+  ).toMatchObject({ searching: ["svc-copy"], omitsUses: true, failed: [] });
+});
+
 test("a search of a parameter leaves out an asker that has a copy of its file", async () => {
   expect(await searchOfLocal("svc-copy")).toMatchObject({
     searching: ["shared"],
-    omitsKeywords: true,
+    omitsUses: true,
     problems: [],
     failed: [],
   });

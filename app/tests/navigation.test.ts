@@ -118,7 +118,7 @@ async function usagesFrom(
     Result<"usages.find">
   >;
   if (!reply.ok) return reply;
-  const { searching, problems: skipped, omitsKeywords } = reply.value;
+  const { searching, problems: skipped, omitsUses } = reply.value;
   await heard.ended(search, searching.length);
   const nameOf = (id: string) => {
     const [folder] = [...ids].find(([, each]) => each === id) as [
@@ -131,7 +131,7 @@ async function usagesFrom(
     ok: true as const,
     usages: heard.usagesOf(search).map((each) => shortly(each, nameOf)),
     searching: searching.map(nameOf).sort(),
-    omitsKeywords,
+    omitsUses,
     skipped: skipped.map(({ repository, ...why }) => ({
       ...why,
       name: nameOf(repository),
@@ -407,7 +407,7 @@ test("usages of a parameter are searched where it is declared and where the sear
   const inShared = "shared src/shared/client.py:4:15 return [name]";
   const inLive = 'svc-live named.py:2:15 Client().fetch([name]="a")';
   const app = await openApp([shared, svcLive, svcCopy]);
-  const whole = { ok: true, skipped: [], problems: [], omitsKeywords: true };
+  const whole = { ok: true, skipped: [], problems: [], omitsUses: true };
   expect(await app.usages(shared, "src/shared/client.py", "name:")).toEqual({
     ...whole,
     searching: ["shared"],
@@ -423,16 +423,15 @@ test("usages of a parameter are searched where it is declared and where the sear
   assert(used.ok);
   expect(used.usages).toHaveLength(2);
   expect(app.servers()).toHaveLength(2);
-  // F12 stays in an installed copy, which nobody else uses.
+  // F12 stays in an installed copy, so what uses the original isn't listed.
   expect(await app.usages(svcCopy, "named.py", "name=")).toEqual({
     ...whole,
-    omitsKeywords: false,
     searching: ["svc-copy"],
     usages: ['svc-copy named.py:2:15 Client().fetch([name]="a")'],
   });
 });
 
-test("usages of a parameter by keyword are all listed when nobody else can use it", async () => {
+test("usages of a parameter are all listed when nobody else can use it", async () => {
   const { shared, svcLive, base, tool } = fixture;
   await write(
     join(svcLive, "named.py"),
@@ -441,19 +440,19 @@ test("usages of a parameter by keyword are all listed when nobody else can use i
   const app = await openApp([shared, svcLive, base, tool]);
   expect(await app.usages(svcLive, "named.py", "name=")).toMatchObject({
     searching: ["shared", "svc-live"],
-    omitsKeywords: false,
+    omitsUses: false,
   });
   expect(await app.usages(base, "src/lib.rs", "name:")).toEqual({
     ok: true,
     searching: ["base"],
-    omitsKeywords: false,
+    omitsUses: false,
     skipped: [],
     problems: [],
     usages: ["base src/lib.rs:3:13 Greeting([name].to_owned())"],
   });
   expect(
     await app.usages(shared, "src/shared/client.py", "Client:"),
-  ).toMatchObject({ omitsKeywords: false });
+  ).toMatchObject({ omitsUses: false });
 });
 
 test("usages of an attribute that a method declares are in each repository", async () => {

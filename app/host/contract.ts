@@ -290,8 +290,8 @@ export const requests = {
       searching: z.array(z.uuid()),
       /** Why usages can be missing: most are of one that can't be asked. */
       problems: z.array(z.strictObject({ repository: z.uuid(), ...whyNot })),
-      /** Whether more repositories can use a parameter, by keyword. */
-      omitsKeywords: z.boolean(),
+      /** Whether more repositories can use the parameter searched for. */
+      omitsUses: z.boolean(),
     }),
   },
   /** Ends a search that goes on. Nothing more is told of it. */

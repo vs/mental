@@ -183,8 +183,8 @@ export function UsagesPanel(props: {
       </div>
       <p className="usages-note">
         Usages inside libraries aren't searched.
-        {said.omitsKeywords &&
-          " Uses of a parameter by keyword in other repositories aren't listed."}
+        {said.omitsUses &&
+          " Some uses of a parameter in other repositories can be missing."}
       </p>
     </SidePanel>
   );
@@ -198,9 +198,9 @@ const labelsOf = (repositories: Repository[]): Labels =>
 
 /** How a search is getting on, in the repositories that are still linked. */
 function saidOf({ reply, finished }: Heard, labels: Labels) {
-  const { searching, problems, omitsKeywords } = reply?.ok
+  const { searching, problems, omitsUses } = reply?.ok
     ? reply.value
-    : { searching: [], problems: [], omitsKeywords: false };
+    : { searching: [], problems: [], omitsUses: false };
   const ended = new Set(finished.map(({ repository }) => repository));
   const names = searching
     .filter((id) => !ended.has(id))
@@ -212,7 +212,7 @@ function saidOf({ reply, finished }: Heard, labels: Labels) {
   const isBusy = !reply || names.length > 0;
   return {
     names,
-    omitsKeywords,
+    omitsUses,
     refusal,
     isBusy,
     isFinding: !reply,

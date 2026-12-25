@@ -20,6 +20,7 @@ import {
 import type { Conversation } from "../servers/server.ts";
 import type { LinkedRepository } from "../trust.ts";
 import { DISK_MS, type Navigation, symbolsOf, uriOf } from "./asked.ts";
+import { originalsOf } from "./copies.ts";
 import {
   type Declared,
   declaredBy,
@@ -49,7 +50,7 @@ export interface UsagePlan {
   /** By repository, in the order to ask them. */
   questions: Map<string, (UsageQuestion & { declared: Declared })[]>;
   problems: Result<"usages.find">["problems"];
-  omitsKeywords: boolean;
+  omitsUses: boolean;
 }
 
 /** Finds the declaration first. Throws without one whose usages can be found. */
@@ -80,10 +81,10 @@ export async function planSearch(
           ? []
           : [{ repository: place.repository, message: problem, command: null }],
       ),
-      omitsKeywords: false,
+      omitsUses: false,
     };
     for (const each of declared) {
-      const { questions, problems, omitsKeywords } = await questionsAbout(
+      const { questions, problems, omitsUses } = await questionsAbout(
         each,
         place.repository,
         {
@@ -93,7 +94,7 @@ export async function planSearch(
         },
       );
       plan.problems.push(...problems);
-      plan.omitsKeywords ||= omitsKeywords;
+      plan.omitsUses ||= omitsUses;
       for (const question of questions) {
         const { repository } = question;
         const others = plan.questions.get(repository) ?? [];
@@ -114,12 +115,12 @@ async function questionsAbout(
   asker: string,
   surroundings: Surroundings,
 ): Promise<
-  Pick<UsagePlan, "problems" | "omitsKeywords"> & { questions: UsageQuestion[] }
+  Pick<UsagePlan, "problems" | "omitsUses"> & { questions: UsageQuestion[] }
 > {
   const { facts, problems } = await factsAbout(file, surroundings);
   const place = placeAt(file, position);
   const questions = planUsages(place, facts);
-  if (!isLocal) return { questions, problems, omitsKeywords: false };
+  if (!isLocal) return { questions, problems, omitsUses: false };
   const isNear = ({ repository }: { repository: string }) =>
     repository === file.repository || repository === asker;
   // No server says where a parameter is in another copy of its file.
@@ -130,9 +131,20 @@ async function questionsAbout(
     problems: problems.filter(
       (each) => isNear(each) && facts.unsearched.has(each.repository),
     ),
-    omitsKeywords:
-      file.document.language === "python" && users.length > near.length,
+    omitsUses:
+      file.document.language === "python" &&
+      (users.length > near.length || (await hasOriginal(file, surroundings))),
   };
+}
+
+/** Whether a linked repository has the source of an installed file. */
+async function hasOriginal(
+  file: OpenedFile,
+  surroundings: Surroundings,
+): Promise<boolean> {
+  const originals = await originalsOf(file, surroundings).catch(asFailure);
+  // One that can't be opened is there all the same.
+  return originals instanceof Failure || originals.found.length > 0;
 }
 
 /** Several declarations can say the same. */
