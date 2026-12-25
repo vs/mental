@@ -1,5 +1,5 @@
-import { chmod, writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -854,14 +854,64 @@ describe("a change on disk", () => {
     ]);
   });
 
-  test("ends a server that can't be told, and starts none", async () => {
-    const { pool, server, until } = await poolOf([works]);
-    pool.tellChanged(fixture.base, [""]);
-    await answerOf(pool, repository(true), "rust", find());
+  test("is told to rust-analyzer without what Cargo and others keep", async () => {
+    const kept = {
+      "target/CACHEDIR.TAG": "",
+      "target/debug/out.rs": "",
+      "node_modules/one/lib.rs": "",
+      ".git/one.rs": "",
+      "src/target/mod.rs": "",
+    };
+    for (const [path, text] of Object.entries(kept)) {
+      await mkdir(dirname(join(fixture.base, path)), { recursive: true });
+      await writeFile(join(fixture.base, path), text);
+    }
+    expect((await toldOf("rust", [""])).sort()).toEqual([
+      ["Cargo.lock", CHANGED],
+      ["Cargo.toml", CHANGED],
+      ["src/lib.rs", CHANGED],
+      ["src/target/mod.rs", CHANGED],
+    ]);
+  });
+
+  test("in a folder that can't be read is told as far as it can, and ends no server", async () => {
     const closed = join(fixture.base, "src");
     await chmod(closed, 0o000);
-    pool.tellChanged(fixture.base, [""]);
-    await until("stopped").finally(() => chmod(closed, 0o755));
+    onTestFinished(() => chmod(closed, 0o755));
+    expect((await toldOf("rust", [""])).sort()).toEqual([
+      ["Cargo.lock", CHANGED],
+      ["Cargo.toml", CHANGED],
+    ]);
+  });
+});
+
+describe("a change on disk as a server starts or ends", () => {
+  test("while a server starts is told once it is ready", async () => {
+    const plan = { ...works, answersLate: "initialize", lateMs: 300 };
+    const { pool, server, states } = await poolOf([plan]);
+    const asked = answerOf(pool, repository(), "python", find());
+    await vi.waitFor(async () =>
+      expect(await server.received()).toHaveLength(1),
+    );
+    pool.tellChanged(fixture.shared, ["a.py"]);
+    expect(await asked).toEqual(found);
+    await vi.waitFor(async () => {
+      const methods = (await server.received()).map(({ method }) => method);
+      expect(methods.indexOf(TOLD)).toBeGreaterThan(
+        methods.indexOf("initialized"),
+      );
+    });
     expect(await server.starts()).toHaveLength(1);
+    expect(states()).toEqual(["loading", "ready"]);
+  });
+
+  test("is told to no server that ended, and starts none", async () => {
+    const { pool, server, until } = await poolOf([{ exitsAtStart: true }]);
+    const asked = answerOf(pool, repository(), "python", find());
+    pool.tellChanged(fixture.shared, ["a.py"]);
+    expect(await asked).toMatchObject({ ok: false });
+    await until("failed");
+    pool.tellChanged(fixture.shared, ["a.py"]);
+    expect(await server.starts()).toHaveLength(2);
   });
 });

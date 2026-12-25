@@ -88,8 +88,8 @@ export class ServerPool {
 
   /**
    * Tells the servers that run, of any repository, what changed in a folder:
-   * they don't notice it, or late. One that can't be told is ended, since the
-   * next reads everything anew.
+   * they don't notice it, or late. One that ends before it is told needs
+   * nothing, since the next reads everything anew.
    */
   tellChanged(folder: string, paths: string[]): void {
     const changed = paths.map((path) => join(folder, path));
@@ -99,9 +99,7 @@ export class ServerPool {
     )) {
       const changes = changesAt(language, changed);
       for (const server of seats.map(({ server }) => server as Server)) {
-        changes
-          .then((found) => server.tellChanges(found))
-          .catch(() => server.end());
+        changes.then((found) => server.tellChanges(found).catch(() => {}));
       }
     }
   }

@@ -1,8 +1,7 @@
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Language } from "../../host/contract.ts";
-import { listFiles } from "../files/tree.ts";
 
 /** The numbers that the protocol has for what happened to a file. */
 const CREATED = 1;
@@ -15,6 +14,12 @@ export interface FileChange {
 }
 
 const IN_CRATE = /\.rs$|^Cargo\.(toml|lock)$/;
+
+/** Large folders that hold no crate of a repository. */
+const WITHOUT_CRATES = [".git", "node_modules"];
+
+/** Marks a folder that a program can write again, such as Cargo's `target`. */
+const CACHE_TAG = "CACHEDIR.TAG";
 
 /** What to tell a server of each path that changed, was added or is gone. */
 export async function changesAt(
@@ -44,7 +49,21 @@ function change(path: string, type: number): FileChange {
   return { uri: pathToFileURL(path).href, type };
 }
 
-/** rust-analyzer reads again what it is told of, but nothing below a folder. */
+/**
+ * rust-analyzer reads again what it is told of, but nothing below a folder.
+ * What the app can't read here, the server can't read either.
+ */
 async function filesBelow(folder: string): Promise<string[]> {
-  return (await listFiles({ path: folder })).map((file) => join(folder, file));
+  const entries = await readdir(folder, { withFileTypes: true }).catch(
+    () => [],
+  );
+  if (entries.some(({ name }) => name === CACHE_TAG)) return [];
+  const files = await Promise.all(
+    entries.map((entry) => {
+      const path = join(folder, entry.name);
+      if (!entry.isDirectory()) return [path];
+      return WITHOUT_CRATES.includes(entry.name) ? [] : filesBelow(path);
+    }),
+  );
+  return files.flat();
 }
