@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -153,8 +154,7 @@ describe("a server's answer", () => {
 });
 
 describe("a declaration that can't be opened beside others", () => {
-  const why =
-    "Another declaration can't be opened: /private/etc/hosts is outside";
+  const why = `Another declaration can't be opened: ${realpathSync("/etc/hosts")} is outside`;
 
   test("is told once, at the first of them", async () => {
     const main = join(fixture.svcCopy, "main.py");
