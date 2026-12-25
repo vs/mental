@@ -39,22 +39,22 @@ import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { stayingLinked } from "./support/staying-linked.ts";
+import {
+  foldersFollowed,
+  followFolders,
+  followNothing,
+  tellChange,
+} from "./support/told-changes.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs/promises", { spy: true });
 vi.mock("../desktop/files/watch.ts", { spy: true });
 
-type Watch = typeof watchRepository;
-
 let fixture: Fixture;
-/** The folders that the app follows now, and how each tells of its changes. */
-const followed = new Map<string, Parameters<Watch>[1]>();
 
 beforeEach(async () => {
-  followed.clear();
-  followWith(() => () => {});
-  vi.mocked(awaitWatches).mockReturnValue();
+  followNothing();
   fixture = await makeFixture();
   vi.stubEnv("SHELL", "/usr/bin/false");
   vi.stubEnv("CARGO_HOME", join(fixture.root, "cargo-home"));
@@ -65,37 +65,6 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await fixture.remove();
 });
-
-function followWith(watch: Watch): void {
-  vi.mocked(watchRepository).mockImplementation((folder, onChange, onEnd) => {
-    const stop = watch(folder, onChange, (failure) => {
-      followed.delete(folder);
-      onEnd(failure);
-    });
-    followed.set(folder, onChange);
-    return () => {
-      followed.delete(folder);
-      stop();
-    };
-  });
-}
-
-/** Watches folders for real, which blocks a test for as long as macOS is busy. */
-async function followFolders(): Promise<void> {
-  const real = await vi.importActual<{
-    watchRepository: Watch;
-    awaitWatches: typeof awaitWatches;
-  }>("../desktop/files/watch.ts");
-  followWith(real.watchRepository);
-  vi.mocked(awaitWatches).mockImplementation(real.awaitWatches);
-}
-
-/** Tells the app of a change, for which macOS can take minutes. */
-function tellChange(folder: string, path: string): void {
-  const tell = followed.get(folder);
-  if (!tell) throw new Error(`The app doesn't follow ${folder}.`);
-  tell([path]);
-}
 
 function expectTold(send: Mock, repository: string, path: string): void {
   const change = { repository, paths: [path] };
@@ -459,7 +428,7 @@ test("only repositories opened are followed once another workspace is shown", as
     base,
   );
   await ask("links.list", { workspace: other.id });
-  expect([...followed.keys()].sort()).toEqual([base, shared]);
+  expect(foldersFollowed()).toEqual([base, shared]);
   tellChange(shared, "new.py");
   expectTold(send, idOf(shared), "new.py");
   tellChange(base, "new.py");
