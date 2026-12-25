@@ -18,7 +18,7 @@ import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Actions, NameSearch, useNameSearch } from "./name-search.tsx";
 import { useOpenFiles } from "./open-files.ts";
-import { Servers, useServers } from "./servers.tsx";
+import { type KnownServers, Servers, useServers } from "./servers.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
@@ -158,6 +158,7 @@ function Page({
   ...page
 }: Omit<ComponentProps<typeof OpenPage>, "jumps" | "onUsages" | "textRef"> & {
   host: Host;
+  servers: KnownServers;
   search: ReturnType<typeof useNameSearch>;
   onTrust: (repository: Repository) => Promise<Reply<unknown> | undefined>;
   isListed: boolean;
@@ -210,7 +211,7 @@ function Page({
       {search.what && (
         <NameSearch
           key={search.what}
-          host={host}
+          servers={page.servers}
           what={search.what}
           workspace={workspace}
           onOpen={({ place, symbol }) => {

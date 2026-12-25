@@ -6,6 +6,7 @@ import {
   type Params,
   type Payload,
   type Repository,
+  type ServerStatus,
 } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import { showIn, textsInSight } from "../support/contrast.ts";
@@ -660,6 +661,74 @@ test("what a search by name misses still is if the trust is refused, which it sa
   expect(queries(host)).toEqual(["a"]);
   await button.click();
   await expect.element(alert).toHaveLength(2);
+});
+
+const ended = { message: "ty ended.", command: null };
+const serverStatus = (
+  state: ServerStatus["state"],
+  message = ended.message,
+): ServerStatus => ({
+  repository: shared.id,
+  language: "python",
+  state,
+  problem: { ...ended, message, asksProgram: false, said: null },
+});
+const missedPython = [{ ...ended, repository: shared.id, asksTrust: false }];
+const restart = picker.getByRole("button", { name: "Restart" });
+
+describe("a server that failed and is missed by a search by name", () => {
+  test("is restarted from the picker, which then searches again", async () => {
+    const { host, search: asked } = await search("a", { keys: SYMBOLS });
+    host.tell("servers.changed", [
+      { ...serverStatus("failed", "rust-analyzer ended."), language: "rust" },
+      serverStatus("failed"),
+    ]);
+    tell(host, asked, { problems: missedPython });
+    await restart.click();
+    expect(askedFor(host, "servers.restart")).toEqual([
+      { repository: shared.id, language: "python" },
+    ]);
+    await askedTwice(host, "a");
+    host.tell("servers.changed", [
+      { ...serverStatus("loading"), problem: null },
+    ]);
+    begins(host, await searched(host, "a"), shared);
+    await expect.element(alert).not.toBeInTheDocument();
+    await expect.element(field).toHaveFocus();
+  });
+
+  test("says so if the restart is refused", async () => {
+    const message = "The folder is gone.";
+    const { host, search: asked } = await search("a", {
+      keys: SYMBOLS,
+      answers: {
+        ...inTwo,
+        "servers.restart": () => ({
+          ok: false,
+          error: { category: "not-found", message },
+        }),
+      },
+    });
+    host.tell("servers.changed", [serverStatus("failed")]);
+    tell(host, asked, { problems: missedPython });
+    await restart.click();
+    await expect.element(picker.getByText(message)).toBeVisible();
+  });
+
+  test.each<[string, ServerStatus]>([
+    ["runs", serverStatus("ready")],
+    ["failed for another reason", serverStatus("failed", "ty is gone.")],
+    [
+      "is another repository's",
+      { ...serverStatus("failed"), repository: base.id },
+    ],
+  ])("has no Restart if it %s", async (_, shown) => {
+    const { host, search: asked } = await search("a", { keys: SYMBOLS });
+    host.tell("servers.changed", [shown]);
+    tell(host, asked, { problems: missedPython });
+    await expect.element(alert.first()).toHaveTextContent("ty ended.");
+    await expect.element(restart).not.toBeInTheDocument();
+  });
 });
 
 test("what a search by name misses can be searched again", async () => {

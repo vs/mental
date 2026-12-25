@@ -7,12 +7,14 @@ import type {
   Payload,
   Reply,
   Repository,
+  ServerStatus,
   Workspace,
 } from "../host/contract.ts";
 import { brokenOff } from "./answers.ts";
 import { IconButton } from "./icon-button.tsx";
 import { Picker, type PickerItem } from "./picker.tsx";
 import { Problem, RepositoryProblem } from "./problem.tsx";
+import type { KnownServers } from "./servers.tsx";
 import { shortcutText, useShortcut } from "./shortcuts.ts";
 import { fileName, type Labels, labelsOf, tabId } from "./state/tabs.ts";
 import { counted, listed } from "./wording.ts";
@@ -198,9 +200,11 @@ function useNames(host: Host, what: What, workspace: Workspace | undefined) {
   };
 }
 
+type SearchedServers = Pick<KnownServers, "host" | "statuses">;
+
 /** Finds files or symbols by name, in all repositories of the workspace. */
 export function NameSearch(props: {
-  host: Host;
+  servers: SearchedServers;
   what: What;
   workspace: Workspace | undefined;
   onOpen: (found: NamedPlace) => void;
@@ -209,8 +213,8 @@ export function NameSearch(props: {
   onClose: () => void;
   focusAfterwards: RefObject<HTMLElement | null>[];
 }) {
-  const { what, workspace, onOpen, onClose } = props;
-  const names = useNames(props.host, what, workspace);
+  const { servers, what, workspace, onOpen, onClose } = props;
+  const names = useNames(servers.host, what, workspace);
   const { heard, results, labels, isBusy } = names;
   const items = useMemo(
     () => results.map((found) => itemOf(found, labels)),
@@ -245,6 +249,7 @@ export function NameSearch(props: {
         </button>
       )}
       <Missed
+        servers={servers}
         heard={heard}
         isBusy={isBusy}
         repositories={workspace?.repositories ?? []}
@@ -282,8 +287,13 @@ function whyNotAsked(workspace: Workspace | undefined): string {
     : "No folder is linked, so there is nothing to search.";
 }
 
+type Missing = Omit<Heard["problems"][number], "repository"> & {
+  repository: Repository;
+};
+
 /** Why names can be missing, and what the user can do about it. */
 function Missed(props: {
+  servers: SearchedServers;
   heard: Heard;
   isBusy: boolean;
   repositories: Repository[];
@@ -291,42 +301,58 @@ function Missed(props: {
   onTrust: (repository: Repository) => Promise<Reply<unknown> | undefined>;
   onAgain: () => void;
 }) {
-  const { heard, repositories, labels, onTrust } = props;
+  const { servers, heard, repositories, labels, onAgain } = props;
   const { refusal, problems } = heard;
-  const [distrust, setDistrust] = useState<string>();
+  const [refused, setRefused] = useState<string>();
   const linked = repositories.flatMap((repository) =>
     problems
       .filter((problem) => problem.repository === repository.id)
       .map((problem) => ({ ...problem, repository })),
   );
 
-  async function trust(repository: Repository) {
-    const reply = await onTrust(repository);
-    setDistrust(reply?.ok === false ? reply.error.message : undefined);
+  async function solve(asked: Promise<Reply<unknown> | undefined>) {
+    setRefused(undefined);
+    const reply = await asked;
+    if (reply?.ok === false) setRefused(reply.error.message);
+  }
+
+  /** The new search waits for the server that starts. */
+  function restart({ repository, language }: ServerStatus) {
+    const server = { repository, language };
+    solve(servers.host.request("servers.restart", server).catch(brokenOff));
+    onAgain();
+  }
+
+  function buttonsFor({ repository, message, asksTrust }: Missing) {
+    if (asksTrust) {
+      const label = `Trust ${labels.get(repository.id)}`;
+      return [{ label, onClick: () => solve(props.onTrust(repository)) }];
+    }
+    // It answers nothing more until it is restarted.
+    const failed = servers.statuses.find(
+      (server) =>
+        server.repository === repository.id &&
+        server.state === "failed" &&
+        server.problem?.message === message,
+    );
+    return failed ? [{ label: "Restart", onClick: () => restart(failed) }] : [];
   }
 
   return (
     <>
       {refusal && <Problem message={refusal} />}
-      {distrust && <Problem message={distrust} />}
-      {linked.map(({ repository, message, command, asksTrust }) => {
-        const name = labels.get(repository.id);
-        const button = {
-          label: `Trust ${name}`,
-          onClick: () => trust(repository),
-        };
-        return (
-          <RepositoryProblem
-            key={`${repository.id} ${message}`}
-            name={name}
-            message={message}
-            command={command}
-            buttons={asksTrust ? [button] : []}
-          />
-        );
-      })}
+      {refused && <Problem message={refused} />}
+      {linked.map((missing) => (
+        <RepositoryProblem
+          key={`${missing.repository.id} ${missing.message}`}
+          name={labels.get(missing.repository.id)}
+          message={missing.message}
+          command={missing.command}
+          buttons={buttonsFor(missing)}
+        />
+      ))}
       {!props.isBusy && (refusal || linked.length > 0) && (
-        <button type="button" onClick={props.onAgain}>
+        <button type="button" onClick={onAgain}>
           Search again
         </button>
       )}
