@@ -222,39 +222,34 @@ test("a search for files lists one that isn't followed, or that failed, each tim
   expect(await followed.of(one)).toHaveLength(2);
 });
 
-test("a search for files keeps no list that was begun before a change", async () => {
+/** Lists a folder twice: the first list ends when the test says so. */
+async function listTwice(names: FileNames, id: string) {
   await write("one/a.py");
+  const one = { path: join(root, "one"), id } as Parameters<FileNames["of"]>[0];
+  const first = Promise.withResolvers<string[]>();
+  vi.mocked(listFiles).mockReturnValueOnce(first.promise);
+  const before = names.of(one);
+  names.forget(id);
+  return { first, before, after: names.of(one), ask: () => names.of(one) };
+}
+
+test("a search for files keeps no list that was begun before a change", async () => {
   const names = new FileNames((id) => id === "followed");
   for (const id of ["followed", "other"]) {
-    const one = { path: join(root, "one"), id } as Parameters<
-      FileNames["of"]
-    >[0];
-    const listed = Promise.withResolvers<string[]>();
-    vi.mocked(listFiles).mockReturnValueOnce(listed.promise);
-    const before = names.of(one);
-    names.forget(id);
-    const after = names.of(one);
-    expect(names.of(one)).toBe(after);
-    listed.resolve(["old"]);
+    const { first, before, after, ask } = await listTwice(names, id);
+    expect(ask()).toBe(after);
+    first.resolve(["old"]);
     expect(await before).toEqual(["old"]);
     expect(await after).toEqual(["a.py"]);
   }
 });
 
 test("a list that fails late leaves the newer one", async () => {
-  await write("one/a.py");
   const names = new FileNames(() => true);
-  const one = { path: join(root, "one"), id: "1" } as Parameters<
-    FileNames["of"]
-  >[0];
-  const listed = Promise.withResolvers<string[]>();
-  vi.mocked(listFiles).mockReturnValueOnce(listed.promise);
-  const before = names.of(one);
-  names.forget("1");
-  const after = names.of(one);
-  listed.reject(new Error("too late"));
+  const { first, before, after, ask } = await listTwice(names, "1");
+  first.reject(new Error("too late"));
   await expect(before).rejects.toThrow("too late");
-  expect(names.of(one)).toBe(after);
+  expect(ask()).toBe(after);
 });
 
 const slowDisk = (limit: string) =>
