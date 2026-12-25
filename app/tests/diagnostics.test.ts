@@ -50,16 +50,19 @@ async function placeOf(diagnostic: unknown) {
 
 test("a diagnostic's own place is used before its record's anchor", async () => {
   await writeAnchors([{ id: "a", path: "pyproject.toml", lines: [9, 9] }]);
-  expect(await placeOf({ ...placed("src/shared/client.py"), id: "a" })).toEqual(
-    {
-      place: { path: "src/shared/client.py", line: 2, column: 0 },
-      whyUnplaced: null,
-    },
+  // The anchors are read only if a diagnostic has no place of its own.
+  const { problems, whyUnplaced } = await problemsOf(
+    printed(
+      { ...placed("src/shared/client.py"), id: "a" },
+      { ...problem, id: "a" },
+    ),
+    folder,
   );
-  expect(await placeOf({ ...problem, id: "a" })).toEqual({
-    place: { path: "pyproject.toml", line: 8, column: 0 },
-    whyUnplaced: null,
-  });
+  expect(problems.map(({ place }) => place)).toEqual([
+    { path: "src/shared/client.py", line: 2, column: 0 },
+    { path: "pyproject.toml", line: 8, column: 0 },
+  ]);
+  expect(whyUnplaced).toBeNull();
 });
 
 test("a record without an anchor, or no record, gives no place", async () => {

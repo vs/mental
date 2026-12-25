@@ -382,6 +382,27 @@ test("a build may print as much as its limit, and no more", async () => {
   });
 });
 
+test("mentalc gets the PATH that it is started with", async () => {
+  const { path, runs } = await standInMentalc(programs);
+  const { tell, ends } = heardBuilds();
+  const found = "/usr/bin:/bin:/only/here";
+  new Builds(path, tell).start({ id: "one", path: fixture.shared }, found);
+  await ends();
+  expect((await runs()).map((run) => run.programs)).toEqual([found]);
+});
+
+test("a build may print 20 MB if nothing else is set", async () => {
+  const printing = (bytes: number) => {
+    const line = (message: string) =>
+      `${JSON.stringify({ code: "long", message })}\n`;
+    return { printed: line("x".repeat(bytes - line("").length)) };
+  };
+  expect((await endOf(printing(20_000_000))).kind).toBe("finished");
+  expect(await endOf(printing(20_000_001))).toMatchObject({
+    message: expect.stringContaining("mentalc wrote more than 20 MB"),
+  });
+});
+
 test("a build is ended after its limit, with what it started", async () => {
   const limits = { timeoutMs: 2_000, largestBytes: 1_000 };
   const { path, runs } = await standInMentalc(programs, {}, true);
