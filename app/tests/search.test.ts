@@ -1,6 +1,10 @@
 import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { type FileName, rankFiles } from "../desktop/navigation/search.ts";
+import {
+  type FileName,
+  rankFiles,
+  rankSymbols,
+} from "../desktop/navigation/search.ts";
 
 const named = (...paths: string[]): FileName[] =>
   paths.map((path) => ({ repository: "a", path }));
@@ -107,6 +111,32 @@ describe("ranks any files", () => {
       }),
     );
   });
+});
+
+test("ranks symbols by name, file and place, whatever order they are given in", async () => {
+  const symbol = (
+    name: string,
+    path: string,
+    line: number,
+    column: number,
+  ) => ({
+    place: { repository: "a", path, line, column },
+    symbol: { name, kind: "variable", container: null },
+  });
+  const ranked = [
+    symbol("b", "z.py", 9, 9),
+    symbol("ab", "a.py", 1, 8),
+    symbol("ab", "a.py", 2, 0),
+    symbol("ab", "a.py", 2, 4),
+    symbol("ab", "in/a.py", 0, 0),
+    symbol("ac", "a.py", 0, 0),
+  ];
+  const shuffled = fc.shuffledSubarray(ranked, { minLength: ranked.length });
+  await fc.assert(
+    fc.property(shuffled, (given) => {
+      expect(rankSymbols(given)).toEqual(ranked);
+    }),
+  );
 });
 
 test("ranks 100,000 files within 200 ms when each of them matches", () => {

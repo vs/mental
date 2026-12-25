@@ -13,7 +13,7 @@ import type { LinkedRepository } from "../trust.ts";
 import { requirePresent } from "../workspaces.ts";
 import { DISK_MS, type Navigation } from "./asked.ts";
 import { type FileNames, ownFiles } from "./file-names.ts";
-import { rankFiles, rankSymbols } from "./search.ts";
+import { type NamedSymbol, rankFiles, rankSymbols } from "./search.ts";
 import {
   AT_ONCE,
   askIn,
@@ -95,7 +95,9 @@ export class NameSearches {
       ).map(asFile);
     const found = new FoundNames(search, rank, this.#tell, signal);
     const { diskMs = DISK_MS } = this.#app;
-    const look = async (repository: LinkedRepository): Promise<Names> => {
+    const look = async (
+      repository: LinkedRepository,
+    ): Promise<Names<NamedPlace>> => {
       requirePresent(repository);
       const listed = await answerWithin(diskMs, diskIsSlow, () =>
         this.#files.of(repository),
@@ -124,7 +126,12 @@ export class NameSearches {
     signal: AbortSignal,
   ): void {
     const letters = query.replaceAll(NOT_IN_NAMES, "");
-    const found = new FoundNames(search, rankSymbols, this.#tell, signal);
+    const found = new FoundNames<NamedSymbol>(
+      search,
+      rankSymbols,
+      this.#tell,
+      signal,
+    );
     const refused = new Set<LinkedRepository>();
     for (const repository of around) {
       const refusal = refusalOf(repository, "rust");
@@ -176,19 +183,19 @@ const asFile = (place: NamedPlace["place"]): NamedPlace => ({
 });
 
 /** What a search has found so far, told anew each time there is more. */
-class FoundNames {
+class FoundNames<Name extends NamedPlace> {
   readonly #search: string;
-  readonly #rank: (names: NamedPlace[]) => NamedPlace[];
+  readonly #rank: (names: Name[]) => Name[];
   readonly #tell: Tell;
   readonly #signal: AbortSignal;
   readonly #waiting: string[] = [];
   readonly #problems: Told["problems"] = [];
-  #best: NamedPlace[] = [];
+  #best: Name[] = [];
   #count = 0;
 
   constructor(
     search: string,
-    rank: (names: NamedPlace[]) => NamedPlace[],
+    rank: (names: Name[]) => Name[],
     tell: Tell,
     signal: AbortSignal,
   ) {
@@ -209,7 +216,7 @@ class FoundNames {
 
   async take(
     repository: LinkedRepository,
-    look: () => Promise<Names>,
+    look: () => Promise<Names<Name>>,
   ): Promise<void> {
     try {
       const { best, count } = await look();

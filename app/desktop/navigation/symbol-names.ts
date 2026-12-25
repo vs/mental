@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
-import { MOST_NAMES, type NamedPlace } from "../../host/contract.ts";
+import { MOST_NAMES } from "../../host/contract.ts";
 import { isMissing } from "../failure.ts";
 import { IN_LIBRARIES } from "../libraries/python.ts";
 import { closestRepository } from "../links.ts";
@@ -12,14 +12,14 @@ import {
 } from "../servers/messages.ts";
 import type { LinkedRepository } from "../trust.ts";
 import { filePathOf } from "./places.ts";
-import { rankSymbols } from "./search.ts";
+import { type NamedSymbol, rankSymbols } from "./search.ts";
 import type { Asking } from "./searching.ts";
 import { findDeclared } from "./symbols.ts";
 
 /** What one repository has for a query. */
-export interface Names {
+export interface Names<Name> {
   /** Its best, and no more than one search shows. */
-  best: NamedPlace[];
+  best: Name[];
   count: number;
 }
 
@@ -59,7 +59,7 @@ export async function symbolsIn(
   { server, limitMs }: Asking,
   where: Where,
   query: string,
-): Promise<Names> {
+): Promise<Names<NamedSymbol>> {
   const look = async (uri: string) => {
     const file = await linkedFile(uri, where);
     if (!file) return null;
@@ -86,7 +86,7 @@ export async function symbolsIn(
     limitMs,
   });
   const ranked = rankSymbols(candidatesOf(found, where));
-  const best = new Map<string, NamedPlace>();
+  const best = new Map<string, NamedSymbol>();
   let count = ranked.length;
   for (let next = 0; next < ranked.length && best.size < MOST_NAMES; ) {
     const some = ranked.slice(next, next + MOST_NAMES - best.size);
@@ -95,13 +95,13 @@ export async function symbolsIn(
     for (const each of places) {
       const key = each && JSON.stringify(each.place);
       if (key === null || best.has(key)) count -= 1;
-      else best.set(key, each as NamedPlace);
+      else best.set(key, each as NamedSymbol);
     }
   }
   return { best: [...best.values()], count };
 }
 
-interface Candidate extends NamedPlace {
+interface Candidate extends NamedSymbol {
   uri: string;
   given: WorkspaceSymbol;
 }
@@ -148,11 +148,11 @@ function declaredIn(
   {
     symbols,
     ...file
-  }: Pick<NamedPlace["place"], "repository" | "path"> & {
+  }: Pick<NamedSymbol["place"], "repository" | "path"> & {
     symbols: DocumentSymbol[];
   },
   given: WorkspaceSymbol,
-): NamedPlace {
+): NamedSymbol {
   const { start } = given.location.range;
   const declared = findDeclared(symbols, given.name, start);
   const { line, character } = declared?.position ?? start;

@@ -1,6 +1,7 @@
 import type { NamedPlace, Place } from "../../host/contract.ts";
 
 export type FileName = Pick<Place, "repository" | "path">;
+export type NamedSymbol = NamedPlace & { symbol: object };
 
 /**
  * The files whose path has the letters of the query in this order, whatever
@@ -20,8 +21,8 @@ export function rankFiles<T extends FileName>(query: string, files: T[]): T[] {
 }
 
 /** The closest name first: any that was found has all letters of the query. */
-export function rankSymbols<T extends NamedPlace>(symbols: T[]): T[] {
-  const nameOf = ({ symbol }: T) => symbol?.name ?? "";
+export function rankSymbols<T extends NamedSymbol>(symbols: T[]): T[] {
+  const nameOf = ({ symbol }: T) => symbol.name;
   return symbols.toSorted(
     (one, other) =>
       nameOf(one).length - nameOf(other).length ||
