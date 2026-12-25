@@ -382,6 +382,67 @@ test("usages of a repository whose server fails are missed, and it is named", as
   expect(from.problems).toEqual([expect.objectContaining({ name: "base" })]);
 });
 
+test("usages of what is declared in a function are searched in its repository alone", async () => {
+  const { shared, svcLive, svcCopy, base, tool } = fixture;
+  const app = await openApp([shared, svcLive, svcCopy, base, tool]);
+  const alone = { ok: true, skipped: [], problems: [] };
+  expect(await app.usages(shared, "src/shared/client.py", "name:")).toEqual({
+    ...alone,
+    searching: ["shared"],
+    usages: ["shared src/shared/client.py:4:15 return [name]"],
+  });
+  expect(app.servers()).toHaveLength(1);
+  expect(await app.usages(base, "src/lib.rs", "name:")).toEqual({
+    ...alone,
+    searching: ["base"],
+    usages: ["base src/lib.rs:3:13 Greeting([name].to_owned())"],
+  });
+  expect(app.servers()).toHaveLength(2);
+});
+
+test("usages of an attribute that a method declares are in each repository", async () => {
+  const { shared, svcLive } = fixture;
+  await write(
+    join(shared, "src/shared/sized.py"),
+    "class Sized:\n    def __init__(self) -> None:\n        self.size = 1\n\n    def twice(self) -> int:\n        return self.size * 2\n",
+  );
+  await write(
+    join(svcLive, "sized.py"),
+    "from shared.sized import Sized\n\nSized().size\n",
+  );
+  const app = await openApp([shared, svcLive]);
+  for (const [folder, path, text] of [
+    [shared, "src/shared/sized.py", "size = 1"],
+    [svcLive, "sized.py", "size\n"],
+  ] as const) {
+    const found = await app.usages(folder, path, text);
+    assert(found.ok);
+    expect(found.usages.toSorted()).toEqual([
+      "shared src/shared/sized.py:5:20 return self.[size] * 2",
+      "svc-live sized.py:2:8 Sized().[size]",
+    ]);
+  }
+});
+
+test("usages of the first name in a module are found by another name", async () => {
+  const { shared, svcLive } = fixture;
+  await write(join(shared, "src/shared/first.py"), "first = 1\n");
+  await write(join(shared, "src/shared/second.py"), "\nfirst = 1\n");
+  await write(
+    join(svcLive, "first.py"),
+    "from shared.first import first as other\n\nother\nimport shared.second\n",
+  );
+  const app = await openApp([shared, svcLive]);
+  const found = await app.usages(svcLive, "first.py", "other\nimport");
+  assert(found.ok);
+  expect(found.usages.toSorted()).toEqual([
+    "svc-live first.py:0:25 …rom shared.first import [first] as other",
+  ]);
+  expect(await app.usages(svcLive, "first.py", "second\n")).toEqual(
+    refused("validation", "This is a module"),
+  );
+});
+
 test("usages are searched beyond a repository that can't be asked", async () => {
   const { root, base, tool } = fixture;
   const top = join(root, "top");

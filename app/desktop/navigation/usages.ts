@@ -1,5 +1,4 @@
-import { relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { relative } from "node:path";
 import {
   type Language,
   MOST_USAGES_AT_ONCE,
@@ -20,33 +19,21 @@ import {
 } from "../servers/messages.ts";
 import type { Conversation } from "../servers/server.ts";
 import type { LinkedRepository } from "../trust.ts";
-import {
-  DISK_MS,
-  type Navigation,
-  requireInText,
-  symbolsOf,
-  uriOf,
-} from "./asked.ts";
+import { DISK_MS, type Navigation, symbolsOf, uriOf } from "./asked.ts";
 import { declarationsAt } from "./declaration.ts";
+import { type Declared, declaredBy, fileAt, repositoryIn } from "./declared.ts";
 import { lineAround } from "./line.ts";
 import {
   documentAt,
   filePathOf,
   languageOf,
   type OpenedFile,
-  openedAt,
+  placeAt,
   type Surroundings,
 } from "./places.ts";
 import { planUsages, type UsageQuestion } from "./plan-usages.ts";
-import { findByNamePath, namePath } from "./symbols.ts";
+import { findByNamePath, linesOf } from "./symbols.ts";
 import { factsAbout } from "./usage-facts.ts";
-
-/** A name's declaration, with its file as it was when the search began. */
-interface Declared {
-  file: OpenedFile;
-  position: Position;
-  name: string;
-}
 
 /** What to ask of whom, for one search. */
 export interface UsagePlan {
@@ -72,22 +59,15 @@ export async function planSearch(
         "Nothing says where this is declared, so its usages can't be found. Choose a name that is declared in your code or in a library.",
     });
   }
-  const { diskMs = DISK_MS, store, caches, signal } = app;
+  const { around, declared } = await declaredBy(found, app, place);
+  const { diskMs = DISK_MS, caches } = app;
   return answerWithin(diskMs, diskIsSlow, async () => {
-    const around = await store.repositoriesAround(place.repository);
-    signal.throwIfAborted();
-    const language = languageOf(place.path);
-    const at = (repository: string): Surroundings => ({
-      repository: repositoryIn(around, repository),
-      around,
-      caches,
-    });
-    const asked = await fileAt(place, language, at(place.repository));
-    const askedName = wordAt(asked, positionOf(place));
     const plan: UsagePlan = {
-      language,
+      language: languageOf(place.path),
       around,
-      declarations: found.map((each) => each.place),
+      declarations: declared.map(({ file, position }) =>
+        placeAt(file, position),
+      ),
       questions: new Map(),
       problems: found.flatMap(({ place, problem }) =>
         problem === null
@@ -95,24 +75,43 @@ export async function planSearch(
           : [{ repository: place.repository, message: problem, command: null }],
       ),
     };
-    for (const { place } of found) {
-      const surroundings = at(place.repository);
-      const file = await fileAt(place, language, surroundings);
-      const position = positionOf(place);
-      const name = wordAt(file, position);
-      const isStart = place.line === 0 && place.column === 0;
-      if (isStart && name !== askedName) throw isModule(file);
-      const { facts, problems } = await factsAbout(file, surroundings);
+    for (const each of declared) {
+      const { questions, problems } = await questionsAbout(each, {
+        repository: repositoryIn(around, each.file.repository),
+        around,
+        caches,
+      });
       plan.problems.push(...problems);
-      for (const question of planUsages(place, facts)) {
+      for (const question of questions) {
         const { repository } = question;
         const others = plan.questions.get(repository) ?? [];
-        const declared = { file, position, name };
-        plan.questions.set(repository, [...others, { ...question, declared }]);
+        const asked = { ...question, declared: each };
+        plan.questions.set(repository, [...others, asked]);
       }
     }
     return { ...plan, problems: eachOnce(plan.problems) };
   });
+}
+
+/** Only its own repository can use what a function declares. */
+async function questionsAbout(
+  { file, position, isLocal }: Declared,
+  surroundings: Surroundings,
+): Promise<{
+  questions: UsageQuestion[];
+  problems: UsagePlan["problems"];
+}> {
+  const { repository, path } = file;
+  if (isLocal) {
+    const question = {
+      repository,
+      file: { repository, path },
+      isByName: false,
+    };
+    return { questions: [question], problems: [] };
+  }
+  const { facts, problems } = await factsAbout(file, surroundings);
+  return { questions: planUsages(placeAt(file, position), facts), problems };
 }
 
 /** Several declarations can say the same. */
@@ -121,12 +120,6 @@ function eachOnce(problems: UsagePlan["problems"]): UsagePlan["problems"] {
     ...new Map(problems.map((each) => [JSON.stringify(each), each])).values(),
   ];
 }
-
-const isModule = ({ path }: OpenedFile) =>
-  new Failure({
-    category: "validation",
-    message: `This is a module, ${path}, and the app finds the usages of what is in one. Search from a class, a function or another name in it.`,
-  });
 
 /** What one search has found so far, in all repositories. */
 export class Collected {
@@ -278,17 +271,8 @@ export class RepositorySearch {
     const { language } = this.#plan;
     const file = await fileAt(asked, language, this.#surroundings);
     if (!isByName) return { file, position: declared.position };
-    const { document } = declared.file;
-    const path = namePath(
-      await symbolsOf(server, declared.file, limitMs),
-      declared.position,
-    );
-    if (!path) {
-      throw new Failure({
-        category: "unavailable",
-        message: `The language server doesn't say what ${declared.name} in ${document.path} belongs to, so it can't be found in ${asked.path}. Search from a class or a function around it.`,
-      });
-    }
+    const { path } = declared;
+    if (path instanceof Failure) throw path;
     const position = findByNamePath(
       await symbolsOf(server, file, limitMs),
       path,
@@ -408,8 +392,6 @@ interface Located {
   place: Place;
 }
 
-const linesOf = (text: string) => text.split(/\r\n|\r|\n/);
-
 function isMiscounted(text: string, found: Located[], name: string): boolean {
   const lines = linesOf(text);
   const hasCrAlone = /\r(?!\n)/.test(text);
@@ -431,43 +413,4 @@ function usagesIn(text: string, found: Located[], isByName: boolean): Usage[] {
     const around = lineAround(line, place.column, end);
     return [{ place, ...around, matchedByName: isByName }];
   });
-}
-
-export function repositoryIn(
-  around: LinkedRepository[],
-  id: string,
-): LinkedRepository {
-  const found = around.find((each) => each.id === id);
-  if (found) return found;
-  throw new Failure({
-    category: "not-found",
-    message:
-      "The repository was unlinked while its declaration was found. Search again from another one.",
-  });
-}
-
-const positionOf = ({ line, column }: Place): Position => ({
-  line,
-  character: column,
-});
-
-async function fileAt(
-  { repository, path }: Pick<Place, "repository" | "path">,
-  language: Language,
-  surroundings: Surroundings,
-): Promise<OpenedFile> {
-  const { path: folder } = repositoryIn(surroundings.around, repository);
-  const { href } = pathToFileURL(resolve(folder, path));
-  const file = await openedAt(href, language, surroundings);
-  if (file instanceof Failure) throw file;
-  return file;
-}
-
-/** The whole name that a position is in, or at the end of. */
-function wordAt({ document }: OpenedFile, position: Position): string {
-  requireInText(document, position);
-  const line = linesOf(document.text)[position.line] as string;
-  const before = /[\p{L}\p{N}_]*$/u.exec(line.slice(0, position.character));
-  const after = /^[\p{L}\p{N}_]*/u.exec(line.slice(position.character));
-  return `${before}${after}`;
 }

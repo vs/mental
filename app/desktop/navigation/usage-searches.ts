@@ -3,11 +3,11 @@ import { Failure } from "../failure.ts";
 import { answerWithin, diskIsSlow } from "../limit.ts";
 import { Gone } from "../servers/failures.ts";
 import { DISK_MS, type Navigation } from "./asked.ts";
+import { repositoryIn } from "./declared.ts";
 import {
   Collected,
   planSearch,
   RepositorySearch,
-  repositoryIn,
   type UsagePlan,
 } from "./usages.ts";
 

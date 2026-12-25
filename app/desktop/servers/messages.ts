@@ -40,6 +40,9 @@ export const locations = z.preprocess(
 
 const documentSymbol = z.object({
   name: z.string(),
+  kind: z.int(),
+  /** All of it, with its body. */
+  range,
   /** Where the name itself is. */
   selectionRange: range,
   get children() {

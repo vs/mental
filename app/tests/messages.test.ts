@@ -33,8 +33,8 @@ test.each([
 });
 
 test("symbols are a tree, or none", () => {
-  const leaf = { name: "fetch", selectionRange: range };
-  const tree = [{ name: "Client", selectionRange: range, children: [leaf] }];
+  const leaf = { name: "fetch", kind: 6, range, selectionRange: range };
+  const tree = [{ ...leaf, name: "Client", children: [leaf] }];
   expect(readAnswer("ty", METHOD, documentSymbols, tree)).toEqual(tree);
   expect(readAnswer("ty", METHOD, documentSymbols, null)).toEqual([]);
   const broken = [{ ...tree[0], children: [{ name: "fetch" }] }];

@@ -2,6 +2,8 @@ import * as fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import {
   findByNamePath,
+  hasNameAtStart,
+  isInFunction,
   isInText,
   namePath,
 } from "../desktop/navigation/symbols.ts";
@@ -13,6 +15,11 @@ const symbol = (
   children?: DocumentSymbol[],
 ): DocumentSymbol => ({
   name,
+  kind: 5,
+  range: {
+    start: { line, character: 0 },
+    end: { line: line + 2, character: 0 },
+  },
   selectionRange: {
     start: { line, character: 4 },
     end: { line, character: 4 + name.length },
@@ -137,4 +144,54 @@ test.each([
   [4, 0, false],
 ])("a text of four lines has %i:%i: %s", (line, character, isThere) => {
   expect(isInText("one\r\n\rab\nc", { line, character })).toBe(isThere);
+});
+
+describe("a position in a function", () => {
+  const at = (line: number, character: number) => ({ line, character });
+  const typed = (
+    kind: number,
+    [first, last]: [number, number],
+    children?: DocumentSymbol[],
+  ): DocumentSymbol => ({
+    ...symbol("name", first, children),
+    kind,
+    range: { start: at(first, 0), end: at(last, 9) },
+  });
+  const inClass = (kind: number) => [
+    typed(5, [0, 9], [typed(kind, [2, 6], [typed(5, [4, 5])])]),
+  ];
+
+  test.each([
+    ["a method's parameter", 6, at(2, 12), true],
+    ["a constructor's parameter", 9, at(2, 12), true],
+    ["a function's variable", 12, at(3, 0), true],
+    ["a name that a function declares", 12, at(4, 5), true],
+    ["the end of a function", 12, at(6, 9), true],
+    ["the function's own name", 12, at(2, 4), false],
+    ["beyond the end of a function", 12, at(6, 10), false],
+    ["a class's type parameter", 12, at(0, 12), false],
+    ["a variable's value", 13, at(3, 0), false],
+  ])("can be %s", (_, kind, position, isIn) => {
+    expect(isInFunction(inClass(kind), position)).toBe(isIn);
+  });
+});
+
+test.each([
+  [[], false],
+  [[[0, 1]], false],
+  [[[1, 0]], false],
+  [
+    [
+      [3, 0],
+      [0, 0],
+    ],
+    true,
+  ],
+])("the names at %j have one at the start: %s", (starts, isAtStart) => {
+  const named = starts.map(([line = 0, character = 0]) => {
+    const start = { line, character };
+    const range = { start, end: { line, character: character + 4 } };
+    return { ...symbol("name", line), range, selectionRange: range };
+  });
+  expect(hasNameAtStart(named)).toBe(isAtStart);
 });

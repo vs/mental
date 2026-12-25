@@ -55,10 +55,10 @@ const location = (path: string, line = 0, character = 6) => ({
     end: { line, character: character + 6 },
   },
 });
-const symbol = (name: string) => ({
-  name,
-  selectionRange: location("/", 0, 6).range,
-});
+const symbol = (name: string, character = 6) => {
+  const { range } = location("/", 0, character);
+  return { name, kind: 5, range, selectionRange: range };
+};
 
 /** Finds the declaration of `Client`, and answers `found` as its usages. */
 const finding = (found: unknown, more: ServerPlan = {}): ServerPlan => ({
@@ -256,13 +256,9 @@ test("a search asks at the copy, where its own name is", async () => {
 
 test("a search names a repository whose copy hasn't the name", async () => {
   const plans = three();
-  plans["svc-copy"] = finding([]);
-  const { answers, ...rest } = plans["svc-copy"];
-  plans["svc-copy"] = {
-    ...rest,
-    answers: { ...answers, [SYMBOLS]: undefined },
-    answersInTurn: { [SYMBOLS]: [[symbol("Client")], [symbol("Other")]] },
-  };
+  plans["svc-copy"] = finding([], {
+    answers: { [SYMBOLS]: [symbol("Other")] },
+  });
   const { whole } = await openSearch(plans);
   const { usages, failed } = await whole();
   expect(usages.sort()).toEqual([inReport, inLive]);
@@ -271,14 +267,28 @@ test("a search names a repository whose copy hasn't the name", async () => {
   ]);
 });
 
-test("a search names a repository whose copy can't be matched without a name", async () => {
-  const plans = three();
-  plans["svc-copy"] = finding([], { answers: { [SYMBOLS]: [] } });
-  const { whole } = await openSearch(plans);
-  expect((await whole()).failed).toEqual([
-    `svc-copy: The language server doesn't say what Client in ${client} belongs to, so it can't be found in ${copy}. Search from a class or a function around it.`,
-  ]);
-});
+test.each<[string, ServerPlan, () => string]>([
+  [
+    "has no symbol",
+    { answers: { [SYMBOLS]: [] } },
+    () =>
+      `svc-copy: The language server doesn't say what Client in ${client} belongs to, so it can't be found in another copy of that file. Search from a class or a function around it.`,
+  ],
+  [
+    "is of a server that knows no symbols",
+    { errors: { [SYMBOLS]: "no symbols" } },
+    () => expect.stringMatching(/^svc-copy: .*no symbols/),
+  ],
+])(
+  "a search names a repository whose copy can't be matched to a name that %s",
+  async (_, more, message) => {
+    const plans = three();
+    plans.shared = finding([], more);
+    const { usages, failed } = await (await openSearch(plans)).whole();
+    expect(usages).toEqual([inLive]);
+    expect(failed).toEqual([message()]);
+  },
+);
 
 test("a search names a repository without an environment, and lists the others", async () => {
   await rm(join(fixture.svcCopy, ".venv"), { recursive: true });
@@ -502,11 +512,24 @@ test.each([
   await expect(find(randomUUID(), place)).rejects.toThrow(words);
 });
 
+test("the declaration at the start of a file fails without its symbols", async () => {
+  const { find } = await openSearch({
+    shared: finding([], {
+      answers: { [DEFINITION]: location(client, 0, 0) },
+      errors: { [SYMBOLS]: "no symbols" },
+    }),
+  });
+  await expect(find()).rejects.toThrow("no symbols");
+});
+
 test("the declaration can be the first name in its file", async () => {
   await writeFile(client, "Client = 1\n");
   const { whole, place } = await openSearch({
     shared: finding([], {
-      answers: { [DEFINITION]: location(client, 0, 0) },
+      answers: {
+        [DEFINITION]: location(client, 0, 0),
+        [SYMBOLS]: [symbol("Client", 0)],
+      },
     }),
   });
   const { searching } = await whole({ ...place, column: 2 });
