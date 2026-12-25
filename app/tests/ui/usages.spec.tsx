@@ -544,7 +544,7 @@ async function searchWithServer() {
       language: "python",
       state: "ready",
       problem: null,
-    } as Payload<"servers.changed">[number],
+    },
   ]);
   const corner = page.getByText("Python ready");
   await expect.element(corner).toBeVisible();

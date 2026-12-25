@@ -414,7 +414,6 @@ test("a late answer to an older request counts for nothing", async () => {
 });
 
 test("a change of state moves nothing else on the page", async () => {
-  await page.viewport(1280, 800);
   const { host } = await showServers();
   await row("app.py").dblClick();
   await expect.element(panel).toMatchTextContent("import os");

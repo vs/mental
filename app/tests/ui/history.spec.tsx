@@ -326,44 +326,29 @@ test("leaving another file keeps the place of the last jump", async () => {
   await expect.element(shownTab).toHaveAccessibleName("d.py");
 });
 
-/** The app colors files of up to this size, and so tells the page. */
-const LARGEST_COLORED = 2_000_000;
-
-const sized = (text: string, bytes: number) => ({
-  kind: "text" as const,
-  text: text.padEnd(bytes, `${"x".repeat(79)}\n`),
-  highlight: bytes <= LARGEST_COLORED,
-});
-
 test.each([
-  [LARGEST_COLORED - 1, "line_200 = 200"],
-  [LARGEST_COLORED, "line_200 = 200"],
-  [LARGEST_COLORED + 1, "line_198 = 198"],
-])(
-  "of a file of %i bytes, back finds the place in the text it was left in, if that was kept",
-  async (bytes, first) => {
-    const lasting = fileOf(lines(1, 400), [""]);
-    const { host, disk } = await showJumps(
-      { "a.py:205": found(direct("b.py", 1)) },
-      { "a.py": sized(lasting, bytes), "b.py": long() },
-    );
-    await row("a.py").dblClick();
-    await expect.element(source("a.py")).toBeVisible();
-    scroller().scrollTop = ABOVE_FIRST_LINE + 199.5 * LINE_HEIGHT;
-    await expect.poll(firstVisibleLine).toBe("line_200 = 200");
-    await pressName(205);
-    await expect.element(shownTab).toHaveAccessibleName("b.py");
-    disk["a.py"] = sized(
-      fileOf(["above = 1", "above = 2"], [lasting]),
-      bytes + 20,
-    );
-    tellChanged(host, "a.py");
-    await settle();
-    await goBack.click();
-    await expect.element(shownTab).toHaveAccessibleName("a.py");
-    await expect.poll(firstVisibleLine).toBe(first);
-  },
-);
+  ["has colors, back finds the place in the text it was left in", true, 200],
+  ["is too large for colors, back finds the line it was on", false, 198],
+])("of a file that changed and %s", async (_, highlight, first) => {
+  const read = (text: string) => ({ kind: "text" as const, text, highlight });
+  const lasting = fileOf(lines(1, 400), [""]);
+  const { host, disk } = await showJumps(
+    { "a.py:205": found(direct("b.py", 1)) },
+    { "a.py": read(lasting), "b.py": long() },
+  );
+  await row("a.py").dblClick();
+  await expect.element(source("a.py")).toBeVisible();
+  scroller().scrollTop = ABOVE_FIRST_LINE + 199.5 * LINE_HEIGHT;
+  await expect.poll(firstVisibleLine).toBe("line_200 = 200");
+  await pressName(205);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  disk["a.py"] = read(fileOf(["above = 1", "above = 2"], [lasting]));
+  tellChanged(host, "a.py");
+  await settle();
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expect.poll(firstVisibleLine).toBe(`line_${first} = ${first}`);
+});
 
 test("back in a large file that became shorter is at its end", async () => {
   const large = (last: number) => ({
@@ -734,7 +719,6 @@ test("a name that is declared where it stands is said to be", async () => {
 });
 
 test("a press beside a name asks nothing and says nothing", async () => {
-  await page.viewport(1280, 800);
   const { jumpsAsked } = await showJumps(
     {},
     {
@@ -897,7 +881,6 @@ const several = found(
 );
 
 test("several declarations are listed, and one is chosen by keyboard", async () => {
-  await page.viewport(1280, 800);
   await showJumps({ "a.py:205": several });
   await open("a.py", 200);
   await pressName(205);

@@ -47,7 +47,6 @@ const opacityOf = (locator: { element(): Element }) =>
   getComputedStyle(locator.element()).opacity;
 
 async function showOpenFiles() {
-  await page.viewport(1280, 800);
   await showFiles(disk);
   await row("src").click();
   await row("app").click();
@@ -79,7 +78,6 @@ test("the top row is 40 px high, and drags the window but for its controls", asy
 });
 
 test("the window's own buttons keep their room in the top row", async () => {
-  await page.viewport(1280, 800);
   await showFiles(disk);
   await row("README.md").click();
   document.documentElement.style.setProperty("--window-buttons", "80px");
@@ -221,7 +219,6 @@ test("the actions keep their place below the corner, beside the sidebar", async 
 });
 
 test("a sidebar that comes back is as it was left", async () => {
-  await page.viewport(1280, 800);
   const names = Array.from({ length: 200 }, (_, index) => `f${index + 100}.py`);
   await showFiles(Object.fromEntries(names.map((name) => [name, ""])));
   await expect.element(row("f100.py")).toBeVisible();
@@ -327,7 +324,6 @@ test("the open tab has the page's color, and the others the top row's", async ()
 });
 
 test("tabs are narrower when they are many", async () => {
-  await page.viewport(1280, 800);
   const names = Array.from({ length: 9 }, (_, index) => `module_${index}.py`);
   await showFiles(Object.fromEntries(names.map((name) => [name, ""])));
   await row("module_0.py").dblClick();
@@ -341,7 +337,6 @@ test("tabs are narrower when they are many", async () => {
 });
 
 test("a tab that says where its file is keeps its width among many", async () => {
-  await page.viewport(1280, 800);
   const names = Array.from({ length: 12 }, (_, index) => `module_${index}.py`);
   const disk = ["one/same.py", "two/same.py", ...names];
   await showFiles(Object.fromEntries(disk.map((path) => [path, ""])));
@@ -438,7 +433,6 @@ test.each(["light", "dark"])(
   async (scheme) => {
     showIn(scheme);
     await reduceMotion();
-    await page.viewport(1280, 800);
     await showOpenFiles();
     const unreadable = () =>
       textsInSight().filter(({ contrast }) => contrast < 4.5);
