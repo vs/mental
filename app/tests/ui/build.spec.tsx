@@ -109,6 +109,11 @@ const press = (keys: string) => userEvent.keyboard(keys);
 const PROBLEMS = "{ControlOrMeta>}j{/ControlOrMeta}";
 const USAGES = "{Shift>}{F12}{/Shift}";
 
+/** The desktop part tells of a build before it answers that it started. */
+const unanswered: Partial<LiveAnswers> = {
+  "build.start": () => new Promise<never>(() => {}),
+};
+
 const started = ({ asked }: RecordedHost) =>
   asked.filter(([name]) => name === "build.start");
 
@@ -126,7 +131,7 @@ async function showEnded(end: BuildEnd, answers: Partial<LiveAnswers> = {}) {
 }
 
 test("a press builds the model, and its problems come in the panel", async () => {
-  const host = await showFiles(disk());
+  const host = await showFiles(disk(), unanswered);
   await expect.element(panel).not.toBeInTheDocument();
   await buildShared.click();
   expect(started(host)).toEqual([["build.start", { repository: shared.id }]]);
@@ -168,7 +173,10 @@ describe("the strip builds", () => {
   };
 
   test("the only Python repository", async () => {
-    const host = await showFiles(disk(), linking(rusty, shared));
+    const host = await showFiles(disk(), {
+      ...linking(rusty, shared),
+      ...unanswered,
+    });
     expect(await pressed(host)).toEqual([{ repository: shared.id }]);
     await expect.element(panel).toBeVisible();
   });
@@ -209,7 +217,7 @@ test.each([
   ["in the strip", strip.getByRole("button", { name: "Build model: shared" })],
   ["at the repository", buildShared],
 ])("a press %s leaves the focus at its button", async (_, pressed) => {
-  await showFiles(disk());
+  await showFiles(disk(), unanswered);
   const button = pressed.element();
   await pressed.click();
   await expect.element(panel).toBeVisible();
@@ -377,23 +385,40 @@ describe("the reason why a build can't start", () => {
   });
 });
 
+const moved = { ...shared, path: "/code/moved" };
+
+/** Shows it, and what locates it. */
+async function showLocatable(answers: Partial<LiveAnswers>) {
+  let repositories = [shared];
+  const host = await showFiles(disk(), {
+    "workspace.list": () => workspaceList([{ ...services, repositories }]),
+    ...answers,
+  });
+  const locate = (to = moved) => {
+    repositories = [to];
+    host.tell("workspace.changed", { unlinked: [], located: [shared.id] });
+  };
+  return { host, locate };
+}
+
+test("a repository can be built where it was once its start has moved away", async () => {
+  const start = Promise.withResolvers<{ ok: true; value: undefined }>();
+  const { host, locate } = await showLocatable({
+    "build.start": () => start.promise,
+  });
+  await buildShared.click();
+  await expect.element(panel.getByText("Starting the build…")).toBeVisible();
+  locate();
+  await expect.element(buildShared).toBeVisible();
+  tell(host, finished(), { ...moved, ago: 0 });
+  start.resolve({ ok: true, value: undefined });
+  await expect.element(result).toBeVisible();
+  locate(shared);
+  await expect.element(result).not.toBeInTheDocument();
+  await expect.element(buildShared).toBeVisible();
+});
+
 describe("a repository that is located somewhere else", () => {
-  const moved = { ...shared, path: "/code/moved" };
-
-  /** Shows it, and what locates it. */
-  async function showLocatable(answers: Partial<LiveAnswers>) {
-    let repositories = [shared];
-    const host = await showFiles(disk(), {
-      "workspace.list": () => workspaceList([{ ...services, repositories }]),
-      ...answers,
-    });
-    const locate = () => {
-      repositories = [moved];
-      host.tell("workspace.changed", { unlinked: [], located: [shared.id] });
-    };
-    return { host, locate };
-  }
-
   test("still shows why its build was ended", async () => {
     const { host, locate } = await showLocatable(listing(built(null)));
     await press(PROBLEMS);

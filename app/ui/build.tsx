@@ -114,17 +114,17 @@ function useToldBuilds(host: Host) {
   return { builds, news, unlisted, list };
 }
 
-/** The newest press for each folder, until a build there is told of. */
+type Presses = ReadonlyMap<string, "starting" | HostError>;
+
+const without = (path: string) => (held: Presses) =>
+  new Map([...held].filter(([at]) => at !== path));
+
+/** The newest press for each folder, until it has led to a build. */
 function usePresses(host: Host) {
-  const [presses, setPresses] = useState<
-    ReadonlyMap<string, "starting" | HostError>
-  >(new Map());
+  const [presses, setPresses] = useState<Presses>(new Map());
 
   useEffect(
-    () =>
-      host.on("build.changed", ({ path }) =>
-        setPresses((held) => new Map([...held].filter(([at]) => at !== path))),
-      ),
+    () => host.on("build.changed", ({ path }) => setPresses(without(path))),
     [host],
   );
 
@@ -133,10 +133,11 @@ function usePresses(host: Host) {
     const reply = await host
       .request("build.start", { repository: id })
       .catch(brokenOff);
-    if (reply.ok) return;
-    setPresses((held) =>
-      held.has(path) ? new Map(held).set(path, reply.error) : held,
-    );
+    setPresses((held) => {
+      // The build runs in another folder if it was located meanwhile.
+      if (reply.ok) return without(path)(held);
+      return held.has(path) ? new Map(held).set(path, reply.error) : held;
+    });
   }
 
   return { presses, press };
