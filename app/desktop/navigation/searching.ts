@@ -10,13 +10,7 @@ export const AT_ONCE: Record<Language, number> = { python: 4, rust: 2 };
 
 /** The one search of its kind that goes on: the next one ends it. */
 export class NewestSearch {
-  readonly #stopped: () => Failure;
   #current: { id: string; over: AbortController } | undefined;
-
-  /** `stopped` is what a search that was ended fails with. */
-  constructor(stopped: () => Failure) {
-    this.#stopped = stopped;
-  }
 
   begin(id: string): AbortSignal {
     this.end();
@@ -33,10 +27,18 @@ export class NewestSearch {
   end(): string | undefined {
     const ended = this.#current;
     this.#current = undefined;
-    ended?.over.abort(this.#stopped());
+    ended?.over.abort(stopped());
     return ended?.id;
   }
 }
+
+/** What a search that was ended says of what it hadn't finished. */
+export const stopped = () =>
+  new Failure({
+    category: "unavailable",
+    message:
+      "The search was stopped before this repository was finished: the workspace changed. Search again.",
+  });
 
 /** Does the work for each of them, so many at the same time. */
 export async function workThrough<T>(

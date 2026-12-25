@@ -397,7 +397,6 @@ test.each<[string, (app: App) => unknown]>([
   const byName = () => names.of(search).at(-1)?.waiting;
   await names.until(() => byName()?.length === 1);
   expect(byName()).toEqual([app.idOf(base)]);
-  const toldOfNames = names.of(search).length;
   const place = await app.at(tool, "src/main.rs", "greet;");
   expect(await app.ask("usages.find", { search, place })).toMatchObject({
     ok: true,
@@ -417,7 +416,15 @@ test.each<[string, (app: App) => unknown]>([
       },
     }),
   ]);
-  expect(names.of(search)).toHaveLength(toldOfNames);
+  const ended = await names.ended(search);
+  expect(ended.problems).toEqual([
+    {
+      repository: app.idOf(base),
+      message: expect.stringContaining("The search was stopped"),
+      command: null,
+      asksTrust: false,
+    },
+  ]);
 });
 
 test("usages of a repository whose server fails are missed, and it is named", async () => {

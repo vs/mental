@@ -517,7 +517,6 @@ describe("a search by name that is over", () => {
   type App = Awaited<ReturnType<typeof openSearch>>;
   const ends: [string, (app: App, search: string) => unknown][] = [
     ["cancelled", (app, search) => app.searches.cancel(search)],
-    ["stopped", (app) => app.searches.stop()],
     ["followed by another", (app) => app.begin("files", "a")],
   ];
 
@@ -543,7 +542,7 @@ describe("a search by name that is over", () => {
     const app = await openSearch(["one"], { plans: { one: {} } });
     const begun = app.begin("symbols", "A");
     app.searches.stop();
-    await expect(begun).rejects.toThrow("The search was ended. Search again.");
+    await expect(begun).rejects.toThrow("The search was stopped");
     expect(app.heard.told).toEqual([]);
     expect(await app.starts("one")).toEqual([]);
   });
@@ -559,6 +558,62 @@ describe("a search by name that is over", () => {
     expect((await next).results).toEqual(["one a.py"]);
     expect(app.waitingAt(first)).toEqual([["one"]]);
     expect(listFiles).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a search by name that was stopped", () => {
+  test("names what it still waited for, and ends at its server too", async () => {
+    await write("one/pyproject.toml", "one/a.py");
+    await write("two/pyproject.toml", "two/Cargo.toml");
+    const app = await openSearch(["one", "two"], {
+      trusted: ["two"],
+      plans: {
+        one: finding([given("A", "one/a.py")]),
+        two: { neverAnswers: FIND },
+        "two.rs": { neverAnswers: FIND },
+      },
+    });
+    const search = await app.begin("symbols", "A");
+    await app.got("two", FIND);
+    await app.heard.until(() => app.waitingAt(search).at(-1)?.length === 1);
+    app.searches.stop();
+    const told = app.heard.of(search).length;
+    expect(app.shown(await app.heard.ended(search))).toEqual({
+      results: ["class A one a.py:0:0"],
+      more: 0,
+      problems: [
+        {
+          name: "two",
+          message:
+            "The search was stopped before this repository was finished: the workspace changed. Search again.",
+          asksTrust: false,
+        },
+      ],
+    });
+    await app.got("two", CANCEL);
+    app.searches.stop();
+    expect(app.heard.of(search)).toHaveLength(told);
+  });
+
+  test("tells nothing if all have answered", async () => {
+    await write("one/a.py");
+    const app = await openSearch(["one"]);
+    const search = await app.begin("files", "a");
+    await app.heard.ended(search);
+    app.searches.stop();
+    expect(app.waitingAt(search)).toEqual([["one"], []]);
+  });
+
+  test("tells nothing of the search before it", async () => {
+    await write("one/pyproject.toml");
+    const app = await openSearch(["one"], {
+      plans: { one: { neverAnswers: FIND } },
+    });
+    const before = await app.begin("symbols", "A");
+    const begun = app.begin("symbols", "Ab");
+    app.searches.stop();
+    await expect(begun).rejects.toThrow("The search was stopped");
+    expect(app.waitingAt(before)).toEqual([["one"]]);
   });
 });
 

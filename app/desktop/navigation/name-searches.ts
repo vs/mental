@@ -7,7 +7,6 @@ import {
   type Params,
   type Payload,
 } from "../../host/contract.ts";
-import { Failure } from "../failure.ts";
 import { answerWithin, diskIsSlow } from "../limit.ts";
 import type { LinkedRepository } from "../trust.ts";
 import { requirePresent } from "../workspaces.ts";
@@ -18,6 +17,7 @@ import {
   AT_ONCE,
   askIn,
   NewestSearch,
+  stopped,
   whyNot,
   workThrough,
 } from "./searching.ts";
@@ -48,7 +48,8 @@ export class NameSearches {
   readonly #files: FileNames;
   readonly #tell: Tell;
   readonly #limits: NameLimits;
-  readonly #newest = new NewestSearch(over);
+  readonly #newest = new NewestSearch();
+  #found: Pick<FoundNames<NamedPlace>, "stop"> | undefined;
 
   constructor(
     app: Navigation,
@@ -65,6 +66,7 @@ export class NameSearches {
   /** Settles once it is known where to look. */
   async search(asked: Params<"names.search">): Promise<void> {
     const signal = this.#newest.begin(asked.search);
+    this.#found = undefined;
     const { store, diskMs = DISK_MS } = this.#app;
     const around = await answerWithin(diskMs, diskIsSlow, () =>
       store.repositoriesOf(asked.workspace),
@@ -78,9 +80,9 @@ export class NameSearches {
     this.#newest.cancel(search);
   }
 
-  /** The page asks again if it still shows a search. */
+  /** Ends the search for another reason than the page's, which is told. */
   stop(): void {
-    this.#newest.end();
+    if (this.#newest.end() !== undefined) this.#found?.stop();
   }
 
   #searchFiles(
@@ -94,6 +96,7 @@ export class NameSearches {
         files.map(({ place }) => place),
       ).map(asFile);
     const found = new FoundNames(search, rank, this.#tell, signal);
+    this.#found = found;
     const { diskMs = DISK_MS } = this.#app;
     const look = async (
       repository: LinkedRepository,
@@ -132,6 +135,7 @@ export class NameSearches {
       this.#tell,
       signal,
     );
+    this.#found = found;
     const refused = new Set<LinkedRepository>();
     for (const repository of around) {
       const refusal = refusalOf(repository, "rust");
@@ -188,7 +192,7 @@ class FoundNames<Name extends NamedPlace> {
   readonly #rank: (names: Name[]) => Name[];
   readonly #tell: Tell;
   readonly #signal: AbortSignal;
-  readonly #waiting: string[] = [];
+  #waiting: string[] = [];
   readonly #problems: Told["problems"] = [];
   #best: Name[] = [];
   #count = 0;
@@ -210,7 +214,11 @@ class FoundNames<Name extends NamedPlace> {
     this.#waiting.push(...repositories.map(({ id }) => id));
   }
 
-  fail({ id }: LinkedRepository, error: unknown, asksTrust = false): void {
+  fail(
+    { id }: Pick<LinkedRepository, "id">,
+    error: unknown,
+    asksTrust = false,
+  ): void {
     this.#problems.push({ repository: id, ...whyNot(error), asksTrust });
   }
 
@@ -230,6 +238,15 @@ class FoundNames<Name extends NamedPlace> {
     this.tell();
   }
 
+  /** Each repository that is still waited for is one that failed. */
+  stop(): void {
+    const unfinished = new Set(this.#waiting);
+    if (unfinished.size === 0) return;
+    this.#waiting = [];
+    for (const id of unfinished) this.fail({ id }, stopped());
+    this.tell();
+  }
+
   tell(): void {
     this.#tell("names.found", {
       search: this.#search,
@@ -240,13 +257,6 @@ class FoundNames<Name extends NamedPlace> {
     });
   }
 }
-
-/** The search was ended: its page has another, or shows none. */
-const over = () =>
-  new Failure({
-    category: "unavailable",
-    message: "The search was ended. Search again.",
-  });
 
 const serverIsSlow = (limit: string) =>
   `The language server didn't find the symbols within ${limit}. Search again: it can answer faster once it knows more.`;

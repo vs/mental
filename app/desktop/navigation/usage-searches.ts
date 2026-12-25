@@ -1,11 +1,11 @@
 import type { Language, Params, Payload, Result } from "../../host/contract.ts";
-import { Failure } from "../failure.ts";
 import type { Navigation } from "./asked.ts";
 import { repositoryIn } from "./declared.ts";
 import {
   AT_ONCE,
   askIn,
   NewestSearch,
+  stopped,
   whyNot,
   workThrough,
 } from "./searching.ts";
@@ -40,7 +40,7 @@ export class UsageSearches {
   readonly #app: Navigation;
   readonly #tell: Tell;
   readonly #limits: Required<SearchLimits>;
-  readonly #newest = new NewestSearch(stopped);
+  readonly #newest = new NewestSearch();
   /** The repositories the newest search still searches. */
   #open = new Set<string>();
 
@@ -132,13 +132,6 @@ export class UsageSearches {
     }
   }
 }
-
-const stopped = () =>
-  new Failure({
-    category: "unavailable",
-    message:
-      "The search was stopped before this repository was finished: the workspace changed. Search again.",
-  });
 
 const serverIsSlow = (limit: string) =>
   `The language server didn't give the usages within ${limit}. Search again: it can answer faster once it knows more.`;
