@@ -420,6 +420,8 @@ export const events = {
     results: z.array(namedPlace).max(MOST_NAMES),
     /** How many were found beyond them. */
     more: z.int().min(0),
+    /** Whether a server left some out at its limit, which `more` doesn't count. */
+    isCut: z.boolean(),
     /** The repositories whose answer isn't there yet. */
     waiting: z.array(z.uuid()),
     /** Why names of a repository can be missing. */

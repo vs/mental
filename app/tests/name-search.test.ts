@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { listFiles } from "../desktop/files/tree.ts";
 import { FileNames } from "../desktop/navigation/file-names.ts";
 import { NameSearches } from "../desktop/navigation/name-searches.ts";
+import { MOST_SYMBOLS } from "../desktop/servers/launch.ts";
 import { MOST_NAMES } from "../host/contract.ts";
 import { heardNames, inShort } from "./support/heard-names.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
@@ -349,6 +350,28 @@ test("a search for symbols leaves out what is in a library, elsewhere, gone or n
   );
   expect(symbolsOfReal).toHaveLength(1);
 });
+
+test.each<[string, number, boolean]>([
+  ["one.rs", MOST_SYMBOLS - 1, false],
+  ["one.rs", MOST_SYMBOLS, true],
+  ["one.rs", MOST_SYMBOLS + 1, true],
+  ["one", MOST_SYMBOLS, false],
+])(
+  "a search for symbols of which %s gives %i can lack some: %s",
+  async (server, count, isCut) => {
+    const manifest = server === "one" ? "pyproject.toml" : "Cargo.toml";
+    await write(`one/${manifest}`, "one/a", "two/pyproject.toml");
+    const found = Array.from({ length: count }, (_, line) =>
+      given("A", "one/a", line),
+    );
+    const { begin, heard } = await openSearch(["one", "two"], {
+      plans: { [server]: finding(found), two: finding([]) },
+      trusted: ["one"],
+    });
+    const told = await heard.ended(await begin("symbols", "A"));
+    expect(told).toMatchObject({ more: count - MOST_NAMES, isCut });
+  },
+);
 
 test("a search for symbols gives one in overlapping folders once, under the closest", async () => {
   await write("all/pyproject.toml", "all/in/pyproject.toml", "all/in/a.py");

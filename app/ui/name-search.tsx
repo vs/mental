@@ -74,6 +74,7 @@ interface Heard {
   query: string;
   results: NamedPlace[];
   more: number;
+  isCut: boolean;
   waiting: string[];
   problems: Payload<"names.found">["problems"];
   refusal?: string;
@@ -85,6 +86,7 @@ const nothingHeard: Heard = {
   query: "",
   results: [],
   more: 0,
+  isCut: false,
   waiting: [],
   problems: [],
 };
@@ -96,9 +98,9 @@ function heardOf(held: Heard, told: Payload<"names.found">, asked: Asked) {
   const { over, refusal: _, ...before } = held;
   const isNews = isOver || told.results.length > 0 || held === nothingHeard;
   if (!isNews) return { ...before, waiting, problems };
-  const { results, more } = told;
+  const { results, more, isCut } = told;
   const { query, attempt } = asked;
-  const news = { query, results, more, waiting, problems };
+  const news = { query, results, more, isCut, waiting, problems };
   return isOver ? { ...news, over: attempt } : news;
 }
 
@@ -261,23 +263,33 @@ export function NameSearch(props: {
   );
 }
 
-function statusOf(
-  { one, more }: (typeof WORDS)[What],
-  heard: Heard,
-  now: { names: string[]; count: number; isOver: boolean },
-): string {
-  const { names, count, isOver } = now;
+interface Now {
+  names: string[];
+  count: number;
+  isOver: boolean;
+}
+
+function statusOf(words: (typeof WORDS)[What], heard: Heard, now: Now) {
   if (heard.refusal) return "";
-  if (isOver && count === 0) return `No ${more} found.`;
-  const all = counted(count + heard.more, one, more);
-  const found =
-    heard.more > 0
-      ? `The best ${count} of ${all}. Type more of the name to see others.`
-      : `${all}.`;
+  const found = foundOf(words, heard, now);
+  const hasOthers = found !== "" && (heard.more > 0 || heard.isCut);
   return [
-    ...(count > 0 ? [found] : []),
-    ...(names.length > 0 ? [`Still searching ${listed(names)}…`] : []),
+    ...(found === "" ? [] : [found]),
+    ...(hasOthers ? ["Type more of the name to see others."] : []),
+    ...(now.names.length > 0 ? [`Still searching ${listed(now.names)}…`] : []),
   ].join(" ");
+}
+
+function foundOf(
+  words: (typeof WORDS)[What],
+  { more, isCut }: Heard,
+  { count, isOver }: Now,
+): string {
+  if (count === 0) return isOver ? `No ${words.more} found.` : "";
+  const all = counted(count + more, words.one, words.more);
+  if (more > 0)
+    return `The best ${count} of ${isCut ? "more than " : ""}${all}.`;
+  return isCut ? `More than ${all}.` : `${all}.`;
 }
 
 function whyNotAsked(workspace: Workspace | undefined): string {

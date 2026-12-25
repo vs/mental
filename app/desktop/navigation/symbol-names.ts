@@ -1,9 +1,10 @@
 import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
-import { MOST_NAMES } from "../../host/contract.ts";
+import { type Language, MOST_NAMES } from "../../host/contract.ts";
 import { isMissing } from "../failure.ts";
 import { IN_LIBRARIES } from "../libraries/python.ts";
 import { closestRepository } from "../links.ts";
+import { MOST_SYMBOLS } from "../servers/launch.ts";
 import {
   type DocumentSymbol,
   documentSymbols,
@@ -21,9 +22,12 @@ export interface Names<Name> {
   /** Its best, and no more than one search shows. */
   best: Name[];
   count: number;
+  /** Whether a server left some out at its limit. */
+  isCut: boolean;
 }
 
 interface Where {
+  language: Language;
   repository: LinkedRepository;
   /** The repositories whose servers of this language are asked. */
   asked: LinkedRepository[];
@@ -98,7 +102,8 @@ export async function symbolsIn(
       else best.set(key, each as NamedSymbol);
     }
   }
-  return { best: [...best.values()], count };
+  const isCut = where.language === "rust" && found.length >= MOST_SYMBOLS;
+  return { best: [...best.values()], count, isCut };
 }
 
 interface Candidate extends NamedSymbol {

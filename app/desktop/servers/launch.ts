@@ -78,7 +78,7 @@ const RUNS_NO_CODE = {
 };
 
 /** One letter finds about as many in the largest repositories. */
-const MOST_SYMBOLS = 10_000;
+export const MOST_SYMBOLS = 10_000;
 
 /** Cargo has to know the repository first: its words name what is missing. */
 export async function launchRustAnalyzer(

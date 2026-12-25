@@ -114,7 +114,7 @@ export class NameSearches {
       const best = ranked
         .slice(0, MOST_NAMES)
         .map((file) => asFile({ ...file, line: 0, column: 0 }));
-      return { best, count: ranked.length };
+      return { best, count: ranked.length, isCut: false };
     };
     found.waitFor(around);
     found.tell();
@@ -155,7 +155,11 @@ export class NameSearches {
               { repository: repository.id, language },
               { limitMs: answerMs, isSlow: serverIsSlow },
               (asking) =>
-                symbolsIn(asking, { repository, asked, around }, letters),
+                symbolsIn(
+                  asking,
+                  { language, repository, asked, around },
+                  letters,
+                ),
             ),
           ),
         );
@@ -196,6 +200,7 @@ class FoundNames<Name extends NamedPlace> {
   readonly #problems: Told["problems"] = [];
   #best: Name[] = [];
   #count = 0;
+  #isCut = false;
 
   constructor(
     search: string,
@@ -227,9 +232,10 @@ class FoundNames<Name extends NamedPlace> {
     look: () => Promise<Names<Name>>,
   ): Promise<void> {
     try {
-      const { best, count } = await look();
+      const { best, count, isCut } = await look();
       this.#best = this.#rank([...this.#best, ...best]).slice(0, MOST_NAMES);
       this.#count += count;
+      this.#isCut ||= isCut;
     } catch (error) {
       this.fail(repository, error);
     }
@@ -252,6 +258,7 @@ class FoundNames<Name extends NamedPlace> {
       search: this.#search,
       results: this.#best,
       more: this.#count - this.#best.length,
+      isCut: this.#isCut,
       waiting: [...new Set(this.#waiting)],
       problems: [...this.#problems],
     });

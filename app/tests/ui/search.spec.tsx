@@ -104,6 +104,7 @@ function tell(host: RecordedHost, search: string, told: Partial<Told>): void {
     search,
     results: [],
     more: 0,
+    isCut: false,
     waiting: [],
     problems: [],
     ...told,
@@ -306,6 +307,36 @@ test("a search by name counts what isn't listed", async () => {
       "The best 100 of 1,234 files. Type more of the name to see others.",
     );
 });
+
+test.each<[string, Partial<Told>, string]>([
+  [
+    "with others beyond the best",
+    { results: [symbol("Report", 1)], more: 1_233 },
+    "The best 1 of more than 1,234 symbols. Type more of the name to see others.",
+  ],
+  [
+    "with all that are left listed",
+    { results: [symbol("Report", 1), symbol("Reports", 5)] },
+    "More than 2 symbols. Type more of the name to see others.",
+  ],
+  [
+    "with none left",
+    {},
+    "No symbols found. Type more of the name to see others.",
+  ],
+  [
+    "while another repository is searched",
+    { results: [symbol("Report", 1)], waiting: [base.id] },
+    "More than 1 symbol. Type more of the name to see others. Still searching base…",
+  ],
+])(
+  "a search by name of which a server left symbols out says so %s",
+  async (_, told, said) => {
+    const { host, search: asked } = await search("rep", { keys: SYMBOLS });
+    tell(host, asked, { ...told, isCut: true });
+    await expect.element(status).toHaveTextContent(said);
+  },
+);
 
 const some = (...names: string[]) => names.map((name) => file(name));
 
