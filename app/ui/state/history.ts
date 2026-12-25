@@ -5,7 +5,10 @@ export interface Spot {
   place: Place;
   /** Without it, the view puts the place's line in its middle. */
   scrollTop?: number | undefined;
-  /** The text the place was left in; without it, the place is in the file. */
+  /**
+   * The text the place was left in. Without it, as for a file whose text is too
+   * large to keep with each place, the place is in the text that the file has.
+   */
   text?: string | undefined;
   /** For a place that was matched by name, the declaration in the copy. */
   installedCopy?: Place | null | undefined;

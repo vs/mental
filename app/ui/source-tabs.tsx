@@ -119,13 +119,14 @@ export function SourcePage(props: SourcePageProps) {
   const answer = contents.get(tab.id);
   const page = useRef<HTMLDivElement>(null);
   const source = useRef<HTMLElement>(null);
-  const text = answer?.value?.kind === "text" ? answer.value.text : undefined;
-  const isText = text !== undefined;
+  const content = answer?.value;
+  const isText = content?.kind === "text";
   useRestoreLostFocusAfter(isText, page);
   useRestoreLostFocusAfter(answer?.error !== undefined, page);
   useRestoreLostFocusAfter(jumps.outcome !== undefined, source, page);
 
-  const actions = actionsIn(tab, text, props);
+  const keptText = isText && content.highlight ? content.text : undefined;
+  const actions = actionsIn(tab, keptText, props);
 
   return (
     <TabPage
@@ -154,10 +155,10 @@ export function SourcePage(props: SourcePageProps) {
           </button>
         </div>
       )}
-      {answer?.value && (
+      {content && (
         <SourceView
           key={tab.id}
-          content={answer.value}
+          content={content}
           spot={spotOf(tab)}
           arrived={files.arrived}
           textRef={source}
@@ -171,7 +172,7 @@ export function SourcePage(props: SourcePageProps) {
 /** What is done in the source, of the file that it is the source of. */
 function actionsIn(
   { repository, path }: Tab,
-  text: string | undefined,
+  keptText: string | undefined,
   { files, jumps, signatureOf }: SourcePageProps,
 ): SourceActions {
   const { spotOf, setSpot } = files;
@@ -184,8 +185,8 @@ function actionsIn(
   const spot = () => spotOf({ repository, path });
   return {
     onCursor: (line, column) =>
-      setSpot({ ...spot(), place: placeAt({ line, column }), text }),
-    onScroll: (scrollTop) => setSpot({ ...spot(), scrollTop, text }),
+      setSpot({ ...spot(), place: placeAt({ line, column }), text: keptText }),
+    onScroll: (scrollTop) => setSpot({ ...spot(), scrollTop, text: keptText }),
     onMove: jumps.forget,
     onJump(name, corner) {
       if (!name) jumps.sayNoName();
