@@ -23,7 +23,15 @@ const LIMITS = {
   idleMs: 600_000,
   /** A list of every use of a common name in a large repository fits. */
   largestBytes: 50_000_000,
+  /** rust-analyzer can take 2 GB for one repository, and ty a tenth of that. */
+  mostRunning: { python: 8, rust: 3 },
 };
+
+interface PoolLimits extends ServerLimits {
+  idleMs: number;
+  /** So many of a language run before one that nobody needs ends early. */
+  mostRunning: Record<Language, number>;
+}
 
 /** The place of one repository's server for one language, running or not. */
 interface Seat extends ServerKey {
@@ -37,17 +45,20 @@ interface Seat extends ServerKey {
   /** How many questions and restarts wait for it. */
   waiting: number;
   idle: NodeJS.Timeout | undefined;
+  /** When it was last found that nobody needs it. */
+  idleSince: number;
 }
 
 /**
  * The language servers of all linked repositories. One starts when it is first
  * needed, and ends when it wasn't for `idleMs`. If it ends by itself, it starts
- * again once; it fails if that was already so less than `idleMs` ago.
+ * again once; it fails if that was already so less than `idleMs` ago. While more
+ * than `mostRunning` of a language run, those that nobody needs make room.
  */
 export class ServerPool {
   readonly #launchers: Launchers;
   readonly #onChanged: (statuses: Statuses) => void;
-  readonly #limits: ServerLimits & { idleMs: number };
+  readonly #limits: PoolLimits;
   readonly #seats = new Map<string, Seat>();
   readonly #servers = new Set<Server>();
   #kept = new Set<string>();
@@ -56,7 +67,7 @@ export class ServerPool {
   constructor(
     launchers: Launchers,
     onChanged: (statuses: Statuses) => void,
-    limits: Partial<ServerLimits & { idleMs: number }> = {},
+    limits: Partial<PoolLimits> = {},
   ) {
     this.#launchers = launchers;
     this.#onChanged = onChanged;
@@ -177,9 +188,26 @@ export class ServerPool {
 
   #restIfIdle(seat: Seat): void {
     clearTimeout(seat.idle);
-    const isNeeded = seat.waiting > 0 || this.#kept.has(keyOf(seat));
-    if (isNeeded) return;
+    if (this.#isNeeded(seat)) return;
+    seat.idleSince = performance.now();
     seat.idle = setTimeout(() => seat.server?.end(), this.#limits.idleMs);
+  }
+
+  #isNeeded(seat: Seat): boolean {
+    return seat.waiting > 0 || this.#kept.has(keyOf(seat));
+  }
+
+  #makeRoom(language: Language): void {
+    const running = [...this.#seats.values()].filter(
+      (seat) => seat.server && seat.language === language,
+    );
+    const tooMany = running.length + 1 - this.#limits.mostRunning[language];
+    const unneeded = running
+      .filter((seat) => !this.#isNeeded(seat))
+      .sort((one, other) => one.idleSince - other.idleSince);
+    for (const { server } of unneeded.slice(0, Math.max(0, tooMany))) {
+      (server as Server).end();
+    }
   }
 
   #seat(key: ServerKey): Seat {
@@ -196,6 +224,7 @@ export class ServerPool {
       crashedAt: undefined,
       waiting: 0,
       idle: undefined,
+      idleSince: 0,
     };
     if (!this.#isClosed) this.#seats.set(keyOf(key), seat);
     return seat;
@@ -219,6 +248,7 @@ export class ServerPool {
   }
 
   #start(seat: Seat, repository: LinkedRepository): Server {
+    this.#makeRoom(seat.language);
     const server = new Server(
       NAMES[seat.language],
       (signal) => this.#launchers[seat.language](repository, signal),

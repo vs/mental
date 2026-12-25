@@ -329,6 +329,40 @@ test("a talk that nobody waits for any longer starts no server if it was over be
   ).rejects.toBe(stopped);
   expect(states()).toEqual([]);
 });
+describe("the servers that nobody needs", () => {
+  const at = (id: string) => ({ ...repository(true), id });
+  const running = (told: Payload<"servers.changed">[]) =>
+    (told.at(-1) ?? [])
+      .filter(({ state }) => state !== "stopped")
+      .map((each) => each.repository);
+  const limits = { mostRunning: { python: 2, rust: 1 } };
+
+  test("end when others start: the one unneeded longest first", async () => {
+    const { pool, told } = await poolOf([works], { limits });
+    const ask = (id: string) => answerOf(pool, at(id), "python", find());
+    await ask("a");
+    await ask("b");
+    expect(running(told)).toEqual(["a", "b"]);
+    await ask("a");
+    await ask("c");
+    expect(running(told)).toEqual(["a", "c"]);
+  });
+
+  test("don't count for another language, or while they are kept or asked", async () => {
+    const plan = { answersLate: FIND, lateMs: 1_500, answers: { b: "b" } };
+    const { pool, told } = await poolOf([plan], { limits });
+    const b = { ...find(), method: "b" };
+    pool.keep([{ repository: "kept", language: "python" }]);
+    await answerOf(pool, at("kept"), "python", b);
+    await answerOf(pool, at("rust"), "rust", b);
+    const asked = answerOf(pool, at("asked"), "python", find());
+    await answerOf(pool, at("new"), "python", b);
+    expect(running(told)).toEqual(["kept", "rust", "asked", "new"]);
+    await asked;
+    await answerOf(pool, at("next"), "python", b);
+    expect(running(told)).toEqual(["kept", "rust", "next"]);
+  });
+});
 
 describe("an idle server", () => {
   test("stops, and a new question starts another", async () => {
