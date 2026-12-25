@@ -776,6 +776,37 @@ test("what a search by name misses still is if the trust is refused, which it sa
   await expect.element(alert).toHaveLength(2);
 });
 
+test("why a trust was refused names the repository, and goes with its problem", async () => {
+  const message = "The folder is another one.";
+  const { host, search: asked } = await search("a", {
+    keys: SYMBOLS,
+    answers: {
+      ...inTwo,
+      "workspace.trust": () => ({
+        ok: false,
+        error: { category: "not-found", message },
+      }),
+    },
+  });
+  tell(host, asked, { problems });
+  await picker.getByRole("button", { name: "Trust base" }).click();
+  const inBase = picker.getByRole("article", { name: "base" });
+  await expect.element(inBase.getByText(message)).toBeVisible();
+  await userEvent.fill(field, "ab");
+  tell(host, await searched(host, "ab"), { problems: problems.slice(0, 1) });
+  await expect.element(alert).toHaveLength(1);
+  await expect.element(picker.getByText(message)).not.toBeInTheDocument();
+});
+
+test("what a search by name misses twice in a repository is said once", async () => {
+  const { host, search: asked } = await search("a", { keys: SYMBOLS });
+  const slow = { ...ended, repository: shared.id, asksTrust: false };
+  tell(host, asked, {
+    problems: [slow, slow, { ...slow, repository: base.id }],
+  });
+  await expect.element(alert).toHaveLength(2);
+});
+
 const ended = { message: "ty ended.", command: null };
 const serverStatus = (
   state: ServerStatus["state"],

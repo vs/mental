@@ -25,7 +25,7 @@ import type {
 import { brokenOff } from "./answers.ts";
 import { IconButton } from "./icon-button.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
-import { Problem, RepositoryProblem } from "./problem.tsx";
+import { Problem, RepositoryProblems } from "./problem.tsx";
 import {
   isShortcut,
   revealActive,
@@ -238,14 +238,7 @@ function Said({
   return (
     <>
       {refusal && <Problem message={refusal.message} />}
-      {problems.map(({ repository, message, command }) => (
-        <RepositoryProblem
-          key={`${repository} ${message}`}
-          name={labels.get(repository)}
-          message={message}
-          command={command}
-        />
-      ))}
+      <RepositoryProblems problems={problems} labels={labels} />
       {omitted > 0 && (
         <p>
           The list is full: {omitted.toLocaleString("en")} more usages aren't in

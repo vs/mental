@@ -315,6 +315,17 @@ describe("a search that can't begin", () => {
   });
 });
 
+test("says once what goes wrong twice in a repository", async () => {
+  const problem = { message: "The disk is slow.", command: null };
+  const host = await search(
+    asking({ problems: [{ repository: shared.id, ...problem }] }),
+  );
+  tellFinished(host, shared.id, { problem });
+  tellFinished(host, copying.id, { problem });
+  await expect.element(again).toBeVisible();
+  await expect.element(panel.getByText(problem.message)).toHaveLength(2);
+});
+
 test("names each repository that couldn't be searched, and why", async () => {
   const host = await search(
     asking({

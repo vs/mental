@@ -1,5 +1,10 @@
 import { TriangleExclamationPoint } from "lucide-react";
-import type { ComponentProps } from "react";
+import type { Labels } from "./state/tabs.ts";
+
+interface Button {
+  label: string;
+  onClick: () => void;
+}
 
 /** What went wrong or is missing, and what the user can do about it. */
 export function Problem(props: {
@@ -8,7 +13,7 @@ export function Problem(props: {
   command?: string | null;
   /** Beside the alert, which a screen reader says in one go. */
   said?: { by: string; text: string } | null;
-  buttons?: { label: string; onClick: () => void }[];
+  buttons?: Button[];
 }) {
   const { message, command, said, buttons = [] } = props;
   return (
@@ -37,15 +42,33 @@ export function Problem(props: {
   );
 }
 
-/** What went wrong in one repository. */
-export function RepositoryProblem({
-  name,
-  ...problem
-}: { name: string | undefined } & ComponentProps<typeof Problem>) {
-  return (
-    <article aria-label={name}>
-      <h3>{name}</h3>
-      <Problem {...problem} />
-    </article>
+interface InRepository {
+  repository: string;
+  message: string;
+  command: string | null;
+}
+
+/** What went wrong in each repository, said once however often it did. */
+export function RepositoryProblems<One extends InRepository>(props: {
+  problems: One[];
+  labels: Labels;
+  buttonsFor?: (problem: One) => Button[];
+}) {
+  const { problems, labels, buttonsFor = () => [] } = props;
+  const each = new Map(
+    problems.map((one) => [`${one.repository} ${one.message}`, one]),
   );
+  return [...each].map(([key, problem]) => {
+    const name = labels.get(problem.repository);
+    return (
+      <article key={key} aria-label={name}>
+        <h3>{name}</h3>
+        <Problem
+          message={problem.message}
+          command={problem.command}
+          buttons={buttonsFor(problem)}
+        />
+      </article>
+    );
+  });
 }

@@ -13,7 +13,7 @@ import type {
 import { brokenOff } from "./answers.ts";
 import { IconButton } from "./icon-button.tsx";
 import { Picker, type PickerItem } from "./picker.tsx";
-import { Problem, RepositoryProblem } from "./problem.tsx";
+import { Problem, RepositoryProblems } from "./problem.tsx";
 import type { KnownServers } from "./servers.tsx";
 import { shortcutText, useShortcut } from "./shortcuts.ts";
 import { fileName, type Labels, labelsOf, tabId } from "./state/tabs.ts";
@@ -299,9 +299,7 @@ function whyNotAsked(workspace: Workspace | undefined): string {
     : "No folder is linked, so there is nothing to search.";
 }
 
-type Missing = Omit<Heard["problems"][number], "repository"> & {
-  repository: Repository;
-};
+type Missing = Heard["problems"][number] & { linked: Repository };
 
 /** Why names can be missing, and what the user can do about it. */
 function Missed(props: {
@@ -315,55 +313,65 @@ function Missed(props: {
 }) {
   const { servers, heard, repositories, labels, onAgain } = props;
   const { refusal, problems } = heard;
-  const [refused, setRefused] = useState<string>();
-  const linked = repositories.flatMap((repository) =>
+  const [refused, setRefused] = useState<Missing>();
+  const missing: Missing[] = repositories.flatMap((linked) =>
     problems
-      .filter((problem) => problem.repository === repository.id)
-      .map((problem) => ({ ...problem, repository })),
+      .filter(({ repository }) => repository === linked.id)
+      .map((problem) => ({ ...problem, linked })),
+  );
+  const isUnsolved = missing.some(
+    ({ repository }) => repository === refused?.repository,
   );
 
-  async function solve(asked: Promise<Reply<unknown> | undefined>) {
+  async function solve(
+    problem: Missing,
+    asked: Promise<Reply<unknown> | undefined>,
+  ) {
     setRefused(undefined);
     const reply = await asked;
-    if (reply?.ok === false) setRefused(reply.error.message);
+    if (reply?.ok !== false) return;
+    const { message } = reply.error;
+    setRefused({ ...problem, message, command: null, asksTrust: false });
   }
 
   /** The new search waits for the server that starts. */
-  function restart({ repository, language }: ServerStatus) {
+  function restart(problem: Missing, { repository, language }: ServerStatus) {
     const server = { repository, language };
-    solve(servers.host.request("servers.restart", server).catch(brokenOff));
+    solve(
+      problem,
+      servers.host.request("servers.restart", server).catch(brokenOff),
+    );
     onAgain();
   }
 
-  function buttonsFor({ repository, message, asksTrust }: Missing) {
-    if (asksTrust) {
-      const label = `Trust ${labels.get(repository.id)}`;
-      return [{ label, onClick: () => solve(props.onTrust(repository)) }];
+  function buttonsFor(problem: Missing) {
+    const { repository, linked, message } = problem;
+    if (problem.asksTrust) {
+      const label = `Trust ${labels.get(repository)}`;
+      const trust = () => solve(problem, props.onTrust(linked));
+      return [{ label, onClick: trust }];
     }
     // It answers nothing more until it is restarted.
     const failed = servers.statuses.find(
       (server) =>
-        server.repository === repository.id &&
+        server.repository === repository &&
         server.state === "failed" &&
         server.problem?.message === message,
     );
-    return failed ? [{ label: "Restart", onClick: () => restart(failed) }] : [];
+    return failed
+      ? [{ label: "Restart", onClick: () => restart(problem, failed) }]
+      : [];
   }
 
   return (
     <>
       {refusal && <Problem message={refusal} />}
-      {refused && <Problem message={refused} />}
-      {linked.map((missing) => (
-        <RepositoryProblem
-          key={`${missing.repository.id} ${missing.message}`}
-          name={labels.get(missing.repository.id)}
-          message={missing.message}
-          command={missing.command}
-          buttons={buttonsFor(missing)}
-        />
-      ))}
-      {!props.isBusy && (refusal || linked.length > 0) && (
+      <RepositoryProblems
+        problems={refused && isUnsolved ? [refused, ...missing] : missing}
+        labels={labels}
+        buttonsFor={buttonsFor}
+      />
+      {!props.isBusy && (refusal || missing.length > 0) && (
         <button type="button" onClick={onAgain}>
           Search again
         </button>
