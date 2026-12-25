@@ -294,47 +294,96 @@ test("a search by name counts what isn't listed", async () => {
     );
 });
 
+const some = (...names: string[]) => names.map((name) => file(name));
+
+/** The results and problems of the query before are still shown. */
+async function enterAnother() {
+  const { host, search: before } = await search("rep");
+  const names = Array.from({ length: 50 }, (_, at) => `rep${at}`);
+  const missed = Array.from({ length: 20 }, (_, at) => ({
+    repository: base.id,
+    message: `Problem ${at}.`,
+    command: null,
+    asksTrust: true,
+  }));
+  tell(host, before, { results: some(...names), problems: missed });
+  await expect.element(options).toHaveLength(50);
+  await userEvent.fill(field, "cli");
+  await press("{Enter}");
+  const next = await searched(host, "cli");
+  tell(host, next, { waiting: [shared.id, base.id], problems: missed });
+  await expect
+    .element(status)
+    .toHaveTextContent("Still searching shared and base…");
+  return { host, search: next };
+}
+
+const scroll = (selector: string) => () => {
+  const scrolled = picker.element().querySelector(selector) as Element;
+  const { promise, resolve } = Promise.withResolvers<unknown>();
+  scrolled.addEventListener("scroll", resolve, { once: true });
+  scrolled.scrollTop = 40;
+  return promise;
+};
+
 describe("Enter before the results are there", () => {
-  test("opens the first one once the search is over", async () => {
-    const { host, search: before } = await search("rep");
-    tell(host, before, { results: [file("report.py")] });
-    await expect.element(options).toHaveLength(1);
-    await userEvent.fill(field, "cli");
-    await press("{Enter}");
-    const next = await searched(host, "cli");
-    begins(host, next, shared, base);
-    tell(host, next, { results: [file("no.py")], waiting: [base.id] });
-    await expect.element(options).toHaveAccessibleName(/^no\.py/);
-    tell(host, next, { results: [file("client.py"), file("no.py")] });
+  test("opens the first one as soon as there is one", async () => {
+    const { host, search: asked } = await enterAnother();
+    tell(host, asked, { waiting: [base.id] });
+    await expect.element(status).toHaveTextContent("Still searching base…");
+    expect(optionLabels()).toHaveLength(50);
+    tell(host, asked, { results: some("client.py"), waiting: [base.id] });
     await expect.element(picker).not.toBeInTheDocument();
     await expect.element(shownTab).toHaveAccessibleName("client.py");
   });
 
-  test.each([
-    ["another letter", "x", "clix"],
-    ["an arrow", "{ArrowDown}", "cli"],
-  ])("is taken back by %s", async (_, keys, query) => {
-    const { host, search: asked } = await search("cli");
-    await press("{Enter}");
-    await press(keys);
-    tell(host, asked, { results: [file("client.py")] });
-    tell(host, await searched(host, query), { results: [file("client.py")] });
+  test.each<[string, () => Promise<unknown>, string]>([
+    ["another letter", () => press("x"), "clix"],
+    ["an arrow", () => press("{ArrowDown}"), "cli"],
+    ["scrolling the results", scroll(".picker-list"), "cli"],
+    ["scrolling what is missed", scroll("footer"), "cli"],
+    [
+      "a click on Trust",
+      () => picker.getByRole("button", { name: "Trust base" }).first().click(),
+      "cli",
+    ],
+  ])("is taken back by %s", async (_, takeBack, query) => {
+    const { host } = await enterAnother();
+    await takeBack();
+    tell(host, await searched(host, query), { results: some("client.py") });
     await expect.element(status).toHaveTextContent("1 file.");
     await expect.element(picker).toBeVisible();
   });
 
   test("does nothing if nothing is found, then or later", async () => {
-    const { host, search: asked } = await search("cli");
+    const { host, search: asked, unlinkBase } = await searchUntilUnlinked();
     await press("{Enter}");
     tell(host, asked, {});
     await expect.element(status).toHaveTextContent("No files found.");
-    tell(host, asked, { results: [file("client.py")] });
+    unlinkBase();
+    await askedTwice(host, "a");
+    tell(host, await searched(host, "a"), { results: some("client.py") });
     await expect.element(status).toHaveTextContent("1 file.");
     await expect.element(picker).toBeVisible();
   });
 });
 
-const some = (...names: string[]) => names.map((name) => file(name));
+test("Enter that is still held from opening the picker opens nothing", async () => {
+  const { host, search: asked } = await search("cli");
+  const hold = () =>
+    field.element().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        repeat: true,
+        bubbles: true,
+      }),
+    );
+  hold();
+  tell(host, asked, { results: some("client.py") });
+  await expect.element(status).toHaveTextContent("1 file.");
+  hold();
+  await expect.element(picker).toBeVisible();
+});
 
 async function findTwo() {
   const { host, search: asked } = await search("a");
@@ -633,7 +682,7 @@ test("what a search by name misses isn't told of a repository that is unlinked b
   unlinkBase();
   await expect.element(options).toHaveLength(1);
   await expect.element(alert).toHaveLength(1);
-  await expect.element(status).not.toHaveTextContent("base");
+  await expect.element(status).toHaveTextContent("1 file.");
 });
 
 test("repositories of the same name are told apart by their folders", async () => {

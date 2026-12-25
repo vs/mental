@@ -84,6 +84,7 @@ export function Picker<Value>(props: PickerProps<Value>) {
           spellCheck={false}
           value={query}
           onChange={(event) => picking.type(event.target.value)}
+          onBlur={picking.waitNoMore}
         />
         <PickerList
           key={found.query}
@@ -94,9 +95,10 @@ export function Picker<Value>(props: PickerProps<Value>) {
           items={items}
           active={active}
           isReached={picking.isReached}
+          onScroll={picking.waitNoMore}
         />
       </search>
-      <footer>
+      <footer onScroll={picking.waitNoMore}>
         <p role="status">{props.status}</p>
         {props.children}
       </footer>
@@ -116,11 +118,14 @@ function usePicking<Value>(props: PickerProps<Value>, close: () => void) {
     close();
     onChoose(item.value);
   }
-  const wish = useWishForFirst(!isBusy && isNewest, () => choose(items[0]));
+  const first = isNewest ? items[0] : undefined;
+  const wish = useWishForFirst(first !== undefined, isBusy, () =>
+    choose(first),
+  );
 
   function press(event: KeyboardEvent) {
     if (isShortcut(event) || event.nativeEvent.isComposing) return;
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && !event.repeat) {
       if (isNewest && items[active]) choose(items[active]);
       else wish(true);
     }
@@ -136,7 +141,8 @@ function usePicking<Value>(props: PickerProps<Value>, close: () => void) {
     wish(false);
     onQuery(text);
   }
-  return { list, items, active, isReached, choose, press, type };
+  const waitNoMore = () => wish(false);
+  return { list, items, active, isReached, choose, press, type, waitNoMore };
 }
 
 /** Closing it gives the focus back to what had it. */
@@ -185,16 +191,19 @@ function useReached<Value>(newest: PickerItems<Value>) {
   };
 }
 
-/** Enter before the list is there is for its first item, unless taken back. */
-function useWishForFirst(isOver: boolean, grant: () => void) {
+/**
+ * Enter before the first item is there chooses it once it is, unless taken back
+ * or none comes.
+ */
+function useWishForFirst(isThere: boolean, isBusy: boolean, grant: () => void) {
   const [isWished, setWished] = useState(false);
   const end = useEffectEvent(() => {
     setWished(false);
     grant();
   });
   useEffect(() => {
-    if (isWished && isOver) end();
-  }, [isWished, isOver]);
+    if (isWished && (isThere || !isBusy)) end();
+  }, [isWished, isThere, isBusy]);
   return setWished;
 }
 
@@ -206,6 +215,7 @@ function PickerList(props: {
   items: PickerItem<unknown>[];
   active: number;
   isReached: boolean;
+  onScroll: () => void;
 }) {
   const { ref, id, items, active, isReached } = props;
   const indexes = useMemo(
@@ -224,6 +234,7 @@ function PickerList(props: {
       className="picker-list scrolls-rows"
       // The browser keeps the place of the rows, where no row is kept.
       style={{ overflowAnchor: isReached ? "none" : "auto" }}
+      onScroll={props.onScroll}
       onMouseDown={(event) => event.preventDefault()}
     >
       {items.map((item, at) => (
