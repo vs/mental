@@ -2,20 +2,23 @@ import { ChevronRight } from "lucide-react";
 import {
   type KeyboardEvent,
   type MouseEvent,
-  type RefObject,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import {
+  isShortcut,
+  revealActive,
+  rowsToDraw,
+  useRowsInSight,
+} from "./rows-in-sight.ts";
 import { type Row, rowAfterKey, rowOf, treeRows } from "./state/tree.ts";
 
 const ROW_HEIGHT = 25;
 /** From the top of a row to the top of the next. */
 const ROW_PITCH = 27;
-const ROWS_BEYOND_SIGHT = 10;
 const INDENT = 18;
 /** What a deep row keeps, however far it would be indented. */
 const NARROWEST_ROW = 96;
@@ -44,7 +47,11 @@ export function FileTree(props: FileTreeProps) {
   );
   const sought = reached ?? selected;
   const active = useMemo(() => rowOf(rows, sought), [rows, sought]);
-  const drawn = rowsToDraw(rows.length, useRowsInSight(tree), active);
+  const drawn = rowsToDraw(
+    rows.length,
+    useRowsInSight(tree, ROW_PITCH),
+    active,
+  );
 
   return (
     <div
@@ -83,29 +90,6 @@ export function FileTree(props: FileTreeProps) {
     </div>
   );
 }
-
-/** The rows in sight, in order, and the active one wherever it is. */
-function rowsToDraw(
-  count: number,
-  { first, end }: { first: number; end: number },
-  active: number,
-): number[] {
-  const drawn = Array.from(
-    { length: Math.min(end, count) - first },
-    (_, index) => first + index,
-  );
-  if (active < first) return [active, ...drawn];
-  if (active >= end) return [...drawn, active];
-  return drawn;
-}
-
-function revealActive(tree: RefObject<HTMLElement | null>): void {
-  const row = tree.current?.querySelector(".active");
-  row?.scrollIntoView({ block: "nearest" });
-}
-
-const isShortcut = ({ metaKey, ctrlKey, altKey }: KeyboardEvent) =>
-  metaKey || ctrlKey || altKey;
 
 function handlers(
   { onToggle, onOpen }: FileTreeProps,
@@ -186,37 +170,4 @@ function TreeRow(props: {
       <span>{row.name}</span>
     </div>
   );
-}
-
-function useRowsInSight(tree: RefObject<HTMLElement | null>) {
-  const [inSight, setInSight] = useState({ first: 0, end: 0 });
-
-  useLayoutEffect(() => {
-    const drawn = tree.current as HTMLElement;
-    const trees = drawn.closest(".sidebar-trees") as HTMLElement;
-    const measure = () => {
-      const top =
-        trees.getBoundingClientRect().top - drawn.getBoundingClientRect().top;
-      const first = Math.max(
-        Math.floor(top / ROW_PITCH) - ROWS_BEYOND_SIGHT,
-        0,
-      );
-      const end =
-        Math.ceil((top + trees.clientHeight) / ROW_PITCH) + ROWS_BEYOND_SIGHT;
-      setInSight((held) =>
-        held.first === first && held.end === end ? held : { first, end },
-      );
-    };
-    const whatMovesIt = [trees, ...trees.children];
-    const sizes = new ResizeObserver(measure);
-    for (const each of whatMovesIt) sizes.observe(each);
-    trees.addEventListener("scroll", measure, { passive: true });
-    measure();
-    return () => {
-      sizes.disconnect();
-      trees.removeEventListener("scroll", measure);
-    };
-  }, [tree]);
-
-  return inSight;
 }

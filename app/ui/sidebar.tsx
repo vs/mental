@@ -34,7 +34,7 @@ export function Sidebar(props: SidebarProps) {
   useRestoreLostFocusAfter(links.answer?.error !== undefined, repositoriesRef);
   return (
     <nav ref={ref} className="sidebar">
-      <div className="sidebar-trees">
+      <div className="sidebar-trees scrolls-rows">
         <LinksProblem links={links} />
         <ul aria-label="Repositories" ref={repositoriesRef} tabIndex={-1}>
           {shown.repositories.map((repository) => (
