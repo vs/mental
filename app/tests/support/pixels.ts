@@ -5,14 +5,8 @@ export async function edgeColors(
   element: Element,
   inset: number,
 ): Promise<Set<string>> {
-  const taken = await page.screenshot({ element, save: false });
-  const image = new Image();
-  image.src = `data:image/png;base64,${taken}`;
-  await image.decode();
-  const { width, height } = image;
+  const { pixels, width, height } = await pixelsOf(element);
   const scale = width / element.getBoundingClientRect().width;
-  const pixels = drawing(width, height);
-  pixels.drawImage(image, 0, 0);
   const near = Math.floor(inset * scale);
   const colorsIn = (...area: [number, number, number, number]) => {
     const { data } = pixels.getImageData(...area);
@@ -26,6 +20,18 @@ export async function edgeColors(
     ...colorsIn(near, near, 1, height - 2 * near),
     ...colorsIn(width - 1 - near, near, 1, height - 2 * near),
   ]);
+}
+
+/** The element as the screen shows it. */
+export async function pixelsOf(element: Element) {
+  const taken = await page.screenshot({ element, save: false });
+  const image = new Image();
+  image.src = `data:image/png;base64,${taken}`;
+  await image.decode();
+  const { width, height } = image;
+  const pixels = drawing(width, height);
+  pixels.drawImage(image, 0, 0);
+  return { pixels, width, height };
 }
 
 /** A CSS color as `edgeColors` gives it. */

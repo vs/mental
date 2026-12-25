@@ -144,14 +144,14 @@ test("a rust-analyzer that works starts with the app's own settings", async () =
   );
 });
 
-/** Counts how often trust is asked for, and does `then` before the last. */
-function trustEnds(then: () => void): LinkedRepository {
+/** Does `then` before the start that asks for trust the nth time. */
+function atTrust(nth: number, then: () => void): LinkedRepository {
   let asked = 0;
   return {
     ...linkedAt(fixture.tool, true),
     whileTrusted: async (start) => {
       asked += 1;
-      if (asked === 3) then();
+      if (asked === nth) then();
       return start();
     },
   };
@@ -161,7 +161,7 @@ test("a server that is ended before it starts never does", async () => {
   const program = await standIn(join(bin, "rust-analyzer"), works);
   const over = new AbortController();
   const reason = new Error("over");
-  const repository = trustEnds(() => over.abort(reason));
+  const repository = atTrust(3, () => over.abort(reason));
   await expect(launch(null, { repository, signal: over.signal })).rejects.toBe(
     reason,
   );
@@ -175,7 +175,7 @@ test("a server that is ended before it starts never does", async () => {
 
 test("a server whose repository loses its trust never starts", async () => {
   const program = await standIn(join(bin, "rust-analyzer"), works);
-  const repository = trustEnds(() => {
+  const repository = atTrust(3, () => {
     throw new Error("no trust");
   });
   await expect(launch(null, { repository })).rejects.toThrow("no trust");
@@ -183,14 +183,8 @@ test("a server whose repository loses its trust never starts", async () => {
 });
 
 test("a mistake of the app's own isn't told as a missing program", async () => {
-  let asked = 0;
-  const repository: LinkedRepository = {
-    ...linkedAt(fixture.tool, true),
-    whileTrusted: async (start) => {
-      asked += 1;
-      if (asked === 2) throw new TypeError("no function");
-      return start();
-    },
-  };
+  const repository = atTrust(2, () => {
+    throw new TypeError("no function");
+  });
   await expect(launch(null, { repository })).rejects.toThrow("no function");
 });

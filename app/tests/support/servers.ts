@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { LinkedRepository } from "../../desktop/trust.ts";
 import { standIn } from "./stand-in.ts";
+import { stayingLinked } from "./staying-linked.ts";
 
 /** What a stand-in server does from one start to its end. */
 export interface ServerPlan {
@@ -42,15 +43,15 @@ const lines = async (path: string) => {
 };
 
 /** A linked repository as the workspaces give it, without them. */
-export const linkedAt = (path: string, trusted = false): LinkedRepository => ({
-  id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001",
-  name: basename(path),
-  path,
-  languages: ["python", "rust"],
-  state: "present",
-  trusted,
-  whileTrusted: async (start) => start(),
-});
+export const linkedAt = (path: string, trusted = false): LinkedRepository =>
+  stayingLinked({
+    id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001",
+    name: basename(path),
+    path,
+    languages: ["python", "rust"],
+    state: "present",
+    trusted,
+  });
 
 /** A server whose nth start follows the nth plan, or the last one there is. */
 export async function standInServer(

@@ -54,11 +54,11 @@ export async function expectUsable(
   }
 }
 
-/** The list holds `services` and a problem; `beside` shows the former. */
 export const unreadable = [
   { ...refused, message: "Can't read /data/broken.json." },
 ];
 
+/** The list holds `services` and a problem; `beside` shows the former. */
 export async function expectReportedBeside(beside: Locator): Promise<void> {
   await expect.element(alert).toMatchTextContent("/data/broken.json.");
   await expect.element(beside).toMatchTextContent("shared");

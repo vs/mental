@@ -1,4 +1,6 @@
+import type * as childProcess from "node:child_process";
 import { execFileSync } from "node:child_process";
+import type * as fs from "node:fs";
 import { cpSync, renameSync } from "node:fs";
 import {
   link,
@@ -26,10 +28,8 @@ vi.mock("node:child_process", { spy: true });
 vi.mock("node:fs", { spy: true });
 
 const real = {
-  ...(await vi.importActual<typeof import("node:child_process")>(
-    "node:child_process",
-  )),
-  ...(await vi.importActual<typeof import("node:fs")>("node:fs")),
+  ...(await vi.importActual<typeof childProcess>("node:child_process")),
+  ...(await vi.importActual<typeof fs>("node:fs")),
 };
 
 let root: string;

@@ -1,6 +1,7 @@
 import type {} from "@vitest/browser-playwright";
 import { onTestFinished } from "vitest";
-import { cdp, page } from "vitest/browser";
+import { cdp } from "vitest/browser";
+import { pixelsOf } from "./pixels.ts";
 
 /** Shows the page in one color scheme until the test ends. */
 export function showIn(scheme: string): void {
@@ -76,14 +77,8 @@ function layersDownTo(element: Element): Layer[] {
 
 /** The color that fills most of the element on the screen. */
 export async function groundOf(element: Element): Promise<string> {
-  const picture = await page.screenshot({ element, save: false });
-  const bytes = Uint8Array.from(atob(picture), (each) => each.charCodeAt(0));
-  const image = await createImageBitmap(new Blob([bytes]));
-  const { width, height } = image;
-  const canvas = new OffscreenCanvas(width, height);
-  const drawn = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D;
-  drawn.drawImage(image, 0, 0);
-  const { data } = drawn.getImageData(0, 0, width, height);
+  const { pixels, width, height } = await pixelsOf(element);
+  const { data } = pixels.getImageData(0, 0, width, height);
   const counts = new Map<string, number>();
   for (let at = 0; at < data.length; at += 4) {
     const color = `rgb(${data.slice(at, at + 3).join(" ")})`;

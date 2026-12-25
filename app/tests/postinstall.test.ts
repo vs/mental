@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { brandBundle } from "../scripts/electron-bundle.ts";
+import type * as realTools from "../scripts/tools.ts";
 import { installTool, tools } from "../scripts/tools.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 
@@ -12,7 +13,7 @@ vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 vi.mock("node:child_process", { spy: true });
 vi.mock("../scripts/electron-bundle.ts", () => ({ brandBundle: vi.fn() }));
 vi.mock("../scripts/tools.ts", async (original) => ({
-  ...(await original<typeof import("../scripts/tools.ts")>()),
+  ...(await original<typeof realTools>()),
   installTool: vi.fn(),
 }));
 

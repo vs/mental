@@ -1,3 +1,4 @@
+import type * as fsPromises from "node:fs/promises";
 import {
   chmod,
   mkdir,
@@ -85,8 +86,8 @@ async function put(path: string, text = ""): Promise<void> {
   await writeFile(path, text);
 }
 
-async function rustcSays(sysroot: string, version = "rustc 1.99.0 (abc 2026)") {
-  const script = `[ "$1" = --version ] && echo '${version}' || printf %s '${sysroot}'`;
+async function rustcSays(sysroot: string) {
+  const script = `[ "$1" = --version ] && echo 'rustc 1.99.0 (abc 2026)' || printf %s '${sysroot}'`;
   await standIn(join(programs, "rustc"), script);
 }
 
@@ -788,9 +789,7 @@ test("a folder whose links can't be followed isn't a library", async () => {
   await symlink(secret, join(root, "link"));
   // So it is on macOS for a folder's path by its number, below `/.vol`.
   const { realpath: actual } =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
+    await vi.importActual<typeof fsPromises>("node:fs/promises");
   vi.mocked(realpath).mockImplementation(async (path) => {
     if (!String(path).startsWith(root)) return actual(path);
     throw Object.assign(new Error("no such file"), { code: "ENOENT" });

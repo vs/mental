@@ -445,6 +445,14 @@ members = ["other", "svc-live"]
   await rename(join(folder, ".venv"), join(fixture.root, ".venv"));
 }
 
+/** Links to an environment beside the repository, and gives its packages. */
+async function outsideEnvironment(): Promise<string> {
+  const environment = join(fixture.root, "environment");
+  await rename(join(folder, ".venv"), environment);
+  await symlink("../environment", join(folder, ".venv"));
+  return join(environment, "lib/python3.13/site-packages");
+}
+
 test("a member of a uv workspace uses the root's uv.lock and .venv", async () => {
   await insideWorkspace();
   const found = await libraries();
@@ -1142,10 +1150,8 @@ test("any text in an environment's files gives libraries or a problem", async ()
 });
 
 test("a library's files open, inside the repository or not", async () => {
-  await rename(join(folder, ".venv"), join(fixture.root, "environment"));
-  await symlink("../environment", join(folder, ".venv"));
+  const site = await outsideEnvironment();
   const { read } = await opened(folder);
-  const site = join(fixture.root, "environment/lib/python3.13/site-packages");
   expect(await read(join(site, "blib/__init__.py"))).toMatchObject({
     ok: true,
     value: { kind: "text", text: "class Beta:\n    size: int = 1\n" },
@@ -1161,9 +1167,7 @@ test("a library's files open, inside the repository or not", async () => {
 });
 
 test("a RECORD that can't be read holds back no other library's files", async () => {
-  await rename(join(folder, ".venv"), join(fixture.root, "environment"));
-  await symlink("../environment", join(folder, ".venv"));
-  const site = join(fixture.root, "environment/lib/python3.13/site-packages");
+  const site = await outsideEnvironment();
   const record = join(site, "alib-1.2.0.dist-info/RECORD");
   await chmod(record, 0);
   const { read } = await opened(folder);
@@ -1182,9 +1186,7 @@ test("a RECORD that can't be read holds back no other library's files", async ()
 });
 
 test("a file beside a library's isn't opened", async () => {
-  await rename(join(folder, ".venv"), join(fixture.root, "environment"));
-  await symlink("../environment", join(folder, ".venv"));
-  const site = join(fixture.root, "environment/lib/python3.13/site-packages");
+  const site = await outsideEnvironment();
   await put(join(site, "unlisted.py"), "secret");
   const { read } = await opened(folder);
   for (const file of [join(site, "unlisted.py"), join(site, "alib"), site]) {
