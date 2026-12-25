@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Readable } from "node:stream";
+import { setTimeout as pause } from "node:timers/promises";
 import {
   AbstractMessageReader,
   type CancellationToken,
@@ -18,6 +19,7 @@ const LARGEST_HEADER_BYTES = 1_000;
 const HEADER_END = "\r\n\r\n";
 /** The protocol's code for an answer that a change of a file overtook. */
 const CONTENT_MODIFIED = -32801;
+const BEFORE_ASKING_AGAIN_MS = 50;
 const LENGTH = /^Content-Length: *([1-9]\d*)$/im;
 
 /** The library's own reader holds a message of any length, whole or not. */
@@ -133,21 +135,6 @@ export function connect(
       if (!isUnsent) throw error;
       return new Promise<never>(() => {});
     });
-  const untilCurrent = async (
-    method: string,
-    params: object,
-    token: CancellationToken,
-  ): Promise<unknown> => {
-    for (;;) {
-      try {
-        return await send(method, params, token);
-      } catch (error) {
-        const isOvertaken =
-          error instanceof ResponseError && error.code === CONTENT_MODIFIED;
-        if (!isOvertaken || token.isCancellationRequested) throw error;
-      }
-    }
-  };
   return {
     ask: async (method, params, limitMs) => {
       const cancel = new CancellationTokenSource();
@@ -155,7 +142,7 @@ export function connect(
         `${name} didn't answer ${method} within ${limit}. Try again; if it happens again, restart the app.`;
       try {
         return await answerWithin(limitMs, isSlow, () =>
-          untilCurrent(method, params, cancel.token),
+          untilCurrent(() => send(method, params, cancel.token), cancel.token),
         );
       } catch (error) {
         if (error instanceof ResponseError) {
@@ -181,4 +168,22 @@ export function connect(
     },
     close: () => connection.dispose(),
   };
+}
+
+/** Asks again, after a pause, while a change overtakes each answer. */
+async function untilCurrent(
+  ask: () => Promise<unknown>,
+  token: CancellationToken,
+): Promise<unknown> {
+  for (;;) {
+    try {
+      return await ask();
+    } catch (error) {
+      const isOvertaken =
+        error instanceof ResponseError && error.code === CONTENT_MODIFIED;
+      if (!isOvertaken) throw error;
+      await pause(BEFORE_ASKING_AGAIN_MS);
+      if (token.isCancellationRequested) throw error;
+    }
+  }
 }

@@ -787,11 +787,18 @@ describe("a file that a server reads from the app", () => {
 test("an answer that a change overtook is asked for again, in the time there is", async () => {
   const { pool } = await poolOf([{ ...works, overtaken: FIND, times: 3 }]);
   expect(await answerOf(pool, repository(), "python", find())).toEqual(found);
-  await pool.stopAll();
-  const always = await poolOf([{ ...works, overtaken: FIND, times: 1e9 }]);
-  expect(
-    await answerOf(always.pool, repository(), "python", find(300)),
-  ).toEqual(fails("didn't answer workspace/symbol within 0.3 s"));
+});
+
+test("a server that says so each time isn't asked all the time", async () => {
+  const always = { ...works, overtaken: FIND, times: 1e9 };
+  const { pool, server } = await poolOf([always]);
+  expect(await answerOf(pool, repository(), "python", find(300))).toEqual(
+    fails("didn't answer workspace/symbol within 0.3 s"),
+  );
+  const asked = (await server.received()).filter(
+    ({ method }) => method === FIND,
+  );
+  expect(asked.length).toBeLessThanOrEqual(300 / 50 + 1);
 });
 
 const TOLD = "workspace/didChangeWatchedFiles";
