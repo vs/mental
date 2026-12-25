@@ -35,6 +35,8 @@ import {
   fileOf,
   focusSource,
   lines,
+  scroller,
+  scrollToLine,
 } from "../support/source.ts";
 import { switchable, workspaceList } from "../support/workspace-list.ts";
 
@@ -230,6 +232,19 @@ test("a search by name goes to a symbol, and tells it from its namesakes", async
   await press("{ArrowDown}{Enter}");
   await expect.element(shownTab).toHaveAccessibleName("report.py");
   await expect.poll(cursorLine).toBe("line_9 = 9");
+});
+
+test("a search by name goes to a symbol at the top of the file that is shown", async () => {
+  const host = await showFiles(disk(), inTwo);
+  await row("report.py").click();
+  await clickInPlace("line_4 = 4");
+  await scrollToLine(120);
+  await press(SYMBOLS);
+  await userEvent.fill(field, "A");
+  tell(host, await searched(host, "A"), { results: [symbol("A", 1)] });
+  await options.click();
+  await expect.poll(cursorLine).toBe("line_1 = 1");
+  await expect.poll(() => scroller().scrollTop).toBe(0);
 });
 
 test("a search by name asks for no symbols before there is a letter", async () => {

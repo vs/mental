@@ -99,8 +99,9 @@ function TextView({
   const follow = useEffectEvent((to: Spot | undefined) => {
     if (!to || to === lastArrived.current) return;
     lastArrived.current = to;
-    editor.current?.moveTo(to, content);
+    // The focus takes a view at its top back to where it was scrolled before.
     editor.current?.focusFrom(holder.current as HTMLDivElement);
+    editor.current?.moveTo(to, content);
   });
   useLayoutEffect(() => follow(arrived), [arrived]);
   useLayoutEffect(() => editor.current?.show(content), [content]);
