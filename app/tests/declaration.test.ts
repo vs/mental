@@ -1,5 +1,7 @@
+import * as fs from "node:fs/promises";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { declarationsAt } from "../desktop/navigation/declaration.ts";
@@ -9,8 +11,11 @@ import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { type ServerPlan, standInServer } from "./support/servers.ts";
+import { silentFolders } from "./support/silent-folders.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
+
+vi.mock("node:fs/promises", { spy: true });
 
 const DEFINITION = "textDocument/definition";
 const SYMBOLS = "textDocument/documentSymbol";
@@ -34,11 +39,21 @@ const location = (path: string, line = 0, character = 6) => ({
   range: at(line, character),
 });
 
+interface Limits {
+  folderMs?: number;
+  diskMs?: number;
+  answerMs?: number;
+  matchMs?: number;
+}
+
 /** Asks from the use of `Client` in `svc-copy`, of a server with these plans. */
-async function openStandIn(plans: ServerPlan[], limits = {}) {
+async function openStandIn(
+  plans: ServerPlan[],
+  { folderMs = 5_000, ...limits }: Limits = {},
+) {
   const { root, shared, svcCopy } = fixture;
   const server = await standInServer(join(root, "server"), plans);
-  const store = new WorkspaceStore(join(root, "data"));
+  const store = new WorkspaceStore(join(root, "data"), folderMs);
   const { id: workspace } = await store.create("Tools");
   const { id: linked } = await store.link(workspace, shared);
   const { id: repository } = await store.link(workspace, svcCopy);
@@ -153,6 +168,24 @@ describe("a declaration that can't be opened beside others", () => {
   });
 });
 
+test("a jump that was given up starts no server", async () => {
+  const { ask, server, store } = await openStandIn(answers([]), {
+    diskMs: 300,
+  });
+  const isGivenUp = Promise.withResolvers<void>();
+  const around = store.repositoriesAround.bind(store);
+  vi.spyOn(store, "repositoriesAround").mockImplementation(async (each) => {
+    await isGivenUp.promise;
+    return around(each);
+  });
+  const inRepository = vi.spyOn(store, "withRepository");
+  await expect(ask()).rejects.toThrow("0.3 s");
+  isGivenUp.resolve();
+  await vi.waitFor(() => expect(inRepository).toHaveBeenCalledTimes(2));
+  await pause(500);
+  expect(await server.starts()).toEqual([]);
+});
+
 test("opens what the server names last, though it names another file each time", async () => {
   const { svcCopy } = fixture;
   const names = ["one.py", "two.py", "three.py", "four.py"];
@@ -191,6 +224,24 @@ describe("a copy that can't be matched in time or at all", () => {
       { ...own(repository, copy), problem: expect.stringContaining(why) },
     ]);
   });
+});
+
+test("a copy isn't looked for in a repository on a disk that doesn't answer", async () => {
+  const { ask, repository } = await openStandIn(answers([location(copy)]), {
+    folderMs: 500,
+  });
+  const never = new Promise<never>(() => {});
+  const silent = await silentFolders();
+  silent.set(fixture.shared, () => never);
+  const disk = await vi.importActual<typeof fs>("node:fs/promises");
+  vi.mocked(fs.open).mockImplementation((path, ...rest) =>
+    String(path).startsWith(fixture.shared) ? never : disk.open(path, ...rest),
+  );
+  onTestFinished(() => {
+    vi.mocked(fs.realpath).mockReset();
+    vi.mocked(fs.open).mockReset();
+  });
+  expect(await ask()).toEqual([own(repository, copy)]);
 });
 
 test("a definition that doesn't come is an error once the time is over", async () => {

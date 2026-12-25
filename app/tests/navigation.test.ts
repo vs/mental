@@ -34,6 +34,7 @@ import type { Found, Payload, Place, Reply, Result } from "../host/contract.ts";
 import { tools } from "../scripts/tools.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { standInServer } from "./support/servers.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -94,10 +95,14 @@ function handlersOf(store: WorkspaceStore) {
 }
 
 /** The app with these folders linked in one workspace, and trusted. */
-async function openApp(folders: string[], isTrusted = true) {
+async function openApp(
+  folders: string[],
+  isTrusted = true,
+  rustAnalyzer = RUST_ANALYZER,
+) {
   const data = join(fixture.root, "data");
   await mkdir(data, { recursive: true });
-  await new Settings(data).setRustAnalyzer(RUST_ANALYZER);
+  await new Settings(data).setRustAnalyzer(rustAnalyzer);
   const store = new WorkspaceStore(data);
   const { id: workspace } = await store.create("Tools");
   const ids = new Map<string, string>();
@@ -289,6 +294,7 @@ describe("a file the server hasn't open", () => {
         use: "from shared.late import late\nlate()\n",
       },
       { to: "shared", target: "src/shared/late.py", text: "def late(): ...\n" },
+      ["late\nlate()"],
     ],
     [
       "Rust",
@@ -298,10 +304,11 @@ describe("a file the server hasn't open", () => {
         use: "mod late;\nfn main() { late::late(); }\n",
       },
       { to: "tool", target: "src/late.rs", text: "pub fn late() {}\n" },
+      [],
     ],
   ] as const)(
     "in %s is known once it is added, and once it is deleted",
-    async (_, { from, path, use }, { to, target, text }) => {
+    async (_, { from, path, use }, { to, target, text }, left) => {
       const [user, holder] = [fixture[from], fixture[to]];
       await write(join(user, path), use);
       const app = await openApp([...new Set([user, holder, fixture.base])]);
@@ -317,10 +324,34 @@ describe("a file the server hasn't open", () => {
         timeout: 10_000,
       });
       await rm(file);
-      expect(await jump()).not.toMatchObject({
-        value: [{ place: { path: target } }],
-      });
+      const places = left.map((each) => app.at(user, path, each));
+      expect(await jump()).toEqual(
+        found(...(await Promise.all(places)).map(direct)),
+      );
     },
+  );
+});
+
+test("rust-analyzer is told of a change that the system reports", async () => {
+  const { root, tool } = fixture;
+  const server = await standInServer(join(root, "server"), [
+    {
+      statuses: [{ health: "ok", quiescent: true }],
+      answers: { "textDocument/definition": [] },
+    },
+  ]);
+  const app = await openApp([tool], true, server.program);
+  await app.ask("files.list", { repository: app.idOf(tool) });
+  expect(await app.jump(tool, "src/main.rs", "greet;")).toEqual(found());
+  reportChange(tool, "src/main.rs");
+  const { href } = pathToFileURL(join(tool, "src/main.rs"));
+  await vi.waitFor(async () =>
+    expect(await server.received()).toContainEqual(
+      expect.objectContaining({
+        method: "workspace/didChangeWatchedFiles",
+        params: { changes: [{ uri: href, type: 2 }] },
+      }),
+    ),
   );
 });
 
@@ -899,6 +930,36 @@ describe("a jump into a registry crate", () => {
     expect(await runs()).toBe(2);
     await letGo();
     await again;
+  });
+});
+
+describe("the linked source of an installed copy", () => {
+  test("is found by name if the folder the installer names isn't linked", async () => {
+    const { root, shared, svcCopy } = fixture;
+    const unlinked = join(root, "unlinked");
+    await cp(shared, unlinked, { recursive: true });
+    await writeFile(
+      join(svcCopy, PACKAGES, "shared-1.0.0.dist-info/direct_url.json"),
+      JSON.stringify({ url: pathToFileURL(unlinked).href, dir_info: {} }),
+    );
+    const app = await openApp([shared, svcCopy]);
+    expect(await app.jump(svcCopy, "main.py", "Client()")).toMatchObject({
+      value: [{ matchedByName: true, place: { repository: app.idOf(shared) } }],
+    });
+  });
+
+  test("is in `src` before a folder of the same name beside it", async () => {
+    const { shared } = fixture;
+    const beside = join(shared, "shared/client.py");
+    const { jump, inCopy, inLinked } = await copied(
+      METHOD,
+      METHOD,
+      USES_METHOD,
+    );
+    await write(beside, METHOD);
+    expect(await jump("fetch()")).toEqual(
+      found(matched(await inLinked("fetch"), await inCopy("fetch"))),
+    );
   });
 });
 
