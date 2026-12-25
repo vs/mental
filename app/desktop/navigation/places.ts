@@ -96,7 +96,7 @@ function pathOf(uri: string): string {
   if (path !== undefined) return path;
   throw new Failure({
     category: "unavailable",
-    message: `The declaration is at ${uri.slice(0, 200)}, which isn't a file on this computer, so the app can't open it.`,
+    message: `The declaration is at ${uri.slice(0, 200)}, which isn't a file on this computer, so the app can't open it. Search by its name to see where else it is declared.`,
   });
 }
 

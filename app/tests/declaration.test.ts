@@ -122,7 +122,11 @@ describe("a server's answer", () => {
   });
 
   test.each([
-    ["isn't a file's", () => "untitled:one", "untitled:one"],
+    [
+      "isn't a file's",
+      () => "untitled:one",
+      "The declaration is at untitled:one, which isn't a file on this computer, so the app can't open it. Search by its name to see where else it is declared.",
+    ],
     [
       "is a file's on another computer",
       () => "file://there/a.py",
