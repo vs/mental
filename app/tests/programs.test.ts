@@ -41,7 +41,7 @@ beforeEach(async () => {
   onTestFinished(() => rm(folder, { recursive: true }));
 });
 
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -107,7 +107,7 @@ test("a program that writes more than its limit is ended", async () => {
   for (const bytes of [999, 1_000]) {
     expect((await write(bytes)).stdout).toHaveLength(bytes - 1);
   }
-  after = "sleep 60 & echo $! >> pids; wait";
+  after = "sleep 60";
   await expect(write(1_001)).rejects.toMatchObject({
     category: "unavailable",
     message: `/bin/sh wrote more than 0.001 MB in ${folder}, so the app ended it. Try again; if it happens again, run it there in a terminal to see why.`,

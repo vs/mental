@@ -32,8 +32,13 @@ beforeEach(async () => {
     resolve: { nodes: [] },
   };
   await standIn(join(bin, "cargo"), `echo '${JSON.stringify(metadata)}'`);
-  vi.stubEnv("SHELL", "/usr/bin/false");
-  vi.stubEnv("PATH", `${bin}:/usr/bin:/bin`);
+  const path = `${bin}:/usr/bin:/bin`;
+  // A shell that gives no PATH leaves the user's own programs in reach.
+  const shell = await standIn(
+    join(fixture.root, "shell"),
+    `printf '\\0PATH=%s\\0' '${path}'`,
+  );
+  vi.stubEnv("SHELL", shell);
   vi.stubEnv("HOME", fixture.root);
   vi.resetModules();
 });

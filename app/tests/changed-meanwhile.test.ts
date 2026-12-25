@@ -90,6 +90,11 @@ async function marks(): Promise<string[]> {
   return text.split("\n").filter((mark) => mark !== "");
 }
 
+/** Those the shell isn't among, which only the first test to need it asks. */
+async function marksOfTools(): Promise<string[]> {
+  return (await marks()).filter((mark) => !mark.startsWith("shell "));
+}
+
 /** Keeps a program from ending, and gives what lets it. */
 async function hold(name: string): Promise<() => Promise<void>> {
   const held = join(programs, `held-${name}`);
@@ -241,11 +246,13 @@ test.each([
     const { ask, repository } = app;
     const release = await hold("cargo");
     const libraries = ask("libraries.list", { repository });
-    await expect.poll(marks, STARTING).toEqual([`cargo ${fixture.tool}`]);
+    await expect
+      .poll(marksOfTools, STARTING)
+      .toEqual([`cargo ${fixture.tool}`]);
     await app[change]();
     await release();
     expect(await libraries).toMatchObject({ ok: true });
-    expect(await marks()).toEqual([`cargo ${fixture.tool}`]);
+    expect(await marksOfTools()).toEqual([`cargo ${fixture.tool}`]);
   },
 );
 
