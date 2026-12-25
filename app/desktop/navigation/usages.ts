@@ -274,9 +274,10 @@ export class RepositorySearch {
     { file: asked, isByName, declared }: Question,
     limitMs: number,
   ): Promise<{ file: OpenedFile; position: Position }> {
-    if (!isByName) return declared;
+    if (asked.path === declared.file.path) return declared;
     const { language } = this.#plan;
     const file = await fileAt(asked, language, this.#surroundings);
+    if (!isByName) return { file, position: declared.position };
     const { document } = declared.file;
     const path = namePath(
       await symbolsOf(server, declared.file, limitMs),

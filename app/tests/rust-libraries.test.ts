@@ -628,6 +628,7 @@ test("only a crate that Cargo keeps is a copy, named as its package", async () =
   await libraries();
   const copyOf = (path: string) => rustCopy(stayingLinked(repository), path);
   expect(copyOf(join(registry("rand-1"), "src/lib.rs"))).toEqual({
+    version: "1.0.0",
     name: "rand",
     file: "src/lib.rs",
     localPath: null,

@@ -1,8 +1,10 @@
 import { isAbsolute, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Language, Link, Result } from "../../host/contract.ts";
 import { isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { pythonCopy, pythonInstalled } from "../libraries/python.ts";
+import type { InstalledFile } from "../libraries/reading.ts";
 import { type RustFile, rustInstalled, rustSource } from "../libraries/rust.ts";
 import { dependentsOf } from "../links.ts";
 import { lastLinksOf, packagesOf } from "../repository-links.ts";
@@ -10,14 +12,14 @@ import { stubsIn } from "../servers/launch.ts";
 import { type LinkedRepository, requireTrust } from "../trust.ts";
 import { requirePresent } from "../workspaces.ts";
 import { namesOf } from "./copies.ts";
-import type { OpenedFile, Surroundings } from "./places.ts";
+import { type OpenedFile, openedAt, type Surroundings } from "./places.ts";
 import type { Copy, WorkspaceFacts } from "./plan-usages.ts";
 
 /** Why usages can be missing. */
 type Problems = Result<"usages.find">["problems"];
 
-/** The paths that a repository has the declaring file at. */
-type Lookup = (repository: LinkedRepository) => Promise<string[]>;
+/** Where a repository has the declaring file installed, once for each version. */
+type Lookup = (repository: LinkedRepository) => Promise<Copy[]>;
 
 /**
  * What says which repositories can use a name of this file, and why some of them
@@ -25,52 +27,79 @@ type Lookup = (repository: LinkedRepository) => Promise<string[]>;
  */
 export async function factsAbout(
   declaring: OpenedFile,
-  { repository, around, caches }: Surroundings,
+  surroundings: Surroundings,
 ): Promise<{ facts: WorkspaceFacts; problems: Problems }> {
-  const { path } = declaring;
-  const { language } = declaring.document;
+  const { path, document } = declaring;
+  const { language } = document;
+  const { around } = surroundings;
   const refused = around.flatMap((each) => {
     const refusal = refusalOf(each, language);
     return refusal ? [problemOf(each, refusal)] : [];
   });
-  const speaking = around.filter(
-    ({ id, languages }) =>
-      languages.includes(language) &&
-      !refused.some(({ repository }) => repository === id),
+  const refusedIds = idsOf(refused);
+  const able = around.filter(
+    ({ id, languages }) => languages.includes(language) && !refusedIds.has(id),
   );
+  const asked = { ...surroundings, able, refused };
+  return isAbsolute(path)
+    ? factsOfLibrary(declaring, asked)
+    : factsOfLinked(declaring, asked);
+}
 
-  const isLibrary = isAbsolute(path);
-  const last = isLibrary
-    ? { found: [], problems: [] }
-    : await lastLinksOf(speaking, language);
-  const lookup = isLibrary
-    ? await libraryLookup(repository, path, language, caches)
-    : await packageLookup(repository, declaring, language);
-  const dependents = dependentsOf(last.found, repository.id);
-  const having = isLibrary
-    ? speaking.filter(({ id }) => id !== repository.id)
-    : speaking.filter(({ id }) => dependents.includes(id));
-  const { installed, problems } = await copiesIn(having, lookup, path);
-  if (isLibrary) installed.set(repository.id, [{ path, isSame: true }]);
+interface Asked extends Surroundings {
+  /** Those of the language that can be asked. */
+  able: LinkedRepository[];
+  refused: Problems;
+}
+
+async function factsOfLibrary(
+  declaring: OpenedFile,
+  { able, refused, ...surroundings }: Asked,
+): ReturnType<typeof factsAbout> {
+  const { id } = surroundings.repository;
+  const { installed, problems } = await copiesIn(
+    able.filter((each) => each.id !== id),
+    await libraryLookup(declaring, surroundings),
+  );
+  installed.set(id, [{ path: declaring.path, isSame: true }]);
   const refusals = [...refused, ...problems];
-  const unsearched = new Set(refusals.map((each) => each.repository));
-  const links = [...last.found, ...overlapping(repository, speaking)];
-  const searched = new Set([
-    repository.id,
-    ...dependentsOf(links, repository.id),
-  ]);
+  return {
+    facts: { links: [], installed, unsearched: idsOf(refusals) },
+    problems: refusals,
+  };
+}
+
+async function factsOfLinked(
+  declaring: OpenedFile,
+  { repository, able, refused }: Asked,
+): ReturnType<typeof factsAbout> {
+  const { id } = repository;
+  const { language } = declaring.document;
+  const last = await lastLinksOf(able, language);
+  const dependents = dependentsOf(last.found, id);
+  const { installed, problems } = await copiesIn(
+    able.filter((each) => dependents.includes(each.id)),
+    await packageLookup(repository, declaring, language),
+  );
+  const refusals = [...refused, ...problems];
+  const unsearched = idsOf(refusals);
+  const links = [...last.found, ...overlapping(repository, able)];
+  const searched = new Set([id, ...dependentsOf(links, id)]);
   return {
     facts: { links, installed, unsearched },
     problems: [
       ...refusals,
       ...last.problems.filter(
         (each) =>
-          each.repository === repository.id ||
+          each.repository === id ||
           !(searched.has(each.repository) || unsearched.has(each.repository)),
       ),
     ],
   };
 }
+
+const idsOf = (problems: Problems) =>
+  new Set(problems.map(({ repository }) => repository));
 
 const problemOf = (
   { id }: LinkedRepository,
@@ -78,23 +107,14 @@ const problemOf = (
 ): Problems[number] => ({ repository: id, message, command });
 
 /** Where each has the file, and why some don't say. */
-async function copiesIn(
-  repositories: LinkedRepository[],
-  lookup: Lookup,
-  path: string,
-) {
+async function copiesIn(repositories: LinkedRepository[], lookup: Lookup) {
   const installed = new Map<string, Copy[]>();
   const problems: Problems = [];
   await Promise.all(
     repositories.map(async (each) => {
-      const paths = await lookup(each).catch(asFailure);
-      if (paths instanceof Failure) problems.push(problemOf(each, paths));
-      else {
-        installed.set(
-          each.id,
-          paths.map((at) => ({ path: at, isSame: at === path })),
-        );
-      }
+      const copies = await lookup(each).catch(asFailure);
+      if (copies instanceof Failure) problems.push(problemOf(each, copies));
+      else installed.set(each.id, copies);
     }),
   );
   return { installed, problems };
@@ -145,28 +165,66 @@ async function packageLookup(
   const inPackage = relative(holder.path, file);
   if (language === "rust") {
     const wanted = { name, standard: false, local: false, file: inPackage };
-    return (each) => rustInstalled(each, wanted);
+    return async (each) => byName(await rustInstalled(each, wanted));
   }
   const files = namesOf(inPackage.replace(/^src\//, ""));
-  return (each) => pythonInstalled(each, { name, files });
+  return async (each) => byName(await pythonInstalled(each, { name, files }));
 }
+
+const byName = (installed: InstalledFile[]): Copy[] =>
+  installed.map(({ path }) => ({ path, isSame: false }));
 
 /** Where a repository has a library's file, whatever version it uses. */
 async function libraryLookup(
-  repository: LinkedRepository,
-  path: string,
-  language: Language,
-  caches: string,
+  declaring: OpenedFile,
+  surroundings: Surroundings,
 ): Promise<Lookup> {
-  if (language === "rust") {
+  const { path, document } = declaring;
+  const { version, find } = await libraryOf(declaring, surroundings);
+  /** One of the same version can still have been edited where it is installed. */
+  const isSame = async (repository: LinkedRepository, found: InstalledFile) => {
+    if (found.path === path) return true;
+    if (found.version !== version) return false;
+    const file = await openedAt(
+      pathToFileURL(found.path).href,
+      document.language,
+      { ...surroundings, repository },
+    );
+    return !(file instanceof Failure) && file.document.text === document.text;
+  };
+  return async (repository) =>
+    Promise.all(
+      (await find(repository)).map(async (found) => ({
+        path: found.path,
+        isSame: await isSame(repository, found),
+      })),
+    );
+}
+
+/** The version of the library that has a file, and who else has the file. */
+async function libraryOf(
+  { path, document }: OpenedFile,
+  { repository, caches }: Surroundings,
+): Promise<{
+  version: string;
+  find: (repository: LinkedRepository) => Promise<InstalledFile[]>;
+}> {
+  if (document.language === "rust") {
     const wanted = rustSource(repository, path) as RustFile;
-    return (each) => rustInstalled(each, wanted);
+    return {
+      version: wanted.version,
+      find: (each) => rustInstalled(each, wanted),
+    };
   }
-  if (isInside(stubsIn(caches), path)) return async () => [path];
+  if (isInside(stubsIn(caches), path)) {
+    const version = "ty's own";
+    return { version, find: async () => [{ path, version }] };
+  }
   const copy = await pythonCopy(repository, path);
   if (copy) {
-    const { name, file } = copy;
-    return (each) => pythonInstalled(each, { name, files: namesOf(file) });
+    const { name, version } = copy;
+    const files = namesOf(copy.file);
+    return { version, find: (each) => pythonInstalled(each, { name, files }) };
   }
   throw new Failure({
     category: "validation",

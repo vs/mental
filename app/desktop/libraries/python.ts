@@ -22,6 +22,7 @@ import {
   canonicalPath,
   filesIn,
   type InstalledCopy,
+  type InstalledFile,
   jsonText,
   type LanguageLibraries,
   type LanguagePackages,
@@ -339,19 +340,20 @@ export async function pythonCopy(
   const localPath = from.localPath ?? localPaths.get(name);
   return {
     name,
+    version: versionIn(info),
     file,
     localPath: localPath === undefined ? null : await standing(localPath),
   };
 }
 
 /**
- * The first of these files that an installed package of the name has, in none
- * or one path. Without an environment it throws how to make one.
+ * The first of these files that an installed package of the name has, if one
+ * has any. Without an environment it throws how to make one.
  */
 export async function pythonInstalled(
   { path: repository }: Repository,
   { name, files }: { name: string; files: string[] },
-): Promise<string[]> {
+): Promise<InstalledFile[]> {
   const reader = new Reader();
   const { root, environment } = await pythonProject(repository, reader);
   if (!environment) {
@@ -363,7 +365,9 @@ export async function pythonInstalled(
     const path = join(sitePackages, file);
     if (!(await canonicalPath(path))) continue;
     const info = await infoOf(file, sitePackages, reader);
-    if (info && normalized(nameIn(info)) === name) return [path];
+    if (info && normalized(nameIn(info)) === name) {
+      return [{ path, version: versionIn(info) }];
+    }
   }
   return [];
 }
@@ -413,10 +417,13 @@ async function infosIn(sitePackages: string): Promise<string[]> {
   return names.filter((name) => name.endsWith(INFO)).sort();
 }
 
-/** The package's name in that of the folder which describes it. */
+/** The package's name, then its version, in that of the folder describing it. */
 function nameIn(info: string): string {
   return info.replace(/-.*/s, "");
 }
+
+const versionIn = (info: string) =>
+  basename(info, INFO).slice(nameIn(info).length + 1);
 
 async function installedFrom(
   info: string,

@@ -1516,6 +1516,7 @@ test("an installed file is a copy of its package's, and any other of nothing", a
     pythonCopy(repositoryAt(folder), join(folder, path));
   expect(await copyOf(`${PACKAGES}/one/tool.py`)).toEqual({
     name: "one-tool",
+    version: "1.0.0",
     file: "one/tool.py",
     localPath: null,
   });

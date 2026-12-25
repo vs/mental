@@ -12,6 +12,7 @@ import {
   canonicalPath,
   filesIn,
   type InstalledCopy,
+  type InstalledFile,
   jsonText,
   type LanguageLibraries,
   type LanguagePackages,
@@ -146,11 +147,13 @@ export function rustCopy(
 ): InstalledCopy | null {
   const found = rustSource(repository, path);
   if (!found || found.standard || found.local) return null;
-  return { name: found.name, file: found.file, localPath: null };
+  const { name, version, file } = found;
+  return { name, version, file, localPath: null };
 }
 
 /** A file of a library, by the library and the file's path in its folder. */
-export interface RustFile extends Pick<Source, "name" | "standard" | "local"> {
+export interface RustFile
+  extends Pick<Source, "name" | "version" | "standard" | "local"> {
   file: string;
 }
 
@@ -163,27 +166,29 @@ export function rustSource(
     .get(keyOf(repository))
     ?.find(({ root }) => isInside(root, path));
   if (!holder) return null;
-  const { name, standard, local, root } = holder;
-  return { name, standard, local, file: relative(root, path) };
+  const { name, version, standard, local, root } = holder;
+  return { name, version, standard, local, file: relative(root, path) };
 }
 
 /** The same file in each version of the library that the repository uses. */
 export async function rustInstalled(
   repository: LinkedRepository,
-  { name, standard, local, file }: RustFile,
-): Promise<string[]> {
+  { name, standard, local, file }: Omit<RustFile, "version">,
+): Promise<InstalledFile[]> {
   const { sources, problems } = await sourcesOf(repository);
   const [first] = problems;
   if (standard && first) {
     const { message, command } = first;
     throw new Failure({ category: "not-found", message }, command);
   }
-  const paths = sources
+  const found = sources
     .filter((each) => each.standard === standard && each.local === local)
     .filter((each) => standard || each.name === name)
-    .map(({ root }) => join(root, file));
-  const found = await Promise.all(paths.map(canonicalPath));
-  return found.filter((path) => path !== undefined);
+    .map(async ({ root, version }) => {
+      const path = await canonicalPath(join(root, file));
+      return path === undefined ? [] : [{ path, version }];
+    });
+  return (await Promise.all(found)).flat();
 }
 
 function keyOf({ id, path }: LinkedRepository): string {

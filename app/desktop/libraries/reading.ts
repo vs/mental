@@ -27,10 +27,19 @@ export interface LocalPackage {
   needs: { name: string; path: string | null }[];
 }
 
+/** A library's file where one repository has it installed. */
+export interface InstalledFile {
+  /** Absolute. */
+  path: string;
+  /** The library's. */
+  version: string;
+}
+
 /** What an installed file is a copy of, as far as the installer says. */
 export interface InstalledCopy {
   /** The package's, as in `LocalPackage`. */
   name: string;
+  version: string;
   /** The file's path in the folder that the package was installed into. */
   file: string;
   /** The folder it was installed from, if it was from one. */

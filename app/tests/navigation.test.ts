@@ -414,28 +414,43 @@ test("usages of one language are asked for of its server alone", async () => {
   expect(inRust).toMatchObject({ searching: ["base", "tool"], problems: [] });
 });
 
-test("usages of a library's name are in each repository that has the library", async () => {
-  const { shared, svcLive, svcCopy } = fixture;
-  for (const name of ["alib", "alib-1.2.0.dist-info"]) {
-    await cp(join(svcLive, PACKAGES, name), join(svcCopy, PACKAGES, name), {
+test.each<[string, string, (copy: string) => Promise<unknown>, string]>([
+  ["the same version", "1.2.0", async () => {}, ""],
+  [
+    "an edited copy",
+    "1.2.0",
+    async (copy) =>
+      writeFile(copy, `# Newer.\n${await readFile(copy, "utf8")}`),
+    " (matched by name)",
+  ],
+  ["another version", "1.3.0", async () => {}, " (matched by name)"],
+])(
+  "usages of a library's name are in each repository that has %s",
+  async (_, version, change, how) => {
+    const { shared, svcLive, svcCopy } = fixture;
+    await cp(join(svcLive, PACKAGES, "alib"), join(svcCopy, PACKAGES, "alib"), {
       recursive: true,
     });
-  }
-  const copy = join(svcCopy, PACKAGES, "alib/__init__.py");
-  await writeFile(copy, `# Newer.\n${await readFile(copy, "utf8")}`);
-  await write(join(svcCopy, "alpha.py"), "from alib import Alpha\nAlpha()\n");
-  const app = await openApp([shared, svcLive, svcCopy]);
-  const result = await app.usages(svcLive, "main.py", "Alpha()");
-  assert(result.ok);
-  expect(result.usages.toSorted()).toEqual([
-    "svc-copy alpha.py:0:17 from alib import [Alpha] (matched by name)",
-    "svc-copy alpha.py:1:0 [Alpha]() (matched by name)",
-    expect.stringMatching(
-      /^svc-live main\.py:\d+:\d+ from alib import \[Alpha\]/,
-    ),
-    expect.stringMatching(/^svc-live main\.py:\d+:\d+ .*\[Alpha\]\(\)/),
-  ]);
-});
+    await cp(
+      join(svcLive, PACKAGES, "alib-1.2.0.dist-info"),
+      join(svcCopy, PACKAGES, `alib-${version}.dist-info`),
+      { recursive: true },
+    );
+    await change(join(svcCopy, PACKAGES, "alib/__init__.py"));
+    await write(join(svcCopy, "alpha.py"), "from alib import Alpha\nAlpha()\n");
+    const app = await openApp([shared, svcLive, svcCopy]);
+    const result = await app.usages(svcLive, "main.py", "Alpha()");
+    assert(result.ok);
+    expect(result.usages.toSorted()).toEqual([
+      `svc-copy alpha.py:0:17 from alib import [Alpha]${how}`,
+      `svc-copy alpha.py:1:0 [Alpha]()${how}`,
+      expect.stringMatching(
+        /^svc-live main\.py:\d+:\d+ from alib import \[Alpha\]/,
+      ),
+      expect.stringMatching(/^svc-live main\.py:\d+:\d+ .*\[Alpha\]\(\)/),
+    ]);
+  },
+);
 
 test("usages of what Cargo installs are in each repository that uses it", async () => {
   const { root, tool } = fixture;
