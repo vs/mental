@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Electron from "electron";
@@ -169,13 +169,15 @@ test("the built app runs its own ty for an open file, and ends it", async () => 
 
 /** The process ids of the `ty` servers that the app has started. */
 function serversOf(app: ElectronApplication): string[] {
-  const args = ["-A", "-o", "pid=,ppid=,command="];
-  return execFileSync("ps", args, { encoding: "utf8", timeout: 10_000 })
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/))
-    .filter(([, parent]) => parent === String(app.process().pid))
-    .filter((words) => words.join(" ").endsWith("/ty server"))
-    .map(([pid = ""]) => pid);
+  const args = ["-P", String(app.process().pid), "-f", "/ty server$"];
+  const { stdout, status, error } = spawnSync("pgrep", args, {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  if (error) throw error;
+  // It exits with 1 when there are none.
+  expect([0, 1]).toContain(status);
+  return stdout.split("\n").filter((line) => line !== "");
 }
 
 test("Manage Workspaces is a second window", async () => {

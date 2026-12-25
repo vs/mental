@@ -1,6 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import { defineConfig } from "vitest/config";
+import { REAL_SYSTEM_MS } from "./tests/support/limits.ts";
 
 export default defineConfig({
   test: {
@@ -11,6 +12,7 @@ export default defineConfig({
           environment: "node",
           include: ["tests/*.test.ts"],
           globalSetup: "tests/support/build.ts",
+          hookTimeout: REAL_SYSTEM_MS,
         },
       },
       {
