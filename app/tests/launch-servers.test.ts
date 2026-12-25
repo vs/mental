@@ -169,7 +169,9 @@ test("a server that is ended before it starts never does", async () => {
 
   const { launchTy } = await import("../desktop/servers/launch.ts");
   const python = linkedAt(fixture.shared);
-  await expect(launchTy(program, python, over.signal)).rejects.toBe(reason);
+  await expect(launchTy(program, bin, python, over.signal)).rejects.toBe(
+    reason,
+  );
   expect(await readFile(`${program}-ran`, "utf8")).toBe("--version\n");
 });
 

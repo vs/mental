@@ -22,3 +22,6 @@ export async function answerWithin<T>(
     request.abort();
   }
 }
+
+export const diskIsSlow = (limit: string) =>
+  `Reading the disk took longer than ${limit}. A network volume or a disk may not answer: connect it again or eject it, then try again.`;

@@ -2,7 +2,9 @@ import { pathToFileURL } from "node:url";
 import { Failure } from "../failure.ts";
 import { cargoMessage } from "../libraries/cargo-message.ts";
 import { answerWithin } from "../limit.ts";
+import { type FileChange, gone } from "./changes.ts";
 import { type Connection, connect } from "./connection.ts";
+import { type Document, Documents } from "./documents.ts";
 import { Crash, Gone } from "./failures.ts";
 import type { Launched } from "./launch.ts";
 import {
@@ -21,6 +23,15 @@ export interface ServerLimits {
   largestBytes: number;
 }
 
+/** What can be said to a server until `converse` settles. */
+export interface Conversation {
+  /** Throws a `Gone` if the server ends before it has answered. */
+  ask<T>(question: Question<T>): Promise<T>;
+  /** Has the server read this file from the app. */
+  open(document: Document): void;
+  tellGone(path: string): void;
+}
+
 /** One run of a language server, from what its start needs to its end. */
 export class Server {
   /** Rejects with what `onOver` is told if it ends before it is ready. */
@@ -35,6 +46,7 @@ export class Server {
   readonly #gone = Promise.withResolvers<never>();
   #launched: Launched | undefined;
   #connection: Connection | undefined;
+  #documents: Documents | undefined;
   #said = "";
 
   /** `onOver` is told first, so what waits for this server finds the next. */
@@ -69,11 +81,46 @@ export class Server {
     );
   }
 
-  /** Throws a `Gone` if it ends before it has answered. */
-  async ask<T>(question: Question<T>): Promise<T> {
+  /** Calls `talk` once the server is ready, and closes what it opened. */
+  async converse<T>(
+    talk: (conversation: Conversation) => Promise<T>,
+  ): Promise<T> {
     await this.ready;
-    const { method, params, answer, limitMs } = question;
     const connection = this.#connection as Connection;
+    const documents = this.#documents as Documents;
+    const closes: (() => void)[] = [];
+    let isOver = false;
+    const requireGoing = () => {
+      if (isOver) throw new Error(`The talk with ${this.#name} is over.`);
+    };
+    try {
+      return await talk({
+        ask: async (question) => {
+          requireGoing();
+          return this.#ask(connection, question);
+        },
+        open: (document) => {
+          requireGoing();
+          closes.push(documents.open(document));
+        },
+        tellGone: (path) => tellChanges(connection, [gone(path)]),
+      });
+    } finally {
+      isOver = true;
+      for (const close of closes) close();
+    }
+  }
+
+  /** One that isn't ready yet may have read the files already. */
+  async tellChanges(changes: FileChange[]): Promise<void> {
+    await this.ready;
+    tellChanges(this.#connection as Connection, changes);
+  }
+
+  async #ask<T>(
+    connection: Connection,
+    { method, params, answer, limitMs }: Question<T>,
+  ): Promise<T> {
     const given = await Promise.race([
       this.#gone.promise,
       connection.ask(method, params, limitMs),
@@ -103,6 +150,7 @@ export class Server {
       (what) => this.#crash(`${what}, so the app ended it`),
     );
     this.#connection = connection;
+    this.#documents = new Documents(connection.tell);
     await Promise.all([
       launched.loads && this.#untilLoaded(connection, root),
       this.#initialize(connection, launched),
@@ -167,6 +215,10 @@ export class Server {
     this.#gone.reject(failure);
     this.#connection?.close();
   }
+}
+
+function tellChanges({ tell }: Connection, changes: FileChange[]): void {
+  tell("workspace/didChangeWatchedFiles", { changes });
 }
 
 function asReason(name: string, error: unknown): Failure {

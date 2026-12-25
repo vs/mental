@@ -31,7 +31,7 @@ import type { Payload, ServerState, ServerStatus } from "../host/contract.ts";
 import { tools } from "../scripts/tools.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
-import { linkedAt, standInServer } from "./support/servers.ts";
+import { answerOf, linkedAt, standInServer } from "./support/servers.ts";
 import { expectEnded, standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
@@ -167,7 +167,12 @@ function realServers() {
   const pool = new ServerPool(
     {
       python: (repository, signal) =>
-        launchTy(toolPath("ty"), repository, signal),
+        launchTy(
+          toolPath("ty"),
+          join(fixture.root, "caches"),
+          repository,
+          signal,
+        ),
       rust: (repository, signal) =>
         launchRustAnalyzer(rustAnalyzer, repository, 10_000, signal),
     },
@@ -182,7 +187,12 @@ function realServers() {
 /** What rust-analyzer answers in a trusted repository, and its problem. */
 async function askServer(repository: string) {
   const { pool, problem } = realServers();
-  const reply = await pool.ask(linkedAt(repository, true), "rust", greeting);
+  const reply = await answerOf(
+    pool,
+    linkedAt(repository, true),
+    "rust",
+    greeting,
+  );
   const answered = { reply, problem: problem() };
   await pool.stopAll();
   return answered;
@@ -310,7 +320,9 @@ test("ty runs nothing of a repository that isn't trusted", async () => {
   );
   const before = await everyFile(svcLive);
   const { pool } = realServers();
-  expect(await pool.ask(linkedAt(svcLive), "python", symbols)).toMatchObject({
+  expect(
+    await answerOf(pool, linkedAt(svcLive), "python", symbols),
+  ).toMatchObject({
     ok: true,
   });
   await pool.stopAll();
@@ -357,7 +369,7 @@ test("ty finds what a member of a uv workspace uses, whatever environment is act
     await writeFile(main, "from alib import Alpha\n");
     const linkedMember = { ...linkedAt(member), id: name };
     expect(
-      await pool.ask(linkedMember, "python", {
+      await answerOf(pool, linkedMember, "python", {
         method: "textDocument/definition",
         params: {
           textDocument: { uri: pathToFileURL(main).href },
@@ -404,19 +416,19 @@ async function endsTwice(live: LinkedRepository) {
   const told = teller();
   const launchers = {
     python: (repository: LinkedRepository, signal: AbortSignal) =>
-      launchTy(ty.program, repository, signal),
+      launchTy(ty.program, join(fixture.root, "caches"), repository, signal),
     rust: () => Promise.reject(new Error("No Rust here.")),
   };
   const pool = new ServerPool(launchers, told.tell);
   onTestFinished(() => pool.stopAll());
-  expect(await pool.ask(live, "python", symbols)).toEqual({
+  expect(await answerOf(pool, live, "python", symbols)).toEqual({
     ok: true,
     value: ["found"],
   });
   expect(await ty.starts()).toHaveLength(2);
 
   await pool.restart(live, "python");
-  expect(await pool.ask(live, "python", symbols)).toMatchObject({
+  expect(await answerOf(pool, live, "python", symbols)).toMatchObject({
     ok: false,
     error: { message: expect.stringContaining("ty ended by itself") },
   });
@@ -473,7 +485,9 @@ test("F12 survives servers", async () => {
   const pool = await endsTwice(live);
   await opens(python, "main.py");
   await pool.restart(live, "python");
-  expect(await pool.ask(live, "python", symbols)).toMatchObject({ ok: true });
+  expect(await answerOf(pool, live, "python", symbols)).toMatchObject({
+    ok: true,
+  });
 
   await pick(join(root, "none"));
   await request("servers.keep", {

@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { pythonRoot } from "../libraries/python-project.ts";
 import { cargoMessage } from "../libraries/cargo-message.ts";
 import { Reader } from "../libraries/reading.ts";
@@ -20,12 +21,26 @@ export interface Launched extends LastingProgram {
   loads: boolean;
 }
 
+/** Without it, a server lists symbols without what is around them. */
+const SHOWS_TREES = {
+  textDocument: {
+    documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+  },
+};
+
+/** Where ty puts its own stubs, in the folder for caches that it is given. */
+export function stubsIn(caches: string): string {
+  return join(caches, "ty/vendored");
+}
+
 /**
- * ty only reads, so it starts in any repository. It starts nothing once the
- * signal is aborted.
+ * ty only reads the repository, so it starts in any. It starts nothing once the
+ * signal is aborted. In `caches` it writes the stubs that it answers with,
+ * which would go to the user's home folder otherwise.
  */
 export async function launchTy(
   program: string,
+  caches: string,
   repository: LinkedRepository,
   signal: AbortSignal,
 ): Promise<Launched> {
@@ -39,14 +54,15 @@ export async function launchTy(
       // Each would count for more than the repository's own `.venv`.
       VIRTUAL_ENV: undefined,
       CONDA_PREFIX: undefined,
+      XDG_CACHE_HOME: caches,
     },
   });
   return {
     ...started,
     root,
     // Without it, a setting or a variable can have ty run uv.
-    initializationOptions: { untrustedWorkspace: true },
-    capabilities: {},
+    initializationOptions: { untrustedWorkspace: true, diagnosticMode: "off" },
+    capabilities: SHOWS_TREES,
     loads: false,
   };
 }
@@ -83,8 +99,11 @@ export async function launchRustAnalyzer(
   return {
     ...(await starting),
     root,
-    initializationOptions: RUNS_NO_CODE,
-    capabilities: { experimental: { serverStatusNotification: true } },
+    initializationOptions: { ...RUNS_NO_CODE, diagnostics: { enable: false } },
+    capabilities: {
+      ...SHOWS_TREES,
+      experimental: { serverStatusNotification: true },
+    },
     loads: true,
   };
 }

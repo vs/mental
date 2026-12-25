@@ -1,17 +1,24 @@
-import { setTimeout as pause } from "node:timers/promises";
-import { join } from "node:path";
+import { chmod, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { PassThrough, Writable } from "node:stream";
+import { setTimeout as pause } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { z } from "zod";
-import type { Payload, ServerState } from "../host/contract.ts";
 import { connect } from "../desktop/servers/connection.ts";
 import { type Launched, launchTy } from "../desktop/servers/launch.ts";
 import type { Question } from "../desktop/servers/messages.ts";
 import { ServerPool } from "../desktop/servers/pool.ts";
 import type { LinkedRepository } from "../desktop/trust.ts";
+import type { Payload, ServerState } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
-import { linkedAt, type ServerPlan, standInServer } from "./support/servers.ts";
+import {
+  answerOf,
+  linkedAt,
+  type ServerPlan,
+  standInServer,
+} from "./support/servers.ts";
 import { expectEnded } from "./support/stand-in.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -62,7 +69,11 @@ async function poolOf(
   const server = await standInServer(join(fixture.root, "server"), plans);
   const told: Payload<"servers.changed">[] = [];
   const start = (linked: LinkedRepository, signal: AbortSignal) =>
-    launch(() => launchTy(server.program, linked, signal), signal);
+    launch(
+      () =>
+        launchTy(server.program, join(fixture.root, "caches"), linked, signal),
+      signal,
+    );
   const pool = new ServerPool(
     { python: start, rust: start },
     (statuses) => told.push(statuses),
@@ -91,12 +102,8 @@ const loads = async (usual: () => Promise<Launched>) => ({
 describe("a server that ends by itself", () => {
   test("starts again once, and answers every question that waited", async () => {
     const { pool, server, states } = await poolOf([{ exitsOn: FIND }, works]);
-    const ask = () => pool.ask(repository(), "python", find());
-    expect(await Promise.all([ask(), ask(), ask()])).toEqual([
-      found,
-      found,
-      found,
-    ]);
+    const ask = () => answerOf(pool, repository(), "python", find());
+    expect(await Promise.all([ask(), ask()])).toEqual([found, found]);
     expect(await server.starts()).toHaveLength(2);
     expect(states()).toEqual(["loading", "ready", "loading", "ready"]);
   });
@@ -105,7 +112,7 @@ describe("a server that ends by itself", () => {
     const { pool, server, problem } = await poolOf([
       { exitsAtStart: true, stderr: "No room.\n" },
     ]);
-    const ask = () => pool.ask(repository(), "python", find());
+    const ask = () => answerOf(pool, repository(), "python", find());
     const ended = fails("ty ended by itself (exit code 4)");
     expect(await Promise.all([ask(), ask()])).toEqual([ended, ended]);
     expect(await ask()).toEqual(ended);
@@ -120,7 +127,7 @@ describe("a server that ends by itself", () => {
 
   test("says which signal ended it", async () => {
     const { pool, server, until, problem } = await poolOf([works]);
-    await pool.ask(repository(), "python", find());
+    await answerOf(pool, repository(), "python", find());
     for (const starts of [1, 2]) {
       const pid = await vi.waitFor(async () => {
         const pids = await server.starts();
@@ -137,14 +144,16 @@ describe("a server that ends by itself", () => {
     const idleMs = 1_500;
     const { pool, server } = await poolOf([works], { limits: { idleMs } });
     pool.keep([{ repository: repository().id, language: "python" }]);
-    await pool.ask(repository(), "python", find());
+    await answerOf(pool, repository(), "python", find());
     for (const starts of [1, 2]) {
       const pids = await server.starts();
       expect(pids).toHaveLength(starts);
       process.kill(pids.at(-1) as number);
       await expectEnded(pids.at(-1) as number);
       await pause(idleMs);
-      expect(await pool.ask(repository(), "python", find())).toEqual(found);
+      expect(await answerOf(pool, repository(), "python", find())).toEqual(
+        found,
+      );
     }
     expect(await server.starts()).toHaveLength(3);
   });
@@ -154,20 +163,20 @@ describe("a restart", () => {
   test("pressed twice starts one server, and counts from none again", async () => {
     const exits = { exitsOn: FIND };
     const { pool, server, states } = await poolOf([exits, exits, exits, works]);
-    expect(await pool.ask(repository(), "python", find())).toMatchObject({
+    expect(await answerOf(pool, repository(), "python", find())).toMatchObject({
       ok: false,
     });
     const restart = () => pool.restart(repository(), "python");
     await Promise.all([restart(), restart()]);
     expect(await server.starts()).toHaveLength(3);
     expect(states().at(-1)).toBe("ready");
-    expect(await pool.ask(repository(), "python", find())).toEqual(found);
+    expect(await answerOf(pool, repository(), "python", find())).toEqual(found);
   });
 
   test("replaces a server that runs, and what waited asks the new one", async () => {
     const { pool, server } = await poolOf([{ neverAnswers: FIND }, works]);
     await pool.restart(repository(), "python");
-    const asked = pool.ask(repository(), "python", find());
+    const asked = answerOf(pool, repository(), "python", find());
     await vi.waitFor(async () =>
       expect(await server.received()).toHaveLength(3),
     );
@@ -185,7 +194,7 @@ describe("a restart", () => {
 
   test("of those that failed leaves the others alone", async () => {
     const { pool, states, until } = await poolOf([...endsTwice, works]);
-    await pool.ask(repository(), "python", find());
+    await answerOf(pool, repository(), "python", find());
     pool.restartFailed("rust");
     expect(states().at(-1)).toBe("failed");
     pool.restartFailed("python");
@@ -217,7 +226,7 @@ describe("time", () => {
       [{ neverAnswers: "initialize" }],
       { limits: { readyMs: 1_000 } },
     );
-    expect(await pool.ask(repository(), "python", find())).toEqual(
+    expect(await answerOf(pool, repository(), "python", find())).toEqual(
       fails("ty wasn't ready within 1 s"),
     );
     expect(states()).toEqual(["loading", "failed"]);
@@ -228,12 +237,12 @@ describe("time", () => {
     const slow = { answersLate: FIND, lateMs: 600, answers: { b: "b" } };
     const { pool, server } = await poolOf([slow]);
     await pool.restart(repository(), "python");
-    expect(await pool.ask(repository(), "python", find(300))).toEqual(
+    expect(await answerOf(pool, repository(), "python", find(300))).toEqual(
       fails(`ty didn't answer ${FIND} within 0.3 s`),
     );
     await pause(500);
     const b = { ...find(), method: "b" };
-    expect(await pool.ask(repository(), "python", b)).toEqual({
+    expect(await answerOf(pool, repository(), "python", b)).toEqual({
       ok: true,
       value: "b",
     });
@@ -254,7 +263,7 @@ describe("time", () => {
     const { pool, states } = await poolOf([{ ...works, ...plan }], {
       launch: loads,
     });
-    const asked = pool.ask(repository(), "python", find());
+    const asked = answerOf(pool, repository(), "python", find());
     await vi.waitFor(() => expect(states()).toEqual(["loading"]));
     expect(await asked).toEqual(found);
     expect(states()).toEqual(["loading", "ready"]);
@@ -266,10 +275,10 @@ describe("an idle server", () => {
     const { pool, server, until } = await poolOf([works], {
       limits: { idleMs: 300 },
     });
-    await pool.ask(repository(), "python", find());
+    await answerOf(pool, repository(), "python", find());
     await until("stopped");
     await expectEnded(...(await server.starts()));
-    expect(await pool.ask(repository(), "python", find())).toEqual(found);
+    expect(await answerOf(pool, repository(), "python", find())).toEqual(found);
     expect(await server.starts()).toHaveLength(2);
   });
 
@@ -284,7 +293,7 @@ describe("an idle server", () => {
         { limits: { idleMs: 200 } },
       );
       await pool.restart(repository(), "python");
-      const answered = pool.ask(repository(), "python", find());
+      const answered = answerOf(pool, repository(), "python", find());
       meanwhile(pool);
       expect(await answered).toEqual(found);
       expect(await server.starts()).toHaveLength(1);
@@ -311,7 +320,7 @@ describe("an idle server", () => {
 
 test("an idle server stops though the page tells again and again which are kept", async () => {
   const { pool, states } = await poolOf([works], { limits: { idleMs: 500 } });
-  await pool.ask(repository(), "python", find());
+  await answerOf(pool, repository(), "python", find());
   const isStopped = () => {
     pool.keep([]);
     return states().at(-1);
@@ -326,9 +335,9 @@ test("a server nobody keeps ends a whole idle time after its last question", asy
   const { pool, states, until } = await poolOf([works], {
     limits: { idleMs },
   });
-  await pool.ask(repository(), "python", find());
+  await answerOf(pool, repository(), "python", find());
   await pause(0.7 * idleMs);
-  await pool.ask(repository(), "python", find());
+  await answerOf(pool, repository(), "python", find());
   await pause(0.7 * idleMs);
   expect(states().at(-1)).toBe("ready");
   await until("stopped");
@@ -337,7 +346,7 @@ test("a server nobody keeps ends a whole idle time after its last question", asy
 describe("a server that failed", () => {
   test("isn't started by a file that is open, and stays failed", async () => {
     const { pool, server, states } = await poolOf(endsTwice);
-    await pool.ask(repository(), "python", find());
+    await answerOf(pool, repository(), "python", find());
     pool.keep([{ repository: repository().id, language: "python" }]);
     pool.startKept(repository(), "python");
     expect(states().at(-1)).toBe("failed");
@@ -349,7 +358,7 @@ describe("a server that failed", () => {
     const { pool, until } = await poolOf([...endsTwice, works], {
       limits: { idleMs },
     });
-    await pool.ask(repository(), "python", find());
+    await answerOf(pool, repository(), "python", find());
     // The time that began with the failure is over, so it can't end the next.
     await pause(2 * idleMs);
     pool.restartFailed("python");
@@ -376,7 +385,7 @@ describe("what a server says", () => {
     const { pool, server } = await poolOf([{ writesRawOn: FIND, raw }], {
       limits: { largestBytes: 10_000 },
     });
-    expect(await pool.ask(repository(), "python", find())).toEqual(
+    expect(await answerOf(pool, repository(), "python", find())).toEqual(
       fails(`ty sent ${what}, so the app ended it`),
     );
     await expectEnded(...(await server.starts()));
@@ -389,7 +398,7 @@ describe("what a server says", () => {
       "window/workDoneProgress/create",
     ];
     const { pool, server } = await poolOf([{ ...works, asks }]);
-    expect(await pool.ask(repository(), "python", find())).toEqual(found);
+    expect(await answerOf(pool, repository(), "python", find())).toEqual(found);
     await vi.waitFor(async () => {
       const refused = { error: { code: -32601 } };
       expect(
@@ -405,8 +414,8 @@ describe("a server's last words", () => {
     const { pool, problem } = await poolOf([
       { stderr: lines, exitsOn: "a", ...works },
     ]);
-    expect(await pool.ask(repository(), "python", find())).toEqual(found);
-    await pool.ask(repository(), "python", { ...find(), method: "a" });
+    expect(await answerOf(pool, repository(), "python", find())).toEqual(found);
+    await answerOf(pool, repository(), "python", { ...find(), method: "a" });
     const said = problem()?.said?.text.split("\n") ?? [];
     expect(said).toHaveLength(20);
     // The stand-in's end can cut the last one.
@@ -420,14 +429,14 @@ describe("a server's last words", () => {
     const { pool, problem } = await poolOf([
       { stderr: numbered.join("\n"), exitsAtStart: true },
     ]);
-    await pool.ask(repository(), "python", find());
+    await answerOf(pool, repository(), "python", find());
     expect(problem()?.said?.text.split("\n")).toEqual(numbered.slice(1));
   });
 
   test("only whole lines of its last words are shown", async () => {
     const stderr = `https://user:secret${"x".repeat(1_900)}\nThe end.`;
     const { pool, problem } = await poolOf([{ stderr, exitsAtStart: true }]);
-    await pool.ask(repository(), "python", find());
+    await answerOf(pool, repository(), "python", find());
     expect(problem()?.said?.text).toBe("The end.");
   });
 
@@ -439,7 +448,7 @@ describe("a server's last words", () => {
     const text = "x".repeat(length);
     const plan = { stderr: text, exitsAtStart: true };
     const { pool, problem } = await poolOf([plan]);
-    await pool.ask(repository(), "python", find());
+    await answerOf(pool, repository(), "python", find());
     expect(problem()?.said).toEqual(isShown ? { by: "ty", text } : null);
   });
 });
@@ -462,7 +471,9 @@ describe("a server that", () => {
       const { pool, server } = await poolOf([{ deafens }, works]);
       await pool.restart(repository(), "python");
       const large = find(700, "x".repeat(2_000_000));
-      expect(await pool.ask(repository(), "python", large)).toEqual(found);
+      expect(await answerOf(pool, repository(), "python", large)).toEqual(
+        found,
+      );
       expect(await server.starts()).toHaveLength(2);
     },
   );
@@ -472,17 +483,17 @@ describe("a server that", () => {
       { errors: { a: "It is unsure." }, ...works },
     ]);
     const a = { ...find(), method: "a" };
-    expect(await pool.ask(repository(), "python", a)).toEqual(
+    expect(await answerOf(pool, repository(), "python", a)).toEqual(
       fails("ty can't answer a: It is unsure."),
     );
-    expect(await pool.ask(repository(), "python", find())).toEqual(found);
+    expect(await answerOf(pool, repository(), "python", find())).toEqual(found);
     expect(await server.starts()).toHaveLength(1);
   });
 
   test("answers in another shape is named with the method", async () => {
     const { pool } = await poolOf([works]);
     const question = { ...find(), answer: z.array(z.number()) };
-    expect(await pool.ask(repository(), "python", question)).toEqual(
+    expect(await answerOf(pool, repository(), "python", question)).toEqual(
       fails(`ty answers ${FIND} in a way the app can't read, at 0: `),
     );
   });
@@ -513,9 +524,11 @@ test.each([499, 500, 501])(
     const quoted = `: ${"x".repeat(Math.min(length, 500))}. `;
     const asked = await poolOf([{ errors: { a: text }, ...works }]);
     const a = { ...find(), method: "a" };
-    expect(await asked.pool.ask(repository(), "python", a)).toMatchObject({
-      error: { message: expect.stringContaining(quoted) },
-    });
+    expect(await answerOf(asked.pool, repository(), "python", a)).toMatchObject(
+      {
+        error: { message: expect.stringContaining(quoted) },
+      },
+    );
     const statuses = [{ health: "error", quiescent: true, message: text }];
     const loaded = await poolOf([{ statuses }], { launch: loads });
     await loaded.pool.restart(repository(), "python");
@@ -527,7 +540,7 @@ describe("a repository that is unlinked", () => {
   test("ends its server, and what waits for it", async () => {
     const { pool, server, told } = await poolOf([{ neverAnswers: FIND }]);
     await pool.restart(repository(), "python");
-    const asked = pool.ask(repository(), "python", find());
+    const asked = answerOf(pool, repository(), "python", find());
     pool.forget("another");
     expect(told.at(-1)).toMatchObject([{ state: "ready" }]);
     pool.forget(repository().id);
@@ -546,12 +559,12 @@ describe("a repository that is unlinked", () => {
         return launched.promise;
       },
     });
-    const asked = pool.ask(repository(), "python", find());
+    const asked = answerOf(pool, repository(), "python", find());
     const { ended } = await launched.promise;
     await pool.stopAll();
     expect(await Promise.race([ended, "runs"])).not.toBe("runs");
     expect(await asked).toEqual(fails("the app quits"));
-    expect(await pool.ask(repository(), "python", find())).toEqual(
+    expect(await answerOf(pool, repository(), "python", find())).toEqual(
       fails("the app quits"),
     );
     expect((await server.starts()).length).toBeLessThanOrEqual(1);
@@ -559,7 +572,7 @@ describe("a repository that is unlinked", () => {
 
   test("starts nothing once it is unlinked", async () => {
     const { pool, server } = await poolOf([works]);
-    const asked = pool.ask(repository(), "python", find());
+    const asked = answerOf(pool, repository(), "python", find());
     pool.forget(repository().id);
     expect(await asked).toMatchObject({ ok: false });
     await pool.stopAll();
@@ -569,18 +582,20 @@ describe("a repository that is unlinked", () => {
 
 test("rust-analyzer starts only with trust", async () => {
   const { pool, server, told } = await poolOf([works]);
-  expect(await pool.ask(repository(), "rust", find())).toMatchObject({
+  expect(await answerOf(pool, repository(), "rust", find())).toMatchObject({
     error: { message: expect.stringContaining("only once you trust it") },
   });
   expect(told).toEqual([]);
   expect(await server.starts()).toEqual([]);
-  expect(await pool.ask(repository(true), "rust", find())).toEqual(found);
+  expect(await answerOf(pool, repository(true), "rust", find())).toEqual(found);
 });
 
 test("a repository of two languages has a server for each", async () => {
   const { pool, server, told } = await poolOf([works]);
   for (const language of ["python", "rust"] as const) {
-    expect(await pool.ask(repository(true), language, find())).toEqual(found);
+    expect(await answerOf(pool, repository(true), language, find())).toEqual(
+      found,
+    );
   }
   expect(await server.starts()).toHaveLength(2);
   expect(told.at(-1)).toEqual(
@@ -597,7 +612,7 @@ test("a mistake of the app's own as a server starts is told as one", async () =>
   const { pool, problem } = await poolOf([works], {
     launch: () => Promise.reject(new TypeError("no function")),
   });
-  expect(await pool.ask(repository(), "python", find())).toEqual({
+  expect(await answerOf(pool, repository(), "python", find())).toEqual({
     ok: false,
     error: {
       category: "internal",
@@ -605,4 +620,172 @@ test("a mistake of the app's own as a server starts is told as one", async () =>
     },
   });
   expect(problem()?.asksProgram).toBe(false);
+});
+
+const DOCUMENT = "textDocument/";
+const uriOf = (name: string) => pathToFileURL(join(fixture.shared, name)).href;
+const file = (text: string, name = "a.py") => ({
+  path: join(fixture.shared, name),
+  language: "python" as const,
+  text,
+});
+/** What a server was told of files and asked, in order. */
+const heard = async (server: { received(): Promise<object[]> }) =>
+  ((await server.received()) as { method: string; params: object }[])
+    .filter(({ method }) => method.startsWith(DOCUMENT) || method === FIND)
+    .map(({ method, params }) =>
+      method === FIND
+        ? FIND
+        : [
+            method.replace(DOCUMENT, ""),
+            (params as { textDocument: object }).textDocument,
+            ...((params as { contentChanges?: object[] }).contentChanges ?? []),
+          ],
+    );
+const opened = (text: string) => [
+  "didOpen",
+  { uri: uriOf("a.py"), languageId: "python", version: 1, text },
+];
+const closed = () => ["didClose", { uri: uriOf("a.py") }];
+const isHeard = (
+  server: { received(): Promise<object[]> },
+  expected: unknown[],
+) =>
+  vi.waitFor(async () => expect(await heard(server)).toEqual(expected), {
+    timeout: 5_000,
+  });
+
+describe("a file that a server reads from the app", () => {
+  test("is opened again when the server ends between that and the question", async () => {
+    const { pool, server } = await poolOf([{ exitsOn: FIND }, works]);
+    const answer = await pool.converse(
+      repository(),
+      "python",
+      async ({ open, ask }) => {
+        open(file("one\r\ntwo\rthree"));
+        return ask(find());
+      },
+    );
+    expect(answer).toEqual(["found"]);
+    const text = opened("one\ntwo\nthree");
+    await isHeard(server, [text, FIND, text, FIND, closed()]);
+  });
+
+  test("is opened once by two talks, changes with its text, and closes after the last", async () => {
+    const { pool, server } = await poolOf([works]);
+    const first = Promise.withResolvers<void>();
+    const talk = (text: string, until: Promise<void>) =>
+      pool.converse(repository(), "python", async ({ open, ask }) => {
+        open(file(text));
+        await ask(find());
+        await until;
+      });
+    const waiting = talk("one", first.promise);
+    await isHeard(server, [opened("one"), FIND]);
+    await talk("one", Promise.resolve());
+    await talk("two", Promise.resolve());
+    const changed = [
+      "didChange",
+      { uri: uriOf("a.py"), version: 2 },
+      { text: "two" },
+    ];
+    await isHeard(server, [opened("one"), FIND, FIND, changed, FIND]);
+    first.resolve();
+    await waiting;
+    const all = [opened("one"), FIND, FIND, changed, FIND, closed()];
+    await isHeard(server, all);
+    await talk("three", Promise.resolve());
+    await isHeard(server, [...all, opened("three"), FIND, closed()]);
+  });
+
+  test("isn't opened by a talk that is over", async () => {
+    const { pool, server } = await poolOf([works]);
+    const late = await pool.converse(
+      repository(),
+      "python",
+      async ({ open, ask }) => ({
+        open: () => open(file("late")),
+        ask: () => ask(find()),
+      }),
+    );
+    expect(late.open).toThrow("is over");
+    await expect(late.ask()).rejects.toThrow("is over");
+    await answerOf(pool, repository(), "python", find());
+    await isHeard(server, [FIND]);
+  });
+});
+
+test("an answer that a change overtook is asked for again, in the time there is", async () => {
+  const { pool } = await poolOf([{ ...works, overtaken: FIND, times: 3 }]);
+  expect(await answerOf(pool, repository(), "python", find())).toEqual(found);
+  await pool.stopAll();
+  const always = await poolOf([{ ...works, overtaken: FIND, times: 1e9 }]);
+  expect(
+    await answerOf(always.pool, repository(), "python", find(300)),
+  ).toEqual(fails("didn't answer workspace/symbol within 0.3 s"));
+});
+
+const TOLD = "workspace/didChangeWatchedFiles";
+const [CREATED, CHANGED, DELETED] = [1, 2, 3];
+
+/** What a server that runs is told when these paths changed. */
+async function toldOf(language: "python" | "rust", paths: string[]) {
+  const { pool, server } = await poolOf([works]);
+  await answerOf(pool, repository(true), language, find());
+  pool.tellChanged(fixture.base, paths);
+  const isTold = async () => {
+    const told = (await server.received()).filter(
+      ({ method }) => method === TOLD,
+    );
+    expect(told).toHaveLength(1);
+    const { changes } = (told[0] as { params: object }).params as {
+      changes: { uri: string; type: number }[];
+    };
+    return changes.map(({ uri, type }) => [
+      relative(fixture.base, fileURLToPath(uri)),
+      type,
+    ]);
+  };
+  return vi.waitFor(isTold, { timeout: 5_000 });
+}
+
+describe("a change on disk", () => {
+  test("is told to ty as gone and there again, whole folders too", async () => {
+    expect(await toldOf("python", ["src/lib.rs", "", "gone.py"])).toEqual([
+      ["src/lib.rs", DELETED],
+      ["src/lib.rs", CREATED],
+      ["", DELETED],
+      ["", CREATED],
+      ["gone.py", DELETED],
+    ]);
+  });
+
+  test("is told to rust-analyzer file by file, of those a crate has", async () => {
+    await writeFile(join(fixture.base, "notes.md"), "");
+    expect(await toldOf("rust", ["src/lib.rs", "notes.md", "gone.rs"])).toEqual(
+      [
+        ["src/lib.rs", CHANGED],
+        ["gone.rs", DELETED],
+      ],
+    );
+  });
+
+  test("is told to rust-analyzer as each file of a changed folder", async () => {
+    expect((await toldOf("rust", [""])).sort()).toEqual([
+      ["Cargo.lock", CHANGED],
+      ["Cargo.toml", CHANGED],
+      ["src/lib.rs", CHANGED],
+    ]);
+  });
+
+  test("ends a server that can't be told, and starts none", async () => {
+    const { pool, server, until } = await poolOf([works]);
+    pool.tellChanged(fixture.base, [""]);
+    await answerOf(pool, repository(true), "rust", find());
+    const closed = join(fixture.base, "src");
+    await chmod(closed, 0o000);
+    pool.tellChanged(fixture.base, [""]);
+    await until("stopped").finally(() => chmod(closed, 0o755));
+    expect(await server.starts()).toHaveLength(1);
+  });
 });

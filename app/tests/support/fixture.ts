@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 /** The linked repositories the tests share, each as its canonical path. */
 export interface Fixture {
@@ -172,7 +173,7 @@ function pythonRepositories(root: string): Files {
           requires: [],
           inSitePackages: { "_shared.pth": join(root, "shared", "src") },
           directUrl: {
-            url: `file://${root}/shared`,
+            url: pathToFileURL(join(root, "shared")).href,
             dir_info: { editable: true },
           },
         },
@@ -224,8 +225,10 @@ async function writeFiles(root: string, files: Files): Promise<void> {
   }
 }
 
-export async function makeFixture(): Promise<Fixture> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "mental-app-")));
+/** `folder` is the name of a folder to have around the repositories. */
+export async function makeFixture(folder = ""): Promise<Fixture> {
+  const made = await realpath(await mkdtemp(join(tmpdir(), "mental-app-")));
+  const root = join(made, folder);
   await writeFiles(root, {
     ...pythonRepositories(root),
     ...RUST_REPOSITORIES,
@@ -237,6 +240,6 @@ export async function makeFixture(): Promise<Fixture> {
     svcCopy: join(root, "svc-copy"),
     base: join(root, "base"),
     tool: join(root, "tool"),
-    remove: () => rm(root, { recursive: true }),
+    remove: () => rm(made, { recursive: true }),
   };
 }

@@ -53,7 +53,14 @@ function initialized(): void {
   setTimeout(loaded, plan.loadsForMs ?? 0);
 }
 
+let overtakings = plan.times ?? 0;
+
 function answer(id: number, method: string): void {
+  if (method === plan.overtaken && overtakings > 0) {
+    overtakings -= 1;
+    send({ id, error: { code: -32801, message: "content modified" } });
+    return;
+  }
   const message = plan.errors?.[method];
   const usual = method === "initialize" ? { capabilities: {} } : null;
   const given = message

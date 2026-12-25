@@ -1,6 +1,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { asFailure } from "../../desktop/failure.ts";
+import type { Question } from "../../desktop/servers/messages.ts";
+import type { ServerPool } from "../../desktop/servers/pool.ts";
 import type { LinkedRepository } from "../../desktop/trust.ts";
+import type { Language, Reply } from "../../host/contract.ts";
 import { standIn } from "./stand-in.ts";
 import { stayingLinked } from "./staying-linked.ts";
 
@@ -17,6 +21,9 @@ export interface ServerPlan {
   lateMs?: number;
   answers?: Record<string, unknown>;
   errors?: Record<string, string>;
+  /** The method it says a change overtook, and how often before it answers. */
+  overtaken?: string;
+  times?: number;
   /** The method on which it writes `raw` as it is. */
   writesRawOn?: string;
   raw?: string;
@@ -71,4 +78,22 @@ export async function standInServer(
     received: async () =>
       (await lines(join(folder, "received"))).map((line) => JSON.parse(line)),
   };
+}
+
+/** Asks one question, and gives what a page would be told. */
+export async function answerOf<T>(
+  pool: ServerPool,
+  repository: LinkedRepository,
+  language: Language,
+  question: Question<T>,
+): Promise<Reply<T>> {
+  try {
+    const value = await pool.converse(repository, language, ({ ask }) =>
+      ask(question),
+    );
+    return { ok: true, value };
+  } catch (error) {
+    const { category, message } = asFailure(error);
+    return { ok: false, error: { category, message } };
+  }
 }

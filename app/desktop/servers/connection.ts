@@ -16,6 +16,8 @@ import { answerWithin } from "../limit.ts";
 
 const LARGEST_HEADER_BYTES = 1_000;
 const HEADER_END = "\r\n\r\n";
+/** The protocol's code for an answer that a change of a file overtook. */
+const CONTENT_MODIFIED = -32801;
 const LENGTH = /^Content-Length: *([1-9]\d*)$/im;
 
 /** The library's own reader holds a message of any length, whole or not. */
@@ -131,6 +133,21 @@ export function connect(
       if (!isUnsent) throw error;
       return new Promise<never>(() => {});
     });
+  const untilCurrent = async (
+    method: string,
+    params: object,
+    token: CancellationToken,
+  ): Promise<unknown> => {
+    for (;;) {
+      try {
+        return await send(method, params, token);
+      } catch (error) {
+        const isOvertaken =
+          error instanceof ResponseError && error.code === CONTENT_MODIFIED;
+        if (!isOvertaken || token.isCancellationRequested) throw error;
+      }
+    }
+  };
   return {
     ask: async (method, params, limitMs) => {
       const cancel = new CancellationTokenSource();
@@ -138,7 +155,7 @@ export function connect(
         `${name} didn't answer ${method} within ${limit}. Try again; if it happens again, restart the app.`;
       try {
         return await answerWithin(limitMs, isSlow, () =>
-          send(method, params, cancel.token),
+          untilCurrent(method, params, cancel.token),
         );
       } catch (error) {
         if (error instanceof ResponseError) {
@@ -154,8 +171,10 @@ export function connect(
         throw error;
       }
     },
+    /** Fails for a server that ended: how it did says more. */
     tell: (method, params) => {
-      connection.sendNotification(method, params).catch(() => {});
+      const send = async () => connection.sendNotification(method, params);
+      send().catch(() => {});
     },
     onNotice: (method, listener) => {
       connection.onNotification(method, listener);

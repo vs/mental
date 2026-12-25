@@ -1,27 +1,25 @@
-import { resolve } from "node:path";
+import { join } from "node:path";
 import type {
   EventName,
-  FileContent,
   Handlers,
   Links,
   Payload,
   Repository,
   RequestName,
 } from "../host/contract.ts";
-import { Access } from "./access.ts";
 import { asFailure, type Failure } from "./failure.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { awaitWatches, watchRepository } from "./files/watch.ts";
-import { librariesOf, libraryFile } from "./libraries/index.ts";
-import { answerWithin } from "./limit.ts";
+import { librariesOf } from "./libraries/index.ts";
+import { answerWithin, diskIsSlow } from "./limit.ts";
 import { endProgramsOf } from "./programs.ts";
+import { readableFile } from "./readable.ts";
 import { linksOf } from "./repository-links.ts";
 import { launchRustAnalyzer, launchTy } from "./servers/launch.ts";
 import { ServerPool } from "./servers/pool.ts";
 import { Settings } from "./settings.ts";
 import { toolPath } from "./tools.ts";
-import type { LinkedRepository } from "./trust.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
 export type PageName = "main" | "manage";
@@ -66,9 +64,10 @@ export function desktopHandlers(
   showFirst(): Promise<void>;
   stop(): void;
 } {
-  const followed = new Followed(windows);
   const settings = new Settings(store.dataFolder);
-  const servers = serversFor(windows, settings);
+  const caches = join(store.dataFolder, "cache");
+  const servers = serversFor(windows, settings, caches);
+  const followed = new Followed(windows, servers);
 
   const linked = (repository: string) =>
     store.withRepository(repository, (found) => found);
@@ -89,7 +88,7 @@ export function desktopHandlers(
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
     "files.read": ({ repository, path }) =>
       answerWithin(limitMs, diskIsSlow, async () =>
-        read(await linked(repository), path),
+        readSource(await readableFile(await linked(repository), path, caches)),
       ),
     "libraries.list": ({ repository }) =>
       answerWithin(limitMs, librariesAreSlow, async (signal) =>
@@ -147,11 +146,15 @@ function openFirst(
 }
 
 /** Only the main window keeps servers, so none is kept without it. */
-function serversFor(windows: Windows, settings: Settings): ServerPool {
+function serversFor(
+  windows: Windows,
+  settings: Settings,
+  caches: string,
+): ServerPool {
   const servers = new ServerPool(
     {
       python: (repository, signal) =>
-        launchTy(toolPath("ty"), repository, signal),
+        launchTy(toolPath("ty"), caches, repository, signal),
       rust: async (repository, signal) =>
         launchRustAnalyzer(
           await settings.rustAnalyzer(),
@@ -300,27 +303,8 @@ function serverHandlers(
   };
 }
 
-async function read(
-  repository: LinkedRepository,
-  path: string,
-): Promise<FileContent> {
-  const file = resolve(repository.path, path);
-  const access = new Access();
-  access.allow(repository.path);
-  const allowed = await access.check(file).catch(async (refusal: unknown) => {
-    const inLibrary = await libraryFile(repository, file);
-    if (inLibrary === undefined) throw refusal;
-    access.allow(inLibrary);
-    return access.check(inLibrary);
-  });
-  return readSource(allowed);
-}
-
 const startIsSlow = (limit: string) =>
   `The first window didn't open within ${limit}. The disk that holds the app or its data folder may not answer: connect it again or eject it, then start the app again.`;
-
-const diskIsSlow = (limit: string) =>
-  `Reading the disk took longer than ${limit}. A network volume or a disk may not answer: connect it again or eject it, then try again.`;
 
 const changeIsSlow = (limit: string) =>
   `The change took longer than ${limit}. It can still be made once the disk answers, and is shown then. Connect a network volume or a disk that doesn't answer again, or eject it, then try again.`;
@@ -351,14 +335,16 @@ async function problemOf(
  */
 class Followed {
   readonly #windows: Windows;
+  readonly #servers: ServerPool;
   readonly #watchers = new Map<string, () => void>();
   readonly #opened = new Set<string>();
   /** Why the system ended a watch that no search for links starts again. */
   readonly #failed = new Map<string, Failure>();
   #linksOf: string | undefined;
 
-  constructor(windows: Windows) {
+  constructor(windows: Windows, servers: ServerPool) {
     this.#windows = windows;
+    this.#servers = servers;
   }
 
   open(repository: Repository): void {
@@ -388,7 +374,10 @@ class Followed {
     if (this.#watchers.has(id)) return;
     const stop = watchRepository(
       path,
-      (paths) => this.#windows.send("files.changed", { repository: id, paths }),
+      (paths) => {
+        this.#windows.send("files.changed", { repository: id, paths });
+        this.#servers.tellChanged(path, paths);
+      },
       (failure) => this.#end(id, failure),
     );
     this.#watchers.set(id, stop);

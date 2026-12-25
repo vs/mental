@@ -1,15 +1,11 @@
-import type {
-  Language,
-  Payload,
-  Reply,
-  ServerState,
-} from "../../host/contract.ts";
+import { join } from "node:path";
+import type { Language, Payload, ServerState } from "../../host/contract.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { type LinkedRepository, requireTrust } from "../trust.ts";
+import { changesAt } from "./changes.ts";
 import { Crash, Gone, problemOf } from "./failures.ts";
 import type { Launched } from "./launch.ts";
-import type { Question } from "./messages.ts";
-import { Server, type ServerLimits } from "./server.ts";
+import { type Conversation, Server, type ServerLimits } from "./server.ts";
 
 type Statuses = Payload<"servers.changed">;
 
@@ -68,24 +64,45 @@ export class ServerPool {
   }
 
   /**
-   * Asks the server of a repository, which starts first if it doesn't run. If it
-   * ends meanwhile, the next one is asked. Call it between two changes of the
-   * workspaces, so that an unlink ends what it starts.
+   * Talks with the server of a repository, which starts first if it doesn't run.
+   * If it ends meanwhile, `talk` begins again with the next one. Call it between
+   * two changes of the workspaces, so that an unlink ends what it starts.
    */
-  async ask<T>(
+  async converse<T>(
     repository: LinkedRepository,
     language: Language,
-    question: Question<T>,
-  ): Promise<Reply<T>> {
+    talk: (conversation: Conversation) => Promise<T>,
+  ): Promise<T> {
     const seat = this.#seat({ repository: repository.id, language });
-    try {
-      const value = await this.#whileWaiting(seat, () =>
-        this.#answer(seat, repository, question),
-      );
-      return { ok: true, value };
-    } catch (error) {
-      const { category, message } = asFailure(error);
-      return { ok: false, error: { category, message } };
+    return this.#whileWaiting(seat, async () => {
+      for (;;) {
+        const server = this.#running(seat, repository);
+        try {
+          return await server.converse(talk);
+        } catch (error) {
+          if (!(error instanceof Gone)) throw error;
+        }
+      }
+    });
+  }
+
+  /**
+   * Tells the servers that run, of any repository, what changed in a folder:
+   * they don't notice it, or late. One that can't be told is ended, since the
+   * next reads everything anew.
+   */
+  tellChanged(folder: string, paths: string[]): void {
+    const changed = paths.map((path) => join(folder, path));
+    for (const [language, seats] of Map.groupBy(
+      [...this.#seats.values()].filter(({ server }) => server),
+      ({ language }) => language,
+    )) {
+      const changes = changesAt(language, changed);
+      for (const server of seats.map(({ server }) => server as Server)) {
+        changes
+          .then((found) => server.tellChanges(found))
+          .catch(() => server.end());
+      }
     }
   }
 
@@ -144,21 +161,6 @@ export class ServerPool {
     this.#isClosed = true;
     for (const { repository } of this.#seats.values()) this.forget(repository);
     await Promise.all([...this.#servers].map(({ ended }) => ended));
-  }
-
-  async #answer<T>(
-    seat: Seat,
-    repository: LinkedRepository,
-    question: Question<T>,
-  ): Promise<T> {
-    for (;;) {
-      const server = this.#running(seat, repository);
-      try {
-        return await server.ask(question);
-      } catch (error) {
-        if (!(error instanceof Gone)) throw error;
-      }
-    }
   }
 
   async #whileWaiting<T>(seat: Seat, work: () => Promise<T>): Promise<T> {
