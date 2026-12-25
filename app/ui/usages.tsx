@@ -48,7 +48,7 @@ const ROW_PITCH = 25;
 
 interface Asked {
   search: string;
-  workspace: string;
+  workspace: string | undefined;
   name: string;
   place: Place;
 }
@@ -72,8 +72,8 @@ export function useUsages(host: Host, workspace: Workspace | undefined) {
     asked,
     heard,
     find: (name: string, place: Place) =>
-      ask({ workspace: workspace?.id as string, name, place }),
-    again: () => ask(asked as Asked),
+      ask({ workspace: workspace?.id, name, place }),
+    again: ask,
     close: () => setAsked(undefined),
   };
 }

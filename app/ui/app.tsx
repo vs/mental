@@ -6,23 +6,17 @@ import {
   useRef,
   useState,
 } from "react";
-import type {
-  Host,
-  Place,
-  Reply,
-  Repository,
-  Workspace,
-} from "../host/contract.ts";
+import type { Host, Reply, Repository, Workspace } from "../host/contract.ts";
 import { useJumps } from "./jumps.ts";
 import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
-import type { Spot } from "./state/history.ts";
 import { Actions, NameSearch, useNameSearch } from "./name-search.tsx";
 import { useOpenFiles } from "./open-files.ts";
 import { type KnownServers, Servers, useServers } from "./servers.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
+import type { Spot } from "./state/history.ts";
 import { Switcher } from "./switcher.tsx";
 import { UsagesPanel, useUsages } from "./usages.tsx";
 import { Problems, useWorkspaces } from "./workspaces.tsx";
