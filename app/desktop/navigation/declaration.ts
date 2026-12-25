@@ -47,6 +47,12 @@ interface Declared {
   position: Position;
 }
 
+interface Answer {
+  declared: Declared[];
+  /** Why the page can't open another declaration. */
+  refusal: Failure | undefined;
+}
+
 /**
  * Where the name at a place is declared. A declaration in an installed copy of a
  * linked repository is looked for there, by its module and qualified name.
@@ -104,7 +110,7 @@ async function declaredAt(
   asked: Document,
   definition: Question<Location[]>,
   surroundings: Surroundings,
-): Promise<Declared[]> {
+): Promise<Answer> {
   const files = new Map<string, OpenedFile | Failure>();
   server.open(asked);
   for (let round = 1; ; round += 1) {
@@ -137,19 +143,21 @@ async function opened(
 /** The declarations the page can open. Throws why not, if there are only others. */
 function openable(
   answers: { file: OpenedFile | Failure; position: Position }[],
-): Declared[] {
+): Answer {
   const declared = answers.flatMap(({ file, position }) =>
     file instanceof Failure ? [] : [{ file, position }],
   );
-  const refusal = answers.find(({ file }) => file instanceof Failure);
-  if (declared.length === 0 && refusal) throw refusal.file;
-  return declared;
+  const refusal = answers
+    .map(({ file }) => file)
+    .find((file) => file instanceof Failure);
+  if (declared.length === 0 && refusal) throw refusal;
+  return { declared, refusal };
 }
 
 /** One that can't be matched in time still opens, as the installed copy. */
 async function withOriginals(
   server: Conversation,
-  declared: Declared[],
+  { declared, refusal }: Answer,
   surroundings: Surroundings,
   matchMs: number,
 ): Promise<Found[]> {
@@ -165,7 +173,11 @@ async function withOriginals(
   const places = new Map(
     found.flat().map((each) => [JSON.stringify(each.place), each]),
   );
-  return [...places.values()];
+  const [first, ...others] = places.values();
+  if (!first || !refusal) return [...places.values()];
+  const another = `Another declaration can't be opened: ${refusal.message}`;
+  const problem = first.problem ? `${first.problem} ${another}` : another;
+  return [{ ...first, problem }, ...others];
 }
 
 async function originals(

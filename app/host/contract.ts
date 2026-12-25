@@ -145,7 +145,10 @@ const found = z.strictObject({
   matchedByName: z.boolean(),
   /** The declaration in the copy, for one that was matched by name. */
   installedCopy: place.nullable(),
-  /** Why the app couldn't tell whether a linked repository has it. */
+  /**
+   * Why the app couldn't tell whether a linked repository has it. The first of
+   * several also says why another declaration can't be opened.
+   */
   problem: z.string().nullable(),
 });
 

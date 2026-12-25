@@ -125,12 +125,32 @@ describe("a server's answer", () => {
   });
 });
 
-test("gives the places that can be opened, if there are any", async () => {
-  const main = join(fixture.svcCopy, "main.py");
-  const { ask, repository } = await openStandIn(
-    answers([location("/etc/hosts"), location(main)]),
-  );
-  expect(await ask()).toEqual([own(repository)]);
+describe("a declaration that can't be opened beside others", () => {
+  const why =
+    "Another declaration can't be opened: /private/etc/hosts is outside";
+
+  test("is told once, at the first of them", async () => {
+    const main = join(fixture.svcCopy, "main.py");
+    const { ask, repository } = await openStandIn(
+      answers([location("/etc/hosts"), location(main), location(main, 3, 0)]),
+    );
+    expect(await ask()).toEqual([
+      { ...own(repository), problem: expect.stringContaining(why) },
+      own(repository, "main.py", 3, 0),
+    ]);
+  });
+
+  test("is told after what else the first says", async () => {
+    const { ask, repository } = await openStandIn([
+      {
+        errors: { [SYMBOLS]: "no symbols" },
+        answers: { [DEFINITION]: [location("/etc/hosts"), location(copy)] },
+      },
+    ]);
+    const [first] = await ask();
+    expect(first?.place).toEqual(own(repository, copy).place);
+    expect(first?.problem).toMatch(/no symbols.* Another declaration can't/);
+  });
 });
 
 test("opens what the server names last, though it names another file each time", async () => {
