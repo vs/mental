@@ -59,6 +59,8 @@ const LANGUAGE_NAMES: Record<Language, string> = {
   rust: "Rust",
 };
 
+export type KnownServers = ReturnType<typeof useServers>;
+
 /** Keeps the servers of the open files running, and follows how they are. */
 export function useServers(
   host: Host,
@@ -79,25 +81,27 @@ export function useServers(
     if (repositories) keepNeeded(JSON.parse(needed));
   }, [repositories, needed]);
 
-  /** `null` too while its server isn't ready: a hover waits for nothing. */
-  async function signatureOf(place: Place): Promise<string | null> {
-    const isReady = statuses.some(
-      ({ repository, language, state }) =>
-        repository === place.repository &&
-        language === languageOf(place.path) &&
-        state === "ready",
+  const statusOf = (file: OpenFile) =>
+    statuses.find(
+      ({ repository, language }) =>
+        repository === file.repository && language === languageOf(file.path),
     );
-    if (!isReady) return null;
-    const reply = await host
-      .request("navigation.hover", place)
-      .catch(brokenOff);
-    return reply.ok ? reply.value : null;
+
+  /** Doesn't wait while the server loads: that can take minutes. */
+  async function signatureOf(place: Place): Promise<Reply<string | null>> {
+    const status = statusOf(place);
+    if (status?.state === "loading") {
+      const message = `The language server for ${LANGUAGE_NAMES[status.language]} is still loading. Try again in a moment.`;
+      return { ok: false, error: { category: "unavailable", message } };
+    }
+    return host.request("navigation.hover", place).catch(brokenOff);
   }
 
   const again = () => keep(JSON.parse(needed));
   return {
     host,
     statuses,
+    isReadyFor: (file: OpenFile) => statusOf(file)?.state === "ready",
     signatureOf,
     refusal: refusal && { ...refusal, again },
   };
@@ -125,7 +129,7 @@ interface Shown {
 
 /** How the servers of the shown workspace are, at the window's bottom right. */
 export function Servers(props: {
-  servers: ReturnType<typeof useServers>;
+  servers: KnownServers;
   repositories: Repository[];
   /** What takes the focus when the last problem is gone. */
   focusAfterLast: RefObject<HTMLElement | null>[];
@@ -182,7 +186,7 @@ function Running({ shown }: { shown: Shown[] }) {
 /** Open from the first failure on, until the user puts it away. */
 function Problems(props: {
   troubled: Shown[];
-  servers: ReturnType<typeof useServers>;
+  servers: KnownServers;
   focusAfterLast: RefObject<HTMLElement | null>[];
 }) {
   const { troubled, servers, focusAfterLast } = props;

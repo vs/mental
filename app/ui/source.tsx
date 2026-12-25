@@ -15,7 +15,8 @@ import {
 } from "react";
 import type { FileContent, Place } from "../host/contract.ts";
 import { highlighting } from "./highlight.ts";
-import { signatures } from "./hover.ts";
+import { type SignatureActions, signatures } from "./hover.ts";
+import { measureNow } from "./measure-now.ts";
 import { type Corner, jumpFromNames, type Name } from "./names.ts";
 import type { Spot } from "./state/history.ts";
 import { fileName } from "./state/tabs.ts";
@@ -32,14 +33,13 @@ interface SourceViewProps {
   actions: SourceActions;
 }
 
-export interface SourceActions {
+export interface SourceActions extends SignatureActions {
   onCursor: (line: number, column: number) => void;
   onScroll: (scrollTop: number) => void;
   /** The user put the cursor elsewhere. */
   onMove: () => void;
   /** The user asked where the name is declared; without one, only by key. */
   onJump: (name: Name | undefined, corner: Corner) => void;
-  signatureOf: (name: Name) => Promise<string | null>;
 }
 
 /** A file's text, read-only, or why it isn't shown. */
@@ -127,7 +127,7 @@ function openEditor(
     extensions: [
       readOnlySource(fileName(path)),
       jumpFromNames((name, corner) => actions().onJump(name, corner)),
-      signatures((name) => actions().signatureOf(name)),
+      signatures(actions),
       reportCursor(actions),
       colors.of(colorsOf(content)),
     ],
@@ -231,11 +231,6 @@ const reportCursor = (actions: () => SourceActions): Extension =>
     }
   });
 
-/** Reading a position makes the view measure its lines at once. */
-function measureNow(view: EditorView): void {
-  view.coordsAtPos(0);
-}
-
 const PHRASES = {
   next: "Next",
   previous: "Previous",
@@ -284,15 +279,15 @@ const looks = EditorView.theme({
     borderRadius: "8px",
     boxShadow: "var(--raised)",
   },
-  ".signature": {
+  ".answer": {
     maxHeight: "40vh",
     padding: "8px 11px",
-    font: "var(--small-code)",
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",
     overflowY: "auto",
     scrollbarWidth: "thin",
   },
+  ".answer.signature": { font: "var(--small-code)" },
   ".cm-searchMatch": {
     background: "none",
     outline: "1px solid var(--accent-text)",

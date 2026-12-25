@@ -7,6 +7,7 @@ import type { Jumps } from "./jumps.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
 import { Problem } from "./problem.tsx";
+import type { KnownServers } from "./servers.tsx";
 import { type SourceActions, SourceView } from "./source.tsx";
 import {
   fileName,
@@ -109,7 +110,7 @@ interface SourcePageProps {
   files: OpenFiles;
   repositories: Repository[];
   jumps: Jumps;
-  signatureOf: (place: Place) => Promise<string | null>;
+  servers: Pick<KnownServers, "isReadyFor" | "signatureOf">;
   onTrust: (repository: Repository) => void;
 }
 
@@ -173,7 +174,7 @@ export function SourcePage(props: SourcePageProps) {
 function actionsIn(
   { repository, path }: Tab,
   keptText: string | undefined,
-  { files, jumps, signatureOf }: SourcePageProps,
+  { files, jumps, servers }: SourcePageProps,
 ): SourceActions {
   const { spotOf, setSpot } = files;
   const placeAt = ({ line, column }: Pick<Place, "line" | "column">) => ({
@@ -192,7 +193,8 @@ function actionsIn(
       if (!name) jumps.sayNoName();
       else jumps.ask({ name: name.text, place: placeAt(name), corner });
     },
-    signatureOf: (name) => signatureOf(placeAt(name)),
+    isServerReady: () => servers.isReadyFor({ repository, path }),
+    signatureOf: (name) => servers.signatureOf(placeAt(name)),
   };
 }
 

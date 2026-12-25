@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import type { Reply, ServerStatus } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
@@ -16,7 +16,7 @@ import {
   shownTab,
   tellChanged,
 } from "../support/shown-files.tsx";
-import { fileOf, lines, scroller } from "../support/source.ts";
+import { fileOf, lines, scroller, scrollToLine } from "../support/source.ts";
 
 type Answer = Reply<string | null> | Promise<Reply<string | null>>;
 
@@ -57,6 +57,11 @@ const hovers = (host: RecordedHost) =>
   host.asked.filter(([name]) => name === "navigation.hover");
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const questionAtLine5 = [
+  "navigation.hover",
+  { repository: shared.id, path: "a.py", line: 4, column: 0 },
+];
+
 function held() {
   const { promise, resolve } = Promise.withResolvers<Reply<string | null>>();
   return {
@@ -72,12 +77,7 @@ test("a signature shows once the pointer rests for 300 ms", async () => {
   await expect.poll(() => hovers(host), { interval: 5 }).toHaveLength(1);
   expect(performance.now() - started).toBeGreaterThanOrEqual(290);
   await expect.element(tip).toHaveTextContent("line_5: int");
-  expect(hovers(host)).toEqual([
-    [
-      "navigation.hover",
-      { repository: shared.id, path: "a.py", line: 4, column: 0 },
-    ],
-  ]);
+  expect(hovers(host)).toEqual([questionAtLine5]);
   const name = line(5).element().getBoundingClientRect();
   const box = tip.element().getBoundingClientRect();
   expect(
@@ -159,21 +159,31 @@ test("an old answer doesn't show at a new place", async () => {
   await expect.element(tip).toHaveTextContent("line_7: int");
 });
 
-test("an answer about text that has changed since doesn't show", async () => {
-  const later = held();
-  const hover = vi
-    .fn<() => Answer>(() => ({ ok: true, value: null }))
-    .mockReturnValueOnce(later.answer);
-  const { host, disk } = await showNames({}, {}, { "navigation.hover": hover });
-  await rest(5);
-  await expect.poll(() => hovers(host)).toHaveLength(1);
-  disk["a.py"] = fileOf(["above = 1"], lines(1, 400));
-  tellChanged(host, "a.py");
-  await expect.element(page.getByText("above = 1")).toBeVisible();
-  later.give("line_5: int");
-  await pause(200);
-  await expect.element(tip).not.toBeInTheDocument();
-});
+test.each<[string, () => Promise<unknown>]>([
+  ["the pointer", () => rest(5)],
+  ["⌘I", () => putCursor(5).then(askByKey)],
+])(
+  "an answer to %s about text that has changed since doesn't show",
+  async (_, ask) => {
+    const later = held();
+    const hover = vi
+      .fn<() => Answer>(() => ({ ok: true, value: null }))
+      .mockReturnValueOnce(later.answer);
+    const { host, disk } = await showNames(
+      {},
+      {},
+      { "navigation.hover": hover },
+    );
+    await ask();
+    await expect.poll(() => hovers(host)).toHaveLength(1);
+    disk["a.py"] = fileOf(["above = 1"], lines(1, 400));
+    tellChanged(host, "a.py");
+    await expect.element(page.getByText("above = 1")).toBeVisible();
+    later.give("line_5: int");
+    await pause(200);
+    await expect.element(tip).not.toBeInTheDocument();
+  },
+);
 
 test("the answer is text, whatever it holds", async () => {
   const markup = "<img src=x onerror=\"document.title='run'\"><b>bold</b>";
@@ -350,6 +360,178 @@ test.each(["light", "dark"])(
     await rest(5);
     await expect.element(tip).toBeVisible();
     const shown = textsInSight().find(({ text }) => text === "line_5: int");
+    expect(shown?.contrast).toBeGreaterThanOrEqual(4.5);
+  },
+);
+
+const askByKey = () => userEvent.keyboard("{Meta>}i{/Meta}");
+
+/** Puts the cursor on a line's name, and the pointer away from the source. */
+async function putCursor(at: number) {
+  await line(at).click({ position: { x: 20, y: 10 }, scroll: "none" });
+  await button("shared").first().hover();
+}
+
+/** What a screen reader is told, from now on. */
+function listen(): string[] {
+  const said: string[] = [];
+  const live = document.querySelector(".cm-announced") as HTMLElement;
+  expect(live).toHaveAttribute("aria-live", "polite");
+  const hearing = new MutationObserver(() => {
+    if (live.textContent?.trim()) said.push(live.textContent);
+  });
+  hearing.observe(live, { childList: true });
+  onTestFinished(() => hearing.disconnect());
+  return said;
+}
+
+test("⌘I shows the signature of the name at the cursor, and reads it out", async () => {
+  const { host } = await showNames({ 5: signature("line_5: int") });
+  await putCursor(5);
+  const said = listen();
+  await askByKey();
+  await expect.element(tip).toHaveTextContent("line_5: int");
+  expect(hovers(host)).toEqual([questionAtLine5]);
+  expect(said).toEqual(["line_5: int"]);
+  expectInSource(tip.element());
+  await userEvent.keyboard("{Escape}");
+  await expect.element(tip).not.toBeInTheDocument();
+  await expect.element(page.getByRole("textbox")).toHaveFocus();
+});
+
+test("⌘I shows it also when the cursor is out of sight", async () => {
+  await showNames({ 5: signature("line_5: int") });
+  await putCursor(5);
+  await scrollToLine(300);
+  await askByKey();
+  await expect.element(line(5)).toBeInViewport();
+  await pause(200);
+  await expect.element(tip).toHaveTextContent("line_5: int");
+  expectInSource(tip.element());
+  scroller().scrollBy({ top: 21 });
+  await expect.element(tip).not.toBeInTheDocument();
+});
+
+test("a signature asked for by key stays while the pointer moves", async () => {
+  await page.viewport(1280, 800);
+  const later = held();
+  const { host } = await showNames({
+    5: later.answer,
+    9: signature("line_9: int"),
+  });
+  await putCursor(5);
+  await askByKey();
+  await expect.poll(() => hovers(host)).toHaveLength(1);
+  await rest(9);
+  await pause(500);
+  later.give("line_5: int");
+  await expect.element(tip).toHaveTextContent("line_5: int");
+  await rest(10);
+  await rest(9);
+  await pause(500);
+  await button("shared").first().hover();
+  await expect.element(tip).toHaveTextContent("line_5: int");
+  expect(hovers(host)).toHaveLength(1);
+  await userEvent.keyboard("{Escape}");
+  await rest(9);
+  await expect.element(tip).toHaveTextContent("line_9: int");
+});
+
+test.each<[string, () => unknown]>([
+  ["Escape", () => userEvent.keyboard("{Escape}")],
+  ["the cursor's move", () => userEvent.keyboard("{ArrowRight}")],
+  ["scrolling", () => scroller().scrollBy({ top: 21 })],
+  ["a press elsewhere", () => page.getByRole("tab", { name: "a.py" }).click()],
+])(
+  "%s closes a signature asked for by key, and drops an answer on its way",
+  async (_, end) => {
+    const later = held();
+    const { host } = await showNames({ 5: later.answer });
+    await putCursor(5);
+    const said = listen();
+    await askByKey();
+    await expect.poll(() => hovers(host)).toHaveLength(1);
+    await end();
+    await pause(50);
+    later.give("line_5: too late");
+    await pause(200);
+    await expect.element(tip).not.toBeInTheDocument();
+    expect(said).toEqual([]);
+
+    await putCursor(6);
+    await askByKey();
+    await expect.element(tip).toBeVisible();
+    await end();
+    await expect.element(tip).not.toBeInTheDocument();
+  },
+);
+
+test.each<[string, Answer, string]>([
+  [
+    "has no signature",
+    { ok: true, value: null },
+    "No signature found for line_5.",
+  ],
+  [
+    "gets a failure",
+    { ok: false, error: { category: "unavailable", message: "Late." } },
+    "Late.",
+  ],
+])("⌘I says so when the name %s", async (_, answer, words) => {
+  await showNames({ 5: answer });
+  await putCursor(5);
+  const said = listen();
+  await askByKey();
+  await expect.element(tip).toHaveTextContent(words);
+  expect(said).toEqual([words]);
+});
+
+test("⌘I says that there is no name at the cursor", async () => {
+  const { host } = await showNames({}, { disk: { "a.py": "= 1" } });
+  await page.getByText("= 1").click({ position: { x: 3, y: 10 } });
+  await askByKey();
+  await expect
+    .element(tip)
+    .toHaveTextContent(
+      "There is no name at the cursor. Put the cursor on a name, then press ⌘I to see its signature.",
+    );
+  expect(hovers(host)).toEqual([]);
+});
+
+test("⌘I says that the server is still loading", async () => {
+  const server = { ...python, state: "loading" as const };
+  const { host } = await showNames({ 5: signature("line_5: int") }, { server });
+  await putCursor(5);
+  await askByKey();
+  await expect
+    .element(tip)
+    .toHaveTextContent(
+      "The language server for Python is still loading. Try again in a moment.",
+    );
+  expect(hovers(host)).toEqual([]);
+  host.tell("servers.changed", [python]);
+  await askByKey();
+  await expect.element(tip).toHaveTextContent("line_5: int");
+});
+
+test("⌘I asks also when the server stopped, to say why there is none", async () => {
+  const server = { ...python, state: "stopped" as const };
+  await showNames({ 5: signature("line_5: int") }, { server });
+  await putCursor(5);
+  await askByKey();
+  await expect.element(tip).toHaveTextContent("line_5: int");
+});
+
+test.each(["light", "dark"])(
+  "what ⌘I says can be read in %s",
+  async (scheme) => {
+    await showIn(scheme);
+    await showNames({});
+    await putCursor(5);
+    await askByKey();
+    await expect.element(tip).toBeVisible();
+    const words = "No signature found for line_5.";
+    const shown = textsInSight().find(({ text }) => text === words);
     expect(shown?.contrast).toBeGreaterThanOrEqual(4.5);
   },
 );

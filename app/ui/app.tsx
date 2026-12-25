@@ -69,7 +69,7 @@ export function App({ host }: { host: Host }) {
             host={host}
             workspace={workspace}
             files={files}
-            signatureOf={servers.signatureOf}
+            servers={servers}
             onTrust={trust}
             onManage={manage}
           />
