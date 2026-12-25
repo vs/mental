@@ -1,13 +1,7 @@
 import { Check, ChevronsUpDown, Settings } from "lucide-react";
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  type ToggleEvent,
-  useId,
-  useLayoutEffect,
-  useRef,
-} from "react";
+import { type MouseEvent, type ToggleEvent, useId, useRef } from "react";
 import type { Workspace } from "../host/contract.ts";
+import { Menu } from "./menu.tsx";
 import { folderCount } from "./workspaces.tsx";
 
 interface SwitcherProps {
@@ -55,22 +49,13 @@ function SwitcherMenu(props: SwitcherProps & { id: string }) {
     else choose();
   };
 
-  // A hidden sidebar hides an open menu, which would come back with it.
-  useLayoutEffect(() => {
-    const shownMenu = menu.current;
-    return () => shownMenu?.hidePopover();
-  }, []);
-
   return (
-    <div
+    <Menu
       ref={menu}
       id={id}
-      popover="auto"
-      role="menu"
       aria-label="Workspaces"
       className="menu"
       onToggle={focusChecked}
-      onKeyDown={moveFocus}
     >
       {workspaces.map((each) => (
         <button
@@ -90,7 +75,7 @@ function SwitcherMenu(props: SwitcherProps & { id: string }) {
         <Settings size={15} />
         <span>Manage workspaces…</span>
       </button>
-    </div>
+    </Menu>
   );
 }
 
@@ -98,21 +83,4 @@ function focusChecked(event: ToggleEvent<HTMLElement>): void {
   if (event.newState !== "open") return;
   const checked = '[aria-checked="true"]';
   event.currentTarget.querySelector<HTMLElement>(checked)?.focus();
-}
-
-function moveFocus(event: KeyboardEvent<HTMLElement>): void {
-  const menu = event.currentTarget;
-  // The focus is back on the switcher when the browser moves it on from there.
-  if (event.key === "Tab") menu.hidePopover();
-  const items = [...menu.querySelectorAll("button")];
-  const at = items.findIndex((item) => item.matches(":focus"));
-  const next = {
-    ArrowDown: (at + 1) % items.length,
-    ArrowUp: at - 1,
-    Home: 0,
-    End: -1,
-  }[event.key];
-  if (next === undefined) return;
-  event.preventDefault();
-  items.at(next)?.focus();
 }
