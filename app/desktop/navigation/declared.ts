@@ -47,7 +47,6 @@ export async function foundFrom(
   try {
     return { found: await declarationsAt(app, place), by: place.repository };
   } catch (error) {
-    app.signal.throwIfAborted();
     const others = await usersOf(app, place).catch(() => []);
     for (const by of others.slice(0, MOST_OTHERS)) {
       const found = await declarationsAt(app, place, by).catch(() => []);
