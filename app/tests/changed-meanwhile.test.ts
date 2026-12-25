@@ -52,7 +52,6 @@ beforeAll(async () => {
   const metadata = {
     packages: [],
     workspace_members: [],
-    workspace_root: "/",
     resolve: { nodes: [] },
   };
   await disk.writeFile(join(programs, "metadata"), JSON.stringify(metadata));

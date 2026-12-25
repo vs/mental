@@ -115,7 +115,7 @@ interface Crate {
   member?: boolean;
 }
 
-function metadataOf(crates: Crate[], workspaceRoot = fixture.tool) {
+function metadataOf(crates: Crate[]) {
   return {
     packages: crates.map(({ id, at, version = "1.0.0", source }) => ({
       id,
@@ -125,7 +125,6 @@ function metadataOf(crates: Crate[], workspaceRoot = fixture.tool) {
       manifest_path: join(at, "Cargo.toml"),
     })),
     workspace_members: crates.filter((each) => each.member).map(({ id }) => id),
-    workspace_root: workspaceRoot,
     resolve: {
       nodes: crates.map(({ id, needs = [] }) => ({
         id,
@@ -537,7 +536,7 @@ test("any answer of Cargo's gives metadata or an error", async () => {
     fc.json(),
     fc
       .array(crate, { maxLength: 3 })
-      .map((crates) => JSON.stringify(metadataOf(crates, "/one"))),
+      .map((crates) => JSON.stringify(metadataOf(crates))),
   );
   await assertOnDisk(
     fc.asyncProperty(answers, async (answer) => {
@@ -852,7 +851,7 @@ test("a workspace may take in the home folder, and its own package not", async (
     { id: "base", at: fixture.base, source: null, member: true },
     { id: "around", at: fixture.root, source: null, member: true },
   ];
-  await cargoSays(JSON.stringify(metadataOf(crates, fixture.root)));
+  await cargoSays(JSON.stringify(metadataOf(crates)));
   expect(await libraries()).toMatchObject({
     found: [{ name: "base" }, { name: "Rust" }],
     problems: [

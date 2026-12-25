@@ -29,7 +29,6 @@ beforeEach(async () => {
   const metadata = {
     packages: [],
     workspace_members: [],
-    workspace_root: fixture.tool,
     resolve: { nodes: [] },
   };
   await standIn(join(bin, "cargo"), `echo '${JSON.stringify(metadata)}'`);

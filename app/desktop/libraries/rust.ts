@@ -46,7 +46,6 @@ const cargoMetadataText = jsonText.pipe(
         }),
       ),
       workspace_members: z.array(z.string()),
-      workspace_root: absolutePath,
       resolve: z.object({
         nodes: z.array(
           z.object({
