@@ -332,11 +332,15 @@ describe("the reason why a build can't start", () => {
   const refusing: Partial<LiveAnswers> = { "build.start": breakOff };
 
   test("is shown until a build of its folder is told of", async () => {
-    const host = await showFiles(disk(), refusing);
+    const host = await showFiles(disk(), {
+      ...linking(shared, jobs),
+      ...refusing,
+    });
     await buildShared.click();
     await expect.element(alert).toBeVisible();
     await expect.element(button("The build of shared failed")).toBeVisible();
     tell(host, finished(), jobs);
+    await expect.element(button("5 problems in jobs")).toBeVisible();
     await expect.element(alert).toBeVisible();
     tell(host, finished());
     await expect.element(options).toHaveLength(5);

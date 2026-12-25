@@ -87,7 +87,11 @@ async function appWith(
       send: (event, payload) => {
         if (event === "build.changed") tell(payload as Build);
       },
-      pickFolder: async () => fixture.tool,
+      pickFolder: async () => {
+        const picked = join(fixture.root, "picked");
+        await symlink(fixture.tool, picked);
+        return picked;
+      },
     }),
     { mentalc, limitMs },
   );
