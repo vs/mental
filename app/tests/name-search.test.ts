@@ -743,12 +743,12 @@ describe("a search in more repositories than servers can run", () => {
   };
 
   test("asks those there is room for, and the rest after a pause", async () => {
-    const app = await open(300);
+    const app = await open(1_000);
     const begun = performance.now();
     const search = await app.begin("symbols", "A");
     expect((await app.heard.ended(search)).results).toHaveLength(3);
     // A timer can be a moment early.
-    expect(performance.now() - begun).toBeGreaterThan(290);
+    expect(performance.now() - begun).toBeGreaterThan(990);
     expect(app.waitingAt(search).at(-2)).toEqual(["three"]);
     expect(await running(app)).toEqual([1, 1, 1]);
   });
