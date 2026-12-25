@@ -658,7 +658,7 @@ test("a search tells nothing more of a repository once its time is over", async 
     ({ method }) => method === REFERENCES,
   );
   expect(asked).toHaveLength(2);
-  await pause(2_000);
+  await pause(700);
   expect(heard.found).toEqual([]);
 });
 

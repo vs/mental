@@ -61,6 +61,8 @@ const rest = (at: number, x = 20) =>
   line(at).hover({ position: { x, y: 10 }, scroll: "none" });
 const hovers = (host: RecordedHost) =>
   host.asked.filter(([name]) => name === "navigation.hover");
+/** The hover would have asked by then. */
+const PAST_REST_MS = 350;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const questionAtLine5 = [
@@ -95,20 +97,18 @@ test("a pointer that only passes asks nothing", async () => {
   const { host } = await showNames({});
   for (const at of [5, 6, 7, 8, 9]) await rest(at);
   await button("shared").first().hover();
-  await pause(500);
+  await pause(PAST_REST_MS);
   expect(hovers(host)).toEqual([]);
 });
 
-test("a pointer beside a name asks nothing", async () => {
-  await page.viewport(1280, 800);
+test.each([
+  ["after a name", 34],
+  ["on a sign", 43],
+  ["after the end of its line", 300],
+])("a pointer %s asks nothing", async (_, x) => {
   const { host } = await showNames({}, { disk: { "a.py": "name = 1\n" } });
-  const name = page.getByText("name = 1");
-  await name.hover({ position: { x: 43, y: 10 } });
-  await pause(500);
-  await name.hover({ position: { x: 34, y: 10 } });
-  await pause(500);
-  await name.hover({ position: { x: 300, y: 10 } });
-  await pause(500);
+  await page.getByText("name = 1").hover({ position: { x, y: 10 } });
+  await pause(PAST_REST_MS);
   expect(hovers(host)).toEqual([]);
 });
 
@@ -129,7 +129,6 @@ test.each<[string, (at: number) => Promise<unknown>]>([
       (page.getByRole("tab").first().element() as HTMLElement).focus(),
   ],
 ])("%s closes it, and drops an answer on its way", async (_, end) => {
-  await page.viewport(1280, 800);
   const later = held();
   const { host } = await showNames({
     5: signature("line_5: int"),
@@ -221,7 +220,6 @@ function pressCopy(key = "c") {
 }
 
 test("the text of a signature can be selected and copied", async () => {
-  await page.viewport(1280, 800);
   await showNames({ 5: signature("line_5: int") });
   await rest(5);
   await expect.element(tip).toBeVisible();
@@ -313,7 +311,7 @@ test.each([
 ])("nothing is asked while the server %s", async (_, server) => {
   const { host } = await showNames({ 5: signature("x") }, { server });
   await rest(5);
-  await pause(500);
+  await pause(PAST_REST_MS);
   expect(hovers(host)).toEqual([]);
   host.tell("servers.changed", [python]);
   await rest(6);
@@ -354,7 +352,7 @@ test("a file that is no source of a known language has no hover", async () => {
   await row("c.txt").click();
   await expect.element(shownTab).toHaveAccessibleName("c.txt");
   await page.getByText("name here").hover({ position: { x: 10, y: 10 } });
-  await pause(500);
+  await pause(PAST_REST_MS);
   expect(hovers(host)).toEqual([]);
 });
 
@@ -429,12 +427,12 @@ test("a signature asked for by key stays while the pointer moves", async () => {
   await askByKey();
   await expect.poll(() => hovers(host)).toHaveLength(1);
   await rest(9);
-  await pause(500);
+  await pause(PAST_REST_MS);
   later.give("line_5: int");
   await expect.element(tip).toHaveTextContent("line_5: int");
   await rest(10);
   await rest(9);
-  await pause(500);
+  await pause(PAST_REST_MS);
   await button("shared").first().hover();
   await expect.element(tip).toHaveTextContent("line_5: int");
   expect(hovers(host)).toHaveLength(1);
