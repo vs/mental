@@ -5,7 +5,9 @@ import { z } from "zod";
 import { asFailure, Failure } from "../desktop/failure.ts";
 import { connect } from "../desktop/servers/connection.ts";
 import {
+  documentSymbols,
   initialized,
+  locations,
   readAnswer,
   serverStatus,
 } from "../desktop/servers/messages.ts";
@@ -16,6 +18,35 @@ const place = z.object({
   uri: z.string(),
   range: z.object({ line: z.int().min(0), character: z.int().min(0) }),
 });
+
+const at = { line: 1, character: 2 };
+const range = { start: at, end: at };
+const one = { uri: "file:///a.py", range };
+
+test.each([
+  ["nothing", null, []],
+  ["one place", one, [one]],
+  ["several", [one, one], [one, one]],
+])("a declaration's answer can be %s", (_, answer, read) => {
+  expect(readAnswer("ty", METHOD, locations, answer)).toEqual(read);
+});
+
+test("symbols are a tree, or none", () => {
+  const leaf = { name: "fetch", selectionRange: range };
+  const tree = [{ name: "Client", selectionRange: range, children: [leaf] }];
+  expect(readAnswer("ty", METHOD, documentSymbols, tree)).toEqual(tree);
+  expect(readAnswer("ty", METHOD, documentSymbols, null)).toEqual([]);
+  const broken = [{ ...tree[0], children: [{ name: "fetch" }] }];
+  expect(() => readAnswer("ty", METHOD, documentSymbols, broken)).toThrow(
+    `ty answers ${METHOD} in a way`,
+  );
+});
+
+const nearlyAt = fc.record({
+  line: fc.integer({ min: -1 }),
+  character: fc.oneof(fc.nat(), fc.float()),
+});
+const nearlyRange = fc.record({ start: nearlyAt, end: nearlyAt });
 
 const nearly = fc.record({
   uri: fc.oneof(fc.string(), fc.jsonValue()),
@@ -29,11 +60,23 @@ test("any JSON as an answer gives a value or an error with the method", async ()
   const answers = fc.oneof(
     fc.jsonValue(),
     fc.array(nearly),
+    fc.array(
+      fc.record(
+        { name: fc.string(), selectionRange: nearlyRange },
+        { requiredKeys: [] },
+      ),
+    ),
+    fc.record({ uri: fc.string(), range: nearlyRange }),
     fc.record({ health: fc.constantFrom("ok", 1), quiescent: fc.boolean() }),
   );
   await fc.assert(
     fc.property(
-      fc.constantFrom<z.ZodType>(z.array(place), initialized, serverStatus),
+      fc.constantFrom<z.ZodType>(
+        locations,
+        documentSymbols,
+        initialized,
+        serverStatus,
+      ),
       answers,
       (schema, answer) => {
         try {

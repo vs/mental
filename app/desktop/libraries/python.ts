@@ -21,6 +21,7 @@ import {
 import {
   canonicalPath,
   filesIn,
+  type InstalledCopy,
   jsonText,
   type LanguageLibraries,
   type LanguagePackages,
@@ -285,7 +286,7 @@ async function fileIn(
   const file = relative(sitePackages, path);
   const isAllowed =
     (isInside(sitePackages, canonical) || isInCache(canonical, file)) &&
-    (await isRecorded(file, sitePackages, reader));
+    (await infoOf(file, sitePackages, reader)) !== undefined;
   return isAllowed ? canonical : undefined;
 }
 
@@ -298,23 +299,49 @@ function isInCache(path: string, file: string): boolean {
   );
 }
 
-/** Reads no further than the `RECORD` of the package that has the file. */
-async function isRecorded(
+/**
+ * The folder that describes the package which has the file. It reads no further
+ * than the `RECORD` of that one.
+ */
+async function infoOf(
   file: string,
   sitePackages: string,
   reader: Reader,
-): Promise<boolean> {
+): Promise<string | undefined> {
   const infos = await infosIn(sitePackages);
-  if (infos.some((info) => file === `${info}/METADATA`)) return true;
+  const described = infos.find((info) => file === `${info}/METADATA`);
+  if (described !== undefined) return described;
   const refusals: Failure[] = [];
   for (const info of infos) {
     const path = join(sitePackages, info, "RECORD");
     const record = await reader.text(path).catch(asFailure);
     if (record instanceof Failure) refusals.push(record);
-    else if (record && recordedFiles(record).includes(file)) return true;
+    else if (record && recordedFiles(record).includes(file)) return info;
   }
   if (refusals[0]) throw refusals[0];
-  return false;
+  return undefined;
+}
+
+/** The installed package that has a file, `null` for any other file. */
+export async function pythonCopy(
+  { path: repository }: Repository,
+  path: string,
+): Promise<InstalledCopy | null> {
+  const reader = new Reader();
+  const { environment, localPaths } = await pythonProject(repository, reader);
+  if (!environment || !isInside(environment.sitePackages, path)) return null;
+  const { sitePackages } = environment;
+  const file = relative(sitePackages, path);
+  const info = await infoOf(file, sitePackages, reader);
+  if (info === undefined) return null;
+  const name = normalized(nameIn(info));
+  const from = await installedFrom(join(sitePackages, info), reader);
+  const localPath = from.localPath ?? localPaths.get(name);
+  return {
+    name,
+    file,
+    localPath: localPath === undefined ? null : await standing(localPath),
+  };
 }
 
 async function listed(

@@ -31,6 +31,7 @@ const pages: Record<
       "workspace.trust",
       "files.list",
       "files.read",
+      "navigation.declaration",
       "libraries.list",
       "links.list",
       "servers.keep",

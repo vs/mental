@@ -26,7 +26,7 @@ import { dispatch } from "../desktop/dispatch.ts";
 import { Failure } from "../desktop/failure.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { librariesOf } from "../desktop/libraries/index.ts";
-import { cargoMetadata } from "../desktop/libraries/rust.ts";
+import { cargoMetadata, rustCopy } from "../desktop/libraries/rust.ts";
 import { linksOf } from "../desktop/repository-links.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Repository } from "../host/contract.ts";
@@ -617,6 +617,23 @@ test("a library's file opens without Cargo, also while a manifest is broken", as
   await put(file, "pub fn one() {}");
   expect(await read(file)).toMatchObject(text);
   expect(await runs()).toBe(2);
+});
+
+test("only a crate that Cargo keeps is a copy, named as its package", async () => {
+  await cargoLists(
+    toolCrate("rand@1", "base"),
+    { id: "rand@1", at: registry("rand-1") },
+    { id: "base", at: fixture.base, source: null },
+  );
+  await libraries();
+  const copyOf = (path: string) => rustCopy(stayingLinked(repository), path);
+  expect(copyOf(join(registry("rand-1"), "src/lib.rs"))).toEqual({
+    name: "rand",
+    file: "src/lib.rs",
+    localPath: null,
+  });
+  expect(copyOf(join(fixture.base, "src/lib.rs"))).toBeNull();
+  expect(copyOf(join(standard(), "core/src/lib.rs"))).toBeNull();
 });
 
 test("a file outside the libraries last listed is looked for once more", async () => {

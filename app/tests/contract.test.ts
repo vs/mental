@@ -77,6 +77,11 @@ test("both hosts keep the contract", async () => {
     const [path] = await ask("files.list", { repository });
     const file = await ask("files.read", { repository, path: String(path) });
     expect(file.kind).toBe("text");
+    const start = { path: "src/shared/client.py", line: 0, column: 6 };
+    const place = { repository, ...start };
+    expect(await ask("navigation.declaration", place)).toEqual([
+      { place, matchedByName: false, installedCopy: null, problem: null },
+    ]);
     await ask("libraries.list", { repository });
     await ask("links.list", { workspace: workspace.id });
     await ask("workspace.trust", { repository, path: String(located?.path) });

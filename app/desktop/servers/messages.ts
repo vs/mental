@@ -25,6 +25,39 @@ export const serverStatus = z.object({
   message: z.string().nullish(),
 });
 
+const position = z.object({
+  line: z.int().min(0),
+  character: z.int().min(0),
+});
+
+const range = z.object({ start: position, end: position });
+
+/** `null`, one place or several. It has links only for an app that takes them. */
+export const locations = z.preprocess(
+  (given) => (given === null ? [] : Array.isArray(given) ? given : [given]),
+  z.array(z.object({ uri: z.string(), range })),
+);
+
+const documentSymbol = z.object({
+  name: z.string(),
+  /** Where the name itself is. */
+  selectionRange: range,
+  get children() {
+    return z.array(documentSymbol).optional();
+  },
+});
+
+/** The tree that `SHOWS_TREES` asks for. */
+export const documentSymbols = z
+  .array(documentSymbol)
+  .nullable()
+  .transform((symbols) => symbols ?? []);
+
+export type Location = z.infer<typeof locations>[number];
+export type Position = z.infer<typeof position>;
+export type Range = z.infer<typeof range>;
+export type DocumentSymbol = z.infer<typeof documentSymbol>;
+
 /** Throws a failure that names the method, for an answer of another shape. */
 export function readAnswer<T>(
   server: string,

@@ -1,0 +1,214 @@
+import { symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import { declarationsAt } from "../desktop/navigation/declaration.ts";
+import { launchTy } from "../desktop/servers/launch.ts";
+import { ServerPool } from "../desktop/servers/pool.ts";
+import { WorkspaceStore } from "../desktop/workspaces.ts";
+import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { type ServerPlan, standInServer } from "./support/servers.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
+
+const DEFINITION = "textDocument/definition";
+const SYMBOLS = "textDocument/documentSymbol";
+const PACKAGES = ".venv/lib/python3.13/site-packages";
+
+let fixture: Fixture;
+let copy: string;
+
+beforeEach(async () => {
+  fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  copy = join(fixture.svcCopy, PACKAGES, "shared/client.py");
+});
+
+const at = (line: number, character: number) => ({
+  start: { line, character },
+  end: { line, character: character + 6 },
+});
+const location = (path: string, line = 0, character = 6) => ({
+  uri: pathToFileURL(path).href,
+  range: at(line, character),
+});
+
+/** Asks from the use of `Client` in `svc-copy`, of a server with these plans. */
+async function openStandIn(plans: ServerPlan[], limits = {}) {
+  const { root, shared, svcCopy } = fixture;
+  const server = await standInServer(join(root, "server"), plans);
+  const store = new WorkspaceStore(join(root, "data"));
+  const { id: workspace } = await store.create("Tools");
+  const { id: linked } = await store.link(workspace, shared);
+  const { id: repository } = await store.link(workspace, svcCopy);
+  const caches = join(root, "caches");
+  const servers = new ServerPool(
+    {
+      python: (found, signal) =>
+        launchTy(server.program, caches, found, signal),
+      rust: () => Promise.reject(new Error("No Rust here.")),
+    },
+    () => {},
+  );
+  onTestFinished(() => servers.stopAll());
+  const place = { repository, path: "main.py", line: 2, column: 9 };
+  return {
+    server,
+    servers,
+    store,
+    linked,
+    repository,
+    ask: () => declarationsAt({ store, servers, caches, ...limits }, place),
+  };
+}
+
+const own = (repository: string, path = "main.py", line = 0, column = 6) => ({
+  place: { repository, path, line, column },
+  matchedByName: false,
+  installedCopy: null,
+  problem: null,
+});
+
+const answers = (answer: unknown): ServerPlan[] => [
+  { answers: { [DEFINITION]: answer } },
+];
+
+describe("a server's answer", () => {
+  test("can be one place", async () => {
+    const main = join(fixture.svcCopy, "main.py");
+    const { ask, repository } = await openStandIn(answers(location(main)));
+    expect(await ask()).toEqual([own(repository)]);
+  });
+
+  test("can be several places, in its order and each once", async () => {
+    const main = join(fixture.svcCopy, "main.py");
+    const { ask, repository } = await openStandIn(
+      answers([location(main, 3, 0), location(main), location(main, 3, 0)]),
+    );
+    expect(await ask()).toEqual([
+      own(repository, "main.py", 3, 0),
+      own(repository),
+    ]);
+  });
+
+  test("opens a link in a repository as the file it leads to", async () => {
+    const link = join(fixture.svcCopy, "link.py");
+    await symlink(join(fixture.shared, "src/shared/client.py"), link);
+    const { ask, linked } = await openStandIn(answers([location(link)]));
+    expect(await ask()).toEqual([own(linked, "src/shared/client.py")]);
+  });
+
+  test.each([
+    ["isn't a file's", () => "untitled:one", "untitled:one"],
+    [
+      "is a file's on another computer",
+      () => "file://there/a.py",
+      "file://there/a.py",
+    ],
+    [
+      "is outside",
+      () => pathToFileURL("/etc/hosts").href,
+      "/etc/hosts is outside",
+    ],
+    ["is a folder's", () => pathToFileURL(fixture.shared).href, "isn't a file"],
+    [
+      "names no file",
+      () => pathToFileURL(join(fixture.shared, "a.py")).href,
+      "is gone",
+    ],
+  ])("whose address %s is an error that names it", async (_, uri, named) => {
+    const { ask } = await openStandIn(
+      answers([{ uri: uri(), range: at(0, 0) }]),
+    );
+    await expect(ask()).rejects.toThrow(named);
+  });
+});
+
+test("gives the places that can be opened, if there are any", async () => {
+  const main = join(fixture.svcCopy, "main.py");
+  const { ask, repository } = await openStandIn(
+    answers([location("/etc/hosts"), location(main)]),
+  );
+  expect(await ask()).toEqual([own(repository)]);
+});
+
+test("opens what the server names last, though it names another file each time", async () => {
+  const { svcCopy } = fixture;
+  const names = ["one.py", "two.py", "three.py", "four.py"];
+  for (const name of names) await writeFile(join(svcCopy, name), "name = 1\n");
+  const turns = names.map((name) => [location(join(svcCopy, name))]);
+  const { ask, repository } = await openStandIn([
+    { answersInTurn: { [DEFINITION]: turns } },
+  ]);
+  expect(await ask()).toEqual([own(repository, "three.py")]);
+});
+
+test("tells the server of a file that is gone, and asks again", async () => {
+  const gone = join(fixture.shared, "gone.py");
+  const { ask, server } = await openStandIn(answers([location(gone)]));
+  await expect(ask()).rejects.toThrow("is gone");
+  const received = await server.received();
+  const told = received.filter(({ method }) => method?.endsWith("Files"));
+  expect(told[0]?.params).toEqual({
+    changes: [{ uri: pathToFileURL(gone).href, type: 3 }],
+  });
+  expect(
+    received.filter(({ method }) => method === DEFINITION).length,
+  ).toBeGreaterThan(1);
+});
+
+describe("a copy that can't be matched in time or at all", () => {
+  test.each([
+    ["fails", { errors: { [SYMBOLS]: "no symbols" } }, "no symbols"],
+    ["is slow", { neverAnswers: SYMBOLS }, "within 0.5 s"],
+  ])("opens itself and says why when the server %s", async (_, plan, why) => {
+    const { ask, repository } = await openStandIn(
+      [{ ...plan, answers: { [DEFINITION]: [location(copy)] } }],
+      { matchMs: 500 },
+    );
+    expect(await ask()).toEqual([
+      { ...own(repository, copy), problem: expect.stringContaining(why) },
+    ]);
+  });
+});
+
+test("a definition that doesn't come is an error once the time is over", async () => {
+  const { ask } = await openStandIn([{ neverAnswers: DEFINITION }], {
+    answerMs: 300,
+  });
+  await expect(ask()).rejects.toThrow("0.3 s");
+});
+
+test("a repository that is unlinked while a jump waits ends it", async () => {
+  const { ask, store, servers, server, repository } = await openStandIn([
+    { neverAnswers: DEFINITION },
+  ]);
+  const waiting = expect(ask()).rejects.toThrow("unlinked or located");
+  await vi.waitFor(
+    async () =>
+      expect(
+        (await server.received()).some(({ method }) => method === DEFINITION),
+      ).toBe(true),
+    { timeout: 20_000 },
+  );
+  await store.unlink(repository);
+  servers.forget(repository);
+  await waiting;
+});
+
+test("the asked file is open in the server that answers after a crash", async () => {
+  const main = join(fixture.svcCopy, "main.py");
+  const { ask, server, repository } = await openStandIn([
+    { exitsOn: DEFINITION },
+    { answers: { [DEFINITION]: [location(main)] } },
+  ]);
+  expect(await ask()).toEqual([own(repository)]);
+  const methods = (await server.received()).map(({ method }) => method);
+  const second = methods.slice(methods.lastIndexOf("initialize"));
+  expect(second.indexOf("textDocument/didOpen")).toBeGreaterThan(0);
+  expect(second.indexOf("textDocument/didOpen")).toBeLessThan(
+    second.indexOf(DEFINITION),
+  );
+  expect(await server.starts()).toHaveLength(2);
+});

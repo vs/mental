@@ -1,4 +1,4 @@
-import type { Links } from "../host/contract.ts";
+import type { Language, Links } from "../host/contract.ts";
 import { asFailure } from "./failure.ts";
 import { pythonPackages } from "./libraries/python.ts";
 import type { LanguagePackages } from "./libraries/reading.ts";
@@ -7,7 +7,7 @@ import { answerWithin } from "./limit.ts";
 import { findLinks, type RepositoryFacts } from "./links.ts";
 import type { LinkedRepository } from "./trust.ts";
 
-const packagesIn = { python: pythonPackages, rust: rustPackages };
+export const packagesIn = { python: pythonPackages, rust: rustPackages };
 
 /**
  * The links between repositories. What can't be read in one of them, in time,
@@ -28,14 +28,20 @@ export async function linksOf(
 }
 
 /** Cargo, which says what is in a Rust repository, runs only in a trusted one. */
+export function readableLanguages({
+  languages,
+  trusted,
+}: LinkedRepository): Language[] {
+  return languages.filter((each) => each !== "rust" || trusted);
+}
+
 async function factsOf(
   repository: LinkedRepository,
   limitMs: number,
 ): Promise<{ facts: RepositoryFacts; problems: Links["problems"] }> {
-  const { id, name, languages, trusted } = repository;
-  const readable = languages.filter((each) => each !== "rust" || trusted);
+  const { id, name } = repository;
   const read = await Promise.all(
-    readable.map(async (language) => {
+    readableLanguages(repository).map(async (language) => {
       const { packages, problems } = await orProblem(
         answerWithin(limitMs, filesAreSlow, () =>
           packagesIn[language](repository),

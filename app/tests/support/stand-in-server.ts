@@ -63,9 +63,10 @@ function answer(id: number, method: string): void {
   }
   const message = plan.errors?.[method];
   const usual = method === "initialize" ? { capabilities: {} } : null;
+  const next = plan.answersInTurn?.[method]?.shift();
   const given = message
     ? { id, error: { code: -32803, message } }
-    : { id, result: plan.answers?.[method] ?? usual };
+    : { id, result: next ?? plan.answers?.[method] ?? usual };
   if (method === plan.answersLate) setTimeout(send, plan.lateMs, given);
   else send(given);
 }

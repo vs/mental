@@ -95,6 +95,12 @@ export const recorded: Answers = {
     ok: true,
     value: { kind: "text", text: "class Client:\n    pass\n", highlight: true },
   }),
+  "navigation.declaration": (place) => ({
+    ok: true,
+    value: [
+      { place, matchedByName: false, installedCopy: null, problem: null },
+    ],
+  }),
   "libraries.list": () => ({
     ok: true,
     value: {

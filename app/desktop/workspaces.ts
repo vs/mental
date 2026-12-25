@@ -84,6 +84,14 @@ export class WorkspaceStore {
     });
   }
 
+  /** What `repositoriesOf` gives for the workspace that links this one. */
+  async repositoriesAround(repository: string): Promise<LinkedRepository[]> {
+    const { workspace } = await this.#afterLastChange(() =>
+      this.#holding(repository),
+    );
+    return this.repositoriesOf(workspace.id);
+  }
+
   async create(name: string): Promise<Workspace> {
     const id = randomUUID();
     await this.#afterLastChange(async () => {

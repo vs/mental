@@ -671,6 +671,7 @@ test("the app's page gets an answer to its request", async () => {
 const ofMain = [
   "files.list",
   "files.read",
+  "navigation.declaration",
   "libraries.list",
   "links.list",
   "servers.keep",

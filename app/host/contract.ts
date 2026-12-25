@@ -121,6 +121,34 @@ const serverStatus = z.strictObject({
     .nullable(),
 });
 
+/** Relative to a repository, or absolute for a file of one of its libraries. */
+const filePath = z
+  .string()
+  .refine((path) => !path.includes("\0"), "Expected no zero character");
+
+const place = z.strictObject({
+  /** For a library's file, the repository it was opened from. */
+  repository: z.uuid(),
+  path: filePath,
+  /** Counted from 0. CR, LF and CRLF each end a line. */
+  line: z.int().min(0),
+  /** Counted from 0, in UTF-16 code units. */
+  column: z.int().min(0),
+});
+
+const found = z.strictObject({
+  place,
+  /**
+   * Whether it is a guess: the module and qualified name, in a linked
+   * repository, of a declaration in an installed copy of it.
+   */
+  matchedByName: z.boolean(),
+  /** The declaration in the copy, for one that was matched by name. */
+  installedCopy: place.nullable(),
+  /** Why the app couldn't tell whether a linked repository has it. */
+  problem: z.string().nullable(),
+});
+
 /** What the page can ask the desktop part for. */
 export const requests = {
   /**
@@ -206,11 +234,18 @@ export const requests = {
   "files.read": {
     params: z.strictObject({
       repository: z.uuid(),
-      path: z
-        .string()
-        .refine((path) => !path.includes("\0"), "Expected no zero character"),
+      path: filePath,
     }),
     result: fileContent,
+  },
+  /**
+   * Where the name at a place is declared, in the language server's order, and
+   * none if it knows of no declaration. `files.read` opens each of them. It can
+   * take minutes while the server loads.
+   */
+  "navigation.declaration": {
+    params: place,
+    result: z.array(found),
   },
   /** Sorted by name, with the standard library last. */
   "libraries.list": {
@@ -288,6 +323,8 @@ export type Library = z.infer<typeof library>;
 export type Libraries = z.infer<typeof libraries>;
 export type Link = z.infer<typeof link>;
 export type Links = z.infer<typeof links>;
+export type Place = z.infer<typeof place>;
+export type Found = z.infer<typeof found>;
 export type FileContent = z.infer<typeof fileContent>;
 
 export type Language = z.infer<typeof language>;

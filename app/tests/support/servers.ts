@@ -20,6 +20,8 @@ export interface ServerPlan {
   answersLate?: string;
   lateMs?: number;
   answers?: Record<string, unknown>;
+  /** Its answers to a method, one for each time it is asked. */
+  answersInTurn?: Record<string, unknown[]>;
   errors?: Record<string, string>;
   /** The method it says a change overtook, and how often before it answers. */
   overtaken?: string;

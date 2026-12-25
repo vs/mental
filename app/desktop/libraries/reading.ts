@@ -27,6 +27,16 @@ export interface LocalPackage {
   needs: { name: string; path: string | null }[];
 }
 
+/** What an installed file is a copy of, as far as the installer says. */
+export interface InstalledCopy {
+  /** The package's, as in `LocalPackage`. */
+  name: string;
+  /** The file's path in the folder that the package was installed into. */
+  file: string;
+  /** The folder it was installed from, if it was from one. */
+  localPath: string | null;
+}
+
 /** What one language gives a repository, itself and its neighbors. */
 export interface LanguagePackages {
   packages: LocalPackage[];

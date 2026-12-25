@@ -17,6 +17,7 @@ import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { librariesOf } from "../desktop/libraries/index.ts";
+import { pythonCopy } from "../desktop/libraries/python.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Library, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
@@ -1507,4 +1508,17 @@ test("few files are open at once, however many packages there are", async () => 
   });
   expect(indirect(await libraries())).toHaveLength(61);
   expect(most).toBeLessThanOrEqual(10);
+});
+
+test("an installed file is a copy of its package's, and any other of nothing", async () => {
+  await install({ name: "One.Tool", files: ["one/tool.py"] });
+  const copyOf = (path: string) =>
+    pythonCopy(repositoryAt(folder), join(folder, path));
+  expect(await copyOf(`${PACKAGES}/one/tool.py`)).toEqual({
+    name: "one-tool",
+    file: "one/tool.py",
+    localPath: null,
+  });
+  expect(await copyOf(`${PACKAGES}/one/other.py`)).toBeNull();
+  expect(await copyOf("main.py")).toBeNull();
 });

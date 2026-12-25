@@ -1,6 +1,6 @@
 import { lstat, stat } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import type { HostError, Library } from "../../host/contract.ts";
 import { isInside } from "../access.ts";
@@ -11,6 +11,7 @@ import { cargoMessage } from "./cargo-message.ts";
 import {
   canonicalPath,
   filesIn,
+  type InstalledCopy,
   jsonText,
   type LanguageLibraries,
   type LanguagePackages,
@@ -76,8 +77,8 @@ interface Source
   local: boolean;
 }
 
-/** The libraries' folders in the last list that worked, by repository. */
-const lastRoots = new Map<string, string[]>();
+/** The libraries in the last list that worked, by repository. */
+const lastSources = new Map<string, Source[]>();
 
 export async function rustLibraries(
   repository: LinkedRepository,
@@ -118,23 +119,37 @@ export async function rustLibraryFile(
   if (!repository.languages.includes("rust") || !repository.trusted) {
     return undefined;
   }
-  const holds = (roots: string[], file: string) =>
-    roots.some((root) => isInside(root, file));
-  let roots = lastRoots.get(keyOf(repository)) ?? [];
-  if (!holds(roots, path)) {
-    await sourcesOf(repository);
-    roots = lastRoots.get(keyOf(repository)) as string[];
-  }
-  if (holds(roots, path)) {
+  const holds = (sources: Source[], file: string) =>
+    sources.some(({ root }) => isInside(root, file));
+  let sources = lastSources.get(keyOf(repository)) ?? [];
+  if (!holds(sources, path)) ({ sources } = await sourcesOf(repository));
+  if (holds(sources, path)) {
     const canonical = await canonicalPath(path);
     if (canonical === undefined) return path;
-    return holds(roots, canonical) ? canonical : undefined;
+    return holds(sources, canonical) ? canonical : undefined;
   }
   if (!IN_LIBRARIES.test(path)) return undefined;
   throw new Failure({
     category: "not-found",
     message: `${path} isn't a file that the libraries of ${repository.path} have now. Open the one you need from the list of them.`,
   });
+}
+
+/**
+ * The crate that Cargo keeps a file of, `null` for any other file: one of the
+ * standard library, or of a crate that is used from its own folder. The file
+ * is one that `rustLibraryFile` found.
+ */
+export function rustCopy(
+  repository: LinkedRepository,
+  path: string,
+): InstalledCopy | null {
+  const holder = lastSources
+    .get(keyOf(repository))
+    ?.find(({ root }) => isInside(root, path));
+  if (!holder || holder.standard || holder.local) return null;
+  const { name, root } = holder;
+  return { name, file: relative(root, path), localPath: null };
 }
 
 function keyOf({ id, path }: LinkedRepository): string {
@@ -161,10 +176,7 @@ async function sourcesOf(repository: LinkedRepository): Promise<{
     ),
   );
   const sources = located.filter((source) => source !== undefined);
-  lastRoots.set(
-    keyOf(repository),
-    sources.map(({ root }) => root),
-  );
+  lastSources.set(keyOf(repository), sources);
   return { sources, unlisted, problems: isFound ? [] : [standard] };
 }
 
