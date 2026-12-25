@@ -10,6 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import {
@@ -373,10 +374,12 @@ test.each(belongsElsewhere)(
   },
 );
 
-test("a search from a package without a name asks the repository itself", async () => {
+test("a search from a package without a name asks for no installed copy of it", async () => {
   await writeFile(join(fixture.shared, "pyproject.toml"), "[tool.other]\n");
+  await rm(join(fixture.shared, "uv.lock"));
+  await rm(join(fixture.svcLive, ".venv"), { recursive: true });
   const { usages, problems } = await (await openSearch(three())).whole();
-  expect(usages).toContain(inReport);
+  expect(usages.sort()).toEqual([inReport, inLive].sort());
   expect(problems).toEqual([]);
 });
 
@@ -525,15 +528,51 @@ test("a search gives up on one repository after its time, and tells its server",
   await app.got("svc-live", CANCEL);
 });
 
-test("a search asks no more repositories at once than it may", async () => {
-  const plans = three();
-  plans.shared = finding([], { neverAnswers: REFERENCES });
-  const app = await openSearch(plans, { atOnce: { python: 1, rust: 1 } });
-  const { search } = await app.find();
-  await app.got("shared", REFERENCES);
-  expect(await app.starts("svc-copy")).toEqual([]);
-  expect(await app.starts("svc-live")).toEqual([]);
-  app.searches.cancel(search);
+test.each([1, 2])(
+  "a search asks no more than %i repositories at once",
+  async (most) => {
+    const { pool, whole } = await openSearch(three(), {
+      atOnce: { python: most, rust: most },
+    });
+    const converse = pool.converse.bind(pool);
+    let now = 0;
+    let highest = 0;
+    vi.spyOn(pool, "converse").mockImplementation(async (...asked) => {
+      now += 1;
+      highest = Math.max(highest, now);
+      return converse(...asked).finally(() => {
+        now -= 1;
+      });
+    });
+    expect((await whole()).searching).toHaveLength(3);
+    expect(highest).toBe(most);
+  },
+);
+
+test("a search tells nothing more of a repository once its time is over", async () => {
+  const file = join(fixture.shared, "src/shared/odd.py");
+  await writeFile(file, "\uFEFFx = Client\n");
+  const { whole, heard, received } = await openSearch(
+    {
+      shared: finding([], {
+        answersInTurn: {
+          [REFERENCES]: [[location(file, 0, 5)], [location(file, 0, 4)]],
+        },
+        answersLate: REFERENCES,
+        lateMs: 600,
+      }),
+    },
+    { answerMs: 900 },
+  );
+  const { usages, failed } = await whole();
+  expect(usages).toEqual([]);
+  expect(failed).toEqual([expect.stringContaining("within 0.9 s")]);
+  const asked = (await received("shared")).filter(
+    ({ method }) => method === REFERENCES,
+  );
+  expect(asked).toHaveLength(2);
+  await pause(2_000);
+  expect(heard.found).toEqual([]);
 });
 
 test.each([
@@ -898,6 +937,7 @@ test("a file with usages can hold a usage over two lines, or one beyond its text
         uri: pathToFileURL(file).href,
         range: { start, end: { line: 1, character: 0 } },
       },
+      location(file, 0, 10),
       location(file, 0, 11),
       location(file, 9, 0),
     ]),
