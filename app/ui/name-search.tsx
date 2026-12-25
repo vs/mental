@@ -301,6 +301,32 @@ function whyNotAsked(workspace: Workspace | undefined): string {
 
 type Missing = Heard["problems"][number] & { linked: Repository };
 
+/** In the order of the repositories. */
+function missingFrom(
+  problems: Heard["problems"],
+  repositories: Repository[],
+): Missing[] {
+  return repositories.flatMap((linked) =>
+    problems
+      .filter(({ repository }) => repository === linked.id)
+      .map((problem) => ({ ...problem, linked })),
+  );
+}
+
+/** The one that answers nothing more until it is restarted. */
+function failedServer(
+  statuses: ServerStatus[],
+  asked: string,
+  message: string,
+): ServerStatus | undefined {
+  return statuses.find(
+    ({ repository, state, problem }) =>
+      repository === asked &&
+      state === "failed" &&
+      problem?.message === message,
+  );
+}
+
 /** Why names can be missing, and what the user can do about it. */
 function Missed(props: {
   servers: SearchedServers;
@@ -314,11 +340,7 @@ function Missed(props: {
   const { servers, heard, repositories, labels, onAgain } = props;
   const { refusal, problems } = heard;
   const [refused, setRefused] = useState<Missing>();
-  const missing: Missing[] = repositories.flatMap((linked) =>
-    problems
-      .filter(({ repository }) => repository === linked.id)
-      .map((problem) => ({ ...problem, linked })),
-  );
+  const missing = missingFrom(problems, repositories);
   const isUnsolved = missing.some(
     ({ repository }) => repository === refused?.repository,
   );
@@ -351,13 +373,7 @@ function Missed(props: {
       const trust = () => solve(problem, props.onTrust(linked));
       return [{ label, onClick: trust }];
     }
-    // It answers nothing more until it is restarted.
-    const failed = servers.statuses.find(
-      (server) =>
-        server.repository === repository &&
-        server.state === "failed" &&
-        server.problem?.message === message,
-    );
+    const failed = failedServer(servers.statuses, repository, message);
     return failed
       ? [{ label: "Restart", onClick: () => restart(problem, failed) }]
       : [];

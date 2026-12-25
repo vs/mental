@@ -74,10 +74,8 @@ export function useJumps(
     if (problem) setShown({ outcome: { message: problem }, page: reached });
   }
 
-  function follow(result: Outcome | Found): void {
-    if ("place" in result) goTo(result);
-    else say(result);
-  }
+  const follow = (result: Outcome | Found) =>
+    "place" in result ? goTo(result) : say(result);
 
   const leavePage = useEffectEvent((reached: string) => {
     drop();
