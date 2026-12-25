@@ -49,11 +49,11 @@ export async function standInMentalc(
   return {
     path,
     finish: () => writeFile(at("go"), ""),
-    /** Each run so far. */
+    /** Each run so far that has written its whole line. */
     runs: async () =>
       (await readFile(at("runs"), "utf8"))
-        .trimEnd()
         .split("\n")
+        .slice(0, -1)
         .map((line) => {
           const [pid, cwd, args, programs] = line.split("|");
           return { pid: Number(pid), cwd, args, programs };

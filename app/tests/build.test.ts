@@ -624,6 +624,17 @@ test.each([
   await expectEnded(pid);
 });
 
+test("a run of a stand-in counts once it has said its process", async () => {
+  const { runs } = await standInMentalc(programs);
+  await writeFile(join(programs, "runs"), "");
+  expect(await runs()).toEqual([]);
+  await writeFile(
+    join(programs, "runs"),
+    "12|/shared|build --json|/bin\n34|/s",
+  );
+  expect((await runs()).map(({ pid }) => pid)).toEqual([12]);
+});
+
 test("an unlinked repository's ended build, and another's, stay", async () => {
   const { path } = await standInMentalc(programs);
   const app = await appWith(path, [fixture.shared, fixture.svcLive]);
