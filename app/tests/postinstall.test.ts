@@ -86,14 +86,16 @@ test.each([
 });
 
 test("a tool that can't be downloaded is named, and the next is tried", async () => {
-  vi.mocked(installTool).mockRejectedValueOnce(new Error("no network"));
+  vi.mocked(installTool).mockRejectedValueOnce(
+    new Error("a.gz is gone. Do this."),
+  );
   await standInProgram("install-electron", 0);
   await standInProgram("playwright", 0);
   await postinstall();
   expect(installTool).toHaveBeenCalledTimes(2);
   expect(process.exitCode).toBe(1);
   expect(printed).toEqual([
-    "Can't download ty: Error: no network\nDelete the folder it names, or check the network if it names none, then run `pnpm run postinstall` in app/.",
+    "Can't download ty: Error: a.gz is gone. Do this.\nThen run `pnpm run postinstall` in app/.",
   ]);
 });
 

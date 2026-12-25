@@ -73,7 +73,10 @@ function tool(file = "rust-analyzer.gz"): Tool {
 async function tarOf(name: string): Promise<Buffer> {
   await mkdir(join(folder, "ty-build"));
   await writeFile(join(folder, "ty-build", name), PROGRAM, { mode: 0o755 });
-  execFileSync("tar", ["-czf", "ty.tar.gz", "ty-build"], { cwd: folder });
+  execFileSync("tar", ["-czf", "ty.tar.gz", "ty-build"], {
+    cwd: folder,
+    timeout: 30_000,
+  });
   return readFile(join(folder, "ty.tar.gz"));
 }
 
@@ -84,7 +87,9 @@ test.each([
   if (name === "ty") served = await tarOf("ty");
   const path = await installTool(cache(), name, tool(file));
   expect(path).toBe(join(cache(), `${name}-1`, name));
-  expect(execFileSync(path, { encoding: "utf8" })).toBe("it runs\n");
+  expect(execFileSync(path, { encoding: "utf8", timeout: 30_000 })).toBe(
+    "it runs\n",
+  );
   expect(await installTool(cache(), name, tool(file))).toBe(path);
   expect(asked).toBe(1);
   expect(await readdir(cache())).toEqual([`${name}-1`]);
@@ -95,7 +100,7 @@ test("a file with another sum is refused and leaves nothing behind", async () =>
   served = Buffer.from(served);
   served[served.length - 1] = 255 - Number(served.at(-1));
   await expect(installTool(cache(), "rust-analyzer", expected)).rejects.toThrow(
-    /has the SHA-256 sum [0-9a-f]{64}, not [0-9a-f]{64}/,
+    /^http.*\/rust-analyzer\.gz can't be downloaded: Error: it has the SHA-256 sum [0-9a-f]{64}, not [0-9a-f]{64}\. Check the network\.$/,
   );
   await expect(stat(cache())).rejects.toThrow("ENOENT");
 });
@@ -105,7 +110,7 @@ test.each([-1, 1])("a file %i bytes off is refused", async (more) => {
   served =
     more < 0 ? served.subarray(0, -1) : Buffer.concat([served, Buffer.of(0)]);
   await expect(installTool(cache(), "rust-analyzer", expected)).rejects.toThrow(
-    `bytes, not the ${served.length - more} it should have`,
+    `bytes, not the ${served.length - more} it should have. Check the network.`,
   );
   await expect(stat(cache())).rejects.toThrow("ENOENT");
 });
@@ -113,7 +118,7 @@ test.each([-1, 1])("a file %i bytes off is refused", async (more) => {
 test.each([404, 204])("a server that answers %i is named", async (code) => {
   status = code;
   await expect(installTool(cache(), "rust-analyzer", tool())).rejects.toThrow(
-    `/rust-analyzer.gz answered ${code}`,
+    `/rust-analyzer.gz can't be downloaded: Error: it answered ${code}. Check the network.`,
   );
 });
 
@@ -130,7 +135,7 @@ test("a folder without its program is named, to be deleted", async () => {
   await mkdir(folderOfTool, { recursive: true });
   await writeFile(join(folderOfTool, "other"), "");
   await expect(installTool(cache(), "rust-analyzer", tool())).rejects.toThrow(
-    /rust-analyzer-1 can't be made: .*ENOTEMPTY.* Delete it if it's there/,
+    /rust-analyzer-1 can't be made: .*ENOTEMPTY.* Delete it if it's there\.$/,
   );
   expect(await readdir(cache())).toEqual(["rust-analyzer-1"]);
 });
@@ -139,7 +144,9 @@ test("a server that stalls is given up", async () => {
   answer = (response) => response.write(served.subarray(0, 1));
   await expect(
     installTool(cache(), "rust-analyzer", tool(), 300),
-  ).rejects.toThrow("due to timeout");
+  ).rejects.toThrow(
+    /\/rust-analyzer\.gz can't be downloaded: TimeoutError: .* due to timeout\. Check the network\.$/,
+  );
   await expect(stat(cache())).rejects.toThrow("ENOENT");
 });
 
@@ -156,11 +163,37 @@ test("a server that never ends its answer is left early", async () => {
   ).rejects.toThrow(`bytes, not the ${served.length} it should have`);
 });
 
-test("a computer without a build is named", async () => {
+test("a server out of reach is named", async () => {
+  const build = { url: "http://127.0.0.1:1/ty.gz", bytes: 1, sha256: "" };
+  const builds = { [`${process.platform}-${process.arch}`]: build };
   await expect(
-    installTool(cache(), "ty", { version: "1", builds: {} }),
+    installTool(cache(), "ty", { version: "1", builds }),
   ).rejects.toThrow(
-    `ty 1 has no build for ${process.platform}-${process.arch}`,
+    "http://127.0.0.1:1/ty.gz can't be downloaded: TypeError: fetch failed. Check the network.",
+  );
+});
+
+test("a cache that can't be written is named", async () => {
+  await mkdir(cache(), { mode: 0o500 });
+  await expect(installTool(cache(), "rust-analyzer", tool())).rejects.toThrow(
+    /^rust-analyzer can't be put in .*: Error: EACCES.*\. Check the free space and that this folder can be written\.$/,
+  );
+  await rm(cache(), { recursive: true });
+  await writeFile(cache(), "");
+  await expect(installTool(cache(), "rust-analyzer", tool())).rejects.toThrow(
+    /EEXIST.* Check the free space and that this folder can be written\.$/,
+  );
+});
+
+test("a computer without a build is named with those that have one", async () => {
+  const build = { url: "", bytes: 0, sha256: "" };
+  await expect(
+    installTool(cache(), "ty", {
+      version: "1",
+      builds: { "linux-x32": build, "haiku-arm": build },
+    }),
+  ).rejects.toThrow(
+    `ty 1 has no build for ${process.platform}-${process.arch}, only for linux-x32 and haiku-arm. Install the app on one of those, or add a build to app/scripts/tools.json.`,
   );
   await expect(stat(cache())).rejects.toThrow("ENOENT");
 });

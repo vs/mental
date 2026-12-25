@@ -38,18 +38,30 @@ export async function installTool(
   if (existsSync(program)) return program;
   const system = `${process.platform}-${process.arch}`;
   const build = builds[system];
-  if (!build) throw new Error(`${name} ${version} has no build for ${system}`);
-  const packed = await download(build, limitMs);
-  await mkdir(cache, { recursive: true });
-  const staging = await mkdtemp(join(cache, "unpacking-"));
+  if (!build) {
+    const others = Object.keys(builds).join(" and ");
+    throw new Error(
+      `${name} ${version} has no build for ${system}, only for ${others}. Install the app on one of those, or add a build to app/scripts/tools.json.`,
+    );
+  }
+  const packed = await download(build, limitMs).catch((error: unknown) => {
+    throw new Error(
+      `${build.url} can't be downloaded: ${error}. Check the network.`,
+    );
+  });
+  const cantBePut = (error: unknown) => {
+    throw new Error(
+      `${name} can't be put in ${cache}: ${error}. Check the free space and that this folder can be written.`,
+    );
+  };
+  const staging = await makeStaging(cache).catch(cantBePut);
   try {
-    await unpack(packed, build.url, staging, name);
-    await chmod(join(staging, name), 0o755);
+    await unpack(packed, build.url, staging, name).catch(cantBePut);
     await rename(staging, folder).catch((error: unknown) => {
       const isInstalledMeanwhile = existsSync(program);
       if (isInstalledMeanwhile) return;
       throw new Error(
-        `${folder} can't be made: ${error}. Delete it if it's there`,
+        `${folder} can't be made: ${error}. Delete it if it's there.`,
       );
     });
   } finally {
@@ -58,13 +70,18 @@ export async function installTool(
   return program;
 }
 
+async function makeStaging(cache: string): Promise<string> {
+  await mkdir(cache, { recursive: true });
+  return mkdtemp(join(cache, "unpacking-"));
+}
+
 async function download(
   { url, bytes, sha256 }: Build,
   limitMs: number,
 ): Promise<Buffer> {
   const response = await fetch(url, { signal: AbortSignal.timeout(limitMs) });
   if (!response.ok || !response.body) {
-    throw new Error(`${url} answered ${response.status}`);
+    throw new Error(`it answered ${response.status}`);
   }
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -74,14 +91,12 @@ async function download(
     if (size > bytes) break;
   }
   if (size !== bytes) {
-    throw new Error(
-      `${url} has ${size} bytes, not the ${bytes} it should have`,
-    );
+    throw new Error(`it has ${size} bytes, not the ${bytes} it should have`);
   }
   const packed = Buffer.concat(chunks);
   const sum = createHash("sha256").update(packed).digest("hex");
   if (sum !== sha256) {
-    throw new Error(`${url} has the SHA-256 sum ${sum}, not ${sha256}`);
+    throw new Error(`it has the SHA-256 sum ${sum}, not ${sha256}`);
   }
   return packed;
 }
@@ -93,12 +108,15 @@ async function unpack(
   folder: string,
   name: string,
 ): Promise<void> {
-  if (!url.endsWith(".tar.gz")) {
-    await writeFile(join(folder, name), gunzipSync(packed));
-    return;
+  const program = join(folder, name);
+  if (url.endsWith(".tar.gz")) {
+    const into = ["-C", folder, "--strip-components", "1"];
+    execFileSync("tar", ["-xzf", "-", ...into], {
+      input: packed,
+      timeout: LIMIT_MS,
+    });
+  } else {
+    await writeFile(program, gunzipSync(packed));
   }
-  execFileSync("tar", ["-xzf", "-", "-C", folder, "--strip-components", "1"], {
-    input: packed,
-    timeout: LIMIT_MS,
-  });
+  await chmod(program, 0o755);
 }

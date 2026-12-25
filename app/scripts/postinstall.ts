@@ -29,7 +29,6 @@ for (const [name, tool] of Object.entries(tools)) {
   await attempt(
     () => installTool(join(app, "node_modules/.cache/mental"), name, tool),
     `download ${name}`,
-    "Delete the folder it names, or check the network if it names none",
   );
 }
 
@@ -41,14 +40,16 @@ function download(name: string, program: string, args: string[]) {
   );
 }
 
-async function attempt(step: () => unknown, goal: string, remedy: string) {
+/** Without a `remedy`, the step's own errors say what to do. */
+async function attempt(step: () => unknown, goal: string, remedy?: string) {
   try {
     await step();
     return true;
   } catch (error) {
     process.exitCode = 1;
+    const start = remedy ? `${remedy}, then` : "Then";
     console.error(
-      `Can't ${goal}: ${error}\n${remedy}, then run \`pnpm run postinstall\` in app/.`,
+      `Can't ${goal}: ${error}\n${start} run \`pnpm run postinstall\` in app/.`,
     );
     return false;
   }
