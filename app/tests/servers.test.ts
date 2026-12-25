@@ -318,10 +318,21 @@ test("ty runs nothing of a repository that isn't trusted", async () => {
   expect(await everyFile(svcLive)).toEqual(before);
 });
 
-test("ty finds what a member of a uv workspace uses", async () => {
+test("ty finds what a member of a uv workspace uses, whatever environment is active", async () => {
   const { root, svcLive } = fixture;
   const workspace = join(root, "work");
   await cp(svcLive, workspace, { recursive: true });
+  for (const [variable, name] of [
+    ["VIRTUAL_ENV", "venv"],
+    ["CONDA_PREFIX", "conda"],
+  ] as const) {
+    await cp(join(svcLive, ".venv"), join(root, name), { recursive: true });
+    vi.stubEnv(variable, join(root, name));
+  }
+  vi.stubEnv("CONDA_DEFAULT_ENV", "conda");
+  // How ty knows an environment of Conda from another.
+  await mkdir(join(root, "conda/conda-meta"));
+  await standIn(join(root, "conda/bin/python"), "exit 1");
   await writeFile(
     join(workspace, "pyproject.toml"),
     '[tool.uv.workspace]\nmembers = ["one", "two"]\n',

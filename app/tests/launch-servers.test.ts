@@ -131,7 +131,7 @@ test("a rust-analyzer that works starts with the app's own settings", async () =
     root: fixture.tool,
     loads: true,
     initializationOptions: {
-      cargo: { buildScripts: { enable: false } },
+      cargo: { buildScripts: { enable: false }, extraArgs: ["--locked"] },
       procMacro: { enable: false },
     },
   });

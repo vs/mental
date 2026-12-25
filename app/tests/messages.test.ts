@@ -25,13 +25,13 @@ const nearly = fc.record({
   ),
 });
 
-test("any JSON as an answer gives a value or an error with the method", () => {
+test("any JSON as an answer gives a value or an error with the method", async () => {
   const answers = fc.oneof(
     fc.jsonValue(),
     fc.array(nearly),
     fc.record({ health: fc.constantFrom("ok", 1), quiescent: fc.boolean() }),
   );
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.constantFrom<z.ZodType>(z.array(place), initialized, serverStatus),
       answers,
