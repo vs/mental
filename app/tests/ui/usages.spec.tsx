@@ -450,10 +450,14 @@ test("drops what is in a repository that is unlinked", async () => {
     "workspace.list": () => workspaceList([{ ...services, repositories }]),
   });
   tellFound(host, usage(1), usage(1, { repository: copying.id }));
+  tellFinished(host, copying.id, { omitted: 1200 });
+  const isFull = panel.getByText(/^The list is full/);
   await expect.element(options).toHaveLength(2);
+  await expect.element(isFull).toBeVisible();
   repositories = [shared];
   host.tell("workspace.changed", { unlinked: [copying.id], located: [] });
   await expect.element(options).toHaveLength(1);
+  await expect.element(isFull).not.toBeInTheDocument();
   await expect.element(status).toHaveTextContent("Still searching shared…");
 });
 
@@ -461,14 +465,10 @@ const many = (count: number, repository = shared.id) =>
   Array.from({ length: count }, (_, index) =>
     usage(index + 1, { repository, path: `file-${Math.floor(index / 10)}.py` }),
   );
-  tellFinished(host, copying.id, { omitted: 1200 });
-  const isFull = panel.getByText(/^The list is full/);
 
-  await expect.element(isFull).toBeVisible();
 const scroller = () => list.element().parentElement as HTMLElement;
 const topOf = (text: RegExp) =>
   list.getByRole("option", { name: text }).element().getBoundingClientRect()
-  await expect.element(isFull).not.toBeInTheDocument();
     .top;
 
 test("draws only the rows in sight", async () => {
