@@ -1,6 +1,6 @@
 import { Failure } from "./failure.ts";
 
-/** A limit counts down in steps this long, and a step this late isn't counted. */
+/** The length of a limit's steps, and how late the last one asks for another. */
 const STEP_MS = 100;
 
 export interface Limit {
@@ -10,18 +10,25 @@ export interface Limit {
 }
 
 /**
- * Counts only time in which the app runs. macOS can block the whole process for
- * seconds, and what it waits for has answered meanwhile without being heard.
+ * Counts down in steps, and each counts as its own length, however late its
+ * timer comes. macOS can block the whole process for seconds, and what it waits
+ * for has answered meanwhile without being heard. So a last step that comes
+ * late is followed by one more, and only one: every limit ends.
  */
 export function startLimit(limitMs: number, onOver = () => {}): Limit {
   let left = limitMs;
+  let isExtended = false;
   let timer: NodeJS.Timeout;
   const count = () => {
     const step = Math.min(left, STEP_MS);
     const due = performance.now() + step;
     timer = setTimeout(() => {
+      left -= step;
       const isLate = performance.now() - due >= STEP_MS;
-      if (!isLate) left -= step;
+      if (left === 0 && isLate && !isExtended) {
+        isExtended = true;
+        left = STEP_MS;
+      }
       if (left > 0) count();
       else onOver();
     }, step);

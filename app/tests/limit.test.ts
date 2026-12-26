@@ -49,7 +49,7 @@ test("a silent disk has its limit and the time blocked", async () => {
   block(900);
   const { message, ms } = await ended;
   expect(message).toBe("Not within 0.3 s.");
-  expect(ms).toBeGreaterThanOrEqual(1_190);
+  expect(ms).toBeGreaterThanOrEqual(1_090);
   expect(aborted).toHaveBeenCalledOnce();
 });
 
@@ -83,17 +83,56 @@ test.each([99, 100, 101, 250])("a limit of %i ms ends then", async (limit) => {
   await ended;
 });
 
-test.each([
-  { late: 99, counts: 1 },
-  { late: 100, counts: 0 },
-  { late: 101, counts: 0 },
-])("a timer $late ms late counts $counts times", async ({ late, counts }) => {
+/**
+ * Tells how many timers a limit of 2 s takes, whose nth comes as late as
+ * `latenessOf` says.
+ */
+async function timersOf(latenessOf: (n: number) => number): Promise<number> {
   const clock = clockByHand();
-  const { aborted, ended } = askSilentDisk(100);
-  clock.mockReturnValue(100 + late);
-  await vi.advanceTimersByTimeAsync(100);
-  expect(aborted).toHaveBeenCalledTimes(counts);
-  await vi.advanceTimersByTimeAsync(100);
+  const { aborted } = askSilentDisk(2_000);
+  let now = 0;
+  let timers = 0;
+  while (aborted.mock.calls.length === 0 && timers < 50) {
+    timers += 1;
+    now += 100 + latenessOf(timers);
+    clock.mockReturnValue(now);
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  return timers;
+}
+
+test.each([
+  { late: "none", latenessOf: () => 0, timers: 20 },
+  { late: "each", latenessOf: () => 110, timers: 21 },
+  {
+    late: "all but the last",
+    latenessOf: (n: number) => (n < 20 ? 110 : 0),
+    timers: 20,
+  },
+  {
+    late: "the last, by 99 ms",
+    latenessOf: (n: number) => (n === 20 ? 99 : 0),
+    timers: 20,
+  },
+  {
+    late: "the last, by 100 ms",
+    latenessOf: (n: number) => (n === 20 ? 100 : 0),
+    timers: 21,
+  },
+])(
+  "a limit of 20 timers with $late late takes $timers",
+  async ({ latenessOf, timers }) => {
+    expect(await timersOf(latenessOf)).toBe(timers);
+  },
+);
+
+test("a short last step that comes late is granted a whole one", async () => {
+  const clock = clockByHand();
+  const { aborted } = askSilentDisk(1);
+  clock.mockReturnValue(500);
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.advanceTimersByTimeAsync(99);
+  expect(aborted).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
   expect(aborted).toHaveBeenCalledOnce();
-  await ended;
 });
