@@ -1,16 +1,25 @@
 import assert from "node:assert/strict";
+import { realpathSync } from "node:fs";
 import { findPackageJSON } from "node:module";
 import { dirname, join } from "node:path";
+import tools from "./tools.json" with { type: "json" };
 
 const manifest = findPackageJSON(import.meta.url);
 assert(manifest !== undefined, "The app has a package.json above its code.");
+const app = dirname(manifest);
 
-/** The workspace's own, until the app is packed with one. */
-export const mentalcPath = join(dirname(manifest), "../target/debug/mentalc");
+const checkout = {
+  ty: join(app, `node_modules/.cache/mental/ty-${tools.ty.version}/ty`),
+  mentalc: join(app, "../target/debug/mentalc"),
+};
 
-/** Where `scripts/postinstall.ts` puts the programs that the app runs. */
-const downloads = join(dirname(manifest), "node_modules/.cache/mental");
-
-export function toolPath(name: "ty"): string {
-  return join(downloads, `${name}-0.0.105`, name);
+/**
+ * The program that the package holds beside the app, or the checkout's own.
+ * Only the package's Electron has the app among its resources, and Node has
+ * no resources at all.
+ */
+export function toolPath(name: "ty" | "mentalc"): string {
+  const resources =
+    process.resourcesPath && realpathSync(process.resourcesPath);
+  return resources === dirname(app) ? join(resources, name) : checkout[name];
 }

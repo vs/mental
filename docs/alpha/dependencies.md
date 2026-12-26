@@ -110,5 +110,5 @@ Log every dependency added, with the reason.
 | @lezer/highlight | app | Names the parts of a syntax tree that the design language's colors go to; version 1.2.5, which pulls in `@lezer/common` | 2026-12-24 |
 | smol-toml | app | Reads `uv.lock` and `pyproject.toml`, to list a repository's libraries; version 1.9.1, which has no dependencies | 2026-12-24 |
 | vscode-jsonrpc | app | Speaks the language servers' protocol over their input and output: message framing, requests, answers and cancellation; version 10.0.2, under the MIT license, which has no dependencies | 2026-12-25 |
-| ty | app (dev) | Python's language server, which development and the tests run; version 0.0.105, the one whose crates `extract` uses, under the MIT license; `app/scripts/tools.json` pins the release's files by size and SHA-256 sum | 2026-12-25 |
+| ty | app | Python's language server, which the app runs for the files it shows and the package holds; version 0.0.105, the one whose crates `extract` uses, under the MIT license; `app/desktop/tools.json` pins the release's files by size and SHA-256 sum | 2026-12-25 |
 | rust-analyzer | app (dev) | Rust's language server for the tests alone, since a user's own is used in the app; release 2026-12-21, under MIT or Apache-2.0; pinned as `ty` is | 2026-12-25 |

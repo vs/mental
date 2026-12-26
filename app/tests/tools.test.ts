@@ -9,6 +9,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer, type Server, type ServerResponse } from "node:http";
@@ -16,13 +17,21 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { toolPath } from "../desktop/tools.ts";
 import { installTool, type Tool, tools } from "../scripts/tools.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
+const app = join(import.meta.dirname, "..");
 const PROGRAM = "#!/bin/sh\necho it runs\n";
 
 let folder: string;
@@ -193,7 +202,7 @@ test("a computer without a build is named with those that have one", async () =>
       builds: { "linux-x32": build, "haiku-arm": build },
     }),
   ).rejects.toThrow(
-    `ty 1 has no build for ${process.platform}-${process.arch}, only for linux-x32 and haiku-arm. Install the app on one of those, or add a build to app/scripts/tools.json.`,
+    `ty 1 has no build for ${process.platform}-${process.arch}, only for linux-x32 and haiku-arm. Install the app on one of those, or add a build to app/desktop/tools.json.`,
   );
   await expect(stat(cache())).rejects.toThrow("ENOENT");
 });
@@ -222,6 +231,40 @@ test("the tools the tests run are there, for both systems of CI", async () => {
     );
     await expect(access(path, constants.X_OK)).resolves.toBeUndefined();
   }
-  const ty = join("mental", `ty-${tools.ty?.version}`, "ty");
-  expect(toolPath("ty").endsWith(ty), `the app runs ${ty}`).toBe(true);
+});
+
+test("the app's ty is the one whose crates extract uses", async () => {
+  const manifest = await readFile(join(app, "../Cargo.toml"), "utf8");
+  const comment = manifest.replaceAll("\n# ", " ");
+  const [, version] =
+    /from the ruff commit ty (\S+) is built from/.exec(comment) ?? [];
+  expect(tools.ty?.version).toBe(version);
+});
+
+const inCheckout = {
+  ty: join(app, `node_modules/.cache/mental/ty-${tools.ty?.version}/ty`),
+  mentalc: join(app, "../target/debug/mentalc"),
+};
+const inPackage = { ty: join(app, "../ty"), mentalc: join(app, "../mentalc") };
+
+function programsWith(resourcesPath: string | undefined) {
+  Object.defineProperty(process, "resourcesPath", {
+    value: resourcesPath,
+    configurable: true,
+  });
+  onTestFinished(() => void Reflect.deleteProperty(process, "resourcesPath"));
+  return { ty: toolPath("ty"), mentalc: toolPath("mentalc") };
+}
+
+test("the app finds a checkout's programs in Node and its Electron", () => {
+  expect(programsWith(undefined)).toEqual(inCheckout);
+  const electron = join(app, "node_modules/electron");
+  expect(programsWith(electron)).toEqual(inCheckout);
+});
+
+test("the packaged app finds the programs beside it, also by a link", async () => {
+  expect(programsWith(join(app, ".."))).toEqual(inPackage);
+  const link = join(folder, "Resources");
+  await symlink(join(app, ".."), link);
+  expect(programsWith(link)).toEqual(inPackage);
 });

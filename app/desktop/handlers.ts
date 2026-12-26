@@ -30,7 +30,7 @@ import { linksOf } from "./repository-links.ts";
 import { launchRustAnalyzer, launchTy } from "./servers/launch.ts";
 import { ServerPool } from "./servers/pool.ts";
 import { Settings } from "./settings.ts";
-import { mentalcPath, toolPath } from "./tools.ts";
+import { toolPath } from "./tools.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
 /** The app's windows, one for each of its pages. */
@@ -80,7 +80,7 @@ export function desktopHandlers(
   {
     limitMs = LIST_LIMIT_MS + 5_000,
     startLimitMs = START_LIMIT_MS,
-    mentalc = mentalcPath,
+    mentalc = toolPath("mentalc"),
   }: Settable = {},
 ): {
   handlers: Handlers;

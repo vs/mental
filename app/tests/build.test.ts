@@ -26,7 +26,7 @@ import { Builds } from "../desktop/builds/build.ts";
 import { type BuildRecord, BuildRecords } from "../desktop/builds/record.ts";
 import { dispatch } from "../desktop/dispatch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
-import { mentalcPath } from "../desktop/tools.ts";
+import { toolPath } from "../desktop/tools.ts";
 import type { Build, BuildEnd, Model } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { untilSo } from "./support/heard-events.ts";
@@ -1101,16 +1101,17 @@ async function reportJobs(): Promise<string> {
 test.runIf(process.env.RUN_SLOW_TESTS)(
   "F10 builds report-jobs with the real mentalc",
   async () => {
+    const mentalc = toolPath("mentalc");
     const copy = await reportJobs();
     vi.stubEnv("HOME", fixture.root);
     vi.stubEnv("MENTAL_HOME", join(fixture.root, "home"));
     vi.stubEnv("ANTHROPIC_API_KEY", undefined);
     vi.stubEnv("PATH", "/usr/bin:/bin");
-    execFileSync(mentalcPath, ["build", "--llm", "replay=answers.jsonl"], {
+    execFileSync(mentalc, ["build", "--llm", "replay=answers.jsonl"], {
       cwd: copy,
       stdio: "ignore",
     });
-    const { start, ends, idOf } = await appWith(mentalcPath, [copy]);
+    const { start, ends, idOf } = await appWith(mentalc, [copy]);
     await start(idOf("report-jobs"));
     const [end] = await ends();
     if (end?.kind !== "finished") throw new Error(JSON.stringify(end));

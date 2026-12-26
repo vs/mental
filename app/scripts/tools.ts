@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import found from "./tools.json" with { type: "json" };
+import found from "../desktop/tools.json" with { type: "json" };
 
 interface Build {
   url: string;
@@ -41,7 +41,7 @@ export async function installTool(
   if (!build) {
     const others = Object.keys(builds).join(" and ");
     throw new Error(
-      `${name} ${version} has no build for ${system}, only for ${others}. Install the app on one of those, or add a build to app/scripts/tools.json.`,
+      `${name} ${version} has no build for ${system}, only for ${others}. Install the app on one of those, or add a build to app/desktop/tools.json.`,
     );
   }
   const packed = await download(build, limitMs).catch((error: unknown) => {
