@@ -8,6 +8,7 @@ import { Failure } from "../desktop/failure.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { heardModels, modelApp } from "./support/model-app.ts";
+import { makeWorkspace } from "./support/python-workspace.ts";
 import { leaveBuild, recordsBelow } from "./support/recorded-build.ts";
 import { followNothing, tellChange } from "./support/told-changes.ts";
 
@@ -304,6 +305,17 @@ describe("a change that is told of", () => {
     await setTimeout(1_100);
     expect(heard).toHaveLength(1);
   });
+});
+
+test("a change in a workspace's root in place alters a member", async () => {
+  const { root, member, installRoot } = await makeWorkspace(fixture.root);
+  await installRoot();
+  const { heard, models } = await currentIn([root, member]);
+  await writeFile(join(root, "root.py"), "changed = True\n");
+  tellChange(root, "root.py");
+  await models(4);
+  const last = heard.findLast(({ path }) => path === member);
+  expect(last?.state).toBe("out-of-date");
 });
 
 describe("by its name alone, a change", () => {

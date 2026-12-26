@@ -3,6 +3,7 @@ import {
   mkdir,
   rename,
   rm,
+  stat,
   symlink,
   utimes,
   writeFile,
@@ -20,6 +21,9 @@ import {
   type Inputs,
 } from "../desktop/builds/record.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { makeWorkspace } from "./support/python-workspace.ts";
+
+vi.mock("node:fs/promises", { spy: true });
 
 let fixture: Fixture;
 
@@ -258,25 +262,7 @@ describe("the inputs of a model", () => {
   });
 
   test("of a workspace's member have the files of its root", async () => {
-    const root = join(fixture.root, "work");
-    const member = join(root, "packages/one");
-    await mkdir(member, { recursive: true });
-    const files = {
-      "pyproject.toml": "[tool.uv.workspace]\nmembers = ['packages/*']\n",
-      "uv.lock":
-        'version = 1\n[manifest]\nmembers = ["one"]\n[[package]]\nname = "one"\nversion = "1"\nsource = { editable = "packages/one" }\n',
-      ".python-version": "3.13\n",
-      "README.md": "",
-      "root.py": "",
-      "packages/one/pyproject.toml": '[project]\nname = "one"\n',
-      "packages/one/one.py": "",
-    };
-    for (const [name, text] of Object.entries(files)) {
-      await writeFile(join(root, name), text);
-    }
-    const info = ".venv/lib/python3.13/site-packages/late-1.0.dist-info";
-    await mkdir(join(root, info), { recursive: true });
-    await writeFile(join(root, ".venv/pyvenv.cfg"), "home = /none\n");
+    const { member } = await makeWorkspace(fixture.root);
     const found = await read(member);
     expect(Object.keys(found?.files ?? {}).sort()).toEqual([
       "../../.python-version",
@@ -446,6 +432,46 @@ describe("a folder in place outside the project", () => {
       expect(files).toContain("main.py");
       expect(files.filter((path) => path.endsWith("mine.py"))).toEqual([]);
       expect(folders).not.toContain(wide);
+    },
+  );
+});
+
+describe("a workspace's root that is installed in place", () => {
+  const work = async () => {
+    const made = await makeWorkspace(fixture.root);
+    await made.installRoot();
+    return made;
+  };
+  const filesOf = async (folder: string) =>
+    Object.keys((await read(folder))?.files ?? {});
+
+  test("counts for a member, whose own files count once", async () => {
+    const { member } = await work();
+    vi.mocked(stat).mockClear();
+    const files = await filesOf(member);
+    expect(files).toContain("../../root.py");
+    expect(files.filter((path) => path.endsWith("one.py"))).toEqual(["one.py"]);
+    const looked = vi.mocked(stat).mock.calls.map(([path]) => path);
+    const own = join(member, "one.py");
+    expect(looked.filter((path) => path === own)).toHaveLength(1);
+  });
+
+  test("leaves the inputs unknown while a member's folder is closed", async () => {
+    const { member } = await work();
+    const inner = join(member, "inner");
+    await mkdir(inner);
+    await closed(inner);
+    expect(await read(member)).toBeNull();
+  });
+
+  test.each(["", "packages"])(
+    "isn't walked if the home folder is its %j",
+    async (name) => {
+      const { root, member } = await work();
+      homeIs(join(root, name));
+      const files = await filesOf(member);
+      expect(files).toContain("one.py");
+      expect(files).not.toContain("../../root.py");
     },
   );
 });

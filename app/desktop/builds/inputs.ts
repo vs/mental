@@ -83,21 +83,21 @@ async function readInputs(
   const reader = new Reader();
   const { root, environment } = await pythonProject(folder, reader);
   const sitePackages = environment?.sitePackages;
-  const inPlace = sitePackages
-    ? await narrow(folder, await foldersInPlace(sitePackages, reader))
-    : [];
+  const named = sitePackages ? await foldersInPlace(sitePackages, reader) : [];
+  const inPlace = await narrow({ project: folder, root }, named);
   const elsewhere = inPlace.filter((each) => !isWalked(folder, each));
   const own = elsewhere.filter((each) => isInside(folder, each));
   const outside = elsewhere.filter((each) => !own.includes(each));
   const ofProject = [folder, root].flatMap((each) =>
     PROJECT_FILES.map((name) => join(each, name)),
   );
-  const paths = [
+  const paths = new Set([
     ...ofProject,
     ...(await sourcesOf([folder, ...own], unlessMissing, signal)),
-  ];
-  const outsidePaths = await sourcesOf(outside, ifReadable, signal);
-  const named = (path: string): [string, string] => {
+  ]);
+  const outsidePaths = new Set(await sourcesOf(outside, ifReadable, signal));
+  const others = [...outsidePaths].filter((path) => !paths.has(path));
+  const keyed = (path: string): [string, string] => {
     // Most files are here, and `relative` is slow for thousands of them.
     if (path.startsWith(`${folder}/`)) {
       return [path.slice(folder.length + 1), path];
@@ -105,8 +105,8 @@ async function readInputs(
     return [isInside(root, path) ? relative(folder, path) : path, path];
   };
   const files = [
-    ...(await marksOf([...new Set(paths)].map(named), unlessMissing)),
-    ...(await marksOf([...new Set(outsidePaths)].map(named), ifReadable)),
+    ...(await marksOf([...paths].map(keyed), unlessMissing)),
+    ...(await marksOf(others.map(keyed), ifReadable)),
   ];
   const packages = sitePackages ? await recordsIn(sitePackages) : [];
   const inputs = {
@@ -117,17 +117,20 @@ async function readInputs(
 }
 
 /**
- * Without the folders that hold the project or the home folder: a walk through
- * the home folder can make macOS ask the user for permissions.
+ * Without the folders that hold the project, save in its workspace, or the home
+ * folder: a walk through that can make macOS ask the user for permissions.
  */
-async function narrow(project: string, folders: string[]): Promise<string[]> {
+async function narrow(
+  { project, root }: { project: string; root: string },
+  folders: string[],
+): Promise<string[]> {
   const aroundHome = await foldersAroundHome();
   const kept = await Promise.all(
     folders.map(async (each) => {
       if (isInside(project, each)) return [each];
       const identity = await identityOf(each).catch(() => undefined);
-      const isWide = isInside(each, project) || aroundHome.has(identity);
-      return isWide ? [] : [each];
+      const isAround = isInside(each, project) && !isInside(root, each);
+      return isAround || aroundHome.has(identity) ? [] : [each];
     }),
   );
   return kept.flat();
