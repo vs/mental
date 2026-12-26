@@ -67,7 +67,10 @@ export class Builds {
         message: `A model is being built in ${path} already. Wait until that build has ended, or cancel it, then build again.`,
       });
     }
-    const before = this.#newest.get(path)?.over;
+    const before = Promise.allSettled([
+      this.#newest.get(path)?.over,
+      this.#records.arrived(path),
+    ]);
     const started: Started = {
       repository: id,
       build: { path, startedAt: Date.now(), end: null },
@@ -145,7 +148,7 @@ export class Builds {
   async #runToEnd(
     started: Started,
     programs: string,
-    before: Promise<void> | undefined,
+    before: Promise<unknown>,
   ): Promise<void> {
     await before;
     const { signal } = started.canceling;
@@ -162,7 +165,7 @@ export class Builds {
     programs: string,
     signal: AbortSignal,
   ): Promise<BuildEnd> {
-    const earlier = await this.#records.read(path);
+    const earlier = await this.#records.stored(path);
     const { inputs } = await unlessAborted(signal, () =>
       inputsOf(path, signal),
     );

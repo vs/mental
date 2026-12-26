@@ -1,8 +1,8 @@
-import { cp, mkdir, rename, rm } from "node:fs/promises";
+import { cp, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import type { BuildRecord } from "../desktop/builds/record.ts";
+import { type BuildRecord, BuildRecords } from "../desktop/builds/record.ts";
 import { dispatch } from "../desktop/dispatch.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
@@ -34,10 +34,14 @@ async function appWith(mentalc?: string) {
   const folders = [fixture.shared];
   const app = await modelApp(fixture.root, folders, mentalc);
   const { store, handlers, heard, pick } = app;
+  const isAt = async (folder: string) => {
+    const [workspace] = (await store.list()).found;
+    expect(workspace?.repositories[0]?.path).toBe(folder);
+  };
   const repository = app.idOf("shared");
   return {
-    store,
     heard,
+    isAt,
     /** What the app says next of the model in a folder. */
     async stateIn(folder: string) {
       const before = heard.length;
@@ -122,7 +126,7 @@ test("a repository located where it was keeps its record", async () => {
 test("a repository is located though its record can't be written", async () => {
   await build(fixture.shared, "canceled");
   await mkdir(records().fileOf(moved), { recursive: true });
-  const { store, locateAt, stateIn } = await appWith();
+  const { isAt, locateAt, stateIn } = await appWith();
   await rename(fixture.shared, moved);
   expect(await locateAt(moved)).toMatchObject({
     ok: false,
@@ -130,8 +134,7 @@ test("a repository is located though its record can't be written", async () => {
       message: expect.stringMatching(/can't record the build in .*json/),
     },
   });
-  const [workspace] = (await store.list()).found;
-  expect(workspace?.repositories[0]?.path).toBe(moved);
+  await isAt(moved);
   expect((await records().read(fixture.shared))?.outcome).toBe("canceled");
   expect(await stateIn(moved)).toBe("built-outside");
 });
@@ -149,4 +152,54 @@ test("a build that locating ends may have left a part of a model", async () => {
   expect(await stateIn(moved)).toBe("may-be-incomplete");
   expect(heard.map(({ state }) => state)).not.toContain("built-outside");
   expect((await records().read(moved))?.outcome).toBe("canceled");
+});
+
+/** With a build of `shared` that was canceled, and whose record waits. */
+async function endingBuild() {
+  const programs = join(fixture.root, "programs");
+  await mkdir(programs);
+  const mentalc = await standInMentalc(programs, {}, true);
+  const app = await appWith(mentalc.path);
+  const disk = Promise.withResolvers<void>();
+  const write = BuildRecords.prototype.write;
+  const spy = vi.spyOn(BuildRecords.prototype, "write");
+  onTestFinished(() => spy.mockRestore());
+  spy.mockImplementation(async function (this: BuildRecords, path, record) {
+    if (record?.outcome === "canceled") await disk.promise;
+    await write.call(this, path, record);
+  });
+  await app.start();
+  const { runs } = mentalc;
+  await vi.waitFor(async () => expect(await runs()).toHaveLength(1), 10_000);
+  return { ...mentalc, ...app, answerDisk: disk.resolve };
+}
+
+test.each([
+  ["there and back", () => [moved, fixture.shared]],
+  ["to one folder after another", () => [moved, `${moved} again`]],
+])("a build that ends slowly is carried %s", async (_, foldersOf) => {
+  const folders = foldersOf();
+  const { locateAt, isAt, stateIn, start, finish, answerDisk, heard } =
+    await endingBuild();
+  const located = [];
+  for (const folder of folders) {
+    if (folder !== fixture.shared) {
+      await cp(fixture.shared, folder, { recursive: true });
+      await mkdir(join(folder, ".mental/model"), { recursive: true });
+      await writeFile(join(folder, ".mental/model/a.jsonl"), "{}\n");
+    }
+    located.push(locateAt(folder));
+    await vi.waitFor(() => isAt(folder), 10_000);
+  }
+  answerDisk();
+  for (const { ok } of await Promise.all(located)) expect(ok).toBe(true);
+  const last = folders.at(-1) as string;
+  expect((await records().read(last))?.outcome).toBe("canceled");
+  await finish();
+  expect((await start()).ok).toBe(true);
+  await vi.waitFor(
+    () => expect(heard.at(-1)).toMatchObject({ path: last, state: "current" }),
+    10_000,
+  );
+  expect(await stateIn(last)).toBe("current");
 });

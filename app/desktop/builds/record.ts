@@ -48,38 +48,47 @@ export class BuildRecords {
     return join(this.#folder, `${name}.json`);
   }
 
-  /** One that can't be read counts as none: the app then claims less. */
+  /** The folder's record, once the one that is on its way there has arrived. */
   async read(path: string): Promise<BuildRecord | null> {
+    await this.arrived(path);
+    return this.stored(path);
+  }
+
+  /** One that can't be read counts as none: the app then claims less. */
+  async stored(path: string): Promise<BuildRecord | null> {
+    const bytes = await readFile(this.fileOf(path)).catch(() => undefined);
+    return recordFile.safeParse(bytes).data ?? null;
+  }
+
+  /** Settles with what is on its way to a folder now, not with what comes later. */
+  async arrived(path: string): Promise<void> {
     await Promise.allSettled([this.#carrying.get(path)]);
-    return this.#stored(path);
   }
 
   /**
    * Gives a folder the record of the one that its repository was in before, once
-   * `ready` settles. Whoever reads the folder's record waits for that.
+   * `ready` settles. No wait can form a circle: what a carry waits for began
+   * before it.
    */
   carry(from: string, to: string, ready: Promise<unknown>): Promise<void> {
-    const carrying = ready.then(() => this.#carryNow(from, to));
+    const carrying = Promise.allSettled([ready, this.arrived(from)]).then(() =>
+      this.#carryNow(from, to),
+    );
     this.#carrying.set(to, carrying);
     return carrying;
   }
 
   /** A record that the folder has stays, unless its model is from a later build. */
   async #carryNow(from: string, to: string): Promise<void> {
-    const record = await this.read(from);
+    const record = await this.stored(from);
     if (!record) return;
-    const own = await this.#stored(to);
+    const own = await this.stored(to);
     if (own) {
       const { builtAt } = await modelFiles(to);
       const isOfRecord = builtAt !== null && builtAt >= record.startedAt;
       if (!isOfRecord || own.startedAt >= record.startedAt) return;
     }
     await this.write(to, record);
-  }
-
-  async #stored(path: string): Promise<BuildRecord | null> {
-    const bytes = await readFile(this.fileOf(path)).catch(() => undefined);
-    return recordFile.safeParse(bytes).data ?? null;
   }
 
   async write(path: string, record: BuildRecord | null): Promise<void> {

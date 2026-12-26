@@ -440,7 +440,7 @@ describe("an earlier build that still writes its record", () => {
   test("is waited for by the next one, also after an unlink", async () => {
     const { builds, start, finish, disk, written, isHeld, ends, kept } =
       await heldBuild();
-    const read = vi.spyOn(kept, "read");
+    const read = vi.spyOn(kept, "stored");
     builds.forget("one");
     start();
     await isHeld();
@@ -461,6 +461,27 @@ describe("an earlier build that still writes its record", () => {
     disk.resolve();
     await stopping;
     expect((await kept.read(fixture.shared))?.outcome).toBe("canceled");
+  });
+});
+
+describe("a record that is carried", () => {
+  test("there and back as a build starts holds nothing up", async () => {
+    const { path } = await standInMentalc(programs);
+    const { builds, start, ends, kept } = buildsOf(path);
+    const moved = join(fixture.root, "moved");
+    const locate = (from: string, to: string) => {
+      builds.forget("one", to);
+      return builds.carryRecord("one", from, to);
+    };
+    start();
+    await Promise.all([
+      locate(fixture.shared, moved),
+      locate(moved, fixture.shared),
+    ]);
+    start();
+    const all = await ends(3);
+    expect(all.at(-1)).toMatchObject({ kind: "finished" });
+    expect((await kept.read(fixture.shared))?.outcome).toBe("finished");
   });
 });
 
