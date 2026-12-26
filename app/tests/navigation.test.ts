@@ -52,6 +52,7 @@ import {
   waitWhile,
 } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+import { followNothing } from "./support/told-changes.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -84,7 +85,10 @@ async function prepare(folder?: string): Promise<void> {
   vi.stubEnv("CARGO_HOME", join(root, "cargo-home"));
 }
 
-beforeEach(() => prepare());
+beforeEach(() => {
+  followNothing();
+  return prepare();
+});
 
 /** Writes a file, with every folder on its way. */
 async function write(path: string, text: string): Promise<void> {
