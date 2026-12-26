@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
@@ -105,7 +106,7 @@ test("a folder known not to answer is refused without another wait", async () =>
   const use = () => store.withRepository(shared.id, () => "used");
   await expect(use()).rejects.toThrow("didn't answer within 0.5 s");
   const another = use().catch(() => "refused");
-  const wait = new Promise((resolve) => setTimeout(resolve, limitMs, "waited"));
+  const wait = pause(limitMs, "waited");
   expect(await Promise.race([another, wait])).toBe("refused");
 });
 

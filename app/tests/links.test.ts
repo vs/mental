@@ -10,6 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import * as fc from "fast-check";
 import {
   afterEach,
@@ -22,9 +23,9 @@ import {
   vi,
 } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
-import { desktopHandlers } from "../desktop/handlers.ts";
 import { Failure } from "../desktop/failure.ts";
 import { awaitWatches, watchRepository } from "../desktop/files/watch.ts";
+import { desktopHandlers } from "../desktop/handlers.ts";
 import {
   closestRepository,
   dependentsOf,
@@ -486,7 +487,7 @@ test("a repository whose watch ends isn't watched again by a search for links", 
   const { links, problems, searches, outOfDate } = await endingWatches();
   await links();
   await expect.poll(() => searches.length, SYSTEM_WAIT).toBe(2);
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await pause(200);
   expect(watchRepository).toHaveBeenCalledTimes(2);
   expect(searches).toHaveLength(2);
   await Promise.all(searches);

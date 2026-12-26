@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { dispatch } from "../../desktop/dispatch.ts";
 import { readSource } from "../../desktop/files/read.ts";
@@ -13,7 +14,6 @@ import { untilTold } from "../support/until-told.ts";
 import {
   makeWork,
   type Opened,
-  pause,
   systemError,
   type Work,
   watched,

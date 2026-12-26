@@ -1,4 +1,5 @@
 import { PassThrough } from "node:stream";
+import { setTimeout as pause } from "node:timers/promises";
 import * as fc from "fast-check";
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -200,7 +201,7 @@ function connected(largestBytes = 1_000) {
   };
 }
 
-const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+const settled = () => pause(5);
 
 test("messages are the same however their bytes arrive", async () => {
   await fc.assert(

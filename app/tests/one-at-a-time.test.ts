@@ -1,3 +1,4 @@
+import { setImmediate as turn } from "node:timers/promises";
 import { expect, test } from "vitest";
 import { oneAtATime } from "../ui/state/one-at-a-time.ts";
 
@@ -10,7 +11,6 @@ function work() {
   };
   return { started, run };
 }
-const turn = () => new Promise((resolve) => setTimeout(resolve));
 
 test("only the newest work asked for meanwhile is done after", async () => {
   const { started, run } = work();

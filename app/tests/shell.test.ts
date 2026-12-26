@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setImmediate } from "node:timers/promises";
+import { setTimeout as pause, setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import {
@@ -924,14 +924,14 @@ test("the window hears of changes until the program quits", async () => {
     timeoutMs: 5_000,
   });
   const ended = expect(program).rejects.toThrow("SIGKILL");
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await pause(200);
   const exit = vi.spyOn(process, "reallyExit").mockReturnValue();
   onTestFinished(() => exit.mockRestore());
   electron.parts.app.emit("quit", {}, 0);
   await ended;
   send?.mockClear();
   focus();
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await pause(300);
   expect(send).not.toHaveBeenCalled();
 });
 

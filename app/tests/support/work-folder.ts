@@ -109,6 +109,3 @@ export function watched(path: string, checkMs?: number) {
 export function systemError(code: string): Error {
   return Object.assign(new Error(`${code}: injected`), { code });
 }
-
-export const pause = (ms: number) =>
-  new Promise((resolve) => setTimeout(resolve, ms));

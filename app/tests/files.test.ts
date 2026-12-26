@@ -18,6 +18,7 @@ import {
 } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import * as fc from "fast-check";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { Access } from "../desktop/access.ts";
@@ -35,7 +36,6 @@ import { standIn } from "./support/stand-in.ts";
 import {
   makeWork,
   type Opened,
-  pause,
   systemError,
   type Work,
   watched,
