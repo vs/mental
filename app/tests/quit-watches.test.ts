@@ -26,7 +26,10 @@ test("an app that quits closes no watch, which would block it while macOS is bus
   });
   quitWithoutDisk(
     app as unknown as Parameters<typeof quitWithoutDisk>[0],
-    async () => last(),
+    () => {
+      last();
+      return new Promise(() => {});
+    },
   );
   app.emit("quit", {}, 0);
   // An answer that was under way still follows its repository.
