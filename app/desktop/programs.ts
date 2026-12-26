@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Readable } from "node:stream";
 import { errorCode, Failure, isMissing } from "./failure.ts";
-import { startLimit } from "./limit.ts";
+import { type Limit, startLimit } from "./limit.ts";
 
 export interface RunResult {
   code: number;
@@ -27,7 +27,15 @@ interface RunOptions {
   env?: NodeJS.ProcessEnv;
   /** The ID of the repository it runs for, and ends with. */
   repository?: string;
+  /**
+   * Ends it, and makes `run` throw the signal's reason, unless the program has
+   * ended by itself just before.
+   */
+  signal?: AbortSignal;
 }
+
+/** How long a process that left the group may hold a canceled program's output. */
+const OUTPUT_LIMIT_MS = 1_000;
 
 /** Each program that runs leads a process group, which has its ID. */
 const groups = new Map<number, string | undefined>();
@@ -42,6 +50,7 @@ export async function run(
   {
     timeoutMs,
     largestBytes = Number.POSITIVE_INFINITY,
+    signal: canceling,
     ...options
   }: RunOptions,
 ): Promise<RunResult> {
@@ -52,12 +61,15 @@ export async function run(
       stdio: ["ignore", "pipe", "pipe"],
     }),
   );
+  const closeOutput = () => {
+    child.stdout.destroy();
+    child.stderr.destroy();
+  };
   let excess: string | undefined;
   const endFor = (reason: string) => {
     excess = reason;
     endGroup(pid);
-    child.stdout.destroy();
-    child.stderr.destroy();
+    closeOutput();
   };
   let bytes = 0;
   const count = (chunk: Buffer) => {
@@ -71,14 +83,17 @@ export async function run(
   const limit = startLimit(timeoutMs, () =>
     endFor(`didn't finish within ${spelled(timeoutMs)}`),
   );
+  const cancel = whenAborted(canceling, () => endGroup(pid), closeOutput);
   const [code, signal] = await once(child, "close");
   limit.stop();
+  cancel.stop();
   if (excess !== undefined) {
     throw new Failure({
       category: "unavailable",
       message: `${program} ${excess} in ${options.cwd}, so the app ended it. Try again; if it happens again, run it there in a terminal to see why.`,
     });
   }
+  if (code === null || cancel.isCutOff()) canceling?.throwIfAborted();
   if (code === null) {
     throw new Failure({
       category: "unavailable",
@@ -86,6 +101,30 @@ export async function run(
     });
   }
   return { code, stdout: stdout(), stderr: stderr() };
+}
+
+/** Ends a program at the signal, and its output if that stays open. */
+function whenAborted(
+  signal: AbortSignal | undefined,
+  end: () => void,
+  closeOutput: () => void,
+) {
+  let isCutOff = false;
+  let limit: Limit | undefined;
+  const cancel = () => {
+    end();
+    limit = startLimit(OUTPUT_LIMIT_MS, () => {
+      isCutOff = true;
+      closeOutput();
+    });
+  };
+  if (signal?.aborted) cancel();
+  signal?.addEventListener("abort", cancel);
+  const stop = () => {
+    signal?.removeEventListener("abort", cancel);
+    limit?.stop();
+  };
+  return { isCutOff: () => isCutOff, stop };
 }
 
 function spelled(ms: number): string {
@@ -114,6 +153,11 @@ export async function startLasting(
     ended: once(child, "close") as LastingProgram["ended"],
     end: () => endGroup(pid),
   };
+}
+
+/** Whether a program runs that `endPrograms` would end. */
+export function hasPrograms(): boolean {
+  return groups.size > 0;
 }
 
 /** Ends every program that still runs, with the processes it started. */

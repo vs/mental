@@ -1,21 +1,26 @@
 import {
+  Ban,
   CircleCheck,
   Hammer,
   Hourglass,
   ListChecks,
+  Square,
   TriangleExclamationPoint,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type {
   Build,
   BuildEnd,
   Host,
   HostError,
+  Reply,
   Repository,
   Workspace,
 } from "../host/contract.ts";
 import { brokenOff } from "./answers.ts";
 import { IconButton } from "./icon-button.tsx";
+import { ModelMark, ModelPiece, useModels } from "./models.tsx";
 import { shortcutText, useShortcut } from "./shortcuts.ts";
 import { counted } from "./wording.ts";
 
@@ -24,13 +29,15 @@ export interface BuildState {
   build: Build | undefined;
   /** From the press until the build has ended. */
   isBusy: boolean;
-  /** Why the newest press started none. */
+  /** Whether it is to end, by a press that was neither refused nor done yet. */
+  isCanceling: boolean;
+  /** Why the newest press did nothing. */
   refusal: HostError | undefined;
 }
 
 export type KnownBuilds = ReturnType<typeof useBuilds>;
 
-/** The workspace's builds, and which of them is in the panel at the right. */
+/** The workspace's builds and models, and which of them is in the panel at the right. */
 export function useBuilds(
   host: Host,
   workspace: Workspace | undefined,
@@ -39,6 +46,7 @@ export function useBuilds(
 ) {
   const { builds, news, unlisted, list } = useToldBuilds(host);
   const { presses, press } = usePresses(host);
+  const models = useModels(host, workspace);
   const [shown, setShown] = useState<{
     id: string;
     takesFocus: boolean;
@@ -48,13 +56,8 @@ export function useBuilds(
   const repositories = workspace?.repositories ?? [];
   const repository = repositories.find(({ id }) => id === shown?.id);
 
-  function stateOf({ path }: Repository): BuildState {
-    const build = builds.get(path);
-    const pressed = presses.get(path);
-    const isBusy = pressed === "starting" || build?.end === null;
-    return { build, isBusy, refusal: isBusy ? undefined : pressed };
-  }
-
+  const stateOf = ({ path }: Repository) =>
+    stateFrom(builds.get(path), presses.get(path));
   const isKnown = ({ path }: Repository) =>
     builds.has(path) || presses.has(path);
   // Otherwise it would come back, and take the focus, with its repository.
@@ -71,6 +74,7 @@ export function useBuilds(
     list,
     news: news && newsOf(news, repositories),
     stateOf,
+    models,
     /** The one in front, or the only one there is. */
     chosen:
       buildable.find(({ id }) => id === inFront) ??
@@ -82,8 +86,27 @@ export function useBuilds(
     /** The focus stays at the button, for the build takes a while. */
     start(repository: Repository): void {
       open(repository, false);
-      press(repository);
+      press(repository.path, "build.start", () =>
+        host.request("build.start", { repository: repository.id }),
+      );
     },
+    cancel({ path }: Repository): void {
+      press(path, "build.cancel", () => host.request("build.cancel", { path }));
+    },
+  };
+}
+
+function stateFrom(
+  build: Build | undefined,
+  press: Press | undefined,
+): BuildState {
+  const isRunning = build?.end === null;
+  const isHeld = press?.request === "build.start" && isRunning;
+  return {
+    build,
+    isBusy: isRunning || isPending(press, "build.start"),
+    isCanceling: isPending(press, "build.cancel"),
+    refusal: isHeld ? undefined : press?.refusal,
   };
 }
 
@@ -114,12 +137,21 @@ function useToldBuilds(host: Host) {
   return { builds, news, unlisted, list };
 }
 
-type Presses = ReadonlyMap<string, "starting" | HostError>;
+interface Press {
+  request: "build.start" | "build.cancel";
+  /** Why it did nothing; none while it is under way. */
+  refusal?: HostError;
+}
+
+const isPending = (press: Press | undefined, request: Press["request"]) =>
+  press?.request === request && !press.refusal;
+
+type Presses = ReadonlyMap<string, Press>;
 
 const without = (path: string) => (held: Presses) =>
   new Map([...held].filter(([at]) => at !== path));
 
-/** The newest press for each folder, until it has led to a build. */
+/** The newest press for each folder, until its build has started or ended. */
 function usePresses(host: Host) {
   const [presses, setPresses] = useState<Presses>(new Map());
 
@@ -128,15 +160,18 @@ function usePresses(host: Host) {
     [host],
   );
 
-  async function press({ id, path }: Repository): Promise<void> {
-    setPresses((held) => new Map(held).set(path, "starting"));
-    const reply = await host
-      .request("build.start", { repository: id })
-      .catch(brokenOff);
+  async function press(
+    path: string,
+    request: Press["request"],
+    ask: () => Promise<Reply<void>>,
+  ): Promise<void> {
+    setPresses((held) => new Map(held).set(path, { request }));
+    const reply = await ask().catch(brokenOff);
     setPresses((held) => {
       // The build runs in another folder if it was located meanwhile.
       if (reply.ok) return without(path)(held);
-      return held.has(path) ? new Map(held).set(path, reply.error) : held;
+      const refused = { request, refusal: reply.error };
+      return held.has(path) ? new Map(held).set(path, refused) : held;
     });
   }
 
@@ -173,7 +208,7 @@ export function BuildActions({ builds }: { builds: KnownBuilds }) {
         repository={chosen}
         builds={builds}
       >
-        <Hammer size={18} />
+        {(Icon) => <Icon size={18} />}
       </BuildButton>
       <IconButton
         label="Problems"
@@ -209,8 +244,9 @@ export function RepositoryBuild(props: {
           {result.icon}
         </IconButton>
       )}
+      <ModelMark model={modelOf(builds, repository)} />
       <BuildButton label={`Build the model of ${name}`} {...props}>
-        <Hammer size={15} />
+        {(Icon) => <Icon size={15} />}
       </BuildButton>
     </>
   );
@@ -221,19 +257,49 @@ function BuildButton(props: {
   /** None if it isn't clear which. */
   repository: Repository | undefined;
   builds: KnownBuilds;
-  children: ReactNode;
+  children: (icon: LucideIcon) => ReactNode;
 }) {
   const { label, repository, builds, children } = props;
-  const isBusy = repository && builds.stateOf(repository).isBusy;
+  if (!repository) {
+    return (
+      <IconButton label={label} disabled onClick={() => {}}>
+        {children(Hammer)}
+      </IconButton>
+    );
+  }
+  const { build, isBusy, isCanceling } = builds.stateOf(repository);
+  const { name } = repository;
+  if (!isBusy) {
+    return (
+      <IconButton label={label} onClick={() => builds.start(repository)}>
+        {children(Hammer)}
+      </IconButton>
+    );
+  }
+  // The build before it is still there until this one has started.
+  const isStarting = build?.end !== null;
+  const cancels = isCanceling
+    ? `Canceling the build of ${name}`
+    : `Cancel the build of ${name}`;
   return (
     <IconButton
-      label={isBusy ? `Building the model of ${repository.name}` : label}
-      disabled={isBusy || !repository}
-      onClick={() => repository && builds.start(repository)}
+      label={isStarting ? `Building the model of ${name}` : cancels}
+      disabled={isStarting || isCanceling}
+      onClick={() => builds.cancel(repository)}
     >
-      {children}
+      {children(isStarting ? Hammer : Square)}
     </IconButton>
   );
+}
+
+/** None while it is being built. */
+const modelOf = (builds: KnownBuilds, repository: Repository) =>
+  builds.stateOf(repository).isBusy ? undefined : builds.models.of(repository);
+
+/** How the model of the repository in front is, or of the only one. */
+export function ChosenModel({ builds }: { builds: KnownBuilds }) {
+  const { chosen } = builds;
+  return <ModelPiece model={chosen && modelOf(builds, chosen)} />;
 }
 
 function resultOf({ build, isBusy, refusal }: BuildState, name: string) {
@@ -246,6 +312,12 @@ function resultOf({ build, isBusy, refusal }: BuildState, name: string) {
     return { label: `The build of ${name} failed`, icon: <Warning /> };
   }
   if (!end) return undefined;
+  if (end.kind === "canceled") {
+    return {
+      label: `The build of ${name} was canceled`,
+      icon: <Ban size={15} />,
+    };
+  }
   const label = `${problemsOf(end)} in ${name}`;
   if (end.code === 1 || !end.hasModel) return { label, icon: <Warning /> };
   const Icon = end.problems.length === 0 ? CircleCheck : ListChecks;
@@ -271,6 +343,7 @@ function newsOf(
   if (!name) return undefined;
   if (!end) return `Building the model of ${name}…`;
   if (end.kind === "failed") return `The model of ${name} couldn't be built.`;
+  if (end.kind === "canceled") return `The build of ${name} was canceled.`;
   const problems = problemsOf(end).toLowerCase();
   return end.hasModel
     ? `The model of ${name} is built: ${problems}.`

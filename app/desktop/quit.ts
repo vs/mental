@@ -1,6 +1,7 @@
 import type * as Electron from "electron";
 import { isWriting } from "./files/atomic.ts";
 import { startLimit } from "./limit.ts";
+import { hasPrograms } from "./programs.ts";
 
 declare global {
   namespace NodeJS {
@@ -13,6 +14,10 @@ declare global {
 
 const CHECK_MS = 50;
 const DISK_LIMIT_MS = 2_000;
+const PROGRAMS_LIMIT_MS = 5_000;
+
+/** Ends the app's work and programs, and settles once the programs are gone. */
+type Stop = () => Promise<void>;
 
 /** How the app's last words begin when it ends its own process. */
 export const ENDED_ITSELF = "Mental ended its own process";
@@ -24,11 +29,11 @@ const DISK_REQUEST = /^FSReq|^CloseReq$/;
  * Stops the app's work when it quits. A quitting process waits for each disk
  * request it made, without end if a volume never answers. So the app waits a
  * moment before it quits, and then ends its own process, but never while it
- * writes a file.
+ * writes a file. It also waits a moment for its programs to end.
  */
 export function quitWithoutDisk(
   app: Pick<Electron.App, "on" | "quit" | "releaseSingleInstanceLock">,
-  stop: () => void,
+  stop: Stop,
   limitMs = DISK_LIMIT_MS,
 ): void {
   app.on("quit", (_event, code) => {
@@ -39,12 +44,14 @@ export function quitWithoutDisk(
     process.reallyExit(code);
   });
   let waiting = false;
+  let waitsForPrograms = true;
   app.on("will-quit", async (event) => {
-    if (!isBusy()) return;
+    if (!isBusy() && !(waitsForPrograms && hasPrograms())) return;
     event.preventDefault();
     if (waiting) return;
     waiting = true;
-    await stopWithDisk(stop, limitMs);
+    await stopWithDisk(stop, limitMs, waitsForPrograms);
+    waitsForPrograms = false;
     waiting = false;
     app.quit();
   });
@@ -53,19 +60,27 @@ export function quitWithoutDisk(
 /** Ends an app that can't start, which waits for the disk as a quit does. */
 export async function exitWithoutDisk(
   app: Pick<Electron.App, "exit">,
-  stop: () => void,
+  stop: Stop,
   limitMs = DISK_LIMIT_MS,
 ): Promise<void> {
-  await stopWithDisk(stop, limitMs);
+  await stopWithDisk(stop, limitMs, true);
   app.exit(1);
 }
 
-/** Returns once no disk request is left, or ends the process. */
-async function stopWithDisk(stop: () => void, limitMs: number): Promise<void> {
-  stop();
+/** Returns once no disk request or program is left, or ends the process. */
+async function stopWithDisk(
+  stop: Stop,
+  limitMs: number,
+  waitsForPrograms: boolean,
+): Promise<void> {
+  let isEnding = waitsForPrograms && hasPrograms();
+  void stop().then(() => {
+    isEnding = false;
+  });
   const limit = startLimit(limitMs);
-  while (isBusy()) {
-    if (limit.left() === 0 && !isWriting()) {
+  const programs = startLimit(PROGRAMS_LIMIT_MS);
+  while (isBusy() || (isEnding && programs.left() > 0)) {
+    if (isBusy() && limit.left() === 0 && !isWriting()) {
       // Work still going on can have started a program meanwhile.
       stop();
       console.error(
@@ -76,6 +91,7 @@ async function stopWithDisk(stop: () => void, limitMs: number): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, CHECK_MS));
   }
   limit.stop();
+  programs.stop();
 }
 
 function isBusy(): boolean {

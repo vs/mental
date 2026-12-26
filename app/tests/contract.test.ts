@@ -30,12 +30,12 @@ let fixture: Fixture;
 
 beforeEach(async () => {
   fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
   vi.stubEnv("SHELL", "/usr/bin/false");
 });
 
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs();
-  await fixture.remove();
 });
 
 async function desktopHost(): Promise<Host> {
@@ -56,18 +56,22 @@ async function desktopHost(): Promise<Host> {
   };
 }
 
+/** Asks `host`, and keeps the names of the requests it answered as agreed. */
+function asking(host: Host) {
+  const answered = new Set<string>();
+  const ask = async <N extends RequestName>(name: N, params: Params<N>) => {
+    const reply = await host.request(name, params);
+    if (!reply.ok) throw new Error(`${name}: ${reply.error.message}`);
+    expect(requests[name].result.safeParse(reply.value).error).toBe(undefined);
+    answered.add(name);
+    return reply.value;
+  };
+  return { ask, answered };
+}
+
 test("both hosts keep the contract", async () => {
   for (const host of [await desktopHost(), recordedHost(recorded)]) {
-    const answered = new Set<string>();
-    const ask = async <N extends RequestName>(name: N, params: Params<N>) => {
-      const reply = await host.request(name, params);
-      if (!reply.ok) throw new Error(`${name}: ${reply.error.message}`);
-      expect(requests[name].result.safeParse(reply.value).error).toBe(
-        undefined,
-      );
-      answered.add(name);
-      return reply.value;
-    };
+    const { ask, answered } = asking(host);
     const workspace = await ask("workspace.create", { name: "Services" });
     const linked = await ask("workspace.link", { workspace: workspace.id });
     const repository = linked?.id ?? "nothing linked";
@@ -106,6 +110,8 @@ test("both hosts keep the contract", async () => {
     await ask("servers.pick", {});
     await ask("build.start", { repository });
     await ask("build.list", {});
+    await ask("build.cancel", { path: String(located?.path) });
+    await ask("model.read", { workspace: workspace.id });
     await ask("workspace.unlink", { repository });
     await ask("workspace.remove", { workspace: workspace.id });
     expect([...answered].sort()).toEqual(Object.keys(requests).sort());

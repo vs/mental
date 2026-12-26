@@ -6,6 +6,7 @@ import {
   readFile,
   rename,
   rm,
+  rmdir,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -22,22 +23,26 @@ import {
   vi,
 } from "vitest";
 import { Builds } from "../desktop/builds/build.ts";
+import { type BuildRecord, BuildRecords } from "../desktop/builds/record.ts";
 import { dispatch } from "../desktop/dispatch.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { mentalcPath } from "../desktop/tools.ts";
-import type { Build, BuildEnd } from "../host/contract.ts";
+import type { Build, BuildEnd, Model } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { untilSo } from "./support/heard-events.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { linkFolders } from "./support/linked-folders.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
-import { expectEnded, startedByAnother } from "./support/stand-in.ts";
+import { expectEnded, standIn, startedByAnother } from "./support/stand-in.ts";
 import {
   type Built,
   recording,
   standInMentalc,
 } from "./support/stand-in-mentalc.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+import { followNothing, tellChange } from "./support/told-changes.ts";
+
+vi.mock("../desktop/files/watch.ts", { spy: true });
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -46,6 +51,7 @@ let fixture: Fixture;
 let programs: string;
 
 beforeEach(async () => {
+  followNothing();
   fixture = await makeFixture();
   onTestFinished(() => fixture.remove());
   programs = join(fixture.root, "programs");
@@ -81,13 +87,27 @@ async function appWith(
   folders = [fixture.shared],
   limitMs?: number,
 ) {
-  const { store, idOf, workspace } = await linkFolders(fixture.root, folders);
+  const linked = await linkFolders(fixture.root, folders);
+  return openedWith(linked, mentalc, limitMs);
+}
+
+/** As it starts with a data folder that it left before. */
+function openedWith(
+  { store, idOf, workspace }: Awaited<ReturnType<typeof linkFolders>>,
+  mentalc: string,
+  limitMs?: number,
+) {
   const { heard, tell, ends } = heardBuilds();
+  const models: Model[] = [];
+  const { look, until } = untilSo();
   const { handlers, stop } = desktopHandlers(
     store,
     standInWindows({
       send: (event, payload) => {
         if (event === "build.changed") tell(payload as Build);
+        if (event !== "model.changed") return;
+        models.push(payload as Model);
+        look();
       },
       pickFolder: async () => {
         const picked = join(fixture.root, "picked");
@@ -98,20 +118,48 @@ async function appWith(
     { mentalc, limitMs },
   );
   onTestFinished(stop);
+  async function modelIn(path: string): Promise<Model["state"] | undefined> {
+    const next = nextModel();
+    await handlers["model.read"]({ workspace });
+    expect((await next)?.path).toBe(path);
+    return models.at(-1)?.state;
+  }
   const start = (repository: string) =>
     dispatch(handlers, "build.start", { repository });
   const list = () => handlers["build.list"]({});
-  return { store, workspace, handlers, idOf, heard, ends, start, list };
+  const cancel = (path: string) => dispatch(handlers, "build.cancel", { path });
+  /** What the app says of the next model it has read. */
+  async function nextModel(): Promise<Model | undefined> {
+    const before = models.length;
+    await until(() => models.length > before);
+    return models.at(-1);
+  }
+  return {
+    store,
+    workspace,
+    handlers,
+    idOf,
+    heard,
+    ends,
+    start,
+    list,
+    cancel,
+    nextModel,
+    modelIn,
+    stop,
+  };
 }
+
+const records = () => new BuildRecords(join(fixture.root, "data"));
 
 /** How a build ends whose `mentalc` does what is given. */
 async function endOf(
   built: Built,
-  limits?: ConstructorParameters<typeof Builds>[2],
+  limits?: ConstructorParameters<typeof Builds>[3],
 ): Promise<BuildEnd> {
   const { path } = await standInMentalc(programs, built);
   const { tell, ends } = heardBuilds();
-  const builds = new Builds(path, tell, limits);
+  const builds = new Builds(path, records(), tell, limits);
   builds.start({ id: "one", path: fixture.shared }, "/usr/bin:/bin");
   const [end] = await ends();
   return end as BuildEnd;
@@ -139,7 +187,7 @@ test("F10 builds a model", async () => {
     ok: false,
     error: {
       category: "validation",
-      message: `A model is being built in ${fixture.shared} already. Wait until that build has ended, then build again.`,
+      message: `A model is being built in ${fixture.shared} already. Wait until that build has ended, or cancel it, then build again.`,
     },
   });
 
@@ -172,6 +220,277 @@ const firstFour = [
   ["config-optional", { path: "src/app/tasks.py", line: 21, column: 0 }],
   ["move-race", { path: "src/app/tasks.py", line: 31, column: 0 }],
 ];
+
+/** What waits until `folder` is gone, whatever happens to its starter. */
+const outlives = (folder: string) =>
+  `while [ -d '${folder}' ]; do sleep 0.02; done`;
+
+type Work = () => Promise<unknown>;
+
+/** Each change that alone puts the model of `project` out of date. */
+function changesIn(
+  project: string,
+): [path: string, change: Work, undo: Work][] {
+  const at = (name: string) => join(project, name);
+  const aside = join(fixture.root, "aside");
+  const moveAside = (name: string) => () => rename(at(name), aside);
+  const putBack = (name: string) => () => rename(aside, at(name));
+  const replace = (name: string) => async () => {
+    await moveAside(name)();
+    await writeFile(at(name), "changed\n");
+  };
+  const installed = ".venv/lib/python3.13/site-packages/late-1.0.dist-info";
+  return [
+    ["main.py", replace("main.py"), putBack("main.py")],
+    ["new.py", () => writeFile(at("new.py"), ""), () => rm(at("new.py"))],
+    ["main.py", moveAside("main.py"), putBack("main.py")],
+    ["uv.lock", replace("uv.lock"), putBack("uv.lock")],
+    [installed, () => mkdir(at(installed)), () => rmdir(at(installed))],
+  ];
+}
+
+test("F11 cancels and marks", async () => {
+  const started = join(programs, "child");
+  const child = await standIn(
+    join(programs, "stubborn"),
+    `trap '' HUP INT TERM\necho $$ > '${started}'\n${outlives(programs)}`,
+  );
+  const starts = { starts: child };
+  const { path, finish, runs } = await standInMentalc(programs, starts, true);
+  const project = fixture.svcLive;
+  const app = await appWith(path, [project]);
+  const pid = async (file: string) => Number(await readFile(file, "utf8"));
+  await app.handlers["links.list"]({ workspace: app.workspace });
+  await app.start(app.idOf("svc-live"));
+  await expect.poll(() => pid(started).catch(() => 0)).toBeGreaterThan(1);
+  const [run] = await runs();
+
+  const told = app.nextModel();
+  const canceled = performance.now();
+  expect(await app.cancel(project)).toEqual({ ok: true, value: undefined });
+  expect(performance.now() - canceled).toBeLessThan(5_000);
+  await expectEnded(run?.pid as number, await pid(started));
+  expect(await app.ends()).toEqual([{ kind: "canceled" }]);
+  expect(await told).toEqual({ path: project, state: "none" });
+
+  await finish();
+  const built = app.nextModel();
+  await app.start(app.idOf("svc-live"));
+  expect((await app.ends(2))[1]).toMatchObject({ kind: "finished", code: 0 });
+  expect(await built).toEqual({ path: project, state: "current" });
+
+  async function stateAfter(path: string, change: Work) {
+    await change();
+    const next = app.nextModel();
+    tellChange(project, path);
+    return (await next)?.state;
+  }
+  for (const [path, change, undo] of changesIn(project)) {
+    expect(await stateAfter(path, change), path).toBe("out-of-date");
+    expect(await stateAfter(path, undo), path).toBe("current");
+  }
+  expect(await runs()).toHaveLength(2);
+  expect(await app.list()).toHaveLength(1);
+});
+
+/** With a build of `shared` that has ended, and `mentalc` waits from now. */
+async function builtOnce() {
+  const linked = await linkFolders(fixture.root, [fixture.shared]);
+  const { path } = await standInMentalc(programs);
+  const app = openedWith(linked, path);
+  const told = app.nextModel();
+  await app.start(app.idOf("shared"));
+  expect((await told)?.state).toBe("current");
+  const waiting = await standInMentalc(programs, {}, true);
+  return { ...waiting, app, linked };
+}
+
+/** Builds whose records a test can hold up or watch. */
+function buildsOf(mentalc: string, cancelMs?: number) {
+  const kept = records();
+  const write = kept.write.bind(kept);
+  const { tell, ends, heard } = heardBuilds();
+  const builds = new Builds(mentalc, kept, tell, cancelMs ? { cancelMs } : {});
+  const onWrite = (before: (record: BuildRecord | null) => unknown) =>
+    vi.spyOn(kept, "write").mockImplementation(async (path, record) => {
+      await before(record);
+      await write(path, record);
+    });
+  const start = () =>
+    builds.start({ id: "one", path: fixture.shared }, "/usr/bin:/bin");
+  const cancel = () => builds.cancel({ path: fixture.shared });
+  return { builds, start, cancel, kept, onWrite, ends, heard };
+}
+
+describe("a build that is canceled", () => {
+  test("twice at once ends once, wherever its folder is linked", async () => {
+    const { app, runs } = await builtOnce();
+    const other = await app.store.create("Other");
+    const again = await app.store.link(other.id, fixture.shared);
+    await app.start(again.id);
+    const { pid } = await runsOf(runs, 2);
+    const cancels = [app.cancel(fixture.shared), app.cancel(fixture.shared)];
+    const done = { ok: true, value: undefined };
+    expect(await Promise.all(cancels)).toEqual([done, done]);
+    await expectEnded(pid);
+    expect((await app.ends()).map(({ kind }) => kind)).toEqual([
+      "finished",
+      "canceled",
+    ]);
+  });
+
+  test("in the moment it starts never runs, and leaves the model", async () => {
+    const { app, runs } = await builtOnce();
+    const before = await records().read(fixture.shared);
+    const told = app.nextModel();
+    await app.start(app.idOf("shared"));
+    await app.cancel(fixture.shared);
+    expect((await app.list())[0]?.end).toEqual({ kind: "canceled" });
+    expect(await runs()).toHaveLength(1);
+    expect((await told)?.state).toBe("current");
+    expect(await records().read(fixture.shared)).toEqual(before);
+  });
+
+  test("marks the model until a build ends well, also after a restart", async () => {
+    const { app, path, linked, runs } = await builtOnce();
+    const { shared } = fixture;
+    await app.start(app.idOf("shared"));
+    await runsOf(runs, 2);
+    expect(await app.cancel(shared)).toMatchObject({ ok: true });
+    await writeFile(join(shared, "new.py"), "");
+    expect(await app.modelIn(shared)).toBe("may-be-incomplete");
+    await app.stop();
+
+    const next = openedWith(linked, path);
+    expect(await next.modelIn(shared)).toBe("may-be-incomplete");
+    await standInMentalc(programs, { exit: 2, said: "No." });
+    await next.start(next.idOf("shared"));
+    await next.ends();
+    expect(await next.modelIn(shared)).toBe("may-be-incomplete");
+    const printed = `${JSON.stringify({ code: "project-invalid", message: noProject })}\n`;
+    await standInMentalc(programs, { exit: 1, printed });
+    await next.start(next.idOf("shared"));
+    await next.ends(2);
+    expect(await next.modelIn(shared)).toBe("current");
+  });
+});
+
+describe("a cancel", () => {
+  test("while the start is recorded keeps mentalc from running", async () => {
+    const { path, runs } = await standInMentalc(programs);
+    const { start, cancel, onWrite, ends, kept } = buildsOf(path);
+    const canceling: Promise<void>[] = [];
+    onWrite(() => void canceling.push(cancel()));
+    start();
+    expect(await ends()).toEqual([{ kind: "canceled" }]);
+    await Promise.all(canceling);
+    await expect(runs()).rejects.toThrow("ENOENT");
+    expect(await kept.read(fixture.shared)).toBeNull();
+  });
+
+  test("once mentalc has ended leaves what that found", async () => {
+    const { path } = await standInMentalc(programs);
+    const { builds, start, cancel, onWrite, ends } = buildsOf(path);
+    const canceling: Promise<void>[] = [];
+    onWrite((record) => {
+      if (record?.endedAt) canceling.push(cancel());
+    });
+    start();
+    expect(await ends()).toMatchObject([{ kind: "finished", code: 0 }]);
+    await Promise.all(canceling);
+    expect(canceling).toHaveLength(1);
+    await cancel();
+    await builds.cancel({ path: "/never/built" });
+    expect(await ends()).toHaveLength(1);
+  });
+
+  test("says so if the build doesn't end, which it does later", async () => {
+    const { path, runs } = await standInMentalc(programs, {}, true);
+    const { start, cancel, onWrite, ends, heard } = buildsOf(path, 100);
+    const disk = Promise.withResolvers<void>();
+    onWrite((record) => record?.endedAt && disk.promise);
+    start();
+    await runsOf(runs, 1);
+    await expect(cancel()).rejects.toThrow(
+      `The build in ${fixture.shared} didn't end within 0.1 s after it was canceled.`,
+    );
+    expect(heard).toHaveLength(1);
+    disk.resolve();
+    expect(await ends()).toEqual([{ kind: "canceled" }]);
+  });
+});
+
+test("stopping the app ends its builds, and the next one marks the model", async () => {
+  const linked = await linkFolders(fixture.root, [fixture.shared]);
+  const { path, runs } = await standInMentalc(programs, {}, true);
+  const app = openedWith(linked, path);
+  await mkdir(join(fixture.shared, ".mental/model"), { recursive: true });
+  await writeFile(join(fixture.shared, ".mental/model/a.jsonl"), "{}\n");
+  await app.start(app.idOf("shared"));
+  const { pid } = await runsOf(runs, 1);
+  await app.stop();
+  await expectEnded(pid);
+  expect(await records().read(fixture.shared)).toMatchObject({
+    outcome: "canceled",
+    endedAt: expect.any(Number),
+  });
+  const next = openedWith(linked, path);
+  expect(await next.modelIn(fixture.shared)).toBe("may-be-incomplete");
+});
+
+describe("a build whose record can't be written", () => {
+  const unwritable = {
+    kind: "failed",
+    message: expect.stringMatching(
+      /^The app can't record the build in .*then build the model again\.$/,
+    ),
+    command: null,
+  };
+
+  test("doesn't start", async () => {
+    await mkdir(join(fixture.root, "data"));
+    await writeFile(join(fixture.root, "data/builds"), "");
+    expect(await endOf({})).toEqual(unwritable);
+    await expect(readFile(join(programs, "runs"))).rejects.toThrow("ENOENT");
+  });
+
+  test.each([
+    ["finished", 0, unwritable],
+    ["failed", 2, expect.objectContaining({ command: null, message: "No." })],
+  ])("at its end leaves the mark: %s", async (_, exit, expected) => {
+    const folder = `'${join(fixture.root, "data/builds")}'`;
+    const ending = `/bin/mv ${folder} ${folder}.old; echo > ${folder}`;
+    expect(await endOf({ said: "No.", exit, ending })).toEqual(expected);
+    const old = join(fixture.root, "data/builds.old");
+    await rm(join(fixture.root, "data/builds"));
+    await rename(old, join(fixture.root, "data/builds"));
+    expect(await records().read(fixture.shared)).toMatchObject({
+      outcome: "running",
+      endedAt: null,
+    });
+  });
+});
+
+test("a build that never ran leaves the model as it was marked", async () => {
+  const { path } = await standInMentalc(programs);
+  const app = await appWith(path);
+  const { shared } = fixture;
+  await app.start(app.idOf("shared"));
+  await app.ends();
+  await rm(path);
+  await app.start(app.idOf("shared"));
+  expect((await app.ends(2))[1]).toMatchObject({ kind: "failed" });
+  expect(await app.modelIn(shared)).toBe("current");
+});
+
+test("a file that changed during the build puts the model out of date", async () => {
+  const ending = "echo more >> src/shared/client.py";
+  const { path } = await standInMentalc(programs, { ending });
+  const app = await appWith(path);
+  const told = app.nextModel();
+  await app.start(app.idOf("shared"));
+  expect((await told)?.state).toBe("out-of-date");
+});
 
 test("four of the five recorded problems get their place from an anchor", async () => {
   const lines = (await readFile(recording, "utf8")).trimEnd().split("\n");
@@ -392,7 +711,10 @@ test("mentalc gets the PATH that it is started with", async () => {
   const { path, runs } = await standInMentalc(programs);
   const { tell, ends } = heardBuilds();
   const found = "/usr/bin:/bin:/only/here";
-  new Builds(path, tell).start({ id: "one", path: fixture.shared }, found);
+  new Builds(path, records(), tell).start(
+    { id: "one", path: fixture.shared },
+    found,
+  );
   await ends();
   expect((await runs()).map((run) => run.programs)).toEqual([found]);
 });
@@ -413,7 +735,7 @@ test("a build is ended after its limit, with what it started", async () => {
   const limits = { timeoutMs: 2_000, largestBytes: 1_000 };
   const { path, runs } = await standInMentalc(programs, {}, true);
   const { tell, ends } = heardBuilds();
-  const builds = new Builds(path, tell, limits);
+  const builds = new Builds(path, records(), tell, limits);
   builds.start({ id: "one", path: fixture.shared }, "/usr/bin:/bin");
   expect(await ends()).toEqual([
     {
@@ -430,7 +752,7 @@ test("a build that takes 6 hours is ended, and says so", async () => {
   const { tell, ends } = heardBuilds();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
-  new Builds(path, tell).start(
+  new Builds(path, records(), tell).start(
     { id: "one", path: fixture.shared },
     "/usr/bin:/bin",
   );
@@ -678,7 +1000,7 @@ test("whatever mentalc prints and however it exits, the build ends", async () =>
           expect(end.code).toBe(exit);
           expect(end.problems.length).toBeGreaterThanOrEqual(exit);
         } else {
-          expect(end.message).not.toBe("");
+          expect(end).toMatchObject({ message: expect.stringMatching(/./) });
         }
       },
     ),
@@ -714,7 +1036,7 @@ test.runIf(process.env.RUN_SLOW_TESTS)(
     const { start, ends, idOf } = await appWith(mentalcPath, [copy]);
     await start(idOf("report-jobs"));
     const [end] = await ends();
-    if (end?.kind !== "finished") throw new Error(end?.message);
+    if (end?.kind !== "finished") throw new Error(JSON.stringify(end));
     expect(end).toMatchObject({ code: 0, hasModel: true, whyUnplaced: null });
     expect(end.problems.map(({ code, place }) => [code, place])).toEqual([
       ...firstFour,

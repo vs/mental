@@ -128,6 +128,13 @@ function Ended(props: {
       </div>
     );
   }
+  if (end.kind === "canceled") {
+    return (
+      <div className="side-said">
+        <h3>Canceled</h3>
+      </div>
+    );
+  }
   const { problems, hasModel, code, whyUnplaced } = end;
   const count = problemsOf(end);
   return (

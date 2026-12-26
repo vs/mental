@@ -13,6 +13,7 @@ import {
   vi,
 } from "vitest";
 import { isWriting, writeAtomically } from "../desktop/files/atomic.ts";
+import { endPrograms, startLasting } from "../desktop/programs.ts";
 import { exitWithoutDisk, quitWithoutDisk } from "../desktop/quit.ts";
 import { makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
@@ -39,7 +40,7 @@ afterEach(() => {
 
 /** An app that quits as Electron does: `will-quit` can hold it back. */
 function quittingApp() {
-  const stop = vi.fn();
+  const stop = vi.fn(async () => {});
   const releaseSingleInstanceLock = vi.fn();
   const quit = vi.fn(() => {
     const preventDefault = vi.fn();
@@ -119,6 +120,41 @@ test("an app whose disk never answers ends itself after 2 s", async () => {
     "Mental ended its own process, since disk requests were still open after 2 s (FSReqPromise, CloseReq). If a linked folder is on a network or an external disk, check that disk.",
   );
   expect(said).toHaveBeenCalledBefore(kill);
+});
+
+/** An app that quits while a program of it runs, until `end` is called. */
+async function quittingWithProgram() {
+  const { app, stop } = quittingApp();
+  const program = await startLasting("/bin/sleep", ["60"], { cwd: "/" });
+  onTestFinished(endPrograms);
+  kill.mockReset();
+  const over = Promise.withResolvers<void>();
+  stop.mockImplementation(() => over.promise);
+  app.quit();
+  const end = async () => {
+    program.end();
+    await program.ended;
+    over.resolve();
+  };
+  return { stop, end };
+}
+
+test("an app quits once its programs have ended", async () => {
+  const { stop, end } = await quittingWithProgram();
+  await vi.advanceTimersByTimeAsync(4_900);
+  expect(exit).not.toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledOnce();
+  await end();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(exit).toHaveBeenCalledOnce();
+  expect(said).not.toHaveBeenCalled();
+});
+
+test("an app whose programs don't end quits after 5 s, and ends them", async () => {
+  const { stop } = await quittingWithProgram();
+  await vi.advanceTimersByTimeAsync(5_200);
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(exit).toHaveBeenCalledAfter(stop);
 });
 
 test("an app that was blocked hears its disk before it ends itself", async () => {
@@ -218,7 +254,7 @@ const quitsWhileWriting = (path: string, length: number) => `
     app.emit("will-quit", { preventDefault: () => { isHeld = true; } });
     if (!isHeld) app.emit("quit", {}, 7);
   };
-  quitWithoutDisk(app, () => {});
+  quitWithoutDisk(app, async () => {});
   setInterval(() => {}, 1_000);
   writeAtomically(${JSON.stringify(path)}, "n".repeat(${length}));
   app.quit();`;
@@ -245,7 +281,7 @@ test("a process that quits as it starts to write leaves the file whole", async (
 /** An app that couldn't start, whose box the user has read. */
 function failedApp() {
   const app = { exit: vi.fn() };
-  const stop = vi.fn();
+  const stop = vi.fn(async () => {});
   const ended = exitWithoutDisk(
     app as unknown as Parameters<typeof exitWithoutDisk>[0],
     stop,

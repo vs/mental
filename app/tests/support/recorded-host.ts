@@ -16,6 +16,7 @@ const UNPRESSED: RequestName[] = [
   "links.list",
   "servers.keep",
   "build.list",
+  "model.read",
 ];
 
 export type Answers = {
@@ -135,6 +136,8 @@ export const recorded: Answers = {
   "servers.restart": () => ({ ok: true, value: undefined }),
   "servers.pick": () => ({ ok: true, value: undefined }),
   "build.start": () => ({ ok: true, value: undefined }),
+  "build.cancel": () => ({ ok: true, value: undefined }),
+  "model.read": () => ({ ok: true, value: undefined }),
   "build.list": () => ({ ok: true, value: [] }),
 };
 

@@ -18,8 +18,10 @@ const { handlers, showFirst, stop } = desktopHandlers(
 // never, so what the user comes back to is read again.
 app.on("browser-window-focus", reportAllAsChanged);
 const stopWork = () => {
-  stop();
+  // First, or the builds would seem to have failed.
+  const stopped = stop();
   endPrograms();
+  return stopped;
 };
 quitWithoutDisk(app, stopWork);
 

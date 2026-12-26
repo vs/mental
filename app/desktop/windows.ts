@@ -44,6 +44,8 @@ const pages: Record<
       "servers.pick",
       "build.start",
       "build.list",
+      "build.cancel",
+      "model.read",
     ],
   },
   manage: {

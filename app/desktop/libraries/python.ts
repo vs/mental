@@ -422,6 +422,11 @@ async function infosIn(sitePackages: string): Promise<string[]> {
   return names.filter((name) => name.endsWith(INFO)).sort();
 }
 
+/** The name and version of each installed package, as `requests-2.32.5`. */
+export async function packagesIn(sitePackages: string): Promise<string[]> {
+  return (await infosIn(sitePackages)).map((info) => basename(info, INFO));
+}
+
 /** The package's name, then its version, in that of the folder describing it. */
 function nameIn(info: string): string {
   return info.replace(/-.*/s, "");

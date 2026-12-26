@@ -72,7 +72,7 @@ export function useWorkspaces(host: Host) {
 const isUnavailable = ({ category }: HostError) => category === "unavailable";
 
 export function Problems(props: {
-  problems: HostError[];
+  problems: Pick<HostError, "message">[];
   onRetry: (() => void) | undefined;
 }) {
   const messages = new Set(props.problems.map(({ message }) => message));

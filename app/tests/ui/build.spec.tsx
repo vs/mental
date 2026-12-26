@@ -4,6 +4,7 @@ import type {
   Build,
   BuildEnd,
   BuildProblem,
+  Reply,
   Repository,
 } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
@@ -103,6 +104,7 @@ const news = page.getByRole("status", { name: "Model builds" });
 const source = page.getByRole("textbox", { name: /^Source of/ });
 const main = page.getByRole("main");
 const buildShared = button("Build the model of shared");
+const cancelShared = button("Cancel the build of shared");
 const result = button("5 problems in shared");
 const strip = page.getByRole("region", { name: "Actions" });
 const press = (keys: string) => userEvent.keyboard(keys);
@@ -116,6 +118,9 @@ const unanswered: Partial<LiveAnswers> = {
 
 const started = ({ asked }: RecordedHost) =>
   asked.filter(([name]) => name === "build.start");
+
+const cancels = ({ asked }: RecordedHost) =>
+  asked.filter(([name]) => name === "build.cancel");
 
 const activeOption = () => {
   const id = document.activeElement?.getAttribute("aria-activedescendant");
@@ -138,14 +143,7 @@ test("a press builds the model, and its problems come in the panel", async () =>
   tell(host, null, { ...shared, ago: 65_000 });
   await expect.element(timer).toMatchTextContent(/^1 min [5-9] s$/);
   await expect.element(news).toHaveTextContent("Building the model of shared…");
-  const building = button("Building the model of shared");
-  for (const each of building.all()) {
-    await expect.element(each).toHaveAttribute("aria-disabled", "true");
-    await each.click({ force: true });
-  }
-  expect(building.elements()).toHaveLength(2);
-  expect(started(host)).toHaveLength(1);
-  await building.nth(1).click({ force: true });
+  await expect.element(cancelShared).toHaveLength(2);
 
   tell(host, finished());
   await expect
@@ -316,15 +314,87 @@ describe("a build that can't start", () => {
     await buildShared.click();
     await expect.element(panel.getByText("Starting the build…")).toBeVisible();
     await expect.element(alert).not.toBeInTheDocument();
-    await expect
-      .element(button("Building the model of shared"))
-      .toHaveLength(2);
+    const starting = button("Building the model of shared");
+    await expect.element(starting).toHaveLength(2);
+    for (const each of starting.all()) {
+      await expect.element(each).toHaveAttribute("aria-disabled", "true");
+      await each.click({ force: true });
+    }
     expect(started(host)).toHaveLength(3);
     tell(host, null);
     start();
     await expect.element(timer).toBeVisible();
     tell(host, finished());
     await expect.element(options).toHaveLength(5);
+  });
+});
+
+/** With a build that runs, and `build.cancel` answered as a test says. */
+async function showRunning() {
+  const answered = Promise.withResolvers<Reply<void>>();
+  const host = await showFiles(disk(), {
+    ...listing(built(null)),
+    "build.cancel": () => answered.promise,
+  });
+  return { host, answer: answered.resolve };
+}
+
+describe("a build that runs", () => {
+  test("is canceled once, and says so when it has ended", async () => {
+    const { host, answer } = await showRunning();
+    const cancel = cancelShared.last();
+    await cancel.click();
+    const canceling = button("Canceling the build of shared");
+    await expect.element(canceling).toHaveLength(2);
+    for (const each of canceling.all()) await each.click({ force: true });
+    expect(cancels(host)).toEqual([["build.cancel", { path: shared.path }]]);
+    await expect.element(news).toHaveTextContent("");
+    tell(host, { kind: "canceled" });
+    answer({ ok: true, value: undefined });
+    await expect
+      .element(news)
+      .toHaveTextContent("The build of shared was canceled.");
+    await expect.element(buildShared).toHaveFocus();
+    await button("The build of shared was canceled").click();
+    await expect
+      .element(panel.getByRole("heading", { name: "Canceled" }))
+      .toBeVisible();
+  });
+
+  test("is canceled from the strip", async () => {
+    const { host } = await showRunning();
+    await strip
+      .getByRole("button", { name: "Cancel the build of shared" })
+      .click();
+    expect(cancels(host)).toHaveLength(1);
+  });
+});
+
+describe("a build whose cancel is answered", () => {
+  test("goes on if it can't be canceled, which says why", async () => {
+    const { host, answer } = await showRunning();
+    await press(PROBLEMS);
+    await cancelShared.last().click();
+    const error = {
+      category: "unavailable",
+      message: "It didn't end.",
+    } as const;
+    answer({ ok: false, error });
+    await expect.element(alert).toMatchTextContent("It didn't end.");
+    await expect.element(timer).toBeVisible();
+    await expect.element(cancelShared).toHaveLength(2);
+    tell(host, finished());
+    await expect.element(options).toHaveLength(5);
+    await expect.element(alert).not.toBeInTheDocument();
+  });
+
+  test("says what it found if it ended before the cancel", async () => {
+    const { host, answer } = await showRunning();
+    await cancelShared.last().click();
+    tell(host, finished());
+    answer({ ok: true, value: undefined });
+    await expect.element(result).toBeVisible();
+    await expect.element(buildShared).toBeVisible();
   });
 });
 
@@ -743,6 +813,7 @@ test("a long message is cut in its row and whole below", async () => {
 describe("the look", () => {
   const states: [string, BuildEnd | null][] = [
     ["running", null],
+    ["canceled", { kind: "canceled" }],
     ["problems", finished({ whyUnplaced: "No places." })],
     ["errors", finished({ code: 1, hasModel: false })],
     ["failure", failed("mentalc build")],

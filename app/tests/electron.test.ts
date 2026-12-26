@@ -1,9 +1,18 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  chmod,
+  cp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { join, relative } from "node:path";
 import type * as Electron from "electron";
 import type { ElectronApplication } from "playwright";
 import { expect, onTestFinished, test, vi } from "vitest";
+import { toolPath } from "../desktop/tools.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
 import {
@@ -15,6 +24,8 @@ import {
   runToEnd,
 } from "./support/launch.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
+import { standIn } from "./support/stand-in.ts";
+import { standInMentalc } from "./support/stand-in-mentalc.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -163,6 +174,61 @@ test("the built app runs its own ty for an open file, and ends it", async () => 
   expect(servers).toHaveLength(1);
   await endApp(app, follow(app.process(), dataFolder));
   expect(() => process.kill(Number(servers[0]), 0)).toThrow("ESRCH");
+});
+
+/** A copy of the built app, whose `mentalc` is a stand-in that waits. */
+async function appWithMentalc(root: string) {
+  const folder = join(root, "app");
+  const built = join(import.meta.dirname, "..");
+  for (const part of ["package.json", "dist/desktop", "dist/ui"]) {
+    await cp(join(built, part), join(folder, part), { recursive: true });
+  }
+  const ty = toolPath("ty");
+  await cp(ty, join(folder, relative(built, ty)));
+  const programs = join(root, "target/debug");
+  const child = join(programs, "child");
+  const starts = await standIn(
+    join(programs, "stubborn"),
+    `trap '' HUP INT TERM\necho $$ > '${child}'\nwhile [ -d '${programs}' ]; do sleep 0.02; done`,
+  );
+  const { runs } = await standInMentalc(programs, { starts }, true);
+  const childPid = async () => Number(await readFile(child, "utf8"));
+  return { folder, runs, childPid };
+}
+
+test("leaves no process and a mark after quitting", async () => {
+  const { fixture, dataFolder, store, id } = await openServices();
+  await store.link(id, fixture.shared);
+  const model = join(fixture.shared, ".mental/model");
+  await mkdir(model, { recursive: true });
+  await writeFile(join(model, "action.jsonl"), "{}\n");
+  const { folder, runs, childPid } = await appWithMentalc(fixture.root);
+
+  const app = await launchApp(dataFolder, { folder });
+  const page = await app.firstWindow();
+  await page.getByText(/^Model built outside the app on /).waitFor();
+  await page.getByRole("button", { name: "shared", exact: true }).click();
+  await page.getByRole("treeitem", { name: "src/shared" }).click();
+  await page.getByRole("treeitem", { name: "client.py" }).dblclick();
+  await page.getByText("Python ready").waitFor();
+  await page.getByRole("button", { name: "Build the model of shared" }).click();
+  await expect
+    .poll(() => childPid().catch(() => 0), SYSTEM_WAIT)
+    .toBeGreaterThan(1);
+  const servers = serversOf(app).map(Number);
+  expect(servers).toHaveLength(1);
+  const builds = (await runs()).map(({ pid }) => pid);
+  expect(builds).toHaveLength(1);
+  await endApp(app, follow(app.process(), dataFolder));
+  for (const pid of [...servers, ...builds, await childPid()]) {
+    expect(() => process.kill(pid, 0)).toThrow("ESRCH");
+  }
+
+  const next = await launchApp(dataFolder, { folder });
+  const status = (await next.firstWindow()).getByText(/^Model /);
+  await status.first().waitFor();
+  expect(await status.allTextContents()).toEqual(["Model may be incomplete"]);
+  expect(await runs()).toHaveLength(1);
 });
 
 /** The process ids of the `ty` servers that the app has started. */

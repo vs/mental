@@ -6,6 +6,7 @@ import {
   TriangleExclamationPoint,
 } from "lucide-react";
 import {
+  type ReactNode,
   type RefObject,
   useEffect,
   useEffectEvent,
@@ -15,7 +16,6 @@ import {
 } from "react";
 import type {
   Host,
-  HostError,
   Language,
   Params,
   Place,
@@ -28,31 +28,10 @@ import { brokenOff } from "./answers.ts";
 import { languageOf } from "./highlight.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Problem } from "./problem.tsx";
+import { type Refusal, useRefusal } from "./refusal.ts";
 import type { OpenFile } from "./state/tabs.ts";
 
 type Server = Params<"servers.restart">;
-
-interface Refusal {
-  error: HostError;
-  again: () => void;
-}
-
-/** Makes requests, and holds why the newest one was refused, if it was. */
-function useRefusal() {
-  const [refusal, setRefusal] = useState<Refusal>();
-  const newest = useRef<Promise<Reply<void>>>(undefined);
-
-  async function ask(request: () => Promise<Reply<void>>): Promise<void> {
-    const asked = request();
-    newest.current = asked;
-    const reply = await asked.catch(brokenOff);
-    if (newest.current !== asked) return;
-    const again = () => ask(request);
-    setRefusal(reply.ok ? undefined : { error: reply.error, again });
-  }
-
-  return { refusal, ask };
-}
 
 const LANGUAGE_NAMES: Record<Language, string> = {
   python: "Python",
@@ -133,8 +112,10 @@ export function Servers(props: {
   repositories: Repository[];
   /** What takes the focus when the last problem is gone. */
   focusAfterLast: RefObject<HTMLElement | null>[];
+  /** What else is said there, before the servers. */
+  children: ReactNode;
 }) {
-  const { servers, repositories, focusAfterLast } = props;
+  const { servers, repositories, focusAfterLast, children } = props;
   const shown = servers.statuses.flatMap((status): Shown[] => {
     const repository = repositories.find(({ id }) => id === status.repository);
     if (!repository) return [];
@@ -144,6 +125,7 @@ export function Servers(props: {
   const troubled = shown.filter(({ status }) => status.problem);
   return (
     <div className="servers">
+      {children}
       <Running shown={shown} />
       {(troubled.length > 0 || servers.refusal) && (
         <Problems

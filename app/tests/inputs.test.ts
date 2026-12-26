@@ -1,0 +1,391 @@
+import {
+  chmod,
+  mkdir,
+  rename,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { join } from "node:path";
+import * as fc from "fast-check";
+import { beforeEach, describe, expect, onTestFinished, test } from "vitest";
+import { inputsOf } from "../desktop/builds/inputs.ts";
+import { modelFiles, modelState } from "../desktop/builds/model.ts";
+import {
+  type BuildRecord,
+  BuildRecords,
+  type Inputs,
+} from "../desktop/builds/record.ts";
+import { type Fixture, makeFixture } from "./support/fixture.ts";
+
+let fixture: Fixture;
+
+beforeEach(async () => {
+  fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+});
+
+const inputs: Inputs = {
+  files: { "/code/a.py": "3 100", "/code/uv.lock": "9 100" },
+  packages: ["alib-1.0"],
+};
+const other: Inputs = { ...inputs, packages: ["alib-1.1"] };
+const END = 2_000;
+
+const record = (how: Partial<BuildRecord> = {}): BuildRecord => ({
+  format: 1,
+  startedAt: 1_000,
+  endedAt: END,
+  outcome: "finished",
+  inputs,
+  ...how,
+});
+const running = record({ outcome: "running", endedAt: null });
+
+const canceled = record({ outcome: "canceled" });
+const failed = record({ outcome: "failed" });
+const unread = record({ inputs: null });
+const states: {
+  name: string;
+  last: BuildRecord | null;
+  now?: Inputs | null;
+  builtAt: number | null;
+  state: string;
+}[] = [
+  { name: "no records", last: record(), builtAt: null, state: "none" },
+  { name: "no records or build", last: null, builtAt: null, state: "none" },
+  {
+    name: "no records after a cancel",
+    last: canceled,
+    builtAt: null,
+    state: "none",
+  },
+  {
+    name: "no records in a build",
+    last: running,
+    builtAt: null,
+    state: "none",
+  },
+  { name: "equal inputs", last: record(), builtAt: END - 1, state: "current" },
+  {
+    name: "records as old as the end",
+    last: record(),
+    builtAt: END,
+    state: "current",
+  },
+  {
+    name: "other inputs",
+    last: record(),
+    now: other,
+    builtAt: END - 1,
+    state: "out-of-date",
+  },
+  {
+    name: "inputs that can't be read now",
+    last: record(),
+    now: null,
+    builtAt: END - 1,
+    state: "out-of-date",
+  },
+  {
+    name: "inputs that couldn't be read then",
+    last: unread,
+    builtAt: END - 1,
+    state: "out-of-date",
+  },
+  {
+    name: "inputs that never could be read",
+    last: unread,
+    now: null,
+    builtAt: END - 1,
+    state: "out-of-date",
+  },
+  {
+    name: "a cancel",
+    last: canceled,
+    builtAt: END - 1,
+    state: "may-be-incomplete",
+  },
+  {
+    name: "a cancel and other inputs",
+    last: canceled,
+    now: other,
+    builtAt: END - 1,
+    state: "may-be-incomplete",
+  },
+  {
+    name: "a failure and other inputs",
+    last: failed,
+    now: other,
+    builtAt: END - 1,
+    state: "may-be-incomplete",
+  },
+  {
+    name: "a build that never ended, and other inputs",
+    last: running,
+    now: other,
+    builtAt: END - 1,
+    state: "may-be-incomplete",
+  },
+  {
+    name: "a build that never ended, and newer records",
+    last: running,
+    builtAt: END + 9,
+    state: "may-be-incomplete",
+  },
+  {
+    name: "records newer than the end",
+    last: record(),
+    builtAt: END + 1,
+    state: "built-outside",
+  },
+  {
+    name: "records newer than a cancel",
+    last: canceled,
+    builtAt: END + 1,
+    state: "built-outside",
+  },
+  {
+    name: "records and no build",
+    last: null,
+    builtAt: END,
+    state: "built-outside",
+  },
+];
+
+test.each(states)(
+  "the state of a model with $name is $state",
+  ({ last, now = inputs, builtAt, state }) => {
+    expect(modelState(last, now, { builtAt })).toBe(state);
+  },
+);
+
+describe("the files of a model", () => {
+  const model = () => join(fixture.shared, ".mental/model");
+  const write = async (name: string, text: string, seconds: number) => {
+    await mkdir(model(), { recursive: true });
+    await writeFile(join(model(), name), text);
+    await utimes(join(model(), name), seconds, seconds);
+  };
+
+  test("are as old as the newest of its records", async () => {
+    await write("action.jsonl", "{}\n", 10);
+    await write("state.jsonl", "", 20.5);
+    await write("state.jsonl.partial", "{}\n", 30);
+    expect(await modelFiles(fixture.shared)).toEqual({ builtAt: 20_500 });
+  });
+
+  test("without a record are no model", async () => {
+    expect(await modelFiles(fixture.shared)).toEqual({ builtAt: null });
+    await write("action.jsonl", "", 10);
+    expect(await modelFiles(fixture.shared)).toEqual({ builtAt: null });
+  });
+});
+
+const signal = () => new AbortController().signal;
+const read = (folder: string) => inputsOf(folder, signal());
+
+describe("the inputs of a build", () => {
+  test("are what mentalc reads, by size and time, and the packages", async () => {
+    const at = (name: string) => join(fixture.svcLive, name);
+    await mkdir(at("deep/__pycache__"), { recursive: true });
+    await mkdir(at(".hidden"));
+    for (const name of [
+      "deep/more.py",
+      "deep/pyproject.toml",
+      "deep/notes.md",
+      "deep/__pycache__/more.py",
+      ".hidden/x.py",
+      ".x.py",
+      ".python-version",
+      "README.md",
+    ]) {
+      await writeFile(at(name), "12345");
+      await utimes(at(name), 1_000, 1_000);
+    }
+    const found = await read(fixture.svcLive);
+    expect(Object.keys(found?.files ?? {}).sort()).toEqual(
+      [
+        ".python-version",
+        "README.md",
+        "deep/more.py",
+        "deep/pyproject.toml",
+        "main.py",
+        "pyproject.toml",
+        "uv.lock",
+      ].map(at),
+    );
+    expect(found?.files[at("README.md")]).toBe("5 1000000000000");
+    expect(found?.packages).toEqual([
+      "alib-1.2.0",
+      "blib-0.3.1",
+      "shared-1.0.0",
+    ]);
+  });
+});
+
+describe("the inputs of a model", () => {
+  test("tell files of one size apart by less than a microsecond", async () => {
+    const path = join(fixture.shared, "src/shared/client.py");
+    const before = await read(fixture.shared);
+    await utimes(path, 1_000, 1_000.000_001);
+    const first = await read(fixture.shared);
+    await utimes(path, 1_000, 1_000.000_002);
+    const second = await read(fixture.shared);
+    expect(first).not.toEqual(before);
+    expect(second).not.toEqual(first);
+  });
+
+  test("of a workspace's member have the files of its root", async () => {
+    const root = join(fixture.root, "work");
+    const member = join(root, "packages/one");
+    await mkdir(member, { recursive: true });
+    const files = {
+      "pyproject.toml": "[tool.uv.workspace]\nmembers = ['packages/*']\n",
+      "uv.lock":
+        'version = 1\n[manifest]\nmembers = ["one"]\n[[package]]\nname = "one"\nversion = "1"\nsource = { editable = "packages/one" }\n',
+      ".python-version": "3.13\n",
+      "README.md": "",
+      "root.py": "",
+      "packages/one/pyproject.toml": '[project]\nname = "one"\n',
+      "packages/one/one.py": "",
+    };
+    for (const [name, text] of Object.entries(files)) {
+      await writeFile(join(root, name), text);
+    }
+    const info = ".venv/lib/python3.13/site-packages/late-1.0.dist-info";
+    await mkdir(join(root, info), { recursive: true });
+    await writeFile(join(root, ".venv/pyvenv.cfg"), "home = /none\n");
+    const found = await read(member);
+    expect(Object.keys(found?.files ?? {}).sort()).toEqual(
+      [
+        ".python-version",
+        "README.md",
+        "packages/one/one.py",
+        "packages/one/pyproject.toml",
+        "pyproject.toml",
+        "uv.lock",
+      ].map((name) => join(root, name)),
+    );
+    expect(found?.packages).toEqual(["late-1.0"]);
+  });
+});
+
+describe("inputs", () => {
+  test("aren't known while a project file is broken", async () => {
+    await writeFile(join(fixture.shared, "pyproject.toml"), "[project");
+    expect(await read(fixture.shared)).toBeNull();
+  });
+
+  test("aren't known while a folder can't be read", async () => {
+    const folder = join(fixture.shared, "src");
+    await chmod(folder, 0);
+    onTestFinished(() => chmod(folder, 0o755));
+    expect(await read(fixture.shared)).toBeNull();
+  });
+
+  test("have a link's target, and none for a broken link", async () => {
+    const link = join(fixture.shared, "link.py");
+    await symlink(join(fixture.root, "nothing"), link);
+    expect((await read(fixture.shared))?.files).not.toHaveProperty([link]);
+    await rm(link);
+    await symlink(join(fixture.svcLive, "main.py"), link);
+    expect((await read(fixture.shared))?.files).toHaveProperty([link]);
+  });
+
+  test("are read no further once nobody waits for them", async () => {
+    const stopped = AbortSignal.abort(new Error("stopped"));
+    await expect(inputsOf(fixture.shared, stopped)).rejects.toThrow("stopped");
+  });
+});
+
+const records = () => new BuildRecords(join(fixture.root, "data"));
+
+/** Text that is a record in part, or nearly. */
+const almostRecords = () => {
+  const whole = JSON.stringify(record());
+  const nearly = fc.record({
+    format: fc.oneof(fc.constant(1), fc.integer()),
+    startedAt: fc.oneof(fc.integer(), fc.string()),
+    endedAt: fc.oneof(fc.integer(), fc.constant(null), fc.double()),
+    outcome: fc.constantFrom(
+      "running",
+      "finished",
+      "failed",
+      "canceled",
+      "lost",
+    ),
+    inputs: fc.oneof(fc.constant(inputs), fc.constant(null), fc.jsonValue()),
+  });
+  return fc.oneof(
+    fc.string(),
+    fc.json(),
+    fc.nat(whole.length - 1).map((length) => whole.slice(0, length)),
+    nearly.map((each) => JSON.stringify(each)),
+  );
+};
+
+describe("the record of a build", () => {
+  test("comes back as it was written, for its folder only", async () => {
+    await records().write("/code/one", record());
+    await records().write("/code/two", running);
+    expect(await records().read("/code/one")).toEqual(record());
+    expect(await records().read("/code/two")).toEqual(running);
+    expect(await records().read("/code/three")).toBeNull();
+    await records().write("/code/one", null);
+    expect(await records().read("/code/one")).toBeNull();
+    await records().write("/code/one", null);
+  });
+
+  test("is named by its folder", () => {
+    expect(records().fileOf("/code/one")).toBe(
+      join(
+        fixture.root,
+        "data/builds/db4d256fe0c832898c734dd8b34eac201b7f4dbf863edf9d2773242e6baabc28.json",
+      ),
+    );
+  });
+
+  test("of whatever its file holds is a whole one or none", async () => {
+    await records().write("/code/one", record());
+    const file = records().fileOf("/code/one");
+    await fc.assert(
+      fc.asyncProperty(almostRecords(), async (text) => {
+        await writeFile(file, text);
+        const read = await records().read("/code/one");
+        if (read !== null) expect(read).toEqual(JSON.parse(text));
+        expect(() => modelState(read, inputs, { builtAt: END })).not.toThrow();
+      }),
+    );
+  });
+
+  test("that is cut or of another format counts as none", async () => {
+    await records().write("/code/one", record());
+    const file = records().fileOf("/code/one");
+    const whole = JSON.stringify(record());
+    for (let length = 0; length < whole.length; length += 1) {
+      await writeFile(file, whole.slice(0, length));
+      expect(await records().read("/code/one")).toBeNull();
+    }
+    await writeFile(file, JSON.stringify({ ...record(), format: 2 }));
+    expect(await records().read("/code/one")).toBeNull();
+  });
+});
+
+describe("a record", () => {
+  test("that can't be opened counts as none", async () => {
+    await records().write("/code/one", record());
+    const file = records().fileOf("/code/one");
+    await rename(file, `${file}.old`);
+    await mkdir(file);
+    expect(await records().read("/code/one")).toBeNull();
+  });
+
+  test("that can't be written says how to fix that", async () => {
+    await writeFile(join(fixture.root, "data"), "");
+    await expect(records().write("/code/one", record())).rejects.toThrow(
+      /^The app can't record the build in .*\/data\/builds\/.*: .*then build the model again\.$/,
+    );
+  });
+});

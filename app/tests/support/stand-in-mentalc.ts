@@ -10,6 +10,8 @@ export interface Built {
   printed?: string;
   said?: string;
   exit?: number;
+  /** A program that it starts and doesn't wait for. */
+  starts?: string;
   /** The files it leaves in `.mental/model/`, each with its text. */
   model?: Record<string, string>;
   /** What the shell does at the end instead of leaving with `exit`. */
@@ -22,7 +24,7 @@ export interface Built {
  */
 export async function standInMentalc(
   folder: string,
-  { printed, said = "", exit = 0, model = {}, ending = "" }: Built = {},
+  { printed, said = "", exit = 0, starts, model = {}, ending = "" }: Built = {},
   waits = false,
 ) {
   const at = (name: string) => join(folder, name);
@@ -33,6 +35,7 @@ export async function standInMentalc(
     at("mentalc"),
     [
       `printf '%s\\n' "$$|$PWD|$*|$PATH" >> '${at("runs")}'`,
+      starts ? `'${starts}' &` : "",
       waits ? waitWhile(`! -e '${at("go")}'`, folder) : "",
       "mkdir -p .mental/model",
       ...files.map(

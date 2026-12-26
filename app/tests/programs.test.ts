@@ -15,6 +15,7 @@ import * as fc from "fast-check";
 import {
   afterEach,
   beforeEach,
+  describe,
   expect,
   onTestFinished,
   test,
@@ -136,20 +137,83 @@ test("what a program leaves running ends with it", async () => {
   await expectEnded(Number(stdout));
 });
 
+/** Starts a process in a group of its own, which keeps its output open. */
+const leavesAProcess = `
+  const { spawn } = require("node:child_process");
+  const stdio = ["ignore", "inherit", "ignore"];
+  const left = spawn("sleep", ["60"], { detached: true, stdio });
+  require("node:fs").writeFileSync("left", String(left.pid));
+  left.unref();`;
+
 test("a process out of reach that holds the output can't outlast the limit", async () => {
-  const script = `
-    const { spawn } = require("node:child_process");
-    const stdio = ["ignore", "inherit", "ignore"];
-    const left = spawn("sleep", ["60"], { detached: true, stdio });
-    require("node:fs").writeFileSync("left", String(left.pid));
-    left.unref();`;
-  const held = run(process.execPath, ["-e", script], {
+  const held = run(process.execPath, ["-e", leavesAProcess], {
     cwd: folder,
     timeoutMs: 700,
   });
   await expect(held).rejects.toMatchObject({ category: "unavailable" });
   const [left] = await pidsIn("left", 1);
   process.kill(left as number, "SIGKILL");
+});
+
+const reason = new Error("not wanted any more");
+const canceled = ([program = "", ...args]: string[], signal: AbortSignal) =>
+  run(program, args, { cwd: folder, timeoutMs: 10_000, signal });
+
+describe("a program that is canceled", () => {
+  test("ends with what it started, whatever that ignores", async () => {
+    const wanted = new AbortController();
+    const ignores = "trap '' HUP INT TERM; echo $$ >> pids; sleep 60";
+    const script = `(${ignores}) & trap '' TERM; echo $$ >> pids; wait`;
+    const running = canceled(["/bin/sh", "-c", script], wanted.signal);
+    const ended = expect(running).rejects.toBe(reason);
+    const pids = await pidsIn("pids", 2);
+    wanted.abort(reason);
+    await ended;
+    await expectEnded(...pids);
+  });
+
+  test("leaves no timer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const wanted = new AbortController();
+    const running = canceled(["/bin/sleep", "60"], wanted.signal);
+    const ended = expect(running).rejects.toBe(reason);
+    wanted.abort(reason);
+    await ended;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("in the moment it starts ends too", async () => {
+    const running = canceled(["/bin/sleep", "60"], AbortSignal.abort(reason));
+    await expect(running).rejects.toBe(reason);
+  });
+});
+
+describe("a canceled program", () => {
+  test("isn't waited for if a process out of reach holds its output", async () => {
+    const wanted = new AbortController();
+    const running = canceled(
+      [process.execPath, "-e", leavesAProcess],
+      wanted.signal,
+    );
+    const ended = expect(running).rejects.toBe(reason);
+    const [left] = await pidsIn("left", 1);
+    wanted.abort(reason);
+    await ended;
+    expect(() => process.kill(left as number, 0)).not.toThrow();
+    process.kill(left as number, "SIGKILL");
+  });
+
+  test("keeps its result if it had ended by itself", async () => {
+    const wanted = new AbortController();
+    const running = canceled(
+      ["/bin/sh", "-c", "sleep 0.2; exit 3"],
+      wanted.signal,
+    );
+    const [started] = vi.mocked(spawn).mock.results;
+    started?.value.once("exit", () => wanted.abort(reason));
+    expect(await running).toMatchObject({ code: 3 });
+  });
 });
 
 test("a program ended by a signal names it", async () => {

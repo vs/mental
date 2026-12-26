@@ -681,6 +681,7 @@ test("the app's page gets an answer to its request", async () => {
 });
 
 const ofMain = [
+  "build.cancel",
   "build.list",
   "build.start",
   "files.list",
@@ -689,6 +690,7 @@ const ofMain = [
   "navigation.hover",
   "libraries.list",
   "links.list",
+  "model.read",
   "names.cancel",
   "names.search",
   "servers.keep",

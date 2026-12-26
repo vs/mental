@@ -41,4 +41,7 @@
 | Trusted | Said of a Rust repository in which the user has allowed the app to run Cargo and `rust-analyzer`. | |
 | Language server | A program that answers questions about code, such as where a name is defined. The app runs `ty` for Python and `rust-analyzer` for Rust. | |
 | Link | A dependency of one repository on another in the same workspace. | |
+| Out of date | Said of a model whose inputs, such as a Python file or an installed package, aren't what they were when its build started. | stale |
+| May be incomplete | Said of a model whose last build was canceled, failed or never ended, so that it can hold records of two builds. | |
+| Built outside the app | Said of a model that `mentalc` wrote without the app, which can't tell whether it is up to date. | |
 | Place | A file in a repository or a library, with a line and column. Source tabs, jumps, usages, history, search results and problems all hold places. | |

@@ -212,6 +212,7 @@ const buildEnd = z.discriminatedUnion("kind", [
     whyUnplaced: z.string().nullable(),
   }),
   z.strictObject({ kind: z.literal("failed"), ...whyNot }),
+  z.strictObject({ kind: z.literal("canceled") }),
 ]);
 
 /** The newest build of a folder since the app started. */
@@ -223,6 +224,26 @@ const build = z.strictObject({
   /** `null` while it runs. */
   end: buildEnd.nullable(),
 });
+
+/** How the model in a repository's folder is, as far as the app can tell. */
+const model = z.discriminatedUnion("state", [
+  z.strictObject({
+    state: z.enum(["none", "current", "out-of-date", "may-be-incomplete"]),
+    path: z.string(),
+  }),
+  z.strictObject({
+    state: z.literal("built-outside"),
+    path: z.string(),
+    /** In milliseconds since 1970. */
+    builtAt: z.int(),
+  }),
+  z.strictObject({
+    state: z.literal("unreadable"),
+    path: z.string(),
+    /** Why it can't be told, and how to fix that. */
+    message: z.string(),
+  }),
+]);
 
 /** What the page can ask the desktop part for. */
 export const requests = {
@@ -406,6 +427,22 @@ export const requests = {
     params: z.strictObject({ repository: z.uuid() }),
     result: z.void(),
   },
+  /**
+   * Ends the build that runs in a folder, with every program it started, and
+   * answers once they have ended. Without such a build it does nothing.
+   */
+  "build.cancel": {
+    params: z.strictObject({ path: z.string() }),
+    result: z.void(),
+  },
+  /**
+   * Tells how the model of each Python repository in the workspace is, as
+   * `model.changed`, and from then on whenever that can have changed.
+   */
+  "model.read": {
+    params: z.strictObject({ workspace: z.uuid() }),
+    result: z.void(),
+  },
   /** The newest build of each folder, also of those that run. */
   "build.list": { params: z.strictObject({}), result: z.array(build) },
 } satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
@@ -482,6 +519,8 @@ export const events = {
   "servers.changed": z.array(serverStatus),
   /** A build that started or ended. */
   "build.changed": build,
+  /** How a model is now. It can be as it was told before. */
+  "model.changed": model,
 } satisfies Record<string, z.ZodType>;
 
 export type HostError = z.infer<typeof hostError>;
@@ -502,6 +541,7 @@ export type ServerState = z.infer<typeof serverState>;
 export type ServerStatus = z.infer<typeof serverStatus>;
 
 export type Build = z.infer<typeof build>;
+export type Model = z.infer<typeof model>;
 export type BuildEnd = z.infer<typeof buildEnd>;
 export type BuildProblem = z.infer<typeof buildProblem>;
 

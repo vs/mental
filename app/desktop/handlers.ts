@@ -8,6 +8,8 @@ import type {
   RequestName,
 } from "../host/contract.ts";
 import { Builds } from "./builds/build.ts";
+import { ModelMarks } from "./builds/marks.ts";
+import { BuildRecords } from "./builds/record.ts";
 import { asFailure, type Failure } from "./failure.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
@@ -51,7 +53,7 @@ const START_LIMIT_MS = 30_000;
 const VERSION_LIMIT_MS = 10_000;
 
 type WorkspaceRequest = Extract<RequestName, `workspace.${string}`>;
-type BuildRequest = Extract<RequestName, `build.${string}`>;
+type BuildRequest = Extract<RequestName, `build.${string}` | `model.${string}`>;
 type ServerRequest = Extract<RequestName, `servers.${string}`>;
 
 /** What a test sets to its own. */
@@ -65,8 +67,8 @@ interface Settable {
 /**
  * Answers every request, and tells the pages what changes: in the workspaces,
  * in a repository from the first time its files are listed, and in those of the
- * workspace whose links were asked for last. `stop` ends the latter two, and
- * the language servers.
+ * workspace whose links were asked for last. `stop` ends the latter two, the
+ * language servers and the builds, and settles once those programs have ended.
  * `showFirst` opens the window the app starts with. The limit on each request is
  * longer than a list's own, which says more.
  */
@@ -81,19 +83,17 @@ export function desktopHandlers(
 ): {
   handlers: Handlers;
   showFirst(): Promise<void>;
-  stop(): void;
+  stop(): Promise<void>;
 } {
   const settings = new Settings(store.dataFolder);
   const caches = join(store.dataFolder, "cache");
   const servers = serversFor(windows, settings, caches);
   const fileNames = new FileNames((repository) => followed.has(repository));
-  const followed = new Followed(windows, servers, fileNames);
+  const { builds, marks } = buildsFor(store, windows, mentalc, limitMs);
+  const followed = new Followed(windows, servers, fileNames, marks);
   const navigation = { store, servers, caches, diskMs: limitMs };
   const searches = searchesFor(windows, navigation, fileNames);
   windows.onMainClosed(searches.stop);
-  const builds = new Builds(mentalc, (build) =>
-    windows.send("build.changed", build),
-  );
 
   const handlers: Handlers = {
     ...workspaceHandlers(
@@ -103,7 +103,7 @@ export function desktopHandlers(
       limitMs,
     ),
     ...serverHandlers(store, windows, { servers, settings }, limitMs),
-    ...buildHandlers(store, builds, limitMs),
+    ...buildHandlers(store, { builds, marks }, limitMs),
     ...fileHandlers(store, followed, caches, limitMs),
     ...nameHandlers(navigation, searches),
     "links.list": ({ workspace }) =>
@@ -114,10 +114,11 @@ export function desktopHandlers(
   return {
     handlers,
     showFirst: () => openFirst(store, windows, startLimitMs),
-    stop: () => {
+    stop: async () => {
       searches.stop();
       followed.stopAll();
-      servers.stopAll();
+      marks.stop();
+      await Promise.all([servers.stopAll(), builds.stopAll()]);
     },
   };
 }
@@ -254,6 +255,32 @@ function serversFor(
   );
   windows.onMainClosed(() => servers.keep([]));
   return servers;
+}
+
+/** The builds, and what they and other changes leave of the models. */
+function buildsFor(
+  store: WorkspaceStore,
+  windows: Windows,
+  mentalc: string,
+  limitMs: number,
+): Building {
+  const records = new BuildRecords(store.dataFolder);
+  const builds = new Builds(mentalc, records, (build) => {
+    windows.send("build.changed", build);
+    if (build.end) marks.read(build.path);
+  });
+  const marks = new ModelMarks({
+    records,
+    isBuilding: (path) => builds.isBuilding(path),
+    tell: (model) => windows.send("model.changed", model),
+    limitMs,
+  });
+  return { builds, marks };
+}
+
+interface Building {
+  builds: Builds;
+  marks: ModelMarks;
 }
 
 /** What goes on for a repository until it is unlinked or located. */
@@ -412,7 +439,7 @@ function serverHandlers(
 /** A build starts between two changes, so that an unlink ends it. */
 function buildHandlers(
   store: WorkspaceStore,
-  builds: Builds,
+  { builds, marks }: Building,
   limitMs: number,
 ): Pick<Handlers, BuildRequest> {
   return {
@@ -424,7 +451,15 @@ function buildHandlers(
           builds.start(found, programs);
         });
       }),
+    "build.cancel": (build) => builds.cancel(build),
     "build.list": async () => builds.list(),
+    "model.read": ({ workspace }) =>
+      answerWithin(limitMs, diskIsSlow, async () => {
+        for (const each of await store.repositoriesOf(workspace)) {
+          const hasModel = each.languages.includes("python");
+          if (hasModel && each.state === "present") marks.read(each.path);
+        }
+      }),
   };
 }
 
@@ -462,14 +497,21 @@ class Followed {
   readonly #windows: Windows;
   readonly #servers: ServerPool;
   readonly #fileNames: FileNames;
+  readonly #marks: ModelMarks;
   readonly #watchers = new Map<string, () => void>();
   readonly #opened = new Set<string>();
   /** Why the system ended a watch that no search for links starts again. */
   readonly #failed = new Map<string, Failure>();
   #linksOf: string | undefined;
 
-  constructor(windows: Windows, servers: ServerPool, fileNames: FileNames) {
+  constructor(
+    windows: Windows,
+    servers: ServerPool,
+    fileNames: FileNames,
+    marks: ModelMarks,
+  ) {
     this.#windows = windows;
+    this.#marks = marks;
     this.#servers = servers;
     this.#fileNames = fileNames;
   }
@@ -509,6 +551,7 @@ class Followed {
         this.#fileNames.forget(id);
         this.#windows.send("files.changed", { repository: id, paths });
         this.#servers.tellChanged(path, paths);
+        this.#marks.changed(path);
       },
       (failure) => this.#end(id, failure),
     );

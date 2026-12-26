@@ -13,7 +13,7 @@ import type {
   Repository,
   Workspace,
 } from "../host/contract.ts";
-import { type KnownBuilds, useBuilds } from "./build.tsx";
+import { ChosenModel, type KnownBuilds, useBuilds } from "./build.tsx";
 import { useJumps } from "./jumps.ts";
 import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
@@ -89,7 +89,9 @@ export function App({ host }: { host: Host }) {
         servers={servers}
         repositories={workspace?.repositories ?? []}
         focusAfterLast={sidebar.besidePage}
-      />
+      >
+        <ChosenModel builds={builds} />
+      </Servers>
     </div>
   );
 }
@@ -193,6 +195,12 @@ function Page({
         {children}
         {builds.unlisted && (
           <Problems problems={[builds.unlisted]} onRetry={builds.list} />
+        )}
+        {builds.models.problems.length > 0 && (
+          <Problems
+            problems={builds.models.problems}
+            onRetry={builds.models.readAgain}
+          />
         )}
         {isListed && (
           <OpenPage
