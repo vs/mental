@@ -40,14 +40,19 @@ const idle = {
 };
 const place = { repository: "api", path: "api.py", line: 0, column: 0 };
 
-/** The main window with everything in it, and what its commands did. */
-function mainWindow(changes: Partial<MainState> = {}) {
+function recorder() {
   const did: unknown[][] = [];
   const doing =
     (name: string) =>
     (...about: unknown[]) => {
       did.push([name, ...about]);
     };
+  return { did, doing };
+}
+
+/** The main window with everything in it, and what its commands did. */
+function mainWindow(changes: Partial<MainState> = {}) {
+  const { did, doing } = recorder();
   const state: MainState = {
     workspaces: [services, tools],
     shown: services,
@@ -100,12 +105,7 @@ function mainWindow(changes: Partial<MainState> = {}) {
 }
 
 function manageWindow(changes: Partial<ManageState> = {}) {
-  const did: unknown[][] = [];
-  const doing =
-    (name: string) =>
-    (...about: unknown[]) => {
-      did.push([name, ...about]);
-    };
+  const { did, doing } = recorder();
   const commands = manageCommands({
     workspace: services,
     isRenaming: false,
