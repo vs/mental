@@ -282,6 +282,14 @@ test("what asks for a change of the workspaces waits for the one under way", () 
   ]);
 });
 
+test("a repository that is trusted isn't offered to be trusted again", () => {
+  const trusted = { ...engine, trusted: true };
+  const shown = { ...services, repositories: [trusted] };
+  const titles = mainWindow({ shown }).commands.map(({ title }) => title);
+  expect(titles).toContain("Restart Rust in engine");
+  expect(titles).not.toContain("Trust engine");
+});
+
 test("a build is canceled only once it runs, and shown once there is one", () => {
   const running = { path: "/code/api", id: "1", end: null };
   const canceled = { ...running, end: { kind: "canceled" as const } };

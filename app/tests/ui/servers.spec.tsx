@@ -340,7 +340,8 @@ test("a request that is refused says why, and can be made again", async () => {
   expect(picks).toBe(3);
 });
 
-test("a refused restart stays until it is made, whatever else is asked", async () => {
+/** Python failed, and its first restart is refused. */
+async function showRefusedRestart() {
   const replies = [refused("The disk is slow."), done];
   const { host, keeps } = await showServers(both, {
     "servers.restart": () => replies.shift() as Reply<void>,
@@ -349,6 +350,11 @@ test("a refused restart stays until it is made, whatever else is asked", async (
   await button("Restart").click();
   const refusal = problems.getByText("The disk is slow.");
   await expect.element(refusal).toBeVisible();
+  return { host, keeps, refusal };
+}
+
+test("a refused restart stays until it is made, whatever else is asked", async () => {
+  const { keeps, refusal } = await showRefusedRestart();
   await row("lib.rs").dblClick();
   await keeps(rust);
   await expect.element(panel).toMatchTextContent("fn main");
@@ -356,6 +362,15 @@ test("a refused restart stays until it is made, whatever else is asked", async (
   await button("Try again").click();
   await expect.element(refusal).not.toBeInTheDocument();
   await expect.element(button("Python failed in shared")).toHaveFocus();
+});
+
+test("a refusal goes with its problem, and the next problem comes without it", async () => {
+  const { host, refusal } = await showRefusedRestart();
+  tell(host, status(python, "ready"));
+  await expect.element(problems).not.toBeInTheDocument();
+  tell(host, status(python, "failed", crashed));
+  await expect.element(problems.getByText(crashed.message)).toBeVisible();
+  await expect.element(refusal).not.toBeInTheDocument();
 });
 
 test("a restart from the palette that is refused opens the problems again", async () => {

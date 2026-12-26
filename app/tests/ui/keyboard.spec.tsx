@@ -372,7 +372,7 @@ test.each([
 
 test("the page tells the menu its commands, and runs what it is told", async () => {
   const told: Params<"menu.show">[] = [];
-  const host = showApp({
+  const host = await showFiles(TWO, {
     "menu.show": (menu) => {
       told.push(menu);
       return { ok: true, value: undefined };
@@ -407,6 +407,10 @@ test("the page tells the menu its commands, and runs what it is told", async () 
     .toBeVisible();
   await press("{Escape}");
   await expect.element(page.getByRole("navigation")).toBeVisible();
+  await row("a.py").click();
+  await expect
+    .poll(() => told.at(-1)?.commands.find(({ id }) => id === "source.find"))
+    .toHaveProperty("isEnabled", true);
 });
 
 const showManage = (answers: Partial<LiveAnswers> = {}) => {
@@ -442,6 +446,25 @@ test("every action of Manage Workspaces works from its palette", async () => {
   await expect.element(page.getByLabelText("Name the workspace")).toHaveFocus();
 });
 
+test("the key that shows the commands of Manage Workspaces hides them", async () => {
+  showManage();
+  await press(PALETTE);
+  await expect.element(query).toHaveFocus();
+  await press(PALETTE);
+  await expect.element(palette).not.toBeInTheDocument();
+});
+
+test("a new workspace takes the place of a rename, which doesn't come back", async () => {
+  showManage();
+  await button("Rename").click();
+  await choose("new", "New workspace");
+  await expect.element(page.getByLabelText("Name the workspace")).toHaveFocus();
+  await press("{Escape}");
+  await expect
+    .element(page.getByRole("heading", { name: "Services" }))
+    .toBeVisible();
+});
+
 test("while a question is open, no shortcut works, nor the menu", async () => {
   const host = showManage();
   await expect
@@ -474,6 +497,8 @@ test("a letter moves to the next workspace that starts with it", async () => {
   await press("t");
   await expect.element(item("Tools")).toHaveFocus();
   await press("x");
+  await expect.element(item("Tools")).toHaveFocus();
+  await press("{ControlOrMeta>}m{/ControlOrMeta}");
   await expect.element(item("Tools")).toHaveFocus();
   await press("m");
   await expect
