@@ -2,8 +2,8 @@ import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { setImmediate as nextTurn } from "node:timers/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   afterEach,
   beforeEach,
@@ -119,6 +119,21 @@ test("an app whose disk never answers ends itself after 2 s", async () => {
     "Mental ended its own process, since disk requests were still open after 2 s (FSReqPromise, CloseReq). If a linked folder is on a network or an external disk, check that disk.",
   );
   expect(said).toHaveBeenCalledBefore(kill);
+});
+
+test("an app that was blocked hears its disk before it ends itself", async () => {
+  const { app } = quittingApp();
+  resources.mockReturnValue(["FSReqPromise"]);
+  app.quit();
+  const now = performance.now.bind(performance);
+  const clock = vi.spyOn(performance, "now");
+  onTestFinished(() => clock.mockRestore());
+  clock.mockImplementation(() => now() + 10_000);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(kill).not.toHaveBeenCalled();
+  resources.mockReturnValue([]);
+  await vi.advanceTimersByTimeAsync(50);
+  expect(exit).toHaveBeenCalledOnce();
 });
 
 test("an app never ends itself while it writes a file", async () => {

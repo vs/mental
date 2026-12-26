@@ -1,5 +1,6 @@
 import type * as Electron from "electron";
 import { isWriting } from "./files/atomic.ts";
+import { startLimit } from "./limit.ts";
 
 declare global {
   namespace NodeJS {
@@ -62,9 +63,9 @@ export async function exitWithoutDisk(
 /** Returns once no disk request is left, or ends the process. */
 async function stopWithDisk(stop: () => void, limitMs: number): Promise<void> {
   stop();
-  const start = performance.now();
+  const limit = startLimit(limitMs);
   while (isBusy()) {
-    if (performance.now() - start >= limitMs && !isWriting()) {
+    if (limit.left() === 0 && !isWriting()) {
       // Work still going on can have started a program meanwhile.
       stop();
       console.error(
@@ -74,6 +75,7 @@ async function stopWithDisk(stop: () => void, limitMs: number): Promise<void> {
     }
     await new Promise((resolve) => setTimeout(resolve, CHECK_MS));
   }
+  limit.stop();
 }
 
 function isBusy(): boolean {
