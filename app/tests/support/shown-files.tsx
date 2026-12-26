@@ -33,7 +33,9 @@ export async function showFiles(
     "files.read": ({ path }) => ({ ok: true, value: contentOf(disk[path]) }),
     ...answers,
   });
-  await button("shared").first().click();
+  // Another repository of the same name has it called by its path.
+  const shown = page.getByRole("button", { name: /^(\/.*\/)?shared$/ });
+  await shown.first().click();
   return host;
 }
 

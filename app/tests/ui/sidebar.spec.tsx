@@ -301,3 +301,35 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
     expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
   }
 });
+
+test("repositories of the same name are called by their paths", async () => {
+  const path = `/${"deep/".repeat(20)}shared`;
+  const twin = { ...missingSvcLive, name: shared.name };
+  const second = { ...twin, path, state: "present" as const };
+  const third = { ...twin, id: "gone", path: "/gone/shared" };
+  showApp([{ ...services, repositories: [shared, second, third] }], {
+    "files.list": () => ({ ok: true, value: ["src/a.py"] }),
+    "links.list": () => ({
+      ok: true,
+      value: {
+        found: [{ from: second.id, to: shared.id, by: "path" }],
+        problems: [],
+      },
+    }),
+  });
+  const whole = button(path);
+  await expect.element(button("/code/shared")).toBeVisible();
+  await expect
+    .element(button("/gone/shared is missing: locate or unlink it"))
+    .toBeVisible();
+  await whole.click();
+  const links = page.getByRole("list", { name: `Links of ${path}` });
+  await expect.element(links).toMatchTextContent(/^\/code\/shared$/);
+
+  // The end is what tells a long path apart.
+  const shown = whole.element().querySelector(".repository-name") as Element;
+  const text = shown.firstElementChild as Element;
+  const [box, inside] = [shown, text].map((e) => e.getBoundingClientRect());
+  expect(inside?.width).toBeGreaterThan(box?.width as number);
+  expect(inside?.right).toBeCloseTo(box?.right as number, 0);
+});

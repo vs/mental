@@ -14,6 +14,7 @@ import {
   mainCommands,
   manageCommands,
 } from "../ui/commands.ts";
+import { toldApart } from "../ui/state/tabs.ts";
 
 const repository = (name: string, more: Partial<Repository> = {}) => ({
   id: name,
@@ -562,7 +563,10 @@ test.each([
 test("repositories and workspaces of the same name are told apart", () => {
   const twin = (path: string) => repository("api", { id: path, path });
   const { commands } = mainWindow({
-    shown: { ...tools, repositories: [twin("/one/api"), twin("/two/api")] },
+    shown: {
+      ...tools,
+      repositories: toldApart([twin("/one/api"), twin("/two/api")]),
+    },
     workspaces: [
       { ...services, id: "1" },
       { ...services, id: "2", repositories: [engine] },

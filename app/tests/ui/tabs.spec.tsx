@@ -105,7 +105,7 @@ async function openOfBoth(one: string, two: string) {
       "workspace.list": () => workspaceList([{ ...services, repositories }]),
     },
   );
-  await button("shared").last().click();
+  await button(two).click();
   await expect.poll(() => row("src").elements()).toHaveLength(2);
   await row("src").first().click();
   await row("src").last().click();

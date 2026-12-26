@@ -604,11 +604,8 @@ test.each([820, 480, 320])(
   async (width) => {
     await page.viewport(width, 540);
     const name = "reports-of-every-quarter".repeat(8);
-    const long = (each: Repository) => ({
-      ...each,
-      name,
-      path: `/code/${name}/${name}`,
-    });
+    const path = `/code/${name}/${name}`;
+    const long = (each: Repository) => ({ ...each, name, path });
     const repositories = services.repositories.map(long);
     showManage([{ ...services, name, repositories }]);
     await expect.element(heading(name)).toBeVisible();
@@ -620,7 +617,7 @@ test.each([820, 480, 320])(
       expect(left).toBeGreaterThanOrEqual(0);
       expect(right).toBeLessThanOrEqual(width);
     }
-    await expect.element(button(`Unlink ${name}`).first()).toBeVisible();
+    await expect.element(button(`Unlink ${path}`).first()).toBeVisible();
   },
 );
 
@@ -646,4 +643,12 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
   await confirmation.getByRole("button", { name: "Cancel" }).click();
   await button("New workspace").click();
   readable("Name the workspace", "Create workspace", "Cancel");
+});
+
+test("folders of the same name are located and unlinked by their paths", async () => {
+  const twin = { ...missingSvcLive, name: shared.name, path: "/gone/shared" };
+  showManage([{ ...services, repositories: [shared, twin] }]);
+  await expect.element(button("Unlink /code/shared")).toBeVisible();
+  await expect.element(button("Unlink /gone/shared")).toBeVisible();
+  await expect.element(button("Locate /gone/shared")).toBeVisible();
 });

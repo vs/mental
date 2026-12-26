@@ -24,6 +24,7 @@ import {
 import { manageCommands } from "./commands.ts";
 import { restoreLostFocus, useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Palette } from "./palette.tsx";
+import { labelOf } from "./state/tabs.ts";
 import { useCommands } from "./use-commands.ts";
 import { folderCount, Problems, useWorkspaces } from "./workspaces.tsx";
 
@@ -238,6 +239,7 @@ function WorkspaceDetails(props: Details) {
           <Folder
             key={repository.id}
             repository={repository}
+            called={labelOf(repository, repositories)}
             isWanted={repository.id === props.folder}
             onFocused={() => props.showFolder(props.workspace.id)}
           />
@@ -355,10 +357,12 @@ function ConfirmRemoval(props: {
 
 function Folder(props: {
   repository: Repository;
+  /** Its name, or what tells it from another folder of the same name. */
+  called: string;
   isWanted: boolean;
   onFocused: () => void;
 }) {
-  const { isWanted, onFocused } = props;
+  const { called, isWanted, onFocused } = props;
   const { id, name, path, state } = props.repository;
   const isMissing = state === "missing";
   const row = useRef<HTMLLIElement>(null);
@@ -385,12 +389,12 @@ function Folder(props: {
         <TextCommandButton
           id={`folder.locate:${id}`}
           className="folder-button"
-          aria-label={`Locate ${name}`}
+          aria-label={`Locate ${called}`}
         >
           Locate…
         </TextCommandButton>
       )}
-      <CommandButton id={`folder.unlink:${id}`} label={`Unlink ${name}`}>
+      <CommandButton id={`folder.unlink:${id}`} label={`Unlink ${called}`}>
         <LinkBroken size={18} />
       </CommandButton>
     </li>

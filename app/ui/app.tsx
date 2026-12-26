@@ -4,6 +4,7 @@ import {
   type ComponentProps,
   type ReactNode,
   type RefObject,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -24,6 +25,7 @@ import type { SidePanelProps } from "./side-panel.tsx";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
 import type { Spot } from "./state/history.ts";
+import { toldApart } from "./state/tabs.ts";
 import { Switcher } from "./switcher.tsx";
 import { useCommands } from "./use-commands.ts";
 import { UsagesPanel, useUsages } from "./usages.tsx";
@@ -71,7 +73,7 @@ export function App({ host }: { host: Host }) {
 
 /** All that the main window holds, and what can be done with it. */
 function useApp(host: Host) {
-  const known = useWorkspaces(host);
+  const known = useToldApart(useWorkspaces(host));
   const { found, open, ask, list } = known;
   const sidebar = useSidebar();
   const workspace = found.find(({ id }) => id === open);
@@ -122,6 +124,19 @@ function useApp(host: Host) {
     main,
     trust,
   };
+}
+
+/** Whatever names a repository here then says which one it is. */
+function useToldApart<T extends { found: Workspace[] }>(known: T): T {
+  const found = useMemo(
+    () =>
+      known.found.map((workspace) => ({
+        ...workspace,
+        repositories: toldApart(workspace.repositories),
+      })),
+    [known.found],
+  );
+  return { ...known, found };
 }
 
 function historyOf(

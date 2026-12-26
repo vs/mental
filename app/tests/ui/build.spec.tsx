@@ -865,3 +865,26 @@ describe("the look", () => {
     },
   );
 });
+
+test("models of repositories with the same name are told apart", async () => {
+  const twin = { ...jobs, name: shared.name, path: "/other/shared" };
+  const host = await showFiles(disk(), linking(shared, twin));
+  await row("client.py").click();
+  await expect
+    .element(strip.getByRole("button", { name: "Build model: /code/shared" }))
+    .toBeVisible();
+  tell(host, finished(), twin);
+  await expect
+    .element(news)
+    .toHaveTextContent("The model of /other/shared is built: 5 problems.");
+  await button("5 problems in /other/shared").click();
+  await expect
+    .element(
+      page.getByRole("complementary", { name: "Model of /other/shared" }),
+    )
+    .toBeVisible();
+  await button("Build the model of /other/shared").click();
+  await expect
+    .poll(() => started(host))
+    .toEqual([["build.start", { repository: twin.id }]]);
+});

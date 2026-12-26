@@ -71,7 +71,7 @@ function RepositoryRow(props: RepositoryRowProps) {
       <div className="repository" title={path}>
         {state === "missing" ? (
           <>
-            <span className="repository-name">{name}</span>
+            <RepositoryName {...props.repository} />
             <CommandButton
               id={`repository.missing:${id}`}
               label={`${name} is missing: locate or unlink it`}
@@ -82,7 +82,7 @@ function RepositoryRow(props: RepositoryRowProps) {
         ) : (
           <RepositoryToggle
             buttonRef={toggle}
-            name={name}
+            repository={props.repository}
             open={open}
             onToggle={() => {
               if (!open) links.find();
@@ -101,7 +101,7 @@ function RepositoryRow(props: RepositoryRowProps) {
 
 function RepositoryToggle(props: {
   buttonRef: Ref<HTMLButtonElement>;
-  name: string;
+  repository: Repository;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -114,10 +114,19 @@ function RepositoryToggle(props: {
       onClick={props.onToggle}
     >
       <ChevronRight size={16} className="chevron" />
-      <span className="repository-name">{props.name}</span>
+      <RepositoryName {...props.repository} />
     </button>
   );
 }
+
+const RepositoryName = ({ name, path }: Repository) =>
+  name === path ? (
+    <span className="repository-name path-end">
+      <bdi dir="ltr">{path}</bdi>
+    </span>
+  ) : (
+    <span className="repository-name">{name}</span>
+  );
 
 function RepositoryFiles(props: RepositoryRowProps) {
   const { files, links, repository } = props;

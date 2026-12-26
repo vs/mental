@@ -585,3 +585,20 @@ test.each(["light", "dark"])(
     }
   },
 );
+
+test("servers of repositories with the same name are told apart", async () => {
+  const twin = { ...core, name: shared.name, path: "/other/shared" };
+  const repositories = [both, twin];
+  const { host } = await showServers(both, {
+    "workspace.list": () => workspaceList([{ ...services, repositories }]),
+  });
+  tell(host, status({ repository: twin.id, language: "rust" }, "loading"));
+  await expect
+    .element(spoken)
+    .toHaveTextContent("Loading Rust in /other/shared");
+  tell(host, status(python, "failed", crashed));
+  await expect.element(button("Python failed in /code/shared")).toBeVisible();
+  await expect
+    .element(problems.getByRole("article", { name: "Python in /code/shared" }))
+    .toBeVisible();
+});

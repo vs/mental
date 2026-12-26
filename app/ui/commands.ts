@@ -6,7 +6,7 @@ import type {
   ServerStatus,
   Workspace,
 } from "../host/contract.ts";
-import { labelOf } from "./state/tabs.ts";
+import { toldApart } from "./state/tabs.ts";
 import { counted, LANGUAGE_NAMES } from "./wording.ts";
 
 /** An action of a window, for its buttons, its keys, the palette and the menu. */
@@ -83,7 +83,7 @@ interface Builds {
 
 /** In the order of the palette and the menu. */
 export function mainCommands(state: MainState): Command[] {
-  const repositories = toldApart(state.shown?.repositories ?? []);
+  const repositories = state.shown?.repositories ?? [];
   return [
     ...pickerCommands(state.onPick),
     ...readerCommands(state),
@@ -108,13 +108,6 @@ export function mainCommands(state: MainState): Command[] {
     ...serverCommands(state.servers, repositories),
   ];
 }
-
-/** Repositories of the same name are called by their paths. */
-const toldApart = (repositories: Repository[]) =>
-  repositories.map((each) => ({
-    ...each,
-    name: labelOf(each, repositories),
-  }));
 
 function pickerCommands(onPick: MainState["onPick"]): Command[] {
   const search = { isEnabled: true };

@@ -118,8 +118,12 @@ export function labelOf(
   return named.length > 1 ? path : name;
 }
 
+/** With those of the same name called by their paths. */
+export const toldApart = (repositories: Repository[]): Repository[] =>
+  repositories.map((each) => ({ ...each, name: labelOf(each, repositories) }));
+
 /** What each repository is called, by its id. */
 export type Labels = ReadonlyMap<string, string>;
 
 export const labelsOf = (repositories: Repository[]): Labels =>
-  new Map(repositories.map((each) => [each.id, labelOf(each, repositories)]));
+  new Map(repositories.map(({ id, name }) => [id, name]));

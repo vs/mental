@@ -13,7 +13,6 @@ import { type SourceActions, SourceView } from "./source.tsx";
 import {
   fileName,
   isLibraryFile,
-  labelOf,
   type OpenFile,
   shortDetail,
   type Tab,
@@ -84,11 +83,10 @@ function detailOf(
 /** The tab's repository and folder, which can be outside it for a library. */
 function placeOf(file: OpenFile, repositories: Repository[]): string {
   const repository = repositoryOf(file, repositories);
-  const start = labelOf(repository, repositories);
   const path = pathFrom(repository, file);
   const place = isLibraryFile({ path })
-    ? `${start} ${path}`
-    : `${start}/${path}`;
+    ? `${repository.name} ${path}`
+    : `${repository.name}/${path}`;
   return place.slice(0, -fileName(path).length - 1);
 }
 
