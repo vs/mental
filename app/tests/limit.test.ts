@@ -34,31 +34,31 @@ function askSilentDisk(limitMs: number) {
 }
 
 test("an answer has its time once the blocked process goes on", async () => {
-  const answer = answerWithin(1_000, isSlow, () => fourSteps());
-  block(1_500);
+  const answer = answerWithin(500, isSlow, () => fourSteps());
+  block(750);
   expect(await answer).toBe("answered");
 });
 
 test("an answer has its time each time the process was blocked", async () => {
-  const answer = answerWithin(1_000, isSlow, () => fourSteps(() => block(600)));
+  const answer = answerWithin(500, isSlow, () => fourSteps(() => block(250)));
   expect(await answer).toBe("answered");
 });
 
 test("a silent disk has its limit and the time blocked", async () => {
   const { aborted, ended } = askSilentDisk(300);
-  block(900);
+  block(500);
   const { message, ms } = await ended;
   expect(message).toBe("Not within 0.3 s.");
-  expect(ms).toBeGreaterThanOrEqual(1_090);
+  expect(ms).toBeGreaterThanOrEqual(690);
   expect(aborted).toHaveBeenCalledOnce();
 });
 
 test("time blocked long before the limit doesn't count either", async () => {
-  const { aborted, ended } = askSilentDisk(1_000);
+  const { aborted, ended } = askSilentDisk(500);
   await pause(150);
-  block(600);
+  block(300);
   const { ms } = await ended;
-  expect(ms).toBeGreaterThanOrEqual(1_490);
+  expect(ms).toBeGreaterThanOrEqual(740);
   expect(aborted).toHaveBeenCalledOnce();
 });
 
