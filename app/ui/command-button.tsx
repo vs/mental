@@ -18,6 +18,24 @@ export function useCommandOf(): (id: string) => Command {
 
 export const useCommand = (id: string): Command => useCommandOf()(id);
 
+/** Its text is the command's title, unless it holds another. */
+export function TextCommandButton(
+  props: Omit<ComponentProps<"button">, "id" | "onClick"> & { id: string },
+) {
+  const { id, ...button } = props;
+  const { title, isEnabled, run } = useCommand(id);
+  return (
+    <button
+      type="button"
+      aria-disabled={!isEnabled}
+      onClick={isEnabled ? run : undefined}
+      {...button}
+    >
+      {props.children ?? title}
+    </button>
+  );
+}
+
 /** Its label is the command's title, unless the place it stands in says more. */
 export function CommandButton(
   props: Pick<ComponentProps<typeof IconButton>, "ref" | "children"> & {

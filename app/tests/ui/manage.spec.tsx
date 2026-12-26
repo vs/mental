@@ -395,8 +395,8 @@ test("a request keeps the focus, and no other is sent meanwhile", async () => {
   await expect.element(whole()).toHaveAttribute("aria-busy", "true");
   await expect.element(link).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  await button("Unlink shared").click();
-  await link.click();
+  await button("Unlink shared").click({ force: true });
+  await link.click({ force: true });
   pickNothing();
   await expect.element(whole()).toHaveAttribute("aria-busy", "false");
   await expect.element(link).toHaveFocus();

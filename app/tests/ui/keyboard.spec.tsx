@@ -480,3 +480,111 @@ test("a letter moves to the next workspace that starts with it", async () => {
     .element(page.getByRole("menuitem", { name: "Manage workspaces…" }))
     .toHaveFocus();
 });
+
+/** Answers a request late, and keeps what the menu is told meanwhile. */
+function slowly(name: "workspace.switch" | "workspace.link") {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const menus: Params<"menu.show">[] = [];
+  const answers: Partial<LiveAnswers> = {
+    "menu.show": (menu) => {
+      menus.push(menu);
+      return { ok: true, value: undefined };
+    },
+    [name]: () => promise.then(() => ({ ok: true, value: null })),
+  };
+  const greyed = () =>
+    menus
+      .at(-1)
+      ?.commands.filter(({ isEnabled }) => !isEnabled)
+      .map(({ title }) => title);
+  return { answers, greyed, answer: resolve };
+}
+
+const CHANGES = /workspace |workspaces|Trust|Link|link|Locate/;
+const changesListed = () => listed().filter((title) => CHANGES.test(title));
+
+test("while a workspace opens, nothing else that would wait for it is offered", async () => {
+  const rusty: Repository = { ...shared, languages: ["rust"], trusted: false };
+  const { answers, greyed, answer } = slowly("workspace.switch");
+  const host = showApp({
+    ...answers,
+    "workspace.list": () =>
+      workspaceList([
+        { ...services, repositories: [rusty, missingSvcLive] },
+        tools,
+      ]),
+  });
+  const waiting = [
+    "Switch to workspace Tools",
+    "Manage workspaces…",
+    "Trust shared",
+    "Locate or unlink svc-live…",
+  ];
+  await expect.element(button("Workspace: Services")).toBeVisible();
+  expect(greyed()).not.toEqual(expect.arrayContaining(["Trust shared"]));
+  await choose("switch", "Switch to workspace Tools");
+  await expect.poll(greyed).toEqual(expect.arrayContaining(waiting));
+  await press(PALETTE);
+  await expect.element(query).toHaveFocus();
+  expect(changesListed()).toEqual([]);
+  answer();
+  await expect.poll(changesListed).toEqual(waiting);
+  expect(greyed()).not.toEqual(expect.arrayContaining(["Trust shared"]));
+  expect(askedOf(host, "workspace.switch")).toHaveLength(1);
+});
+
+test("while a workspace opens, the search leaves Manage Workspaces for later", async () => {
+  const { answers, answer } = slowly("workspace.switch");
+  const host = showApp({
+    ...answers,
+    "workspace.list": () => workspaceList([tools, services]),
+  });
+  await expect.element(button("Workspace: Tools")).toBeVisible();
+  await choose("switch", "Switch to workspace Services");
+  await press(FILES);
+  const files = page.getByRole("dialog", { name: "Search files" });
+  const manage = files.getByRole("button", { name: "Manage workspaces…" });
+  await expect.element(manage).toBeDisabled();
+  await manage.click({ force: true });
+  await expect.element(files).toBeVisible();
+  answer();
+  await expect.element(manage).toBeEnabled();
+  await manage.click();
+  await expect.element(files).not.toBeInTheDocument();
+  expect(askedOf(host, "workspace.manage")).toEqual([{}]);
+});
+
+test("while a folder is linked, nothing that would wait for it is offered", async () => {
+  const { answers, greyed, answer } = slowly("workspace.link");
+  showManage(answers);
+  await expect
+    .element(page.getByRole("heading", { name: "Services" }))
+    .toBeVisible();
+  const waiting = [
+    "Link a folder to Services…",
+    "Open workspace Services",
+    "Unlink shared",
+    "Locate svc-live…",
+    "Unlink svc-live",
+  ];
+  await choose("link folder", "Link a folder to Services…");
+  await expect.poll(greyed).toEqual(waiting);
+  for (const name of [
+    "Choose a folder to link",
+    "Open workspace",
+    "Unlink shared",
+    "Locate svc-live",
+  ]) {
+    await expect.element(button(name)).toBeDisabled();
+  }
+  await press(PALETTE);
+  await expect.element(query).toHaveFocus();
+  expect(listed()).toEqual([
+    "New workspace",
+    "Rename workspace Services",
+    "Remove workspace Services…",
+  ]);
+  answer();
+  await expect.poll(greyed).toEqual([]);
+  expect(listed()).toEqual(expect.arrayContaining(waiting));
+});

@@ -9,8 +9,8 @@ import { useCommand } from "../ui/command-button.tsx";
 import {
   type Command,
   type MainState,
-  mainCommands,
   type ManageState,
+  mainCommands,
   manageCommands,
 } from "../ui/commands.ts";
 
@@ -56,6 +56,7 @@ function mainWindow(changes: Partial<MainState> = {}) {
   const state: MainState = {
     workspaces: [services, tools],
     shown: services,
+    isBusy: false,
     onOpen: doing("open"),
     onManage: (at) => did.push(at === undefined ? ["manage"] : ["manage", at]),
     onTrust: ({ name }) => did.push(["trust", name]),
@@ -109,6 +110,7 @@ function manageWindow(changes: Partial<ManageState> = {}) {
   const commands = manageCommands({
     workspace: services,
     isRenaming: false,
+    isBusy: false,
     onShowCommands: doing("commands"),
     onNew: doing("new"),
     onRename: doing("rename"),
@@ -257,6 +259,26 @@ test("what can't be done now is disabled, and does nothing", () => {
     "Remove workspace Services…",
   ]);
   expect(manageWindow({ workspace: undefined }).commands).toHaveLength(1);
+});
+
+test("what asks for a change of the workspaces waits for the one under way", () => {
+  expect(disabled(mainWindow({ isBusy: true }).commands)).toEqual([
+    "Show how the build of api went",
+    "Show how the build of web went",
+    "Switch to workspace Tools",
+    "Manage workspaces…",
+    "Trust engine",
+    "Locate or unlink gone…",
+  ]);
+  expect(disabled(manageWindow({ isBusy: true }).commands)).toEqual([
+    "Link a folder to Services…",
+    "Open workspace Services",
+    "Unlink api",
+    "Unlink web",
+    "Unlink engine",
+    "Locate gone…",
+    "Unlink gone",
+  ]);
 });
 
 test("a build is canceled only once it runs, and shown once there is one", () => {

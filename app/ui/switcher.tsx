@@ -2,14 +2,13 @@ import { Check, ChevronsUpDown, Settings } from "lucide-react";
 import { type MouseEvent, type ToggleEvent, useId, useRef } from "react";
 import type { Workspace } from "../host/contract.ts";
 import { useCommandOf } from "./command-button.tsx";
+import type { Command } from "./commands.ts";
 import { Menu } from "./menu.tsx";
 import { folderCount } from "./workspaces.tsx";
 
 interface SwitcherProps {
   workspaces: Workspace[];
   shown: Workspace;
-  /** Nothing chosen would be sent now. */
-  busy: boolean;
 }
 
 /** Names the open workspace, and opens another one or Manage Workspaces. */
@@ -33,7 +32,7 @@ export function Switcher(props: SwitcherProps) {
 }
 
 function SwitcherMenu(props: SwitcherProps & { id: string }) {
-  const { id, workspaces, shown, busy } = props;
+  const { id, workspaces, shown } = props;
   const commandOf = useCommandOf();
   const manage = commandOf("workspace.manage");
   const menu = useRef<HTMLDivElement>(null);
@@ -43,12 +42,14 @@ function SwitcherMenu(props: SwitcherProps & { id: string }) {
     tabIndex: -1,
     popoverTarget: id,
     popoverTargetAction: "hide",
-    "aria-disabled": busy,
   } as const;
-  const choice = (choose: () => void) => (event: MouseEvent) => {
-    if (busy) event.preventDefault();
-    else choose();
-  };
+  const choosing = ({ isEnabled, run }: Command) => ({
+    "aria-disabled": !isEnabled,
+    onClick(event: MouseEvent) {
+      if (isEnabled) run();
+      else event.preventDefault();
+    },
+  });
 
   return (
     <Menu
@@ -64,9 +65,8 @@ function SwitcherMenu(props: SwitcherProps & { id: string }) {
           {...hides}
           role="menuitemradio"
           aria-checked={each === shown}
-          onClick={choice(() => {
-            if (each !== shown) commandOf(`workspace.switch:${each.id}`).run();
-          })}
+          {...(each !== shown &&
+            choosing(commandOf(`workspace.switch:${each.id}`)))}
         >
           <Check size={15} />
           <span>{each.name}</span>
@@ -74,7 +74,7 @@ function SwitcherMenu(props: SwitcherProps & { id: string }) {
         </button>
       ))}
       <hr />
-      <button {...hides} role="menuitem" onClick={choice(manage.run)}>
+      <button {...hides} role="menuitem" {...choosing(manage)}>
         <Settings size={15} />
         <span>{manage.title}</span>
       </button>

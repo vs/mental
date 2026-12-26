@@ -18,7 +18,7 @@ import {
 import type { Host, Repository, Workspace } from "../host/contract.ts";
 import {
   CommandButton,
-  useCommand,
+  TextCommandButton,
   WindowCommands,
 } from "./command-button.tsx";
 import { manageCommands } from "./commands.ts";
@@ -38,7 +38,12 @@ export function ManageWorkspaces({ host }: { host: Host }) {
       <div className="manage" aria-busy={busy}>
         <nav className="manage-list">
           <WorkspaceList workspaces={found} shown={named} onChoose={choose} />
-          {named && <NewWorkspace />}
+          {named && (
+            <TextCommandButton id="workspace.new" className="new-workspace">
+              <Plus size={16} />
+              New workspace
+            </TextCommandButton>
+          )}
         </nav>
         <main ref={page} className="manage-page" tabIndex={-1}>
           <Problems problems={managed.problems} onRetry={managed.retry} />
@@ -136,7 +141,8 @@ const holderOf = (folder: string, found: Workspace[]) =>
     repositories.some(({ id }) => id === folder),
   );
 
-const requestsOf = ({ ask }: ReturnType<typeof useWorkspaces>) => ({
+const requestsOf = ({ busy, ask }: ReturnType<typeof useWorkspaces>) => ({
+  isBusy: busy,
   onLink: (workspace: string) => ask("workspace.link", { workspace }),
   onOpen: (workspace: string) => ask("workspace.open", { workspace }),
   onLocate: (repository: string) => ask("workspace.locate", { repository }),
@@ -144,16 +150,6 @@ const requestsOf = ({ ask }: ReturnType<typeof useWorkspaces>) => ({
 });
 
 type Managed = ReturnType<typeof useManaged>;
-
-function NewWorkspace() {
-  const { title, run } = useCommand("workspace.new");
-  return (
-    <button type="button" className="new-workspace" onClick={run}>
-      <Plus size={16} />
-      {title}
-    </button>
-  );
-}
 
 /** The linked folder that the desktop part opens the page at. */
 function useFolderInAddress() {
@@ -224,8 +220,6 @@ type Details = Managed & { workspace: Workspace };
 
 function WorkspaceDetails(props: Details) {
   const { repositories } = props.workspace;
-  const link = useCommand("folder.link");
-  const open = useCommand("workspace.open");
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => restoreLostFocus(heading), []);
   useRestoreLostFocusAfter(props.busy, heading);
@@ -255,22 +249,17 @@ function WorkspaceDetails(props: Details) {
           <span className="folder-name">Link a folder</span>
           <small>A repository or any other directory</small>
         </div>
-        <button
-          type="button"
+        <TextCommandButton
+          id="folder.link"
           className="folder-button"
           aria-label="Choose a folder to link"
-          onClick={link.run}
         >
           Choose…
-        </button>
+        </TextCommandButton>
       </div>
-      <button
-        type="button"
-        className="primary open-workspace"
-        onClick={open.run}
-      >
+      <TextCommandButton id="workspace.open" className="primary open-workspace">
         Open workspace
-      </button>
+      </TextCommandButton>
     </>
   );
 }
@@ -392,25 +381,19 @@ function Folder(props: {
           {isMissing && " can't be found"}
         </code>
       </div>
-      {isMissing && <LocateButton id={id} name={name} />}
+      {isMissing && (
+        <TextCommandButton
+          id={`folder.locate:${id}`}
+          className="folder-button"
+          aria-label={`Locate ${name}`}
+        >
+          Locate…
+        </TextCommandButton>
+      )}
       <CommandButton id={`folder.unlink:${id}`} label={`Unlink ${name}`}>
         <LinkBroken size={18} />
       </CommandButton>
     </li>
-  );
-}
-
-function LocateButton({ id, name }: Pick<Repository, "id" | "name">) {
-  const { run } = useCommand(`folder.locate:${id}`);
-  return (
-    <button
-      type="button"
-      className="folder-button"
-      aria-label={`Locate ${name}`}
-      onClick={run}
-    >
-      Locate…
-    </button>
   );
 }
 

@@ -238,7 +238,9 @@ export function NameSearch(props: {
       {!workspace?.repositories.length && (
         <button
           type="button"
+          aria-disabled={!manage.isEnabled}
           onClick={() => {
+            if (!manage.isEnabled) return;
             onClose();
             manage.run();
           }}

@@ -40,6 +40,8 @@ export interface Reader {
 export interface MainState {
   workspaces: Workspace[];
   shown: Workspace | undefined;
+  /** A change of the workspaces is under way, and another one would be dropped. */
+  isBusy: boolean;
   onOpen(workspace: string): void;
   /** Opens Manage Workspaces, at a repository if one is given. */
   onManage(repository?: string): void;
@@ -248,33 +250,32 @@ export function buildCommand(builds: Builds, repository: Repository): Command {
 
 function workspaceCommands(state: MainState): Command[] {
   const { workspaces, shown } = state;
+  const command = { keys: null, isEnabled: !state.isBusy };
   const others = workspaces.filter((each) => each !== shown);
   return [
     ...others.map(({ id, name, repositories }) => ({
+      ...command,
       id: `workspace.switch:${id}`,
       title: others.some((each) => each.id !== id && each.name === name)
         ? `Switch to workspace ${name} (${counted(repositories.length, "folder", "folders")})`
         : `Switch to workspace ${name}`,
-      keys: null,
-      isEnabled: true,
       run: () => state.onOpen(id),
     })),
     {
+      ...command,
       id: "workspace.manage",
       title: "Manage workspaces…",
-      keys: null,
-      isEnabled: true,
       run: () => state.onManage(),
     },
   ];
 }
 
 function repositoryCommands(
-  { onManage, onTrust }: MainState,
+  { isBusy, onManage, onTrust }: MainState,
   repository: Repository,
 ): Command[] {
   const { id, name, languages, state, trusted } = repository;
-  const command = { keys: null, isEnabled: true };
+  const command = { keys: null, isEnabled: !isBusy };
   return [
     ...(state === "missing"
       ? [
@@ -334,6 +335,8 @@ export interface ManageState {
   /** The one whose details are shown. */
   workspace: Workspace | undefined;
   isRenaming: boolean;
+  /** A change of the workspaces is under way, and another one would be dropped. */
+  isBusy: boolean;
   onShowCommands(): void;
   onNew(): void;
   onRename(): void;
@@ -345,30 +348,31 @@ export interface ManageState {
 }
 
 export function manageCommands(state: ManageState): Command[] {
-  const { workspace, isRenaming } = state;
+  const { workspace, isRenaming, isBusy } = state;
   const showAll = showCommands(state.onShowCommands);
   if (!workspace) return [showAll];
   const { id, name } = workspace;
-  const command = { keys: null, isEnabled: true };
+  const request = { keys: null, isEnabled: !isBusy };
   const heading = { keys: null, isEnabled: !isRenaming };
   return [
     showAll,
     {
-      ...command,
+      ...request,
       id: "folder.link",
       title: `Link a folder to ${name}…`,
       run: () => state.onLink(id),
     },
     {
-      ...command,
+      ...request,
       id: "workspace.open",
       title: `Open workspace ${name}`,
       run: () => state.onOpen(id),
     },
     {
-      ...command,
       id: "workspace.new",
       title: "New workspace",
+      keys: null,
+      isEnabled: true,
       run: state.onNew,
     },
     {
@@ -390,10 +394,10 @@ export function manageCommands(state: ManageState): Command[] {
 }
 
 function folderCommands(
-  { onLocate, onUnlink }: ManageState,
+  { isBusy, onLocate, onUnlink }: ManageState,
   { id, name, state }: Repository,
 ): Command[] {
-  const command = { keys: null, isEnabled: true };
+  const command = { keys: null, isEnabled: !isBusy };
   const unlink = {
     ...command,
     id: `folder.unlink:${id}`,

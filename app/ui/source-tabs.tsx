@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, TextSearch } from "lucide-react";
 import { type Ref, type RefObject, useRef } from "react";
 import type { Place, Repository } from "../host/contract.ts";
 import { Choices } from "./choices.tsx";
-import { CommandButton, useCommand } from "./command-button.tsx";
+import { CommandButton, TextCommandButton } from "./command-button.tsx";
 import type { Jumps } from "./jumps.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
@@ -13,8 +13,8 @@ import { type SourceActions, SourceView } from "./source.tsx";
 import {
   fileName,
   isLibraryFile,
-  type OpenFile,
   labelOf,
+  type OpenFile,
   shortDetail,
   type Tab,
 } from "./state/tabs.ts";
@@ -215,13 +215,10 @@ const controls = (
 
 /** For a declaration that was looked for by name: it is a guess. */
 function MatchedByName() {
-  const open = useCommand("source.installed-copy");
   return (
     <>
       <span className="warning">Matched by name</span>
-      <button type="button" onClick={open.run}>
-        {open.title}
-      </button>
+      <TextCommandButton id="source.installed-copy" />
     </>
   );
 }

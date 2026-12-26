@@ -9,7 +9,7 @@ import {
 } from "react";
 import type { Host, Place, Repository, Workspace } from "../host/contract.ts";
 import { ChosenModel, type KnownBuilds, useBuilds } from "./build.tsx";
-import { useCommand, WindowCommands } from "./command-button.tsx";
+import { TextCommandButton, WindowCommands } from "./command-button.tsx";
 import { mainCommands, type Reader } from "./commands.ts";
 import { type Jumps, useJumps } from "./jumps.ts";
 import { useLinks } from "./links.tsx";
@@ -51,7 +51,7 @@ export function App({ host }: { host: Host }) {
               builds={builds}
               onTrust={trust}
             >
-              <Switcher workspaces={app.found} shown={workspace} busy={busy} />
+              <Switcher workspaces={app.found} shown={workspace} />
             </Sidebar>
           </Activity>
         )}
@@ -91,6 +91,7 @@ function useApp(host: Host) {
   const commands = mainCommands({
     workspaces: found,
     shown: workspace,
+    isBusy: known.busy,
     onOpen: (id) => ask("workspace.switch", { workspace: id }),
     onManage: (repository) =>
       ask("workspace.manage", repository === undefined ? {} : { repository }),
@@ -340,7 +341,10 @@ function OpenPage(
   const { selected } = page.files;
   if (!workspace) {
     return (
-      <EmptyPage title="No workspace is open" button={<ManageButton />}>
+      <EmptyPage
+        title="No workspace is open"
+        button={<TextCommandButton id="workspace.manage" />}
+      >
         Open one in Manage Workspaces, or name a new one there.
       </EmptyPage>
     );
@@ -357,7 +361,10 @@ function OpenPage(
     );
   }
   return (
-    <EmptyPage title="No file is open" button={<ManageButton />}>
+    <EmptyPage
+      title="No file is open"
+      button={<TextCommandButton id="workspace.manage" />}
+    >
       Link a folder in Manage Workspaces to browse its files.
     </EmptyPage>
   );
@@ -375,14 +382,5 @@ function EmptyPage(props: {
       <p>{props.children}</p>
       {props.button}
     </div>
-  );
-}
-
-function ManageButton() {
-  const manage = useCommand("workspace.manage");
-  return (
-    <button type="button" onClick={manage.run}>
-      {manage.title}
-    </button>
   );
 }
