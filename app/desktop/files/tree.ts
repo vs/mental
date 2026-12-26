@@ -3,7 +3,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Repository } from "../../host/contract.ts";
 import { Failure, isMissing } from "../failure.ts";
-import { startLimit } from "../limit.ts";
+import { STEP_MS, startLimit } from "../limit.ts";
 import { type RunResult, run, userPath } from "../programs.ts";
 
 /** Left out of a folder that Git doesn't manage, whose rules are unknown. */
@@ -124,8 +124,9 @@ async function runGit(
     "--exclude-standard",
     "-z",
   ];
-  // The list's own limit ends first, whose message says more.
-  const timeoutMs = timeLeft() + 2;
+  // The list's own limit ends first, whose message says more, even if it is
+  // granted another step and Git's isn't.
+  const timeoutMs = timeLeft() + 2 * STEP_MS;
   try {
     return await run("git", args, { cwd: folder, timeoutMs, env });
   } catch (error) {

@@ -1,7 +1,7 @@
 import { Failure } from "./failure.ts";
 
 /** The length of a limit's steps, and how late the last one asks for another. */
-const STEP_MS = 100;
+export const STEP_MS = 100;
 
 export interface Limit {
   /** The milliseconds left, which are 0 once the limit is over. */
