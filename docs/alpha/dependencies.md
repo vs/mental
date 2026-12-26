@@ -96,6 +96,7 @@ Log every dependency added, with the reason.
 | lucide-react | app | The app's line icons as components, each imported by name, so the page holds only those it uses; version 1.96.0, without dependencies or an install script, under the ISC license, with some icons from Feather under MIT | 2026-12-24 |
 | @types/react | app (dev) | React's types; version 19.3.4 | 2026-12-24 |
 | @types/react-dom | app (dev) | React DOM's types; version 19.3.0 | 2026-12-24 |
+| @electron/packager | app (dev) | Makes the macOS app that `pnpm package` leaves: puts the build into the pinned Electron, whose download it checks by its SHA-256 sum, and names the app and its helpers; the Electron project's own tool for this; version 20.3.1 | 2026-12-26 |
 | electron | app (dev) | Runs the app: its window, and the program that answers the page; a development dependency because the packaged app holds Electron itself; version 45.8.2 | 2026-12-24 |
 | vite | app (dev) | Bundles the page, the program and its preload script; version 8.4.5 | 2026-12-24 |
 | @vitejs/plugin-react | app (dev) | React in the interface's tests and the page's build; version 6.4.0 | 2026-12-24 |

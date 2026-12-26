@@ -9,6 +9,7 @@
     "postinstall": "node scripts/postinstall.ts",
     "build": "vite build && vite build --config vite.desktop.config.ts",
     "start": "pnpm build && electron .",
+    "package": "pnpm build && node scripts/package.ts",
     "test": "vitest run",
     "lint": "biome lint --error-on-warnings .",
     "format": "biome format --write .",
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
+    "@electron/packager": "20.3.1",
     "@swc/core": "^1.16.32",
     "@types/node": "^26.6.12",
     "@types/react": "19.3.4",

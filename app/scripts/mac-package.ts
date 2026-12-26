@@ -1,0 +1,231 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { packager } from "@electron/packager";
+import checksums from "electron/checksums.json" with { type: "json" };
+import electron from "electron/package.json" with { type: "json" };
+import { z } from "zod";
+import tools from "../desktop/tools.json" with { type: "json" };
+import { drawIcon, NAME, run, swap } from "./electron-bundle.ts";
+import { bundledPackages, noticesOf } from "./notices.ts";
+import { installTool } from "./tools.ts";
+
+const DOWNLOAD_LIMIT_MS = 10 * 60 * 1000;
+const BUILD_LIMIT_MS = 60 * 60 * 1000;
+const COMMAND_LIMIT_MS = 5 * 60 * 1000;
+const COMMAND_BYTES = 256 * 1024 * 1024;
+
+const CORRECT_CARGO =
+  "Install Rust from rustup.rs if it's missing, correct what Cargo says";
+
+/** Makes `dist/Mental.app` from the app's build, and gives its path. */
+export async function packageApp(app: string): Promise<string> {
+  const system = `${process.platform}-${process.arch}`;
+  if (system !== "darwin-arm64") {
+    throw new Error(
+      `The package is made only on macOS with Apple silicon, and this is ${system}. Run \`pnpm start\` in app/ to use the app here.`,
+    );
+  }
+  const staging = join(app, "dist/packaging");
+  const packaged = join(app, `dist/${NAME}.app`);
+  rmSync(staging, { recursive: true, force: true });
+  try {
+    mkdirSync(staging, { recursive: true });
+    const commit = await step(
+      "read the commit",
+      "Work in a checkout made with Git",
+      () =>
+        output(app, "git", ["describe", "--always", "--dirty", "--exclude=*"]),
+    );
+    console.log(`Packaging commit ${commit.trim()}`);
+    const made = await assemble(app, staging, [
+      await collectNotices(app, staging),
+      ...(await makePrograms(app)),
+    ]);
+    await signWhole(made);
+    await step(
+      `put the app in ${packaged}`,
+      "Check that this folder can be written",
+      () =>
+        existsSync(packaged)
+          ? swap(made, packaged, join(staging, "replaced.app"))
+          : renameSync(made, packaged),
+    );
+    return packaged;
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+async function step<T>(
+  goal: string,
+  remedy: string,
+  action: () => T | Promise<T>,
+): Promise<T> {
+  try {
+    return await action();
+  } catch (error) {
+    throw new Error(
+      `Can't ${goal}: ${error}\n${remedy}, then run \`pnpm package\` in app/.`,
+      { cause: error },
+    );
+  }
+}
+
+function output(cwd: string, program: string, args: string[]): string {
+  return execFileSync(program, args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: COMMAND_BYTES,
+    timeout: COMMAND_LIMIT_MS,
+  });
+}
+
+async function collectNotices(app: string, staging: string): Promise<string> {
+  const root = dirname(app);
+  const notices = join(staging, "notices");
+  const ruff = await step("find ty's license", CORRECT_CARGO, () =>
+    ruffFolder(root),
+  );
+  await step(
+    "collect the licenses",
+    "Run `pnpm install` in app/ and correct what this names",
+    () => {
+      const shipped = [
+        { name: NAME, version: versionOf(app), folder: root },
+        { name: "ty", version: tools.ty.version, folder: ruff },
+        ...bundledPackages(app),
+      ];
+      mkdirSync(notices);
+      writeFileSync(join(notices, "packages.txt"), noticesOf(shipped));
+      const dist = join(app, "node_modules/electron/dist");
+      cpSync(join(dist, "LICENSE"), join(notices, "electron.txt"));
+      cpSync(
+        join(dist, "LICENSES.chromium.html"),
+        join(notices, "chromium.html"),
+      );
+    },
+  );
+  return notices;
+}
+
+function versionOf(app: string): string {
+  const manifest = readFileSync(join(app, "package.json"), "utf8");
+  return z.object({ version: z.string() }).parse(JSON.parse(manifest)).version;
+}
+
+const metadataText = z.object({
+  packages: z.array(z.object({ name: z.string(), manifest_path: z.string() })),
+});
+
+/** Ruff's sources, which ty is built from and whose license it has. */
+function ruffFolder(root: string): string {
+  const printed = output(root, "cargo", [
+    "metadata",
+    "--format-version",
+    "1",
+    "--locked",
+  ]);
+  const { packages } = metadataText.parse(JSON.parse(printed));
+  const crate = packages.find(({ name }) => name === "ruff_db");
+  if (!crate) {
+    throw new Error("Cargo.toml no longer has ruff_db, whose folder has it");
+  }
+  return join(dirname(crate.manifest_path), "../..");
+}
+
+async function makePrograms(app: string): Promise<string[]> {
+  const root = dirname(app);
+  const target = join(root, "target");
+  const ty = await step("get ty", "Correct that", () =>
+    installTool(join(app, "node_modules/.cache/mental"), "ty", tools.ty),
+  );
+  const options = ["--package", "mental-mentalc", "--target-dir", target];
+  await step("build mentalc", CORRECT_CARGO, () =>
+    execFileSync("cargo", ["build", "--release", "--locked", ...options], {
+      cwd: root,
+      stdio: "inherit",
+      timeout: BUILD_LIMIT_MS,
+    }),
+  );
+  return [ty, join(target, "release/mentalc")];
+}
+
+async function assemble(
+  app: string,
+  staging: string,
+  resources: string[],
+): Promise<string> {
+  const root = dirname(app);
+  const icon = join(staging, "icon.icns");
+  await step(
+    "draw the icon",
+    "Check docs/images/icon.svg and the free space",
+    () => drawIcon(join(root, "docs/images/icon.svg"), staging, icon),
+  );
+  return step(
+    "put the app together",
+    "Check the network and the free space",
+    async () => {
+      const [folder] = await packager({
+        dir: copyShipped(app, join(staging, "app")),
+        out: join(staging, "out"),
+        tmpdir: staging,
+        name: NAME,
+        platform: "darwin",
+        arch: "arm64",
+        electronVersion: electron.version,
+        download: {
+          checksums,
+          downloadOptions: { signal: AbortSignal.timeout(DOWNLOAD_LIMIT_MS) },
+        },
+        asar: false,
+        prune: false,
+        extraResource: resources,
+        icon,
+        appBundleId: "dev.mentalvm.mental",
+        appCategoryType: "public.app-category.developer-tools",
+        appCopyright: readFileSync(join(root, "LICENSE"), "utf8").trim(),
+      });
+      assert(
+        folder !== undefined,
+        "One system and processor give one package.",
+      );
+      return join(folder, `${NAME}.app`);
+    },
+  );
+}
+
+function copyShipped(app: string, copy: string): string {
+  for (const part of [
+    "package.json",
+    "dist/desktop/main.js",
+    "dist/desktop/preload.cjs",
+    "dist/ui",
+  ]) {
+    cpSync(join(app, part), join(copy, part), { recursive: true });
+  }
+  return copy;
+}
+
+async function signWhole(bundle: string): Promise<void> {
+  const mentalc = join(bundle, "Contents/Resources/mentalc");
+  await step("sign the app", "Check the free space", () => {
+    run("codesign", ["--force", "--sign", "-", mentalc]);
+    run("codesign", ["--force", "--deep", "--sign", "-", bundle]);
+  });
+  await step(
+    "check the signature",
+    "Leave app/dist alone while the package is made",
+    () => run("codesign", ["--verify", "--deep", "--strict", bundle]),
+  );
+}

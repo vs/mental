@@ -17,7 +17,11 @@ module.exports = {
       severity: "error",
       comment:
         "Shipped code can't import a devDependency; move it to dependencies.",
-      from: { path: "^", pathNot: "(^tests/|^desktop/|\\.test\\.tsx?$)" },
+      from: {
+        path: "^",
+        pathNot:
+          "(^tests/|^desktop/|^scripts/mac-package\\.ts$|\\.test\\.tsx?$)",
+      },
       to: { dependencyTypes: ["npm-dev"] },
     },
     {

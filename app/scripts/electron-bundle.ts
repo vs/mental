@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 
-const NAME = "Mental";
+export const NAME = "Mental";
 const LIMIT_MS = 60 * 1000;
 
 export function brandBundle(bundle: string, icon: string) {
@@ -65,7 +65,7 @@ function copyWhole(bundle: string, copy: string) {
 
 // Has no images of 16 and 32 pixels: macOS shrinks those onto a gray tile of its
 // own, and scales the 128 one down without it.
-function drawIcon(icon: string, staging: string, target: string) {
+export function drawIcon(icon: string, staging: string, target: string) {
   const images = join(staging, "icon.iconset");
   mkdirSync(images);
   for (const points of [128, 256, 512]) {
@@ -95,11 +95,12 @@ function sign(bundle: string) {
   run("codesign", ["--force", "--sign", "-", bundle]);
 }
 
-function run(program: string, args: string[]) {
+export function run(program: string, args: string[]) {
   execFileSync(program, args, { stdio: "pipe", timeout: LIMIT_MS });
 }
 
-function swap(copy: string, bundle: string, replaced: string) {
+/** Puts the copy in the bundle's place, or leaves the bundle as it was. */
+export function swap(copy: string, bundle: string, replaced: string) {
   renameSync(bundle, replaced);
   try {
     renameSync(copy, bundle);

@@ -1,0 +1,272 @@
+import { cpSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { type Options, packager } from "@electron/packager";
+import checksums from "electron/checksums.json" with { type: "json" };
+import electron from "electron/package.json" with { type: "json" };
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import tools from "../desktop/tools.json" with { type: "json" };
+import { packageApp } from "../scripts/mac-package.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { standIn } from "./support/stand-in.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
+
+vi.mock("@electron/packager", () => ({ packager: vi.fn() }));
+
+const { platform, arch } = process;
+
+let root: string;
+let app: string;
+
+const files = {
+  LICENSE: "Copyright (c) 2026 Someone. All rights reserved.\n",
+  "ruff/LICENSE": "ty's license\n",
+  "ruff/crates/ruff_db/Cargo.toml": "",
+  "react/LICENSE": "react's license\n",
+  "app/package.json": '{ "version": "0.1.0" }',
+  "app/desktop/main.ts": "source",
+  "app/dist/desktop/main.js": "the program",
+  "app/dist/desktop/preload.cjs": "the preload script",
+  "app/dist/desktop/main.js.map": "local paths",
+  "app/dist/desktop/old.js": "left behind",
+  "app/dist/ui/index.html": "the page",
+  "app/dist/ui/assets/page.js": "its script",
+  "app/dist/electron-for-tests/Electron.app/a": "tests",
+  "app/node_modules/react/index.js": "a package",
+  "app/node_modules/electron/dist/LICENSE": "Electron's license\n",
+  "app/node_modules/electron/dist/LICENSES.chromium.html": "Chromium's\n",
+  [`app/node_modules/.cache/mental/ty-${tools.ty.version}/ty`]: "ty",
+};
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "mental-package-"));
+  app = join(root, "app");
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  const metadata = JSON.stringify({
+    packages: [
+      { name: "serde", manifest_path: "/serde/Cargo.toml" },
+      {
+        name: "ruff_db",
+        manifest_path: join(root, "ruff/crates/ruff_db/Cargo.toml"),
+      },
+    ],
+  });
+  const licenses = JSON.stringify({
+    MIT: [{ name: "react", versions: ["19"], paths: [join(root, "react")] }],
+  });
+  await program("git", "echo 1234abcd-dirty");
+  await program("pnpm", `echo '${licenses}'`);
+  await program(
+    "cargo",
+    `[ "$1" = metadata ] && echo '${metadata}' && exit
+/bin/mkdir -p target/release && echo mentalc > target/release/mentalc`,
+  );
+  await program("sips", "");
+  await program("iconutil", 'echo icon > "$5"');
+  await program("codesign", "");
+  vi.stubEnv("PATH", join(root, "programs"));
+  runOn("darwin", "arm64");
+  vi.mocked(packager).mockImplementation(packLikeElectronPackager);
+  vi.spyOn(console, "log").mockReturnValue();
+});
+
+afterEach(async () => {
+  runOn(platform, arch);
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  vi.mocked(packager).mockReset();
+  await rm(root, { recursive: true });
+});
+
+function runOn(system: string, processor: string) {
+  Object.defineProperty(process, "platform", { value: system });
+  Object.defineProperty(process, "arch", { value: processor });
+}
+
+function program(name: string, body: string) {
+  return standIn(
+    join(root, "programs", name),
+    `echo "${name} $*" >> '${root}/ran'\n${body}`,
+  );
+}
+
+async function packLikeElectronPackager(options: Options) {
+  const { dir, out, icon, extraResource } = options;
+  const folder = join(out as string, "Mental-darwin-arm64");
+  const resources = join(folder, "Mental.app/Contents/Resources");
+  cpSync(dir, join(resources, "app"), { recursive: true });
+  cpSync(icon as string, join(resources, "electron.icns"));
+  for (const path of extraResource as string[]) {
+    const name = path.slice(dirname(path).length);
+    cpSync(path, join(resources, name), { recursive: true });
+  }
+  return [folder];
+}
+
+async function filesIn(folder: string) {
+  const entries = await readdir(folder, {
+    recursive: true,
+    withFileTypes: true,
+  });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map(({ parentPath, name }) =>
+      join(parentPath, name).slice(folder.length + 1),
+    )
+    .toSorted();
+}
+
+const ran = () => readFile(join(root, "ran"), "utf8");
+const packageFolder = () => join(app, "dist/Mental.app");
+
+test("the package holds the app, its programs and the notices, no more", async () => {
+  expect(await packageApp(app)).toBe(packageFolder());
+  const resources = join(packageFolder(), "Contents/Resources");
+  expect(await filesIn(resources)).toEqual([
+    "app/dist/desktop/main.js",
+    "app/dist/desktop/preload.cjs",
+    "app/dist/ui/assets/page.js",
+    "app/dist/ui/index.html",
+    "app/package.json",
+    "electron.icns",
+    "mentalc",
+    "notices/chromium.html",
+    "notices/electron.txt",
+    "notices/packages.txt",
+    "ty",
+  ]);
+  const notices = await readFile(join(resources, "notices/packages.txt"));
+  expect(String(notices)).toBe(
+    `Mental 0.1.0\n\nCopyright (c) 2026 Someone. All rights reserved.\n\n${"-".repeat(80)}\n\nty ${tools.ty.version}\n\nty's license\n\n${"-".repeat(80)}\n\nreact 19\n\nreact's license\n`,
+  );
+  expect(await readdir(join(app, "dist"))).not.toContain("packaging");
+});
+
+test("the package is named, and made from the pinned Electron", async () => {
+  await packageApp(app);
+  expect(packager).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      name: "Mental",
+      appBundleId: "dev.mentalvm.mental",
+      appCategoryType: "public.app-category.developer-tools",
+      appCopyright: "Copyright (c) 2026 Someone. All rights reserved.",
+      platform: "darwin",
+      arch: "arm64",
+      asar: false,
+      electronVersion: electron.version,
+      download: {
+        checksums,
+        downloadOptions: { signal: expect.any(AbortSignal) },
+      },
+    }),
+  );
+});
+
+test("mentalc is built for release, and what is signed is checked", async () => {
+  await packageApp(app);
+  const commands = (await ran()).split("\n");
+  expect(commands).toContain(
+    `cargo build --release --locked --package mental-mentalc --target-dir ${root}/target`,
+  );
+  const made = join(app, "dist/packaging/out/Mental-darwin-arm64/Mental.app");
+  expect(commands.filter((line) => line.startsWith("codesign"))).toEqual([
+    `codesign --force --sign - ${made}/Contents/Resources/mentalc`,
+    `codesign --force --deep --sign - ${made}`,
+    `codesign --verify --deep --strict ${made}`,
+  ]);
+  expect(console.log).toHaveBeenCalledWith("Packaging commit 1234abcd-dirty");
+});
+
+test("a second package replaces the first", async () => {
+  await mkdir(join(packageFolder(), "Contents"), { recursive: true });
+  await writeFile(join(packageFolder(), "Contents/old"), "");
+  await packageApp(app);
+  expect(await readdir(join(packageFolder(), "Contents"))).toEqual([
+    "Resources",
+  ]);
+});
+
+test.each([
+  ["git", "exit 1", "read the commit"],
+  ["pnpm", "echo '{\"MIT\": [{}]}'", "collect the licenses"],
+  ["cargo", "echo '{\"packages\": []}'", "find ty's license"],
+  ["iconutil", "echo no icon >&2; exit 1", "draw the icon"],
+  [
+    "cargo",
+    '[ "$1" = metadata ] && exec /bin/cat metadata; exit 101',
+    "build mentalc",
+  ],
+  ["codesign", "echo refused >&2; exit 1", "sign the app"],
+  [
+    "codesign",
+    '[ "$1" != --verify ] || { echo altered >&2; exit 1; }',
+    "check the signature",
+  ],
+  ["codesign", '[ "$1" != --verify ] || /bin/rm -r "$4"', "put the app in"],
+])(
+  "when %s fails (%s), the step is named and the last package stays",
+  async (name, body, step) => {
+    const metadata = `{"packages": [{"name": "ruff_db", "manifest_path": "${root}/ruff/crates/ruff_db/Cargo.toml"}]}`;
+    await writeFile(join(root, "metadata"), metadata);
+    await mkdir(packageFolder());
+    await writeFile(join(packageFolder(), "last"), "");
+    await program(name, body);
+    const failure = await packageApp(app).then(String, String);
+    expect(failure).toContain(`Can't ${step}`);
+    expect(failure).toContain("run `pnpm package` in app/.");
+    expect(await readdir(packageFolder())).toEqual(["last"]);
+    expect(await readdir(join(app, "dist"))).not.toContain("packaging");
+  },
+);
+
+test("a ty that can't be downloaded says what to do", async () => {
+  await rm(join(app, "node_modules/.cache/mental"), { recursive: true });
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("no network")));
+  onTestFinished(() => void vi.unstubAllGlobals());
+  await expect(packageApp(app)).rejects.toThrow(
+    /Can't get ty: .*no network[\s\S]*run `pnpm package` in app\//,
+  );
+});
+
+test("a program that isn't installed is named", async () => {
+  await rm(join(root, "programs/cargo"));
+  await expect(packageApp(app)).rejects.toThrow(/cargo ENOENT[\s\S]*rustup/);
+});
+
+test("an Electron that can't be had says what to do", async () => {
+  vi.mocked(packager).mockRejectedValue(new Error("fetch failed"));
+  await expect(packageApp(app)).rejects.toThrow(
+    /Can't put the app together: Error: fetch failed\nCheck the network/,
+  );
+  expect(await readdir(join(app, "dist"))).not.toContain("packaging");
+});
+
+test.each([
+  ["linux", "arm64"],
+  ["darwin", "x64"],
+])("%s on %s makes no package", async (system, processor) => {
+  runOn(system, processor);
+  await expect(packageApp(app)).rejects.toThrow(
+    `The package is made only on macOS with Apple silicon, and this is ${system}-${processor}. Run \`pnpm start\` in app/ to use the app here.`,
+  );
+  await expect(ran()).rejects.toThrow("ENOENT");
+});

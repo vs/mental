@@ -251,7 +251,7 @@
     "scheme": "semver",
     "changelog": "file",
     "scope": "repo",
-    "process": "Tag vX.Y.Z on main after updating CHANGELOG.md; the mentalc binary is built with cargo build --release. Publishing binaries is set up when distribution is decided."
+    "process": "Tag vX.Y.Z on main after updating CHANGELOG.md; the mentalc binary is built with cargo build --release. The desktop app is made with pnpm package in app/, on macOS with Apple silicon: it builds mentalc for release from the checkout and leaves app/dist/Mental.app, signed for this machine only. Before a release, open that app from the Finder and check by hand that it links a folder with the system's picker, jumps to a declaration, finds usages and builds a model, in light and in dark, and that no process of it is left after quitting. Publishing binaries is set up when distribution is decided."
   },
   "git": {
     "convention": "conventional",
