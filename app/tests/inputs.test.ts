@@ -394,6 +394,11 @@ test.each(["#", "import ", "import\t"])(
   },
 );
 
+function homeIs(folder: string): void {
+  vi.stubEnv("HOME", folder);
+  onTestFinished(() => void vi.unstubAllEnvs());
+}
+
 describe("a folder in place outside the project", () => {
   test("counts as far as it can be read", async () => {
     const inner = join(fixture.shared, "src/shared/inner");
@@ -433,8 +438,7 @@ describe("a folder in place outside the project", () => {
       const home = join(fixture.root, "users/me");
       await mkdir(home, { recursive: true });
       await writeFile(join(home, "mine.py"), "");
-      vi.stubEnv("HOME", home);
-      onTestFinished(() => void vi.unstubAllEnvs());
+      homeIs(home);
       const wide = join(fixture.root, name);
       await writeFile(inSite("_wide.pth"), `${wide}\n`);
       const { inputs, folders } = await inputsOf(fixture.svcLive, signal());
@@ -491,6 +495,7 @@ describe("inputs", () => {
     await mkdir(inner, { recursive: true });
     await writeFile(inSite("_inner.pth"), `${inner}\n`);
     await closed(join(fixture.svcLive, ".venv/src"));
+    homeIs("/none");
     expect(await read(fixture.svcLive)).toBeNull();
   });
 

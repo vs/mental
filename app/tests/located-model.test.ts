@@ -154,8 +154,8 @@ test("a build that locating ends may have left a part of a model", async () => {
   expect((await records().read(moved))?.outcome).toBe("canceled");
 });
 
-/** With a build of `shared` that was canceled, and whose record waits. */
-async function endingBuild() {
+/** A held `mentalc`, and a disk that keeps records with this outcome waiting. */
+async function slowDisk(outcome: BuildRecord["outcome"]) {
   const programs = join(fixture.root, "programs");
   await mkdir(programs);
   const mentalc = await standInMentalc(programs, {}, true);
@@ -165,22 +165,42 @@ async function endingBuild() {
   const spy = vi.spyOn(BuildRecords.prototype, "write");
   onTestFinished(() => spy.mockRestore());
   spy.mockImplementation(async function (this: BuildRecords, path, record) {
-    if (record?.outcome === "canceled") await disk.promise;
+    if (record?.outcome === outcome) await disk.promise;
     await write.call(this, path, record);
   });
-  await app.start();
-  const { runs } = mentalc;
-  await vi.waitFor(async () => expect(await runs()).toHaveLength(1), 10_000);
-  return { ...mentalc, ...app, answerDisk: disk.resolve };
+  const haveRun = (count: number) =>
+    vi.waitFor(
+      async () => expect(await mentalc.runs()).toHaveLength(count),
+      10_000,
+    );
+  return { ...mentalc, ...app, haveRun, answerDisk: disk.resolve };
 }
+
+test("a build waits for the record that is on its way to its folder", async () => {
+  await leaveBuild(records(), fixture.shared);
+  const { locateAt, isAt, start, finish, runs, haveRun, answerDisk } =
+    await slowDisk("finished");
+  await cp(fixture.shared, moved, { recursive: true });
+  const located = locateAt(moved);
+  await vi.waitFor(() => isAt(moved), 10_000);
+  await start();
+  await setTimeout(500);
+  await expect(runs()).rejects.toThrow("ENOENT");
+  answerDisk();
+  expect((await located).ok).toBe(true);
+  await haveRun(1);
+  await finish();
+});
 
 test.each([
   ["there and back", () => [moved, fixture.shared]],
   ["to one folder after another", () => [moved, `${moved} again`]],
 ])("a build that ends slowly is carried %s", async (_, foldersOf) => {
   const folders = foldersOf();
-  const { locateAt, isAt, stateIn, start, finish, answerDisk, heard } =
-    await endingBuild();
+  const { locateAt, isAt, stateIn, start, finish, haveRun, answerDisk, heard } =
+    await slowDisk("canceled");
+  await start();
+  await haveRun(1);
   const located = [];
   for (const folder of folders) {
     if (folder !== fixture.shared) {

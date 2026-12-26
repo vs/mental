@@ -467,7 +467,7 @@ describe("an earlier build that still writes its record", () => {
 describe("a record that is carried", () => {
   test("there and back as a build starts holds nothing up", async () => {
     const { path } = await standInMentalc(programs);
-    const { builds, start, ends, kept } = buildsOf(path);
+    const { builds, start, ends, kept } = buildsOf(path, 600_000);
     const moved = join(fixture.root, "moved");
     const locate = (from: string, to: string) => {
       builds.forget("one", to);
