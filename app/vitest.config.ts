@@ -35,6 +35,7 @@ export default defineConfig({
         test: {
           name: "ui",
           include: ["tests/ui/**/*.spec.{ts,tsx}"],
+          setupFiles: "tests/support/named-controls.ts",
           browser: {
             enabled: true,
             headless: true,

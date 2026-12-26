@@ -3,11 +3,21 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type * as Electron from "electron";
-import type { EventName, Payload, RequestName } from "../host/contract.ts";
+import type {
+  EventName,
+  MenuCommand,
+  PageName,
+  Payload,
+  RequestName,
+} from "../host/contract.ts";
 import { Failure } from "./failure.ts";
-import type { PageName, Windows } from "./handlers.ts";
+import type { Windows } from "./handlers.ts";
+import { menuTemplate } from "./menu.ts";
 
-type WindowParts = Pick<typeof Electron, "app" | "BrowserWindow" | "dialog">;
+type WindowParts = Pick<
+  typeof Electron,
+  "app" | "BrowserWindow" | "Menu" | "dialog"
+>;
 
 interface Size {
   width: number;
@@ -25,6 +35,7 @@ const pages: Record<
     file: join(uiFolder, "index.html"),
     size: { width: 1280, height: 800 },
     asks: [
+      "menu.show",
       "workspace.list",
       "workspace.switch",
       "workspace.manage",
@@ -52,6 +63,7 @@ const pages: Record<
     file: join(uiFolder, "manage.html"),
     size: { width: 820, height: 540 },
     asks: [
+      "menu.show",
       "workspace.list",
       "workspace.create",
       "workspace.rename",
@@ -78,6 +90,7 @@ const buttonsInTopRow = {
 export class AppWindows implements Windows {
   readonly #electron: WindowParts;
   readonly #open = new Map<PageName, Electron.BrowserWindow>();
+  readonly #commands = new Map<PageName, MenuCommand[]>();
   readonly #firstLoads = new WeakMap<Electron.BrowserWindow, Promise<void>>();
   readonly #loading = new Set<Electron.BrowserWindow>();
   readonly #onMainClosed: (() => void)[] = [];
@@ -134,6 +147,25 @@ export class AppWindows implements Windows {
     }
   }
 
+  setCommands(page: PageName, commands: MenuCommand[]): void {
+    this.#commands.set(page, commands);
+    this.#showMenu();
+  }
+
+  /** Of the window with the focus, or of the newest while none has it. */
+  #showMenu(): void {
+    const { app, Menu } = this.#electron;
+    const open = [...this.#open];
+    const [page] = open.find(([, window]) => window.isFocused()) ??
+      open.at(-1) ?? ["main" as const];
+    const template = menuTemplate({
+      commands: this.#commands.get(page) ?? [],
+      isPackaged: app.isPackaged,
+      onRun: (id) => this.send("command.run", { page, id }),
+    });
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  }
+
   pickFolder(): Promise<string | null> {
     return this.#pick("manage", "folder", ["openDirectory"]);
   }
@@ -186,6 +218,8 @@ export class AppWindows implements Windows {
 
   #forget(page: PageName, window: Electron.BrowserWindow): void {
     this.#open.delete(page);
+    this.#commands.delete(page);
+    this.#showMenu();
     if (page === "main") for (const tell of this.#onMainClosed) tell();
     if (this.#loading.has(window)) this.#askDisk();
   }
@@ -224,6 +258,8 @@ export class AppWindows implements Windows {
       },
     });
     this.#open.set(page, window);
+    this.#showMenu();
+    window.on("focus", () => this.#showMenu());
     window.once("close", () => this.#forget(page, window));
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-frame-navigate", (event) =>

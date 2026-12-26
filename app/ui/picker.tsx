@@ -126,6 +126,8 @@ function usePicking<Value>(props: PickerProps<Value>, close: () => void) {
   function press(event: KeyboardEvent) {
     if (isShortcut(event) || event.nativeEvent.isComposing) return;
     if (event.key === "Enter" && !event.repeat) {
+      // What has the focus once the picker is closed isn't pressed too.
+      event.preventDefault();
       if (isNewest && items[active]) choose(items[active]);
       else wish(true);
     }

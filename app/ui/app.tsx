@@ -3,97 +3,142 @@ import {
   Activity,
   type ComponentProps,
   type ReactNode,
+  type RefObject,
   useRef,
   useState,
 } from "react";
-import type {
-  Host,
-  Place,
-  Reply,
-  Repository,
-  Workspace,
-} from "../host/contract.ts";
+import type { Host, Place, Repository, Workspace } from "../host/contract.ts";
 import { ChosenModel, type KnownBuilds, useBuilds } from "./build.tsx";
-import { useJumps } from "./jumps.ts";
+import { useCommand, WindowCommands } from "./command-button.tsx";
+import { mainCommands, type Reader } from "./commands.ts";
+import { type Jumps, useJumps } from "./jumps.ts";
 import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
-import { Actions, NameSearch, useNameSearch } from "./name-search.tsx";
-import { useOpenFiles } from "./open-files.ts";
+import { Actions, NameSearch, usePicked } from "./name-search.tsx";
+import { type OpenFiles, useOpenFiles } from "./open-files.ts";
+import { Palette } from "./palette.tsx";
 import { ProblemsPanel } from "./problems.tsx";
-import { type KnownServers, Servers, useServers } from "./servers.tsx";
+import { Servers, useServers } from "./servers.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import type { SidePanelProps } from "./side-panel.tsx";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
 import type { Spot } from "./state/history.ts";
 import { Switcher } from "./switcher.tsx";
+import { useCommands } from "./use-commands.ts";
 import { UsagesPanel, useUsages } from "./usages.tsx";
 import { Problems, useWorkspaces } from "./workspaces.tsx";
 
 export function App({ host }: { host: Host }) {
-  const { listed, found, open, problems, busy, ask, retry, list } =
-    useWorkspaces(host);
-  const sidebar = useSidebar();
+  const app = useApp(host);
+  const { workspace, files, links, builds, sidebar, busy, trust } = app;
   useRestoreLostFocusAfter(busy, ...sidebar.besidePage);
+  useCommands(host, "main", app.commands);
+
+  return (
+    <WindowCommands value={app.commands}>
+      <div className="app" aria-busy={busy}>
+        <WindowCorner sidebar={workspace && sidebar} />
+        <Actions builds={builds} />
+        {workspace && (
+          <Activity mode={sidebar.shown ? "visible" : "hidden"}>
+            <Sidebar
+              ref={sidebar.whole}
+              shown={workspace}
+              repositoriesRef={sidebar.repositories}
+              files={files}
+              links={links}
+              builds={builds}
+              onTrust={trust}
+            >
+              <Switcher workspaces={app.found} shown={workspace} busy={busy} />
+            </Sidebar>
+          </Activity>
+        )}
+        <TabRow files={files} workspace={workspace} sidebar={sidebar} />
+        <Page {...app} />
+        <Servers
+          servers={app.servers}
+          repositories={workspace?.repositories ?? []}
+          focusAfterLast={sidebar.besidePage}
+        >
+          <ChosenModel builds={builds} />
+        </Servers>
+      </div>
+    </WindowCommands>
+  );
+}
+
+/** All that the main window holds, and what can be done with it. */
+function useApp(host: Host) {
+  const known = useWorkspaces(host);
+  const { found, open, ask, list } = known;
+  const sidebar = useSidebar();
   const workspace = found.find(({ id }) => id === open);
   const files = useOpenFiles(host, workspace, list);
+  const { selected } = files;
   const links = useLinks(host, workspace);
   const servers = useServers(host, workspace, files.tabs.tabs);
-  const search = useNameSearch(workspace);
-  const builds = useBuilds(host, workspace, files.selected?.repository);
-  const manage = () => ask("workspace.manage", {});
+  const picked = usePicked(workspace);
+  const builds = useBuilds(host, workspace, selected?.repository);
+  const jumps = useJumps(host, files, workspace);
+  const usages = useUsages(host, workspace);
+  const [reader, setReader] = useState<Reader | null>(null);
+  const main = useRef<HTMLElement>(null);
   const trust = ({ id, path }: Repository) =>
     ask("workspace.trust", { repository: id, path });
 
-  return (
-    <div className="app" aria-busy={busy}>
-      <WindowCorner sidebar={workspace && sidebar} />
-      <Actions onSearch={search.toggle} builds={builds} />
-      {workspace && (
-        <Activity mode={sidebar.shown ? "visible" : "hidden"}>
-          <Sidebar
-            ref={sidebar.whole}
-            shown={workspace}
-            repositoriesRef={sidebar.repositories}
-            files={files}
-            links={links}
-            builds={builds}
-            onTrust={trust}
-            onMissing={(repository) => ask("workspace.manage", { repository })}
-          >
-            <Switcher
-              workspaces={found}
-              shown={workspace}
-              busy={busy}
-              onOpen={(id) => ask("workspace.switch", { workspace: id })}
-              onManage={manage}
-            />
-          </Sidebar>
-        </Activity>
-      )}
-      <TabRow files={files} workspace={workspace} sidebar={sidebar} />
-      <Page
-        host={host}
-        workspace={workspace}
-        files={files}
-        servers={servers}
-        search={search}
-        builds={builds}
-        isListed={listed}
-        onTrust={trust}
-        onManage={manage}
-      >
-        <Problems problems={problems} onRetry={retry} />
-      </Page>
-      <Servers
-        servers={servers}
-        repositories={workspace?.repositories ?? []}
-        focusAfterLast={sidebar.besidePage}
-      >
-        <ChosenModel builds={builds} />
-      </Servers>
-    </div>
-  );
+  const commands = mainCommands({
+    workspaces: found,
+    shown: workspace,
+    onOpen: (id) => ask("workspace.switch", { workspace: id }),
+    onManage: (repository) =>
+      ask("workspace.manage", repository === undefined ? {} : { repository }),
+    onTrust: trust,
+    onPick: picked.toggle,
+    onToggleSidebar: sidebar.toggle,
+    history: historyOf(files, jumps, main),
+    reader,
+    installedCopy: selected && files.spotOf(selected).installedCopy,
+    onGoTo: (place) => jumps.goTo({ place }),
+    builds,
+    servers,
+  });
+
+  return {
+    ...known,
+    commands,
+    workspace,
+    sidebar,
+    files,
+    links,
+    servers,
+    picked,
+    builds,
+    jumps,
+    usages,
+    setReader,
+    main,
+    trust,
+  };
+}
+
+function historyOf(
+  { canGoBack, canGoForward, selected }: OpenFiles,
+  jumps: Jumps,
+  main: RefObject<HTMLElement | null>,
+) {
+  /** With no tab open, the source takes the focus from what is around it. */
+  const visiting = (visit: () => void) => () => {
+    if (!selected) main.current?.focus();
+    visit();
+  };
+  return {
+    canGoBack,
+    canGoForward,
+    goBack: visiting(jumps.goBack),
+    goForward: visiting(jumps.goForward),
+  };
 }
 
 function useSidebar() {
@@ -128,11 +173,7 @@ function WindowCorner(props: {
   return (
     <header className="top-row window-corner">
       {sidebar && (
-        <SidebarToggle
-          buttonRef={sidebar.toggleButton}
-          shown={sidebar.shown}
-          onToggle={sidebar.toggle}
-        />
+        <SidebarToggle buttonRef={sidebar.toggleButton} shown={sidebar.shown} />
       )}
     </header>
   );
@@ -159,29 +200,13 @@ function TabRow(props: {
   );
 }
 
+type MainWindow = ReturnType<typeof useApp>;
+
 /** What is open, and at its side what was asked about it. */
-function Page({
-  host,
-  isListed,
-  search,
-  builds,
-  children,
-  ...page
-}: Omit<ComponentProps<typeof OpenPage>, "jumps" | "onUsages" | "textRef"> & {
-  host: Host;
-  servers: KnownServers;
-  search: ReturnType<typeof useNameSearch>;
-  builds: KnownBuilds;
-  onTrust: (repository: Repository) => Promise<Reply<unknown> | undefined>;
-  isListed: boolean;
-  /** Above what is open. */
-  children: ReactNode;
-}) {
-  const { workspace, files } = page;
-  const jumps = useJumps(host, files, workspace);
-  const usages = useUsages(host, workspace);
+function Page(app: MainWindow) {
+  const { workspace, files, servers, builds, jumps, main } = app;
   const source = useRef<HTMLElement>(null);
-  const main = useRef<HTMLElement>(null);
+  const focusAfterwards = [source, main];
 
   function open(spot: Spot) {
     // The source takes the focus from what is around it.
@@ -192,7 +217,7 @@ function Page({
   return (
     <>
       <main ref={main} tabIndex={-1}>
-        {children}
+        <Problems problems={app.problems} onRetry={app.retry} />
         {builds.unlisted && (
           <Problems problems={[builds.unlisted]} onRetry={builds.list} />
         )}
@@ -202,42 +227,66 @@ function Page({
             onRetry={builds.models.readAgain}
           />
         )}
-        {isListed && (
+        {app.listed && (
           <OpenPage
+            workspace={workspace}
+            files={files}
+            servers={servers}
             jumps={jumps}
             onUsages={(name, place) => {
               builds.close();
-              usages.find(name, place);
+              app.usages.find(name, place);
             }}
+            onTrust={app.trust}
             textRef={source}
-            {...page}
+            readerRef={app.setReader}
           />
         )}
       </main>
       <SidePanels
         workspace={workspace}
-        usages={usages}
+        usages={app.usages}
         builds={builds}
         onOpen={(place) => open({ place })}
-        focusAfterwards={[source, main]}
+        focusAfterwards={focusAfterwards}
       />
-      {search.what && (
-        <NameSearch
-          key={search.what}
-          servers={page.servers}
-          what={search.what}
-          workspace={workspace}
-          onOpen={({ place, symbol }) => {
-            search.close();
-            open(symbol ? { place } : files.spotOf(place));
-          }}
-          onTrust={page.onTrust}
-          onManage={page.onManage}
-          onClose={search.close}
-          focusAfterwards={[source, main]}
-        />
-      )}
+      <Pickers app={app} onOpen={open} focusAfterwards={focusAfterwards} />
     </>
+  );
+}
+
+/** The one that is open. */
+function Pickers(props: {
+  app: MainWindow;
+  onOpen: (spot: Spot) => void;
+  focusAfterwards: RefObject<HTMLElement | null>[];
+}) {
+  const { app, onOpen, focusAfterwards } = props;
+  const { what, close } = app.picked;
+  if (!what) return null;
+  if (what === "commands") {
+    return (
+      <Palette
+        commands={app.commands}
+        onClose={close}
+        focusAfterwards={focusAfterwards}
+      />
+    );
+  }
+  return (
+    <NameSearch
+      key={what}
+      servers={app.servers}
+      what={what}
+      workspace={app.workspace}
+      onOpen={({ place, symbol }) => {
+        close();
+        onOpen(symbol ? { place } : app.files.spotOf(place));
+      }}
+      onTrust={app.trust}
+      onClose={close}
+      focusAfterwards={focusAfterwards}
+    />
   );
 }
 
@@ -285,14 +334,13 @@ function SidePanels(
 function OpenPage(
   props: Omit<ComponentProps<typeof SourcePage>, "tab" | "repositories"> & {
     workspace: Workspace | undefined;
-    onManage: () => void;
   },
 ) {
-  const { workspace, onManage, ...page } = props;
+  const { workspace, ...page } = props;
   const { selected } = page.files;
   if (!workspace) {
     return (
-      <EmptyPage title="No workspace is open" onManage={onManage}>
+      <EmptyPage title="No workspace is open" button={<ManageButton />}>
         Open one in Manage Workspaces, or name a new one there.
       </EmptyPage>
     );
@@ -309,7 +357,7 @@ function OpenPage(
     );
   }
   return (
-    <EmptyPage title="No file is open" onManage={onManage}>
+    <EmptyPage title="No file is open" button={<ManageButton />}>
       Link a folder in Manage Workspaces to browse its files.
     </EmptyPage>
   );
@@ -318,18 +366,23 @@ function OpenPage(
 function EmptyPage(props: {
   title: string;
   children: ReactNode;
-  onManage?: () => void;
+  button?: ReactNode;
 }) {
   return (
     <div className="empty-page">
       <FileText size={32} />
       <h2>{props.title}</h2>
       <p>{props.children}</p>
-      {props.onManage && (
-        <button type="button" onClick={props.onManage}>
-          Manage workspaces…
-        </button>
-      )}
+      {props.button}
     </div>
+  );
+}
+
+function ManageButton() {
+  const manage = useCommand("workspace.manage");
+  return (
+    <button type="button" onClick={manage.run}>
+      {manage.title}
+    </button>
   );
 }

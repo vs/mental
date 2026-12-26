@@ -1,6 +1,7 @@
 import { Check, ChevronsUpDown, Settings } from "lucide-react";
 import { type MouseEvent, type ToggleEvent, useId, useRef } from "react";
 import type { Workspace } from "../host/contract.ts";
+import { useCommandOf } from "./command-button.tsx";
 import { Menu } from "./menu.tsx";
 import { folderCount } from "./workspaces.tsx";
 
@@ -9,8 +10,6 @@ interface SwitcherProps {
   shown: Workspace;
   /** Nothing chosen would be sent now. */
   busy: boolean;
-  onOpen: (workspace: string) => void;
-  onManage: () => void;
 }
 
 /** Names the open workspace, and opens another one or Manage Workspaces. */
@@ -34,7 +33,9 @@ export function Switcher(props: SwitcherProps) {
 }
 
 function SwitcherMenu(props: SwitcherProps & { id: string }) {
-  const { id, workspaces, shown, busy, onOpen, onManage } = props;
+  const { id, workspaces, shown, busy } = props;
+  const commandOf = useCommandOf();
+  const manage = commandOf("workspace.manage");
   const menu = useRef<HTMLDivElement>(null);
   const hides = {
     type: "button",
@@ -63,7 +64,9 @@ function SwitcherMenu(props: SwitcherProps & { id: string }) {
           {...hides}
           role="menuitemradio"
           aria-checked={each === shown}
-          onClick={choice(() => each !== shown && onOpen(each.id))}
+          onClick={choice(() => {
+            if (each !== shown) commandOf(`workspace.switch:${each.id}`).run();
+          })}
         >
           <Check size={15} />
           <span>{each.name}</span>
@@ -71,9 +74,9 @@ function SwitcherMenu(props: SwitcherProps & { id: string }) {
         </button>
       ))}
       <hr />
-      <button {...hides} role="menuitem" onClick={choice(onManage)}>
+      <button {...hides} role="menuitem" onClick={choice(manage.run)}>
         <Settings size={15} />
-        <span>Manage workspaces…</span>
+        <span>{manage.title}</span>
       </button>
     </Menu>
   );

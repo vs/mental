@@ -57,6 +57,46 @@ test("starts and shows the linked folders", async () => {
   });
 });
 
+test("a menu item runs its command, and shares no shortcut", async () => {
+  const { dataFolder } = await openServices();
+  const app = await launchApp(dataFolder);
+  const window = await app.firstWindow();
+  await window.getByRole("button", { name: "Workspace: Services" }).waitFor();
+  await vi.waitFor(async () => {
+    const found = await app.evaluate(({ Menu }) => {
+      const items = Menu.getApplicationMenu()?.items ?? [];
+      const commands = items.find(({ label }) => label === "Commands");
+      const search = commands?.submenu?.items.find(
+        ({ label }) => label === "Search files",
+      );
+      search?.click();
+      return search !== undefined;
+    });
+    expect(found).toBe(true);
+  }, SYSTEM_WAIT);
+  await window.getByRole("dialog", { name: "Search files" }).waitFor();
+
+  const shortcuts = await app.evaluate(({ Menu }) => {
+    const all = (menu: Electron.Menu | null | undefined): string[] =>
+      menu?.items.flatMap(({ accelerator, submenu }) => [
+        ...(accelerator ? [String(accelerator)] : []),
+        ...all(submenu),
+      ]) ?? [];
+    return all(Menu.getApplicationMenu());
+  });
+  const onMac = shortcuts.map((shortcut) =>
+    shortcut
+      .replace(/CommandOrControl|CmdOrCtrl|Command/, "Cmd")
+      .replace("Control", "Ctrl")
+      .split("+")
+      .sort()
+      .join("+"),
+  );
+  expect(onMac).toContain("-+Ctrl");
+  expect(onMac).toContain("A+Cmd");
+  expect(onMac).toEqual([...new Set(onMac)]);
+});
+
 test("is named Mental, in its menu too", async () => {
   const fixture = await makeFixture();
   onTestFinished(() => fixture.remove());

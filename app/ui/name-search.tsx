@@ -1,4 +1,4 @@
-import { Braces, FileSearch } from "lucide-react";
+import { Braces, FileSearch, SquareTerminal } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useState } from "react";
 import type {
   Host,
@@ -12,11 +12,11 @@ import type {
 } from "../host/contract.ts";
 import { brokenOff } from "./answers.ts";
 import { BuildActions, type KnownBuilds } from "./build.tsx";
-import { IconButton } from "./icon-button.tsx";
+import { CommandButton, useCommand } from "./command-button.tsx";
+import { PICKERS, type Picked } from "./commands.ts";
 import { Picker, type PickerItem } from "./picker.tsx";
 import { Problem, RepositoryProblems } from "./problem.tsx";
 import type { KnownServers } from "./servers.tsx";
-import { shortcutText, useShortcut } from "./shortcuts.ts";
 import { fileName, type Labels, labelsOf, tabId } from "./state/tabs.ts";
 import { counted, listed } from "./wording.ts";
 
@@ -30,13 +30,13 @@ const WORDS = {
   symbols: { label: "Search symbols", one: "symbol", more: "symbols" },
 };
 
-/** What is searched by name, until the workspace is another one. */
-export function useNameSearch(workspace: Workspace | undefined) {
-  const [open, setOpen] = useState<{ what: What; workspace?: string }>();
+/** The picker that is open, until the workspace is another one. */
+export function usePicked(workspace: Workspace | undefined) {
+  const [open, setOpen] = useState<{ what: Picked; workspace?: string }>();
   if (open && open.workspace !== workspace?.id) setOpen(undefined);
   return {
     what: open?.what,
-    toggle: (what: What) =>
+    toggle: (what: Picked) =>
       setOpen(
         open?.what === what
           ? undefined
@@ -47,30 +47,19 @@ export function useNameSearch(workspace: Workspace | undefined) {
 }
 
 /** The strip at the left of the window. */
-export function Actions(props: {
-  onSearch: (what: What) => void;
-  builds: KnownBuilds;
-}) {
-  const { onSearch, builds } = props;
-  useShortcut("P", () => onSearch("files"));
-  useShortcut("T", () => onSearch("symbols"));
+export function Actions(props: { builds: KnownBuilds }) {
   return (
     <section className="actions" aria-label="Actions">
-      <IconButton
-        label={WORDS.files.label}
-        shortcut={shortcutText("P")}
-        onClick={() => onSearch("files")}
-      >
+      <CommandButton id={PICKERS.files}>
         <FileSearch size={18} />
-      </IconButton>
-      <IconButton
-        label={WORDS.symbols.label}
-        shortcut={shortcutText("T")}
-        onClick={() => onSearch("symbols")}
-      >
+      </CommandButton>
+      <CommandButton id={PICKERS.symbols}>
         <Braces size={18} />
-      </IconButton>
-      <BuildActions builds={builds} />
+      </CommandButton>
+      <BuildActions builds={props.builds} />
+      <CommandButton id={PICKERS.commands}>
+        <SquareTerminal size={18} />
+      </CommandButton>
     </section>
   );
 }
@@ -217,22 +206,17 @@ export function NameSearch(props: {
   workspace: Workspace | undefined;
   onOpen: (found: NamedPlace) => void;
   onTrust: (repository: Repository) => Promise<Reply<unknown> | undefined>;
-  onManage: () => void;
   onClose: () => void;
   focusAfterwards: RefObject<HTMLElement | null>[];
 }) {
   const { servers, what, workspace, onOpen, onClose } = props;
   const names = useNames(servers.host, what, workspace);
   const { heard, results, labels, isBusy } = names;
+  const manage = useCommand("workspace.manage");
   const items = useMemo(
     () => results.map((found) => itemOf(found, labels)),
     [results, labels],
   );
-
-  function manage() {
-    onClose();
-    props.onManage();
-  }
 
   return (
     <Picker
@@ -252,7 +236,13 @@ export function NameSearch(props: {
       focusAfterwards={props.focusAfterwards}
     >
       {!workspace?.repositories.length && (
-        <button type="button" onClick={manage}>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            manage.run();
+          }}
+        >
           Manage workspaces…
         </button>
       )}

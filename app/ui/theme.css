@@ -808,6 +808,13 @@ main:focus-visible {
   margin-left: 8px;
 }
 
+.picker-row kbd {
+  grid-column: 3;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted-text);
+}
+
 /* The end of a path tells more than its start. */
 .path-end {
   direction: rtl;
@@ -821,7 +828,7 @@ main:focus-visible {
   background: var(--chosen);
 }
 
-.picker-row.active small {
+.picker-row.active :is(small, kbd) {
   color: var(--text);
 }
 
@@ -1316,6 +1323,7 @@ h1:focus-visible {
   background: var(--chosen);
 }
 
+.row-list:focus-visible:empty,
 .row-list:focus-visible .active {
   outline: 2px solid var(--accent-text);
   outline-offset: -2px;

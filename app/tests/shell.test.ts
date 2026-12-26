@@ -23,13 +23,13 @@ import {
   vi,
 } from "vitest";
 import { Failure } from "../desktop/failure.ts";
-import type { PageName } from "../desktop/handlers.ts";
 import { startShell } from "../desktop/shell.ts";
 import { AppWindows } from "../desktop/windows.ts";
 import {
   type Handlers,
   type Host,
   type HostError,
+  type PageName,
   requests,
 } from "../host/contract.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
@@ -44,10 +44,12 @@ const manageUrl = pathToFileURL(join(uiFolder, "manage.html")).href;
 type ShellParts = Parameters<typeof startShell>[0];
 type WindowParts = ConstructorParameters<typeof AppWindows>[0];
 type Options = Electron.BrowserWindowConstructorOptions;
+type MenuItem = Electron.MenuItemConstructorOptions;
 type Listener = (...values: unknown[]) => unknown;
 
 function standInElectron(dataFolder: string) {
   const app = Object.assign(new EventEmitter(), {
+    isPackaged: true,
     whenReady: vi.fn(async () => {}),
     getPath: vi.fn(() => dataFolder),
     quit: vi.fn(),
@@ -60,6 +62,7 @@ function standInElectron(dataFolder: string) {
   const kept: Record<string, Listener> = {};
   const windows: StandInWindow[] = [];
   class StandInWindow extends EventEmitter {
+    isFocused = vi.fn(() => false);
     isMinimized = vi.fn(() => false);
     restore = vi.fn();
     show = vi.fn();
@@ -88,15 +91,15 @@ function standInElectron(dataFolder: string) {
       kept[channel] = listener;
     },
   };
-  const dialog = {
-    showOpenDialog: vi.fn(async (_window: object, _options: object) => ({
-      filePaths: ["/code/shared"],
-    })),
-    showErrorBox: vi.fn(),
+  const dialog = standInDialog();
+  const Menu = {
+    buildFromTemplate: (template: MenuItem[]) => template,
+    setApplicationMenu: vi.fn((_menu: MenuItem[]) => {}),
   };
   const parts = {
     app,
     BrowserWindow: StandInWindow,
+    Menu,
     session: standInSession(kept),
     ipcMain,
     dialog,
@@ -104,6 +107,13 @@ function standInElectron(dataFolder: string) {
   const call = (name: string, ...values: unknown[]) => kept[name]?.(...values);
   return { parts, windows, call };
 }
+
+const standInDialog = () => ({
+  showOpenDialog: vi.fn(async (_window: object, _options: object) => ({
+    filePaths: ["/code/shared"],
+  })),
+  showErrorBox: vi.fn(),
+});
 
 function standInSession(kept: Record<string, Listener>) {
   return {
@@ -297,6 +307,50 @@ test("only the main window tells that it closed, however it did", async () => {
   expect(closed).not.toHaveBeenCalled();
   electron.windows[0]?.close();
   expect(closed).toHaveBeenCalledOnce();
+});
+
+/** The commands in the menu that is shown now. */
+function commandsInMenu() {
+  const shown = electron.parts.Menu.setApplicationMenu.mock.lastCall?.[0];
+  return shown?.find(({ label }) => label === "Commands")
+    ?.submenu as MenuItem[];
+}
+const titlesInMenu = () => commandsInMenu().map(({ label }) => label);
+const commandNamed = (title: string) => [
+  { id: title.toLowerCase(), title, keys: null, isEnabled: true },
+];
+
+test("the menu has the commands of the window with the focus, or the newest", async () => {
+  const windows = await start();
+  expect(titlesInMenu()).toEqual([]);
+  windows.setCommands("main", commandNamed("Find"));
+  expect(titlesInMenu()).toEqual(["Find"]);
+  await windows.show("manage");
+  expect(titlesInMenu()).toEqual([]);
+  windows.setCommands("manage", commandNamed("Link"));
+  expect(titlesInMenu()).toEqual(["Link"]);
+
+  const [main] = electron.windows;
+  main?.isFocused.mockReturnValue(true);
+  main?.emit("focus");
+  expect(titlesInMenu()).toEqual(["Find"]);
+  windows.setCommands("manage", commandNamed("Unlink"));
+  expect(titlesInMenu()).toEqual(["Find"]);
+
+  windows.close("main");
+  expect(titlesInMenu()).toEqual(["Unlink"]);
+  windows.close("manage");
+  expect(titlesInMenu()).toEqual([]);
+});
+
+test("a menu item runs its command in the window it is of", async () => {
+  const windows = await start();
+  windows.setCommands("main", commandNamed("Find"));
+  const [find] = commandsInMenu();
+  find?.click?.({} as never, undefined, {} as never);
+  expect(electron.windows[0]?.webContents.send.mock.calls).toEqual([
+    ["event", "command.run", { page: "main", id: "find" }],
+  ]);
 });
 
 test("on macOS the window's own buttons sit in the page's top row", async () => {
@@ -711,7 +765,7 @@ const ofManage = [
   "workspace.rename",
   "workspace.unlink",
 ];
-const ofBoth = ["workspace.list"];
+const ofBoth = ["menu.show", "workspace.list"];
 
 test.each([
   ["the main page", pageUrl, [...ofMain, ...ofBoth]],

@@ -2,7 +2,7 @@ import { ChevronRight, TriangleExclamationPoint } from "lucide-react";
 import { type ReactNode, type Ref, type RefObject, useRef } from "react";
 import type { Repository, Workspace } from "../host/contract.ts";
 import { type KnownBuilds, RepositoryBuild } from "./build.tsx";
-import { IconButton } from "./icon-button.tsx";
+import { CommandButton } from "./command-button.tsx";
 import { RepositoryLibraries } from "./libraries.tsx";
 import {
   LinksProblem,
@@ -19,7 +19,6 @@ interface RepositoryActions {
   links: WorkspaceLinks;
   builds: KnownBuilds;
   onTrust: (repository: Repository) => void;
-  onMissing: (repository: string) => void;
 }
 
 interface SidebarProps extends RepositoryActions {
@@ -73,12 +72,12 @@ function RepositoryRow(props: RepositoryRowProps) {
         {state === "missing" ? (
           <>
             <span className="repository-name">{name}</span>
-            <IconButton
+            <CommandButton
+              id={`repository.missing:${id}`}
               label={`${name} is missing: locate or unlink it`}
-              onClick={() => props.onMissing(id)}
             >
               <TriangleExclamationPoint size={15} className="warning" />
-            </IconButton>
+            </CommandButton>
           </>
         ) : (
           <RepositoryToggle

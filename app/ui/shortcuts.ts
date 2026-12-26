@@ -1,29 +1,35 @@
-import { useEffect, useEffectEvent } from "react";
-
 const isMac = () => navigator.platform.startsWith("Mac");
 
-/** How a shortcut is written: Cmd on macOS, and Ctrl elsewhere. */
-export const shortcutText = (letter: string) =>
-  isMac() ? `⌘${letter}` : `Ctrl+${letter}`;
+/** In the order in which macOS writes them. */
+const MAC_SIGNS = [
+  ["Ctrl", "⌃"],
+  ["Shift", "⇧"],
+  ["CmdOrCtrl", "⌘"],
+] as const;
 
-/** Runs this for Cmd and the capital letter on macOS, and Ctrl elsewhere. */
-export function useShortcut(letter: string, run: () => void): void {
-  const press = useEffectEvent((event: KeyboardEvent) => {
-    if (!isPressed(letter, event)) return;
-    event.preventDefault();
-    if (!event.repeat) run();
-  });
-  useEffect(() => {
-    const listen = (event: KeyboardEvent) => press(event);
-    addEventListener("keydown", listen);
-    return () => removeEventListener("keydown", listen);
-  }, []);
+/** Where the code of a key isn't that of the character it prints. */
+const KEY_CODES: Record<string, number> = { "-": 189, F12: 123 };
+
+/** Keys as the user reads them: with Cmd on macOS, and with Ctrl elsewhere. */
+export function shortcutText(keys: string): string {
+  if (!isMac()) {
+    return keys.replace("CmdOrCtrl", "Ctrl");
+  }
+  const parts = keys.split("+");
+  const held = MAC_SIGNS.filter(([name]) => parts.includes(name));
+  return [...held.map(([, sign]) => sign), parts.at(-1)].join("");
 }
 
-function isPressed(letter: string, event: KeyboardEvent): boolean {
-  const { keyCode, metaKey, ctrlKey, altKey, shiftKey } = event;
-  const [held, other] = isMac() ? [metaKey, ctrlKey] : [ctrlKey, metaKey];
-  // `key` holds another letter where the keyboard layout has no Latin ones.
-  const isLetter = keyCode === letter.charCodeAt(0);
-  return isLetter && held && !other && !altKey && !shiftKey;
+/** `event.key` holds another letter where the layout has no Latin ones. */
+export function isPressed(keys: string, event: KeyboardEvent): boolean {
+  const parts = keys.split("+");
+  const key = parts.at(-1) as string;
+  const command = parts.includes("CmdOrCtrl");
+  return (
+    event.keyCode === (KEY_CODES[key] ?? key.charCodeAt(0)) &&
+    event.metaKey === (command && isMac()) &&
+    event.ctrlKey === (parts.includes("Ctrl") || (command && !isMac())) &&
+    event.shiftKey === parts.includes("Shift") &&
+    !event.altKey
+  );
 }

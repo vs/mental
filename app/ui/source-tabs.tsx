@@ -1,13 +1,14 @@
-import { ArrowLeft, ArrowRight } from "lucide-react";
-import { type RefObject, useRef } from "react";
+import { ArrowLeft, ArrowRight, TextSearch } from "lucide-react";
+import { type Ref, type RefObject, useRef } from "react";
 import type { Place, Repository } from "../host/contract.ts";
 import { Choices } from "./choices.tsx";
-import { IconButton } from "./icon-button.tsx";
+import { CommandButton, useCommand } from "./command-button.tsx";
 import type { Jumps } from "./jumps.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
 import { Problem } from "./problem.tsx";
 import type { KnownServers } from "./servers.tsx";
+import type { Reader } from "./commands.ts";
 import { type SourceActions, SourceView } from "./source.tsx";
 import {
   fileName,
@@ -110,6 +111,7 @@ interface SourcePageProps {
   onUsages: (name: string, place: Place) => void;
   /** For the focus: the open file's text, while there is one. */
   textRef: RefObject<HTMLElement | null>;
+  readerRef: Ref<Reader>;
   servers: Pick<KnownServers, "isReadyFor" | "signatureOf">;
   onTrust: (repository: Repository) => void;
 }
@@ -131,14 +133,9 @@ export function SourcePage(props: SourcePageProps) {
   return (
     <TabPage
       ref={page}
-      controls={<History files={files} jumps={jumps} />}
+      controls={controls}
       trail={trailOf(tab, repositories)}
-      remark={
-        <MatchedByName
-          installedCopy={spotOf(tab).installedCopy}
-          goTo={jumps.goTo}
-        />
-      }
+      remark={spotOf(tab).installedCopy && <MatchedByName />}
       aria-busy={answer === undefined}
       tabIndex={isText ? -1 : 0}
     >
@@ -162,6 +159,7 @@ export function SourcePage(props: SourcePageProps) {
           spot={spotOf(tab)}
           arrived={files.arrived}
           textRef={textRef}
+          readerRef={props.readerRef}
           actions={actions}
         />
       )}
@@ -201,39 +199,28 @@ function actionsIn(
   };
 }
 
-function History({ files, jumps }: { files: OpenFiles; jumps: Jumps }) {
-  return (
-    <>
-      <IconButton
-        label="Back"
-        disabled={!files.canGoBack}
-        onClick={jumps.goBack}
-      >
-        <ArrowLeft size={16} />
-      </IconButton>
-      <IconButton
-        label="Forward"
-        disabled={!files.canGoForward}
-        onClick={jumps.goForward}
-      >
-        <ArrowRight size={16} />
-      </IconButton>
-    </>
-  );
-}
+const controls = (
+  <>
+    <CommandButton id="history.back">
+      <ArrowLeft size={16} />
+    </CommandButton>
+    <CommandButton id="history.forward">
+      <ArrowRight size={16} />
+    </CommandButton>
+    <CommandButton id="source.usages">
+      <TextSearch size={16} />
+    </CommandButton>
+  </>
+);
 
 /** For a declaration that was looked for by name: it is a guess. */
-function MatchedByName(props: {
-  installedCopy: Place | null | undefined;
-  goTo: Jumps["goTo"];
-}) {
-  const { installedCopy, goTo } = props;
-  if (!installedCopy) return null;
+function MatchedByName() {
+  const open = useCommand("source.installed-copy");
   return (
     <>
       <span className="warning">Matched by name</span>
-      <button type="button" onClick={() => goTo({ place: installedCopy })}>
-        Open the installed copy
+      <button type="button" onClick={open.run}>
+        {open.title}
       </button>
     </>
   );

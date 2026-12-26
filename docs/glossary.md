@@ -43,4 +43,6 @@
 | Link | A dependency of one repository on another in the same workspace. | |
 | Out of date | Said of a model whose inputs, such as a Python file or an installed package, aren't what they were when its build started. | |
 | May be incomplete | Said of a model whose last build was canceled, failed or never ended, so that it can hold records of two builds. | |
+| Command | In the app: one thing a window can do, with a title and, for some, a shortcut. The buttons, the palette and the menu bar all run the same commands. | |
+| Palette | In the app: the list of the commands that can run now, opened with Show all commands. | |
 | Place | A file in a repository or a library, with a line and column. Source tabs, jumps, usages, history, search results and problems all hold places. | |

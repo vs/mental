@@ -1,3 +1,5 @@
+import type { Language } from "../host/contract.ts";
+
 const MOST_NAMED = 3;
 
 export function listed(names: string[]): string {
@@ -9,3 +11,8 @@ export function listed(names: string[]): string {
 
 export const counted = (count: number, one: string, more: string) =>
   `${count.toLocaleString("en")} ${count === 1 ? one : more}`;
+
+export const LANGUAGE_NAMES: Record<Language, string> = {
+  python: "Python",
+  rust: "Rust",
+};

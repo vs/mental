@@ -1,14 +1,13 @@
 import { PanelLeft } from "lucide-react";
 import type { Ref } from "react";
-import { shortcutText, useShortcut } from "./shortcuts.ts";
+import { useCommand } from "./command-button.tsx";
+import { shortcutText } from "./shortcuts.ts";
 
 export function SidebarToggle(props: {
   buttonRef: Ref<HTMLButtonElement>;
   shown: boolean;
-  onToggle: () => void;
 }) {
-  useShortcut("B", props.onToggle);
-
+  const { title, keys, run } = useCommand("sidebar.toggle");
   return (
     <button
       ref={props.buttonRef}
@@ -16,8 +15,8 @@ export function SidebarToggle(props: {
       className="icon-button"
       aria-label="Sidebar"
       aria-expanded={props.shown}
-      title={`Show or hide the sidebar (${shortcutText("B")})`}
-      onClick={props.onToggle}
+      title={`${title} (${shortcutText(keys as string)})`}
+      onClick={run}
     >
       <PanelLeft size={18} />
     </button>

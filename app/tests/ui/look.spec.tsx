@@ -172,6 +172,7 @@ test("the keyboard goes from the sidebar to the tabs, and then to the page", asy
     shownTab,
     button("Back"),
     button("Forward"),
+    button("Find usages"),
     page.getByRole("textbox", { name: "Source of api.py" }),
   ];
   sidebar.element().focus();
@@ -180,6 +181,7 @@ test("the keyboard goes from the sidebar to the tabs, and then to the page", asy
     "Search symbols",
     "Build model: shared",
     "Problems",
+    "Show all commands",
     "shared",
     "Build the model of shared",
   ]) {

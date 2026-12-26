@@ -1,4 +1,4 @@
-import { search, searchKeymap } from "@codemirror/search";
+import { openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import {
   Compartment,
   EditorState,
@@ -14,10 +14,11 @@ import {
   useRef,
 } from "react";
 import type { FileContent, Place } from "../host/contract.ts";
+import type { Reader } from "./commands.ts";
 import { highlighting } from "./highlight.ts";
 import { type SignatureActions, signatures } from "./hover.ts";
 import { measureNow } from "./measure-now.ts";
-import { askFromNames, type NameActions } from "./names.ts";
+import { askAtCursor, jumpOnPress, type NameActions } from "./names.ts";
 import type { Spot } from "./state/history.ts";
 import { fileName } from "./state/tabs.ts";
 import { positionAfter, smallestChange } from "./state/text-change.ts";
@@ -30,6 +31,7 @@ interface SourceViewProps {
   arrived: Spot | undefined;
   /** For the focus: the text, while there is one. */
   textRef: Ref<HTMLElement>;
+  readerRef: Ref<Reader>;
   actions: SourceActions;
 }
 
@@ -74,6 +76,7 @@ function TextView({
   spot,
   arrived,
   textRef,
+  readerRef,
   ...props
 }: SourceViewProps & { content: TextContent }) {
   const holder = useRef<HTMLDivElement>(null);
@@ -95,6 +98,7 @@ function TextView({
     return () => opened.close();
   }, []);
   useImperativeHandle(textRef, () => (editor.current as Editor).text, []);
+  useImperativeHandle(readerRef, () => (editor.current as Editor).reader, []);
 
   const follow = useEffectEvent((to: Spot | undefined) => {
     if (!to || to === lastArrived.current) return;
@@ -120,13 +124,14 @@ function openEditor(
   const colors = new Compartment();
   const colorsOf = ({ highlight }: TextContent) =>
     highlight ? highlighting(path) : [];
+  const signature = signatures(actions);
   const view = new EditorView({
     parent,
     doc: content.text,
     extensions: [
       readOnlySource(fileName(path)),
-      askFromNames(actions),
-      signatures(actions),
+      jumpOnPress(actions),
+      signature.shown,
       reportCursor(actions),
       colors.of(colorsOf(content)),
     ],
@@ -153,8 +158,15 @@ function openEditor(
     show(now);
   }
 
+  const { jump, findUsages } = askAtCursor(view, actions);
   return {
     text: view.contentDOM,
+    reader: {
+      find: () => openSearchPanel(view),
+      jump,
+      findUsages,
+      showSignature: () => signature.showAtCursor(view),
+    } satisfies Reader,
     show,
     moveTo,
     /** Takes the focus from what is around the view, and from nothing else. */
@@ -214,7 +226,7 @@ const readOnlySource = (name: string): Extension => [
   EditorView.contentAttributes.of({ "aria-label": `Source of ${name}` }),
   lineNumbers(),
   search({ top: true }),
-  keymap.of(searchKeymap),
+  keymap.of(searchKeymap.filter(({ key }) => key !== "Mod-f")),
   looks,
 ];
 

@@ -77,6 +77,7 @@ test("the main window can't create, link, locate or unlink", async () => {
     "Search symbols",
     "Build model: shared",
     "Problems",
+    "Show all commands",
     "shared",
     "Build the model of shared",
     "svc-live is missing: locate or unlink it",
@@ -181,7 +182,7 @@ test("the switcher is used from the keyboard", async () => {
   await expect.element(item("Tools")).toHaveFocus();
   await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
   await expect.element(menu).not.toBeInTheDocument();
-  await expect.element(button("Problems")).toHaveFocus();
+  await expect.element(button("Show all commands")).toHaveFocus();
   expect(asked).toEqual([]);
 });
 

@@ -1,0 +1,413 @@
+import type {
+  Build,
+  Params,
+  Place,
+  Repository,
+  ServerStatus,
+  Workspace,
+} from "../host/contract.ts";
+import { labelOf } from "./state/tabs.ts";
+import { counted, LANGUAGE_NAMES } from "./wording.ts";
+
+/** An action of a window, for its buttons, its keys, the palette and the menu. */
+export interface Command {
+  /** The same thing acted on the same way has the same one. */
+  id: string;
+  title: string;
+  /** As Electron writes them: `CmdOrCtrl` is Cmd on macOS and Ctrl elsewhere. */
+  keys: string | null;
+  isEnabled: boolean;
+  run(): void;
+}
+
+/** What each picker lists, and the command that opens and closes it. */
+export const PICKERS = {
+  commands: "commands.show",
+  files: "files.search",
+  symbols: "symbols.search",
+} as const;
+
+export type Picked = keyof typeof PICKERS;
+
+/** What the source view does at its cursor. */
+export interface Reader {
+  find(): void;
+  jump(): void;
+  findUsages(): void;
+  showSignature(): void;
+}
+
+export interface MainState {
+  workspaces: Workspace[];
+  shown: Workspace | undefined;
+  onOpen(workspace: string): void;
+  /** Opens Manage Workspaces, at a repository if one is given. */
+  onManage(repository?: string): void;
+  onTrust(repository: Repository): void;
+  onPick(what: Picked): void;
+  onToggleSidebar(): void;
+  history: {
+    canGoBack: boolean;
+    canGoForward: boolean;
+    goBack(): void;
+    goForward(): void;
+  };
+  /** Only while a tab shows a file's text. */
+  reader: Reader | null;
+  /** Of the declaration in front, if it was matched by name. */
+  installedCopy: Place | null | undefined;
+  onGoTo(place: Place): void;
+  builds: Builds;
+  servers: {
+    statuses: ServerStatus[];
+    restart(server: Params<"servers.restart">): void;
+    pick(server: Params<"servers.restart">): void;
+  };
+}
+
+interface Builds {
+  stateOf(repository: Repository): {
+    build: Build | undefined;
+    isBusy: boolean;
+    isCanceling: boolean;
+    refusal: unknown;
+  };
+  start(repository: Repository): void;
+  cancel(repository: Repository): void;
+  show(repository: Repository): void;
+  /** None while there is nothing to show. */
+  toggle: (() => void) | undefined;
+}
+
+/** In the order of the palette and the menu. */
+export function mainCommands(state: MainState): Command[] {
+  const repositories = toldApart(state.shown?.repositories ?? []);
+  return [
+    ...pickerCommands(state.onPick),
+    ...readerCommands(state),
+    ...historyCommands(state.history),
+    ...repositories.flatMap((each) => buildCommands(state.builds, each)),
+    {
+      id: "problems.toggle",
+      title: "Show or hide the problems of the model",
+      keys: "CmdOrCtrl+J",
+      isEnabled: state.builds.toggle !== undefined,
+      run: () => state.builds.toggle?.(),
+    },
+    {
+      id: "sidebar.toggle",
+      title: "Show or hide the sidebar",
+      keys: "CmdOrCtrl+B",
+      isEnabled: state.shown !== undefined,
+      run: state.onToggleSidebar,
+    },
+    ...workspaceCommands(state),
+    ...repositories.flatMap((each) => repositoryCommands(state, each)),
+    ...serverCommands(state.servers, repositories),
+  ];
+}
+
+/** Repositories of the same name are called by their paths. */
+const toldApart = (repositories: Repository[]) =>
+  repositories.map((each) => ({
+    ...each,
+    name: labelOf(each, repositories),
+  }));
+
+function pickerCommands(onPick: MainState["onPick"]): Command[] {
+  const search = { isEnabled: true };
+  return [
+    showCommands(() => onPick("commands")),
+    {
+      ...search,
+      id: PICKERS.files,
+      title: "Search files",
+      keys: "CmdOrCtrl+P",
+      run: () => onPick("files"),
+    },
+    {
+      ...search,
+      id: PICKERS.symbols,
+      title: "Search symbols",
+      keys: "CmdOrCtrl+T",
+      run: () => onPick("symbols"),
+    },
+  ];
+}
+
+const showCommands = (run: () => void): Command => ({
+  id: PICKERS.commands,
+  title: "Show all commands",
+  keys: "CmdOrCtrl+Shift+P",
+  isEnabled: true,
+  run,
+});
+
+/** Of the code reader, which is one of the views that a tab can hold. */
+function readerCommands(state: MainState): Command[] {
+  const { reader, installedCopy } = state;
+  const isEnabled = reader !== null;
+  return [
+    {
+      id: "source.find",
+      title: "Find in file",
+      keys: "CmdOrCtrl+F",
+      isEnabled,
+      run: () => reader?.find(),
+    },
+    {
+      id: "source.declaration",
+      title: "Go to declaration",
+      keys: "F12",
+      isEnabled,
+      run: () => reader?.jump(),
+    },
+    {
+      id: "source.usages",
+      title: "Find usages",
+      keys: "Shift+F12",
+      isEnabled,
+      run: () => reader?.findUsages(),
+    },
+    {
+      id: "source.signature",
+      title: "Show signature",
+      keys: "CmdOrCtrl+I",
+      isEnabled,
+      run: () => reader?.showSignature(),
+    },
+    {
+      id: "source.installed-copy",
+      title: "Open the installed copy",
+      keys: null,
+      isEnabled: Boolean(installedCopy),
+      run: () => installedCopy && state.onGoTo(installedCopy),
+    },
+  ];
+}
+
+function historyCommands(history: MainState["history"]): Command[] {
+  return [
+    {
+      id: "history.back",
+      title: "Back",
+      keys: "Ctrl+-",
+      isEnabled: history.canGoBack,
+      run: history.goBack,
+    },
+    {
+      id: "history.forward",
+      title: "Forward",
+      keys: "Ctrl+Shift+-",
+      isEnabled: history.canGoForward,
+      run: history.goForward,
+    },
+  ];
+}
+
+export const canBuild = ({ languages }: Repository) =>
+  languages.includes("python");
+
+function buildCommands(builds: Builds, repository: Repository): Command[] {
+  if (!canBuild(repository)) return [];
+  const { build, isBusy, refusal } = builds.stateOf(repository);
+  return [
+    buildCommand(builds, repository),
+    {
+      id: `build.show:${repository.id}`,
+      title: `Show how the build of ${repository.name} went`,
+      keys: null,
+      isEnabled: isBusy || Boolean(refusal) || Boolean(build?.end),
+      run: () => builds.show(repository),
+    },
+  ];
+}
+
+/** Builds the model of a repository, or cancels the build that runs. */
+export function buildCommand(builds: Builds, repository: Repository): Command {
+  const { build, isBusy, isCanceling } = builds.stateOf(repository);
+  const { id, name } = repository;
+  if (!isBusy) {
+    return {
+      id: `build.start:${id}`,
+      title: `Build the model of ${name}`,
+      keys: null,
+      isEnabled: true,
+      run: () => builds.start(repository),
+    };
+  }
+  return {
+    id: `build.cancel:${id}`,
+    title: `Cancel the build of ${name}`,
+    keys: null,
+    // The build before it is still there until this one has started.
+    isEnabled: build?.end === null && !isCanceling,
+    run: () => builds.cancel(repository),
+  };
+}
+
+function workspaceCommands(state: MainState): Command[] {
+  const { workspaces, shown } = state;
+  const others = workspaces.filter((each) => each !== shown);
+  return [
+    ...others.map(({ id, name, repositories }) => ({
+      id: `workspace.switch:${id}`,
+      title: others.some((each) => each.id !== id && each.name === name)
+        ? `Switch to workspace ${name} (${counted(repositories.length, "folder", "folders")})`
+        : `Switch to workspace ${name}`,
+      keys: null,
+      isEnabled: true,
+      run: () => state.onOpen(id),
+    })),
+    {
+      id: "workspace.manage",
+      title: "Manage workspaces…",
+      keys: null,
+      isEnabled: true,
+      run: () => state.onManage(),
+    },
+  ];
+}
+
+function repositoryCommands(
+  { onManage, onTrust }: MainState,
+  repository: Repository,
+): Command[] {
+  const { id, name, languages, state, trusted } = repository;
+  const command = { keys: null, isEnabled: true };
+  return [
+    ...(state === "missing"
+      ? [
+          {
+            ...command,
+            id: `repository.missing:${id}`,
+            title: `Locate or unlink ${name}…`,
+            run: () => onManage(id),
+          },
+        ]
+      : []),
+    ...(languages.includes("rust") && !trusted
+      ? [
+          {
+            ...command,
+            id: `repository.trust:${id}`,
+            title: `Trust ${name}`,
+            run: () => onTrust(repository),
+          },
+        ]
+      : []),
+  ];
+}
+
+function serverCommands(
+  { statuses, restart, pick }: MainState["servers"],
+  repositories: Repository[],
+): Command[] {
+  const command = { keys: null, isEnabled: true };
+  return statuses.flatMap(({ repository, language, problem }) => {
+    const name = repositories.find(({ id }) => id === repository)?.name;
+    if (!problem || !name) return [];
+    const server = { repository, language };
+    const said = `${LANGUAGE_NAMES[language]} in ${name}`;
+    return [
+      {
+        ...command,
+        id: `server.restart:${repository}:${language}`,
+        title: `Restart ${said}`,
+        run: () => restart(server),
+      },
+      ...(problem.asksProgram
+        ? [
+            {
+              ...command,
+              id: `server.pick:${repository}:${language}`,
+              title: `Pick another program for ${said}…`,
+              run: () => pick(server),
+            },
+          ]
+        : []),
+    ];
+  });
+}
+
+export interface ManageState {
+  /** The one whose details are shown. */
+  workspace: Workspace | undefined;
+  isRenaming: boolean;
+  onShowCommands(): void;
+  onNew(): void;
+  onRename(): void;
+  onRemove(): void;
+  onLink(workspace: string): void;
+  onOpen(workspace: string): void;
+  onLocate(repository: string): void;
+  onUnlink(repository: string): void;
+}
+
+export function manageCommands(state: ManageState): Command[] {
+  const { workspace, isRenaming } = state;
+  const showAll = showCommands(state.onShowCommands);
+  if (!workspace) return [showAll];
+  const { id, name } = workspace;
+  const command = { keys: null, isEnabled: true };
+  const heading = { keys: null, isEnabled: !isRenaming };
+  return [
+    showAll,
+    {
+      ...command,
+      id: "folder.link",
+      title: `Link a folder to ${name}…`,
+      run: () => state.onLink(id),
+    },
+    {
+      ...command,
+      id: "workspace.open",
+      title: `Open workspace ${name}`,
+      run: () => state.onOpen(id),
+    },
+    {
+      ...command,
+      id: "workspace.new",
+      title: "New workspace",
+      run: state.onNew,
+    },
+    {
+      ...heading,
+      id: "workspace.rename",
+      title: `Rename workspace ${name}`,
+      run: state.onRename,
+    },
+    {
+      ...heading,
+      id: "workspace.remove",
+      title: `Remove workspace ${name}…`,
+      run: state.onRemove,
+    },
+    ...toldApart(workspace.repositories).flatMap((each) =>
+      folderCommands(state, each),
+    ),
+  ];
+}
+
+function folderCommands(
+  { onLocate, onUnlink }: ManageState,
+  { id, name, state }: Repository,
+): Command[] {
+  const command = { keys: null, isEnabled: true };
+  const unlink = {
+    ...command,
+    id: `folder.unlink:${id}`,
+    title: `Unlink ${name}`,
+    run: () => onUnlink(id),
+  };
+  if (state === "present") return [unlink];
+  return [
+    {
+      ...command,
+      id: `folder.locate:${id}`,
+      title: `Locate ${name}…`,
+      run: () => onLocate(id),
+    },
+    unlink,
+  ];
+}

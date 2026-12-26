@@ -4,6 +4,7 @@ import {
   type RefObject,
   useLayoutEffect,
 } from "react";
+import { isShortcut } from "./rows-in-sight.ts";
 
 /** A list over the page that takes the focus, and gives it back once closed. */
 export function Menu(
@@ -32,7 +33,18 @@ function moveFocus(event: KeyboardEvent<HTMLElement>): void {
     Home: 0,
     End: -1,
   }[event.key];
-  if (next === undefined) return;
+  const target =
+    next === undefined ? startingWith(items, at, event) : items.at(next);
+  if (!target) return;
   event.preventDefault();
-  items.at(next)?.focus();
+  target.focus();
+}
+
+/** The next item after the one at `at` that starts with the typed letter. */
+function startingWith(items: HTMLElement[], at: number, event: KeyboardEvent) {
+  if (isShortcut(event) || event.key.length > 1) return undefined;
+  const letter = event.key.toLowerCase();
+  return [...items.slice(at + 1), ...items.slice(0, at)].find((item) =>
+    item.textContent.trim().toLowerCase().startsWith(letter),
+  );
 }

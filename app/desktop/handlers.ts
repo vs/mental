@@ -3,6 +3,8 @@ import type {
   EventName,
   Handlers,
   Links,
+  MenuCommand,
+  PageName,
   Payload,
   Repository,
   RequestName,
@@ -31,8 +33,6 @@ import { Settings } from "./settings.ts";
 import { mentalcPath, toolPath } from "./tools.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
-export type PageName = "main" | "manage";
-
 /** The app's windows, one for each of its pages. */
 export interface Windows {
   /** Asks the user for a folder and gives `null` on cancel. */
@@ -45,6 +45,8 @@ export interface Windows {
   show(page: PageName, repository?: string): Promise<void>;
   isOpen(page: PageName): boolean;
   close(page: PageName): void;
+  /** What the application menu offers while the page's window is in front. */
+  setCommands(page: PageName, commands: MenuCommand[]): void;
 }
 
 /** With 24 apps starting at once, the first window was there within 2 s. */
@@ -110,6 +112,8 @@ export function desktopHandlers(
       answerWithin(limitMs, diskIsSlow, () =>
         followedLinks(store, followed, workspace),
       ),
+    "menu.show": async ({ page, commands }) =>
+      windows.setCommands(page, commands),
   };
   return {
     handlers,

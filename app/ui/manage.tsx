@@ -16,81 +16,142 @@ import {
   useState,
 } from "react";
 import type { Host, Repository, Workspace } from "../host/contract.ts";
-import { IconButton } from "./icon-button.tsx";
+import {
+  CommandButton,
+  useCommand,
+  WindowCommands,
+} from "./command-button.tsx";
+import { manageCommands } from "./commands.ts";
 import { restoreLostFocus, useRestoreLostFocusAfter } from "./lost-focus.ts";
+import { Palette } from "./palette.tsx";
+import { useCommands } from "./use-commands.ts";
 import { folderCount, Problems, useWorkspaces } from "./workspaces.tsx";
-
-type Ask = ReturnType<typeof useWorkspaces>["ask"];
 
 /** Names workspaces, and links folders into them. */
 export function ManageWorkspaces({ host }: { host: Host }) {
-  const { listed, found, open, problems, busy, ask, retry } =
-    useWorkspaces(host);
+  const managed = useManaged(host);
+  const { found, named, busy, commands, choose } = managed;
+  const page = useRef<HTMLElement>(null);
+  useCommands(host, "manage", commands);
+  return (
+    <WindowCommands value={commands}>
+      <div className="manage" aria-busy={busy}>
+        <nav className="manage-list">
+          <WorkspaceList workspaces={found} shown={named} onChoose={choose} />
+          {named && <NewWorkspace />}
+        </nav>
+        <main ref={page} className="manage-page" tabIndex={-1}>
+          <Problems problems={managed.problems} onRetry={managed.retry} />
+          {named && (
+            <WorkspaceDetails key={named.id} workspace={named} {...managed} />
+          )}
+          {managed.listed && !named && (
+            <>
+              <h1>New workspace</h1>
+              <NameForm
+                label="Name the workspace"
+                submit="Create workspace"
+                onSubmit={managed.create}
+                onCancel={managed.stopNaming}
+              />
+            </>
+          )}
+        </main>
+        {managed.showsAll && (
+          <Palette
+            commands={commands}
+            onClose={managed.hideAll}
+            focusAfterwards={[page]}
+          />
+        )}
+      </div>
+    </WindowCommands>
+  );
+}
+
+/** The workspaces, which of them is shown, and what can be done with it. */
+function useManaged(host: Host) {
+  const known = useWorkspaces(host);
+  const { found, open, ask } = known;
   const [chosen, setChosen] = useState<string>();
   const [naming, setNaming] = useState(false);
+  const [renamed, setRenamed] = useState<string>();
+  const [showsAll, setShowsAll] = useState(false);
+  const removal = useRef<HTMLDialogElement>(null);
   const { folder, forgetFolder } = useFolderInAddress();
 
-  const holder = found.find(({ repositories }) =>
-    repositories.some(({ id }) => id === folder),
-  );
-  const byId = (wanted: string | undefined) =>
-    found.find(({ id }) => id === wanted);
-  const workspace = holder ?? byId(chosen) ?? byId(open) ?? found[0];
+  const holder = holderOf(folder, found);
+  const workspace =
+    holder ?? withId(found, chosen) ?? withId(found, open) ?? found[0];
   const named = naming && !holder ? undefined : workspace;
+  const isRenaming = named !== undefined && named.id === renamed;
 
   function choose(id: string) {
     setChosen(id);
     setNaming(false);
+    setRenamed(undefined);
   }
 
-  async function create(name: string) {
-    const created = await ask("workspace.create", { name });
-    if (created?.ok) choose(created.value.id);
-  }
+  const commands = manageCommands({
+    workspace: named,
+    isRenaming,
+    onShowCommands: () => setShowsAll(!showsAll),
+    onNew() {
+      setRenamed(undefined);
+      setNaming(true);
+    },
+    onRename: () => setRenamed(named?.id),
+    onRemove: () => removal.current?.showModal(),
+    ...requestsOf(known),
+  });
 
+  return {
+    ...known,
+    commands,
+    named,
+    choose,
+    create: (name: string) =>
+      ask("workspace.create", { name }).then(
+        (created) => created?.ok && choose(created.value.id),
+      ),
+    stopNaming: workspace && (() => setNaming(false)),
+    isRenaming,
+    stopRenaming: () => setRenamed(undefined),
+    removal,
+    folder,
+    showFolder(id: string) {
+      choose(id);
+      forgetFolder();
+    },
+    showsAll,
+    hideAll: () => setShowsAll(false),
+  };
+}
+
+const withId = (found: Workspace[], wanted: string | null | undefined) =>
+  found.find(({ id }) => id === wanted);
+
+const holderOf = (folder: string, found: Workspace[]) =>
+  found.find(({ repositories }) =>
+    repositories.some(({ id }) => id === folder),
+  );
+
+const requestsOf = ({ ask }: ReturnType<typeof useWorkspaces>) => ({
+  onLink: (workspace: string) => ask("workspace.link", { workspace }),
+  onOpen: (workspace: string) => ask("workspace.open", { workspace }),
+  onLocate: (repository: string) => ask("workspace.locate", { repository }),
+  onUnlink: (repository: string) => ask("workspace.unlink", { repository }),
+});
+
+type Managed = ReturnType<typeof useManaged>;
+
+function NewWorkspace() {
+  const { title, run } = useCommand("workspace.new");
   return (
-    <div className="manage" aria-busy={busy}>
-      <nav className="manage-list">
-        <WorkspaceList workspaces={found} shown={named} onChoose={choose} />
-        {named && (
-          <button
-            type="button"
-            className="new-workspace"
-            onClick={() => setNaming(true)}
-          >
-            <Plus size={16} />
-            New workspace
-          </button>
-        )}
-      </nav>
-      <main className="manage-page">
-        <Problems problems={problems} onRetry={retry} />
-        {named && (
-          <WorkspaceDetails
-            key={named.id}
-            workspace={named}
-            busy={busy}
-            folder={folder}
-            onFolderFocused={() => {
-              choose(named.id);
-              forgetFolder();
-            }}
-            ask={ask}
-          />
-        )}
-        {listed && !named && (
-          <>
-            <h1>New workspace</h1>
-            <NameForm
-              label="Name the workspace"
-              submit="Create workspace"
-              onSubmit={create}
-              onCancel={workspace && (() => setNaming(false))}
-            />
-          </>
-        )}
-      </main>
-    </div>
+    <button type="button" className="new-workspace" onClick={run}>
+      <Plus size={16} />
+      {title}
+    </button>
   );
 }
 
@@ -159,26 +220,21 @@ function WorkspaceEntry(props: {
   );
 }
 
-function WorkspaceDetails(props: {
-  workspace: Workspace;
-  busy: boolean;
-  folder: string;
-  onFolderFocused: () => void;
-  ask: Ask;
-}) {
-  const { workspace, ask } = props;
-  const { id, repositories } = workspace;
+type Details = Managed & { workspace: Workspace };
+
+function WorkspaceDetails(props: Details) {
+  const { repositories } = props.workspace;
+  const link = useCommand("folder.link");
+  const open = useCommand("workspace.open");
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => restoreLostFocus(heading), []);
   useRestoreLostFocusAfter(props.busy, heading);
   return (
     <>
       <WorkspaceHeader
-        workspace={workspace}
-        busy={props.busy}
         folderWanted={repositories.some(({ id }) => id === props.folder)}
         headingRef={heading}
-        ask={ask}
+        {...props}
       />
       <p className="hint">
         Your folders stay where they are. Nothing is written to them here.
@@ -189,8 +245,7 @@ function WorkspaceDetails(props: {
             key={repository.id}
             repository={repository}
             isWanted={repository.id === props.folder}
-            onFocused={props.onFolderFocused}
-            ask={ask}
+            onFocused={() => props.showFolder(props.workspace.id)}
           />
         ))}
       </ul>
@@ -204,7 +259,7 @@ function WorkspaceDetails(props: {
           type="button"
           className="folder-button"
           aria-label="Choose a folder to link"
-          onClick={() => ask("workspace.link", { workspace: id })}
+          onClick={link.run}
         >
           Choose…
         </button>
@@ -212,7 +267,7 @@ function WorkspaceDetails(props: {
       <button
         type="button"
         className="primary open-workspace"
-        onClick={() => ask("workspace.open", { workspace: id })}
+        onClick={open.run}
       >
         Open workspace
       </button>
@@ -220,38 +275,36 @@ function WorkspaceDetails(props: {
   );
 }
 
-function WorkspaceHeader(props: {
-  workspace: Workspace;
-  busy: boolean;
-  folderWanted: boolean;
-  headingRef: RefObject<HTMLHeadingElement | null>;
-  ask: Ask;
-}) {
-  const { workspace, folderWanted, ask } = props;
-  const [renaming, setRenaming] = useState(false);
+function WorkspaceHeader(
+  props: Details & {
+    folderWanted: boolean;
+    headingRef: RefObject<HTMLHeadingElement | null>;
+  },
+) {
+  const { workspace, isRenaming, stopRenaming, folderWanted, ask, removal } =
+    props;
   const renameButton = useRef<HTMLButtonElement>(null);
-  const removal = useRef<HTMLDialogElement>(null);
-  useRestoreLostFocusAfter(renaming, renameButton);
+  useRestoreLostFocusAfter(isRenaming, renameButton);
   // Nothing outside an open dialog takes the focus, so it closes before the
   // folder's effect gives the folder the focus.
   useLayoutEffect(() => {
     if (folderWanted) removal.current?.close();
-  }, [folderWanted]);
+  }, [folderWanted, removal]);
 
   async function rename(name: string) {
     const params = { workspace: workspace.id, name };
     const renamed = await ask("workspace.rename", params);
-    if (renamed?.ok) setRenaming(false);
+    if (renamed?.ok) stopRenaming();
   }
 
-  if (renaming) {
+  if (isRenaming) {
     return (
       <NameForm
         label="Rename the workspace"
         name={workspace.name}
         submit="Save"
         onSubmit={rename}
-        onCancel={() => setRenaming(false)}
+        onCancel={stopRenaming}
       />
     );
   }
@@ -260,19 +313,12 @@ function WorkspaceHeader(props: {
       <h1 ref={props.headingRef} tabIndex={-1}>
         {workspace.name}
       </h1>
-      <IconButton
-        ref={renameButton}
-        label="Rename"
-        onClick={() => setRenaming(true)}
-      >
+      <CommandButton ref={renameButton} id="workspace.rename" label="Rename">
         <Pencil size={18} />
-      </IconButton>
-      <IconButton
-        label="Remove workspace"
-        onClick={() => removal.current?.showModal()}
-      >
+      </CommandButton>
+      <CommandButton id="workspace.remove" label="Remove workspace">
         <Trash size={18} />
-      </IconButton>
+      </CommandButton>
       <ConfirmRemoval
         dialogRef={removal}
         name={workspace.name}
@@ -322,9 +368,8 @@ function Folder(props: {
   repository: Repository;
   isWanted: boolean;
   onFocused: () => void;
-  ask: Ask;
 }) {
-  const { isWanted, onFocused, ask } = props;
+  const { isWanted, onFocused } = props;
   const { id, name, path, state } = props.repository;
   const isMissing = state === "missing";
   const row = useRef<HTMLLIElement>(null);
@@ -347,23 +392,25 @@ function Folder(props: {
           {isMissing && " can't be found"}
         </code>
       </div>
-      {isMissing && (
-        <button
-          type="button"
-          className="folder-button"
-          aria-label={`Locate ${name}`}
-          onClick={() => ask("workspace.locate", { repository: id })}
-        >
-          Locate…
-        </button>
-      )}
-      <IconButton
-        label={`Unlink ${name}`}
-        onClick={() => ask("workspace.unlink", { repository: id })}
-      >
+      {isMissing && <LocateButton id={id} name={name} />}
+      <CommandButton id={`folder.unlink:${id}`} label={`Unlink ${name}`}>
         <LinkBroken size={18} />
-      </IconButton>
+      </CommandButton>
     </li>
+  );
+}
+
+function LocateButton({ id, name }: Pick<Repository, "id" | "name">) {
+  const { run } = useCommand(`folder.locate:${id}`);
+  return (
+    <button
+      type="button"
+      className="folder-button"
+      aria-label={`Locate ${name}`}
+      onClick={run}
+    >
+      Locate…
+    </button>
   );
 }
 

@@ -12,6 +12,7 @@ import type {
 
 /** What the page asks for without a press. */
 const UNPRESSED: RequestName[] = [
+  "menu.show",
   "workspace.list",
   "links.list",
   "servers.keep",
@@ -82,6 +83,7 @@ export const recorded: Answers = {
   "workspace.open": () => ({ ok: true, value: undefined }),
   "workspace.switch": () => ({ ok: true, value: undefined }),
   "workspace.manage": () => ({ ok: true, value: undefined }),
+  "menu.show": () => ({ ok: true, value: undefined }),
   "workspace.link": () => ({ ok: true, value: shared }),
   "workspace.unlink": () => ({ ok: true, value: undefined }),
   "workspace.locate": () => ({

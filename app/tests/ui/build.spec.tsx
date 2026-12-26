@@ -347,6 +347,8 @@ describe("a build that runs", () => {
     const canceling = button("Canceling the build of shared");
     await expect.element(canceling).toHaveLength(2);
     for (const each of canceling.all()) await each.click({ force: true });
+    // As from a menu that isn't up to date yet.
+    host.tell("command.run", { page: "main", id: `build.cancel:${shared.id}` });
     expect(cancels(host)).toEqual([["build.cancel", { path: shared.path }]]);
     await expect.element(news).toHaveTextContent("");
     tell(host, { kind: "canceled" });

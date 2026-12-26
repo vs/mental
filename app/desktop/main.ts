@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session } from "electron";
 import { Failure } from "./failure.ts";
 import { reportAllAsChanged } from "./files/watch.ts";
 import { desktopHandlers } from "./handlers.ts";
@@ -8,7 +8,7 @@ import { startShell } from "./shell.ts";
 import { AppWindows } from "./windows.ts";
 import { WorkspaceStore } from "./workspaces.ts";
 
-const windows = new AppWindows({ app, BrowserWindow, dialog });
+const windows = new AppWindows({ app, BrowserWindow, Menu, dialog });
 const { handlers, showFirst, stop } = desktopHandlers(
   new WorkspaceStore(app.getPath("userData")),
   windows,

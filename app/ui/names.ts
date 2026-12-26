@@ -1,5 +1,5 @@
-import { type EditorState, type Extension, Prec } from "@codemirror/state";
-import { EditorView, keymap, type Rect } from "@codemirror/view";
+import type { EditorState, Extension } from "@codemirror/state";
+import { EditorView, type Rect } from "@codemirror/view";
 import type { Place } from "../host/contract.ts";
 
 /** A name in the text, and where it starts: lines and columns from 0. */
@@ -38,51 +38,43 @@ export function nameAt(
 
 /** What a name in the text can be asked for. */
 export interface NameActions {
-  /** Where it is declared: for a ⌘-click on a name, and for F12. */
+  /** Where it is declared: for a ⌘-click on a name, or asked at the cursor. */
   onJump: (name: Name | undefined, corner: Corner) => void;
-  /** Where it is used: for Shift-F12. */
+  /** Where it is used, asked at the cursor. */
   onUsages: (name: Name | undefined) => void;
 }
 
-/** The keys also tell when no name is at the cursor. */
-export function askFromNames(actions: () => NameActions): Extension {
-  const atCursor = (view: EditorView) => {
-    const { head } = view.state.selection.main;
-    return { name: nameAt(view.state, head, 0), head };
+/** Also tells when no name is at the cursor. The source takes the focus. */
+export function askAtCursor(view: EditorView, actions: () => NameActions) {
+  const nameAtCursor = () => {
+    view.focus();
+    return nameAt(view.state, view.state.selection.main.head, 0);
   };
-  return [
-    EditorView.domEventHandlers({
-      // Keeps the editor from selecting, which counts as the user's own move.
-      mousedown: ({ metaKey }, view) => {
-        if (metaKey) view.focus();
-        return metaKey;
-      },
-      click: ({ metaKey, x, y }, view) => {
-        const at = metaKey && view.posAndSideAtCoords({ x, y });
-        const name = at && nameAt(view.state, at.pos, at.assoc);
-        if (!name || isBeyond(view, at, x)) return;
-        view.dispatch({ selection: { anchor: at.pos } });
-        actions().onJump(name, cornerOf(view, at.pos));
-      },
-    }),
-    Prec.high(
-      keymap.of([
-        {
-          key: "F12",
-          run: (view) => {
-            const { name, head } = atCursor(view);
-            actions().onJump(name, cornerOf(view, head));
-            return true;
-          },
-          shift: (view) => {
-            actions().onUsages(atCursor(view).name);
-            return true;
-          },
-        },
-      ]),
-    ),
-  ];
+  return {
+    jump(): void {
+      const name = nameAtCursor();
+      const { head } = view.state.selection.main;
+      actions().onJump(name, cornerOf(view, head));
+    },
+    findUsages: () => actions().onUsages(nameAtCursor()),
+  };
 }
+
+export const jumpOnPress = (actions: () => NameActions): Extension =>
+  EditorView.domEventHandlers({
+    // Keeps the editor from selecting, which counts as the user's own move.
+    mousedown: ({ metaKey }, view) => {
+      if (metaKey) view.focus();
+      return metaKey;
+    },
+    click: ({ metaKey, x, y }, view) => {
+      const at = metaKey && view.posAndSideAtCoords({ x, y });
+      const name = at && nameAt(view.state, at.pos, at.assoc);
+      if (!name || isBeyond(view, at, x)) return;
+      view.dispatch({ selection: { anchor: at.pos } });
+      actions().onJump(name, cornerOf(view, at.pos));
+    },
+  });
 
 /** Beyond the end of a line, its last position is the nearest one. */
 function isBeyond(view: EditorView, { pos, assoc }: At, x: number): boolean {

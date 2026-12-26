@@ -622,6 +622,7 @@ test("⌘I that is held asks once", async () => {
     source.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "i",
+        keyCode: 73,
         metaKey: true,
         bubbles: true,
         cancelable: true,

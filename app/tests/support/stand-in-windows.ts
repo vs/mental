@@ -10,6 +10,7 @@ export function standInWindows(given: Partial<Windows> = {}): Windows {
     show: async () => {},
     isOpen: () => false,
     close: () => {},
+    setCommands: () => {},
     ...given,
   };
 }

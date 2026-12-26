@@ -4,7 +4,6 @@ import {
   EditorView,
   hasHoverTooltips,
   hoverTooltip,
-  keymap,
   showTooltip,
   type Tooltip,
   type TooltipView,
@@ -63,14 +62,12 @@ interface Pointer {
 
 /**
  * Shows the signature of the name that the pointer rests on, or says nothing.
- * ⌘I shows that of the name at the cursor, or says why there is none.
+ * Asked at the cursor, it says why there is none.
  */
-export function signatures(actions: () => SignatureActions): Extension {
+export function signatures(actions: () => SignatureActions) {
   const pointer: Pointer = { isOver: false };
-  /** Where ⌘I scrolled to, until the view tells of it. */
+  /** Where the question at the cursor scrolled to, until the view tells of it. */
   let ownScroll: number | undefined;
-  /** The key that is down was told of before. */
-  let isHeld = false;
 
   /** Says whether there was anything to put away. */
   function putAway(view: EditorView): boolean {
@@ -89,17 +86,15 @@ export function signatures(actions: () => SignatureActions): Extension {
     if (!isOwn) putAway(view);
   }
 
-  function run(view: EditorView): boolean {
-    if (isHeld) return true;
+  function showAtCursor(view: EditorView): void {
+    view.focus();
     askAtCursor(view, actions());
     ownScroll = view.scrollDOM.scrollTop;
-    return true;
   }
 
-  return [
+  const shown: Extension = [
     askedByKey,
     signatureUnder(pointer, actions),
-    keymap.of([{ key: "Meta-i", run }]),
     tooltips({
       tooltipSpace: ({ scrollDOM }) => scrollDOM.getBoundingClientRect(),
     }),
@@ -108,11 +103,9 @@ export function signatures(actions: () => SignatureActions): Extension {
       mousemove() {
         pointer.isOver = false;
       },
-      keydown({ repeat }) {
-        isHeld = repeat;
-      },
     }),
   ];
+  return { shown, showAtCursor };
 }
 
 function signatureUnder(

@@ -358,6 +358,20 @@ test("a refused restart stays until it is made, whatever else is asked", async (
   await expect.element(button("Python failed in shared")).toHaveFocus();
 });
 
+test("a restart from the palette that is refused opens the problems again", async () => {
+  const { host } = await showServers(both, {
+    "servers.restart": () => refused("The disk is slow."),
+  });
+  tell(host, status(python, "failed", crashed));
+  await button("Python failed in shared").click();
+  await expect.element(problems).not.toBeInTheDocument();
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}p{/Shift}{/ControlOrMeta}");
+  await userEvent.keyboard("restart python{Enter}");
+  await expect.element(problems.getByText("The disk is slow.")).toBeVisible();
+  await button("Python failed in shared").click();
+  await expect.element(problems).not.toBeInTheDocument();
+});
+
 /** Shows the files, where each list of servers is answered by the test. */
 async function answerKeeps() {
   const kept: { servers: Server[]; answer: (reply: Reply<void>) => void }[] =

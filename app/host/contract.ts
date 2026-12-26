@@ -245,6 +245,16 @@ const model = z.discriminatedUnion("state", [
   }),
 ]);
 
+const pageName = z.enum(["main", "manage"]);
+
+const menuCommand = z.strictObject({
+  id: z.string(),
+  title: z.string(),
+  /** As Electron writes an accelerator. */
+  keys: z.string().nullable(),
+  isEnabled: z.boolean(),
+});
+
 /** What the page can ask the desktop part for. */
 export const requests = {
   /**
@@ -288,6 +298,11 @@ export const requests = {
   /** Opens Manage Workspaces, at a linked folder if one is given. */
   "workspace.manage": {
     params: z.strictObject({ repository: z.uuid().optional() }),
+    result: z.void(),
+  },
+  /** What the application menu offers while the page's window is in front. */
+  "menu.show": {
+    params: z.strictObject({ page: pageName, commands: z.array(menuCommand) }),
     result: z.void(),
   },
   /** The user picks the folder; `null` when they cancel. */
@@ -449,6 +464,8 @@ export const requests = {
 
 /** What the desktop part tells the page without being asked. */
 export const events = {
+  /** An item of the application menu was chosen: this page runs its command. */
+  "command.run": z.strictObject({ page: pageName, id: z.string() }),
   /**
    * The workspaces are no longer what was listed: list them again. The
    * repositories it names are no longer followed: those unlinked are gone, and
@@ -522,6 +539,9 @@ export const events = {
   /** How a model is now. It can be as it was told before. */
   "model.changed": model,
 } satisfies Record<string, z.ZodType>;
+
+export type PageName = z.infer<typeof pageName>;
+export type MenuCommand = z.infer<typeof menuCommand>;
 
 export type HostError = z.infer<typeof hostError>;
 export type Repository = z.infer<typeof repository>;

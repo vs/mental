@@ -16,7 +16,6 @@ import {
 } from "react";
 import type {
   Host,
-  Language,
   Params,
   Place,
   Reply,
@@ -25,18 +24,15 @@ import type {
   Workspace,
 } from "../host/contract.ts";
 import { brokenOff } from "./answers.ts";
+import { useCommandOf } from "./command-button.tsx";
 import { languageOf } from "./highlight.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Problem } from "./problem.tsx";
 import { type Refusal, useRefusal } from "./refusal.ts";
 import type { OpenFile } from "./state/tabs.ts";
+import { LANGUAGE_NAMES } from "./wording.ts";
 
 type Server = Params<"servers.restart">;
-
-const LANGUAGE_NAMES: Record<Language, string> = {
-  python: "Python",
-  rust: "Rust",
-};
 
 export type KnownServers = ReturnType<typeof useServers>;
 
@@ -48,6 +44,7 @@ export function useServers(
 ) {
   const [statuses, setStatuses] = useState<ServerStatus[]>([]);
   const { refusal, ask } = useRefusal();
+  const actions = useServerActions(host, statuses);
   const repositories = workspace?.repositories;
   const needed = JSON.stringify(neededServers(files, repositories ?? []));
   const keep = (servers: Server[]) =>
@@ -80,9 +77,37 @@ export function useServers(
   return {
     host,
     statuses,
+    ...actions,
     isReadyFor: (file: OpenFile) => statusOf(file)?.state === "ready",
     signatureOf,
     refusal: refusal && { ...refusal, again },
+  };
+}
+
+const isSame = (one: Server, other: Server) =>
+  one.repository === other.repository && one.language === other.language;
+
+/** What the user can do about a server with a problem. */
+function useServerActions(host: Host, statuses: ServerStatus[]) {
+  const { refusal, ask } = useRefusal();
+  const [about, setAbout] = useState<Server>();
+  const isTroubled = statuses.some(
+    (status) => about && status.problem && isSame(status, about),
+  );
+  // Otherwise the refusal would come back with the next problem.
+  if (about && !isTroubled) setAbout(undefined);
+
+  return {
+    restart(server: Server): void {
+      setAbout(server);
+      ask(() => host.request("servers.restart", server));
+    },
+    pick(server: Server): void {
+      setAbout(server);
+      ask(() => host.request("servers.pick", {}));
+    },
+    refusalOf: (server: Server) =>
+      about && isSame(about, server) ? refusal : undefined,
   };
 }
 
@@ -172,8 +197,14 @@ function Problems(props: {
   focusAfterLast: RefObject<HTMLElement | null>[];
 }) {
   const { troubled, servers, focusAfterLast } = props;
-  const { host, refusal } = servers;
+  const { refusal } = servers;
   const [isOpen, setIsOpen] = useState(true);
+  const isRefused = troubled.some(({ status }) => servers.refusalOf(status));
+  const [wasRefused, setWasRefused] = useState(isRefused);
+  if (isRefused !== wasRefused) {
+    setWasRefused(isRefused);
+    if (isRefused) setIsOpen(true);
+  }
   const toggle = useRef<HTMLButtonElement>(null);
   useRestoreLostFocusAfter(refusal !== undefined, toggle);
   useRestoreLostFocusAfter(true, ...focusAfterLast);
@@ -189,7 +220,7 @@ function Problems(props: {
             <TroubledServer
               key={`${each.status.repository} ${each.language}`}
               troubled={each}
-              host={host}
+              refusal={servers.refusalOf(each.status)}
               toggle={toggle}
             />
           ))}
@@ -223,11 +254,10 @@ function titleOf(troubled: Shown[]): string {
 
 function TroubledServer(props: {
   troubled: Shown;
-  host: Host;
+  refusal: Refusal | undefined;
   toggle: RefObject<HTMLElement | null>;
 }) {
-  const { troubled, host, toggle } = props;
-  const { refusal, ask } = useRefusal();
+  const { troubled, refusal, toggle } = props;
   const { repository, language, problem } = troubled.status;
   // Only servers with a problem are shown here.
   const { message, command, said, asksProgram } = problem as NonNullable<
@@ -235,15 +265,11 @@ function TroubledServer(props: {
   >;
   useRestoreLostFocusAfter(true, toggle);
   useRestoreLostFocusAfter(refusal !== undefined, toggle);
-  const restart = {
-    label: "Restart",
-    onClick: () =>
-      ask(() => host.request("servers.restart", { repository, language })),
-  };
-  const pick = {
-    label: "Pick another program…",
-    onClick: () => ask(() => host.request("servers.pick", {})),
-  };
+  const commandOf = useCommandOf();
+  const button = (label: string, action: string) => ({
+    label,
+    onClick: commandOf(`${action}:${repository}:${language}`).run,
+  });
   const title = useId();
   return (
     <article aria-labelledby={title}>
@@ -254,7 +280,12 @@ function TroubledServer(props: {
         message={message}
         command={command}
         said={said}
-        buttons={asksProgram ? [restart, pick] : [restart]}
+        buttons={[
+          button("Restart", "server.restart"),
+          ...(asksProgram
+            ? [button("Pick another program…", "server.pick")]
+            : []),
+        ]}
       />
       {refusal && <Refused {...refusal} />}
     </article>

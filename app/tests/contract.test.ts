@@ -81,6 +81,7 @@ test("both hosts keep the contract", async () => {
     await ask("workspace.switch", { workspace: workspace.id });
     await ask("workspace.list", {});
     await ask("workspace.manage", { repository });
+    await ask("menu.show", { page: "main", commands: [] });
     const located = await ask("workspace.locate", { repository });
     const [path] = await ask("files.list", { repository });
     const file = await ask("files.read", { repository, path: String(path) });

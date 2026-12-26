@@ -25,9 +25,10 @@ import type {
   Workspace,
 } from "../host/contract.ts";
 import { brokenOff } from "./answers.ts";
+import { CommandButton } from "./command-button.tsx";
+import { buildCommand, canBuild } from "./commands.ts";
 import { IconButton } from "./icon-button.tsx";
 import { ModelMark, ModelPiece, useModels } from "./models.tsx";
-import { shortcutText, useShortcut } from "./shortcuts.ts";
 import { counted } from "./wording.ts";
 
 /** How the newest build of a repository is, as far as the page knows. */
@@ -196,13 +197,9 @@ function firstToShow(
   return built.find(({ id }) => id === inFront) ?? built[0];
 }
 
-const canBuild = ({ languages }: Repository) => languages.includes("python");
-
 /** In the strip at the left of the window. */
 export function BuildActions({ builds }: { builds: KnownBuilds }) {
   const { chosen, news } = builds;
-  const toggle = () => builds.toggle?.();
-  useShortcut("J", toggle);
   return (
     <>
       <BuildButton
@@ -216,14 +213,9 @@ export function BuildActions({ builds }: { builds: KnownBuilds }) {
       >
         {(Icon) => <Icon size={18} />}
       </BuildButton>
-      <IconButton
-        label="Problems"
-        shortcut={shortcutText("J")}
-        disabled={!builds.toggle}
-        onClick={toggle}
-      >
+      <CommandButton id="problems.toggle" label="Problems">
         <ListChecks size={18} />
-      </IconButton>
+      </CommandButton>
       <div role="status" aria-label="Model builds" className="only-spoken">
         {news}
       </div>
@@ -238,17 +230,14 @@ export function RepositoryBuild(props: {
 }) {
   const { repository, builds } = props;
   if (!canBuild(repository)) return null;
-  const { name } = repository;
+  const { id, name } = repository;
   const result = resultOf(builds.stateOf(repository), name);
   return (
     <>
       {result && (
-        <IconButton
-          label={result.label}
-          onClick={() => builds.show(repository)}
-        >
+        <CommandButton id={`build.show:${id}`} label={result.label}>
           {result.icon}
-        </IconButton>
+        </CommandButton>
       )}
       <ModelMark model={modelOf(builds, repository)} />
       <BuildButton label={`Build the model of ${name}`} {...props}>
@@ -281,32 +270,27 @@ function BuildButton(props: {
       </IconButton>
     );
   }
-  const { build, isBusy, isCanceling } = builds.stateOf(repository);
-  const { name } = repository;
-  if (!isBusy) {
-    return (
-      <IconButton
-        label={label}
-        onClick={onFirstClick(() => builds.start(repository))}
-      >
-        {children(Hammer)}
-      </IconButton>
-    );
-  }
-  // The build before it is still there until this one has started.
-  const isStarting = build?.end !== null;
-  const cancels = isCanceling
-    ? `Canceling the build of ${name}`
-    : `Cancel the build of ${name}`;
+  const state = builds.stateOf(repository);
+  const command = buildCommand(builds, repository);
   return (
     <IconButton
-      label={isStarting ? `Building the model of ${name}` : cancels}
-      disabled={isStarting || isCanceling}
-      onClick={onFirstClick(() => builds.cancel(repository))}
+      label={state.isBusy ? busyLabel(state, repository.name) : label}
+      disabled={!command.isEnabled}
+      onClick={onFirstClick(command.run)}
     >
-      {children(isStarting ? Hammer : Square)}
+      {children(state.isBusy && !isStarting(state) ? Square : Hammer)}
     </IconButton>
   );
+}
+
+/** The build before it is still there until this one has started. */
+const isStarting = ({ build }: BuildState) => build?.end !== null;
+
+function busyLabel(state: BuildState, name: string): string {
+  if (isStarting(state)) return `Building the model of ${name}`;
+  return state.isCanceling
+    ? `Canceling the build of ${name}`
+    : `Cancel the build of ${name}`;
 }
 
 /** None while it is being built. */
