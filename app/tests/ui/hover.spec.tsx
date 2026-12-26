@@ -87,10 +87,11 @@ test("a signature shows once the pointer rests for 300 ms", async () => {
   await expect.element(tip).toHaveTextContent("line_5: int");
   expect(hovers(host)).toEqual([questionAtLine5]);
   const name = line(5).element().getBoundingClientRect();
-  const box = tip.element().getBoundingClientRect();
-  expect(
-    Math.min(Math.abs(box.top - name.bottom), Math.abs(box.bottom - name.top)),
-  ).toBeLessThan(12);
+  const distance = () => {
+    const { top, bottom } = tip.element().getBoundingClientRect();
+    return Math.min(Math.abs(top - name.bottom), Math.abs(bottom - name.top));
+  };
+  await expect.poll(distance).toBeLessThan(12);
 });
 
 /** Playwright can take longer than a rest for each move of the real pointer. */
@@ -219,7 +220,7 @@ test("a signature leaves the tabs and what is above the source in sight", async 
   for (const at of [1, 2]) {
     await rest(at);
     await expect.element(tip).toHaveTextContent(`line_${at}: int`);
-    expectInSource(tip.element());
+    await expectTipInSource();
     expect(tip.element().getBoundingClientRect().top).toBeGreaterThan(
       middleOf(line(at).element()).y,
     );
@@ -236,7 +237,7 @@ function pressCopy(key = "c") {
 test("the text of a signature can be selected and copied", async () => {
   await showNames({ 5: signature("line_5: int") });
   await rest(5);
-  await expect.element(tip).toBeVisible();
+  await expectTipInSource();
   const { x, y } = middleOf(tip.element());
   const drag = (type: string, at: number) =>
     cdp().send("Input.dispatchMouseEvent", {
@@ -278,7 +279,7 @@ test.each([
     for (const at of [2, 9]) {
       await rest(at);
       await expect.element(tip).toBeVisible();
-      expectInSource(tip.element());
+      await expectTipInSource();
       const text = tip.element();
       expect(text.scrollWidth).toBe(text.clientWidth);
       expect(text.scrollHeight).toBeGreaterThan(text.clientHeight);
@@ -297,13 +298,16 @@ test.each([
   },
 );
 
-function expectInSource(element: Element) {
-  const box = element.getBoundingClientRect();
+/** CodeMirror adds a tooltip out of sight and places it in the next frame. */
+async function expectTipInSource() {
   const around = scroller().getBoundingClientRect();
-  expect(box.left).toBeGreaterThanOrEqual(around.left);
-  expect(box.top).toBeGreaterThanOrEqual(around.top);
-  expect(box.right).toBeLessThanOrEqual(around.right);
-  expect(box.bottom).toBeLessThanOrEqual(around.bottom);
+  await vi.waitFor(() => {
+    const box = tip.element().getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(around.left);
+    expect(box.top).toBeGreaterThanOrEqual(around.top);
+    expect(box.right).toBeLessThanOrEqual(around.right);
+    expect(box.bottom).toBeLessThanOrEqual(around.bottom);
+  });
 }
 
 function middleOf(element: Element) {
@@ -411,7 +415,7 @@ test("⌘I shows the signature of the name at the cursor, and reads it out", asy
   await expect.element(tip).toHaveTextContent("line_5: int");
   expect(hovers(host)).toEqual([questionAtLine5]);
   expect(said).toEqual(["line_5: int"]);
-  expectInSource(tip.element());
+  await expectTipInSource();
   await userEvent.keyboard("{Escape}");
   await expect.element(tip).not.toBeInTheDocument();
   await expect.element(page.getByRole("textbox")).toHaveFocus();
@@ -425,7 +429,7 @@ test("⌘I shows it also when the cursor is out of sight", async () => {
   await expect.element(line(5)).toBeInViewport();
   await pause(200);
   await expect.element(tip).toHaveTextContent("line_5: int");
-  expectInSource(tip.element());
+  await expectTipInSource();
   scroller().scrollBy({ top: 21 });
   await expect.element(tip).not.toBeInTheDocument();
 });
@@ -547,7 +551,7 @@ test.each(["light", "dark"])(
     await showNames({});
     await putCursor(5);
     await askByKey();
-    await expect.element(tip).toBeVisible();
+    await expectTipInSource();
     const words = "No signature found for line_5.";
     const shown = textsInSight().find(({ text }) => text === words);
     expect(shown?.contrast).toBeGreaterThanOrEqual(4.5);
@@ -559,7 +563,7 @@ test("the arrow keys scroll a long signature asked for by key", async () => {
   await showNames({ 5: signature(long) });
   await putCursor(5);
   await askByKey();
-  await expect.element(tip).toBeVisible();
+  await expectTipInSource();
   const box = tip.element();
   await userEvent.keyboard("{ArrowDown}{ArrowDown}");
   const reached = box.scrollTop;
