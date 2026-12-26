@@ -3,6 +3,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Repository } from "../../host/contract.ts";
 import { Failure, isMissing } from "../failure.ts";
+import { startLimit } from "../limit.ts";
 import { type RunResult, run, userPath } from "../programs.ts";
 
 /** Left out of a folder that Git doesn't manage, whose rules are unknown. */
@@ -41,30 +42,26 @@ export async function listFiles(
   signal?: AbortSignal,
 ): Promise<string[]> {
   const env = await gitEnvironment();
-  const listing = { env, timeLeft: countDown(path, limitMs, signal) };
-  let files = await listWithGit(path, listing);
-  if (files.length === 0 && !(await look(join(path, ".git")))) {
-    // A repository around the folder can ignore all of it.
-    files = await walk(path, listing);
-  }
-  return [...new Set(files.map((file) => file.normalize("NFC")))].sort();
-}
-
-function countDown(
-  folder: string,
-  limitMs: number,
-  signal?: AbortSignal,
-): () => number {
-  const end = performance.now() + limitMs;
-  return () => {
+  const limit = startLimit(limitMs);
+  const timeLeft = () => {
     signal?.throwIfAborted();
-    const left = end - performance.now();
-    if (left > 0) return left;
+    if (limit.left() > 0) return limit.left();
     throw new Failure({
       category: "unavailable",
-      message: `Listing the files of ${folder} took longer than ${limitMs / 1000} s, so the app ended it. Try again; if it happens again, run git status there in a terminal to see why, or link a smaller folder.`,
+      message: `Listing the files of ${path} took longer than ${limitMs / 1000} s, so the app ended it. Try again; if it happens again, run git status there in a terminal to see why, or link a smaller folder.`,
     });
   };
+  try {
+    const listing = { env, timeLeft };
+    let files = await listWithGit(path, listing);
+    if (files.length === 0 && !(await look(join(path, ".git")))) {
+      // A repository around the folder can ignore all of it.
+      files = await walk(path, listing);
+    }
+    return [...new Set(files.map((file) => file.normalize("NFC")))].sort();
+  } finally {
+    limit.stop();
+  }
 }
 
 async function listWithGit(
@@ -127,8 +124,8 @@ async function runGit(
     "--exclude-standard",
     "-z",
   ];
-  // A timer may fire a millisecond early.
-  const timeoutMs = Math.ceil(timeLeft()) + 2;
+  // The list's own limit ends first, whose message says more.
+  const timeoutMs = timeLeft() + 2;
   try {
     return await run("git", args, { cwd: folder, timeoutMs, env });
   } catch (error) {

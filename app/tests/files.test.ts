@@ -27,6 +27,7 @@ import { LIST_LIMIT_MS, listFiles } from "../desktop/files/tree.ts";
 import { awaitWatches, reportAllAsChanged } from "../desktop/files/watch.ts";
 import { run, userPath } from "../desktop/programs.ts";
 import type { Repository } from "../host/contract.ts";
+import { block } from "./support/block.ts";
 import type { Fixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
@@ -408,6 +409,15 @@ test("Git past its limit is a failure", async () => {
     category: "unavailable",
     message: expect.stringContaining("0.2 s"),
   });
+});
+
+test("a list isn't ended for time in which the app was blocked", async () => {
+  await withGit("sleep 0.5; printf 'a.py\\0'");
+  await put("a.py");
+  const listed = listFiles(repositoryAt(folder), 1_500);
+  await pause(200);
+  block(2_000);
+  expect(await listed).toEqual(["a.py"]);
 });
 
 test("the limit is one for all repositories in a list", async () => {
