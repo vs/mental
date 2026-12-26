@@ -370,6 +370,34 @@ describe("a build that runs", () => {
   });
 });
 
+/** The later click of a double click, with the pointer where the first was. */
+const clickAgain = (element: Element) =>
+  element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+
+describe("a double click", () => {
+  test("starts a build and doesn't cancel it", async () => {
+    const host = await showFiles(disk(), listing());
+    await buildShared.last().click();
+    tell(host, null);
+    await expect.element(cancelShared).toHaveLength(2);
+    clickAgain(cancelShared.last().element());
+    expect(cancels(host)).toEqual([]);
+    cancelShared.last().element().focus();
+    await press("{Enter}");
+    expect(cancels(host)).toHaveLength(1);
+  });
+
+  test("cancels a build and doesn't start another", async () => {
+    const { host, answer } = await showRunning();
+    await cancelShared.last().click();
+    tell(host, { kind: "canceled" });
+    answer({ ok: true, value: undefined });
+    await expect.element(buildShared).toBeVisible();
+    clickAgain(buildShared.last().element());
+    expect(started(host)).toEqual([]);
+  });
+});
+
 describe("a build whose cancel is answered", () => {
   test("goes on if it can't be canceled, which says why", async () => {
     const { host, answer } = await showRunning();

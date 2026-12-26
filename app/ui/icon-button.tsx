@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import type { MouseEvent, ReactNode, Ref } from "react";
 
 export function IconButton(props: {
   ref?: Ref<HTMLButtonElement>;
@@ -7,7 +7,7 @@ export function IconButton(props: {
   shortcut?: string;
   /** Does nothing then, but keeps the focus. */
   disabled?: boolean;
-  onClick: () => void;
+  onClick: (event: MouseEvent) => void;
   children: ReactNode;
 }) {
   return (
@@ -20,7 +20,7 @@ export function IconButton(props: {
         props.shortcut ? `${props.label} (${props.shortcut})` : props.label
       }
       aria-disabled={props.disabled}
-      onClick={() => props.disabled || props.onClick()}
+      onClick={(event) => props.disabled || props.onClick(event)}
     >
       {props.children}
     </button>

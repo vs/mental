@@ -8,7 +8,13 @@ import {
   TriangleExclamationPoint,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type MouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import type {
   Build,
   BuildEnd,
@@ -252,6 +258,14 @@ export function RepositoryBuild(props: {
   );
 }
 
+/**
+ * One press starts and cancels, so the later click of a double click would undo
+ * the first. A key's click counts none.
+ */
+const onFirstClick = (act: () => void) => (event: MouseEvent) => {
+  if (event.detail <= 1) act();
+};
+
 function BuildButton(props: {
   label: string;
   /** None if it isn't clear which. */
@@ -271,7 +285,10 @@ function BuildButton(props: {
   const { name } = repository;
   if (!isBusy) {
     return (
-      <IconButton label={label} onClick={() => builds.start(repository)}>
+      <IconButton
+        label={label}
+        onClick={onFirstClick(() => builds.start(repository))}
+      >
         {children(Hammer)}
       </IconButton>
     );
@@ -285,7 +302,7 @@ function BuildButton(props: {
     <IconButton
       label={isStarting ? `Building the model of ${name}` : cancels}
       disabled={isStarting || isCanceling}
-      onClick={() => builds.cancel(repository)}
+      onClick={onFirstClick(() => builds.cancel(repository))}
     >
       {children(isStarting ? Hammer : Square)}
     </IconButton>
