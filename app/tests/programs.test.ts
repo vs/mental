@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import * as fc from "fast-check";
 import {
   afterEach,
@@ -26,6 +27,7 @@ import {
   run,
   userPath,
 } from "../desktop/programs.ts";
+import { block } from "./support/block.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { expectEnded, standIn } from "./support/stand-in.ts";
@@ -94,6 +96,13 @@ test("a program that hangs is ended with every process it started", async () => 
     message: expect.stringMatching(/^\/bin\/sh didn't finish .* 0\.5 s/),
   });
   await expectEnded(...(await pidsIn("pids", 3)));
+});
+
+test("a program isn't ended for time in which the app was blocked", async () => {
+  const running = sh("sleep 0.5; echo done", 1_500);
+  await pause(200);
+  block(2_000);
+  expect((await running).stdout).toBe("done\n");
 });
 
 test("a program that writes more than its limit is ended", async () => {

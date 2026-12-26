@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Readable } from "node:stream";
 import { errorCode, Failure, isMissing } from "./failure.ts";
+import { startLimit } from "./limit.ts";
 
 export interface RunResult {
   code: number;
@@ -67,12 +68,11 @@ export async function run(
   };
   const stdout = collect(child.stdout, count);
   const stderr = collect(child.stderr, count);
-  const limit = setTimeout(
-    () => endFor(`didn't finish within ${spelled(timeoutMs)}`),
-    timeoutMs,
+  const limit = startLimit(timeoutMs, () =>
+    endFor(`didn't finish within ${spelled(timeoutMs)}`),
   );
   const [code, signal] = await once(child, "close");
-  clearTimeout(limit);
+  limit.stop();
   if (excess !== undefined) {
     throw new Failure({
       category: "unavailable",
