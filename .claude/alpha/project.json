@@ -328,7 +328,8 @@
         "id": "R10",
         "name": "source-navigation",
         "text": "A developer links repositories into a workspace and follows declarations and usages across them and into their libraries, without running their code or writing to them.",
-        "acceptance": "Given a repository that uses a linked one, when the user jumps from a use and goes back, then the linked repository's own file opens at the declaration, and back returns to the use."
+        "acceptance": "Given a repository that uses a linked one, when the user jumps from a use and goes back, then the linked repository's own file opens at the declaration, and back returns to the use.",
+        "test": "app/tests/electron.test.ts"
       }
     ],
     "domain_jargon": true

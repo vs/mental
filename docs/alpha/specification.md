@@ -18,7 +18,7 @@ Software developers first: people who change concurrent or distributed systems a
 | R7 (run-levels) | A run can be read at several levels, from the user's goal down to single steps. | Given the duplicate-claim witness, when it is replayed at the goal level, then it shows the request delivered twice. | `mentalvm/tests/report_jobs.rs`, `mentalc/tests/report_jobs.rs` |
 | R8 (shared-debugging) | A person and a coding agent debug one run together. | Given a witness, when either one steps it, then both see the same step. | `mentaldbg/tests/r8.rs` |
 | R9 (local-deterministic-builds) | Everything runs locally with the user's own coding agent, and the same input gives the same model. | Given report-jobs, when it is built twice, then the model files are byte-identical; given no agent or API key, then the error names the fix. | `mentalc/tests/cli.rs`, `mentalc/tests/report_jobs.rs` |
-| R10 (source-navigation) | A developer links repositories into a workspace and follows declarations and usages across them and into their libraries, without running their code or writing to them. | Given a repository that uses a linked one, when the user jumps from a use and goes back, then the linked repository's own file opens at the declaration, and back returns to the use. | planned |
+| R10 (source-navigation) | A developer links repositories into a workspace and follows declarations and usages across them and into their libraries, without running their code or writing to them. | Given a repository that uses a linked one, when the user jumps from a use and goes back, then the linked repository's own file opens at the declaration, and back returns to the use. | `app/tests/electron.test.ts` |
 
 ## Not settled yet
 

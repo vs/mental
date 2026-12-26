@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type * as Electron from "electron";
-import type { ElectronApplication } from "playwright";
+import type { ElectronApplication, Page } from "playwright";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { toolPath } from "../desktop/tools.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
@@ -215,6 +215,42 @@ test("the built app runs its own ty for an open file, and ends it", async () => 
   await endApp(app, follow(app.process(), dataFolder));
   expect(() => process.kill(Number(servers[0]), 0)).toThrow("ESRCH");
 });
+
+test("R10 follows source across repositories", async () => {
+  const { fixture, dataFolder, store, id } = await openServices();
+  await store.link(id, fixture.shared);
+  await store.link(id, fixture.svcLive);
+
+  const app = await launchApp(dataFolder);
+  const page = await app.firstWindow();
+  await page.getByRole("button", { name: "svc-live", exact: true }).click();
+  await page.getByRole("treeitem", { name: "main.py" }).click();
+  await page.getByText("Python ready").waitFor();
+  const use = "client = Client()";
+  await page.locator(".cm-line", { hasText: use }).click();
+  for (const key of ["End", "ArrowLeft", "ArrowLeft", "ArrowLeft", "F12"]) {
+    await page.keyboard.press(key);
+  }
+  await expect
+    .poll(() => placeShown(page), SYSTEM_WAIT)
+    .toEqual(["shared / src / shared / client.py", "class Client:"]);
+
+  await page.keyboard.press("Control+-");
+  await expect
+    .poll(() => placeShown(page), SYSTEM_WAIT)
+    .toEqual(["svc-live / main.py", use]);
+});
+
+/** The file that is open, as the page names it, and the line with the cursor. */
+function placeShown(page: Page) {
+  return page.evaluate(() => {
+    const cursor = getSelection()?.anchorNode?.parentElement;
+    return [
+      document.querySelector(".trail")?.textContent,
+      cursor?.closest(".cm-line")?.textContent,
+    ];
+  });
+}
 
 /** A copy of the built app, whose `mentalc` is a stand-in that waits. */
 async function appWithMentalc(root: string) {
