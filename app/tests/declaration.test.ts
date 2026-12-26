@@ -10,7 +10,6 @@ import { signatureAt } from "../desktop/navigation/hover.ts";
 import { launchTy } from "../desktop/servers/launch.ts";
 import { ServerPool } from "../desktop/servers/pool.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
-import { block } from "./support/block.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import {
@@ -301,21 +300,22 @@ test("a file that is gone is asked for again after the app was blocked", async (
   const { shared, svcCopy } = fixture;
   const gone = location(join(shared, "gone.py"));
   const main = location(join(svcCopy, "main.py"));
-  const answersInTurn = { [DEFINITION]: Array(5).fill([gone]) };
+  const answersInTurn = { [DEFINITION]: Array(20).fill([gone]) };
   const { ask, repository, server } = await openStandIn(
     [{ answersInTurn, answers: { [DEFINITION]: [main] } }],
-    { goneMs: 2_000 },
+    { goneMs: 10_000, answerMs: 20_000 },
   );
-  const blockOnceAsked = async () => {
-    await expect
-      .poll(async () => (await asksOf(server)).length, {
-        ...SYSTEM_WAIT,
-        interval: 5,
-      })
-      .toBeGreaterThan(0);
-    block(2_500);
+  const now = performance.now.bind(performance);
+  const clock = vi.spyOn(performance, "now");
+  onTestFinished(() => clock.mockRestore());
+  const skipOnceAskedThrice = async () => {
+    await vi.waitUntil(async () => (await asksOf(server)).length > 2, {
+      ...SYSTEM_WAIT,
+      interval: 5,
+    });
+    clock.mockImplementation(() => now() + 30_000);
   };
-  const [found] = await Promise.all([ask(), blockOnceAsked()]);
+  const [found] = await Promise.all([ask(), skipOnceAskedThrice()]);
   expect(found).toEqual([own(repository)]);
 });
 
