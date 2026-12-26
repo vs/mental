@@ -7,7 +7,6 @@ import { dispatch } from "../../desktop/dispatch.ts";
 import { readSource } from "../../desktop/files/read.ts";
 import { desktopHandlers } from "../../desktop/handlers.ts";
 import { WorkspaceStore } from "../../desktop/workspaces.ts";
-import type { Fixture } from "../support/fixture.ts";
 import { REAL_SYSTEM_MS } from "../support/limits.ts";
 import { standInWindows } from "../support/stand-in-windows.ts";
 import { untilTold } from "../support/until-told.ts";
@@ -24,13 +23,10 @@ vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs", { spy: true });
 
-let fixture: Fixture;
-let folder: string;
-let put: Work["put"];
-let opened: Work["opened"];
+let work: Work;
 
 beforeEach(async () => {
-  ({ fixture, folder, put, opened } = await makeWork());
+  work = await makeWork();
 });
 
 const hears =
@@ -46,7 +42,7 @@ const hears =
     );
 
 async function sized(name: string, bytes: number): Promise<string> {
-  const path = join(folder, name);
+  const path = join(work.folder, name);
   await writeFile(path, Buffer.alloc(bytes, "a line of text\n"));
   return path;
 }
@@ -71,17 +67,19 @@ test("F13 follows and limits files", async () => {
     [0x61, 0, 0x62],
     [0x61, 0xff, 0x62],
   ]) {
-    await writeFile(join(folder, "bytes"), Buffer.from(bytes));
-    expect(await readSource(join(folder, "bytes"))).toEqual({
+    await writeFile(join(work.folder, "bytes"), Buffer.from(bytes));
+    expect(await readSource(join(work.folder, "bytes"))).toEqual({
       kind: "not-text",
     });
   }
   for (const gone of ["gone", "bytes/below-a-file"]) {
-    expect(await readSource(join(folder, gone))).toEqual({ kind: "deleted" });
+    expect(await readSource(join(work.folder, gone))).toEqual({
+      kind: "deleted",
+    });
   }
 
-  await writeFile(join(folder, "open.py"), "one\n");
-  const { ask, repository, sent } = await opened(folder);
+  await writeFile(join(work.folder, "open.py"), "one\n");
+  const { ask, repository, sent } = await work.opened(work.folder);
   expect(await ask("files.list", { repository })).toEqual({
     ok: true,
     value: ["bytes", "open.py", "sized"],
@@ -93,7 +91,7 @@ test("F13 follows and limits files", async () => {
   });
   sent.length = 0;
   await untilTold(
-    () => writeFile(join(folder, "open.py"), "one\ntwo\n"),
+    () => writeFile(join(work.folder, "open.py"), "one\ntwo\n"),
     hears(sent, repository, "open.py"),
   );
   expect(await ask("files.read", read)).toEqual({
@@ -104,31 +102,31 @@ test("F13 follows and limits files", async () => {
 
 test("new, replaced and deleted files are reported by their paths", async () => {
   const toDelete = Array.from({ length: 20 }, (_, number) => `gone-${number}`);
-  await put("a.py", ...toDelete);
-  const { calls, ended } = watched(folder);
+  await work.put("a.py", ...toDelete);
+  const { calls, ended } = watched(work.folder);
   const seen = (path: string) => (limit: { timeout: number }) =>
     vi.waitFor(() => expect(calls.flat()).toContainEqual(path), limit);
-  await untilTold(() => put("new/deep/b.py"), seen("new/deep/b.py"));
+  await untilTold(() => work.put("new/deep/b.py"), seen("new/deep/b.py"));
 
   await untilTold(async () => {
-    await put("a.tmp");
-    await rename(join(folder, "a.tmp"), join(folder, "a.py"));
+    await work.put("a.tmp");
+    await rename(join(work.folder, "a.tmp"), join(work.folder, "a.py"));
   }, seen("a.py"));
 
   calls.length = 0;
   await untilTold(
-    () => rm(join(folder, toDelete.pop() ?? "")),
+    () => rm(join(work.folder, toDelete.pop() ?? "")),
     seen(expect.stringMatching(/^gone-/)),
   );
   expect(ended).not.toHaveBeenCalled();
 });
 
 test("a linked repository stays allowed after a restart, and none after its unlink", async () => {
-  await put("a.py");
-  const { ask, repository, sent, stop, store } = await opened(folder);
+  await work.put("a.py");
+  const { ask, repository, sent, stop, store } = await work.opened(work.folder);
   stop();
   const restarted = desktopHandlers(
-    new WorkspaceStore(join(fixture.root, "data")),
+    new WorkspaceStore(join(work.fixture.root, "data")),
     standInWindows({
       send: (event, payload) => sent.push({ event, payload }),
     }),
@@ -141,7 +139,7 @@ test("a linked repository stays allowed after a restart, and none after its unli
       ok: true,
     });
   }
-  await untilTold(() => put("b.py"), hears(sent, repository, "b.py"));
+  await untilTold(() => work.put("b.py"), hears(sent, repository, "b.py"));
 
   await dispatch(restarted.handlers, "workspace.unlink", { repository });
   expect((await store.list()).found[0]?.repositories).toEqual([]);
@@ -152,17 +150,17 @@ test("a linked repository stays allowed after a restart, and none after its unli
     });
   }
   sent.length = 0;
-  await put("c.py");
+  await work.put("c.py");
   await pause(300);
   expect(sent).toEqual([]);
 });
 
 test("a repository that is located is followed in its new folder", async () => {
-  await put("a.py");
-  const { ask, repository, sent, pick } = await opened(folder);
+  await work.put("a.py");
+  const { ask, repository, sent, pick } = await work.opened(work.folder);
   await ask("files.list", { repository });
-  const moved = `${folder}-moved`;
-  await rename(folder, moved);
+  const moved = `${work.folder}-moved`;
+  await rename(work.folder, moved);
   expect(await ask("files.list", { repository })).toMatchObject({
     ok: false,
     error: {
@@ -183,15 +181,15 @@ test("a repository that is located is followed in its new folder", async () => {
 });
 
 test("a locate that is canceled leaves the repository followed", async () => {
-  const { ask, repository, sent, pick } = await opened(folder);
+  const { ask, repository, sent, pick } = await work.opened(work.folder);
   await ask("files.list", { repository });
   pick(null);
   await ask("workspace.locate", { repository });
-  await untilTold(() => put("b.py"), hears(sent, repository, "b.py"));
+  await untilTold(() => work.put("b.py"), hears(sent, repository, "b.py"));
 });
 
 test("the page hears why a repository is no longer followed, and can ask again", async () => {
-  const { ask, repository, sent } = await opened(folder);
+  const { ask, repository, sent } = await work.opened(work.folder);
   const source = Promise.withResolvers<fs.FSWatcher>();
   const real = fs.watch;
   vi.mocked(fs.watch).mockImplementationOnce(((
@@ -214,11 +212,11 @@ test("the page hears why a repository is no longer followed, and can ask again",
     },
   });
   await ask("files.list", { repository });
-  await untilTold(() => put("b.py"), hears(sent, repository, "b.py"));
+  await untilTold(() => work.put("b.py"), hears(sent, repository, "b.py"));
 });
 
 test("a new file is found once its folder's change is told", async () => {
-  const { ask, workspace, repository, sent } = await opened(folder);
+  const { ask, workspace, repository, sent } = await work.opened(work.folder);
   await ask("files.list", { repository });
   const named = async () => {
     const search = randomUUID();
@@ -230,7 +228,7 @@ test("a new file is found once its folder's change is told", async () => {
   };
   expect(await named()).toMatchObject({ results: [] });
   await untilTold(
-    () => put("brand.py"),
+    () => work.put("brand.py"),
     (limit) =>
       vi.waitFor(
         async () =>
