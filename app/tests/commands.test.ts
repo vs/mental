@@ -366,7 +366,7 @@ const PARTS: Record<string, string[]> = {
   // The first closes the search and runs its command.
   "name-search.tsx": [
     "() => { if (!manage.isEnabled) return; onClose(); manage.run(); }",
-    "trust",
+    "() => trust(problem)",
     "() => restart(problem, failed)",
     "onAgain",
   ],
