@@ -262,6 +262,19 @@ export function userPath(): Promise<string> {
   return asked;
 }
 
+/** For a program that runs in a repository: `PATH`, and nothing is installed. */
+export async function userEnvironment() {
+  return {
+    PATH: await userPath(),
+    // mise, if it stands in for the program, would install what the repository
+    // names.
+    MISE_AUTO_INSTALL: "0",
+    // A tool that the repository marks as `lazy` is installed all the same
+    // outside mise's safe mode.
+    MISE_SAFE: "1",
+  };
+}
+
 export async function askShellForPath(timeoutMs = 5_000): Promise<string> {
   const home = homedir();
   const found = await pathFromShell(home, timeoutMs);

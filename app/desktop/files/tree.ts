@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { Repository } from "../../host/contract.ts";
 import { Failure, isMissing } from "../failure.ts";
 import { STEP_MS, startLimit } from "../limit.ts";
-import { type RunResult, run, userPath } from "../programs.ts";
+import { type RunResult, run, userEnvironment } from "../programs.ts";
 
 /** Left out of a folder that Git doesn't manage, whose rules are unknown. */
 const GENERATED_FOLDERS = [".venv", "target", "node_modules"];
@@ -163,7 +163,7 @@ async function gitEnvironment(): Promise<NodeJS.ProcessEnv> {
   );
   return {
     ...Object.fromEntries(own),
-    PATH: await userPath(),
+    ...(await userEnvironment()),
     LC_ALL: "C",
     GIT_NO_LAZY_FETCH: "1",
   };

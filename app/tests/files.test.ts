@@ -25,7 +25,7 @@ import { Failure } from "../desktop/failure.ts";
 import { readSource } from "../desktop/files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "../desktop/files/tree.ts";
 import { awaitWatches, reportAllAsChanged } from "../desktop/files/watch.ts";
-import { run, userPath } from "../desktop/programs.ts";
+import { run, userEnvironment } from "../desktop/programs.ts";
 import type { Repository } from "../host/contract.ts";
 import { block } from "./support/block.ts";
 import type { Fixture } from "./support/fixture.ts";
@@ -330,11 +330,16 @@ test("any file name is listed, the same with Git and without", async () => {
   );
 });
 
+async function findProgramsIn(path: string): Promise<void> {
+  const env = { ...(await userEnvironment()), PATH: path };
+  vi.mocked(userEnvironment).mockResolvedValueOnce(env);
+}
+
 async function withGit(body: string): Promise<string> {
   const bin = join(fixture.root, "bin");
   await standIn(join(bin, "git"), body);
   const path = `${bin}:/usr/bin:/bin`;
-  vi.mocked(userPath).mockResolvedValueOnce(path);
+  await findProgramsIn(path);
   return path;
 }
 
@@ -356,7 +361,7 @@ test.each([
   expect(vi.mocked(run).mock.calls.length).toBe(started + 1);
 });
 
-test("Git's own variables don't lead it elsewhere", async () => {
+test("Git's own variables don't lead it elsewhere, and it installs nothing", async () => {
   await put("args", "env");
   await withGit(
     `printf '%s ' "$@" > args; /usr/bin/env > env; printf 'env\\0'`,
@@ -371,6 +376,8 @@ test("Git's own variables don't lead it elsewhere", async () => {
     "GIT_NO_LAZY_FETCH=1",
   ]);
   expect(env).toContain("LC_ALL=C");
+  expect(env).toContain("MISE_AUTO_INSTALL=0");
+  expect(env).toContain("MISE_SAFE=1");
 });
 
 const dubious = `fatal: detected dubious ownership in repository at '/work'
@@ -396,7 +403,7 @@ test.each([
 });
 
 test("a missing Git is a failure that names it", async () => {
-  vi.mocked(userPath).mockResolvedValueOnce(fixture.root);
+  await findProgramsIn(fixture.root);
   await expect(list()).rejects.toMatchObject({
     category: "unavailable",
     message: expect.stringMatching(/^git can't be started: .*Install it/s),
