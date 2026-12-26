@@ -40,6 +40,7 @@ const files = {
   LICENSE: "Copyright (c) 2026 Someone. All rights reserved.\n",
   "ruff/LICENSE": "ty's license\n",
   "ruff/crates/ruff_db/Cargo.toml": "",
+  "target/release/mentalc": "an older build",
   "react/LICENSE": "react's license\n",
   "app/package.json": '{ "version": "0.1.0" }',
   "app/desktop/main.ts": "source",
@@ -79,7 +80,8 @@ beforeEach(async () => {
   await program(
     "cargo",
     `[ "$1" = metadata ] && echo '${metadata}' && exit
-/bin/mkdir -p target/release && echo mentalc > target/release/mentalc`,
+folder=target/aarch64-apple-darwin/release
+/bin/mkdir -p $folder && echo built > $folder/mentalc`,
   );
   await program("sips", "");
   await program("iconutil", 'echo icon > "$5"');
@@ -192,8 +194,10 @@ test("mentalc is built for release, and what is signed is checked", async () => 
   await packageApp(app);
   const commands = (await ran()).split("\n");
   expect(commands).toContain(
-    `cargo build --release --locked --package mental-mentalc --target-dir ${root}/target`,
+    `cargo build --release --locked --package mental-mentalc --target aarch64-apple-darwin --target-dir ${root}/target`,
   );
+  const shipped = join(packageFolder(), "Contents/Resources/mentalc");
+  expect(await readFile(shipped, "utf8")).toBe("built\n");
   const [{ out }] = vi.mocked(packager).mock.lastCall as [Options];
   const made = join(out as string, "Mental-darwin-arm64/Mental.app");
   expect(commands.filter((line) => line.startsWith("codesign"))).toEqual([

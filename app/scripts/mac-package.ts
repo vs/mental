@@ -20,6 +20,8 @@ import { drawIcon, NAME, run, swap } from "./electron-bundle.ts";
 import { bundledPackages, noticesOf } from "./notices.ts";
 import { installTool } from "./tools.ts";
 
+/** Named to Cargo, since the user's settings can name another. */
+const RUST_TARGET = "aarch64-apple-darwin";
 const DOWNLOAD_LIMIT_MS = 10 * 60 * 1000;
 const BUILD_LIMIT_MS = 60 * 60 * 1000;
 const COMMAND_LIMIT_MS = 5 * 60 * 1000;
@@ -150,7 +152,11 @@ async function makePrograms(app: string): Promise<string[]> {
   const ty = await step("get ty", "Correct that", () =>
     installTool(join(app, "node_modules/.cache/mental"), "ty", tools.ty),
   );
-  const options = ["--package", "mental-mentalc", "--target-dir", target];
+  const options = [
+    ...["--package", "mental-mentalc"],
+    ...["--target", RUST_TARGET],
+    ...["--target-dir", target],
+  ];
   await step("build mentalc", CORRECT_CARGO, () =>
     execFileSync("cargo", ["build", "--release", "--locked", ...options], {
       cwd: root,
@@ -158,7 +164,7 @@ async function makePrograms(app: string): Promise<string[]> {
       timeout: BUILD_LIMIT_MS,
     }),
   );
-  return [ty, join(target, "release/mentalc")];
+  return [ty, join(target, RUST_TARGET, "release/mentalc")];
 }
 
 async function assemble(
