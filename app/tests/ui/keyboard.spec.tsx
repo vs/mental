@@ -231,6 +231,25 @@ test("the palette leaves out what can't be done now", async () => {
   expect(listed().join()).toMatch(/Find in file.*declaration/);
 });
 
+test("a command that the arrows reached leaves the palette with its reason", async () => {
+  const host = await showFiles(TWO);
+  const running = { path: shared.path, startedAt: 0, end: null };
+  host.tell("build.changed", running);
+  await press(PALETTE);
+  const cancel = palette.getByRole("option", {
+    name: "Cancel the build of shared",
+  });
+  await expect.element(cancel).toBeVisible();
+  const index = listed().indexOf("Cancel the build of shared");
+  await press("{ArrowDown}".repeat(index));
+  await expect.element(cancel).toHaveAttribute("aria-selected", "true");
+  host.tell("build.changed", { ...running, end: { kind: "canceled" } });
+  await expect.element(cancel).not.toBeInTheDocument();
+  await expect
+    .element(palette.getByRole("option").first())
+    .toHaveAttribute("aria-selected", "true");
+});
+
 test("one picker gives way to another", async () => {
   await showFiles(TWO);
   await press(FILES);
