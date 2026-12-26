@@ -485,6 +485,7 @@ test("a Cargo that fails without a word has no message", async () => {
 test.each([
   ["rustc without sources", "", "rustup component add rust-src"],
   ["a rustc that prints no folder", "nowhere", "rustc --print sysroot"],
+  ["a rustc that prints part of a path", "tool\n", "rustc --print sysroot"],
   [
     "a rustc that prints a zero character",
     "/tool\\0000chain\n",
