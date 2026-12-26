@@ -12,6 +12,9 @@ export function listed(names: string[]): string {
 export const counted = (count: number, one: string, more: string) =>
   `${count.toLocaleString("en")} ${count === 1 ? one : more}`;
 
+export const folderCount = (repositories: unknown[]): string =>
+  counted(repositories.length, "folder", "folders");
+
 export const LANGUAGE_NAMES: Record<Language, string> = {
   python: "Python",
   rust: "Rust",

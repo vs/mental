@@ -4,7 +4,7 @@ import type { Workspace } from "../host/contract.ts";
 import { useCommandOf } from "./command-button.tsx";
 import type { Command } from "./commands.ts";
 import { Menu } from "./menu.tsx";
-import { folderCount } from "./workspaces.tsx";
+import { folderCount } from "./wording.ts";
 
 interface SwitcherProps {
   workspaces: Workspace[];

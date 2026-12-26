@@ -7,7 +7,7 @@ import type {
   Workspace,
 } from "../host/contract.ts";
 import { toldApart } from "./state/tabs.ts";
-import { counted, LANGUAGE_NAMES } from "./wording.ts";
+import { folderCount, LANGUAGE_NAMES } from "./wording.ts";
 
 /** An action of a window, for its buttons, its keys, the palette and the menu. */
 export interface Command {
@@ -250,7 +250,7 @@ function workspaceCommands(state: MainState): Command[] {
       ...command,
       id: `workspace.switch:${id}`,
       title: others.some((each) => each.id !== id && each.name === name)
-        ? `Switch to workspace ${name} (${counted(repositories.length, "folder", "folders")})`
+        ? `Switch to workspace ${name} (${folderCount(repositories)})`
         : `Switch to workspace ${name}`,
       run: () => state.onOpen(id),
     })),

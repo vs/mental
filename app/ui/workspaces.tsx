@@ -101,9 +101,3 @@ export function Problems(props: {
     </>
   );
 }
-
-export function folderCount(repositories: unknown[]): string {
-  return repositories.length === 1
-    ? "1 folder"
-    : `${repositories.length} folders`;
-}

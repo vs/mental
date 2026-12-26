@@ -26,7 +26,8 @@ import { restoreLostFocus, useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Palette } from "./palette.tsx";
 import { labelOf } from "./state/tabs.ts";
 import { useCommands } from "./use-commands.ts";
-import { folderCount, Problems, useWorkspaces } from "./workspaces.tsx";
+import { folderCount } from "./wording.ts";
+import { Problems, useWorkspaces } from "./workspaces.tsx";
 
 /** Names workspaces, and links folders into them. */
 export function ManageWorkspaces({ host }: { host: Host }) {
