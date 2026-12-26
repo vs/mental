@@ -50,7 +50,7 @@ export function RowList(props: {
     if (isShortcut(event)) return;
     if (event.key === "Enter") onOpen(active);
     const { clientHeight } = scrollerOf(event.currentTarget);
-    const page = Math.floor(clientHeight / pitch) - 1;
+    const page = Math.max(Math.floor(clientHeight / pitch) - 1, 1);
     const next = rowAfterKey(event.key, page);
     if (next === undefined) return;
     event.preventDefault();

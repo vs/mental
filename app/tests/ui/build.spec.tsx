@@ -888,3 +888,19 @@ test("models of repositories with the same name are told apart", async () => {
     .poll(() => started(host))
     .toEqual([["build.start", { repository: twin.id }]]);
 });
+
+test.each([
+  [2, 270],
+  [1, 210],
+])("a page is one row in a list lower than %i rows", async (rows, height) => {
+  await page.viewport(1280, height);
+  await showEnded(finished());
+  await expect.poll(activeOption).toContain("Not handled.");
+  const scroller = list.element().closest(".scrolls-rows") as Element;
+  const pitch = options.first().element().clientHeight;
+  expect(Math.ceil(scroller.clientHeight / pitch)).toBe(rows);
+  await press("{PageDown}");
+  await expect.poll(activeOption).toContain("Nothing leaves this.");
+  await press("{PageUp}");
+  await expect.poll(activeOption).toContain("Not handled.");
+});
