@@ -373,18 +373,99 @@ test("a refusal goes with its problem, and the next problem comes without it", a
   await expect.element(refusal).not.toBeInTheDocument();
 });
 
-test("a restart from the palette that is refused opens the problems again", async () => {
+test("each restart from the palette that is refused opens the problems again", async () => {
+  let restarts = 0;
   const { host } = await showServers(both, {
-    "servers.restart": () => refused("The disk is slow."),
+    "servers.restart": () => refused(`Refused ${++restarts} times.`),
   });
   tell(host, status(python, "failed", crashed));
+  const palette = "{ControlOrMeta>}{Shift>}p{/Shift}{/ControlOrMeta}";
+  for (const message of ["Refused 1 times.", "Refused 2 times."]) {
+    await button("Python failed in shared").click();
+    await expect.element(problems).not.toBeInTheDocument();
+    await userEvent.keyboard(palette);
+    await userEvent.keyboard("restart python{Enter}");
+    await expect.element(problems.getByText(message)).toBeVisible();
+  }
   await button("Python failed in shared").click();
   await expect.element(problems).not.toBeInTheDocument();
-  await userEvent.keyboard("{ControlOrMeta>}{Shift>}p{/Shift}{/ControlOrMeta}");
-  await userEvent.keyboard("restart python{Enter}");
-  await expect.element(problems.getByText("The disk is slow.")).toBeVisible();
-  await button("Python failed in shared").click();
-  await expect.element(problems).not.toBeInTheDocument();
+});
+
+/** Both servers failed, and the test answers what is asked about each. */
+async function showBothFailed() {
+  const waiting: ((reply: Reply<void>) => void)[] = [];
+  const ask = () => new Promise<Reply<void>>((answer) => waiting.push(answer));
+  const { host } = await showServers(both, {
+    "servers.restart": ask,
+    "servers.pick": ask,
+  });
+  const failed = [
+    status(python, "failed", crashed),
+    status(rust, "failed", missing),
+  ];
+  tell(host, ...failed);
+  const at = (name: string) => {
+    const article = problems.getByRole("article", { name });
+    return {
+      press: (action: string) =>
+        article.getByRole("button", { name: action }).click(),
+      refusal: article.getByText("The disk is slow."),
+      other: article.getByText("That is a folder."),
+    };
+  };
+  const answer = async (reply: Reply<void>) => {
+    await expect.poll(() => waiting.length).toBe(1);
+    waiting.pop()?.(reply);
+  };
+  const inPython = at("Python in shared");
+  const inRust = at("Rust in shared");
+  return { host, failed, answer, waiting, inPython, inRust };
+}
+
+test.each([
+  ["restart", "Restart", "Pick another program…"],
+  ["pick", "Pick another program…", "Restart"],
+])(
+  "a refused %s stays beside its server, whatever is asked about another",
+  async (first, action, next) => {
+    const { answer, waiting, inPython, inRust } = await showBothFailed();
+    const [one, other] =
+      first === "restart" ? [inPython, inRust] : [inRust, inPython];
+    await one.press(action);
+    await answer(refused("The disk is slow."));
+    await expect.element(one.refusal).toBeVisible();
+    await other.press(next);
+    await expect.poll(() => waiting.length).toBe(1);
+    await expect.element(one.refusal).toBeVisible();
+    await expect.element(other.refusal).not.toBeInTheDocument();
+
+    await answer(refused("That is a folder."));
+    await expect.element(other.other).toBeVisible();
+    await expect.element(one.refusal).toBeVisible();
+    await one.press("Try again");
+    await answer(done);
+    await expect.element(one.refusal).not.toBeInTheDocument();
+    await expect.element(other.other).toBeVisible();
+  },
+);
+
+test("a server that failed again shows no refusal from before", async () => {
+  const { host, failed, answer, waiting, inPython, inRust } =
+    await showBothFailed();
+  await inPython.press("Restart");
+  await answer(refused("The disk is slow."));
+  await expect.element(inPython.refusal).toBeVisible();
+  await inRust.press("Restart");
+  await answer(refused("That is a folder."));
+  await expect.element(inRust.other).toBeVisible();
+  tell(host, status(python, "ready"), status(rust, "failed", missing));
+  await expect.element(button("Rust failed in shared")).toBeVisible();
+  await expect.element(inRust.other).toBeVisible();
+  tell(host, ...failed);
+  await inPython.press("Restart");
+  await expect.poll(() => waiting.length).toBe(1);
+  await expect.element(inPython.refusal).not.toBeInTheDocument();
+  await expect.element(inPython.other).not.toBeInTheDocument();
 });
 
 /** Shows the files, where each list of servers is answered by the test. */

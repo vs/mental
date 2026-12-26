@@ -28,7 +28,7 @@ import { useCommandOf } from "./command-button.tsx";
 import { languageOf } from "./highlight.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Problem } from "./problem.tsx";
-import { type Refusal, useRefusal } from "./refusal.ts";
+import { type Refusal, useRefusal, useRefusals } from "./refusal.ts";
 import type { OpenFile } from "./state/tabs.ts";
 import { LANGUAGE_NAMES } from "./wording.ts";
 
@@ -84,30 +84,21 @@ export function useServers(
   };
 }
 
-const isSame = (one: Server, other: Server) =>
-  one.repository === other.repository && one.language === other.language;
+const keyOf = ({ repository, language }: Server) => `${repository} ${language}`;
 
 /** What the user can do about a server with a problem. */
 function useServerActions(host: Host, statuses: ServerStatus[]) {
-  const { refusal, ask } = useRefusal();
-  const [about, setAbout] = useState<Server>();
-  const isTroubled = statuses.some(
-    (status) => about && status.problem && isSame(status, about),
-  );
-  // Otherwise the refusal would come back with the next problem.
-  if (about && !isTroubled) setAbout(undefined);
+  const { refusals, ask, drop } = useRefusals();
+  const troubled = statuses.filter(({ problem }) => problem).map(keyOf);
+  // Otherwise a refusal would come back with its server's next problem.
+  for (const key of refusals.keys()) if (!troubled.includes(key)) drop(key);
 
   return {
-    restart(server: Server): void {
-      setAbout(server);
-      ask(() => host.request("servers.restart", server));
-    },
-    pick(server: Server): void {
-      setAbout(server);
-      ask(() => host.request("servers.pick", {}));
-    },
-    refusalOf: (server: Server) =>
-      about && isSame(about, server) ? refusal : undefined,
+    restart: (server: Server) =>
+      void ask(keyOf(server), () => host.request("servers.restart", server)),
+    pick: (server: Server) =>
+      void ask(keyOf(server), () => host.request("servers.pick", {})),
+    refusalOf: (server: Server) => refusals.get(keyOf(server)),
   };
 }
 
@@ -199,11 +190,11 @@ function Problems(props: {
   const { troubled, servers, focusAfterLast } = props;
   const { refusal } = servers;
   const [isOpen, setIsOpen] = useState(true);
-  const isRefused = troubled.some(({ status }) => servers.refusalOf(status));
-  const [wasRefused, setWasRefused] = useState(isRefused);
-  if (isRefused !== wasRefused) {
-    setWasRefused(isRefused);
-    if (isRefused) setIsOpen(true);
+  const refusals = troubled.map(({ status }) => servers.refusalOf(status));
+  const [seen, setSeen] = useState(refusals);
+  if (refusals.some((each) => each && !seen.includes(each))) {
+    setSeen(refusals);
+    setIsOpen(true);
   }
   const toggle = useRef<HTMLButtonElement>(null);
   useRestoreLostFocusAfter(refusal !== undefined, toggle);
@@ -218,7 +209,7 @@ function Problems(props: {
         >
           {troubled.map((each) => (
             <TroubledServer
-              key={`${each.status.repository} ${each.language}`}
+              key={keyOf(each.status)}
               troubled={each}
               refusal={servers.refusalOf(each.status)}
               toggle={toggle}

@@ -7,19 +7,41 @@ export interface Refusal {
   again: () => void;
 }
 
-/** Makes requests, and holds why the newest one was refused, if it was. */
-export function useRefusal() {
-  const [refusal, setRefusal] = useState<Refusal>();
-  const newest = useRef<Promise<Reply<void>>>(undefined);
+type Request = () => Promise<Reply<void>>;
 
-  async function ask(request: () => Promise<Reply<void>>): Promise<void> {
+/**
+ * Makes requests about several things, and holds by their keys why the newest
+ * one about each was refused, if it was.
+ */
+export function useRefusals() {
+  const [refusals, setRefusals] = useState<ReadonlyMap<string, Refusal>>(
+    new Map(),
+  );
+  const newest = useRef(new Map<string, Promise<Reply<void>>>());
+
+  async function ask(about: string, request: Request): Promise<void> {
     const asked = request();
-    newest.current = asked;
+    newest.current.set(about, asked);
     const reply = await asked.catch(brokenOff);
-    if (newest.current !== asked) return;
-    const again = () => ask(request);
-    setRefusal(reply.ok ? undefined : { error: reply.error, again });
+    if (newest.current.get(about) !== asked) return;
+    const again = () => ask(about, request);
+    setRefusals((held) => {
+      const others = [...held].filter(([key]) => key !== about);
+      if (reply.ok) return new Map(others);
+      return new Map([...others, [about, { error: reply.error, again }]]);
+    });
   }
 
-  return { refusal, ask };
+  const drop = (about: string) =>
+    setRefusals((held) => new Map([...held].filter(([key]) => key !== about)));
+  return { refusals, ask, drop };
+}
+
+/** The same for requests that are all about one thing. */
+export function useRefusal() {
+  const { refusals, ask } = useRefusals();
+  return {
+    refusal: refusals.get(""),
+    ask: (request: Request) => ask("", request),
+  };
 }
