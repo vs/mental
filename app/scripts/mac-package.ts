@@ -189,12 +189,18 @@ async function assemble(
     "Check docs/images/icon.svg and the free space",
     () => drawIcon(join(root, "docs/images/icon.svg"), staging, icon),
   );
+  const shipped = join(staging, "app");
+  await step(
+    "copy the app's build",
+    "Run nothing else that builds the app meanwhile",
+    () => copyShipped(app, shipped),
+  );
   return step(
     "put the app together",
     "Check the network and the free space",
     async () => {
       const [folder] = await packager({
-        dir: copyShipped(app, join(staging, "app")),
+        dir: shipped,
         out: join(staging, "out"),
         tmpdir: staging,
         name: NAME,
@@ -222,11 +228,15 @@ async function assemble(
   );
 }
 
-function copyShipped(app: string, copy: string): string {
+function copyShipped(app: string, copy: string): void {
   for (const part of ["package.json", "dist/desktop", "dist/ui"]) {
     cpSync(join(app, part), join(copy, part), { recursive: true });
   }
-  return copy;
+  for (const file of ["main.js", "preload.cjs"]) {
+    if (!existsSync(join(copy, "dist/desktop", file))) {
+      throw new Error(`${join(app, "dist/desktop")} lacks ${file}`);
+    }
+  }
 }
 
 function removePermissions(bundle: string): Promise<void> {

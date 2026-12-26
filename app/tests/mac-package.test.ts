@@ -238,6 +238,7 @@ test("a second package replaces the first", async () => {
   expect(await readdir(join(packageFolder(), "Contents"))).toEqual([
     "Resources",
   ]);
+  expect(await packagingFolders()).toEqual([]);
 });
 
 test("the only package left is kept, by the next run too", async () => {
@@ -289,6 +290,17 @@ test.each([
     expect(failure).toContain("run `pnpm package` in app/.");
     expect(await readdir(packageFolder())).toEqual(["last"]);
     expect(await packagingFolders()).toEqual([]);
+  },
+);
+
+test.each(["main.js", "preload.cjs"])(
+  "no package is made from a build without %s",
+  async (file) => {
+    await rm(join(app, "dist/desktop", file));
+    await expect(packageApp(app)).rejects.toThrow(
+      `Can't copy the app's build: Error: ${app}/dist/desktop lacks ${file}\nRun nothing else that builds the app meanwhile, then run \`pnpm package\` in app/.`,
+    );
+    expect(packager).not.toHaveBeenCalled();
   },
 );
 
