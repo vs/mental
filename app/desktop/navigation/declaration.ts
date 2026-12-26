@@ -2,7 +2,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Found, Place } from "../../host/contract.ts";
 import { asFailure, Failure } from "../failure.ts";
-import { answerWithin } from "../limit.ts";
+import { answerWithin, type Limit, startLimit } from "../limit.ts";
 import type { Document } from "../servers/documents.ts";
 import {
   type Location,
@@ -102,26 +102,30 @@ async function declaredAt(
   const files = new Map<string, OpenedFile | Failure>();
   const read = (uri: string) => openedAt(uri, asked.language, surroundings);
   server.open(asked);
-  let end: number | undefined;
-  for (let round = 1; ; ) {
-    const answer = await server.ask(definition);
-    const news = await readNews(server, answer, files, read);
-    if (news.isStale) {
-      end ??= performance.now() + goneMs;
-      if (performance.now() < end) {
-        await pause(ASK_AGAIN_MS);
-        continue;
+  let limit: Limit | undefined;
+  try {
+    for (let round = 1; ; ) {
+      const answer = await server.ask(definition);
+      const news = await readNews(server, answer, files, read);
+      if (news.isStale) {
+        limit ??= startLimit(goneMs);
+        if (limit.left() > 0) {
+          await pause(ASK_AGAIN_MS);
+          continue;
+        }
       }
+      if (!news.isAny || round === MOST_ROUNDS) {
+        return openable(
+          answer.map(({ uri, range }) => ({
+            file: files.get(uri) as OpenedFile | Failure,
+            position: range.start,
+          })),
+        );
+      }
+      round += 1;
     }
-    if (!news.isAny || round === MOST_ROUNDS) {
-      return openable(
-        answer.map(({ uri, range }) => ({
-          file: files.get(uri) as OpenedFile | Failure,
-          position: range.start,
-        })),
-      );
-    }
-    round += 1;
+  } finally {
+    limit?.stop();
   }
 }
 

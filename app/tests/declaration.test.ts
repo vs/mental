@@ -10,6 +10,7 @@ import { signatureAt } from "../desktop/navigation/hover.ts";
 import { launchTy } from "../desktop/servers/launch.ts";
 import { ServerPool } from "../desktop/servers/pool.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
+import { block } from "./support/block.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import {
@@ -294,6 +295,28 @@ test("a file that was gone is where it is declared once it is back", async () =>
   expect(received.slice(opened).map(({ method }) => method)).toContain(
     DEFINITION,
   );
+});
+
+test("a file that is gone is asked for again after the app was blocked", async () => {
+  const { shared, svcCopy } = fixture;
+  const gone = location(join(shared, "gone.py"));
+  const main = location(join(svcCopy, "main.py"));
+  const answersInTurn = { [DEFINITION]: Array(5).fill([gone]) };
+  const { ask, repository, server } = await openStandIn(
+    [{ answersInTurn, answers: { [DEFINITION]: [main] } }],
+    { goneMs: 2_000 },
+  );
+  const blockOnceAsked = async () => {
+    await expect
+      .poll(async () => (await asksOf(server)).length, {
+        ...SYSTEM_WAIT,
+        interval: 5,
+      })
+      .toBeGreaterThan(0);
+    block(2_500);
+  };
+  const [found] = await Promise.all([ask(), blockOnceAsked()]);
+  expect(found).toEqual([own(repository)]);
 });
 
 describe("a copy that can't be matched in time or at all", () => {
