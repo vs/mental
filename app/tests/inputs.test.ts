@@ -10,7 +10,7 @@ import {
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
-import { beforeEach, describe, expect, onTestFinished, test } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { canChangeInputs, inputsOf } from "../desktop/builds/inputs.ts";
 import { modelState } from "../desktop/builds/model.ts";
 import { modelFiles } from "../desktop/builds/model-files.ts";
@@ -374,6 +374,64 @@ describe("a package that is installed in place", () => {
   });
 });
 
+/** A folder that opens again after the test. */
+async function closed(path: string, mode = 0): Promise<void> {
+  await chmod(path, mode);
+  onTestFinished(() => chmod(path, 0o755));
+}
+
+describe("a folder in place outside the project", () => {
+  test("counts as far as it can be read", async () => {
+    const inner = join(fixture.shared, "src/shared/inner");
+    await mkdir(inner);
+    await writeFile(join(inner, "more.py"), "");
+    await closed(inner);
+    expect(await inShared()).toEqual(inSource);
+  });
+
+  test("counts without the files whose size can't be read", async () => {
+    const inner = join(fixture.shared, "src/shared/inner");
+    await mkdir(inner);
+    await writeFile(join(inner, "more.py"), "");
+    await closed(inner, 0o444);
+    expect(await inShared()).toEqual(inSource);
+  });
+
+  test.each(["", "src"])("doesn't count while %j is closed", async (name) => {
+    await closed(join(fixture.shared, name));
+    const { files } = (await read(fixture.svcLive)) as Inputs;
+    expect(Object.keys(files)).toContain("main.py");
+    expect(await inShared()).toEqual([]);
+  });
+
+  test("isn't walked if the project is in it", async () => {
+    await writeFile(join(fixture.root, "around.py"), "");
+    await writeFile(inSite("_root.pth"), `${fixture.root}\n`);
+    const { inputs, folders } = await inputsOf(fixture.svcLive, signal());
+    const files = Object.keys(inputs?.files ?? {});
+    expect(files.filter((path) => path.endsWith("around.py"))).toEqual([]);
+    expect(folders).not.toContain(fixture.root);
+  });
+
+  test.each(["users/me", "users"])(
+    "isn't walked if it is %s, with the home folder",
+    async (name) => {
+      const home = join(fixture.root, "users/me");
+      await mkdir(home, { recursive: true });
+      await writeFile(join(home, "mine.py"), "");
+      vi.stubEnv("HOME", home);
+      onTestFinished(() => void vi.unstubAllEnvs());
+      const wide = join(fixture.root, name);
+      await writeFile(inSite("_wide.pth"), `${wide}\n`);
+      const { inputs, folders } = await inputsOf(fixture.svcLive, signal());
+      const files = Object.keys(inputs?.files ?? {});
+      expect(files).toContain("main.py");
+      expect(files.filter((path) => path.endsWith("mine.py"))).toEqual([]);
+      expect(folders).not.toContain(wide);
+    },
+  );
+});
+
 describe("the folder of an installed package", () => {
   test("counts by the RECORD alone if it was copied", async () => {
     const direct = { url: pathToFileURL(fixture.shared).href, dir_info: {} };
@@ -410,9 +468,16 @@ describe("inputs", () => {
 
   test("aren't known while a folder can't be read", async () => {
     const folder = join(fixture.shared, "src");
-    await chmod(folder, 0);
-    onTestFinished(() => chmod(folder, 0o755));
+    await closed(folder);
     expect(await read(fixture.shared)).toBeNull();
+  });
+
+  test("aren't known while the way to a hidden folder in place is closed", async () => {
+    const inner = join(fixture.svcLive, ".venv/src/inner");
+    await mkdir(inner, { recursive: true });
+    await writeFile(inSite("_inner.pth"), `${inner}\n`);
+    await closed(join(fixture.svcLive, ".venv/src"));
+    expect(await read(fixture.svcLive)).toBeNull();
   });
 
   test("have a link's target, and none for a broken link", async () => {

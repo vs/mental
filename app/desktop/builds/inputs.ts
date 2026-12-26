@@ -2,6 +2,7 @@ import { readdir, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { isInside } from "../access.ts";
 import { asFailure } from "../failure.ts";
+import { foldersAroundHome, identityOf } from "../libraries/home.ts";
 import { foldersInPlace, recordsIn } from "../libraries/python.ts";
 import { pythonProject } from "../libraries/python-project.ts";
 import { Reader, unlessMissing } from "../libraries/reading.ts";
@@ -30,6 +31,11 @@ const isSource = (name: string) =>
 /** What often changes and is neither a source nor a folder, by its name. */
 const NO_SOURCE =
   /\.(csv|db|html|jpe?g|jsonl?|lock|log|md|parquet|pdf|png|sqlite3?|tmp|txt|xml|ya?ml)(-\w+)?$/i;
+
+type Look = typeof unlessMissing;
+
+/** Outside the project, what can't be read is no reason to know nothing. */
+const ifReadable: Look = (_path, work) => work.catch(() => undefined);
 
 export interface FoundInputs {
   /** `null` if they can't be told, as for a broken `pyproject.toml`. */
@@ -78,30 +84,53 @@ async function readInputs(
   const { root, environment } = await pythonProject(folder, reader);
   const sitePackages = environment?.sitePackages;
   const inPlace = sitePackages
-    ? await foldersInPlace(sitePackages, reader)
+    ? await narrow(folder, await foldersInPlace(sitePackages, reader))
     : [];
   const elsewhere = inPlace.filter((each) => !isWalked(folder, each));
-  const sources = await Promise.all(
-    [folder, ...elsewhere].map((each) => sourcesIn(each, signal)),
+  const own = elsewhere.filter((each) => isInside(folder, each));
+  const outside = elsewhere.filter((each) => !own.includes(each));
+  const ofProject = [folder, root].flatMap((each) =>
+    PROJECT_FILES.map((name) => join(each, name)),
   );
-  const paths = new Set([
-    ...[folder, root].flatMap((each) =>
-      PROJECT_FILES.map((name) => join(each, name)),
-    ),
-    ...sources.flat(),
-  ]);
-  const nameOf = (path: string) => {
+  const paths = [
+    ...ofProject,
+    ...(await sourcesOf([folder, ...own], unlessMissing, signal)),
+  ];
+  const outsidePaths = await sourcesOf(outside, ifReadable, signal);
+  const named = (path: string): [string, string] => {
     // Most files are here, and `relative` is slow for thousands of them.
-    if (path.startsWith(`${folder}/`)) return path.slice(folder.length + 1);
-    return isInside(root, path) ? relative(folder, path) : path;
+    if (path.startsWith(`${folder}/`)) {
+      return [path.slice(folder.length + 1), path];
+    }
+    return [isInside(root, path) ? relative(folder, path) : path, path];
   };
-  const files = await marksOf([...paths].map((path) => [nameOf(path), path]));
+  const files = [
+    ...(await marksOf([...new Set(paths)].map(named), unlessMissing)),
+    ...(await marksOf([...new Set(outsidePaths)].map(named), ifReadable)),
+  ];
   const packages = sitePackages ? await recordsIn(sitePackages) : [];
   const inputs = {
     files: Object.fromEntries(files.filter(([, mark]) => mark !== "")),
-    packages: Object.fromEntries(await marksOf([...packages])),
+    packages: Object.fromEntries(await marksOf([...packages], unlessMissing)),
   };
   return { inputs, folders: [...new Set([folder, root, ...inPlace])] };
+}
+
+/**
+ * Without the folders that hold the project or the home folder: a walk through
+ * the home folder can make macOS ask the user for permissions.
+ */
+async function narrow(project: string, folders: string[]): Promise<string[]> {
+  const aroundHome = await foldersAroundHome();
+  const kept = await Promise.all(
+    folders.map(async (each) => {
+      if (isInside(project, each)) return [each];
+      const identity = await identityOf(each).catch(() => undefined);
+      const isWide = isInside(each, project) || aroundHome.has(identity);
+      return isWide ? [] : [each];
+    }),
+  );
+  return kept.flat();
 }
 
 /** Whether the files of `project` include those of `folder`. */
@@ -113,34 +142,40 @@ function isWalked(project: string, folder: string): boolean {
 }
 
 /** The size and time of the file at each path, or `""` if there is none. */
-async function marksOf(paths: [key: string, path: string][]) {
+async function marksOf(paths: [key: string, path: string][], look: Look) {
   const marks: [key: string, mark: string][] = [];
   for (let next = 0; next < paths.length; next += READ_AT_ONCE) {
     const some = paths.slice(next, next + READ_AT_ONCE);
-    marks.push(...(await Promise.all(some.map(markOf))));
+    marks.push(...(await Promise.all(some.map((each) => markOf(each, look)))));
   }
   return marks;
 }
 
-async function markOf([key, path]: [key: string, path: string]) {
-  const found = await unlessMissing(path, stat(path, { bigint: true }));
+async function markOf([key, path]: [key: string, path: string], look: Look) {
+  const found = await look(path, stat(path, { bigint: true }));
   const mark = found ? `${found.size} ${found.mtimeNs}` : "";
   return [key, mark] satisfies [string, string];
 }
 
+async function sourcesOf(folders: string[], look: Look, signal: AbortSignal) {
+  const all = folders.map((each) => sourcesIn(each, look, signal));
+  return (await Promise.all(all)).flat();
+}
+
 async function sourcesIn(
   folder: string,
+  look: Look,
   signal: AbortSignal,
 ): Promise<string[]> {
   signal.throwIfAborted();
   const read = readdir(folder, { withFileTypes: true });
-  const entries = (await unlessMissing(folder, read)) ?? [];
+  const entries = (await look(folder, read)) ?? [];
   const found = await Promise.all(
     entries
       .filter(({ name }) => !isLeftOut(name))
       .map(async (entry) => {
         const path = join(folder, entry.name);
-        if (entry.isDirectory()) return sourcesIn(path, signal);
+        if (entry.isDirectory()) return sourcesIn(path, look, signal);
         return isSource(entry.name) ? [path] : [];
       }),
   );

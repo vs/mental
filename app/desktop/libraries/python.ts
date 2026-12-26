@@ -466,8 +466,11 @@ export async function foldersInPlace(
   );
 }
 
+/** One that the app can't get to stands as it is written. */
 async function canonicalFolders(paths: string[]): Promise<string[]> {
-  const found = await Promise.all(paths.map(canonicalPath));
+  const found = await Promise.all(
+    paths.map((path) => canonicalPath(path).catch(() => path)),
+  );
   return [...new Set(found.filter((path) => path !== undefined))];
 }
 
