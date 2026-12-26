@@ -46,6 +46,11 @@ import { heardNames, inShort } from "./support/heard-names.ts";
 import { heardUsages, shortly } from "./support/heard-usages.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standInServer } from "./support/servers.ts";
+import {
+  expectEnded,
+  startedByAnother,
+  waitWhile,
+} from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -1085,7 +1090,7 @@ async function watchCargo(folder: string) {
   await write(log, "");
   await write(
     cargo,
-    `#!/bin/sh\nPATH="\${PATH#*:}"\nif [ "$(pwd -P)" = '${await realpath(folder)}' ]; then\n  echo run >> '${log}'\n  while [ -e '${hold}' ]; do sleep 0.1; done\nfi\nexec cargo "$@"\n`,
+    `#!/bin/sh\nPATH="\${PATH#*:}"\nif [ "$(pwd -P)" = '${await realpath(folder)}' ]; then\n  echo run >> '${log}'\n  ${waitWhile(`-e '${hold}'`, root)}\nfi\nexec cargo "$@"\n`,
   );
   await chmod(cargo, 0o755);
   return {
@@ -1096,6 +1101,16 @@ async function watchCargo(folder: string) {
     },
   };
 }
+
+test("a Cargo that is held ends with what started it", async () => {
+  const { runs, hang } = await watchCargo(fixture.tool);
+  await hang();
+  const cargo = join(programs, "cargo");
+  const { starter, pid } = await startedByAnother(cargo, fixture.tool);
+  await vi.waitFor(async () => expect(await runs()).toBe(1), 5_000);
+  starter.kill();
+  await expectEnded(pid);
+});
 
 /** Has `tool` use a copy of `base` that Cargo gets from a registry. */
 async function installBase(): Promise<string> {

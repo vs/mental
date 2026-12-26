@@ -1,4 +1,4 @@
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync } from "node:child_process";
 import {
   chmod,
   cp,
@@ -30,7 +30,7 @@ import { untilSo } from "./support/heard-events.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { linkFolders } from "./support/linked-folders.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
-import { expectEnded } from "./support/stand-in.ts";
+import { expectEnded, startedByAnother } from "./support/stand-in.ts";
 import {
   type Built,
   recording,
@@ -617,9 +617,8 @@ test.each([
   ],
 ])("a stand-in that waits ends with %s", async (_, end) => {
   const { path, runs } = await standInMentalc(programs, {}, true);
-  const options = { cwd: fixture.shared, stdio: "ignore" } as const;
-  const starter = spawn("/bin/sh", ["-c", `'${path}' & wait`], options);
-  const { pid } = await runsOf(runs, 1);
+  const { starter, pid } = await startedByAnother(path, fixture.shared);
+  await runsOf(runs, 1);
   await end(starter);
   await expectEnded(pid);
 });

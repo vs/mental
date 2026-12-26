@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { standIn } from "./stand-in.ts";
+import { standIn, waitWhile } from "./stand-in.ts";
 
 /** What `mentalc build --json` printed for `examples/report-jobs`. */
 export const recording = join(import.meta.dirname, "../data/report-jobs.jsonl");
@@ -33,9 +33,7 @@ export async function standInMentalc(
     at("mentalc"),
     [
       `printf '%s\\n' "$$|$PWD|$*|$PATH" >> '${at("runs")}'`,
-      waits
-        ? `while [ ! -e '${at("go")}' ]; do [ -d '${folder}' ] && kill -0 $PPID || exit; sleep 0.02; done`
-        : "",
+      waits ? waitWhile(`! -e '${at("go")}'`, folder) : "",
       "mkdir -p .mental/model",
       ...files.map(
         ([name, text]) => `printf '${text}' > .mental/model/${name}`,

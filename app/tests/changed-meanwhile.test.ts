@@ -20,7 +20,12 @@ import type { Links, Workspace } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { silentFolders } from "./support/silent-folders.ts";
-import { standIn } from "./support/stand-in.ts";
+import {
+  expectEnded,
+  standIn,
+  startedByAnother,
+  waitWhile,
+} from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -79,7 +84,7 @@ function leavesMark(name: string, body: string): Promise<string> {
   return standIn(
     join(programs, name),
     `echo "${name} $PWD" >> '${programs}/marks'
-while [ -e '${programs}/held-${name}' ]; do sleep 0.02; done
+${waitWhile(`-e '${programs}/held-${name}'`, programs)}
 ${body}`,
   );
 }
@@ -102,6 +107,15 @@ async function hold(name: string): Promise<() => Promise<void>> {
   onTestFinished(() => disk.rm(held, { force: true }));
   return () => disk.rm(held);
 }
+
+test("a program that is held ends with what started it", async () => {
+  await hold("rustc");
+  const path = join(programs, "rustc");
+  const { starter, pid } = await startedByAnother(path, fixture.tool);
+  await vi.waitFor(async () => expect(await marks()).toHaveLength(1), STARTING);
+  starter.kill();
+  await expectEnded(pid);
+});
 
 /** Makes a folder leave questions open, after those it still answers. */
 function silence(folder: string, answered = 0) {
