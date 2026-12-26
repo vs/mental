@@ -394,8 +394,13 @@ test("windows closed while they load ask the disk once until it answers", async 
   await closeWhileLoading();
   expect(diskRequests()).toHaveLength(1);
   await expect.poll(diskRequests, SYSTEM_WAIT).toEqual([]);
-  await closeWhileLoading();
-  expect(diskRequests()).toHaveLength(1);
+  // Node 26 doesn't list a `readFile` it waits for, so its end isn't seen.
+  await expect
+    .poll(async () => {
+      await closeWhileLoading();
+      return diskRequests();
+    }, SYSTEM_WAIT)
+    .toHaveLength(1);
   await expect.poll(diskRequests, SYSTEM_WAIT).toEqual([]);
 });
 
