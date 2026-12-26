@@ -22,6 +22,15 @@ import { installTool } from "./tools.ts";
 
 /** Named to Cargo, since the user's settings can name another. */
 const RUST_TARGET = "aarch64-apple-darwin";
+/** What Electron's own app asks of macOS for apps in general. */
+const UNUSED_PERMISSIONS = [
+  "NSAppTransportSecurity",
+  "NSAudioCaptureUsageDescription",
+  "NSBluetoothAlwaysUsageDescription",
+  "NSBluetoothPeripheralUsageDescription",
+  "NSCameraUsageDescription",
+  "NSMicrophoneUsageDescription",
+];
 const DOWNLOAD_LIMIT_MS = 10 * 60 * 1000;
 const BUILD_LIMIT_MS = 60 * 60 * 1000;
 const COMMAND_LIMIT_MS = 5 * 60 * 1000;
@@ -53,6 +62,7 @@ export async function packageApp(app: string): Promise<string> {
       await collectNotices(app, staging),
       ...(await makePrograms(app)),
     ]);
+    await removePermissions(made);
     await signWhole(made);
     await step(
       `put the app in ${packaged}`,
@@ -217,6 +227,19 @@ function copyShipped(app: string, copy: string): string {
     cpSync(join(app, part), join(copy, part), { recursive: true });
   }
   return copy;
+}
+
+function removePermissions(bundle: string): Promise<void> {
+  const properties = join(bundle, "Contents/Info.plist");
+  return step(
+    "remove Electron's permissions",
+    "If Electron no longer has the one named, take it out of `UNUSED_PERMISSIONS` in app/scripts/mac-package.ts",
+    () => {
+      for (const key of UNUSED_PERMISSIONS) {
+        run("plutil", ["-remove", key, properties]);
+      }
+    },
+  );
 }
 
 async function signWhole(bundle: string): Promise<void> {

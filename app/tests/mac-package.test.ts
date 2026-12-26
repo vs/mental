@@ -86,6 +86,7 @@ folder=target/aarch64-apple-darwin/release
   await program("sips", "");
   await program("iconutil", 'echo icon > "$5"');
   await program("codesign", "");
+  await program("plutil", "");
   vi.stubEnv("PATH", join(root, "programs"));
   runOn("darwin", "arm64");
   vi.mocked(packager).mockImplementation(packLikeElectronPackager);
@@ -208,6 +209,28 @@ test("mentalc is built for release, and what is signed is checked", async () => 
   expect(console.log).toHaveBeenCalledWith("Packaging commit 1234abcd-dirty");
 });
 
+test("the package asks for nothing the app doesn't use, before it is signed", async () => {
+  await packageApp(app);
+  const commands = (await ran()).split("\n");
+  const removed = commands.flatMap(
+    (line) =>
+      /^plutil -remove (\S+) \S+\/Mental\.app\/Contents\/Info\.plist$/.exec(
+        line,
+      )?.[1] ?? [],
+  );
+  expect(removed.toSorted()).toEqual([
+    "NSAppTransportSecurity",
+    "NSAudioCaptureUsageDescription",
+    "NSBluetoothAlwaysUsageDescription",
+    "NSBluetoothPeripheralUsageDescription",
+    "NSCameraUsageDescription",
+    "NSMicrophoneUsageDescription",
+  ]);
+  const last = commands.findLastIndex((line) => line.startsWith("plutil"));
+  const signed = commands.findIndex((line) => line.startsWith("codesign"));
+  expect(last).toBeLessThan(signed);
+});
+
 test("a second package replaces the first", async () => {
   await mkdir(join(packageFolder(), "Contents"), { recursive: true });
   await writeFile(join(packageFolder(), "Contents/old"), "");
@@ -240,6 +263,11 @@ test.each([
     "cargo",
     '[ "$1" = metadata ] && exec /bin/cat metadata; exit 101',
     "build mentalc",
+  ],
+  [
+    "plutil",
+    "echo no value to remove; exit 1",
+    "remove Electron's permissions",
   ],
   ["codesign", "echo refused >&2; exit 1", "sign the app"],
   [
