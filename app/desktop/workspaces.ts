@@ -163,19 +163,24 @@ export class WorkspaceStore {
     });
   }
 
-  /** Calls `onStored` with the new folder once it counts, before it is described. */
+  /**
+   * Waits for `onStored`, which gets the new folder and the one before it, once
+   * the new one counts and before it is described.
+   */
   async locate(
     repository: string,
     folder: string,
-    onStored: (path: string) => void = () => {},
+    onStored: (path: string, before: string) => Promise<void> = async () => {},
   ): Promise<Repository> {
     await this.#afterLastChange(() => this.#holding(repository));
     const path = await this.#folders.canonical(folder);
-    const located = await this.#change(repository, (_, others) => {
+    let before = path;
+    const located = await this.#change(repository, (linked, others) => {
       refuseLinked(path, others);
+      before = linked.path;
       return { path, trusted: false };
     });
-    onStored(path);
+    await onStored(path, before);
     return (await this.#folders.describeAnyway(located)).repository;
   }
 

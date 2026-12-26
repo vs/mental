@@ -2,7 +2,8 @@ import type { Model } from "../../host/contract.ts";
 import { asFailure } from "../failure.ts";
 import { diskIsSlow, startLimit } from "../limit.ts";
 import { inputsOf } from "./inputs.ts";
-import { modelFiles, modelState } from "./model.ts";
+import { modelState } from "./model.ts";
+import { modelFiles } from "./model-files.ts";
 import type { BuildRecords } from "./record.ts";
 
 interface Connected {

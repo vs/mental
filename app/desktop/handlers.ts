@@ -388,9 +388,10 @@ function workspaceHandlers(
       }),
     "workspace.locate": ({ repository }) =>
       changeToPicked((folder) =>
-        store.locate(repository, folder, (path) =>
-          changed({ located: [{ id: repository, path }] }),
-        ),
+        store.locate(repository, folder, async (path, before) => {
+          changed({ located: [{ id: repository, path }] });
+          await running.builds.carryRecord(repository, before, path);
+        }),
       ),
     "workspace.trust": ({ repository, path }) =>
       change(() => changedBy(store.trust(repository, path))),

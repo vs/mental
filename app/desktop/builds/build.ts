@@ -4,7 +4,7 @@ import { answerWithin, unlessAborted } from "../limit.ts";
 import { type RunResult, run } from "../programs.ts";
 import { clipped, problemsOf } from "./diagnostics.ts";
 import { inputsOf } from "./inputs.ts";
-import { modelFiles } from "./model.ts";
+import { modelFiles } from "./model-files.ts";
 import type { BuildRecord, BuildRecords } from "./record.ts";
 
 const LIMITS = {
@@ -113,6 +113,15 @@ export class Builds {
       if (this.isBuilding(folder)) continue;
       this.#set({ ...started, build: { ...build, path: folder, end } });
     }
+  }
+
+  /** Takes the record of a located repository's build along to its new folder. */
+  async carryRecord(repository: string, from: string, to: string) {
+    if (from === to) return;
+    const newest = this.#newest.get(from);
+    const ending =
+      newest?.repository === repository ? [this.#isOver(newest)] : [];
+    await this.#records.carry(from, to, Promise.allSettled(ending));
   }
 
   async #isOver({ build: { path }, over }: Started): Promise<void> {

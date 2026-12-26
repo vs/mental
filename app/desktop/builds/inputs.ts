@@ -61,7 +61,12 @@ async function readInputs(
     ),
     ...sources.flat(),
   ]);
-  const files = await marksOf([...paths].map((path) => [path, path]));
+  const files = await marksOf(
+    [...paths].map((path) => [
+      isInside(root, path) ? relative(folder, path) : path,
+      path,
+    ]),
+  );
   const packages = sitePackages ? await recordsIn(sitePackages) : [];
   return {
     files: Object.fromEntries(files.filter(([, mark]) => mark !== "")),

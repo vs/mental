@@ -277,7 +277,7 @@ test("a repository located while its folder was asked has no links from there", 
   const volume = silence(shared);
   const found = store.repositoriesOf(workspace);
   await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
-  await store.locate(id, base, () => {});
+  await store.locate(id, base, async () => {});
   volume.answer();
   expect(await found).toEqual([]);
 });

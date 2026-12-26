@@ -12,7 +12,8 @@ import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import { beforeEach, describe, expect, onTestFinished, test } from "vitest";
 import { inputsOf } from "../desktop/builds/inputs.ts";
-import { modelFiles, modelState } from "../desktop/builds/model.ts";
+import { modelState } from "../desktop/builds/model.ts";
+import { modelFiles } from "../desktop/builds/model-files.ts";
 import {
   type BuildRecord,
   BuildRecords,
@@ -219,13 +220,13 @@ describe("the inputs of a build", () => {
           "main.py",
           "pyproject.toml",
           "uv.lock",
-        ].map(at),
+        ],
         ...["__init__.py", "client.py", "report.py"].map((name) =>
           join(fixture.shared, "src/shared", name),
         ),
       ].sort(),
     );
-    expect(found?.files[at("README.md")]).toBe("5 1000000000000");
+    expect(found?.files["README.md"]).toBe("5 1000000000000");
     expect(found?.packages).toEqual({
       "alib-1.2.0": expect.stringMatching(/^\d+ \d+$/),
       "blib-0.3.1": expect.stringMatching(/^\d+ \d+$/),
@@ -267,17 +268,15 @@ describe("the inputs of a model", () => {
     await mkdir(join(root, info), { recursive: true });
     await writeFile(join(root, ".venv/pyvenv.cfg"), "home = /none\n");
     const found = await read(member);
-    expect(Object.keys(found?.files ?? {}).sort()).toEqual(
-      [
-        ".python-version",
-        ".venv/pyvenv.cfg",
-        "README.md",
-        "packages/one/one.py",
-        "packages/one/pyproject.toml",
-        "pyproject.toml",
-        "uv.lock",
-      ].map((name) => join(root, name)),
-    );
+    expect(Object.keys(found?.files ?? {}).sort()).toEqual([
+      "../../.python-version",
+      "../../.venv/pyvenv.cfg",
+      "../../README.md",
+      "../../pyproject.toml",
+      "../../uv.lock",
+      "one.py",
+      "pyproject.toml",
+    ]);
     expect(found?.packages).toEqual({ "late-1.0": "" });
   });
 });
@@ -380,7 +379,7 @@ describe("the folder of an installed package", () => {
     await writeFile(inSite("_own.pth"), `${fixture.svcLive}\n`);
     const { files } = (await read(fixture.svcLive)) as Inputs;
     const own = Object.keys(files).filter((path) => path.endsWith("main.py"));
-    expect(own).toEqual([join(fixture.svcLive, "main.py")]);
+    expect(own).toEqual(["main.py"]);
   });
 
   test("counts in a folder of the project that is hidden", async () => {
@@ -389,7 +388,7 @@ describe("the folder of an installed package", () => {
     await writeFile(join(hidden, "inner.py"), "");
     await writeFile(inSite("_inner.pth"), `${hidden}\n`);
     const { files } = (await read(fixture.svcLive)) as Inputs;
-    expect(Object.keys(files)).toContain(join(hidden, "inner.py"));
+    expect(Object.keys(files)).toContain(".venv/src/inner/inner.py");
   });
 });
 
@@ -409,10 +408,10 @@ describe("inputs", () => {
   test("have a link's target, and none for a broken link", async () => {
     const link = join(fixture.shared, "link.py");
     await symlink(join(fixture.root, "nothing"), link);
-    expect((await read(fixture.shared))?.files).not.toHaveProperty([link]);
+    expect((await read(fixture.shared))?.files).not.toHaveProperty(["link.py"]);
     await rm(link);
     await symlink(join(fixture.svcLive, "main.py"), link);
-    expect((await read(fixture.shared))?.files).toHaveProperty([link]);
+    expect((await read(fixture.shared))?.files).toHaveProperty(["link.py"]);
   });
 
   test("are read no further once nobody waits for them", async () => {
