@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import type { MenuItemConstructorOptions } from "electron";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
+import { parseSync, Visitor } from "vite";
 import { expect, onTestFinished, test, vi } from "vitest";
 import type { Repository, Workspace } from "../host/contract.ts";
 import { menuTemplate } from "../desktop/menu.ts";
@@ -322,13 +323,14 @@ test("a build is canceled only once it runs, and shown once there is one", () =>
 });
 
 /**
- * What presses do that isn't an action of the window. Each is a part of the
- * control or the message that it stands in: choosing, showing or closing it, or
- * asking again for what it couldn't show.
+ * What the handlers in `ui` do, but for a button that runs its command. Each is
+ * a part of the control or the message that it stands in: choosing, moving,
+ * showing or closing it, or asking again for what it couldn't show. The few that
+ * run a command do something of their own around it.
  */
 const PARTS: Record<string, string[]> = {
-  // The build that runs can't be canceled again.
-  "build.tsx": ["() => {}"],
+  // The build that runs can't be canceled again, and a double click counts once.
+  "build.tsx": ["() => {}", "onFirstClick(command.run)"],
   "choices.tsx": ["() => onChoose(each)"],
   // What the button is given, which is looked at where it is given.
   "icon-button.tsx": ["(event) => props.disabled || props.onClick(event)"],
@@ -339,7 +341,7 @@ const PARTS: Record<string, string[]> = {
     "onTrust",
   ],
   "links.tsx": ["find"],
-  // A form's and a question's own buttons.
+  // A form's and a question's own buttons and keys.
   "manage.tsx": [
     "managed.create",
     "props.onChoose",
@@ -347,18 +349,37 @@ const PARTS: Record<string, string[]> = {
     "submit",
     "() => props.dialogRef.current?.close()",
     "submit",
+    '({ key }) => key === "Escape" && props.onCancel?.()',
+    "(event) => setName(event.target.value)",
     "props.onCancel",
   ],
-  "name-search.tsx": ["trust", "() => restart(problem, failed)", "onAgain"],
+  "menu.tsx": ["moveFocus"],
+  // The first closes the search and runs its command.
+  "name-search.tsx": [
+    "() => { if (!manage.isEnabled) return; onClose(); manage.run(); }",
+    "trust",
+    "() => restart(problem, failed)",
+    "onAgain",
+  ],
   "picker.tsx": [
+    "picking.press",
     '({ target }) => { const row = (target as Element).closest<HTMLElement>("[data-row]"); picking.choose(items[Number(row?.dataset.row)]); }',
+    "(event) => picking.type(event.target.value)",
+    "picking.waitNoMore",
+    "waitNoMore",
+    "(event) => event.preventDefault()",
   ],
   "problem.tsx": ["onClick"],
   "row-list.tsx": [
+    "move",
+    "(event) => { event.preventDefault(); event.currentTarget.focus({ preventScroll: true }); }",
     '(event: MouseEvent) => { const row = (event.target as Element).closest<HTMLElement>( "[data-row]", ); if (row) onOpen(Number(row.dataset.row)); }',
   ],
   "servers.tsx": ["() => setIsOpen(!isOpen)", "again"],
-  "side-panel.tsx": ["onClose"],
+  "side-panel.tsx": [
+    '(event) => event.key === "Escape" && onClose()',
+    "onClose",
+  ],
   "sidebar.tsx": [
     "props.onToggle",
     "() => { files.refresh(id); links.find(); }",
@@ -368,47 +389,102 @@ const PARTS: Record<string, string[]> = {
     "() { onTrust(untrusted); forget(); }",
     "forget",
   ],
-  "tabs.tsx": ["() => props.onSelect(id)", "() => props.onClose(id)"],
+  // Runs its command, or keeps the menu open while that is disabled.
+  "switcher.tsx": [
+    "(event: MouseEvent) { if (isEnabled) run(); else event.preventDefault(); }",
+  ],
+  "tabs.tsx": [
+    "() => props.onSelect(id)",
+    "() => props.onSelect(id)",
+    "() => props.onKeep(id)",
+    "press",
+    "() => props.onClose(id)",
+  ],
   "tree.tsx": [
+    '(event) => { if (event.target.matches(":focus-visible")) revealActive(tree); }',
+    "(event) => { event.preventDefault(); event.currentTarget.focus({ preventScroll: true }); }",
+    '(event: KeyboardEvent) { if (isShortcut(event)) return; const row = rows[active] as Row; const turn = row.open ? "ArrowLeft" : "ArrowRight"; if (event.key === "Enter" || event.key === " ") { reach(row); use(row, event.key === "Enter"); } else if (row.kind === "folder" && event.key === turn) { reach(row); onToggle(row); } else { const next = rows[rowAfterKey(rows, active, event.key) ?? -1]; if (!next) return; reach(next); } event.preventDefault(); }',
     "(event: MouseEvent) { const row = rowUnder(event); if (!row) return; reach(row); use(row, false); }",
+    '(event: MouseEvent) { const row = rowUnder(event); if (row?.kind === "file") onOpen(row.path, true); }',
   ],
   "usages.tsx": ["onAgain"],
   "workspaces.tsx": ["props.onRetry"],
 };
-
 const ui = new URL("../ui/", import.meta.url);
 
-/** What `onClick` and `onSubmit` are set to, up to the bracket that ends it. */
-function pressesIn(source: string): string[] {
-  const starts = source.matchAll(
-    /\bon(Click|Submit)(=\{|: |(?=\([^)]*\) \{))/g,
-  );
-  return [...starts].map(({ index, 0: { length } }) => {
-    const rest = source.slice(index + length);
-    let depth = 0;
-    const end = [...rest].findIndex((sign) => {
-      if ("([{".includes(sign)) depth += 1;
-      if (")]}".includes(sign)) depth -= 1;
-      return depth < 0 || (depth === 0 && ",;".includes(sign));
-    });
-    return rest.slice(0, end).replaceAll(/\s+/g, " ").trim();
-  });
+/** Whoever is given one of these passes it on to an element. */
+const PRESS = /^on(Click|DoubleClick|Submit|(Key|Mouse|Pointer|Touch)\w+)$/;
+
+/** What each event of an element does, and what a component does on a press. */
+function handlersIn(name: string, source: string): string[] {
+  const { program, errors } = parseSync(name, source);
+  expect(errors).toEqual([]);
+  const found: string[] = [];
+  const add = ({ start, end }: { start: number; end: number }) =>
+    found.push(source.slice(start, end).replaceAll(/\s+/g, " "));
+  new Visitor({
+    JSXOpeningElement({ name: tag, attributes }) {
+      const isElement = tag.type === "JSXIdentifier" && /^[a-z]/.test(tag.name);
+      for (const each of attributes) {
+        if (each.type !== "JSXAttribute") continue;
+        const event = String(each.name.name);
+        const isHandler = isElement
+          ? /^on[A-Z]/.test(event)
+          : PRESS.test(event);
+        if (isHandler && each.value?.type === "JSXExpressionContainer") {
+          add(each.value.expression);
+        }
+      }
+    },
+    ObjectExpression({ properties }) {
+      for (const each of properties) {
+        if (each.type !== "Property" || each.key.type !== "Identifier")
+          continue;
+        if (PRESS.test(each.key.name)) add(each.value);
+      }
+    },
+  }).visit(program);
+  return found;
 }
 
-const isCommand = (press: string) => /\brun\b/.test(press);
-const isType = (press: string) => press.endsWith("=> void");
+/** How a button runs the command that it asked for with `useCommand`. */
+const RUNS = ["run", "isEnabled ? run : undefined"];
+
+function strayPresses(name: string, source: string): string[] {
+  const hasCommand = /const \{[^}]*\brun \} = useCommand\(/.test(source);
+  return handlersIn(name, source).filter(
+    (each) =>
+      !(hasCommand && RUNS.includes(each)) &&
+      !/^commandOf\([^()]*\)\.run$/.test(each),
+  );
+}
+
+test.each([
+  [
+    "a stray handler that runs something",
+    "<button onClick={() => open.run()} />",
+  ],
+  ["another object's run", "<button onClick={open.run} />"],
+  [
+    "more than a command's run",
+    '<button onClick={() => { commandOf("workspace.new").run(); start(); }} />',
+  ],
+  ["a press by another name", "<div onPointerDown={start} />"],
+  ["a press given to a component", "<IconButton onDoubleClick={start} />"],
+  ["a press in an object", "<Problem buttons={[{ onClick: start }]} />"],
+  ["a press in a method", "<button {...{ onClick() { start(); } }} />"],
+])("an action that isn't a command is found: %s", (_name, source) => {
+  expect(strayPresses("sample.tsx", source)).toHaveLength(1);
+});
 
 test("every button's action is a command, or a part of its control", () => {
   const found = readdirSync(ui)
     .filter((name) => name.endsWith(".tsx"))
     .map((name) => {
-      const presses = pressesIn(readFileSync(new URL(name, ui), "utf8"));
-      return [
-        name,
-        presses.filter((press) => !isCommand(press) && !isType(press)),
-      ] as const;
+      const source = readFileSync(new URL(name, ui), "utf8");
+      return [name, strayPresses(name, source)] as const;
     })
-    .filter(([, presses]) => presses.length > 0);
+    .filter(([, strays]) => strays.length > 0);
   expect(Object.fromEntries(found)).toEqual(PARTS);
 });
 
