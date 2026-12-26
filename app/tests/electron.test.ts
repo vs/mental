@@ -40,12 +40,15 @@ async function openServices() {
   return { fixture, dataFolder, store, id };
 }
 
-test("starts and shows the linked folders", async () => {
+async function launchWithBothLinked() {
   const { fixture, dataFolder, store, id } = await openServices();
   await store.link(id, fixture.shared);
   await store.link(id, fixture.svcLive);
+  return launchApp(dataFolder);
+}
 
-  const app = await launchApp(dataFolder);
+test("starts and shows the linked folders", async () => {
+  const app = await launchWithBothLinked();
   const window = await app.firstWindow();
   const names = window.getByRole("listitem").locator(".repository-name");
   await names.last().waitFor();
@@ -217,11 +220,7 @@ test("the built app runs its own ty for an open file, and ends it", async () => 
 });
 
 test("R10 follows source across repositories", async () => {
-  const { fixture, dataFolder, store, id } = await openServices();
-  await store.link(id, fixture.shared);
-  await store.link(id, fixture.svcLive);
-
-  const app = await launchApp(dataFolder);
+  const app = await launchWithBothLinked();
   const page = await app.firstWindow();
   await page.getByRole("button", { name: "svc-live", exact: true }).click();
   await page.getByRole("treeitem", { name: "main.py" }).click();
