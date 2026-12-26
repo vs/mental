@@ -1,4 +1,4 @@
-import { cpSync } from "node:fs";
+import { cpSync, renameSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -27,6 +27,7 @@ import { standIn } from "./support/stand-in.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
+vi.mock("node:fs", { spy: true });
 vi.mock("@electron/packager", () => ({ packager: vi.fn() }));
 
 const { platform, arch } = process;
@@ -138,6 +139,11 @@ async function filesIn(folder: string) {
 const ran = () => readFile(join(root, "ran"), "utf8");
 const packageFolder = () => join(app, "dist/Mental.app");
 
+async function packagingFolders(): Promise<string[]> {
+  const names = await readdir(join(app, "dist"));
+  return names.filter((name) => name.startsWith("packaging"));
+}
+
 test("the package holds the app, its programs and the notices, no more", async () => {
   expect(await packageApp(app)).toBe(packageFolder());
   const resources = join(packageFolder(), "Contents/Resources");
@@ -158,7 +164,7 @@ test("the package holds the app, its programs and the notices, no more", async (
   expect(String(notices)).toBe(
     `Mental 0.1.0\n\nCopyright (c) 2026 Someone. All rights reserved.\n\n${"-".repeat(80)}\n\nty ${tools.ty.version}\n\nty's license\n\n${"-".repeat(80)}\n\nreact 19\n\nreact's license\n`,
   );
-  expect(await readdir(join(app, "dist"))).not.toContain("packaging");
+  expect(await packagingFolders()).toEqual([]);
 });
 
 test("the package is named, and made from the pinned Electron", async () => {
@@ -187,7 +193,8 @@ test("mentalc is built for release, and what is signed is checked", async () => 
   expect(commands).toContain(
     `cargo build --release --locked --package mental-mentalc --target-dir ${root}/target`,
   );
-  const made = join(app, "dist/packaging/out/Mental-darwin-arm64/Mental.app");
+  const [{ out }] = vi.mocked(packager).mock.lastCall as [Options];
+  const made = join(out as string, "Mental-darwin-arm64/Mental.app");
   expect(commands.filter((line) => line.startsWith("codesign"))).toEqual([
     `codesign --force --sign - ${made}/Contents/Resources/mentalc`,
     `codesign --force --deep --sign - ${made}`,
@@ -203,6 +210,27 @@ test("a second package replaces the first", async () => {
   expect(await readdir(join(packageFolder(), "Contents"))).toEqual([
     "Resources",
   ]);
+});
+
+test("the only package left is kept, by the next run too", async () => {
+  await mkdir(packageFolder());
+  await writeFile(join(packageFolder(), "last"), "");
+  const real = await vi.importActual<typeof import("node:fs")>("node:fs");
+  const refuse: typeof renameSync = (from, to) => {
+    throw new Error(`EPERM: rename '${from}' -> '${to}'`);
+  };
+  vi.mocked(renameSync)
+    .mockImplementationOnce(real.renameSync)
+    .mockImplementationOnce(refuse)
+    .mockImplementationOnce(refuse);
+  const [, kept] =
+    /rename '(\S+)' -> \S+\n/.exec(
+      await packageApp(app).then(String, String),
+    ) ?? [];
+  expect(await readdir(String(kept))).toEqual(["last"]);
+  await packageApp(app);
+  expect(await readdir(packageFolder())).toEqual(["Contents"]);
+  expect(await readdir(String(kept))).toEqual(["last"]);
 });
 
 test.each([
@@ -234,7 +262,7 @@ test.each([
     expect(failure).toContain(`Can't ${step}`);
     expect(failure).toContain("run `pnpm package` in app/.");
     expect(await readdir(packageFolder())).toEqual(["last"]);
-    expect(await readdir(join(app, "dist"))).not.toContain("packaging");
+    expect(await packagingFolders()).toEqual([]);
   },
 );
 
@@ -257,7 +285,7 @@ test("an Electron that can't be had says what to do", async () => {
   await expect(packageApp(app)).rejects.toThrow(
     /Can't put the app together: Error: fetch failed\nCheck the network/,
   );
-  expect(await readdir(join(app, "dist"))).not.toContain("packaging");
+  expect(await packagingFolders()).toEqual([]);
 });
 
 test.each([

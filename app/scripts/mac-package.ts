@@ -4,6 +4,7 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -35,11 +36,10 @@ export async function packageApp(app: string): Promise<string> {
       `The package is made only on macOS with Apple silicon, and this is ${system}. Run \`pnpm start\` in app/ to use the app here.`,
     );
   }
-  const staging = join(app, "dist/packaging");
   const packaged = join(app, `dist/${NAME}.app`);
-  rmSync(staging, { recursive: true, force: true });
+  const staging = mkdtempSync(join(app, "dist/packaging-"));
+  const replaced = join(staging, "replaced.app");
   try {
-    mkdirSync(staging, { recursive: true });
     const commit = await step(
       "read the commit",
       "Work in a checkout made with Git",
@@ -57,12 +57,13 @@ export async function packageApp(app: string): Promise<string> {
       "Check that this folder can be written",
       () =>
         existsSync(packaged)
-          ? swap(made, packaged, join(staging, "replaced.app"))
+          ? swap(made, packaged, replaced)
           : renameSync(made, packaged),
     );
     return packaged;
   } finally {
-    rmSync(staging, { recursive: true, force: true });
+    const isOnlyPackage = existsSync(replaced) && !existsSync(packaged);
+    if (!isOnlyPackage) rmSync(staging, { recursive: true });
   }
 }
 
