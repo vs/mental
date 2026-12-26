@@ -403,6 +403,23 @@ test("a request keeps the focus, and no other is sent meanwhile", async () => {
   expect(asked).toEqual([["workspace.link", { workspace: services.id }]]);
 });
 
+test("a name that is sent twice makes one workspace", async () => {
+  const created = Promise.withResolvers<void>();
+  const { asked } = showManage([services], {
+    "workspace.create": async () => {
+      await created.promise;
+      return { ok: true, value: tools };
+    },
+  });
+  await button("New workspace").click();
+  await userEvent.keyboard("Tools{Enter}");
+  await expect.element(whole()).toHaveAttribute("aria-busy", "true");
+  await userEvent.keyboard("{Enter}");
+  created.resolve();
+  await expect.element(whole()).toHaveAttribute("aria-busy", "false");
+  expect(asked).toEqual([["workspace.create", { name: "Tools" }]]);
+});
+
 test("a request that breaks off says so and leaves the page usable", async () => {
   const { asked } = showManage([services], { "workspace.link": breakOff });
   await expectUsable(button("Choose a folder to link"), asked);
