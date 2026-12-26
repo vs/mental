@@ -299,49 +299,14 @@ function whyNotAsked(workspace: Workspace | undefined): string {
 
 type Missing = Heard["problems"][number] & { linked: Repository };
 
-/** In the order of the repositories. */
-function missingFrom(
-  problems: Heard["problems"],
-  repositories: Repository[],
-): Missing[] {
-  return repositories.flatMap((linked) =>
-    problems
-      .filter(({ repository }) => repository === linked.id)
-      .map((problem) => ({ ...problem, linked })),
-  );
-}
-
-/** The one that answers nothing more until it is restarted. */
-function failedServer(
-  statuses: ServerStatus[],
-  asked: string,
-  message: string,
-): ServerStatus | undefined {
-  return statuses.find(
-    ({ repository, state, problem }) =>
-      repository === asked &&
-      state === "failed" &&
-      problem?.message === message,
-  );
-}
-
-/** Why names can be missing, and what the user can do about it. */
-function Missed(props: {
-  servers: SearchedServers;
-  heard: Heard;
-  isBusy: boolean;
-  repositories: Repository[];
-  labels: Labels;
+/** What the user did about a problem, and the newest of it that was refused. */
+function useSolving(props: {
+  host: Host;
   onTrust: (repository: Repository) => Promise<Reply<unknown>> | undefined;
   onAgain: () => void;
 }) {
-  const { servers, heard, repositories, labels, onAgain } = props;
-  const { refusal, problems } = heard;
+  const { host, onTrust, onAgain } = props;
   const [refused, setRefused] = useState<Missing>();
-  const missing = missingFrom(problems, repositories);
-  const isUnsolved = missing.some(
-    ({ repository }) => repository === refused?.repository,
-  );
 
   async function solve(
     problem: Missing,
@@ -354,24 +319,55 @@ function Missed(props: {
     setRefused({ ...problem, message, command: null, asksTrust: false });
   }
 
-  /** The new search waits for the server that starts. */
-  function restart(problem: Missing, { repository, language }: ServerStatus) {
-    const server = { repository, language };
-    solve(
-      problem,
-      servers.host.request("servers.restart", server).catch(brokenOff),
-    );
-    onAgain();
-  }
+  return {
+    refused,
+    trust: (problem: Missing) => solve(problem, onTrust(problem.linked)),
+    /** The new search waits for the server that starts. */
+    restart(problem: Missing, { repository, language }: ServerStatus) {
+      const server = { repository, language };
+      solve(problem, host.request("servers.restart", server).catch(brokenOff));
+      onAgain();
+    },
+  };
+}
+
+/** Why names can be missing, and what the user can do about it. */
+function Missed(props: {
+  servers: SearchedServers;
+  heard: Heard;
+  isBusy: boolean;
+  repositories: Repository[];
+  labels: Labels;
+  onTrust: (repository: Repository) => Promise<Reply<unknown>> | undefined;
+  onAgain: () => void;
+}) {
+  const { heard, repositories, labels, onTrust, onAgain } = props;
+  const { host, statuses } = props.servers;
+  const { refusal, problems } = heard;
+  const { refused, trust, restart } = useSolving({ host, onTrust, onAgain });
+  // In the order of the repositories.
+  const missing = repositories.flatMap((linked) =>
+    problems
+      .filter(({ repository }) => repository === linked.id)
+      .map((problem) => ({ ...problem, linked })),
+  );
+  const isUnsolved = missing.some(
+    ({ repository }) => repository === refused?.repository,
+  );
 
   function buttonsFor(problem: Missing) {
-    const { repository, linked, message } = problem;
+    const { repository, message } = problem;
     if (problem.asksTrust) {
       const label = `Trust ${labels.get(repository)}`;
-      const trust = () => solve(problem, props.onTrust(linked));
-      return [{ label, onClick: trust }];
+      return [{ label, onClick: () => trust(problem) }];
     }
-    const failed = failedServer(servers.statuses, repository, message);
+    /** It answers nothing more until it is restarted. */
+    const failed = statuses.find(
+      (server) =>
+        server.repository === repository &&
+        server.state === "failed" &&
+        server.problem?.message === message,
+    );
     return failed
       ? [{ label: "Restart", onClick: () => restart(problem, failed) }]
       : [];
