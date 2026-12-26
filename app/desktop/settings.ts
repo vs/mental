@@ -1,14 +1,15 @@
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
 import { errorCode, Failure, folderFailure } from "./failure.ts";
+import { absolutePath } from "./files/absolute-path.ts";
 import { writeAtomically } from "./files/atomic.ts";
 import { jsonFile } from "./files/json.ts";
 
 const settingsFile = jsonFile.pipe(
   z.strictObject({
     format: z.literal(1),
-    rustAnalyzer: z.string().refine(isAbsolute, "Expected a full path"),
+    rustAnalyzer: absolutePath,
   }),
 );
 

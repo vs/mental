@@ -1,11 +1,12 @@
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
+import { filePath } from "../../host/contract.ts";
 import { type Environment, environmentIn } from "./python-environment.ts";
 import type { Reader } from "./reading.ts";
 
 const requirements = z.array(z.string()).default([]);
 
-const source = z.object({ path: z.string().optional() });
+const source = z.object({ path: filePath.optional() });
 
 const pyprojectFile = z.object({
   project: z
@@ -53,9 +54,9 @@ const lockFile = z.object({
       z.object({
         name: z.string(),
         source: z.object({
-          editable: z.string().optional(),
-          directory: z.string().optional(),
-          virtual: z.string().optional(),
+          editable: filePath.optional(),
+          directory: filePath.optional(),
+          virtual: filePath.optional(),
         }),
         dependencies: named.default([]),
         "optional-dependencies": z.record(z.string(), named).default({}),

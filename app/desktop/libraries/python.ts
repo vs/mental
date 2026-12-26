@@ -9,7 +9,11 @@ import {
 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { Library, Repository } from "../../host/contract.ts";
+import {
+  filePath,
+  type Library,
+  type Repository,
+} from "../../host/contract.ts";
 import { isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { type Environment, environmentIn } from "./python-environment.ts";
@@ -52,7 +56,8 @@ const directUrl = jsonText
       context.addIssue("Expected the URL of a folder");
       return z.NEVER;
     }
-  });
+  })
+  .pipe(filePath.optional());
 
 /** Folders in the standard library's that hold compiled files or packages. */
 const NOT_STANDARD = ["__pycache__", "site-packages"];

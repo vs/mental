@@ -525,6 +525,16 @@ test.each([
     `version = 1\n${"[[package]]\nname = 1\n".repeat(10_000)}`,
     "package: Invalid input: expected string, received number",
   ],
+  ...["editable", "directory", "virtual"].map((kind) => [
+    "uv.lock",
+    `version = 1\n[[package]]\nname = "x"\nsource = { ${kind} = "\\u0000" }\n`,
+    "package: Expected no zero character",
+  ]),
+  [
+    "pyproject.toml",
+    '[tool.uv.sources]\nx = { path = "\\u0000" }\n',
+    "tool: Expected no zero character",
+  ],
   ["pyproject.toml", "[SECRET\n", "line 1 isn't valid TOML"],
   ["pyproject.toml", `x = ${"[".repeat(100_000)}`, "line 1 isn't valid TOML"],
   [
@@ -644,6 +654,8 @@ test("a direct_url.json with an error leaves the packages listed", async () => {
     "{",
     '{"url": 1}',
     '{"url": "https://example.com/x", "dir_info": {}}',
+    '{"url": "file:///%00", "dir_info": {}}',
+    '{"url": "file:///x", "dir_info": {}, "subdirectory": "\\u0000"}',
   ]) {
     await writeFile(file, text);
     const found = await libraries();

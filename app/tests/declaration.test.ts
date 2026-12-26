@@ -133,6 +133,7 @@ describe("a server's answer", () => {
       () => "file://there/a.py",
       "file://there/a.py",
     ],
+    ["has a zero character", () => "file:///a%00b.py", "file:///a%00b.py"],
     [
       "is outside",
       () => pathToFileURL("/etc/hosts").href,

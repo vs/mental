@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { access, constants, readdir, readFile, rm } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, join } from "node:path";
 import { z } from "zod";
 import type {
   HostError,
@@ -10,6 +10,7 @@ import type {
   Workspace,
 } from "../host/contract.ts";
 import { errorCode, Failure, folderFailure } from "./failure.ts";
+import { absolutePath } from "./files/absolute-path.ts";
 import { writeAtomically } from "./files/atomic.ts";
 import { jsonFile } from "./files/json.ts";
 import { Folders } from "./folders.ts";
@@ -18,7 +19,7 @@ import { type LinkedRepository, requireTrust } from "./trust.ts";
 
 const storedFolder = z.strictObject({
   id: z.uuid(),
-  path: z.string().refine(isAbsolute, "Expected an absolute path"),
+  path: absolutePath,
   trusted: z.boolean(),
 });
 

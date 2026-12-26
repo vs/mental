@@ -1,6 +1,6 @@
 import { extname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Language, Place } from "../../host/contract.ts";
+import { filePath, type Language, type Place } from "../../host/contract.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { readSource } from "../files/read.ts";
 import { pythonLibraryFile } from "../libraries/python.ts";
@@ -85,7 +85,7 @@ export async function openedAt(
 /** `undefined` for the address of anything but a file on this computer. */
 export function filePathOf(uri: string): string | undefined {
   try {
-    return fileURLToPath(uri);
+    return filePath.safeParse(fileURLToPath(uri)).data;
   } catch {
     return undefined;
   }

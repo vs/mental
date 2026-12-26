@@ -669,6 +669,13 @@ const unreadable: [string, string | Uint8Array][] = [
       folders: [{ id: FOLDER_ID, path: "shared", trusted: false }],
     }),
   ],
+  [
+    "holds a path with a zero character",
+    JSON.stringify({
+      ...validFile,
+      folders: [{ id: FOLDER_ID, path: "/\0", trusted: false }],
+    }),
+  ],
 ];
 
 test.each(unreadable)(
@@ -969,6 +976,12 @@ test("any workspace written is read back equal", async () => {
 });
 
 test("any JSON gives a workspace or a validation error", async () => {
+  const withPath = (path: string) => ({
+    format: 1,
+    id: WORKSPACE_ID,
+    name: "",
+    folders: [{ id: FOLDER_ID, path, trusted: false }],
+  });
   const nearlyValid = fc.record({
     format: fc.oneof(fc.constant(1), fc.jsonValue()),
     id: fc.oneof(fc.constant(WORKSPACE_ID), fc.jsonValue()),
@@ -998,7 +1011,7 @@ test("any JSON gives a workspace or a validation error", async () => {
         expect(message).toContain(basename(workspaceFile(WORKSPACE_ID)));
       }
     }),
-    { numRuns: 300 },
+    { numRuns: 300, examples: [[withPath("/\0")]] },
   );
 });
 

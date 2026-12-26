@@ -93,7 +93,7 @@ async function put(path: string, text = ""): Promise<void> {
 }
 
 async function rustcSays(sysroot: string) {
-  const script = `[ "$1" = --version ] && echo 'rustc 1.99.0 (abc 2026)' || printf %s '${sysroot}'`;
+  const script = `[ "$1" = --version ] && echo 'rustc 1.99.0 (abc 2026)' || printf %b '${sysroot}'`;
   await standIn(join(programs, "rustc"), script);
 }
 
@@ -462,6 +462,19 @@ test("a Cargo that fails is quoted without a password, and only in the list", as
   });
 });
 
+test("a stale lockfile whose path has a zero character leaves Cargo's words", async () => {
+  await cargoSays("", cannotLock("/\0/Cargo.lock"));
+  expect(await libraries()).toMatchObject({
+    problems: [
+      {
+        message: expect.stringContaining("Cargo can't list the libraries of"),
+        command: "cargo tree --locked --offline",
+        cargoMessage: expect.stringContaining("cannot update the lock file"),
+      },
+    ],
+  });
+});
+
 test("a Cargo that fails without a word has no message", async () => {
   await cargoSays("", "\n");
   expect(await libraries()).toMatchObject({
@@ -472,6 +485,11 @@ test("a Cargo that fails without a word has no message", async () => {
 test.each([
   ["rustc without sources", "", "rustup component add rust-src"],
   ["a rustc that prints no folder", "nowhere", "rustc --print sysroot"],
+  [
+    "a rustc that prints a zero character",
+    "/tool\\0000chain\n",
+    "rustc --print sysroot",
+  ],
 ])("%s leaves the crates listed", async (_name, printed, command) => {
   await cargoLists(toolCrate("one"), { id: "one", at: registry("one") });
   await rustcSays(printed || `${fixture.root}\n`);
@@ -575,6 +593,10 @@ test("metadata without its resolved packages is an error that says where", async
   await cargoSays("SECRET");
   await expect(metadata()).rejects.toThrow(
     "at the start: Expected JSON. Install a newer Rust toolchain",
+  );
+  await cargoLists(toolCrate(), { id: "one", at: "/\0" });
+  await expect(metadata()).rejects.toThrow(
+    "at packages.1.manifest_path: Expected no zero character. ",
   );
 });
 

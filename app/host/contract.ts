@@ -128,7 +128,7 @@ const serverStatus = z.strictObject({
 });
 
 /** Relative to a repository, or absolute for a file of one of its libraries. */
-const filePath = z
+export const filePath = z
   .string()
   .refine((path) => !path.includes("\0"), "Expected no zero character");
 

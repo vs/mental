@@ -35,6 +35,10 @@ test.each([
   ["has a newer format", '{"format":2,"rustAnalyzer":"/bin/ra"}'],
   ["names no full path", '{"format":1,"rustAnalyzer":"ra"}'],
   [
+    "names a path with a zero character",
+    '{"format":1,"rustAnalyzer":"/bin/\\u0000ra"}',
+  ],
+  [
     "holds more than the app knows",
     '{"format":1,"rustAnalyzer":"/bin/ra","more":1}',
   ],

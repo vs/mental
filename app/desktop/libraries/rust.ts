@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { HostError, Library } from "../../host/contract.ts";
 import { innermost, isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
+import { absolutePath } from "../files/absolute-path.ts";
 import { LIST_LIMIT_MS, listFiles } from "../files/tree.ts";
 import { type LinkedRepository, runTrusted } from "../trust.ts";
 import { cargoMessage } from "./cargo-message.ts";
@@ -28,8 +29,6 @@ const RUSTC_LIMIT_MS = 5_000;
 /** Where Cargo and rustup keep the sources of libraries. */
 const IN_LIBRARIES =
   /\/registry\/src\/|\/git\/checkouts\/|\/lib\/rustlib\/src\/rust\//;
-
-const absolutePath = z.string().refine(isAbsolute, "Expected a full path");
 
 /** The name of a folder in the list of libraries. */
 const word = z.string().regex(/^[^\s/]+$/, "Expected one word");
@@ -377,7 +376,8 @@ async function whyCargoFailed(
   stderr: string,
 ): Promise<[error: HostError, command: string]> {
   const [, lock] =
-    /^error: .*lock file (\/.*\/Cargo\.lock) .*--locked/m.exec(stderr) ?? [];
+    /^error: .*lock file (\/[^\0\n]*\/Cargo\.lock) .*--locked/m.exec(stderr) ??
+    [];
   if (lock !== undefined) {
     return (await unlessMissing(lock, lstat(lock)))
       ? [
@@ -428,7 +428,7 @@ async function standardLibraryOf(
 ): Promise<Source> {
   const { path } = repository;
   const [sysroot, version] = await Promise.all([
-    askRustc(repository, ["--print", "sysroot"], /^(\/.*)\n$/),
+    askRustc(repository, ["--print", "sysroot"], /^(\/[^\0\n]*)\n$/),
     askRustc(repository, ["--version"], /^rustc ([^\s/]+)/),
   ]);
   const root = await canonicalPath(
