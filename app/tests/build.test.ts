@@ -10,6 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import * as fc from "fast-check";
 import {
   afterEach,
@@ -427,17 +428,18 @@ test("a build is ended after its limit, with what it started", async () => {
 test("a build that takes 6 hours is ended, and says so", async () => {
   const { path } = await standInMentalc(programs, {}, true);
   const { tell, ends } = heardBuilds();
-  const setTimer = vi.spyOn(globalThis, "setTimeout");
-  onTestFinished(() => setTimer.mockRestore());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
   new Builds(path, tell).start(
     { id: "one", path: fixture.shared },
     "/usr/bin:/bin",
   );
-  const over = await vi.waitFor(() => {
-    const limit = setTimer.mock.calls.find(([, ms]) => ms === 21_600_000);
-    return (limit as [() => void])[0];
-  }, 10_000);
-  over();
+  while (vi.getTimerCount() === 0) await nextTurn();
+  vi.advanceTimersByTime(21_599_999);
+  expect(vi.getTimerCount()).toBe(1);
+  vi.advanceTimersByTime(1);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.useRealTimers();
   expect(await ends()).toEqual([
     {
       kind: "failed",
