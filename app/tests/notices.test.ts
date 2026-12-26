@@ -1,8 +1,16 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { bundledPackages, noticesOf } from "../scripts/notices.ts";
+import { standIn } from "./support/stand-in.ts";
 
 const app = join(import.meta.dirname, "..");
 let folder: string;
@@ -36,6 +44,28 @@ test("the app's packages come with their licenses, lucide-react's too", () => {
   );
   expect(notices).toMatch(
     /^vscode-jsonrpc [\d.]+\n[\s\S]*?NOTICES AND INFORMATION/m,
+  );
+});
+
+test("each version of a package comes with its own license", async () => {
+  const [old, now] = await Promise.all([
+    packageWith("old", { LICENSE: "MIT\n" }),
+    packageWith("now", { LICENSE: "Apache\n" }),
+  ]);
+  const listed = {
+    MIT: [
+      {
+        name: "two",
+        versions: ["1.0.0", "2.0.0"],
+        paths: [old.folder, now.folder],
+      },
+    ],
+  };
+  await standIn(join(folder, "pnpm"), `echo '${JSON.stringify(listed)}'`);
+  vi.stubEnv("PATH", folder);
+  onTestFinished(() => void vi.unstubAllEnvs());
+  expect(noticesOf(bundledPackages(app))).toBe(
+    `two 1.0.0\n\nMIT\n\n${"-".repeat(80)}\n\ntwo 2.0.0\n\nApache\n`,
   );
 });
 
