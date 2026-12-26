@@ -16,6 +16,17 @@ export default defineConfig({
         },
       },
       {
+        test: {
+          name: "notices",
+          environment: "node",
+          include: ["tests/notices/*.test.ts"],
+          hookTimeout: REAL_SYSTEM_MS,
+          // macOS tells of changes late or never while other tests write.
+          sequence: { groupOrder: 1 },
+          fileParallelism: false,
+        },
+      },
+      {
         plugins: [react()],
         // Found late, a dependency reloads the page under a running test.
         optimizeDeps: { entries: ["ui/*main.tsx", "tests/ui/**/*.spec.*"] },

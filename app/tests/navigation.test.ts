@@ -47,7 +47,6 @@ import { heardUsages, shortly } from "./support/heard-usages.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standInServer } from "./support/servers.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
-import { untilTold } from "./support/until-told.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -755,22 +754,6 @@ test("symbols are found with what they are declared in", async () => {
     "method Box.unpack shared src/shared/box.py:1:8",
     "constant UNPACKED base src/lib.rs:6:10",
   ]);
-});
-
-test("a new file is found once its folder's change is told", async () => {
-  const { shared } = fixture;
-  const app = await openApp([shared]);
-  await app.ask("files.list", { repository: app.idOf(shared) });
-  const named = async () => (await app.named("files", "brand.py")).results;
-  expect(await named()).toEqual([]);
-  await untilTold(
-    () => write(join(shared, "brand.py"), ""),
-    (limit) =>
-      vi.waitFor(
-        async () => expect(await named()).toEqual(["shared brand.py"]),
-        limit,
-      ),
-  );
 });
 
 test("F8 shows the signature on hover", async () => {
