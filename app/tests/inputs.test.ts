@@ -446,6 +446,10 @@ test.each([
   ["/repo/one/deep", true],
   ["/repo/one/uv.lock", true],
   ["/repo/one/README.md", true],
+  ["/repo/one/readme.md", true],
+  ["/repo/one/v1.2", true],
+  ["/repo/one/my.pkg", true],
+  ["/repo/one/deep.er/my.pkg", true],
   ["/repo/one/.python-version", true],
   ["/repo/one/.venv", true],
   ["/repo/one/.venv/pyvenv.cfg", true],
@@ -456,6 +460,10 @@ test.each([
   ["/repo/one/deep/.python-version", false],
   ["/repo/one/deep/README.md", false],
   ["/repo/one/notes.txt", false],
+  ["/repo/one/logs/Today.LOG", false],
+  ["/repo/one/data.db", false],
+  ["/repo/one/data.db-journal", false],
+  ["/repo/one/.my.pkg", false],
   ["/repo/other/main.py", false],
 ])("a change of %j can alter inputs: %s", (path, canAlter) => {
   expect(canChangeInputs(path || "/", ["/none", "/repo/one"])).toBe(canAlter);

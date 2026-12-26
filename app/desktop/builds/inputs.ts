@@ -27,6 +27,10 @@ const isLeftOut = (name: string) =>
 const isSource = (name: string) =>
   name === "pyproject.toml" || /\.pyi?$/.test(name);
 
+/** What often changes and is neither a source nor a folder, by its name. */
+const NO_SOURCE =
+  /\.(csv|db|html|jpe?g|jsonl?|lock|log|md|parquet|pdf|png|sqlite3?|tmp|txt|xml|ya?ml)(-\w+)?$/i;
+
 export interface FoundInputs {
   /** `null` if they can't be told, as for a broken `pyproject.toml`. */
   inputs: Inputs | null;
@@ -58,12 +62,12 @@ export function canChangeInputs(path: string, folders: string[]): boolean {
 }
 
 function canHoldInputs(path: string): boolean {
-  if (PROJECT_FILES.includes(path)) return true;
+  const isOfProject = (each: string) =>
+    each.toLowerCase() === path.toLowerCase();
+  if (PROJECT_FILES.some(isOfProject)) return true;
   const parts = path.split("/");
   if (parts[0] === ".venv") return !parts.includes("__pycache__");
-  const name = basename(path);
-  const canBeFolder = !name.includes(".");
-  return !parts.some(isLeftOut) && (canBeFolder || isSource(name));
+  return !parts.some(isLeftOut) && !NO_SOURCE.test(basename(path));
 }
 
 async function readInputs(

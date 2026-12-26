@@ -266,3 +266,24 @@ describe("a change that is told of", () => {
     expect(heard).toHaveLength(1);
   });
 });
+
+describe("by its name alone, a change", () => {
+  test("starts a read if a folder with a dot in its name is moved in", async () => {
+    const { models } = await currentIn([fixture.svcLive]);
+    const kept = join(fixture.root, "v1.2");
+    await mkdir(kept);
+    await writeFile(join(kept, "old.py"), "");
+    await rename(kept, join(fixture.svcLive, "v1.2"));
+    tellChange(fixture.svcLive, "v1.2");
+    expect((await models(2))[1]).toMatchObject({ state: "out-of-date" });
+  });
+
+  test("starts no read by a log that is written all the time", async () => {
+    const { heard } = await currentIn([fixture.svcLive]);
+    for (let written = 0; written < 12; written++) {
+      tellChange(fixture.svcLive, "server.log");
+      await setTimeout(100);
+    }
+    expect(heard).toHaveLength(1);
+  });
+});
