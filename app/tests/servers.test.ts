@@ -30,7 +30,7 @@ import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Payload, ServerState, ServerStatus } from "../host/contract.ts";
 import { tools } from "../scripts/tools.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { answerOf, linkedAt, standInServer } from "./support/servers.ts";
 import { expectEnded, standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
@@ -279,15 +279,12 @@ function teller() {
     },
     /** Waits until the only server is in this state, or there is none. */
     until: (state: ServerState | null) =>
-      vi.waitFor(
-        () => {
-          expect(last.map((server) => server.state)).toEqual(
-            state === null ? [] : [state],
-          );
-          return last[0] as ServerStatus;
-        },
-        { timeout: 20_000 },
-      ),
+      vi.waitFor(() => {
+        expect(last.map((server) => server.state)).toEqual(
+          state === null ? [] : [state],
+        );
+        return last[0] as ServerStatus;
+      }, SYSTEM_WAIT),
   };
 }
 
@@ -501,13 +498,15 @@ test("F12 survives servers", async () => {
   const lacksIt = "echo 'error: not installed' >&2; exit 1";
   await pick(await standIn(join(root, "shim"), lacksIt));
   const install = "rustup component add rust-analyzer";
-  await vi.waitFor(async () =>
-    expect((await until("failed")).problem).toEqual({
-      message: expect.stringContaining(`Run ${install} there`),
-      command: install,
-      asksProgram: true,
-      said: { by: "rust-analyzer", text: "error: not installed" },
-    }),
+  await vi.waitFor(
+    async () =>
+      expect((await until("failed")).problem).toEqual({
+        message: expect.stringContaining(`Run ${install} there`),
+        command: install,
+        asksProgram: true,
+        said: { by: "rust-analyzer", text: "error: not installed" },
+      }),
+    SYSTEM_WAIT,
   );
   await opens(rust, "src/main.rs");
 

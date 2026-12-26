@@ -15,7 +15,7 @@ import {
 import { isWriting, writeAtomically } from "../desktop/files/atomic.ts";
 import { exitWithoutDisk, quitWithoutDisk } from "../desktop/quit.ts";
 import { makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -163,7 +163,7 @@ test("a quit asked for while a written file is closed keeps the new text", async
   expect(isWriting()).toBe(true);
   app.quit();
   await written;
-  await expect.poll(() => exit).toHaveBeenCalledOnce();
+  await expect.poll(() => exit, SYSTEM_WAIT).toHaveBeenCalledOnce();
   expect(left).toEqual([{ files: ["a.json"], text: "new" }]);
 });
 

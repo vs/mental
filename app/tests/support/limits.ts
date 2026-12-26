@@ -5,3 +5,6 @@
  * programs keep the machine busy.
  */
 export const REAL_SYSTEM_MS = 60_000;
+
+/** How long a wait inside such a test may take. */
+export const SYSTEM_WAIT = { timeout: 20_000 };

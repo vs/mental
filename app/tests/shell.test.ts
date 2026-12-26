@@ -32,7 +32,7 @@ import {
   type HostError,
   requests,
 } from "../host/contract.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { recorded } from "./support/recorded-host.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -367,7 +367,7 @@ test.each([
   ["isn't asked again for a page that is there", false],
 ])("the disk %s", async (_, loading) => {
   const windows = await start();
-  await expect.poll(diskRequests).toEqual([]);
+  await expect.poll(diskRequests, SYSTEM_WAIT).toEqual([]);
   const load = holdNextLoad();
   const shown = windows.show("manage");
   if (!loading) load.resolve();
@@ -376,12 +376,12 @@ test.each([
   expect(diskRequests()).toHaveLength(loading ? 1 : 0);
   load.resolve();
   await shown;
-  await expect.poll(diskRequests).toEqual([]);
+  await expect.poll(diskRequests, SYSTEM_WAIT).toEqual([]);
 });
 
 test("windows closed while they load ask the disk once until it answers", async () => {
   const windows = await start();
-  await expect.poll(diskRequests).toEqual([]);
+  await expect.poll(diskRequests, SYSTEM_WAIT).toEqual([]);
   const closeWhileLoading = async () => {
     const load = holdNextLoad();
     const shown = windows.show("manage");
@@ -393,10 +393,10 @@ test("windows closed while they load ask the disk once until it answers", async 
   await closeWhileLoading();
   await closeWhileLoading();
   expect(diskRequests()).toHaveLength(1);
-  await expect.poll(diskRequests).toEqual([]);
+  await expect.poll(diskRequests, SYSTEM_WAIT).toEqual([]);
   await closeWhileLoading();
   expect(diskRequests()).toHaveLength(1);
-  await expect.poll(diskRequests).toEqual([]);
+  await expect.poll(diskRequests, SYSTEM_WAIT).toEqual([]);
 });
 
 test("the page is loaded once every guard is set", async () => {
@@ -901,7 +901,10 @@ test("a failure that says how to fix it is shown as it is", async () => {
 });
 
 async function expectBox(shown: string) {
-  await vi.waitFor(() => expect(electron.parts.app.exit).toHaveBeenCalled());
+  await vi.waitFor(
+    () => expect(electron.parts.app.exit).toHaveBeenCalled(),
+    SYSTEM_WAIT,
+  );
   expect(electron.parts.dialog.showErrorBox).toHaveBeenCalledWith(
     "Mental can't start",
     shown,

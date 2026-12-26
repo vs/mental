@@ -24,7 +24,7 @@ import { NameSearches } from "../desktop/navigation/name-searches.ts";
 import { MOST_SYMBOLS } from "../desktop/servers/launch.ts";
 import { MOST_NAMES } from "../host/contract.ts";
 import { heardNames, inShort } from "./support/heard-names.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { linkFolders } from "./support/linked-folders.ts";
 import type { ServerPlan } from "./support/servers.ts";
 import { standInPool } from "./support/stand-in-pool.ts";
@@ -508,9 +508,10 @@ test("a search for symbols tells the results as they come, always in the same or
       },
     });
     const search = await app.begin("symbols", "A");
-    await vi.waitFor(() => expect(app.heard.of(search)).toHaveLength(2), {
-      timeout: 20_000,
-    });
+    await vi.waitFor(
+      () => expect(app.heard.of(search)).toHaveLength(2),
+      SYSTEM_WAIT,
+    );
     await writeFile(lateUntil, "");
     const last = app.shown(await app.heard.ended(search));
     expect(last.results).toEqual([
@@ -725,7 +726,10 @@ test("a search for files that is over lists no more repositories", async () => {
   vi.mocked(listFiles).mockReturnValue(listed.promise);
   const app = await openSearch(folders);
   await app.begin("files", "a");
-  await vi.waitFor(() => expect(listFiles).toHaveBeenCalledTimes(4));
+  await vi.waitFor(
+    () => expect(listFiles).toHaveBeenCalledTimes(4),
+    SYSTEM_WAIT,
+  );
   app.searches.stop();
   listed.resolve(["a.py"]);
   await nextTurn();

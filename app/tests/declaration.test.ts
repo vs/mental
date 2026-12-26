@@ -11,7 +11,7 @@ import { launchTy } from "../desktop/servers/launch.ts";
 import { ServerPool } from "../desktop/servers/pool.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import {
   type ServerPlan,
   type StandInServer,
@@ -194,7 +194,10 @@ test("a jump that was given up starts no server", async () => {
   const inRepository = vi.spyOn(store, "withRepository");
   await expect(ask()).rejects.toThrow("0.3 s");
   isGivenUp.resolve();
-  await vi.waitFor(() => expect(inRepository).toHaveBeenCalledTimes(2));
+  await vi.waitFor(
+    () => expect(inRepository).toHaveBeenCalledTimes(2),
+    SYSTEM_WAIT,
+  );
   await pause(500);
   expect(await server.starts()).toEqual([]);
 });
@@ -273,12 +276,14 @@ describe("a file that is gone but that the server still names", () => {
 test("a file that was gone is where it is declared once it is back", async () => {
   const path = join(fixture.shared, "back.py");
   const { ask, server, linked } = await openStandIn(answers([location(path)]));
-  const found = ask();
-  await expect
-    .poll(async () => (await asksOf(server)).length)
-    .toBeGreaterThan(2);
-  await writeFile(path, "class Client: ...\n");
-  expect(await found).toEqual([own(linked, "back.py")]);
+  const bringBack = async () => {
+    await expect
+      .poll(async () => (await asksOf(server)).length, SYSTEM_WAIT)
+      .toBeGreaterThan(2);
+    await writeFile(path, "class Client: ...\n");
+  };
+  const [found] = await Promise.all([ask(), bringBack()]);
+  expect(found).toEqual([own(linked, "back.py")]);
   const received = await server.received();
   const opened = received.findIndex(
     ({ method, params }) =>
@@ -341,7 +346,7 @@ test("a repository that is unlinked while a jump waits ends it", async () => {
       expect(
         (await server.received()).some(({ method }) => method === DEFINITION),
       ).toBe(true),
-    { timeout: 20_000 },
+    SYSTEM_WAIT,
   );
   await store.unlink(repository);
   servers.forget(repository);
@@ -380,7 +385,10 @@ describe("the signature at a place", () => {
       position: { line: 2, character: 9 },
     });
     await expect
-      .poll(async () => (await server.received()).map(({ method }) => method))
+      .poll(
+        async () => (await server.received()).map(({ method }) => method),
+        SYSTEM_WAIT,
+      )
       .toEqual(
         expect.arrayContaining([
           "textDocument/didOpen",

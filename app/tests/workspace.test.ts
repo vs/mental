@@ -16,7 +16,7 @@ import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { desktopHandlers, type PageName } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
@@ -252,7 +252,7 @@ test("a workspace removed while it is opened leaves Manage Workspaces", async ()
     await held;
   });
   const opening = handlers["workspace.open"]({ workspace: two.id });
-  await expect.poll(() => shown.mock.lastCall).toEqual(["main"]);
+  await expect.poll(() => shown.mock.lastCall, SYSTEM_WAIT).toEqual(["main"]);
   await handlers["workspace.remove"]({ workspace: two.id });
   release();
   await opening;

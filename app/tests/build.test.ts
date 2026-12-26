@@ -27,7 +27,7 @@ import { mentalcPath } from "../desktop/tools.ts";
 import type { Build, BuildEnd } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { untilSo } from "./support/heard-events.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { linkFolders } from "./support/linked-folders.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { expectEnded, startedByAnother } from "./support/stand-in.ts";
@@ -589,7 +589,7 @@ test("no build starts once its request was answered as too slow", async () => {
     error: { category: "unavailable" },
   });
   disk.resolve();
-  await vi.waitFor(() => expect(late).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(late).toHaveBeenCalledOnce(), SYSTEM_WAIT);
   await Promise.allSettled(late.mock.results.map(({ value }) => value));
   expect(await app.list()).toEqual([]);
 });

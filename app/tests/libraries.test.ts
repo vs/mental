@@ -21,7 +21,7 @@ import { pythonCopy } from "../desktop/libraries/python.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Library, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { stayingLinked } from "./support/staying-linked.ts";
@@ -1489,8 +1489,9 @@ test("a list of libraries goes no further once its request has ended", async () 
   const { ask } = await opened(folder, 200);
   expect(await ask("libraries.list", {})).toMatchObject({ ok: false });
   volume.resolve(found as never);
-  await vi.waitFor(() =>
-    expect(goOn.mock.results.at(-1)).toMatchObject({ type: "throw" }),
+  await vi.waitFor(
+    () => expect(goOn.mock.results.at(-1)).toMatchObject({ type: "throw" }),
+    SYSTEM_WAIT,
   );
   expect(fs.readdir).toHaveBeenCalledWith(standard, expect.anything());
   expect(fs.readdir).not.toHaveBeenCalledWith(

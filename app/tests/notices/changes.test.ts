@@ -7,7 +7,7 @@ import { dispatch } from "../../desktop/dispatch.ts";
 import { readSource } from "../../desktop/files/read.ts";
 import { desktopHandlers } from "../../desktop/handlers.ts";
 import { WorkspaceStore } from "../../desktop/workspaces.ts";
-import { REAL_SYSTEM_MS } from "../support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "../support/limits.ts";
 import { standInWindows } from "../support/stand-in-windows.ts";
 import { untilTold } from "../support/until-told.ts";
 import {
@@ -223,7 +223,10 @@ test("a new file is found once its folder's change is told", async () => {
     const asked = { search, workspace, what: "files", query: "brand.py" };
     await ask("names.search", asked);
     const last = expect.objectContaining({ search, waiting: [] });
-    await vi.waitFor(() => expect(sent.at(-1)?.payload).toEqual(last));
+    await vi.waitFor(
+      () => expect(sent.at(-1)?.payload).toEqual(last),
+      SYSTEM_WAIT,
+    );
     return sent.at(-1)?.payload;
   };
   expect(await named()).toMatchObject({ results: [] });

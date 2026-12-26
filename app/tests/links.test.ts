@@ -35,7 +35,7 @@ import { linksOf, packagesOf } from "../desktop/repository-links.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Link, Links, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { stayingLinked } from "./support/staying-linked.ts";
@@ -298,7 +298,7 @@ describe("the packages of a repository", () => {
     const { letGo, count } = await firstReads(manifest, pyproject("old"));
     const repository = stayingLinked(repositoryAt(shared));
     const slow = linksOf([repository]);
-    await vi.waitFor(() => expect(count()).toBe(1));
+    await vi.waitFor(() => expect(count()).toBe(1), SYSTEM_WAIT);
     await linksOf([repository]);
     letGo();
     await slow;
@@ -485,7 +485,7 @@ async function endingWatches() {
 test("a repository whose watch ends isn't watched again by a search for links", async () => {
   const { links, problems, searches, outOfDate } = await endingWatches();
   await links();
-  await expect.poll(() => searches.length).toBe(2);
+  await expect.poll(() => searches.length, SYSTEM_WAIT).toBe(2);
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(watchRepository).toHaveBeenCalledTimes(2);
   expect(searches).toHaveLength(2);
@@ -498,7 +498,7 @@ test("a repository whose watch ended is watched again once the user acts", async
   const { ask, idOf, links, problems, searches, outOfDate, workspace } =
     await endingWatches();
   await links();
-  await expect.poll(() => searches.length).toBe(2);
+  await expect.poll(() => searches.length, SYSTEM_WAIT).toBe(2);
   await Promise.all(searches);
   vi.mocked(watchRepository).mockReturnValue(() => {});
 

@@ -18,7 +18,7 @@ import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Links, Workspace } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { silentFolders } from "./support/silent-folders.ts";
 import {
   expectEnded,
@@ -166,7 +166,7 @@ test("trust given to the folder shown isn't given to the one located meanwhile",
   const volume = silence(tool, 1);
   pick(tool);
   const located = ask("workspace.locate", { repository });
-  await expect.poll(volume.asked).toBe(1);
+  await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
   expect(send).toHaveBeenCalledExactlyOnceWith("workspace.changed", {
     unlinked: [],
     located: [repository],
@@ -240,7 +240,7 @@ test.each(["unlink", "relink", "locate"] as const)(
     const { workspace, ask } = app;
     const volume = silence(fixture.shared);
     const links = ask("links.list", { workspace });
-    await expect.poll(volume.asked).toBe(1);
+    await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
     await app[change]();
     volume.answer();
     expect(await links).toEqual(withoutLinks);
@@ -276,7 +276,7 @@ test("a repository located while its folder was asked has no links from there", 
   const { id } = await store.link(workspace, shared);
   const volume = silence(shared);
   const found = store.repositoriesOf(workspace);
-  await expect.poll(volume.asked).toBe(1);
+  await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
   await store.locate(id, base, () => {});
   volume.answer();
   expect(await found).toEqual([]);
@@ -308,7 +308,7 @@ test("a repository whose watch ended is watched again where it is located", asyn
   const problems = async () =>
     ((await ask("links.list", { workspace })) as { value: Links }).value
       .problems;
-  await expect.poll(problems).toHaveLength(2);
+  await expect.poll(problems, SYSTEM_WAIT).toHaveLength(2);
   vi.mocked(watchRepository).mockReturnValue(() => {});
   await locate();
   expect(await problems()).toHaveLength(1);
@@ -323,7 +323,7 @@ test("a search for links that ends late follows nothing for a workspace left", a
   vi.mocked(watchRepository).mockClear();
   const volume = silence(shared);
   const late = ask("links.list", { workspace });
-  await expect.poll(volume.asked).toBe(1);
+  await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
   await ask("links.list", { workspace: other });
   volume.answer();
   expect(await late).toEqual(withoutLinks);

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { silentFolders } from "./support/silent-folders.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -50,7 +50,7 @@ test("a folder that doesn't answer holds up no other repository or change", asyn
   const { store, id, shared, live } = await linkedStore(PATIENT_MS);
   const volume = silence(shared.path);
   const waiting = store.withRepository(shared.id, ({ path }) => path);
-  await expect.poll(volume.asked).toBe(1);
+  await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
 
   const used = await store.withRepository(live.id, (found) => found);
   expect(used).toMatchObject(live);
@@ -91,7 +91,9 @@ test("a folder that doesn't answer is listed as missing, with the reason", async
   expect(volume.asked()).toBe(1);
 
   volume.answer();
-  await expect.poll(() => store.list()).toMatchObject({ problems: [] });
+  await expect
+    .poll(() => store.list(), SYSTEM_WAIT)
+    .toMatchObject({ problems: [] });
   const used = await store.withRepository(shared.id, (found) => found);
   expect(used).toMatchObject(shared);
 });
@@ -111,7 +113,7 @@ test("trust given while a folder is asked is what its use gets", async () => {
   const { store, shared } = await linkedStore(PATIENT_MS);
   const volume = silence(shared.path);
   const used = store.withRepository(shared.id, ({ trusted }) => trusted);
-  await expect.poll(volume.asked).toBe(1);
+  await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
   const trusting = store.trust(shared.id, shared.path);
   volume.answer();
   expect(await used).toBe(true);
@@ -147,7 +149,7 @@ test("a folder linked slowly is kept with what changed meanwhile", async () => {
   const { store, id, shared, live } = await linkedStore(PATIENT_MS);
   const volume = silence(fixture.base);
   const slow = store.link(id, fixture.base);
-  await expect.poll(volume.asked).toBe(1);
+  await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
   const quick = await store.link(id, fixture.tool);
   await store.unlink(live.id);
   volume.answer();
@@ -177,7 +179,8 @@ test("a folder unlinked or located while it is asked is not used", async () => {
   const asked = [shared, live].map(({ id }) =>
     store.withRepository(id, use).catch((error: unknown) => error),
   );
-  for (const volume of volumes) await expect.poll(volume.asked).toBe(1);
+  for (const volume of volumes)
+    await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
   await store.unlink(shared.id);
   const moved = join(fixture.root, "moved");
   await fs.rename(fixture.base, moved);

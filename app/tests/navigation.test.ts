@@ -44,7 +44,7 @@ import { tools } from "../scripts/tools.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { heardNames, inShort } from "./support/heard-names.ts";
 import { heardUsages, shortly } from "./support/heard-usages.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { standInServer } from "./support/servers.ts";
 import {
   expectEnded,
@@ -940,13 +940,15 @@ test("rust-analyzer is told of a change that the system reports", async () => {
   expect(await app.jump(tool, "src/main.rs", "greet;")).toEqual(found());
   reportChange(tool, "src/main.rs");
   const { href } = pathToFileURL(join(tool, "src/main.rs"));
-  await vi.waitFor(async () =>
-    expect(await server.received()).toContainEqual(
-      expect.objectContaining({
-        method: "workspace/didChangeWatchedFiles",
-        params: { changes: [{ uri: href, type: 2 }] },
-      }),
-    ),
+  await vi.waitFor(
+    async () =>
+      expect(await server.received()).toContainEqual(
+        expect.objectContaining({
+          method: "workspace/didChangeWatchedFiles",
+          params: { changes: [{ uri: href, type: 2 }] },
+        }),
+      ),
+    SYSTEM_WAIT,
   );
 });
 

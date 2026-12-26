@@ -3,6 +3,7 @@ import { onTestFinished, vi } from "vitest";
 import { type Launched, launchTy } from "../../desktop/servers/launch.ts";
 import { ServerPool } from "../../desktop/servers/pool.ts";
 import type { LinkedRepository } from "../../desktop/trust.ts";
+import { SYSTEM_WAIT } from "./limits.ts";
 import { type ServerPlan, standInServer } from "./servers.ts";
 
 /**
@@ -61,7 +62,7 @@ export async function standInPool(
             throw new Error(`${name} got ${methods.join(", ")} so far.`);
           }
         },
-        { timeout: 20_000, interval: 20 },
+        { ...SYSTEM_WAIT, interval: 20 },
       ),
   };
 }

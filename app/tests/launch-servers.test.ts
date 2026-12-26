@@ -10,7 +10,7 @@ import {
 } from "vitest";
 import type { LinkedRepository } from "../desktop/trust.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { linkedAt } from "./support/servers.ts";
 import { standIn } from "./support/stand-in.ts";
 
@@ -140,8 +140,10 @@ test("a rust-analyzer that works starts with the app's own settings", async () =
       workspace: { symbol: { search: { kind: "all_symbols", limit: 10_000 } } },
     },
   });
-  await vi.waitFor(async () =>
-    expect(await readFile(`${program}-ran`, "utf8")).toBe("--version\n\n"),
+  await vi.waitFor(
+    async () =>
+      expect(await readFile(`${program}-ran`, "utf8")).toBe("--version\n\n"),
+    SYSTEM_WAIT,
   );
 });
 

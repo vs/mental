@@ -13,7 +13,7 @@ import { desktopHandlers, type Windows } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Reply, Repository, Workspace } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -173,11 +173,13 @@ test.each<
     expect(await ask(request, params(app))).toEqual(unconfirmed);
     expect(windows.send).not.toHaveBeenCalled();
     answer();
-    await vi.waitFor(() =>
-      expect(windows.send).toHaveBeenCalledExactlyOnceWith(
-        "workspace.changed",
-        expect.anything(),
-      ),
+    await vi.waitFor(
+      () =>
+        expect(windows.send).toHaveBeenCalledExactlyOnceWith(
+          "workspace.changed",
+          expect.anything(),
+        ),
+      SYSTEM_WAIT,
     );
     expectMade(await list(), app);
     expect(windows.show).not.toHaveBeenCalled();
@@ -191,8 +193,9 @@ test("the open workspace removed late still gives way to Manage Workspaces", asy
   const removed = await ask("workspace.remove", { workspace: one.id });
   expect(removed).toEqual(unconfirmed);
   answer();
-  await vi.waitFor(() =>
-    expect(windows.close).toHaveBeenCalledExactlyOnceWith("main"),
+  await vi.waitFor(
+    () => expect(windows.close).toHaveBeenCalledExactlyOnceWith("main"),
+    SYSTEM_WAIT,
   );
   expect(windows.show).toHaveBeenCalledExactlyOnceWith("manage");
 });

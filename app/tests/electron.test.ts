@@ -14,7 +14,7 @@ import {
   launchApp,
   runToEnd,
 } from "./support/launch.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -224,7 +224,7 @@ test("Manage Workspaces is a second window", async () => {
   await manage.getByRole("button", { name: "Open workspace" }).click();
   const switcher = { name: "Workspace: Tools" };
   await (await reopened).getByRole("button", switcher).waitFor();
-  await expect.poll(() => app.windows()).toEqual([await reopened]);
+  await expect.poll(() => app.windows(), SYSTEM_WAIT).toEqual([await reopened]);
 });
 
 function shown({ app, BrowserWindow }: typeof Electron) {

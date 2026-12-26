@@ -14,7 +14,7 @@ import { ServerPool } from "../desktop/servers/pool.ts";
 import type { LinkedRepository } from "../desktop/trust.ts";
 import type { Payload, ServerState } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import {
   answerOf,
   linkedAt,
@@ -34,9 +34,7 @@ beforeEach(async () => {
 
 const FIND = "workspace/symbol";
 
-/** On a busy machine a stand-in takes seconds to start and to answer. */
-const eventually = <T>(check: () => T) =>
-  vi.waitFor(check, { timeout: 20_000 });
+const eventually = <T>(check: () => T) => vi.waitFor(check, SYSTEM_WAIT);
 
 const find = (limitMs = 20_000, query = "Client"): Question<unknown> => ({
   method: FIND,
@@ -277,7 +275,7 @@ describe("time", () => {
       launch: loads,
     });
     const asked = answerOf(pool, repository(), "python", find());
-    await vi.waitFor(() => expect(states()).toEqual(["loading"]));
+    await eventually(() => expect(states()).toEqual(["loading"]));
     expect(await asked).toEqual(found);
     expect(states()).toEqual(["loading", "ready"]);
   });
