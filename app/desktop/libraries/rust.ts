@@ -1,6 +1,5 @@
-import { lstat, stat } from "node:fs/promises";
-import { homedir, userInfo } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { lstat } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 import type { HostError, Library } from "../../host/contract.ts";
 import { innermost, isInside } from "../access.ts";
@@ -9,6 +8,7 @@ import { absolutePath } from "../files/absolute-path.ts";
 import { LIST_LIMIT_MS, listFiles } from "../files/tree.ts";
 import { type LinkedRepository, runTrusted } from "../trust.ts";
 import { cargoMessage } from "./cargo-message.ts";
+import { foldersAroundHome, identityOf } from "./home.ts";
 import {
   canonicalPath,
   filesIn,
@@ -67,9 +67,6 @@ const cargoMetadataText = jsonText.pipe(
 );
 
 type CargoMetadata = z.infer<typeof cargoMetadataText>;
-
-/** Where macOS keeps `/Users`, below folders that a path to it doesn't name. */
-const DATA_VOLUME = "/System/Volumes/Data";
 
 interface Source
   extends Pick<Library, "name" | "version" | "direct" | "standard" | "root"> {
@@ -255,38 +252,6 @@ async function libraryRoot(
     category: "validation",
     message: `${root} takes in your whole home folder, so the app doesn't list it as a library. Keep the library in a folder of its own, and correct the path that leads to it.`,
   });
-}
-
-/**
- * The identities of the home folder and of every folder that holds it: the one
- * that HOME names, and the account's, since HOME can be empty or lead nowhere.
- */
-async function foldersAroundHome(): Promise<Set<string | undefined>> {
-  const named = [homedir(), userInfo().homedir].filter(isAbsolute);
-  const homes = await Promise.all(
-    named.map(async (home) => (await canonicalPath(home)) ?? home),
-  );
-  const folders = homes
-    .flatMap((home) => [home, join(DATA_VOLUME, home)])
-    .flatMap(withFoldersAbove);
-  return new Set(await Promise.all(folders.map(identityOf)));
-}
-
-function withFoldersAbove(folder: string): string[] {
-  const above = dirname(folder);
-  return above === folder ? [folder] : [folder, ...withFoldersAbove(above)];
-}
-
-/**
- * The same for every path to a folder: macOS has some that aren't links. With
- * the last slash, `/.nofollow` is the top folder, as it is for what is in it.
- */
-async function identityOf(folder: string): Promise<string | undefined> {
-  const found = await unlessMissing(
-    folder,
-    stat(`${folder}/`, { bigint: true }),
-  );
-  return found && `${found.dev} ${found.ino}`;
 }
 
 /** The packages Cargo uses from a folder there or near, and what they need. */
