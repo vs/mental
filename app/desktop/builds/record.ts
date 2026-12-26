@@ -9,8 +9,8 @@ import { jsonFile } from "../files/json.ts";
 const inputs = z.strictObject({
   /** The size and time of each file, by its absolute path. */
   files: z.record(z.string(), z.string()),
-  /** The name and version of each installed package. */
-  packages: z.array(z.string()),
+  /** That of each installed package's `RECORD`, by its name and version. */
+  packages: z.record(z.string(), z.string()),
 });
 
 const buildRecord = z.strictObject({

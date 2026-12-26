@@ -1,12 +1,9 @@
-import type { BigIntStats } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { isInside } from "../access.ts";
 import { asFailure } from "../failure.ts";
-import { packagesIn } from "../libraries/python.ts";
-import {
-  type PythonProject,
-  pythonProject,
-} from "../libraries/python-project.ts";
+import { foldersInPlace, recordsIn } from "../libraries/python.ts";
+import { pythonProject } from "../libraries/python-project.ts";
 import { Reader, unlessMissing } from "../libraries/reading.ts";
 import type { Inputs } from "./record.ts";
 
@@ -16,7 +13,16 @@ const PROJECT_FILES = [
   "uv.lock",
   ".python-version",
   "README.md",
+  ".venv/pyvenv.cfg",
 ];
+
+/** `mentalc` leaves out these folders and files, and none that Git ignores. */
+const isLeftOut = (name: string) =>
+  name.startsWith(".") || name === "__pycache__";
+
+/** A `.pyi` tells `mentalc` what a name in the module beside it is. */
+const isSource = (name: string) =>
+  name === "pyproject.toml" || /\.pyi?$/.test(name);
 
 /**
  * What a build started now would read. It is `null` if that can't be told, as
@@ -27,8 +33,7 @@ export async function inputsOf(
   signal: AbortSignal,
 ): Promise<Inputs | null> {
   try {
-    const project = await pythonProject(folder, new Reader());
-    return await readInputs(project, signal);
+    return await readInputs(folder, signal);
   } catch (error) {
     signal.throwIfAborted();
     asFailure(error);
@@ -37,30 +42,51 @@ export async function inputsOf(
 }
 
 async function readInputs(
-  { folder, root, environment }: PythonProject,
+  folder: string,
   signal: AbortSignal,
 ): Promise<Inputs> {
+  const reader = new Reader();
+  const { root, environment } = await pythonProject(folder, reader);
+  const sitePackages = environment?.sitePackages;
+  const inPlace = sitePackages
+    ? await foldersInPlace(sitePackages, reader)
+    : [];
+  const elsewhere = inPlace.filter((each) => !isWalked(folder, each));
+  const sources = await Promise.all(
+    [folder, ...elsewhere].map((each) => sourcesIn(each, signal)),
+  );
   const paths = new Set([
     ...[folder, root].flatMap((each) =>
       PROJECT_FILES.map((name) => join(each, name)),
     ),
-    ...(await sourcesIn(folder, signal)),
+    ...sources.flat(),
   ]);
-  const marked = await Promise.all(
-    [...paths].map(async (path) => {
-      const found = await unlessMissing(path, stat(path, { bigint: true }));
-      return found ? [[path, markOf(found)] as const] : [];
-    }),
-  );
+  const files = await marksOf([...paths].map((path) => [path, path]));
+  const packages = sitePackages ? await recordsIn(sitePackages) : [];
   return {
-    files: Object.fromEntries(marked.flat()),
-    packages: environment ? await packagesIn(environment.sitePackages) : [],
+    files: Object.fromEntries(files.filter(([, mark]) => mark !== "")),
+    packages: Object.fromEntries(await marksOf([...packages])),
   };
 }
 
-const markOf = ({ size, mtimeNs }: BigIntStats) => `${size} ${mtimeNs}`;
+/** Whether the files of `project` include those of `folder`. */
+function isWalked(project: string, folder: string): boolean {
+  return (
+    isInside(project, folder) &&
+    !relative(project, folder).split("/").some(isLeftOut)
+  );
+}
 
-/** Leaves out what `mentalc` does, and nothing that only Git ignores. */
+/** The size and time of the file at each path, or `""` if there is none. */
+function marksOf(paths: [key: string, path: string][]) {
+  return Promise.all(
+    paths.map(async ([key, path]) => {
+      const found = await unlessMissing(path, stat(path, { bigint: true }));
+      return [key, found ? `${found.size} ${found.mtimeNs}` : ""] as const;
+    }),
+  );
+}
+
 async function sourcesIn(
   folder: string,
   signal: AbortSignal,
@@ -70,13 +96,11 @@ async function sourcesIn(
   const entries = (await unlessMissing(folder, read)) ?? [];
   const found = await Promise.all(
     entries
-      .filter(({ name }) => !name.startsWith(".") && name !== "__pycache__")
+      .filter(({ name }) => !isLeftOut(name))
       .map(async (entry) => {
         const path = join(folder, entry.name);
         if (entry.isDirectory()) return sourcesIn(path, signal);
-        const isRead =
-          entry.name.endsWith(".py") || entry.name === "pyproject.toml";
-        return isRead ? [path] : [];
+        return isSource(entry.name) ? [path] : [];
       }),
   );
   return found.flat();

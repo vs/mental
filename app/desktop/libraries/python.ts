@@ -44,20 +44,21 @@ const directUrl = jsonText
   .pipe(
     z.object({
       url: z.string(),
-      dir_info: z.object({}).optional(),
+      dir_info: z.object({ editable: z.boolean().default(false) }).optional(),
       subdirectory: z.string().default(""),
     }),
   )
   .transform(({ url, dir_info, subdirectory }, context) => {
     if (!dir_info) return undefined;
     try {
-      return resolve(fileURLToPath(url), subdirectory);
+      const localPath = resolve(fileURLToPath(url), subdirectory);
+      return { localPath, isInPlace: dir_info.editable };
     } catch {
       context.addIssue("Expected the URL of a folder");
       return z.NEVER;
     }
   })
-  .pipe(filePath.optional());
+  .pipe(z.object({ localPath: filePath, isInPlace: z.boolean() }).optional());
 
 /** Folders in the standard library's that hold compiled files or packages. */
 const NOT_STANDARD = ["__pycache__", "site-packages"];
@@ -73,6 +74,8 @@ const LONGEST_NAMES = 200;
 
 interface InstalledFrom {
   localPath: string | undefined;
+  /** Whether its modules are in that folder, rather than copied from it. */
+  isInPlace: boolean;
   /** The `direct_url.json` that can't be read. */
   broken: string | undefined;
 }
@@ -422,9 +425,68 @@ async function infosIn(sitePackages: string): Promise<string[]> {
   return names.filter((name) => name.endsWith(INFO)).sort();
 }
 
-/** The name and version of each installed package, as `requests-2.32.5`. */
-export async function packagesIn(sitePackages: string): Promise<string[]> {
-  return (await infosIn(sitePackages)).map((info) => basename(info, INFO));
+/** The `RECORD` of each installed package, by such as `requests-2.32.5`. */
+export async function recordsIn(
+  sitePackages: string,
+): Promise<Map<string, string>> {
+  const infos = await infosIn(sitePackages);
+  return new Map(
+    infos.map((info) => [
+      basename(info, INFO),
+      join(sitePackages, info, "RECORD"),
+    ]),
+  );
+}
+
+/**
+ * The folders outside `site-packages` whose modules it has: those that a `.pth`
+ * names, and the whole folder of a package that an import hook finds instead.
+ */
+export async function foldersInPlace(
+  sitePackages: string,
+  reader: Reader,
+): Promise<string[]> {
+  const inPathFiles = await canonicalFolders(
+    await inPathFilesOf(sitePackages, reader),
+  );
+  const infos = await infosIn(sitePackages);
+  const installed = await Promise.all(
+    infos.map((info) => installedFrom(join(sitePackages, info), reader)),
+  );
+  const whole = await canonicalFolders(
+    installed.flatMap(({ localPath, isInPlace }) =>
+      localPath !== undefined && isInPlace ? [localPath] : [],
+    ),
+  );
+  const unnamed = whole.filter(
+    (folder) => !inPathFiles.some((each) => isInside(folder, each)),
+  );
+  return [...inPathFiles, ...unnamed].filter(
+    (folder) => !isInside(sitePackages, folder),
+  );
+}
+
+async function canonicalFolders(paths: string[]): Promise<string[]> {
+  const found = await Promise.all(paths.map(canonicalPath));
+  return [...new Set(found.filter((path) => path !== undefined))];
+}
+
+/** Python runs the lines that start with `import`. */
+async function inPathFilesOf(
+  sitePackages: string,
+  reader: Reader,
+): Promise<string[]> {
+  const names = await namesIn(sitePackages);
+  const texts = await Promise.all(
+    names
+      .filter((name) => name.endsWith(".pth"))
+      .map((name) => reader.text(join(sitePackages, name))),
+  );
+  return texts
+    .flatMap((text = "") => text.split("\n"))
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== "" && !/^(#|import[ \t])|\0/.test(line))
+    .map((line) => resolve(sitePackages, line));
 }
 
 /** The package's name, then its version, in that of the folder describing it. */
@@ -441,7 +503,11 @@ async function installedFrom(
 ): Promise<InstalledFrom> {
   const file = join(info, "direct_url.json");
   const url = directUrl.optional().safeParse(await reader.text(file));
-  return { localPath: url.data, broken: url.success ? undefined : file };
+  return {
+    localPath: url.data?.localPath,
+    isInPlace: url.data?.isInPlace ?? false,
+    broken: url.success ? undefined : file,
+  };
 }
 
 /** A folder whose METADATA names no package is what an uninstall left. */

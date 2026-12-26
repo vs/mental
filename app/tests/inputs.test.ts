@@ -7,7 +7,8 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import { beforeEach, describe, expect, onTestFinished, test } from "vitest";
 import { inputsOf } from "../desktop/builds/inputs.ts";
@@ -28,9 +29,9 @@ beforeEach(async () => {
 
 const inputs: Inputs = {
   files: { "/code/a.py": "3 100", "/code/uv.lock": "9 100" },
-  packages: ["alib-1.0"],
+  packages: { "alib-1.0": "5 100" },
 };
-const other: Inputs = { ...inputs, packages: ["alib-1.1"] };
+const other: Inputs = { ...inputs, packages: { "alib-1.1": "5 100" } };
 const END = 2_000;
 
 const record = (how: Partial<BuildRecord> = {}): BuildRecord => ({
@@ -193,6 +194,7 @@ describe("the inputs of a build", () => {
     await mkdir(at(".hidden"));
     for (const name of [
       "deep/more.py",
+      "deep/more.pyi",
       "deep/pyproject.toml",
       "deep/notes.md",
       "deep/__pycache__/more.py",
@@ -207,21 +209,28 @@ describe("the inputs of a build", () => {
     const found = await read(fixture.svcLive);
     expect(Object.keys(found?.files ?? {}).sort()).toEqual(
       [
-        ".python-version",
-        "README.md",
-        "deep/more.py",
-        "deep/pyproject.toml",
-        "main.py",
-        "pyproject.toml",
-        "uv.lock",
-      ].map(at),
+        ...[
+          ".python-version",
+          ".venv/pyvenv.cfg",
+          "README.md",
+          "deep/more.py",
+          "deep/more.pyi",
+          "deep/pyproject.toml",
+          "main.py",
+          "pyproject.toml",
+          "uv.lock",
+        ].map(at),
+        ...["__init__.py", "client.py", "report.py"].map((name) =>
+          join(fixture.shared, "src/shared", name),
+        ),
+      ].sort(),
     );
     expect(found?.files[at("README.md")]).toBe("5 1000000000000");
-    expect(found?.packages).toEqual([
-      "alib-1.2.0",
-      "blib-0.3.1",
-      "shared-1.0.0",
-    ]);
+    expect(found?.packages).toEqual({
+      "alib-1.2.0": expect.stringMatching(/^\d+ \d+$/),
+      "blib-0.3.1": expect.stringMatching(/^\d+ \d+$/),
+      "shared-1.0.0": expect.stringMatching(/^\d+ \d+$/),
+    });
   });
 });
 
@@ -261,6 +270,7 @@ describe("the inputs of a model", () => {
     expect(Object.keys(found?.files ?? {}).sort()).toEqual(
       [
         ".python-version",
+        ".venv/pyvenv.cfg",
         "README.md",
         "packages/one/one.py",
         "packages/one/pyproject.toml",
@@ -268,7 +278,118 @@ describe("the inputs of a model", () => {
         "uv.lock",
       ].map((name) => join(root, name)),
     );
-    expect(found?.packages).toEqual(["late-1.0"]);
+    expect(found?.packages).toEqual({ "late-1.0": "" });
+  });
+});
+
+const SITE = "lib/python3.13/site-packages";
+
+describe("the environment of a build's inputs", () => {
+  const venv = (path: string) => join(fixture.svcLive, ".venv", path);
+
+  /** What a change does to the inputs, by the state it gives the model. */
+  async function afterChange(change: () => Promise<unknown>) {
+    const before = await read(fixture.svcLive);
+    await change();
+    const after = await read(fixture.svcLive);
+    return modelState(record({ inputs: before }), after, { builtAt: END });
+  }
+
+  test("counts when it is made after the build", async () => {
+    await rename(venv(""), join(fixture.root, "kept"));
+    const made = () => rename(join(fixture.root, "kept"), venv(""));
+    expect(await afterChange(made)).toBe("out-of-date");
+  });
+
+  test("counts when it is made again with another Python", async () => {
+    const config = "home = /none\nversion_info = 3.12.1\n";
+    const change = () => writeFile(venv("pyvenv.cfg"), config);
+    expect(await afterChange(change)).toBe("out-of-date");
+  });
+
+  test("counts when a package of one version is installed again", async () => {
+    const record = venv(`${SITE}/alib-1.2.0.dist-info/RECORD`);
+    const change = () => utimes(record, 1_000, 1_000);
+    expect(await afterChange(change)).toBe("out-of-date");
+  });
+
+  test("stays the same without a change", async () => {
+    expect(await afterChange(async () => {})).toBe("current");
+  });
+});
+
+const inSite = (name: string) => join(fixture.svcLive, ".venv", SITE, name);
+/** The files of `shared` that count as read by `svc-live`. */
+async function inShared(): Promise<string[]> {
+  const files = Object.keys((await read(fixture.svcLive))?.files ?? {});
+  const { shared } = fixture;
+  return files
+    .filter((path) => path.startsWith(shared))
+    .map((path) => relative(shared, path))
+    .sort();
+}
+const inSource = ["__init__.py", "client.py", "report.py"].map(
+  (name) => `src/shared/${name}`,
+);
+
+describe("a package that is installed in place", () => {
+  test("counts with the folder that its .pth names", async () => {
+    await writeFile(join(fixture.shared, "tests.py"), "");
+    expect(await inShared()).toEqual(inSource);
+  });
+
+  test("counts by a .pth alone, whatever else is in there", async () => {
+    await rm(inSite("shared-1.0.0.dist-info"), { recursive: true });
+    const lines = [
+      "# comment",
+      "",
+      "import sys; sys.path",
+      "import\tsys",
+      "/none",
+      "a\0b",
+      ".",
+      "alib",
+      `${relative(inSite(""), join(fixture.shared, "src"))}  \r`,
+    ];
+    await writeFile(inSite("_shared.pth"), lines.join("\n"));
+    expect(await inShared()).toEqual(inSource);
+    const { files } = (await read(fixture.svcLive)) as Inputs;
+    expect(Object.keys(files).filter((path) => path.includes(SITE))).toEqual(
+      [],
+    );
+  });
+
+  test("counts as a whole if an import hook finds it", async () => {
+    await writeFile(inSite("_shared.pth"), "import _shared_finder\n");
+    expect(await inShared()).toEqual(["pyproject.toml", ...inSource]);
+  });
+});
+
+describe("the folder of an installed package", () => {
+  test("counts by the RECORD alone if it was copied", async () => {
+    const direct = { url: pathToFileURL(fixture.shared).href, dir_info: {} };
+    await writeFile(
+      inSite("shared-1.0.0.dist-info/direct_url.json"),
+      JSON.stringify(direct),
+    );
+    await rm(inSite("_shared.pth"));
+    expect(await inShared()).toEqual([]);
+  });
+
+  test("counts once if it is the project", async () => {
+    await writeFile(inSite("_own.pth"), `${fixture.svcLive}\n`);
+    const { files } = (await read(fixture.svcLive)) as Inputs;
+    const own = Object.keys(files).filter((path) => path.endsWith("main.py"));
+    expect(own).toEqual([join(fixture.svcLive, "main.py")]);
+  });
+
+  test("counts in a folder of the project that is hidden", async () => {
+    const hidden = join(fixture.svcLive, ".venv/src/inner");
+    await mkdir(hidden, { recursive: true });
+    await writeFile(join(hidden, "inner.py"), "");
+    await writeFile(inSite("_inner.pth"), `${hidden}\n`);
+    const { files } = (await read(fixture.svcLive)) as Inputs;
+    expect(Object.keys(files)).toContain(join(hidden, "inner.py"));
   });
 });
 
