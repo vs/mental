@@ -301,3 +301,64 @@ Built after Task 17 (app-look) and before Task 7 (repository-links).
   4. Write `app/scripts/package.ts` with `@electron/packager`: build `mentalc` in release mode, bundle it, `ty`, the page and `docs/images/icon.svg` as the icon, and sign for this machine only. Name it Mental, with the identifier `dev.mentalvm.mental`, and ship the notices of `lucide-react`. Make the `.icns` as `app/scripts/electron-bundle.ts` does, with macOS's own `sips` and `iconutil` (verified: `sips -s format png -z 1024 1024` read the SVG and wrote a 1024-pixel PNG; both tools are in `/usr/bin`).
   5. Run `pnpm package` and open the app from the Dock. By hand, in light and dark: link this repository and `examples/report-jobs` in Manage Workspaces, trust the first, jump, find usages, build, cancel, quit. Expected: each works, and `ps` shows no process left. If macOS puts its own tile behind the icon, record it as a question with a picture. Record what happened, with the time to the first window, in the build's ledger.
   6. Update the README's quick start, the changelog and CONTRIBUTING.md's artifacts. Run `mise run check`. Expected: exit 0. Commit by the commit skill.
+
+## Rework 1
+
+From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
+
+## Task R1 (watch-process): Follow folders in a process of their own
+
+`feat(app): Watch folders in a process of their own`
+
+- Files: create `app/desktop/files/watch-process.ts`, `app/desktop/files/follow.ts`, `app/tests/notices/watch-process.test.ts`, `app/tests/follow.test.ts`; change `app/desktop/files/watch.ts`, `app/desktop/handlers.ts`, `app/desktop/main.ts`, `app/desktop/quit.ts`, `app/vite.desktop.config.ts`, `app/scripts/mac-package.ts`, `app/knip.jsonc`, `app/tests/support/work-folder.ts`, `app/tests/support/told-changes.ts`, `CHANGELOG.md`, `CONTRIBUTING.md`; test `app/tests/files.test.ts`, `app/tests/quit-watches.test.ts`, `app/tests/electron.test.ts`, `app/tests/mac-package.test.ts`, `app/tests/built-page.test.ts`.
+- Interfaces: consumes `watchRepository` and `awaitWatches` as they are, which now run only in the new process; produces `follow(path: string, onChange: (paths: string[]) => void, onEnd: (failure: Failure) => void): { started: Promise<void>; stop(): void }`, `reportAllAsChanged(): void` and `endFollowing(): void` in `app/desktop/files/follow.ts`.
+- Steps:
+  1. Spike: start a bundled script with `child_process.fork` from the development Electron and from a windowless packaged copy, and the TypeScript source from Node in a test. Record: whether `fork` runs Electron as Node (unverified), whether a Dock icon or a window shows (the poller), and whether the child gets `disconnect` when the app is killed (unverified). If `fork` can't serve all three, use Electron's `utilityProcess` with the same messages, and record why.
+  2. Write `F19 follows changes apart` in `app/tests/notices/watch-process.test.ts`: with the process held by SIGSTOP, linking and opening a repository lists its files and another request is answered, each within its usual limit; once it goes on, a change made meanwhile is told. With the process killed, another starts and a change made meanwhile is told. Killed again within a minute, `files.unwatched` names the repository; listing it again follows it again. Run `pnpm vitest run --project notices watch-process`. Expected: fails, since no such process exists.
+  3. Write `follow`: messages to and from the process are parsed with zod on both sides. `started` settles when the watch is at work, and rejects with what `watchRepository` threw. A process that doesn't answer a message for two minutes is ended and counts as ended unexpectedly. Both times are parameters.
+  4. Let a list wait at most one second for `started`; a later start reports `""` for that repository. `links.list` does the same for all its repositories together. Test at, below and above the second.
+  5. Quit, a failed start and a crash of the app each end the process, also while macOS holds it. Test that nothing is left after a quit and after a SIGKILL of the app. Remove what `quit.ts` and `watch.ts` no longer need, `closeNoWatches` included if nothing reads it.
+  6. Test the limits and failures: a message that doesn't fit, a process that can't be started, a stop before `started`, a stop for a process that is gone, many repositories at once.
+  7. Bundle the process, make the package and its check hold it, and update the changelog and CONTRIBUTING.md where they describe the app's processes. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R2 (window-restore): Restore the window and the zoom
+
+`feat(app): Restore the main window and the zoom`
+
+- Files: create `app/desktop/window-state.ts`, `app/tests/window-state.test.ts`; change `app/desktop/windows.ts`, `app/desktop/main.ts`, `app/desktop/menu.ts`, `app/desktop/quit.ts`, `app/desktop/last-workspace.ts`, `CHANGELOG.md`; test `app/tests/shell.test.ts`, `app/tests/quit.test.ts`, `app/tests/electron.test.ts`, `app/tests/support/launch.ts`.
+- Interfaces: consumes `writeAtomically`, `jsonFile`; produces `class SavedFile<T>` with `read(): Promise<Reply<T | null>>`, `save(value: T): void` and `flush(): Promise<void>`, in `app/desktop/saved-file.ts` if `LastWorkspace` can share it, else in `app/desktop/window-state.ts`; and `placeOn(displays: Rectangle[], saved: Rectangle): Rectangle`.
+- Steps:
+  1. Spike: with the windowless app, set the zoom through the menu, end the process by a quit and by SIGKILL, and record which survives. Read in Electron's installed types how a zoom change by menu, wheel and keys is told (unverified).
+  2. Write unit and property tests of `placeOn`: a window on a connected display stays; one whose display is gone moves whole onto the nearest or the primary one; one larger than every display is made to fit; one partly outside keeps its top row reachable.
+  3. Write tests with stand-in Electron parts: the main window opens at its saved size, position and maximized or full-screen state; the normal size is kept while maximized; a damaged, unreadable or missing file opens it at 1280 by 800 with a message for the first two; a start with `--windowless` shows nothing, whatever was saved. Run them. Expected: fail, since nothing is saved.
+  4. Write `main-window.json`: `{format: 1, bounds, mode: "normal" | "maximized" | "full-screen", zoomLevel}`, saved at most once a second after a change and once before the window closes. A quit waits for the last write. A failed write is told once and tried again at the next change.
+  5. Restore the zoom for both windows. Test the lowest and highest level Electron keeps, and just beyond each.
+  6. Write a test in `electron.test.ts` that quits, starts again and finds the size and zoom, and one that kills the app two seconds after a change. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R3 (tabs-restore): Restore the tabs, cursors and history
+
+`feat(app): Restore the open tabs at the start`
+
+- Files: create `app/desktop/view-states.ts`, `app/ui/view-state.ts`, `app/ui/state/view-state.ts`, `app/tests/view-states.test.ts`, `app/tests/view-state.test.ts`, `app/tests/ui/restore.spec.tsx`, `app/tests/restore.test.ts`; change `app/host/contract.ts`, `app/desktop/handlers.ts`, `app/desktop/windows.ts`, `app/desktop/workspaces.ts`, `app/desktop/quit.ts`, `app/ui/open-files.ts`, `app/ui/visits.ts`, `app/ui/app.tsx`, `app/ui/source.tsx`, `app/ui/source-tabs.tsx`, `app/ui/servers.tsx`, `app/ui/state/history.ts`, `app/ui/state/tabs.ts`, `app/tests/support/recorded-host.ts`, `CHANGELOG.md`; test `app/tests/contract.test.ts`, `app/tests/shell.test.ts`.
+- Interfaces: consumes `SavedFile<T>` from Task R2 (window-restore); produces the schema `viewState` in `app/host/contract.ts`, the requests `view.read({workspace}): {state: ViewState | null, problem: HostError | null}`, `view.save({workspace, state}): void` and `files.gone({files}): OpenFile[]`, and `ViewStates.forget(workspace: string)`.
+- Steps:
+  1. Spike: record whether a request that the page sends while its window closes (`pagehide`) reaches the handlers and passes `mayAsk` (unverified). If not, the main process asks the page for its last state before it closes the window, with a limit of one second.
+  2. Write `restores the tabs of a workspace` in `app/tests/ui/restore.spec.tsx`: order, temporary and lasting, active tab, cursor, selection, scroll, Back and Forward with their position, each after a start and after the first switch to a workspace. Only the active tab is read and only its server asked for; another one is read when it is first shown. Run it. Expected: fails, since `view.read` doesn't exist.
+  3. Write `viewState` with the specification's limits (200 tabs, 200 places, 5,000 folders); the page cuts to them, and the desktop refuses more. It holds no source text. Property test: any state cut to the limits is accepted and reads back equal; test each limit at, below and above.
+  4. Save within a second of a change and before the window closes; a state the user changed before `view.read` answered wins over the saved one. A save for a workspace that was removed writes nothing. Force each failure: a write that fails, a read that never answers, a damaged file, a crash between two writes.
+  5. Leave out what `files.gone` names, in tabs and history, with one message. Keep the tabs of a missing repository and show them once it is located, without its library files, whose paths start at the old folder. Drop what belongs to an unlinked repository and a removed workspace.
+  6. Write `F18 starts where the user left` in `app/tests/restore.test.ts` with the real app, windowless: quit and start; kill two seconds after a change and start; a file shortened and one deleted in between; a damaged file; an untrusted Rust repository whose program doesn't run. Task R4 adds its parts to it.
+  7. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R4 (sidebar-restore): Restore the sidebar and the focus
+
+`feat(app): Restore the sidebar and the keyboard focus`
+
+- Files: change `app/host/contract.ts`, `app/ui/view-state.ts`, `app/ui/state/view-state.ts`, `app/ui/app.tsx`, `app/ui/open-files.ts`, `app/ui/sidebar.tsx`, `app/ui/source.tsx`, `CHANGELOG.md`; test `app/tests/ui/restore.spec.tsx`, `app/tests/restore.test.ts`, `app/tests/view-state.test.ts`.
+- Interfaces: consumes `viewState` from Task R3 (tabs-restore); produces its members for the sidebar and the focus.
+- Steps:
+  1. Write tests in `restore.spec.tsx`: the sidebar hidden or shown; its scroll position once its lists are there, unless the user scrolled first; open repositories, folders and library sections; an open folder that is gone is dropped; a missing repository's folders come back with it. The source has the focus at the start only if it had it, and never takes it from something the user went to since. Run them. Expected: fail on each.
+  2. Restore them. The lists of open repositories are asked for after the active tab was read. Libraries of an untrusted Rust repository run nothing.
+  3. Extend `F18 starts where the user left` by the hidden sidebar and an open folder.
+  4. By hand, windowless with the packaged app: quit and start with this repository linked, and record the time to the first window and to the active tab's text, each with and without a saved state. Expected: the window isn't later than without one.
+  5. Run the suite. Expected: passes. Commit by the commit skill.
