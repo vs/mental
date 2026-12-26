@@ -947,6 +947,18 @@ test("what a search by name misses can be searched again", async () => {
   await expect.element(field).toHaveFocus();
 });
 
+/** Gives the first search for "a" this answer, and any other the recorded one. */
+function firstForA(
+  answer: LiveAnswers["names.search"],
+): LiveAnswers["names.search"] {
+  let isFirst = true;
+  return (asked) => {
+    const isAnswered = isFirst && asked.query === "a";
+    if (isAnswered) isFirst = false;
+    return (isAnswered ? answer : recorded["names.search"])(asked);
+  };
+}
+
 test.each<[string, LiveAnswers["names.search"], string]>([
   [
     "is refused",
@@ -964,10 +976,8 @@ test.each<[string, LiveAnswers["names.search"], string]>([
 ])(
   "what a search by name misses is all if it %s",
   async (_, answer, message) => {
-    const searching = vi.fn(recorded["names.search"] as typeof answer);
-    searching.mockImplementationOnce(answer);
     const { host } = await search("a", {
-      answers: { ...inTwo, "names.search": searching },
+      answers: { ...inTwo, "names.search": firstForA(answer) },
     });
     await expect.element(alert).toHaveTextContent(message);
     await expect.element(status).toHaveTextContent("");
@@ -982,12 +992,8 @@ test.each<[string, LiveAnswers["names.search"], string]>([
 test("a refusal that comes after a newer query was typed isn't told", async () => {
   const older =
     Promise.withResolvers<Awaited<ReturnType<LiveAnswers["names.search"]>>>();
-  const searching = vi.fn<LiveAnswers["names.search"]>(
-    recorded["names.search"],
-  );
-  searching.mockReturnValueOnce(older.promise);
   const { host } = await search("a", {
-    answers: { ...inTwo, "names.search": searching },
+    answers: { ...inTwo, "names.search": firstForA(() => older.promise) },
   });
   await userEvent.fill(field, "ab");
   tell(host, await searched(host, "ab"), { results: [file("ab.py")] });
