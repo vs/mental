@@ -37,7 +37,7 @@ export function quitWithoutDisk(
   limitMs = DISK_LIMIT_MS,
 ): void {
   app.on("quit", (_event, code) => {
-    stop();
+    void stopWork(stop);
     // Chromium would now wait, without a limit, for threads that macOS leaves
     // waiting while other programs keep the processor busy.
     app.releaseSingleInstanceLock();
@@ -74,7 +74,7 @@ async function stopWithDisk(
   waitsForPrograms: boolean,
 ): Promise<void> {
   let isEnding = waitsForPrograms && hasPrograms();
-  void stop().then(() => {
+  void stopWork(stop).then(() => {
     isEnding = false;
   });
   const limit = startLimit(limitMs);
@@ -82,7 +82,7 @@ async function stopWithDisk(
   while (isBusy() || (isEnding && programs.left() > 0)) {
     if (isBusy() && limit.left() === 0 && !isWriting()) {
       // Work still going on can have started a program meanwhile.
-      stop();
+      void stopWork(stop);
       console.error(
         `${ENDED_ITSELF}, since disk requests were still open after ${limitMs / 1_000} s (${[...new Set(diskRequests())].join(", ")}). If a linked folder is on a network or an external disk, check that disk.`,
       );
@@ -92,6 +92,17 @@ async function stopWithDisk(
   }
   limit.stop();
   programs.stop();
+}
+
+/** Never fails: the app quits all the same, and only its log can say why. */
+async function stopWork(stop: Stop): Promise<void> {
+  try {
+    await stop();
+  } catch (error) {
+    console.error(
+      `Mental couldn't end all of its work: ${error}. If a program that it started still runs, end it in Activity Monitor.`,
+    );
+  }
 }
 
 function isBusy(): boolean {

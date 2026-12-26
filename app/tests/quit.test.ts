@@ -123,13 +123,13 @@ test("an app whose disk never answers ends itself after 2 s", async () => {
 });
 
 /** An app that quits while a program of it runs, until `end` is called. */
-async function quittingWithProgram() {
+async function quittingWithProgram(stopping?: () => Promise<void>) {
   const { app, stop } = quittingApp();
   const program = await startLasting("/bin/sleep", ["60"], { cwd: "/" });
   onTestFinished(endPrograms);
   kill.mockReset();
   const over = Promise.withResolvers<void>();
-  stop.mockImplementation(() => over.promise);
+  stop.mockImplementation(stopping ?? (() => over.promise));
   app.quit();
   const end = async () => {
     program.end();
@@ -155,6 +155,30 @@ test("an app whose programs don't end quits after 5 s, and ends them", async () 
   await vi.advanceTimersByTimeAsync(5_200);
   expect(stop).toHaveBeenCalledTimes(2);
   expect(exit).toHaveBeenCalledAfter(stop);
+});
+
+const STOP_FAILED =
+  "Mental couldn't end all of its work: Error: broken. If a program that it started still runs, end it in Activity Monitor.";
+const broken = async () => {
+  throw new Error("broken");
+};
+
+test("an app whose work can't be ended says why, and quits at once", async () => {
+  const { stop } = await quittingWithProgram(broken);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(exit).toHaveBeenCalledOnce();
+  expect(said.mock.calls).toEqual([[STOP_FAILED], [STOP_FAILED]]);
+});
+
+test("an app whose work can't be ended still ends itself", async () => {
+  const { app, stop } = quittingApp();
+  stop.mockImplementation(broken);
+  resources.mockReturnValue(["FSReqPromise"]);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(2_100);
+  expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
+  expect(said).toHaveBeenCalledWith(STOP_FAILED);
 });
 
 test("an app that was blocked hears its disk before it ends itself", async () => {
