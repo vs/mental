@@ -60,7 +60,13 @@ const MARKS: Record<Model["state"], string | undefined> = {
 
 export function ModelMark({ model }: { model: Model | undefined }) {
   const mark = model && MARKS[model.state];
-  return mark && <small className="model-mark">{mark}</small>;
+  return (
+    mark && (
+      <small className="model-mark" title={mark}>
+        {mark}
+      </small>
+    )
+  );
 }
 
 /**

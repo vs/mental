@@ -147,6 +147,39 @@ test("each repository has its mark, and none is in the piece if none is chosen",
   await expect.element(piece).toHaveTextContent("");
 });
 
+describe("a mark without room", () => {
+  /** By fractions of a pixel, which are enough for an ellipsis. */
+  const isCut = (element: Element) => {
+    const text = document.createRange();
+    text.selectNodeContents(element);
+    const { width } = element.getBoundingClientRect();
+    return text.getBoundingClientRect().width > width;
+  };
+
+  test.each([
+    { name: "report-jobs", isNameCut: false },
+    {
+      name: "a-repository-with-a-name-wider-than-the-sidebar",
+      isNameCut: true,
+    },
+  ])("gives way before the name $name does", async ({ name, isNameCut }) => {
+    const repositories = [shared, { ...jobs, name }];
+    const host = await show({
+      "workspace.list": () => workspaceList([{ ...services, repositories }]),
+    });
+    const running = { path: jobs.path, startedAt: Date.now(), end: null };
+    host.tell("build.changed", { ...running, end: { kind: "canceled" } });
+    tell(host, { state: "may-be-incomplete", path: jobs.path });
+    await expect.poll(() => markOf(name)?.textContent).toMatch("may be");
+    const mark = markOf(name) as HTMLElement;
+    const shown = page.getByText(name, { exact: true }).first().element();
+    expect(shown.className).toBe("repository-name");
+    expect([isCut(shown), isCut(mark)]).toEqual([isNameCut, true]);
+    expect(mark.title).toBe("may be incomplete");
+    expect(getComputedStyle(mark).fontSize).toBe("13px");
+  });
+});
+
 describe("the look", () => {
   const looks = ["light", "dark"].flatMap((scheme) =>
     states.map(([model]) => ({ scheme, state: model.state, model })),
