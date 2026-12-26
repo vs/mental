@@ -32,6 +32,8 @@ Paths are under `app/`, the new component. "Fixture" means the small linked repo
 | F15 | Linking and reading a repository runs none of its code and writes nothing to it. | Given an untrusted Rust repository whose Cargo configuration names its own script as the compiler, when it is linked and its files are opened, then the script hasn't run and the app offers to trust it; given a trusted one with a build script, when it is navigated, then the build script hasn't run and no file in the repository has changed; given a trusted one with no `Cargo.lock`, then none is created and the message names `cargo generate-lockfile`. | `tests/servers.test.ts::F15 runs no repository code` (integration) |
 | F16 | Workspaces are managed in a window of their own: create, rename, remove, and link, locate or unlink folders. | Given a workspace with two folders, when it is renamed and one folder is unlinked in Manage Workspaces, then the main window shows both changes without a restart; when the workspace is removed and the removal confirmed, then it is gone from the list and no file in its folders has changed. | `tests/ui/manage.spec.tsx::F16 manages workspaces` (browser) |
 | F17 | The app opens the workspace used last, and another one is a switch away in the same window. | Given two workspaces, when the second is chosen in the switcher and the app restarts, then the second opens; given the last one was removed, or there is none, then Manage Workspaces opens. | `tests/workspace.test.ts::F17 opens the last workspace` (integration) |
+| F18 | The app starts where the user left it: the window, the tabs, the active tab with its cursor, the history and the sidebar. | Given two workspaces with open tabs, a selection and a scrolled view in the active one, and a hidden sidebar, when the app is quit, or its process killed two seconds after the last change, and started again, then all of it is as it was and no search, build or untrusted repository's program has run; given one file was shortened and another deleted meanwhile, then the cursor is at the nearest place left and the deleted file is left out with a message; given a state file that is damaged, then the app starts without that state, says why, and the workspaces are all there. | `tests/restore.test.ts::F18 starts where the user left` (integration) |
+| F19 | Following changes on disk never freezes the app, and never stops without a word. | Given the process that follows the folders is held still, when a repository is linked and opened, then its files are listed and every other request is answered; given that process is killed, then it is started again and what changed meanwhile is shown; given it can't be kept running, then the app says that changes aren't followed. | `tests/notices/watch-process.test.ts::F19 follows changes apart` (integration) |
 
 ## Design
 
@@ -68,6 +70,7 @@ One new TypeScript component, `app/`, with three parts:
 
 - Each workspace is one JSON file with a format version, in the app's own data folder. It is written beside its place and then renamed. A file that can't be read is reported by path and never overwritten. The app says at start when that folder can't be written, and stops. A second copy of the app on the same data folder quits and shows the first one's window.
 - The data folder also holds which workspace was open last, in `last-workspace.json`, written when a workspace is opened. A failure to read it opens Manage Workspaces, with the message.
+- The data folder also holds what F18 restores; see [State kept between starts](#state-kept-between-starts).
 - Removing a workspace deletes only the app's own record of it, after a confirmation.
 - Every path is made canonical, with symbolic links resolved, when it enters the app. ty was seen to miss usages otherwise.
 - The tree leaves out `.git`, `.mental` and what Git ignores. The app calls Git with `core.fsmonitor` off, since a repository can set it to its own script. Outside Git, it leaves out `.venv`, `target` and `node_modules`.
@@ -75,6 +78,27 @@ One new TypeScript component, `app/`, with three parts:
 - **Rust libraries** come from `cargo metadata --locked --offline`, which neither downloads nor changes the lockfile. rustup and mise, where they stand in for Git, Cargo or rust-analyzer, are told to install nothing. If it fails, its message is shown, shortened and with passwords in URLs masked, with the command that fixes it: `cargo generate-lockfile`, `cargo fetch`, or rustup's for a missing toolchain or missing sources of the standard library.
 - **Standard libraries** are the type stubs that ship with ty, or the real source where ty finds it, and the source in the Rust toolchain.
 - **Links** are found in two ways: a local path that is a linked repository or inside one, or else a package with the same name as a linked repository's own package. A link of the second kind is marked "linked by name".
+
+### State kept between starts
+
+| Kept | What |
+|---|---|
+| For the app, in `main-window.json` | The main window's size and position, whether it was maximized or full screen, and the zoom level, which both windows share |
+| For each workspace, in `view-states/<workspace>.json` | The tabs in order, each temporary or lasting, and the active one; for each tab the cursor, the selection and the scroll position; Back and Forward with the position in them; whether the sidebar is shown, its scroll position, and the open repositories, folders and library sections in it; whether the source had the keyboard focus |
+
+- **Not restored:** running builds, usages and name searches, dialogs, menus, the palette, half-typed text, and Manage Workspaces. They would start work nobody asked for, or show something out of its context.
+- **When it is saved:** within a second of each change, and before the app quits, which waits for the last write as it does for every other. A crash costs about the last second. Files are written like the workspaces, with a format version, and never into a repository. No source text is stored.
+- **When it is read:** the last workspace's at the start, and another one's when it is first shown. The window doesn't wait for it. The active tab is read first, any other when it is first shown, and only a tab that was shown needs a language server.
+- **A state that can't be read** never stops the start: that one state starts empty and a message says why. A write that fails is told once and tried again at the next change.
+- **What changed meanwhile:** a file that is gone is left out of the tabs and the history, with a message. The cursor and the selection go to the nearest place that still exists. The tabs of a repository whose folder is missing are kept, and come back once it is located. What belongs to an unlinked repository or a removed workspace is dropped. A window whose display is gone moves onto a connected one.
+- **Limits:** a workspace's state keeps 200 tabs, 200 places in the history and 5,000 open folders for each repository. The oldest beyond that aren't kept; the active tab always is.
+
+### Following changes
+
+- One separate process watches the folders of all open repositories, because starting or ending a watch can block a process for many seconds while macOS is busy. The app itself never waits for the system there, so a change can be shown late but the app stays usable.
+- A list waits at most a second for its watch. If the watch starts later, the repository is read again then, so that no change in between is missed.
+- If that process ends unexpectedly, or doesn't answer for two minutes, the app starts it again and reads the followed repositories anew. If it ends again within a minute, the app says for each open repository that its changes aren't followed; listing it again tries once more.
+- It ends with the app, also when the app crashes.
 
 ### Navigation
 
@@ -115,6 +139,8 @@ One new TypeScript component, `app/`, with three parts:
 | Server slow, or one repository fails during usages | The other results, with the unfinished repository named |
 | Build fails or is canceled | `mentalc`'s message or "canceled", and the "may be incomplete" mark |
 | Open file deleted | The tab stays, marked as deleted |
+| The process that follows changes ends | It is started again and the repositories are read anew; if it ends again, a problem on each open repository says that its changes aren't followed |
+| Saved state damaged, or can't be written | The app starts without that state and says why; when it can't be written, one message, and another try at the next change |
 | Message that doesn't fit the contract | An error naming the request; the app keeps running |
 
 An app started from the Dock doesn't get the terminal's `PATH`, so the app asks the user's login shell for it once, with a 5-second limit, and falls back to the usual install folders.
@@ -155,6 +181,8 @@ Chosen by the user:
 - **The code reader is one view of several.**
 - **The look:** the layout above, system fonts, Lucide icons, and as app icon a square with rounded corners, filled edge to edge with yarn, its M darker.
 - **Builds start only on request,** because they use the user's Claude Code allowance.
+- **The app starts where it was left.** Everything that can sensibly be restored is, and it is saved safely before the app exits (approved by the user on 2026-12-27).
+- **Folders are watched by a process of their own,** so that a slow macOS delays changes but never freezes the app (approved by the user on 2026-12-27).
 
 Settled while writing, as proposals the user can change:
 
@@ -186,7 +214,7 @@ Changed while building, waiting for the user's yes:
 
 - Showing the model, the view interface, and any model view.
 - A verifier in the interface, planned for later.
-- Split tabs, a settings page, a light and dark switch, and restoring tabs after a restart or a switch.
+- Split tabs, a settings page, and a light and dark switch.
 - The browser bundle and pull request comparisons.
 - Editing code, and sharing workspaces between people.
 - Languages other than Python and Rust.
