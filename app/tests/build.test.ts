@@ -85,17 +85,17 @@ function heardBuilds() {
 async function appWith(
   mentalc: string,
   folders = [fixture.shared],
-  limitMs?: number,
+  times: { limitMs?: number; betweenReadsMs?: number } = {},
 ) {
   const linked = await linkFolders(fixture.root, folders);
-  return openedWith(linked, mentalc, limitMs);
+  return openedWith(linked, mentalc, times);
 }
 
 /** As it starts with a data folder that it left before. */
 function openedWith(
   { store, idOf, workspace }: Awaited<ReturnType<typeof linkFolders>>,
   mentalc: string,
-  limitMs?: number,
+  times = {},
 ) {
   const { heard, tell, ends } = heardBuilds();
   const models: Model[] = [];
@@ -115,7 +115,7 @@ function openedWith(
         return picked;
       },
     }),
-    { mentalc, limitMs },
+    { mentalc, ...times },
   );
   onTestFinished(stop);
   async function modelIn(path: string): Promise<Model["state"] | undefined> {
@@ -258,7 +258,7 @@ test("F11 cancels and marks", async () => {
   const starts = { starts: child };
   const { path, finish, runs } = await standInMentalc(programs, starts, true);
   const project = fixture.svcLive;
-  const app = await appWith(path, [project]);
+  const app = await appWith(path, [project], { betweenReadsMs: 50 });
   const pid = async (file: string) => Number(await readFile(file, "utf8"));
   await app.handlers["links.list"]({ workspace: app.workspace });
   await app.start(app.idOf("svc-live"));
@@ -975,7 +975,7 @@ test("a build in the folder that a repository is located to stays", async () => 
 
 test("no build starts once its request was answered as too slow", async () => {
   const { path } = await standInMentalc(programs);
-  const app = await appWith(path, [fixture.shared], 200);
+  const app = await appWith(path, [fixture.shared], { limitMs: 200 });
   const disk = Promise.withResolvers<void>();
   const { store } = app;
   const use = store.withRepository.bind(store);

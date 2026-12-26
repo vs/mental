@@ -14,9 +14,10 @@ interface Connected {
   isBuilding: (path: string) => boolean;
   tell: (model: Model) => void;
   limitMs: number;
+  /** From the end of a read to the next one that changes of files start. */
+  betweenReadsMs?: number | undefined;
 }
 
-/** From the end of a read to the next one that changes of files start. */
 const BETWEEN_READS_MS = 1_000;
 
 /** A folder whose model was asked for. */
@@ -84,7 +85,8 @@ export class ModelMarks {
       asked.again ??= "later";
       return;
     }
-    const waitMs = asked.readAt + BETWEEN_READS_MS - performance.now();
+    const { betweenReadsMs = BETWEEN_READS_MS } = this.#connected;
+    const waitMs = asked.readAt + betweenReadsMs - performance.now();
     asked.waiting ??= setTimeout(
       () => this.#readNow(asked),
       Math.max(0, waitMs),

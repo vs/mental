@@ -30,9 +30,9 @@ const build = (folder: string, outcome?: BuildRecord["outcome"]) =>
   leaveBuild(records(), folder, outcome);
 
 /** The desktop part with `shared` linked, whose folder can be located. */
-async function appWith(mentalc?: string) {
+async function appWith(mentalc = "/none") {
   const folders = [fixture.shared];
-  const app = await modelApp(fixture.root, folders, mentalc);
+  const app = await modelApp(fixture.root, folders, { mentalc });
   const { store, handlers, heard, pick } = app;
   const isAt = async (folder: string) => {
     const [workspace] = (await store.list()).found;

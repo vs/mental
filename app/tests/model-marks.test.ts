@@ -24,8 +24,13 @@ beforeEach(async () => {
   onTestFinished(() => fixture.remove());
 });
 
+/** The pause between two reads where only its order matters. */
+const PAUSE_MS = 200;
+
 /** Marks whose records are answered once `answer` is called. */
-function marksOf(limitMs = 60_000, isBuilding = (_path: string) => false) {
+function marksOf(
+  own: Partial<ConstructorParameters<typeof ModelMarks>[0]> = {},
+) {
   const records = new BuildRecords(join(fixture.root, "data"));
   const waiting: (() => void)[] = [];
   const read = vi.spyOn(records, "read").mockImplementation(async () => {
@@ -33,7 +38,14 @@ function marksOf(limitMs = 60_000, isBuilding = (_path: string) => false) {
     return null;
   });
   const { heard, tell, models } = heardModels();
-  const marks = new ModelMarks({ records, isBuilding, tell, limitMs });
+  const marks = new ModelMarks({
+    records,
+    isBuilding: () => false,
+    tell,
+    limitMs: 60_000,
+    betweenReadsMs: PAUSE_MS,
+    ...own,
+  });
   onTestFinished(() => marks.stop());
   const answer = async (count: number) => {
     await vi.waitFor(() => expect(waiting).toHaveLength(count), 10_000);
@@ -66,26 +78,36 @@ test("a model is read once at a time, and once more for what came meanwhile", as
   expect(heard).toEqual(Array(3).fill({ path: fixture.shared, state: "none" }));
 });
 
-/** How long after the first read, and what `meanwhile` does, the second starts. */
+/** How long after the first read and `meanwhile` the app starts the second. */
 async function pauseAfter(meanwhile: (marks: ModelMarks) => void) {
-  const { marks, answer, models, ...rest } = marksOf();
+  const { marks, answer, models } = marksOf({
+    betweenReadsMs: undefined,
+  });
   marks.read(fixture.shared);
   meanwhile(marks);
   await answer(1);
   await models(1);
   const readAt = performance.now();
   await answer(2);
-  return { ...rest, models, pauseMs: performance.now() - readAt };
+  return performance.now() - readAt;
 }
 
-test("changes during a read start one more, a second after it", async () => {
-  const { read, models, pauseMs } = await pauseAfter((marks) => {
+test("a change during a read starts one more, a second after it", async () => {
+  const pauseMs = await pauseAfter((marks) => {
     marks.changed(fixture.shared, ["src"]);
-    marks.changed(fixture.shared, [""]);
   });
   expect(pauseMs).toBeGreaterThan(900);
+});
+
+test("changes during a read start only one more", async () => {
+  const { marks, read, answer, models } = marksOf();
+  marks.read(fixture.shared);
+  marks.changed(fixture.shared, ["src"]);
+  marks.changed(fixture.shared, [""]);
+  await answer(1);
+  await answer(2);
   await models(2);
-  await setTimeout(1_100);
+  await setTimeout(1.5 * PAUSE_MS);
   expect(read).toHaveBeenCalledTimes(2);
 });
 
@@ -99,7 +121,7 @@ test("a change during the first read starts another", async () => {
 });
 
 test("a read that is asked for doesn't wait as one for a change does", async () => {
-  const { pauseMs } = await pauseAfter((marks) => {
+  const pauseMs = await pauseAfter((marks) => {
     marks.read(fixture.shared);
     marks.changed(fixture.shared, [""]);
   });
@@ -113,16 +135,15 @@ test("a read that is asked for takes the place of one that waits", async () => {
   await models(1);
   marks.changed(fixture.shared, [""]);
   marks.read(fixture.shared);
-  await setTimeout(1_100);
+  await setTimeout(1.5 * PAUSE_MS);
   expect(read).toHaveBeenCalledTimes(2);
 });
 
 test("a model that is being built isn't read", async () => {
   let built: string | undefined = fixture.shared;
-  const { marks, read, answer, heard, models } = marksOf(
-    60_000,
-    (path) => path === built,
-  );
+  const { marks, read, answer, heard, models } = marksOf({
+    isBuilding: (path) => path === built,
+  });
   marks.read(fixture.shared);
   marks.read(fixture.tool);
   await answer(1);
@@ -136,7 +157,7 @@ test("a model that is being built isn't read", async () => {
 });
 
 test("a disk that is slow is told of, and its answer once it comes", async () => {
-  const { marks, answer, heard, models } = marksOf(50);
+  const { marks, answer, heard, models } = marksOf({ limitMs: 50 });
   marks.read(fixture.shared);
   const { shared: path } = fixture;
   const message = expect.stringContaining("0.05 s");
@@ -150,7 +171,7 @@ test("a disk that is slow is told of, and its answer once it comes", async () =>
 });
 
 test("a page that is loaded again hears that the disk is slow", async () => {
-  const { marks, models } = marksOf(50);
+  const { marks, models } = marksOf({ limitMs: 50 });
   marks.read(fixture.shared);
   await models(1);
   marks.read(fixture.shared);
@@ -168,12 +189,13 @@ test("nothing more is told once the app stops", async () => {
   });
   marks.read(fixture.shared);
   await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
-  await setTimeout(1_100);
+  await setTimeout(1.5 * PAUSE_MS);
   expect(read).toHaveBeenCalledOnce();
   expect(heard).toEqual([]);
 });
 
-const appWith = (folders: string[]) => modelApp(fixture.root, folders);
+const appWith = (folders: string[]) =>
+  modelApp(fixture.root, folders, { betweenReadsMs: PAUSE_MS });
 
 test("the Python repositories that are there are read", async () => {
   const folders = [fixture.shared, fixture.tool, fixture.svcLive];
@@ -249,32 +271,34 @@ async function currentIn(folders: string[]) {
   return app;
 }
 
+test("changes start a read once in each pause, and one after the last", async () => {
+  const { heard } = await currentIn([fixture.svcLive]);
+  const main = join(fixture.svcLive, "main.py");
+  const start = performance.now();
+  for (let each = 0; each < 25; each += 1) {
+    if (each === 24) await writeFile(main, "changed = True\n");
+    tellChange(fixture.svcLive, "main.py");
+    await setTimeout(20);
+  }
+  expect(heard.length).toBeGreaterThanOrEqual(2);
+  await vi.waitFor(
+    () => expect(heard.at(-1)?.state).toBe("out-of-date"),
+    10_000,
+  );
+  const pauses = (performance.now() - start) / PAUSE_MS;
+  expect(heard.length).toBeLessThanOrEqual(2 + pauses);
+});
+
 describe("a change that is told of", () => {
   test("starts no read if it can't alter the inputs", async () => {
     const { heard, models } = await currentIn([fixture.svcLive]);
     for (const path of ["notes.txt", ".cache/x.py", "log/today.log"]) {
       tellChange(fixture.svcLive, path);
     }
-    await setTimeout(1_100);
+    await setTimeout(1.5 * PAUSE_MS);
     expect(heard).toHaveLength(1);
     tellChange(fixture.svcLive, "main.py");
     await models(2);
-  });
-
-  test("starts a read about once a second, and one after the last", async () => {
-    const { heard } = await currentIn([fixture.svcLive]);
-    const main = join(fixture.svcLive, "main.py");
-    for (let each = 0; each < 110; each += 1) {
-      if (each === 109) await writeFile(main, "changed = True\n");
-      tellChange(fixture.svcLive, "main.py");
-      await setTimeout(20);
-    }
-    expect(heard.length).toBeGreaterThanOrEqual(2);
-    await vi.waitFor(
-      () => expect(heard.at(-1)?.state).toBe("out-of-date"),
-      10_000,
-    );
-    expect(heard.length).toBeLessThanOrEqual(5);
   });
 
   test("in a library that is installed in place alters who uses it", async () => {
@@ -302,7 +326,7 @@ describe("a change that is told of", () => {
     await read();
     await models(1);
     tellChange(fixture.shared, "src/shared/client.py");
-    await setTimeout(1_100);
+    await setTimeout(1.5 * PAUSE_MS);
     expect(heard).toHaveLength(1);
   });
 });
@@ -331,9 +355,9 @@ describe("by its name alone, a change", () => {
 
   test("starts no read by a log that is written all the time", async () => {
     const { heard } = await currentIn([fixture.svcLive]);
-    for (let written = 0; written < 12; written++) {
+    for (let written = 0; written < 15; written++) {
       tellChange(fixture.svcLive, "server.log");
-      await setTimeout(100);
+      await setTimeout(PAUSE_MS / 10);
     }
     expect(heard).toHaveLength(1);
   });

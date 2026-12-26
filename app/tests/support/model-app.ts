@@ -26,7 +26,7 @@ export function heardModels() {
 export async function modelApp(
   root: string,
   folders: string[],
-  mentalc = "/none",
+  own: { mentalc?: string; betweenReadsMs?: number } = {},
 ) {
   const { store, workspace, idOf } = await linkFolders(root, folders);
   const { heard, tell, models } = heardModels();
@@ -38,7 +38,7 @@ export async function modelApp(
         event === "model.changed" && tell(payload as Model),
       pickFolder: async () => picked,
     }),
-    { mentalc },
+    { mentalc: "/none", ...own },
   );
   onTestFinished(stop);
   return {

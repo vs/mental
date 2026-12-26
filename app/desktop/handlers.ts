@@ -62,6 +62,7 @@ type ServerRequest = Extract<RequestName, `servers.${string}`>;
 interface Settable {
   limitMs?: number | undefined;
   startLimitMs?: number | undefined;
+  betweenReadsMs?: number | undefined;
   /** The path of the program. */
   mentalc?: string;
 }
@@ -81,6 +82,7 @@ export function desktopHandlers(
     limitMs = LIST_LIMIT_MS + 5_000,
     startLimitMs = START_LIMIT_MS,
     mentalc = toolPath("mentalc"),
+    betweenReadsMs,
   }: Settable = {},
 ): {
   handlers: Handlers;
@@ -91,7 +93,10 @@ export function desktopHandlers(
   const caches = join(store.dataFolder, "cache");
   const servers = serversFor(windows, settings, caches);
   const fileNames = new FileNames((repository) => followed.has(repository));
-  const { builds, marks } = buildsFor(store, windows, mentalc, limitMs);
+  const { builds, marks } = buildsFor(store, windows, mentalc, {
+    limitMs,
+    betweenReadsMs,
+  });
   const followed = new Followed(windows, servers, fileNames, marks);
   const navigation = { store, servers, caches, diskMs: limitMs };
   const searches = searchesFor(windows, navigation, fileNames);
@@ -266,7 +271,7 @@ function buildsFor(
   store: WorkspaceStore,
   windows: Windows,
   mentalc: string,
-  limitMs: number,
+  times: Pick<Settable, "betweenReadsMs"> & { limitMs: number },
 ): Building {
   const records = new BuildRecords(store.dataFolder);
   const builds = new Builds(mentalc, records, (build) => {
@@ -277,7 +282,7 @@ function buildsFor(
     records,
     isBuilding: (path) => builds.isBuilding(path),
     tell: (model) => windows.send("model.changed", model),
-    limitMs,
+    ...times,
   });
   return { builds, marks };
 }
