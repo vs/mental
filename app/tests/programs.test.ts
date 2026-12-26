@@ -98,6 +98,13 @@ test("a program that hangs is ended with every process it started", async () => 
   await expectEnded(...(await pidsIn("pids", 3)));
 });
 
+test("no timer is left after a program has ended", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  await sh("true");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 test("a program isn't ended for time in which the app was blocked", async () => {
   const running = sh("sleep 0.5; echo done", 1_500);
   await pause(200);

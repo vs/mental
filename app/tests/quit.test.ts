@@ -25,7 +25,7 @@ const exit = vi.spyOn(process, "reallyExit");
 const said = vi.spyOn(console, "error");
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "performance"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   resources.mockReturnValue(["PipeWrap", "Timeout"]);
   kill.mockReturnValue(true);
   exit.mockReturnValue();
@@ -194,6 +194,7 @@ test("a write holds the app back, whatever Node calls its requests", async () =>
   await written;
   await vi.advanceTimersByTimeAsync(50);
   expect(exit).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test("a failed write doesn't keep the app from ending itself", async () => {

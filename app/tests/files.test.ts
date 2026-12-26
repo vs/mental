@@ -1100,6 +1100,12 @@ test("no timer is left after an answer", async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
+test("no timer is left after a list", async () => {
+  fakeTimers();
+  await list();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 test("a request for files waits longer than a list does by itself", async () => {
   await put("a.py");
   const { ask, repository } = await opened(folder);
