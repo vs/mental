@@ -35,6 +35,11 @@ export async function trustedEnvironment(): Promise<NodeJS.ProcessEnv> {
     CARGO_NET_OFFLINE: "true",
     // rustup would download a toolchain that the repository names.
     RUSTUP_AUTO_INSTALL: "0",
+    // mise, if it stands in for Cargo, would install what the repository names.
+    MISE_AUTO_INSTALL: "0",
+    // A tool that the repository marks as `lazy` is installed all the same
+    // outside mise's safe mode.
+    MISE_SAFE: "1",
     // It would count for more than the repository's `rust-toolchain.toml`.
     RUSTUP_TOOLCHAIN: undefined,
     // Cargo would write what it learns of rustc to an existing `target`.
