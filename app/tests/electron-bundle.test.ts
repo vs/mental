@@ -20,6 +20,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { brandBundle, copyWithoutDock } from "../scripts/electron-bundle.ts";
 import { copyForTests } from "./support/build.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { refuseNextSwap } from "./support/refused-swap.ts";
 import { standIn } from "./support/stand-in.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -150,13 +151,7 @@ test("a run that finds the bundle away fails and leaves the other be", async () 
 });
 
 test("a bundle that can't be put back is kept, and the error says where", async () => {
-  const refuse: typeof renameSync = (from, to) => {
-    throw new Error(`EPERM: rename '${from}' -> '${to}'`);
-  };
-  vi.mocked(renameSync)
-    .mockImplementationOnce(real.renameSync)
-    .mockImplementationOnce(refuse)
-    .mockImplementationOnce(refuse);
+  await refuseNextSwap();
   expect(() => brandBundle(bundle, "icon.svg")).toThrow("replaced.app");
   const [staging = ""] = await readdir(dist);
   const kept = join(dist, staging, "replaced.app/Contents/MacOS/Electron");

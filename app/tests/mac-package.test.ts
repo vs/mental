@@ -1,4 +1,4 @@
-import { cpSync, renameSync } from "node:fs";
+import { cpSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -23,6 +23,7 @@ import {
 import tools from "../desktop/tools.json" with { type: "json" };
 import { packageApp } from "../scripts/mac-package.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { refuseNextSwap } from "./support/refused-swap.ts";
 import { standIn } from "./support/stand-in.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -215,14 +216,7 @@ test("a second package replaces the first", async () => {
 test("the only package left is kept, by the next run too", async () => {
   await mkdir(packageFolder());
   await writeFile(join(packageFolder(), "last"), "");
-  const real = await vi.importActual<typeof import("node:fs")>("node:fs");
-  const refuse: typeof renameSync = (from, to) => {
-    throw new Error(`EPERM: rename '${from}' -> '${to}'`);
-  };
-  vi.mocked(renameSync)
-    .mockImplementationOnce(real.renameSync)
-    .mockImplementationOnce(refuse)
-    .mockImplementationOnce(refuse);
+  await refuseNextSwap();
   const [, kept] =
     /rename '(\S+)' -> \S+\n/.exec(
       await packageApp(app).then(String, String),
