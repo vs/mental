@@ -14,7 +14,7 @@ export function useWorkspaces(host: Host) {
   const [listed, setListed] = useState<Result<"workspace.list">>();
   const [unread, setUnread] = useState<HostError>();
   const [refusal, setRefusal] = useState<HostError>();
-  const [busy, setBusy] = useState(false);
+  const { busy, runUnlessBusy } = useOneAtATime();
 
   const newest = useRef(0);
 
@@ -30,16 +30,6 @@ export function useWorkspaces(host: Host) {
     list();
     return host.on("workspace.changed", () => list());
   }, [host, list]);
-
-  async function run<T>(work: () => Promise<T>): Promise<T> {
-    setBusy(true);
-    const result = await work();
-    setBusy(false);
-    return result;
-  }
-
-  const runUnlessBusy = <T,>(work: () => Promise<T>) =>
-    busy ? undefined : run(work);
 
   /** Sends nothing, and returns nothing, while another request is under way. */
   function ask<N extends RequestName>(
@@ -68,6 +58,23 @@ export function useWorkspaces(host: Host) {
     list,
     retry: triesAgain ? () => runUnlessBusy(list) : undefined,
   };
+}
+
+/** Drops what is asked for while something else still runs. */
+function useOneAtATime() {
+  const [busy, setBusy] = useState(false);
+
+  async function run<T>(work: () => Promise<T>): Promise<T> {
+    setBusy(true);
+    const result = await work();
+    setBusy(false);
+    return result;
+  }
+
+  const runUnlessBusy = <T,>(work: () => Promise<T>) =>
+    busy ? undefined : run(work);
+
+  return { busy, runUnlessBusy };
 }
 
 const isUnavailable = ({ category }: HostError) => category === "unavailable";
