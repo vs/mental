@@ -258,7 +258,7 @@ test("F11 cancels and marks", async () => {
   const starts = { starts: child };
   const { path, finish, runs } = await standInMentalc(programs, starts, true);
   const project = fixture.svcLive;
-  const app = await appWith(path, [project], { betweenReadsMs: 50 });
+  const app = await appWith(path, [project], { betweenReadsMs: 10 });
   const pid = async (file: string) => Number(await readFile(file, "utf8"));
   await app.handlers["links.list"]({ workspace: app.workspace });
   await app.start(app.idOf("svc-live"));
