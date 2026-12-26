@@ -129,7 +129,7 @@ test.each([
 
 test.each<[string, (at: number) => Promise<unknown>]>([
   ["Escape", () => userEvent.keyboard("{Escape}")],
-  ["a shortcut", () => userEvent.keyboard("{Meta>}f{/Meta}")],
+  ["a shortcut", () => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}")],
   ["Command-C elsewhere", async () => pressCopy()],
   ["leaving the source", () => button("shared").first().hover()],
   ["leaving the name", () => rest(20, 300)],
@@ -386,7 +386,7 @@ test.each(["light", "dark"])(
   },
 );
 
-const askByKey = () => userEvent.keyboard("{Meta>}i{/Meta}");
+const askByKey = () => userEvent.keyboard("{ControlOrMeta>}i{/ControlOrMeta}");
 
 /** Puts the cursor on a line's name, and the pointer away from the source. */
 async function putCursor(at: number) {
@@ -600,7 +600,7 @@ test.each([
 test("Escape closes a signature, and only the next one the search", async () => {
   await showNames({ 5: signature("line_5: int") });
   await putCursor(5);
-  await userEvent.keyboard("{Meta>}f{/Meta}");
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
   const search = page.getByPlaceholder("Find", { exact: true });
   await expect.element(search).toBeVisible();
   await putCursor(5);
@@ -614,6 +614,9 @@ test("Escape closes a signature, and only the next one the search", async () => 
 });
 
 test("⌘I that is held asks once", async () => {
+  const system = vi.spyOn(navigator, "platform", "get");
+  system.mockReturnValue("MacIntel");
+  onTestFinished(() => system.mockRestore());
   const later = held();
   const { host } = await showNames({ 5: later.answer });
   await putCursor(5);
