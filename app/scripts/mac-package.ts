@@ -207,12 +207,7 @@ async function assemble(
 }
 
 function copyShipped(app: string, copy: string): string {
-  for (const part of [
-    "package.json",
-    "dist/desktop/main.js",
-    "dist/desktop/preload.cjs",
-    "dist/ui",
-  ]) {
+  for (const part of ["package.json", "dist/desktop", "dist/ui"]) {
     cpSync(join(app, part), join(copy, part), { recursive: true });
   }
   return copy;

@@ -45,8 +45,7 @@ const files = {
   "app/desktop/main.ts": "source",
   "app/dist/desktop/main.js": "the program",
   "app/dist/desktop/preload.cjs": "the preload script",
-  "app/dist/desktop/main.js.map": "local paths",
-  "app/dist/desktop/old.js": "left behind",
+  "app/dist/desktop/chunk.js": "a part of the program",
   "app/dist/ui/index.html": "the page",
   "app/dist/ui/assets/page.js": "its script",
   "app/dist/electron-for-tests/Electron.app/a": "tests",
@@ -149,6 +148,7 @@ test("the package holds the app, its programs and the notices, no more", async (
   expect(await packageApp(app)).toBe(packageFolder());
   const resources = join(packageFolder(), "Contents/Resources");
   expect(await filesIn(resources)).toEqual([
+    "app/dist/desktop/chunk.js",
     "app/dist/desktop/main.js",
     "app/dist/desktop/preload.cjs",
     "app/dist/ui/assets/page.js",
