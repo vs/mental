@@ -202,10 +202,14 @@ async function start<C extends ChildProcess>(
  * For the app's own programs, which are named by their whole path. So are the
  * login shell and a picked rust-analyzer, whose callers word their own failures.
  */
-const APP_FIX =
-  "Install the app again, or run pnpm install in its app folder if you run it from its source.";
+const APP_FIX = appFix("run pnpm install in its app folder");
 const PATH_FIX =
   "Install it, or correct the PATH your login shell sets, then restart the app.";
+
+/** What brings back a program of the app's own, in the package or its source. */
+export function appFix(inSource: string): string {
+  return `Install the app again, or ${inSource} if you run it from its source.`;
+}
 
 async function requireFolder(path: string, program: string): Promise<void> {
   try {

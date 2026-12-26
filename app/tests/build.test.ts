@@ -750,7 +750,7 @@ test("a missing mentalc is named with how to build it", async () => {
   expect(await app.ends()).toEqual([
     {
       kind: "failed",
-      message: `${missing}, which builds a model, can't be started: Error: spawn ${missing} ENOENT. In the folder of Mental's source, run the command below, then build the model again.`,
+      message: `${missing}, which builds a model, can't be started: Error: spawn ${missing} ENOENT. Install the app again, or run the command below in the app's own repository if you run it from its source. Then build the model again.`,
       command: "cargo build -p mental-mentalc",
     },
   ]);

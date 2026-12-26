@@ -1,7 +1,7 @@
 import type { Build, BuildEnd, Repository } from "../../host/contract.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { answerWithin, unlessAborted } from "../limit.ts";
-import { type RunResult, run } from "../programs.ts";
+import { appFix, type RunResult, run } from "../programs.ts";
 import { clipped, problemsOf } from "./diagnostics.ts";
 import { inputsOf } from "./inputs.ts";
 import { modelFiles } from "./model-files.ts";
@@ -246,7 +246,7 @@ function hasStarted(error: unknown): boolean {
 function cantStart(mentalc: string, cause: unknown): BuildEnd {
   return {
     kind: "failed",
-    message: `${mentalc}, which builds a model, can't be started: ${cause}. In the folder of Mental's source, run the command below, then build the model again.`,
+    message: `${mentalc}, which builds a model, can't be started: ${cause}. ${appFix("run the command below in the app's own repository")} Then build the model again.`,
     command: "cargo build -p mental-mentalc",
   };
 }
