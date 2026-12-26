@@ -1,16 +1,14 @@
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { ModelMarks } from "../desktop/builds/marks.ts";
 import { BuildRecords } from "../desktop/builds/record.ts";
 import { Failure } from "../desktop/failure.ts";
-import { desktopHandlers } from "../desktop/handlers.ts";
-import type { Model } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { untilSo } from "./support/heard-events.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
-import { linkFolders } from "./support/linked-folders.ts";
-import { standInWindows } from "./support/stand-in-windows.ts";
+import { heardModels, modelApp } from "./support/model-app.ts";
+import { leaveBuild, recordsBelow } from "./support/recorded-build.ts";
 import { followNothing, tellChange } from "./support/told-changes.ts";
 
 vi.mock("../desktop/files/watch.ts", { spy: true });
@@ -25,23 +23,6 @@ beforeEach(async () => {
   onTestFinished(() => fixture.remove());
 });
 
-/** Every model that is told of, and a wait for this many. */
-function heardModels() {
-  const heard: Model[] = [];
-  const { look, until } = untilSo();
-  return {
-    heard,
-    tell(model: Model) {
-      heard.push(model);
-      look();
-    },
-    async models(count: number): Promise<Model[]> {
-      await until(() => heard.length >= count);
-      return heard;
-    },
-  };
-}
-
 /** Marks whose records are answered once `answer` is called. */
 function marksOf(limitMs = 60_000, isBuilding = (_path: string) => false) {
   const records = new BuildRecords(join(fixture.root, "data"));
@@ -54,7 +35,7 @@ function marksOf(limitMs = 60_000, isBuilding = (_path: string) => false) {
   const marks = new ModelMarks({ records, isBuilding, tell, limitMs });
   onTestFinished(() => marks.stop());
   const answer = async (count: number) => {
-    await vi.waitFor(() => expect(waiting).toHaveLength(count));
+    await vi.waitFor(() => expect(waiting).toHaveLength(count), 10_000);
     waiting.at(-1)?.();
   };
   return { marks, read, answer, heard, models };
@@ -69,9 +50,9 @@ async function buildInTerminal(): Promise<void> {
 
 test("a model is read once at a time, and once more for what came meanwhile", async () => {
   const { marks, read, answer, models, heard } = marksOf();
-  marks.changed(fixture.tool);
+  marks.changed(fixture.tool, [""]);
   marks.read(fixture.shared);
-  for (let each = 0; each < 5; each += 1) marks.changed(fixture.shared);
+  for (let each = 0; each < 5; each += 1) marks.read(fixture.shared);
   await answer(1);
   expect(read).toHaveBeenCalledOnce();
   await models(1);
@@ -82,6 +63,21 @@ test("a model is read once at a time, and once more for what came meanwhile", as
   await models(3);
   expect(read).toHaveBeenCalledTimes(3);
   expect(heard).toEqual(Array(3).fill({ path: fixture.shared, state: "none" }));
+});
+
+test("changes during a read start one more, a second after it", async () => {
+  const { marks, read, answer, models } = marksOf();
+  marks.read(fixture.shared);
+  marks.changed(fixture.shared, ["src"]);
+  marks.changed(fixture.shared, [""]);
+  await answer(1);
+  await models(1);
+  const readAt = performance.now();
+  await answer(2);
+  expect(performance.now() - readAt).toBeGreaterThan(900);
+  await models(2);
+  await setTimeout(1_100);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 test("a model that is being built isn't read", async () => {
@@ -96,7 +92,7 @@ test("a model that is being built isn't read", async () => {
   await models(1);
   expect(read).toHaveBeenCalledOnce();
   built = undefined;
-  marks.changed(fixture.shared);
+  marks.read(fixture.shared);
   await answer(2);
   await models(2);
   expect(heard.map(({ path }) => path)).toEqual([fixture.tool, fixture.shared]);
@@ -113,37 +109,31 @@ test("a disk that is slow is told of, and its answer once it comes", async () =>
   expect(await models(2)).toEqual([slow, { path, state: "none" }]);
 });
 
+test("a page that is loaded again hears that the disk is slow", async () => {
+  const { marks, models } = marksOf(50);
+  marks.read(fixture.shared);
+  await models(1);
+  marks.read(fixture.shared);
+  const [first, second] = await models(2);
+  expect(second).toEqual(first);
+});
+
 test("nothing more is told once the app stops", async () => {
   const { marks, read, heard } = marksOf();
   read.mockImplementationOnce(async () => {
     marks.stop();
     marks.read(fixture.shared);
+    marks.changed(fixture.shared, [""]);
     throw new Failure({ category: "unavailable", message: "It broke." });
   });
   marks.read(fixture.shared);
   await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await setTimeout(1_100);
   expect(read).toHaveBeenCalledOnce();
   expect(heard).toEqual([]);
 });
 
-/** The desktop part with folders linked, one of them gone by now. */
-async function appWith(folders: string[]) {
-  const { store, workspace } = await linkFolders(fixture.root, folders);
-  const { heard, tell, models } = heardModels();
-  const { handlers, stop } = desktopHandlers(
-    store,
-    standInWindows({
-      send: (event, payload) =>
-        event === "model.changed" && tell(payload as Model),
-    }),
-    { mentalc: "/none" },
-  );
-  onTestFinished(stop);
-  const read = () => handlers["model.read"]({ workspace });
-  const follow = () => handlers["links.list"]({ workspace });
-  return { heard, models, read, follow };
-}
+const appWith = (folders: string[]) => modelApp(fixture.root, folders);
 
 test("the Python repositories that are there are read", async () => {
   const folders = [fixture.shared, fixture.tool, fixture.svcLive];
@@ -204,4 +194,75 @@ test("a model that can't be read says so until it can", async () => {
   await chmod(model, 0o755);
   await read();
   expect((await models(2))[1]?.state).toBe("built-outside");
+});
+
+/** Models that are up to date, each read once. */
+async function currentIn(folders: string[]) {
+  for (const folder of folders) {
+    await leaveBuild(recordsBelow(fixture.root), folder);
+  }
+  const app = await appWith(folders);
+  await app.follow();
+  await app.read();
+  const heard = await app.models(folders.length);
+  expect(heard.map(({ state }) => state)).toEqual(folders.map(() => "current"));
+  return app;
+}
+
+describe("a change that is told of", () => {
+  test("starts no read if it can't alter the inputs", async () => {
+    const { heard, models } = await currentIn([fixture.svcLive]);
+    for (const path of ["notes.txt", ".cache/x.py", "log/today.log"]) {
+      tellChange(fixture.svcLive, path);
+    }
+    await setTimeout(1_100);
+    expect(heard).toHaveLength(1);
+    tellChange(fixture.svcLive, "main.py");
+    await models(2);
+  });
+
+  test("starts a read about once a second, and one after the last", async () => {
+    const { heard } = await currentIn([fixture.svcLive]);
+    const main = join(fixture.svcLive, "main.py");
+    for (let each = 0; each < 110; each += 1) {
+      if (each === 109) await writeFile(main, "changed = True\n");
+      tellChange(fixture.svcLive, "main.py");
+      await setTimeout(20);
+    }
+    expect(heard.length).toBeGreaterThanOrEqual(2);
+    await vi.waitFor(
+      () => expect(heard.at(-1)?.state).toBe("out-of-date"),
+      10_000,
+    );
+    expect(heard.length).toBeLessThanOrEqual(5);
+  });
+
+  test("in a library that is installed in place alters who uses it", async () => {
+    const { heard, models } = await currentIn([
+      fixture.svcLive,
+      fixture.shared,
+    ]);
+    const name = "src/shared/client.py";
+    await writeFile(join(fixture.shared, name), "changed = True\n");
+    tellChange(fixture.shared, name);
+    await models(4);
+    expect(
+      new Set(heard.slice(2).map(({ path, state }) => `${path} ${state}`)),
+    ).toEqual(
+      new Set(
+        [fixture.svcLive, fixture.shared].map((path) => `${path} out-of-date`),
+      ),
+    );
+  });
+
+  test("starts no read of a model that no input puts out of date", async () => {
+    await buildInTerminal();
+    const { read, follow, heard, models } = await appWith([fixture.shared]);
+    await follow();
+    await read();
+    await models(1);
+    tellChange(fixture.shared, "src/shared/client.py");
+    await setTimeout(1_100);
+    expect(heard).toHaveLength(1);
+  });
 });

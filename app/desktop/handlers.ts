@@ -552,7 +552,7 @@ class Followed {
         this.#fileNames.forget(id);
         this.#windows.send("files.changed", { repository: id, paths });
         this.#servers.tellChanged(path, paths);
-        this.#marks.changed(path);
+        this.#marks.changed(path, paths);
       },
       (failure) => this.#end(id, failure),
     );

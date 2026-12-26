@@ -163,7 +163,9 @@ export class Builds {
     signal: AbortSignal,
   ): Promise<BuildEnd> {
     const earlier = await this.#records.read(path);
-    const inputs = await unlessAborted(signal, () => inputsOf(path, signal));
+    const { inputs } = await unlessAborted(signal, () =>
+      inputsOf(path, signal),
+    );
     const running: BuildRecord = {
       format: 1,
       startedAt,

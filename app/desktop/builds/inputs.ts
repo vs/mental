@@ -1,5 +1,5 @@
 import { readdir, stat } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { isInside } from "../access.ts";
 import { asFailure } from "../failure.ts";
 import { foldersInPlace, recordsIn } from "../libraries/python.ts";
@@ -16,6 +16,9 @@ const PROJECT_FILES = [
   ".venv/pyvenv.cfg",
 ];
 
+/** Twenty thousand at once held the whole app up for 0.1 s when measured. */
+const READ_AT_ONCE = 500;
+
 /** `mentalc` leaves out these folders and files, and none that Git ignores. */
 const isLeftOut = (name: string) =>
   name.startsWith(".") || name === "__pycache__";
@@ -24,27 +27,49 @@ const isLeftOut = (name: string) =>
 const isSource = (name: string) =>
   name === "pyproject.toml" || /\.pyi?$/.test(name);
 
-/**
- * What a build started now would read. It is `null` if that can't be told, as
- * for a broken `pyproject.toml`.
- */
+export interface FoundInputs {
+  /** `null` if they can't be told, as for a broken `pyproject.toml`. */
+  inputs: Inputs | null;
+  /** They are all in these folders. */
+  folders: string[];
+}
+
+/** What a build started now would read. */
 export async function inputsOf(
   folder: string,
   signal: AbortSignal,
-): Promise<Inputs | null> {
+): Promise<FoundInputs> {
   try {
     return await readInputs(folder, signal);
   } catch (error) {
     signal.throwIfAborted();
     asFailure(error);
-    return null;
+    return { inputs: null, folders: [folder] };
   }
+}
+
+/** Whether a change of `path`, or below it, can alter what is in `folders`. */
+export function canChangeInputs(path: string, folders: string[]): boolean {
+  return folders.some(
+    (folder) =>
+      isInside(path, folder) ||
+      (isInside(folder, path) && canHoldInputs(relative(folder, path))),
+  );
+}
+
+function canHoldInputs(path: string): boolean {
+  if (PROJECT_FILES.includes(path)) return true;
+  const parts = path.split("/");
+  if (parts[0] === ".venv") return !parts.includes("__pycache__");
+  const name = basename(path);
+  const canBeFolder = !name.includes(".");
+  return !parts.some(isLeftOut) && (canBeFolder || isSource(name));
 }
 
 async function readInputs(
   folder: string,
   signal: AbortSignal,
-): Promise<Inputs> {
+): Promise<FoundInputs> {
   const reader = new Reader();
   const { root, environment } = await pythonProject(folder, reader);
   const sitePackages = environment?.sitePackages;
@@ -61,17 +86,18 @@ async function readInputs(
     ),
     ...sources.flat(),
   ]);
-  const files = await marksOf(
-    [...paths].map((path) => [
-      isInside(root, path) ? relative(folder, path) : path,
-      path,
-    ]),
-  );
+  const nameOf = (path: string) => {
+    // Most files are here, and `relative` is slow for thousands of them.
+    if (path.startsWith(`${folder}/`)) return path.slice(folder.length + 1);
+    return isInside(root, path) ? relative(folder, path) : path;
+  };
+  const files = await marksOf([...paths].map((path) => [nameOf(path), path]));
   const packages = sitePackages ? await recordsIn(sitePackages) : [];
-  return {
+  const inputs = {
     files: Object.fromEntries(files.filter(([, mark]) => mark !== "")),
     packages: Object.fromEntries(await marksOf([...packages])),
   };
+  return { inputs, folders: [...new Set([folder, root, ...inPlace])] };
 }
 
 /** Whether the files of `project` include those of `folder`. */
@@ -83,13 +109,19 @@ function isWalked(project: string, folder: string): boolean {
 }
 
 /** The size and time of the file at each path, or `""` if there is none. */
-function marksOf(paths: [key: string, path: string][]) {
-  return Promise.all(
-    paths.map(async ([key, path]) => {
-      const found = await unlessMissing(path, stat(path, { bigint: true }));
-      return [key, found ? `${found.size} ${found.mtimeNs}` : ""] as const;
-    }),
-  );
+async function marksOf(paths: [key: string, path: string][]) {
+  const marks: [key: string, mark: string][] = [];
+  for (let next = 0; next < paths.length; next += READ_AT_ONCE) {
+    const some = paths.slice(next, next + READ_AT_ONCE);
+    marks.push(...(await Promise.all(some.map(markOf))));
+  }
+  return marks;
+}
+
+async function markOf([key, path]: [key: string, path: string]) {
+  const found = await unlessMissing(path, stat(path, { bigint: true }));
+  const mark = found ? `${found.size} ${found.mtimeNs}` : "";
+  return [key, mark] satisfies [string, string];
 }
 
 async function sourcesIn(

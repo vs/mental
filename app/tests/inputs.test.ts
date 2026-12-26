@@ -11,7 +11,7 @@ import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import { beforeEach, describe, expect, onTestFinished, test } from "vitest";
-import { inputsOf } from "../desktop/builds/inputs.ts";
+import { canChangeInputs, inputsOf } from "../desktop/builds/inputs.ts";
 import { modelState } from "../desktop/builds/model.ts";
 import { modelFiles } from "../desktop/builds/model-files.ts";
 import {
@@ -186,7 +186,8 @@ describe("the files of a model", () => {
 });
 
 const signal = () => new AbortController().signal;
-const read = (folder: string) => inputsOf(folder, signal());
+const read = async (folder: string) =>
+  (await inputsOf(folder, signal())).inputs;
 
 describe("the inputs of a build", () => {
   test("are what mentalc reads, by size and time, and the packages", async () => {
@@ -236,6 +237,15 @@ describe("the inputs of a build", () => {
 });
 
 describe("the inputs of a model", () => {
+  test("have every file of a large project", async () => {
+    const names = Array.from({ length: 1_001 }, (_, each) => `many${each}.py`);
+    await Promise.all(
+      names.map((name) => writeFile(join(fixture.shared, name), "")),
+    );
+    const { files } = (await read(fixture.shared)) as Inputs;
+    expect(Object.keys(files)).toEqual(expect.arrayContaining(names));
+  });
+
   test("tell files of one size apart by less than a microsecond", async () => {
     const path = join(fixture.shared, "src/shared/client.py");
     const before = await read(fixture.shared);
@@ -418,6 +428,37 @@ describe("inputs", () => {
     const stopped = AbortSignal.abort(new Error("stopped"));
     await expect(inputsOf(fixture.shared, stopped)).rejects.toThrow("stopped");
   });
+});
+
+test("the folders of inputs are the project, its root and what is in place", async () => {
+  const { folders } = await inputsOf(fixture.svcLive, signal());
+  const source = join(fixture.shared, "src");
+  expect(new Set(folders)).toEqual(new Set([fixture.svcLive, source]));
+});
+
+test.each([
+  ["", true],
+  ["/repo", true],
+  ["/repo/one", true],
+  ["/repo/one/main.py", true],
+  ["/repo/one/deep/stub.pyi", true],
+  ["/repo/one/deep/pyproject.toml", true],
+  ["/repo/one/deep", true],
+  ["/repo/one/uv.lock", true],
+  ["/repo/one/README.md", true],
+  ["/repo/one/.python-version", true],
+  ["/repo/one/.venv", true],
+  ["/repo/one/.venv/pyvenv.cfg", true],
+  ["/repo/one/.venv/lib/site-packages/a-1.dist-info", true],
+  ["/repo/one/.venv/lib/a/__pycache__/a.pyc", false],
+  ["/repo/one/__pycache__/main.py", false],
+  ["/repo/one/.cache/main.py", false],
+  ["/repo/one/deep/.python-version", false],
+  ["/repo/one/deep/README.md", false],
+  ["/repo/one/notes.txt", false],
+  ["/repo/other/main.py", false],
+])("a change of %j can alter inputs: %s", (path, canAlter) => {
+  expect(canChangeInputs(path || "/", ["/none", "/repo/one"])).toBe(canAlter);
 });
 
 const records = () => new BuildRecords(join(fixture.root, "data"));

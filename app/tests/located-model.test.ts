@@ -1,18 +1,14 @@
-import { cp, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { inputsOf } from "../desktop/builds/inputs.ts";
-import { type BuildRecord, BuildRecords } from "../desktop/builds/record.ts";
+import type { BuildRecord } from "../desktop/builds/record.ts";
 import { dispatch } from "../desktop/dispatch.ts";
-import { desktopHandlers } from "../desktop/handlers.ts";
-import type { Model } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { untilSo } from "./support/heard-events.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
-import { linkFolders } from "./support/linked-folders.ts";
+import { modelApp } from "./support/model-app.ts";
+import { leaveBuild, recordsBelow } from "./support/recorded-build.ts";
 import { standInMentalc } from "./support/stand-in-mentalc.ts";
-import { standInWindows } from "./support/stand-in-windows.ts";
 import { followNothing } from "./support/told-changes.ts";
 
 vi.mock("../desktop/files/watch.ts", { spy: true });
@@ -29,64 +25,31 @@ beforeEach(async () => {
   moved = join(fixture.root, "moved");
 });
 
-const records = () => new BuildRecords(join(fixture.root, "data"));
-
-/** Leaves a model, and the record of the build of the app that made it. */
-async function build(
-  folder: string,
-  outcome: BuildRecord["outcome"] = "finished",
-): Promise<void> {
-  const model = join(folder, ".mental/model");
-  await mkdir(model, { recursive: true });
-  const startedAt = Date.now();
-  await writeFile(join(model, "action.jsonl"), "{}\n");
-  const { signal } = new AbortController();
-  await records().write(folder, {
-    format: 1,
-    startedAt,
-    endedAt: Date.now(),
-    outcome,
-    inputs: await inputsOf(folder, signal),
-  });
-}
+const records = () => recordsBelow(fixture.root);
+const build = (folder: string, outcome?: BuildRecord["outcome"]) =>
+  leaveBuild(records(), folder, outcome);
 
 /** The desktop part with `shared` linked, whose folder can be located. */
-async function appWith(mentalc = "/none") {
-  const { store, workspace, idOf } = await linkFolders(fixture.root, [
-    fixture.shared,
-  ]);
-  const repository = idOf("shared");
-  const states = new Map<string, Model["state"]>();
-  const heard: Model["state"][] = [];
-  const { look, until } = untilSo();
-  let picked = "";
-  const { handlers, stop } = desktopHandlers(
-    store,
-    standInWindows({
-      send: (event, payload) => {
-        if (event !== "model.changed") return;
-        const { path, state } = payload as Model;
-        states.set(path, state);
-        heard.push(state);
-        look();
-      },
-      pickFolder: async () => picked,
-    }),
-    { mentalc },
-  );
-  onTestFinished(stop);
+async function appWith(mentalc?: string) {
+  const folders = [fixture.shared];
+  const app = await modelApp(fixture.root, folders, mentalc);
+  const { store, handlers, heard, pick } = app;
+  const repository = app.idOf("shared");
   return {
     store,
     heard,
     /** What the app says next of the model in a folder. */
-    async stateIn(path: string) {
-      states.delete(path);
-      await handlers["model.read"]({ workspace });
-      await until(() => states.has(path));
-      return states.get(path);
+    async stateIn(folder: string) {
+      const before = heard.length;
+      await app.read();
+      return vi.waitFor(() => {
+        const next = heard.slice(before).find(({ path }) => path === folder);
+        if (!next) throw new Error(`Nothing is told of ${folder}.`);
+        return next.state;
+      }, 10_000);
     },
     locateAt(folder: string) {
-      picked = folder;
+      pick(folder);
       return dispatch(handlers, "workspace.locate", { repository });
     },
     start: () => dispatch(handlers, "build.start", { repository }),
@@ -184,6 +147,6 @@ test("a build that locating ends may have left a part of a model", async () => {
   await rename(fixture.shared, moved);
   expect((await locateAt(moved)).ok).toBe(true);
   expect(await stateIn(moved)).toBe("may-be-incomplete");
-  expect(heard).not.toContain("built-outside");
+  expect(heard.map(({ state }) => state)).not.toContain("built-outside");
   expect((await records().read(moved))?.outcome).toBe("canceled");
 });
