@@ -68,7 +68,7 @@ async function stopWithDisk(stop: () => void, limitMs: number): Promise<void> {
       // Work still going on can have started a program meanwhile.
       stop();
       console.error(
-        `${ENDED_ITSELF}, since disk requests were still open after ${limitMs / 1_000} s (${diskRequests().join(", ")}). If a linked folder is on a network or an external disk, check that disk.`,
+        `${ENDED_ITSELF}, since disk requests were still open after ${limitMs / 1_000} s (${[...new Set(diskRequests())].join(", ")}). If a linked folder is on a network or an external disk, check that disk.`,
       );
       process.kill(process.pid, "SIGKILL");
     }

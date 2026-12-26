@@ -101,7 +101,8 @@ test("an app that asks the disk again as it quits is waited for again", async ()
 
 test("an app whose disk never answers ends itself after 2 s", async () => {
   const { app, stop } = quittingApp();
-  resources.mockReturnValue(["Timeout", "FSReqPromise", "CloseReq"]);
+  const asked = ["FSReqPromise", "CloseReq", "FSReqPromise"];
+  resources.mockReturnValue(["Timeout", ...asked]);
   const stopsAtKill: number[] = [];
   kill.mockImplementation(() => {
     stopsAtKill.push(stop.mock.calls.length);
