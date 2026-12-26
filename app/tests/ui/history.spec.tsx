@@ -760,15 +760,17 @@ test("F12 without a name at the cursor says what to do", async () => {
   expect(jumpsAsked()).toEqual([]);
 });
 
-test("a refused jump in untrusted Rust can give the trust", async () => {
+test("a refused jump in untrusted Rust offers the trust until it is asked for", async () => {
   const trusted: unknown[] = [];
+  const managed = Promise.withResolvers<Reply<void>>();
   const tool = { ...shared, languages: ["rust" as const] };
-  await showJumps(
+  const { host } = await showJumps(
     { "lib.rs:1": refused("Only once you trust it.", "check-failed") },
     { "lib.rs": "main\n", "a.py": "name\n" },
     {
       "workspace.list": () =>
         workspaceList([{ ...services, repositories: [tool] }]),
+      "workspace.manage": () => managed.promise,
       "workspace.trust": (given) => {
         trusted.push(given);
         return { ok: true, value: { ...tool, trusted: true } };
@@ -782,7 +784,16 @@ test("a refused jump in untrusted Rust can give the trust", async () => {
   await expect
     .element(alert.getByText("Only once you trust it."))
     .toBeVisible();
-  await alert.getByRole("button", { name: "Trust shared" }).click();
+  const trust = alert.getByRole("button", { name: "Trust shared" });
+  const app = page.elementLocator(document.querySelector(".app") as Element);
+  host.tell("command.run", { page: "main", id: "workspace.manage" });
+  await expect.element(app).toHaveAttribute("aria-busy", "true");
+  await trust.click();
+  await expect.element(trust).toBeVisible();
+  expect(trusted).toEqual([]);
+  managed.resolve({ ok: true, value: undefined });
+  await expect.element(app).toHaveAttribute("aria-busy", "false");
+  await trust.click();
   expect(trusted).toEqual([{ repository: shared.id, path: shared.path }]);
   await expect.element(alert).not.toBeInTheDocument();
 });

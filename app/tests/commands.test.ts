@@ -394,7 +394,7 @@ const PARTS: Record<string, string[]> = {
   ],
   "source-tabs.tsx": [
     "() => read(tab)",
-    "() { onTrust(untrusted); forget(); }",
+    "() { if (onTrust(untrusted)) forget(); }",
     "forget",
   ],
   // Runs its command, or keeps the menu open while that is disabled.

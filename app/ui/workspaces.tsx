@@ -31,20 +31,21 @@ export function useWorkspaces(host: Host) {
     return host.on("workspace.changed", () => list());
   }, [host, list]);
 
-  async function runUnlessBusy<T>(
-    work: () => Promise<T>,
-  ): Promise<T | undefined> {
-    if (busy) return undefined;
+  async function run<T>(work: () => Promise<T>): Promise<T> {
     setBusy(true);
     const result = await work();
     setBusy(false);
     return result;
   }
 
+  const runUnlessBusy = <T,>(work: () => Promise<T>) =>
+    busy ? undefined : run(work);
+
+  /** Sends nothing, and returns nothing, while another request is under way. */
   function ask<N extends RequestName>(
     name: N,
     params: Params<N>,
-  ): Promise<Reply<Result<N>> | undefined> {
+  ): Promise<Reply<Result<N>>> | undefined {
     return runUnlessBusy(async () => {
       const reply = await host.request(name, params).catch(brokenOff);
       setRefusal(reply.ok ? undefined : reply.error);

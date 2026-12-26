@@ -113,7 +113,8 @@ interface SourcePageProps {
   textRef: RefObject<HTMLElement | null>;
   readerRef: Ref<Reader>;
   servers: Pick<KnownServers, "isReadyFor" | "signatureOf">;
-  onTrust: (repository: Repository) => void;
+  /** Returns nothing if it couldn't ask now. */
+  onTrust: (repository: Repository) => Promise<unknown> | undefined;
 }
 
 export function SourcePage(props: SourcePageProps) {
@@ -227,7 +228,8 @@ function MatchedByName() {
 function Outcome(props: {
   jumps: Jumps;
   repositories: Repository[];
-  onTrust: (repository: Repository) => void;
+  /** Returns nothing if it couldn't ask now. */
+  onTrust: (repository: Repository) => Promise<unknown> | undefined;
 }) {
   const { jumps, repositories, onTrust } = props;
   const { outcome, forget } = jumps;
@@ -249,8 +251,7 @@ function Outcome(props: {
   const trust = untrusted && {
     label: `Trust ${untrusted.name}`,
     onClick() {
-      onTrust(untrusted);
-      forget();
+      if (onTrust(untrusted)) forget();
     },
   };
   const close = { label: "Close", onClick: forget };

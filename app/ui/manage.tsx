@@ -116,8 +116,8 @@ function useManaged(host: Host) {
     named,
     choose,
     create: (name: string) =>
-      ask("workspace.create", { name }).then(
-        (created) => created?.ok && choose(created.value.id),
+      ask("workspace.create", { name })?.then(
+        (created) => created.ok && choose(created.value.id),
       ),
     stopNaming: workspace && (() => setNaming(false)),
     isRenaming,

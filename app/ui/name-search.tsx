@@ -205,7 +205,7 @@ export function NameSearch(props: {
   what: What;
   workspace: Workspace | undefined;
   onOpen: (found: NamedPlace) => void;
-  onTrust: (repository: Repository) => Promise<Reply<unknown> | undefined>;
+  onTrust: (repository: Repository) => Promise<Reply<unknown>> | undefined;
   onClose: () => void;
   focusAfterwards: RefObject<HTMLElement | null>[];
 }) {
@@ -332,7 +332,7 @@ function Missed(props: {
   isBusy: boolean;
   repositories: Repository[];
   labels: Labels;
-  onTrust: (repository: Repository) => Promise<Reply<unknown> | undefined>;
+  onTrust: (repository: Repository) => Promise<Reply<unknown>> | undefined;
   onAgain: () => void;
 }) {
   const { servers, heard, repositories, labels, onAgain } = props;
@@ -345,7 +345,7 @@ function Missed(props: {
 
   async function solve(
     problem: Missing,
-    asked: Promise<Reply<unknown> | undefined>,
+    asked: Promise<Reply<unknown>> | undefined,
   ) {
     setRefused(undefined);
     const reply = await asked;
