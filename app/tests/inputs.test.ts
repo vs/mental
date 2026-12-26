@@ -380,6 +380,20 @@ async function closed(path: string, mode = 0): Promise<void> {
   onTestFinished(() => chmod(path, 0o755));
 }
 
+test.each(["#", "import ", "import\t"])(
+  "a line of a .pth that starts with %j names no folder",
+  async (start) => {
+    const other = join(fixture.root, "other");
+    await mkdir(other);
+    await writeFile(join(other, "other.py"), "");
+    const line = `${start}/../${relative(inSite(""), other)}`;
+    await writeFile(inSite("_other.pth"), line);
+    const { folders } = await inputsOf(fixture.svcLive, signal());
+    expect(folders).toContain(join(fixture.shared, "src"));
+    expect(folders).not.toContain(other);
+  },
+);
+
 describe("a folder in place outside the project", () => {
   test("counts as far as it can be read", async () => {
     const inner = join(fixture.shared, "src/shared/inner");

@@ -65,17 +65,53 @@ test("a model is read once at a time, and once more for what came meanwhile", as
   expect(heard).toEqual(Array(3).fill({ path: fixture.shared, state: "none" }));
 });
 
-test("changes during a read start one more, a second after it", async () => {
-  const { marks, read, answer, models } = marksOf();
+/** How long after the first read, and what `meanwhile` does, the second starts. */
+async function pauseAfter(meanwhile: (marks: ModelMarks) => void) {
+  const { marks, answer, models, ...rest } = marksOf();
   marks.read(fixture.shared);
-  marks.changed(fixture.shared, ["src"]);
-  marks.changed(fixture.shared, [""]);
+  meanwhile(marks);
   await answer(1);
   await models(1);
   const readAt = performance.now();
   await answer(2);
-  expect(performance.now() - readAt).toBeGreaterThan(900);
+  return { ...rest, models, pauseMs: performance.now() - readAt };
+}
+
+test("changes during a read start one more, a second after it", async () => {
+  const { read, models, pauseMs } = await pauseAfter((marks) => {
+    marks.changed(fixture.shared, ["src"]);
+    marks.changed(fixture.shared, [""]);
+  });
+  expect(pauseMs).toBeGreaterThan(900);
   await models(2);
+  await setTimeout(1_100);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("a change during the first read starts another", async () => {
+  const { marks, answer, models } = marksOf();
+  marks.read(fixture.shared);
+  marks.changed(fixture.shared, ["src/shared/client.py"]);
+  await answer(1);
+  await answer(2);
+  await models(2);
+});
+
+test("a read that is asked for doesn't wait as one for a change does", async () => {
+  const { pauseMs } = await pauseAfter((marks) => {
+    marks.read(fixture.shared);
+    marks.changed(fixture.shared, [""]);
+  });
+  expect(pauseMs).toBeLessThan(700);
+});
+
+test("a read that is asked for takes the place of one that waits", async () => {
+  const { marks, read, answer, models } = marksOf();
+  marks.read(fixture.shared);
+  await answer(1);
+  await models(1);
+  marks.changed(fixture.shared, [""]);
+  marks.read(fixture.shared);
   await setTimeout(1_100);
   expect(read).toHaveBeenCalledTimes(2);
 });
@@ -99,7 +135,7 @@ test("a model that is being built isn't read", async () => {
 });
 
 test("a disk that is slow is told of, and its answer once it comes", async () => {
-  const { marks, answer, models } = marksOf(50);
+  const { marks, answer, heard, models } = marksOf(50);
   marks.read(fixture.shared);
   const { shared: path } = fixture;
   const message = expect.stringContaining("0.05 s");
@@ -107,6 +143,9 @@ test("a disk that is slow is told of, and its answer once it comes", async () =>
   expect(await models(1)).toEqual([slow]);
   await answer(1);
   expect(await models(2)).toEqual([slow, { path, state: "none" }]);
+  marks.read(path);
+  marks.read(path);
+  expect(heard).toHaveLength(2);
 });
 
 test("a page that is loaded again hears that the disk is slow", async () => {

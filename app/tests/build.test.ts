@@ -483,6 +483,18 @@ describe("a record that is carried", () => {
     expect(all.at(-1)).toMatchObject({ kind: "finished" });
     expect((await kept.read(fixture.shared))?.outcome).toBe("finished");
   });
+
+  test("doesn't wait for the build of another repository", async () => {
+    const { path, runs } = await standInMentalc(programs, {}, true);
+    const { builds, start, heard, kept } = buildsOf(path, 60_000);
+    start();
+    await runsOf(runs, 1);
+    const moved = join(fixture.root, "moved");
+    await builds.carryRecord("two", fixture.shared, moved);
+    expect((await kept.read(moved))?.outcome).toBe("running");
+    expect(heard).toHaveLength(1);
+    await builds.stopAll();
+  });
 });
 
 test("stopping the app ends its builds, and the next one marks the model", async () => {
