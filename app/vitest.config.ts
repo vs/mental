@@ -5,6 +5,8 @@ import { REAL_SYSTEM_MS } from "./tests/support/limits.ts";
 
 export default defineConfig({
   test: {
+    // Each project has its own workers, and two projects run at once.
+    maxWorkers: "50%",
     projects: [
       {
         test: {
