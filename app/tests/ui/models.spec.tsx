@@ -117,6 +117,15 @@ test("the models are asked for with each workspace that is opened", async () => 
     .toEqual([services.id, other.id]);
 });
 
+test("a model has no mark from the press that builds it", async () => {
+  const host = await show({ "build.start": () => new Promise(() => {}) });
+  tell(host, { state: "out-of-date", path });
+  await expect.element(piece).toHaveTextContent("Model out of date");
+  await button("Build the model of shared").click();
+  await expect.element(piece).toHaveTextContent("");
+  await expect.element(page.getByText("out of date")).not.toBeInTheDocument();
+});
+
 test("a build that runs has no mark, nor has its end until it is read", async () => {
   const host = await show();
   tell(host, { state: "out-of-date", path });

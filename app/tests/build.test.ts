@@ -420,6 +420,50 @@ describe("a cancel", () => {
   });
 });
 
+describe("an earlier build that still writes its record", () => {
+  async function heldBuild() {
+    const mentalc = await standInMentalc(programs, {}, true);
+    const all = buildsOf(mentalc.path);
+    const disk = Promise.withResolvers<void>();
+    const written: (string | undefined)[] = [];
+    all.onWrite(async (record) => {
+      written.push(record?.outcome);
+      if (record?.outcome === "canceled") await disk.promise;
+    });
+    all.start();
+    await runsOf(mentalc.runs, 1);
+    const isHeld = () =>
+      expect.poll(() => written, SYSTEM_WAIT).toContain("canceled");
+    return { ...all, ...mentalc, disk, written, isHeld };
+  }
+
+  test("is waited for by the next one, also after an unlink", async () => {
+    const { builds, start, finish, disk, written, isHeld, ends, kept } =
+      await heldBuild();
+    const read = vi.spyOn(kept, "read");
+    builds.forget("one");
+    start();
+    await isHeld();
+    expect(read).not.toHaveBeenCalled();
+    await finish();
+    disk.resolve();
+    expect((await ends(2))[1]).toMatchObject({ kind: "finished" });
+    expect(written).toEqual(["running", "canceled", "running", "finished"]);
+    expect((await kept.read(fixture.shared))?.outcome).toBe("finished");
+  });
+
+  test("is waited for as the app stops", async () => {
+    const { builds, disk, isHeld, kept } = await heldBuild();
+    const stopped = vi.fn();
+    const stopping = builds.stopAll().then(stopped);
+    await isHeld();
+    expect(stopped).not.toHaveBeenCalled();
+    disk.resolve();
+    await stopping;
+    expect((await kept.read(fixture.shared))?.outcome).toBe("canceled");
+  });
+});
+
 test("stopping the app ends its builds, and the next one marks the model", async () => {
   const linked = await linkFolders(fixture.root, [fixture.shared]);
   const { path, runs } = await standInMentalc(programs, {}, true);
