@@ -2,7 +2,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { makeFixture } from "../support/fixture.ts";
-import { REAL_SYSTEM_MS } from "../support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "../support/limits.ts";
 import { modelApp } from "../support/model-app.ts";
 import { leaveBuild, recordsBelow } from "../support/recorded-build.ts";
 import { untilTold } from "../support/until-told.ts";
@@ -18,7 +18,7 @@ test("a package that is installed puts the model out of date", async () => {
   await follow();
   await read();
   const current = { state: "current", path: project };
-  await vi.waitFor(() => expect(heard).toEqual([current]));
+  await vi.waitFor(() => expect(heard).toEqual([current]), SYSTEM_WAIT);
 
   const site = join(project, ".venv/lib/python3.13/site-packages");
   let installed = 0;

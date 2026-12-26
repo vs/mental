@@ -29,7 +29,7 @@ import {
   userPath,
 } from "../desktop/programs.ts";
 import { block } from "./support/block.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { expectEnded, standIn } from "./support/stand-in.ts";
 
@@ -53,15 +53,12 @@ const sh = (script: string, timeoutMs = 5_000) =>
   run("/bin/sh", ["-c", script], { cwd: folder, timeoutMs });
 
 async function pidsIn(name: string, count: number): Promise<number[]> {
-  return vi.waitFor(
-    async () => {
-      const text = await readFile(join(folder, name), "utf8");
-      const pids = text.trim().split("\n").map(Number);
-      expect(pids).toHaveLength(count);
-      return pids;
-    },
-    { timeout: 2_000 },
-  );
+  return vi.waitFor(async () => {
+    const text = await readFile(join(folder, name), "utf8");
+    const pids = text.trim().split("\n").map(Number);
+    expect(pids).toHaveLength(count);
+    return pids;
+  }, SYSTEM_WAIT);
 }
 
 test("a program's output and exit code are given", async () => {

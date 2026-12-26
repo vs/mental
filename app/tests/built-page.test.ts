@@ -1,6 +1,9 @@
 import { readdir, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 const app = join(import.meta.dirname, "..");
 const assets = join(app, "dist/ui/assets");

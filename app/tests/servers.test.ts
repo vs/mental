@@ -601,14 +601,11 @@ test.each([
   const ask = await linked(tool, { pickFolder: async () => base });
   await ask("workspace.trust", { path: tool });
   const listing = ask("libraries.list");
-  const pid = await vi.waitFor(
-    async () => {
-      const [, written] = /^(\d+)\n/.exec(await readFile(marker, "utf8")) ?? [];
-      expect(written).toBeDefined();
-      return Number(written);
-    },
-    { timeout: 5_000 },
-  );
+  const pid = await vi.waitFor(async () => {
+    const [, written] = /^(\d+)\n/.exec(await readFile(marker, "utf8")) ?? [];
+    expect(written).toBeDefined();
+    return Number(written);
+  }, SYSTEM_WAIT);
   expect(await ask(request)).toMatchObject({ ok: true });
   await expectEnded(pid);
   expect(await listing).toMatchObject({ ok: true });

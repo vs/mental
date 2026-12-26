@@ -30,7 +30,7 @@ import { run, userEnvironment } from "../desktop/programs.ts";
 import type { Repository } from "../host/contract.ts";
 import { block } from "./support/block.ts";
 import type { Fixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { standIn } from "./support/stand-in.ts";
 import {
@@ -882,9 +882,7 @@ test.each([
   async (_, change) => {
     const { ended } = watched(folder, 20);
     await change();
-    await vi.waitFor(() => expect(ended).toHaveBeenCalled(), {
-      timeout: 2_000,
-    });
+    await vi.waitFor(() => expect(ended).toHaveBeenCalled(), SYSTEM_WAIT);
     await pause(60);
     expect(ended).toHaveBeenCalledOnce();
     expect(ended.mock.calls[0]?.[0]).toMatchObject({
@@ -897,7 +895,7 @@ test.each([
 test("a repository that can't be looked at ends the watcher", async () => {
   const { ended } = watched(folder, 20);
   vi.mocked(lstat).mockRejectedValueOnce(systemError("EIO"));
-  await vi.waitFor(() => expect(ended).toHaveBeenCalled(), { timeout: 2_000 });
+  await vi.waitFor(() => expect(ended).toHaveBeenCalled(), SYSTEM_WAIT);
   expect(ended.mock.calls[0]?.[0].message).toMatch(/EIO/);
 });
 
@@ -906,7 +904,7 @@ async function openCheck() {
   const checked = Promise.withResolvers<never>();
   vi.mocked(lstat).mockClear();
   vi.mocked(lstat).mockReturnValueOnce(checked.promise);
-  await vi.waitFor(() => expect(lstat).toHaveBeenCalled(), { timeout: 2_000 });
+  await vi.waitFor(() => expect(lstat).toHaveBeenCalled(), SYSTEM_WAIT);
   return checked;
 }
 
@@ -917,7 +915,7 @@ test("a folder that doesn't answer is checked again only once it does", async ()
   expect(lstat).toHaveBeenCalledTimes(1);
   checked.resolve((await stat(folder)) as never);
   await rm(folder, { recursive: true });
-  await vi.waitFor(() => expect(ended).toHaveBeenCalled(), { timeout: 2_000 });
+  await vi.waitFor(() => expect(ended).toHaveBeenCalled(), SYSTEM_WAIT);
 });
 
 test("a check still under way when the watcher is closed says nothing", async () => {

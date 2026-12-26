@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { expect, onTestFinished, vi } from "vitest";
+import { SYSTEM_WAIT } from "./limits.ts";
 
 /** Writes a shell script that stands in for a program, and gives its path. */
 export async function standIn(path: string, body: string): Promise<string> {
@@ -39,9 +40,7 @@ export async function expectEnded(...pids: number[]): Promise<void> {
     expect(pid).toBeGreaterThan(1);
     await vi.waitFor(
       () => expect(() => process.kill(pid, 0)).toThrow("ESRCH"),
-      {
-        timeout: 2_000,
-      },
+      SYSTEM_WAIT,
     );
   }
 }

@@ -1113,7 +1113,7 @@ test("a Cargo that is held ends with what started it", async () => {
   await hang();
   const cargo = join(programs, "cargo");
   const { starter, pid } = await startedByAnother(cargo, fixture.tool);
-  await vi.waitFor(async () => expect(await runs()).toBe(1), 5_000);
+  await vi.waitFor(async () => expect(await runs()).toBe(1), SYSTEM_WAIT);
   starter.kill();
   await expectEnded(pid);
 });

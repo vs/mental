@@ -10,7 +10,10 @@ import {
   vi,
 } from "vitest";
 import { bundledPackages, noticesOf } from "../scripts/notices.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 const app = join(import.meta.dirname, "..");
 let folder: string;

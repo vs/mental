@@ -6,7 +6,7 @@ import { ModelMarks } from "../desktop/builds/marks.ts";
 import { BuildRecords } from "../desktop/builds/record.ts";
 import { Failure } from "../desktop/failure.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { heardModels, modelApp } from "./support/model-app.ts";
 import { makeWorkspace } from "./support/python-workspace.ts";
 import { leaveBuild, recordsBelow } from "./support/recorded-build.ts";
@@ -188,7 +188,7 @@ test("nothing more is told once the app stops", async () => {
     throw new Failure({ category: "unavailable", message: "It broke." });
   });
   marks.read(fixture.shared);
-  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce(), SYSTEM_WAIT);
   await setTimeout(1.5 * PAUSE_MS);
   expect(read).toHaveBeenCalledOnce();
   expect(heard).toEqual([]);

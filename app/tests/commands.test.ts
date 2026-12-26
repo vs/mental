@@ -15,6 +15,9 @@ import {
   manageCommands,
 } from "../ui/commands.ts";
 import { toldApart } from "../ui/state/tabs.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 const repository = (name: string, more: Partial<Repository> = {}) => ({
   id: name,

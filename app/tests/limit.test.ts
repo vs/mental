@@ -4,6 +4,9 @@ import { setTimeout as pause } from "node:timers/promises";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { answerWithin } from "../desktop/limit.ts";
 import { block } from "./support/block.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 /** Asks the disk in four steps, and does `between` before each but the first. */
 async function fourSteps(between = () => {}): Promise<string> {

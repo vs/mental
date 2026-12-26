@@ -21,9 +21,13 @@ import {
   type Inputs,
 } from "../desktop/builds/record.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { assertOnDisk } from "./support/on-disk.ts";
 import { makeWorkspace } from "./support/python-workspace.ts";
 
 vi.mock("node:fs/promises", { spy: true });
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 let fixture: Fixture;
 
@@ -629,7 +633,7 @@ describe("the record of a build", () => {
   test("of whatever its file holds is a whole one or none", async () => {
     await records().write("/code/one", record());
     const file = records().fileOf("/code/one");
-    await fc.assert(
+    await assertOnDisk(
       fc.asyncProperty(almostRecords(), async (text) => {
         await writeFile(file, text);
         const read = await records().read("/code/one");

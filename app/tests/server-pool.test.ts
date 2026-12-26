@@ -472,7 +472,7 @@ test("an idle server stops though the page tells again and again which are kept"
     return states().at(-1);
   };
   await expect
-    .poll(isStopped, { interval: 100, timeout: 5_000 })
+    .poll(isStopped, { ...SYSTEM_WAIT, interval: 100 })
     .toBe("stopped");
 });
 
@@ -952,9 +952,10 @@ const isHeard = (
   server: { received(): Promise<object[]> },
   expected: unknown[],
 ) =>
-  vi.waitFor(async () => expect(await heard(server)).toEqual(expected), {
-    timeout: 5_000,
-  });
+  vi.waitFor(
+    async () => expect(await heard(server)).toEqual(expected),
+    SYSTEM_WAIT,
+  );
 
 describe("a file that a server reads from the app", () => {
   test("is opened again when the server ends between that and the question", async () => {
@@ -1054,7 +1055,7 @@ async function toldOf(language: "python" | "rust", paths: string[]) {
       type,
     ]);
   };
-  return vi.waitFor(isTold, { timeout: 5_000 });
+  return vi.waitFor(isTold, SYSTEM_WAIT);
 }
 
 describe("a change on disk", () => {

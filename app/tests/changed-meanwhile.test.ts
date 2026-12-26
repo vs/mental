@@ -34,8 +34,6 @@ vi.mock("node:fs/promises", { spy: true });
 vi.mock("../desktop/files/watch.ts", { spy: true });
 
 const BRIEF_MS = 200;
-/** macOS checks a program that is new before it runs it. */
-const STARTING = { timeout: 5_000 };
 
 const disk = await vi.importActual<typeof fs>("node:fs/promises");
 let silent: Awaited<ReturnType<typeof silentFolders>>;
@@ -112,7 +110,10 @@ test("a program that is held ends with what started it", async () => {
   await hold("rustc");
   const path = join(programs, "rustc");
   const { starter, pid } = await startedByAnother(path, fixture.tool);
-  await vi.waitFor(async () => expect(await marks()).toHaveLength(1), STARTING);
+  await vi.waitFor(
+    async () => expect(await marks()).toHaveLength(1),
+    SYSTEM_WAIT,
+  );
   starter.kill();
   await expectEnded(pid);
 });
@@ -226,7 +227,7 @@ test("Cargo doesn't start where trust ended while the shell was asked", async ()
   const { workspace, ask, unlink } = await openedWithTool();
   const release = await hold("shell");
   const links = ask("links.list", { workspace });
-  await expect.poll(marks, STARTING).toHaveLength(1);
+  await expect.poll(marks, SYSTEM_WAIT).toHaveLength(1);
   await unlink();
   await release();
   expect(await links).toMatchObject({ ok: true, value: { found: [] } });
@@ -261,7 +262,7 @@ test.each([
     const release = await hold("cargo");
     const libraries = ask("libraries.list", { repository });
     await expect
-      .poll(marksOfTools, STARTING)
+      .poll(marksOfTools, SYSTEM_WAIT)
       .toEqual([`cargo ${fixture.tool}`]);
     await app[change]();
     await release();

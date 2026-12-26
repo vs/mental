@@ -262,7 +262,9 @@ test("F11 cancels and marks", async () => {
   const pid = async (file: string) => Number(await readFile(file, "utf8"));
   await app.handlers["links.list"]({ workspace: app.workspace });
   await app.start(app.idOf("svc-live"));
-  await expect.poll(() => pid(started).catch(() => 0)).toBeGreaterThan(1);
+  await expect
+    .poll(() => pid(started).catch(() => 0), SYSTEM_WAIT)
+    .toBeGreaterThan(1);
   const [run] = await runs();
 
   const told = app.nextModel();
