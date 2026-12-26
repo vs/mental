@@ -81,6 +81,7 @@ ty 0.0.105 on Django (2,943 Python files, 533,906 lines), one run:
 | Usages of `QuerySet` (39) | 236 ms, then 5 ms |
 | Usages of `Model` (2,518) | 227 ms |
 | Symbol search | 27 ms, then 4 ms |
+| What symbol search returns | ty 0.0.105: any kind, no limit, no container, nothing for `Client.fetch` or a module. rust-analyzer: types only and 128 results by default; `all_symbols` adds functions, methods and constants |
 
 Four servers at once used 2,132 MB: ty on Django 327 MB, ty on `examples/report-jobs` 54 MB, ty on a small project 12 MB, and rust-analyzer on this repository 1,739 MB. A 16 GB Mac can hold them, so the ten-minute stop stays as specified.
 
