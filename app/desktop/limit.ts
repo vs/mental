@@ -1,5 +1,35 @@
 import { Failure } from "./failure.ts";
 
+/** A limit counts down in steps this long, and a step this late isn't counted. */
+const STEP_MS = 100;
+
+export interface Limit {
+  /** The milliseconds left, which are 0 once the limit is over. */
+  left(): number;
+  stop(): void;
+}
+
+/**
+ * Counts only time in which the app runs. macOS can block the whole process for
+ * seconds, and what it waits for has answered meanwhile without being heard.
+ */
+export function startLimit(limitMs: number, onOver = () => {}): Limit {
+  let left = limitMs;
+  let timer: NodeJS.Timeout;
+  const count = () => {
+    const step = Math.min(left, STEP_MS);
+    const due = performance.now() + step;
+    timer = setTimeout(() => {
+      const isLate = performance.now() - due >= STEP_MS;
+      if (!isLate) left -= step;
+      if (left > 0) count();
+      else onOver();
+    }, step);
+  };
+  count();
+  return { left: () => left, stop: () => clearTimeout(timer) };
+}
+
 /**
  * The system can wait without end for a network volume whose server is gone.
  * The signal tells the work that nobody waits for it any longer.
@@ -9,16 +39,16 @@ export async function answerWithin<T>(
   isSlow: (limit: string) => string,
   work: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  const limit = Promise.withResolvers<never>();
+  const over = Promise.withResolvers<never>();
   const request = new AbortController();
-  const timer = setTimeout(() => {
+  const limit = startLimit(limitMs, () => {
     const message = isSlow(`${limitMs / 1000} s`);
-    limit.reject(new Failure({ category: "unavailable", message }));
-  }, limitMs);
+    over.reject(new Failure({ category: "unavailable", message }));
+  });
   try {
-    return await Promise.race([work(request.signal), limit.promise]);
+    return await Promise.race([work(request.signal), over.promise]);
   } finally {
-    clearTimeout(timer);
+    limit.stop();
     request.abort();
   }
 }
