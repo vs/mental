@@ -43,6 +43,8 @@ const pages: Record<
       "workspace.manage",
       "workspace.trust",
       "workspace.addLibrary",
+      "view.read",
+      "view.save",
       "files.list",
       "files.read",
       "navigation.declaration",

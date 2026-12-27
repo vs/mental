@@ -16,7 +16,7 @@ import { writeAtomically } from "./files/atomic.ts";
 import { jsonFile } from "./files/json.ts";
 import { Folders } from "./folders.ts";
 import { lastWorkspaceFile } from "./last-workspace.ts";
-import { type WorkspaceRepository, requireTrust } from "./trust.ts";
+import { requireTrust, type WorkspaceRepository } from "./trust.ts";
 
 const storedFolder = z.strictObject({
   id: z.uuid(),
@@ -129,6 +129,17 @@ export class WorkspaceStore {
         throw folderFailure(this.#label, "written", error);
       });
       return folders.map(({ id }) => id);
+    });
+  }
+
+  /**
+   * Calls `use` between two changes, if the workspace is still there: what it
+   * starts for the workspace is there for its removal to end.
+   */
+  withWorkspace<T>(workspace: string, use: () => T): Promise<T> {
+    return this.#afterLastChange(async () => {
+      await this.#stored(workspace);
+      return use();
     });
   }
 

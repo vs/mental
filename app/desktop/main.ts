@@ -56,7 +56,7 @@ const openAsLeft = async () => {
 
 /** One by one: each read that a dead disk holds has a thread of Node's. */
 async function clearUp(): Promise<void> {
-  for (const folder of ["", "workspaces", "builds"]) {
+  for (const folder of ["", "workspaces", "builds", "view-states"]) {
     await removeLeftovers(join(dataFolder, folder));
   }
 }

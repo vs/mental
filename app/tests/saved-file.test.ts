@@ -304,3 +304,64 @@ test("any bytes in the file are a value or a problem, never a failure", async ()
     }),
   );
 });
+
+const never = async () => {
+  await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS * 2);
+  await file.flush();
+};
+
+test("a value that waits for its time is discarded", async () => {
+  save(1);
+  await file.discard();
+  await never();
+  expect(await saved()).toBeNull();
+  save(2);
+  await file.flush();
+  expect(await saved()).toBe(2);
+});
+
+test("a discard waits for the write under way, and none follows it", async () => {
+  const held = holdNextWrite();
+  save(1);
+  void file.flush();
+  save(2);
+  void file.flush();
+  save(3);
+  const discarded = vi.fn();
+  const discard = file.discard().then(discarded);
+  await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+  expect(discarded).not.toHaveBeenCalled();
+  held.resolve();
+  await discard;
+  await never();
+  expect(await saved()).toBe(1);
+  expect(writes()).toBe(1);
+});
+
+test("a value whose write failed is discarded, before or meanwhile", async () => {
+  vi.mocked(writeFile).mockRejectedValueOnce(refuse());
+  save(1);
+  await file.flush();
+  await file.discard();
+  await never();
+  expect(writes()).toBe(1);
+
+  vi.mocked(writeFile).mockRejectedValueOnce(refuse());
+  save(2);
+  void file.flush();
+  await file.discard();
+  await never();
+  expect(writes()).toBe(2);
+  expect(await saved()).toBeNull();
+});
+
+test("a listener that throws keeps no value from being discarded", async () => {
+  tell.mockImplementationOnce(() => {
+    throw new Error("no window");
+  });
+  save(1);
+  const flushed = file.flush();
+  const discarded = file.discard();
+  await expect(flushed).rejects.toThrow("no window");
+  await discarded;
+});

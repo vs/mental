@@ -38,6 +38,7 @@ import { ServerPool } from "./servers/pool.ts";
 import { Settings } from "./settings.ts";
 import { toolPath } from "./tools.ts";
 import type { WorkspaceRepository } from "./trust.ts";
+import { ViewStates } from "./view-states.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
 /** The app's windows, one for each of its pages. */
@@ -120,18 +121,24 @@ export function desktopHandlers(
   const navigation = { store, servers, caches, diskMs: limitMs };
   const searches = searchesFor(windows, navigation, fileNames);
   windows.onMainClosed(searches.stop);
+  const states = new ViewStates(store, () =>
+    windows.send("workspace.changed", { dropped: [], located: [] }),
+  );
+  windows.onMainClosed(() => states.flush());
 
   const handlers: Handlers = {
     ...workspaceHandlers(
       store,
       windows,
-      { followed, servers, searches, builds },
+      { followed, servers, searches, builds, states },
       limitMs,
     ),
     ...serverHandlers(store, windows, { servers, settings }, limitMs),
     ...buildHandlers(store, { builds, marks }, limitMs),
     ...fileHandlers(store, followed, caches, limitMs),
     ...nameHandlers(navigation, searches),
+    "view.read": ({ workspace }) => states.read(workspace),
+    "view.save": ({ workspace, state }) => states.save(workspace, state),
     "links.list": ({ workspace }) =>
       answerWithin(limitMs, diskIsSlow, () =>
         followedLinks(store, followed, workspace),
@@ -273,9 +280,13 @@ async function followedLinks(
 async function listed(
   store: WorkspaceStore,
   windows: Windows,
+  states: ViewStates,
 ): Promise<Result<"workspace.list">> {
   const { problems, ...workspaces } = await store.list();
-  return { ...workspaces, problems: [...problems, ...windows.problems()] };
+  return {
+    ...workspaces,
+    problems: [...problems, ...windows.problems(), ...states.problems()],
+  };
 }
 
 /** A start that was given up opens no window later. */
@@ -346,6 +357,7 @@ interface Running {
   servers: ServerPool;
   searches: Searches;
   builds: Builds;
+  states: ViewStates;
 }
 
 /**
@@ -354,7 +366,7 @@ interface Running {
  */
 function changeTeller(
   windows: Windows,
-  { followed, servers, searches, builds }: Running,
+  { followed, servers, searches, builds }: Omit<Running, "states">,
 ) {
   function changed({
     dropped = [],
@@ -410,7 +422,9 @@ function workspaceHandlers(
 
   return {
     "workspace.list": () =>
-      answerWithin(limitMs, diskIsSlow, () => listed(store, windows)),
+      answerWithin(limitMs, diskIsSlow, () =>
+        listed(store, windows, running.states),
+      ),
     "workspace.create": ({ name }) =>
       change(() => changedBy(store.create(name))),
     "workspace.rename": ({ workspace, name }) =>
@@ -418,9 +432,8 @@ function workspaceHandlers(
     "workspace.remove": ({ workspace }) =>
       change(async () => {
         changed({ dropped: await store.remove(workspace) });
-        if (!store.isOpen(workspace)) return;
-        await windows.show("manage");
-        windows.close("main");
+        if (store.isOpen(workspace)) await replaceMain(windows);
+        await running.states.forget(workspace);
       }),
     "workspace.open": ({ workspace }) =>
       change(async (signal) => {
@@ -452,6 +465,11 @@ function workspaceHandlers(
     "workspace.trust": ({ repository, path }) =>
       change(() => changedBy(store.trust(repository, path))),
   };
+}
+
+async function replaceMain(windows: Windows): Promise<void> {
+  await windows.show("manage");
+  windows.close("main");
 }
 
 /** Shows the main window, and closes Manage Workspaces once it is there. */

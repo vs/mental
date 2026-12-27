@@ -892,6 +892,8 @@ const ofMain = [
   "servers.restart",
   "usages.cancel",
   "usages.find",
+  "view.read",
+  "view.save",
   "workspace.addLibrary",
   "workspace.manage",
   "workspace.switch",

@@ -34,6 +34,10 @@ const workspace = z.strictObject({
 /** So that no message is much larger than the text of a file. */
 export const MOST_USAGES_AT_ONCE = 500;
 
+/** What a workspace keeps between starts: of more, the oldest are left out. */
+export const MOST_SAVED_TABS = 200;
+export const MOST_SAVED_PLACES = 200;
+
 /** The best results of a search by name: a query with more needs more letters. */
 export const MOST_NAMES = 100;
 
@@ -148,6 +152,46 @@ const place = z.strictObject({
   /** Counted from 0, in UTF-16 code units. */
   column: z.int().min(0),
 });
+
+/** Where the cursor was in a file, and how the view showed it. */
+const savedPlace = place.extend({
+  /** Where the selection starts that ends at the cursor, if there is one. */
+  anchor: place.pick({ line: true, column: true }).optional(),
+  /** In pixels. Without it, the view puts the line in its middle. */
+  scrollTop: z.number().min(0).optional(),
+  /** For a place found through an installed copy, the declaration there. */
+  installedCopy: place.optional(),
+});
+
+const savedTab = savedPlace.extend({ lasting: z.boolean() });
+
+/** How a workspace is left and found again. It holds no text of a file. */
+export const viewState = z
+  .strictObject({
+    format: z.literal(1),
+    tabs: z
+      .array(savedTab)
+      .max(MOST_SAVED_TABS)
+      .refine(
+        (tabs) =>
+          new Set(tabs.map(({ repository, path }) => `${repository}:${path}`))
+            .size === tabs.length,
+        "Expected each file in one tab",
+      ),
+    /** The index of the open tab. */
+    active: z.int().min(0).nullable(),
+    history: z
+      .strictObject({
+        places: z.array(savedPlace).max(MOST_SAVED_PLACES),
+        /** Which of them the user is at; -1 before the first. */
+        at: z.int().min(-1),
+      })
+      .refine(({ places, at }) => at < places.length, "Expected a place there"),
+  })
+  .refine(({ tabs, active }) => (active ?? -1) < tabs.length, {
+    message: "Expected a tab there",
+    path: ["active"],
+  });
 
 /** The page's name for one search. */
 const search = z.uuid();
@@ -351,6 +395,19 @@ export const requests = {
   "workspace.trust": {
     params: z.strictObject({ repository: z.uuid(), path: z.string() }),
     result: repository,
+  },
+  /**
+   * How the workspace was left; `null` before anything was open in it. What
+   * can't be read is `null` too, and `workspace.list` then says why.
+   */
+  "view.read": {
+    params: z.strictObject({ workspace: z.uuid() }),
+    result: viewState.nullable(),
+  },
+  /** Answers before the state is on the disk. `workspace.list` tells a failure. */
+  "view.save": {
+    params: z.strictObject({ workspace: z.uuid(), state: viewState }),
+    result: z.void(),
   },
   /**
    * The paths of a repository's files, relative to it and sorted. From the
@@ -573,6 +630,9 @@ export type Libraries = z.infer<typeof libraries>;
 export type Link = z.infer<typeof link>;
 export type Links = z.infer<typeof links>;
 export type Place = z.infer<typeof place>;
+export type SavedPlace = z.infer<typeof savedPlace>;
+export type SavedTab = z.infer<typeof savedTab>;
+export type ViewState = z.infer<typeof viewState>;
 export type Found = z.infer<typeof found>;
 export type Usage = z.infer<typeof usage>;
 export type NamedPlace = z.infer<typeof namedPlace>;

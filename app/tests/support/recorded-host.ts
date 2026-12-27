@@ -14,6 +14,8 @@ import type {
 const UNPRESSED: RequestName[] = [
   "menu.show",
   "workspace.list",
+  "view.read",
+  "view.save",
   "links.list",
   "servers.keep",
   "build.list",
@@ -97,6 +99,8 @@ export const recorded: Answers = {
     value: { ...missingSvcLive, name: "beside", path, state: "present" },
   }),
   "workspace.trust": () => ({ ok: true, value: { ...shared, trusted: true } }),
+  "view.read": () => ({ ok: true, value: null }),
+  "view.save": () => ({ ok: true, value: undefined }),
   "files.list": () => ({
     ok: true,
     value: ["pyproject.toml", "src/shared/client.py"],

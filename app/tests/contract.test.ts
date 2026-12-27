@@ -26,6 +26,7 @@ import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { recorded, recordedHost } from "./support/recorded-host.ts";
 import { standInMentalc } from "./support/stand-in-mentalc.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+import { stateOf } from "./support/view-state.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -97,6 +98,8 @@ test("both hosts keep the contract", async () => {
     await ask("workspace.open", { workspace: workspace.id });
     await ask("workspace.switch", { workspace: workspace.id });
     await ask("workspace.list", {});
+    await ask("view.save", { workspace: workspace.id, state: stateOf([]) });
+    await ask("view.read", { workspace: workspace.id });
     await ask("workspace.manage", { repository });
     await ask("menu.show", { page: "main", commands: [] });
     const located = await ask("workspace.locate", { repository });

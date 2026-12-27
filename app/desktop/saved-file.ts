@@ -103,6 +103,20 @@ export class SavedFile<T> {
     return this.#writing ?? Promise.resolve();
   }
 
+  /**
+   * Forgets what isn't written yet. Once it settles, nothing writes the file
+   * until the next `save`, so that the file can be deleted.
+   */
+  async discard(): Promise<void> {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#unsaved = undefined;
+    this.#due = undefined;
+    await Promise.allSettled([this.#writing]);
+    // A write that failed meanwhile has kept its value.
+    this.#unsaved = undefined;
+  }
+
   /** One write at a time, or an older value could be the last to arrive. */
   async #writeDue(): Promise<void> {
     try {
