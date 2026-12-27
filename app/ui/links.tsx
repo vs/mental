@@ -1,5 +1,5 @@
 import { Link } from "lucide-react";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { type RefObject, useEffect, useEffectEvent, useRef } from "react";
 import type {
   Host,
   Links,
@@ -8,6 +8,7 @@ import type {
   Workspace,
 } from "../host/contract.ts";
 import { useAnswers } from "./answers.ts";
+import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Problem } from "./problem.tsx";
 import { changesLibraries } from "./state/libraries.ts";
 
@@ -55,6 +56,9 @@ export function RepositoryLinks(props: {
   /** All of the workspace. */
   repositories: Repository[];
   open: boolean;
+  onLead: (to: Repository) => void;
+  /** What takes the focus once a link that has it is gone. */
+  focusAfterwards: RefObject<HTMLElement | null>;
 }) {
   const { links, repository, repositories, open } = props;
   const { id, name, languages, trusted } = repository;
@@ -71,10 +75,9 @@ export function RepositoryLinks(props: {
       </div>
       {open && shown.length > 0 && (
         <ul className="links" aria-label={`Links of ${name}`}>
-          {shown.map(({ id, name, path }) => (
-            <li key={id} title={path}>
-              <Link size={14} />
-              <span>{name}</span>
+          {shown.map((to) => (
+            <li key={to.id}>
+              <RepositoryLink {...props} to={to} />
             </li>
           ))}
         </ul>
@@ -90,6 +93,27 @@ export function RepositoryLinks(props: {
           <Problem key={message} message={message} command={command} />
         ))}
     </>
+  );
+}
+
+function RepositoryLink(props: {
+  to: Repository;
+  onLead: (to: Repository) => void;
+  focusAfterwards: RefObject<HTMLElement | null>;
+}) {
+  const { to, onLead, focusAfterwards } = props;
+  useRestoreLostFocusAfter(true, focusAfterwards);
+  return (
+    <button
+      type="button"
+      className="repository-link"
+      title={to.path}
+      aria-label={`${to.name}, linked repository`}
+      onClick={() => onLead(to)}
+    >
+      <Link size={14} />
+      <span>{to.name}</span>
+    </button>
   );
 }
 

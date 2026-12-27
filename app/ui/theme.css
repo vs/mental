@@ -425,16 +425,21 @@ input:focus {
   border-left: 1px solid var(--line);
 }
 
-.links li {
+.repository-link {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 5px;
+  width: 100%;
+  height: auto;
   padding: 3px 8px 3px 12px;
   color: var(--muted-text);
+  text-align: left;
   overflow-wrap: anywhere;
+  background: none;
+  border-radius: 4px;
 }
 
-.links svg {
+.repository-link svg {
   margin-top: 3px;
 }
 
@@ -554,6 +559,7 @@ input:focus {
 
 .repository:hover,
 .libraries-toggle:hover,
+.repository-link:hover,
 .tree-row:hover {
   color: var(--text);
   background: var(--hovered);

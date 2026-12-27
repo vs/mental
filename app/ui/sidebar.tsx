@@ -31,8 +31,20 @@ interface SidebarProps extends RepositoryActions {
 
 export function Sidebar(props: SidebarProps) {
   const { ref, shown, repositoriesRef, children, ...actions } = props;
-  const { links } = actions;
+  const { files, links } = actions;
   useRestoreLostFocusAfter(links.answer?.error !== undefined, repositoriesRef);
+
+  function toggle(id: string): void {
+    if (!files.listings.isOpen(id)) links.find();
+    files.toggleRepository(id);
+  }
+
+  function leadTo({ id, state }: Repository): void {
+    if (state === "present" && !files.listings.isOpen(id)) toggle(id);
+    const control = `[data-repository="${id}"] button`;
+    (document.querySelector(control) as HTMLElement).focus();
+  }
+
   return (
     <nav ref={ref} className="sidebar">
       <div className="sidebar-trees scrolls-rows">
@@ -43,6 +55,8 @@ export function Sidebar(props: SidebarProps) {
               key={repository.id}
               repository={repository}
               repositories={shown.repositories}
+              onToggle={toggle}
+              onLead={leadTo}
               {...actions}
             />
           ))}
@@ -56,23 +70,28 @@ export function Sidebar(props: SidebarProps) {
 interface RepositoryRowProps extends RepositoryActions {
   repository: Repository;
   repositories: Repository[];
+  onToggle: (id: string) => void;
+  onLead: (to: Repository) => void;
 }
 
 function RepositoryRow(props: RepositoryRowProps) {
-  const { files, links } = props;
+  const { files } = props;
   const { id, name, path, state, languages } = props.repository;
   const open = files.listings.openFolders(id).has("");
   const hasLibraries = open && state === "present" && languages.length > 0;
-  const toggle = useRef<HTMLButtonElement>(null);
+  const control = useRef<HTMLButtonElement>(null);
   const unlisted = files.listings.answers.get(id)?.error !== undefined;
-  useRestoreLostFocusAfter(unlisted, toggle);
+  useRestoreLostFocusAfter(unlisted, control);
+  useRestoreLostFocusAfter(state === "present", control);
+  useRestoreLostFocusAfter(state === "missing", control);
   return (
-    <li className={state}>
+    <li className={state} data-repository={id}>
       <div className="repository" title={path}>
         {state === "missing" ? (
           <>
             <RepositoryName {...props.repository} />
             <CommandButton
+              ref={control}
               id={`repository.missing:${id}`}
               label={`${name} is missing: locate it or remove it from the workspace`}
             >
@@ -81,19 +100,18 @@ function RepositoryRow(props: RepositoryRowProps) {
           </>
         ) : (
           <RepositoryToggle
-            buttonRef={toggle}
+            buttonRef={control}
             repository={props.repository}
             open={open}
-            onToggle={() => {
-              if (!open) links.find();
-              files.toggleRepository(id);
-            }}
+            onToggle={() => props.onToggle(id)}
           />
         )}
         <RepositoryBuild repository={props.repository} builds={props.builds} />
       </div>
       {state === "present" && <RepositoryFiles {...props} />}
-      {state === "present" && <RepositoryLinks {...props} open={open} />}
+      {state === "present" && (
+        <RepositoryLinks {...props} open={open} focusAfterwards={control} />
+      )}
       {hasLibraries && <RepositoryLibraries {...props} />}
     </li>
   );

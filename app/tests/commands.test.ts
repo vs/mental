@@ -361,7 +361,7 @@ const PARTS: Record<string, string[]> = {
     "onList",
     "onTrust",
   ],
-  "links.tsx": ["find"],
+  "links.tsx": ["() => onLead(to)", "find"],
   // A form's and a question's own buttons and keys.
   "manage.tsx": [
     "managed.create",
