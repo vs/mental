@@ -593,6 +593,16 @@ test("repositories and workspaces of the same name are told apart", () => {
       "Switch to workspace Services (1 folder)",
     ]),
   );
+  const missing = { ...twin("/two/api"), state: "missing" as const };
+  const repositories = [twin("/one/api"), missing];
+  const manage = manageWindow({ workspace: { ...services, repositories } });
+  expect(manage.commands.map(({ title }) => title)).toEqual(
+    expect.arrayContaining([
+      "Remove one/api from the workspace",
+      "Locate two/api…",
+      "Remove two/api from the workspace",
+    ]),
+  );
 });
 
 const Stray = () => useCommand("none").title;

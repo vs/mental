@@ -266,15 +266,16 @@ test("a link that opens its repository lists it like a press on it", async () =>
   const before = asked();
   await linkTo("svc-copy").click();
   await expect.poll(asked).toBeGreaterThan(before);
-  const listed = () =>
+  const listed = ({ id }: Repository) =>
     host.asked.filter(
       ([name, params]) =>
         name === "files.list" &&
-        (params as { repository: string }).repository === copy.id,
+        (params as { repository: string }).repository === id,
     );
-  expect(listed()).toHaveLength(1);
+  expect(listed(copy)).toHaveLength(1);
   await linkTo("svc-live").click();
   await expect.element(missingMark).toHaveFocus();
+  expect(listed(missingSvcLive)).toEqual([]);
   expect(host.asked.filter(([name]) => name === "workspace.manage")).toEqual(
     [],
   );

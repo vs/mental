@@ -645,6 +645,12 @@ test("a file is of a crate that Cargo keeps or of one in a folder, named as its 
   expect(holderOf(join(fixture.tool, "src/main.rs"))).toBeNull();
 });
 
+test("a file of a repository whose crates were never listed is of none", () => {
+  const unlisted = { ...repository, id: "never-listed" };
+  const path = join(registry("rand-1"), "src/lib.rs");
+  expect(rustSource(unchangingRepository(unlisted), path)).toBeNull();
+});
+
 test("a file is of the innermost crate around it, in whatever order Cargo names them", async () => {
   const outer = registry("shared-1");
   const crates = [
