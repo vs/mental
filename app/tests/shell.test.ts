@@ -1403,6 +1403,16 @@ test("a zoom of Manage Workspaces alone is saved as it closes, without a place",
   expect(options).not.toHaveProperty("x");
 });
 
+test("a zoom while no window is open is being written before a quit looks", async () => {
+  const { windows } = await startWith(usual);
+  windows.close("main");
+  expect(isWriting()).toBe(false);
+  pressInView("Zoom In");
+  expect(isWriting()).toBe(true);
+  await saved();
+  expect(await savedState()).toEqual({ ...usual, zoomLevel: 0.5 });
+});
+
 test("a state that can't be read opens the usual window, and the page says why", async () => {
   const { windows, window } = await startWith("{");
   expect(window?.options).toMatchObject({ width: 1280, height: 800 });

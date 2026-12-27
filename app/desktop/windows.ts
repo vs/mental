@@ -190,6 +190,8 @@ export class AppWindows implements Windows {
     for (const { webContents } of this.#open.values()) {
       webContents.setZoomLevel(this.#state.zoomLevel);
     }
+    // No window is left whose close would save it before a quit.
+    if (this.#open.size === 0) this.#state.flush();
   }
 
   pickFolder(): Promise<string | null> {
