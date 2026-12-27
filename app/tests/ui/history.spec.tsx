@@ -304,6 +304,24 @@ test("the file that shows after a close forgets nothing forward", async () => {
   await go(goBack, "a.py", bothWays);
 });
 
+test("a close keeps a step forward in the file that then shows", async () => {
+  await showJumps({ "c.py:5": found(direct("a.py", 200)) });
+  await openTabs("a.py");
+  await clickInPlace("line_10 = 10");
+  await openTabs("c.py");
+  await pressName(5);
+  await expectCursorAt(200);
+  await go(goBack, "c.py", bothWays);
+  await go(goBack, "a.py", onlyForward);
+  await go(goForward, "c.py", bothWays);
+  await button("Close c.py").click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expectCursorAt(10);
+  await isEnabled(goForward, true);
+  await go(goForward, "a.py", onlyBack);
+  await expectCursorAt(200);
+});
+
 test("the menu offers back and forward when the buttons do", async () => {
   const menus: Params<"menu.show">[] = [];
   await showJumps({}, undefined, {

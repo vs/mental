@@ -82,8 +82,8 @@ test("a file that was only shown is between the places around it", () => {
   );
 });
 
-test("a file shown that is the next one forward is that step", () => {
-  const left = spot("c.py", 70, 900);
+test("a file shown at the place of the next step is that step", () => {
+  const left = { ...c, scrollTop: 900 };
   expect(leave(historyAt([a, b, c], 1), left)).toEqual(
     historyAt([a, b, left], 2),
   );
@@ -91,6 +91,16 @@ test("a file shown that is the next one forward is that step", () => {
     historyAt([a, b, left], 1),
   );
   expect(forward(historyAt([a, b, c], 1), left)).toBeUndefined();
+});
+
+test("a file shown at another place than the next step leaves that step", () => {
+  const left = spot("c.py", 70, 900);
+  expect(leave(historyAt([a, b, c], 1), left)).toEqual(
+    historyAt([a, b, left, c], 2),
+  );
+  expect(forward(historyAt([a, b, c], 1), left)).toEqual(
+    historyAt([a, b, left, c], 3),
+  );
 });
 
 test("files visited in turn are a step each time", () => {

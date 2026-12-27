@@ -44,16 +44,18 @@ export function visit(
 /**
  * Keeps where the user is now, before it is left. A file that the user didn't
  * come to, but that showed once another was closed, goes between the places
- * around it, unless it is the next one.
+ * around it, unless it shows the next one.
  */
 export function leave(history: History, now: Spot | undefined): History {
   if (!now) return history;
   const { spots, at } = history;
-  const held = [at, at + 1].find((index) => {
-    const spot = spots[index];
-    return spot && isSameFile(spot.place, now.place);
-  });
-  if (held !== undefined) return { spots: spots.with(held, now), at: held };
+  const [current, next] = [spots[at], spots[at + 1]];
+  if (current && isSameFile(current.place, now.place)) {
+    return { spots: spots.with(at, now), at };
+  }
+  if (next && isSamePlace(next.place, now.place)) {
+    return { spots: spots.with(at + 1, now), at: at + 1 };
+  }
   return latest(spots.toSpliced(at + 1, 0, now), at + 1);
 }
 
