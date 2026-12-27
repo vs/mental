@@ -37,6 +37,7 @@ const wordKinds = tagHighlighter([
 const python = pythonLanguage.configure({
   props: [
     styleTags({
+      type: tags.definitionKeyword,
       'Decorator/VariableName Decorator/PropertyName Decorator/"."': tags.meta,
     }),
   ],

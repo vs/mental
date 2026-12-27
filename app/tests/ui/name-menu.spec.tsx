@@ -36,11 +36,13 @@ const PYTHON = fileOf([
   "    ",
   "def load(self): return None",
   "class Kept: count = 12",
+  "type Alias = int",
 ]);
 const RUST = fileOf([
   "use crate::client;",
   "/// said of it",
   'fn load(&self) -> u8 { call("words", self) }',
+  "fn told() { say!(let given) }",
 ]);
 
 const disk = (): Disk => ({
@@ -163,55 +165,60 @@ describe("F20 offers a name's actions", () => {
   });
 });
 
-describe("the menu opens on a name", () => {
-  test.each([
-    ["a comment", "a.py", "first = Client  # why there", "why"],
-    ["a string", "a.py", 'text = "words " + first', "words"],
-    ["the text of an f-string", "a.py", 'told = f"{first} then"', "then"],
-    ["a keyword", "a.py", "def load(self): return None", "return"],
-    ["a constant", "a.py", "def load(self): return None", "None"],
-    ["a number", "a.py", "class Kept: count = 12", "12"],
-    ["a sign", "a.py", "class Kept: count = 12", "="],
-    ["a comment of Rust", "c.rs", "/// said of it", "said"],
-    [
-      "a string of Rust",
-      "c.rs",
-      'fn load(&self) -> u8 { call("words", self) }',
-      "words",
-    ],
-  ])("and not in %s", async (_, file, line, word) => {
-    await open(file);
-    await clickOn(line, word);
-    await settle();
-    await expect.element(menu).not.toBeInTheDocument();
-  });
+test.each([
+  ["a comment", "a.py", "first = Client  # why there", "why"],
+  ["a string", "a.py", 'text = "words " + first', "words"],
+  ["the text of an f-string", "a.py", 'told = f"{first} then"', "then"],
+  ["a keyword", "a.py", "def load(self): return None", "return"],
+  ["the type of an alias", "a.py", "type Alias = int", "type"],
+  ["a constant", "a.py", "def load(self): return None", "None"],
+  ["a number", "a.py", "class Kept: count = 12", "12"],
+  ["a sign", "a.py", "class Kept: count = 12", "="],
+  ["a comment of Rust", "c.rs", "/// said of it", "said"],
+  [
+    "a string of Rust",
+    "c.rs",
+    'fn load(&self) -> u8 { call("words", self) }',
+    "words",
+  ],
+])("no menu opens in %s", async (_, file, line, word) => {
+  await open(file);
+  await clickOn(line, word);
+  await settle();
+  await expect.element(menu).not.toBeInTheDocument();
+});
 
-  test.each([
-    ["beside a line", { x: 700, y: 20 }],
-    ["in an empty line", { x: 100, y: 104 }],
-    ["below the text", { x: 100, y: 600 }],
-  ])("and not %s", async (_, position) => {
-    await open("a.py");
-    await page.elementLocator(scroller()).click({ ...right, position });
-    await settle();
-    await expect.element(menu).not.toBeInTheDocument();
-  });
+test.each([
+  ["beside a line", { x: 700, y: 20 }],
+  ["in an empty line", { x: 100, y: 104 }],
+  ["below the text", { x: 100, y: 600 }],
+])("no menu opens %s", async (_, position) => {
+  await open("a.py");
+  await page.elementLocator(scroller()).click({ ...right, position });
+  await settle();
+  await expect.element(menu).not.toBeInTheDocument();
+});
 
-  test.each([
-    ["inside an f-string", "a.py", 'told = f"{first} then"', "first"],
-    ["that is a parameter", "a.py", "def load(self): return None", "self"],
-    [
-      "that is the self of Rust",
-      "c.rs",
-      'fn load(&self) -> u8 { call("words", self) }',
-      "self",
-    ],
-    ["in a file without highlighting", "d.md", "Plain words", "words"],
-  ])("such as one %s", async (_, file, line, word) => {
-    await open(file);
-    await clickOn(line, word);
-    await expect.element(menu).toHaveAccessibleName(`Actions for ${word}`);
-  });
+test.each([
+  ["inside an f-string", "a.py", 'told = f"{first} then"', "first"],
+  ["that is a parameter", "a.py", "def load(self): return None", "self"],
+  [
+    "that is the self of Rust",
+    "c.rs",
+    'fn load(&self) -> u8 { call("words", self) }',
+    "self",
+  ],
+  [
+    "in the body of a Rust macro, where any word can be one",
+    "c.rs",
+    "fn told() { say!(let given) }",
+    "let",
+  ],
+  ["in a file without highlighting", "d.md", "Plain words", "words"],
+])("the menu opens on a name %s", async (_, file, line, word) => {
+  await open(file);
+  await clickOn(line, word);
+  await expect.element(menu).toHaveAccessibleName(`Actions for ${word}`);
 });
 
 test("a click with Control and Command opens the menu, and doesn't jump", async () => {
