@@ -1784,6 +1784,43 @@ test.each([
   },
 );
 
+test("a repository whose copy isn't from the folder that its files have is named though the package there isn't known", async () => {
+  const { root, shared, svcCopy } = fixture;
+  const mono = join(root, "mono");
+  const inner = join(mono, "b");
+  await cp(shared, inner, { recursive: true });
+  await rm(join(svcCopy, "uv.lock"));
+  const askFor = (...sources: [name: string, path: string][]) =>
+    writeFile(
+      join(svcCopy, "pyproject.toml"),
+      `[project]\nname = "svc-copy"\nversion = "1"\ndependencies = ${JSON.stringify(sources.map(([name]) => name))}\n[tool.uv.sources]\n${sources.map(([name, path]) => `${name} = { path = "${path}" }\n`).join("")}`,
+    );
+  await askFor(["shared", "../mono/b"]);
+  await installedFrom(join(root, "moved"));
+  const app = await openApp([mono, svcCopy]);
+  const users = async () => {
+    await app.ask("links.list", { workspace: app.workspace });
+    return usages(app, mono, "b/src/shared/client.py", "Client:");
+  };
+  const named = {
+    searching: ["mono"],
+    skipped: [outOfStep("svc-copy", "shared", inner)],
+  };
+  expect(await users()).toEqual(named);
+  // The folder closest to the file decides, whatever is around it.
+  await askFor(["outer", "../mono"], ["shared", "../mono/b"]);
+  expect(await users()).toEqual(named);
+  await installedFrom(inner);
+  await write(
+    join(svcCopy, PACKAGES, "outer-1.0.0.dist-info/direct_url.json"),
+    JSON.stringify({ url: pathToFileURL(root).href, dir_info: {} }),
+  );
+  expect(await users()).toEqual({
+    searching: ["mono", "svc-copy"],
+    skipped: [],
+  });
+});
+
 test("a repository whose path for a package of the name is another added repository isn't named", async () => {
   const { root, shared, svcCopy } = fixture;
   const twin = join(root, "twin");
@@ -1884,6 +1921,28 @@ test("a repository with a clone installed that its files don't ask for isn't nam
   expect(await usersOfClient(app)).toEqual({
     searching: ["shared"],
     skipped: [],
+  });
+});
+
+test("a repository with a broken record of a copy that its files don't ask for is named with what mends it", async () => {
+  const { shared, svcCopy } = fixture;
+  await askForNothing();
+  const record = join(
+    svcCopy,
+    PACKAGES,
+    "shared-1.0.0.dist-info/direct_url.json",
+  );
+  await writeFile(record, "{");
+  const app = await openApp([shared, svcCopy]);
+  expect(await usersOfClient(app)).toEqual({
+    searching: ["shared"],
+    skipped: [
+      {
+        name: "svc-copy",
+        message: `Some links of svc-copy can be missing: ${record} is broken. Run uv sync --reinstall to write it again.`,
+        command: "uv sync --reinstall",
+      },
+    ],
   });
 });
 

@@ -572,6 +572,12 @@ test("a repository never opened that is moved away tells only of a change", asyn
 const SHARED_INFO =
   ".venv/lib/python3.13/site-packages/shared-1.0.0.dist-info/direct_url.json";
 
+const brokenRecord = (record: string) => ({
+  repository: "svc-live",
+  message: `Some links of svc-live can be missing: ${record} is broken. Run uv sync --reinstall to write it again.`,
+  command: "uv sync --reinstall",
+});
+
 test("a broken or unreadable record of an installed folder is a problem", async () => {
   const { svcLive, shared } = fixture;
   await rm(join(svcLive, "uv.lock"));
@@ -580,13 +586,7 @@ test("a broken or unreadable record of an installed folder is a problem", async 
   await writeFile(record, "{");
   const { found, problems } = await added([shared, svcLive]);
   expect(await found()).toEqual([]);
-  expect(await problems()).toEqual([
-    {
-      repository: "svc-live",
-      message: `Some links of svc-live can be missing: ${record} is broken. Run uv sync --reinstall to write it again.`,
-      command: "uv sync --reinstall",
-    },
-  ]);
+  expect(await problems()).toEqual([brokenRecord(record)]);
   await rm(record);
   await mkdir(record);
   expect(await found()).toEqual([]);
@@ -599,11 +599,14 @@ test("a broken or unreadable record of an installed folder is a problem", async 
   ]);
 });
 
-test("a broken record of a package nobody asks for is no problem", async () => {
+test("a broken record of a package nobody asks for is a problem too, since its copy can be a link", async () => {
   const { svcLive, shared } = fixture;
   const info = ".venv/lib/python3.13/site-packages/unasked-1.0.0.dist-info";
-  await put(join(svcLive, info, "direct_url.json"), "{");
-  await expectLinkedByPath([shared, svcLive]);
+  const record = join(svcLive, info, "direct_url.json");
+  await put(record, "{");
+  const { found, problems } = await added([shared, svcLive]);
+  expect(await found()).toEqual(["svc-live -> shared"]);
+  expect(await problems()).toEqual([brokenRecord(record)]);
 });
 
 test("each member of a uv workspace is the repository's own", async () => {

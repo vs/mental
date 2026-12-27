@@ -144,14 +144,14 @@ export async function pythonPackages({
     locked ?? [...direct.map(normalized), ...installed.map(nameOf)],
   );
   const folders = new Map<string, string | null>(localPaths);
-  const unread = new Map<string, Problem>();
+  const problems: Problem[] = [];
   const fromFolders = new Set<string>();
   for (const info of installed) {
     const name = nameOf(info);
     const from = await installedFrom(info, reader).catch(asFailure);
-    if (from instanceof Failure) unread.set(name, from);
+    if (from instanceof Failure) problems.push(from);
     else if (from.broken !== undefined)
-      unread.set(name, uvReinstalls(from.broken));
+      problems.push(uvReinstalls(from.broken));
     else if (from.localPath !== undefined) {
       folders.set(name, from.localPath);
       if (from.localPath !== null) fromFolders.add(name);
@@ -178,9 +178,7 @@ export async function pythonPackages({
         askedPath: await standingOrNull(localPaths.get(name)),
       })),
     ),
-    problems: [...unread].flatMap(([name, why]) =>
-      used.has(name) ? [why] : [],
-    ),
+    problems,
   };
 }
 
