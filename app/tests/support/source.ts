@@ -44,3 +44,10 @@ export async function scrollToLine(line: number) {
 export async function clickInPlace(line: string) {
   await page.getByText(line).click({ scroll: "none" });
 }
+
+/** One of the lines that `lines` makes. */
+export const lineOf = (at: number) =>
+  page.getByText(`line_${at} = ${at}`, { exact: true });
+/** Puts the pointer on the line, in its name unless told where. */
+export const rest = (at: number, x = 20) =>
+  lineOf(at).hover({ position: { x, y: 10 }, scroll: "none" });

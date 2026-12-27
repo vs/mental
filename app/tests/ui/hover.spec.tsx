@@ -19,9 +19,11 @@ import {
 import {
   cursorLine,
   fileOf,
+  lineOf,
   lines,
-  scroller,
+  rest,
   scrollToLine,
+  scroller,
 } from "../support/source.ts";
 
 type Answer = Reply<string | null> | Promise<Reply<string | null>>;
@@ -55,10 +57,6 @@ async function showNames(
   return { host, disk: whole };
 }
 
-const line = (at: number) =>
-  page.getByText(`line_${at} = ${at}`, { exact: true });
-const rest = (at: number, x = 20) =>
-  line(at).hover({ position: { x, y: 10 }, scroll: "none" });
 const hovers = (host: RecordedHost) =>
   host.asked.filter(([name]) => name === "navigation.hover");
 /** The hover would have asked by then. */
@@ -86,7 +84,7 @@ test("a signature shows once the pointer rests for 300 ms", async () => {
   expect(performance.now() - started).toBeGreaterThanOrEqual(290);
   await expect.element(tip).toHaveTextContent("line_5: int");
   expect(hovers(host)).toEqual([questionAtLine5]);
-  const name = line(5).element().getBoundingClientRect();
+  const name = lineOf(5).element().getBoundingClientRect();
   const distance = () => {
     const { top, bottom } = tip.element().getBoundingClientRect();
     return Math.min(Math.abs(top - name.bottom), Math.abs(bottom - name.top));
@@ -96,7 +94,7 @@ test("a signature shows once the pointer rests for 300 ms", async () => {
 
 /** Playwright can take longer than a rest for each move of the real pointer. */
 function passOver(at: number): void {
-  const name = line(at).element();
+  const name = lineOf(at).element();
   const { left, top } = name.getBoundingClientRect();
   const position = { clientX: left + 20, clientY: top + 10 };
   name.dispatchEvent(
@@ -136,7 +134,7 @@ test.each<[string, (at: number) => Promise<unknown>]>([
   ["scrolling", async () => scroller().scrollBy({ top: 21 })],
   [
     "a press",
-    (at) => line(at).click({ position: { x: 20, y: 10 }, scroll: "none" }),
+    (at) => lineOf(at).click({ position: { x: 20, y: 10 }, scroll: "none" }),
   ],
   [
     "another tab",
@@ -155,7 +153,7 @@ test.each<[string, (at: number) => Promise<unknown>]>([
   await expect.element(tip).not.toBeInTheDocument();
 
   await page.getByRole("tab", { name: "a.py" }).click();
-  await expect.element(line(7)).toBeVisible();
+  await expect.element(lineOf(7)).toBeVisible();
   await rest(7);
   await expect.poll(() => hovers(host)).toHaveLength(2);
   await end(7);
@@ -178,7 +176,7 @@ test.each<[string, () => Promise<unknown>]>([
   [
     "a name's menu",
     () =>
-      line(5).click({
+      lineOf(5).click({
         button: "right",
         position: { x: 20, y: 10 },
         scroll: "none",
@@ -299,7 +297,7 @@ test("a signature leaves the tabs and what is above the source in sight", async 
     await expect.element(tip).toHaveTextContent(`line_${at}: int`);
     await expectTipInSource();
     expect(tip.element().getBoundingClientRect().top).toBeGreaterThan(
-      middleOf(line(at).element()).y,
+      middleOf(lineOf(at).element()).y,
     );
     await userEvent.keyboard("{Escape}");
   }
@@ -467,7 +465,7 @@ const askByKey = () => userEvent.keyboard("{ControlOrMeta>}i{/ControlOrMeta}");
 
 /** Puts the cursor on a line's name, and the pointer away from the source. */
 async function putCursor(at: number) {
-  await line(at).click({ position: { x: 20, y: 10 }, scroll: "none" });
+  await lineOf(at).click({ position: { x: 20, y: 10 }, scroll: "none" });
   await button("shared").first().hover();
 }
 
@@ -503,7 +501,7 @@ test("⌘I shows it also when the cursor is out of sight", async () => {
   await putCursor(5);
   await scrollToLine(300);
   await askByKey();
-  await expect.element(line(5)).toBeInViewport();
+  await expect.element(lineOf(5)).toBeInViewport();
   await pause(200);
   await expect.element(tip).toHaveTextContent("line_5: int");
   await expectTipInSource();
