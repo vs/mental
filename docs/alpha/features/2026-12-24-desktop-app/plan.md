@@ -304,7 +304,7 @@ Built after Task 17 (app-look) and before Task 7 (repository-links).
 
 ## Rework 1
 
-From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit) and R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only). They are built in the order R1, R7, R8, R9, R10, R5, R6, R2, R3, R4, so that later code uses the new words. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
+From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8) and R12 (Q112, a stuck save). They are built in the order R1, R7, R8, R9, R10, R11, R5, R6, R12, R2, R3, R4, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
 
 ## Task R1 (watch-process): Follow folders in a process of their own
 
@@ -436,4 +436,30 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
   2. Remove links by name, and the search for a package's folder by its name. A path to a folder outside the workspace gives no link. Remove what nothing reads any more: `by`, "linked by name", the copies of Rust crates if no path leads to one, and the problems that only told of names.
   3. Between repositories, "matched by name" becomes "through an installed copy", for a copy installed from a repository's path. It stays for a library that several repositories have in different versions.
   4. Name the repositories that weren't searched because they depend on a package of the same name without a path to this repository. Test it for Python and Rust, for a direct and an indirect dependency, and for a repository whose dependencies can't be read.
+  5. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R11 (raw-names): List files whose names aren't UTF-8
+
+`feat(app): List files whose names aren't UTF-8`
+
+- Files: create `app/host/raw-name.ts`, `app/tests/raw-name.test.ts`; change `app/desktop/programs.ts`, `app/desktop/files/tree.ts`, `app/desktop/files/read.ts`, `app/desktop/access.ts`, `app/desktop/navigation/search.ts`, `app/ui/sidebar.tsx`, `app/ui/source-tabs.tsx`, `app/ui/source.tsx`, `CHANGELOG.md`; test `app/tests/tree.test.ts`, `app/tests/ui/sidebar.spec.tsx`.
+- Interfaces: consumes the bytes that `git ls-files -z` prints; produces, for a path, the string that stands for its bytes, the bytes for the disk, and the text shown for it.
+- Steps:
+  1. Spike: a Mac's own disk refuses such a name ("Illegal byte sequence", verified on 2026-12-27), so put one into an index with `git update-index --index-info`. Record whether a string with single surrogates passes the app's messages unchanged (unverified), and which other code turns a path into bytes.
+  2. Write `F22 lists every name` in `app/tests/tree.test.ts`: the tracked file is listed though the disk can't hold it; opening it says why it has no text. Write a property test: any bytes without `/` and NUL come back from the string that stands for them, and two different names never show the same text. Run them. Expected: fail, since the name is dropped.
+  3. Build it: one form for the path inside the app, turned into bytes only where the disk is read, and into shown text only on the page. Names that are valid UTF-8 stay as they are, in the app and on the page, unless they'd show like an escaped one.
+  4. The file search finds it by the text shown. A server isn't asked about such a file if its address can't name it; the file then says so.
+  5. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R12 (stuck-save): Ask when a save holds the quit
+
+`feat(app): Ask when a stuck save holds the quit`
+
+- Files: change `app/desktop/quit.ts`, `app/desktop/files/atomic.ts`, `app/desktop/main.ts`, `CHANGELOG.md`; test `app/tests/quit.test.ts`, `app/tests/electron.test.ts`.
+- Interfaces: consumes `isWriting` of `app/desktop/files/atomic.ts`; produces the paths being written, and `askWhenStuck` as a parameter of `quitWithoutDisk`.
+- Steps:
+  1. Spike, windowless: record in Electron's documents and types whether `dialog.showMessageBox` works without a window while the app quits, and whether its `signal` closes it (unverified). Showing it for real is owed.
+  2. Write `F23 asks about a stuck save` in `app/tests/quit.test.ts` with a write that waits: nothing is asked at just under 10 seconds, it is asked at 10; keep waiting asks again after another 10; quitting leaves the old file whole; a write that finishes takes the question away and the app quits. Run it. Expected: fails, since the app waits without a word.
+  3. Build it. The other rules of the quit stay: disk requests that aren't writes still end the process after two seconds, and its programs are ended either way.
+  4. A windowless run never shows the question: it logs it and goes on waiting, as today.
   5. Run the suite. Expected: passes. Commit by the commit skill.
