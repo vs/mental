@@ -110,7 +110,7 @@ export class Unlisted {
 
 /** TOML takes the parser several times as long as a list of files. */
 const LARGEST_TOML_BYTES = 10_000_000;
-const MOST_BYTES_IN_ALL = 50_000_000;
+const MOST_BYTES_IN_ALL = 200_000_000;
 
 /** Tens of times what the largest libraries in use have. */
 const MOST_LISTED = 100_000;
@@ -119,8 +119,8 @@ const MOST_LISTED = 100_000;
 export const LONGEST_PATH = 1_024;
 
 /**
- * Reads the files of one request, up to a limit in all: what is in them is
- * read on the main process, which does nothing else meanwhile.
+ * Reads the files of one request, up to a limit in all: what is in one is read
+ * on the main process, which does nothing else until the next.
  */
 export class Reader {
   #left = MOST_BYTES_IN_ALL;
@@ -161,9 +161,11 @@ export class Reader {
 
 function tooLarge(path: string, bytes: number, largest: number): string {
   return bytes > largest
-    ? `${path} has ${bytes} bytes, more than the ${largest / 1_000_000} MB the app reads. Make it smaller, or put back the file its tool writes.`
-    : `The files that describe the libraries are over the 50 MB the app reads in all, at ${path}. Take packages that the project doesn't need out of its environment.`;
+    ? `${path} has ${bytes} bytes, more than the ${inMegabytes(largest)} the app reads. Make it smaller, or put back the file its tool writes.`
+    : `The files that describe the libraries are over the ${inMegabytes(MOST_BYTES_IN_ALL)} the app reads in all, at ${path}. Take packages that the project doesn't need out of its environment.`;
 }
+
+const inMegabytes = (bytes: number) => `${bytes / 1_000_000} MB`;
 
 /** The parser's own message quotes the file, which can hold a secret. */
 const tomlText = z.string().transform((text, context): unknown => {

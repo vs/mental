@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import {
+  appendFile,
   chmod,
   mkdir,
   readdir,
@@ -632,24 +633,27 @@ async function bytesRead(): Promise<number> {
 }
 
 test("the files a listing reads have a limit in all", async () => {
-  for (const name of ["x", "y", "z"]) await install({ name });
+  const largest = Array.from("abcdefghi", (letter) => `big-${letter}`);
   const record = (name: string) =>
     join(folder, PACKAGES, `${name}-1.0.0.dist-info/RECORD`);
-  await truncate(record("x"), 20_000_000);
-  await truncate(record("y"), 20_000_000);
+  for (const name of [...largest, "z"]) await install({ name });
+  for (const name of largest) await truncate(record(name), 20_000_000);
   await truncate(record("z"), 0);
-  const left = 50_000_000 - (await bytesRead());
+  const left = 200_000_000 - (await bytesRead());
   for (const size of [left - 1, left]) {
     await truncate(record("z"), size);
     expect(await problem()).toBe(undefined);
   }
   await truncate(record("z"), left + 1);
   const listed = await libraries();
-  expect(indirect(listed)).toEqual(["blib 0.3.1", "x 1.0.0", "y 1.0.0"]);
+  expect(indirect(listed)).toEqual([
+    ...largest.map((name) => `${name} 1.0.0`),
+    "blib 0.3.1",
+  ]);
   expect(listed).toMatchObject({
     problems: [
       {
-        message: `z-1.0.0 isn't listed: The files that describe the libraries are over the 50 MB the app reads in all, at ${record("z")}. Take packages that the project doesn't need out of its environment.`,
+        message: `z-1.0.0 isn't listed: The files that describe the libraries are over the 200 MB the app reads in all, at ${record("z")}. Take packages that the project doesn't need out of its environment.`,
         command: null,
         asksTrust: false,
         cargoMessage: null,
@@ -657,6 +661,35 @@ test("the files a listing reads have a limit in all", async () => {
     ],
   });
 });
+
+test.runIf(process.env.RUN_SLOW_TESTS)(
+  "thousands of packages are listed, and the app is free between them",
+  async () => {
+    const names = Array.from({ length: 3_000 }, (_, at) => `large-${at}`);
+    const files = Array.from({ length: 1_000 }, (_, at) => `inner/part_${at}`);
+    const description = `\n${"d".repeat(47_000)}`;
+    for (const name of names) {
+      await install({ name, files });
+      const info = join(folder, PACKAGES, `${name}-1.0.0.dist-info`);
+      await appendFile(join(info, "METADATA"), description);
+    }
+    expect(await bytesRead()).toBeGreaterThan(190_000_000);
+    let turns = 0;
+    const count = () => {
+      turns += 1;
+      turn = setImmediate(count);
+    };
+    let turn = setImmediate(count);
+    onTestFinished(() => clearImmediate(turn));
+    const { found, problems } = await libraries();
+    expect(problems).toEqual([]);
+    expect(found.filter(({ name }) => name.startsWith("large-"))).toHaveLength(
+      names.length,
+    );
+    expect(turns).toBeGreaterThan(names.length);
+  },
+  120_000,
+);
 
 test("a direct_url.json with an error leaves the packages listed", async () => {
   const file = join(folder, PACKAGES, "shared-1.0.0.dist-info/direct_url.json");
