@@ -304,7 +304,7 @@ Built after Task 17 (app-look) and before Task 7 (repository-links).
 
 ## Rework 1
 
-From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8), R12 (Q112, a stuck save), R13 (Q56, members only), R14 (Q191, problems that stay closed), R15 (Q54, large environments), R16 (Q71, tokens), R17 (Q98, links to click), R18 (Q190, short names), R19 (Q176, initials) and R20 (Q137, every file in the history). They are built in the order R1, R7, R8, R9, R13, R14, R19, R10, R11, R15, R16, R17, R18, R20, R5, R6, R12, R2, R3, R4, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
+From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8), R12 (Q112, a stuck save), R13 (Q56, members only), R14 (Q191, problems that stay closed), R15 (Q54, large environments), R16 (Q71, tokens), R17 (Q98, links to click), R18 (Q190, short names), R19 (Q176, initials), R20 (Q137, every file in the history), R21 (Q170, a late Cancel), R22 (Q93, used names), R23 (Q50, adding a library's folder) and R24 (Q180, keys on every layout); Q124 changed only the design language. They are built in the order R1, R7, R8, R9, R21, R22, R13, R14, R19, R24, R10, R11, R15, R16, R17, R18, R23, R20, R5, R6, R12, R2, R3, R4, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
 
 ## Task R1 (watch-process): Follow folders in a process of their own
 
@@ -545,3 +545,44 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 - Steps:
   1. Write tests: a file opened from the sidebar, by its name, from the usages, by a click on its tab or by reopening it is a step of its own, returned to as it was left; opening the file already shown is none; a new one drops what was forward; files opened in the one temporary tab are each a step, and come back after their tab is gone. `F7 goes back and forward` gains a file opened from the sidebar. Run them. Expected: fail.
   2. Build it, and remove what only served the old rule. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R21 (late-cancel): Cancel a build only after its first second
+
+`fix(app): Keep a double click from canceling a build`
+
+- Files: change `app/ui/build.tsx`, `CHANGELOG.md`; test `app/tests/ui/build.spec.tsx`.
+- Interfaces: none new.
+- Steps:
+  1. Write `a double click starts a build and leaves it running` in `app/tests/ui/build.spec.tsx`, for both places with the button and for Enter pressed twice; a press just before, at and after one second from the start; the focus stays on the button. Run it. Expected: fails, since the second press cancels.
+  2. Build it. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R22 (used-names): Refuse the name of another workspace
+
+`feat(app): Refuse a workspace name that is taken`
+
+- Files: change `app/desktop/workspaces.ts`, `app/ui/manage.tsx`, `CHANGELOG.md`; test `app/tests/workspace.test.ts`, `app/tests/ui/manage.spec.tsx`.
+- Interfaces: none new; the refusal is a `HostError` of category `conflict` or the one that names in use have already.
+- Steps:
+  1. Write tests in `app/tests/workspace.test.ts`: creating or renaming to a name in use is refused, also when it differs only in upper and lower case, spaces around it or Unicode form; renaming to its own name in another case works; two that share a name already both open, and either can be renamed. `F16 manages workspaces` gains the message. Run them. Expected: fail.
+  2. Build it, decided where names are saved. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R23 (add-editable): Offer to add a library's folder
+
+`feat(app): Add the folder of a library in one click`
+
+- Files: change `app/host/contract.ts`, `app/desktop/handlers.ts`, `app/desktop/workspaces.ts`, `app/ui/libraries.tsx`, `CHANGELOG.md`; test `app/tests/contract.test.ts`, `app/tests/libraries.test.ts`, `app/tests/ui/libraries.spec.tsx`.
+- Interfaces: consumes `localPath` of a library; produces one request that names the repository, the library and the folder as shown.
+- Steps:
+  1. Write tests: the entry of a library used from a folder outside the workspace shows the folder's whole path and a button that adds it; one press adds it and its source opens; a path that changed since, that isn't a folder in a Git repository, is the home folder or is gone is refused with a message, and nothing is added; a request for a folder that isn't that library's is refused. Run them. Expected: fail.
+  2. Build it. The added repository isn't trusted. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R24 (layout-keys): Give Back and Forward keys on every layout
+
+`feat(app): Go back and forward by key on every layout`
+
+- Files: change `app/ui/shortcuts.ts`, `app/ui/commands.ts`, `CHANGELOG.md`; test `app/tests/commands.test.ts`, `app/tests/ui/keyboard.spec.tsx`.
+- Interfaces: a command may have a second shortcut.
+- Steps:
+  1. Read the key events that macOS gives on U.S., French, German and Russian layouts for the pairs in question, from the system's own layout data. Choose a pair that exists on all of them and that neither macOS nor the source view uses. Record the table.
+  2. Write tests with those events in `app/tests/ui/keyboard.spec.tsx`: Back and Forward by the new pair on each layout, and by the old one where it works today. Run them. Expected: fail for the new pair.
+  3. Build it, and tell of it wherever shortcuts show. Run the suite. Expected: passes. Commit by the commit skill.

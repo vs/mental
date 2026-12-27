@@ -20,7 +20,7 @@ Warm, quiet and precise, taken from the logo: a green ball of yarn beside the wo
 | text | `#121211` | titles and body text; the page background of the dark theme |
 | muted-text | `#625f55` | secondary labels, captions, annotations |
 | line | `#d9d4c6` | hairline borders, dividers and arrows |
-| accent | `#3daf6a` | the green of the logo's yarn: fills of primary actions and of the subject, in both themes, with `text` on top |
+| accent | `#3daf6a` | the green of the logo's yarn: fills of primary actions, with `text` on top, and of a subject other than a box in a diagram, such as a line in a chart, in both themes |
 | accent-fill | `#ddf2e5` | the fill behind an accented or selected element |
 | selected-text | `#d8fbe4` | the background of selected code and text in the app |
 | accent-text | `#1c7a44` | accented text, links, and the outline of the subject of a diagram |

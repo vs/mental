@@ -508,7 +508,7 @@
       {
         "name": "accent",
         "value": "#3daf6a",
-        "use": "the green of the logo's yarn: fills of primary actions and of the subject, in both themes, with `text` on top"
+        "use": "the green of the logo's yarn: fills of primary actions, with `text` on top, and of a subject other than a box in a diagram, such as a line in a chart, in both themes"
       },
       {
         "name": "accent-fill",
