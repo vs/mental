@@ -2,7 +2,6 @@ import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { FileContent, HostError } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
-import { colorOf, edgeColors } from "../support/pixels.ts";
 import type { Answers } from "../support/recorded-host.ts";
 import {
   button,
@@ -330,18 +329,6 @@ test("the match the search is at stands out from the others", async () => {
       (match) => getComputedStyle(match).backgroundColor,
     );
   await expect.poll(() => new Set(backgrounds()).size).toBe(2);
-});
-
-test("the focused source has a ring around all of it", async () => {
-  await showLongFile({ "long.py": fileOf(lines(1, 400)) });
-  await page.getByText("line_3 = 3").click();
-  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
-  await expect.element(page.getByText("Match case")).toBeVisible();
-  source.element().focus();
-  const editor = document.querySelector(".cm-editor") as HTMLElement;
-  editor.style.color = "var(--accent-text)";
-  const accent = colorOf(getComputedStyle(editor).color);
-  expect([...(await edgeColors(editor, 1))]).toEqual([accent]);
 });
 
 test.each(["light", "dark"])("source is readable in %s", async (scheme) => {

@@ -9,6 +9,8 @@ import {
   services,
   shared,
 } from "../support/recorded-host.ts";
+import { edgeOf, forceColors, isNeutral, showIn } from "../support/contrast.ts";
+import { colorOf, edgeColors } from "../support/pixels.ts";
 import { show } from "../support/show.ts";
 import { button, row, showFiles, tab } from "../support/shown-files.tsx";
 
@@ -27,17 +29,22 @@ const hasOutline = (element: Element) => {
   return outlineStyle !== "none" && Number.parseFloat(outlineWidth) > 0;
 };
 
-/** The caret is enough in the editor, and where a dialog is all about one field. */
-const SHOWN_BY_CARET = "[role=combobox], [contenteditable=true]";
+const WRITTEN_IN = "input:not([type=checkbox]), [contenteditable=true]";
 
-/** By an outline of its own or of its active row, or by the caret in a text. */
+/**
+ * By an outline of its own, of its active row or of what it says instead of its
+ * contents, or by the caret in a text.
+ */
 function isFocusVisible(element: Element): boolean {
   const active = element.getAttribute("aria-activedescendant");
-  const activeRow = active && document.getElementById(active);
+  const said = element.matches(".row-list")
+    ? element.closest(".side-panel")?.querySelector("[role=status]")
+    : element.querySelector(".no-source, .unread .problem");
+  const shown = active ? document.getElementById(active) : said;
   return (
     hasOutline(element) ||
-    (activeRow ? hasOutline(activeRow) : false) ||
-    element.matches(SHOWN_BY_CARET)
+    (shown ? hasOutline(shown) : false) ||
+    element.matches(WRITTEN_IN)
   );
 }
 
@@ -142,6 +149,28 @@ test.each<[string, () => Promise<unknown>]>([
         .toHaveFocus();
     },
   ],
+  [
+    "a file without text",
+    async () => {
+      await showFiles({ "a.bin": { kind: "not-text" } });
+      await row("a.bin").click();
+      await expect.element(page.getByText(/isn.t text/)).toBeVisible();
+    },
+  ],
+  [
+    "a file that can't be read",
+    async () => {
+      const error = { category: "internal", message: "It is locked." } as const;
+      await showFiles(
+        { "a.py": "" },
+        {
+          "files.read": () => ({ ok: false, error }),
+        },
+      );
+      await row("a.py").click();
+      await expect.element(button("Try again")).toBeVisible();
+    },
+  ],
   ["the problems of a model open", () => openBuild(built)],
   ["a build under way", () => openBuild({ ...built, end: null })],
   [
@@ -220,4 +249,204 @@ test("the arrows show where they are in the open switcher", async () => {
     await press("{ArrowDown}");
   }
   expect(document.activeElement).toBe(items[0]);
+});
+
+/** All that has a frame of its own, but for what a search has found. */
+const framed = () =>
+  [...document.querySelectorAll("body *:not(.cm-searchMatch)")]
+    .filter(hasOutline)
+    .map(({ outerHTML }) => outerHTML.slice(0, 200));
+
+const switcher = button(`Workspace: ${services.name}`);
+const palette = button("Show all commands");
+
+/** With the lower of two files open, its row is told from the one the keys are on. */
+async function expectArrowsToShow(above: string, open: string) {
+  await row(open).click();
+  await press("{ArrowUp}");
+  const fillOf = (name: string) =>
+    getComputedStyle(row(name).element()).backgroundColor;
+  const isRinged = (name: string) => hasOutline(row(name).element());
+  expect.soft([above, open].map(isRinged)).toEqual([true, false]);
+  expect.soft(fillOf(above)).not.toBe(fillOf(open));
+  const mark = await edgeOf(row(above).element());
+  expect.soft(isNeutral(mark.color), mark.color).toBe(true);
+  expect.soft(mark.contrast, "a row").toBeGreaterThanOrEqual(3);
+  const openFill = fillOf(open);
+  await press("{ArrowDown}");
+  expect.soft([above, open].map(isRinged)).toEqual([false, true]);
+  expect.soft(fillOf(open)).toBe(openFill);
+}
+
+test.each(["light", "dark"])(
+  "F24 shows the focus quietly, in %s",
+  async (scheme) => {
+    showIn(scheme);
+    await showFiles({ "a.py": "one\n", "b.py": "two\n" });
+    await row("a.py").dblClick();
+    expect.soft(framed(), "a row clicked").toEqual([]);
+    await row("b.py").dblClick();
+    await page.getByText("two").click();
+    await expect.element(page.getByRole("textbox")).toHaveFocus();
+    expect.soft(framed(), "the source clicked").toEqual([]);
+    await switcher.hover();
+    const editor = document.querySelector(".cm-editor") as HTMLElement;
+    const ground = colorOf(getComputedStyle(editor).backgroundColor);
+    expect
+      .soft([...(await edgeColors(editor, 1))], "the edge of the source")
+      .toEqual([ground]);
+
+    await press("{ControlOrMeta>}f{/ControlOrMeta}");
+    const field = page.getByRole("textbox", { name: "Find" });
+    await field.click();
+    expect.soft(framed(), "a field clicked").toEqual([]);
+    const border = await edgeOf(field.element());
+    expect.soft(isNeutral(border.color), border.color).toBe(true);
+    expect.soft(border.contrast, "a field").toBeGreaterThanOrEqual(3);
+
+    await tab("a.py").click();
+    expect.soft(framed(), "a tab clicked").toEqual([]);
+    await switcher.click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    expect.soft(framed(), "a button clicked, and its menu").toEqual([]);
+    await switcher.click();
+    await expect.element(switcher).toHaveFocus();
+    expect.soft(framed(), "a menu closed by the mouse").toEqual([]);
+
+    await press("{Shift>}{Tab}{/Shift}{Tab}");
+    await expect.element(switcher).toHaveFocus();
+    expect(framed()).toHaveLength(1);
+    const ring = await edgeOf(switcher.element());
+    expect.soft(isNeutral(ring.color), ring.color).toBe(true);
+    expect.soft(ring.contrast, "a button").toBeGreaterThanOrEqual(3);
+
+    await expectArrowsToShow("a.py", "b.py");
+  },
+);
+
+const outside = () => {
+  const box = document.querySelector("dialog:modal") as HTMLElement;
+  return userEvent.click(box, { position: { x: 5, y: -20 }, force: true });
+};
+
+test.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
+  ["a picker closed beside it", () => palette.click(), outside],
+  [
+    "a command picked",
+    () => palette.click(),
+    () => page.getByRole("option", { name: /sidebar/ }).click(),
+  ],
+  [
+    "a menu's command picked",
+    () => switcher.click(),
+    () => page.getByRole("menuitemradio", { checked: true }).click(),
+  ],
+  [
+    "a picker opened by its keys and closed by the mouse",
+    async () => {
+      await palette.click();
+      await outside();
+      await press("{ControlOrMeta>}p{/ControlOrMeta}");
+      await expect.element(page.getByRole("combobox")).toHaveFocus();
+    },
+    outside,
+  ],
+])("no ring shows after %s, until a key is pressed", async (_, open, close) => {
+  await showFiles({});
+  await open();
+  await close();
+  const given = document.activeElement as HTMLElement;
+  expect(given.tagName).toBe("BUTTON");
+  expect(framed()).toEqual([]);
+  // Alone these are for the system, such as to go to another app and back.
+  await press("{Meta}{Control}{Alt}{Shift}");
+  expect(framed()).toEqual([]);
+  await press("{Shift>}{Tab}{/Shift}{Tab}");
+  expect(document.activeElement).toBe(given);
+  expect(framed()).toHaveLength(1);
+});
+
+test.each([
+  ["a picker", palette],
+  ["a menu", switcher],
+])("the ring is back after %s closed by a key", async (_, opener) => {
+  await showFiles({});
+  await opener.click();
+  expect(framed()).toEqual([]);
+  await press("{Escape}");
+  await expect.element(opener).toHaveFocus();
+  expect(framed()).toHaveLength(1);
+});
+
+test("what the app gives the focus to by itself has no ring", async () => {
+  await openManage();
+  const heading = page.getByRole("heading", { name: services.name });
+  await button("Rename").click();
+  await press("{Escape}");
+  await expect.element(button("Rename")).toHaveFocus();
+  expect(framed()).toHaveLength(1);
+  for (const each of [heading, page.getByRole("main")]) {
+    (each.element() as HTMLElement).focus();
+    await expect.element(each).toHaveFocus();
+    expect(framed()).toEqual([]);
+  }
+});
+
+const opened: [string, () => Promise<unknown>][] = [
+  ["the main window", openAll],
+  ["Manage Workspaces", openManage],
+  [
+    "a question",
+    async () => {
+      await openManage();
+      await button("Remove workspace").click();
+    },
+  ],
+  [
+    "a menu",
+    async () => {
+      await showFiles({});
+      await switcher.click();
+    },
+  ],
+];
+
+test.each(
+  opened.flatMap(([name, open]) =>
+    ["light", "dark"].map((scheme) => [name, scheme, open] as const),
+  ),
+)(
+  "each ring stands out from its ground in %s, in %s",
+  async (_, scheme, open) => {
+    showIn(scheme);
+    await open();
+    const isMenu = document.querySelector(":popover-open") !== null;
+    const seen = new Set<Element>();
+    for (;;) {
+      await press(isMenu ? "{ArrowDown}" : "{Tab}");
+      const stop = document.activeElement as Element;
+      if (seen.has(stop)) break;
+      seen.add(stop);
+      for (const ringed of document.querySelectorAll("body *")) {
+        if (!hasOutline(ringed)) continue;
+        const { color, contrast } = await edgeOf(ringed);
+        const at = `${color} ${ringed.outerHTML.slice(0, 200)}`;
+        expect.soft(isNeutral(color), at).toBe(true);
+        expect.soft(contrast, at).toBeGreaterThanOrEqual(3);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(1);
+  },
+);
+
+test("the focus shows in the few colors of a contrast theme", async () => {
+  await forceColors();
+  await openAll();
+  expect(matchMedia("(forced-colors: active)").matches).toBe(true);
+  (document.activeElement as HTMLElement).blur();
+  await walk();
+  await palette.click();
+  const chosen = page.getByRole("option", { selected: true });
+  await expect.element(chosen).toBeVisible();
+  expect(hasOutline(chosen.element())).toBe(true);
 });

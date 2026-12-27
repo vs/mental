@@ -22,6 +22,7 @@ import {
   WindowCommands,
 } from "./command-button.tsx";
 import { manageCommands } from "./commands.ts";
+import { useLastInput } from "./last-input.ts";
 import { restoreLostFocus, useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Palette } from "./palette.tsx";
 import { labelOf } from "./state/tabs.ts";
@@ -35,6 +36,7 @@ export function ManageWorkspaces({ host }: { host: Host }) {
   const { found, named, busy, commands, choose } = managed;
   const page = useRef<HTMLElement>(null);
   useCommands(host, "manage", commands);
+  useLastInput();
   return (
     <WindowCommands value={commands}>
       <div className="manage" aria-busy={busy}>

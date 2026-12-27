@@ -332,6 +332,28 @@ test("the open tab has the page's color, and the others the top row's", async ()
   expect(colorAt(100, 700)).not.toBe(colorOfPage);
 });
 
+test("only the open tab's title is in the normal text", async () => {
+  await showOpenFiles();
+  const colorOfTab = (name: string) =>
+    getComputedStyle(tab(name).element()).color;
+  const { color } = getComputedStyle(document.documentElement);
+  expect(colorOfTab("api.py")).toBe(color);
+  expect(colorOfTab("cli.py")).not.toBe(color);
+});
+
+test("a button keeps its fill while its menu is open", async () => {
+  await reduceMotion();
+  await showFiles({});
+  const switcher = button("Workspace: Services");
+  const fill = () => getComputedStyle(switcher.element()).backgroundColor;
+  const unused = fill();
+  await switcher.click();
+  const open = fill();
+  expect(open).not.toBe(unused);
+  await page.getByRole("menu").hover();
+  expect(fill()).toBe(open);
+});
+
 test("tabs are narrower when they are many", async () => {
   const names = Array.from({ length: 9 }, (_, index) => `module_${index}.py`);
   await showFiles(Object.fromEntries(names.map((name) => [name, ""])));

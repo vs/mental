@@ -19,6 +19,7 @@
   /* On any of the grounds above. */
   --hovered: color-mix(in srgb, var(--text) 7%, transparent);
   --chosen: color-mix(in srgb, var(--text) 11%, transparent);
+  --focus: var(--muted-text);
 
   --code-font: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   --code: 400 13px / 1.6 var(--code-font);
@@ -97,9 +98,12 @@ small {
   color: var(--muted-text);
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: -1px;
+:focus {
+  outline: none;
+}
+
+input:focus {
+  border-color: var(--focus);
 }
 
 .primary {
@@ -112,10 +116,6 @@ small {
 .primary:hover {
   background: var(--accent);
   filter: brightness(1.07);
-}
-
-.primary:focus-visible {
-  outline-offset: 2px;
 }
 
 .icon-button {
@@ -519,7 +519,6 @@ small {
 .tree {
   position: relative;
   overflow-x: clip;
-  outline: none;
 }
 
 .tree-row {
@@ -569,11 +568,6 @@ small {
   background: var(--chosen);
 }
 
-.tree:focus-visible .active {
-  outline: 2px solid var(--accent-text);
-  outline-offset: -2px;
-}
-
 .sidebar-foot {
   display: flex;
   align-items: center;
@@ -591,11 +585,6 @@ small {
   min-width: 0;
   overflow: auto;
   isolation: isolate;
-}
-
-/* It takes the focus when there is no source, and has nothing to press. */
-main:focus-visible {
-  outline: none;
 }
 
 .window-corner:has([aria-expanded="true"]) ~ main {
@@ -693,7 +682,9 @@ main:focus-visible {
 
 .no-source {
   margin: auto;
-  padding: 24px 24px 60px;
+  padding: 24px;
+  translate: 0 -18px;
+  border-radius: 6px;
   color: var(--muted-text);
 }
 
@@ -770,7 +761,6 @@ main:focus-visible {
   border: none;
   border-bottom: 1px solid var(--line);
   border-radius: 12px 12px 0 0;
-  outline: none;
 }
 
 .picker-list {
@@ -1056,11 +1046,6 @@ h1 {
   line-height: 1.3;
 }
 
-/* It takes the focus for a screen reader, and has nothing to press. */
-h1:focus-visible {
-  outline: none;
-}
-
 .hint {
   margin: 0 0 20px;
   color: var(--muted-text);
@@ -1213,7 +1198,6 @@ h1:focus-visible {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  outline: none;
 }
 
 .side-panel p {
@@ -1285,7 +1269,6 @@ h1:focus-visible {
 .row-list {
   position: relative;
   min-height: 100%;
-  outline: none;
 }
 
 .row-list > div {
@@ -1322,12 +1305,6 @@ h1:focus-visible {
 .usage.active,
 .problem-row.active {
   background: var(--chosen);
-}
-
-.row-list:focus-visible:empty,
-.row-list:focus-visible .active {
-  outline: 2px solid var(--accent-text);
-  outline-offset: -2px;
 }
 
 .usage-heading {
@@ -1434,4 +1411,35 @@ h1:focus-visible {
 
 .server-problems :is(.unlisted, .last-words) {
   margin-left: 0;
+}
+
+:root[data-by-keys] {
+  :is(button, [role="tab"], [type="checkbox"]):focus-visible,
+  :is(.tree, .row-list):focus-visible .active,
+  [role="tabpanel"]:focus-visible :is(.no-source, .unread .problem),
+  .side-said:has(+ * > .row-list:empty:focus-visible) [role="status"] {
+    outline: 2px solid var(--focus);
+    outline-offset: -1px;
+  }
+
+  :is(.tree, .row-list):focus-visible .active {
+    outline-offset: -2px;
+  }
+
+  .primary:focus-visible {
+    outline-offset: 2px;
+  }
+
+  [aria-disabled="true"]:focus-visible {
+    outline-color: var(--text);
+  }
+}
+
+/* A contrast theme takes the fills and the colors of borders away. */
+@media (forced-colors: active) {
+  input:focus,
+  .picker-row.active {
+    outline: 2px solid;
+    outline-offset: -2px;
+  }
 }

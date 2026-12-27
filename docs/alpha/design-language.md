@@ -18,7 +18,7 @@ Warm, quiet and precise, taken from the logo: a green ball of yarn beside the wo
 | inset | `#f0ece2` | code blocks and terminal output |
 | app-page | `#ffffff` | the page inside the app's tabs, menus and dialogs, in the light theme; the dark theme uses dark-surface |
 | text | `#121211` | titles and body text; the page background of the dark theme |
-| muted-text | `#625f55` | secondary labels, captions, annotations |
+| muted-text | `#625f55` | secondary labels, captions, annotations and the app's focus ring |
 | line | `#d9d4c6` | hairline borders, dividers and arrows |
 | accent | `#3daf6a` | the green of the logo's yarn: fills of primary actions, with `text` on top, and of a subject other than a box in a diagram, such as a line in a chart, in both themes |
 | accent-fill | `#ddf2e5` | the fill behind an accented or selected element |
@@ -33,7 +33,7 @@ Warm, quiet and precise, taken from the logo: a green ball of yarn beside the wo
 | dark-raised | `#282826` | boxes and cards in the dark theme |
 | dark-inset | `#0c0c0b` | code blocks and terminal output in the dark theme |
 | dark-text | `#f4f3ef` | titles and body text in the dark theme; the word in the logo on dark |
-| dark-muted-text | `#a19f98` | secondary labels, captions, annotations in the dark theme |
+| dark-muted-text | `#a19f98` | secondary labels, captions, annotations and the app's focus ring in the dark theme |
 | dark-line | `#383835` | hairline borders, dividers and arrows in the dark theme |
 | dark-accent-fill | `#0c3a20` | the fill behind an accented or selected element in the dark theme; the gaps between threads in the logo |
 | dark-selected-text | `#0a361d` | the background of selected code and text in the app's dark theme |
@@ -52,7 +52,7 @@ Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regu
 
 ## Shape
 
-6 px corners on small elements, 9 px on controls, 12 px on cards and panels, 16 px on large frames; hairline low-contrast borders; flat by default, soft layered shadows only on floating panels and popovers; small uppercase labels used sparingly; 150 ms transitions. In the app: 4 px corners on tree rows, 5 or 6 px on buttons, 8 px on the open tab and menus, 12 px on dialogs; tree rows 25 px high, 27 px apart; transitions 120 ms, and none under reduced motion. Tabs and menus are app-page (dark-surface in the dark theme), the sidebar, icon strip and status piece background (dark-raised), the top row surface (dark-background). Selection and hover are a faint overlay of the text color, and the accent is only for primary actions and code
+6 px corners on small elements, 9 px on controls, 12 px on cards and panels, 16 px on large frames; hairline low-contrast borders; flat by default, soft layered shadows only on floating panels and popovers; small uppercase labels used sparingly; 150 ms transitions. In the app: 4 px corners on tree rows, 5 or 6 px on buttons, 8 px on the open tab and menus, 12 px on dialogs; tree rows 25 px high, 27 px apart; transitions 120 ms, and none under reduced motion. Tabs and menus are app-page (dark-surface in the dark theme), the sidebar, icon strip and status piece background (dark-raised), the top row surface (dark-background). Selection and hover are a faint overlay of the text color, and the accent is only for primary actions and code. The focus is quiet: the cursor alone shows that the source has it. A single control that is reached with the keyboard gets a 2 px ring in muted-text (dark-muted-text), a disabled one in text, always at least 3:1 to what is around it; a list gives that ring to the row that the keyboard is on, a page or a list with nothing in it to its message, and a text field gets a border in the same color. Nothing larger is framed, and no ring shows after a use of the mouse or where the app moved the focus by itself
 
 ## Icons and imagery
 

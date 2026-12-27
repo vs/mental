@@ -1,7 +1,7 @@
 import type {} from "@vitest/browser-playwright";
 import { onTestFinished } from "vitest";
 import { cdp } from "vitest/browser";
-import { pixelsOf } from "./pixels.ts";
+import { colorOf, pixelsOf } from "./pixels.ts";
 
 /** Shows the page in one color scheme until the test ends. */
 export function showIn(scheme: string): void {
@@ -12,13 +12,19 @@ export function showIn(scheme: string): void {
 }
 
 /** Asks the page for less motion, as the system's setting does. */
-export async function reduceMotion(): Promise<void> {
+export const reduceMotion = () =>
+  emulateMedia("prefers-reduced-motion", "reduce");
+
+/** Gives the page the few colors of a contrast theme of the system. */
+export const forceColors = () => emulateMedia("forced-colors", "active");
+
+async function emulateMedia(name: string, wanted: string): Promise<void> {
   const setMedia = async (value: string) => {
     await cdp().send("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-reduced-motion", value }],
+      features: [{ name, value }],
     });
   };
-  await setMedia("reduce");
+  await setMedia(wanted);
   onTestFinished(() => setMedia(""));
 }
 
@@ -86,6 +92,37 @@ export async function groundOf(element: Element): Promise<string> {
   }
   const [most] = [...counts].sort(([, a], [, b]) => b - a);
   return (most as [string, number])[0];
+}
+
+/**
+ * The outline of an element as the screen shows it, or its border without one:
+ * the color, and the least contrast with what is outside and inside of it.
+ */
+export async function edgeOf(element: Element) {
+  const { outlineStyle, outlineWidth, outlineOffset, borderTopWidth } =
+    getComputedStyle(element);
+  const isBorder = outlineStyle === "none";
+  const width = Number.parseFloat(isBorder ? borderTopWidth : outlineWidth);
+  const end = isBorder ? width : -Number.parseFloat(outlineOffset);
+  const { left, top, width: whole } = element.getBoundingClientRect();
+  const { pixels } = await pixelsOf(document.body);
+  const at = (below: number) => {
+    const x = Math.round(left + whole / 2);
+    const { data } = pixels.getImageData(x, Math.round(top) + below, 1, 1);
+    return `rgb(${data.slice(0, 3).join(" ")})`;
+  };
+  const color = at(end - 1);
+  const beside = [at(end - width - 2), at(end + 1)];
+  const contrasts = beside.map((backgroundColor) =>
+    contrastOn([{ backgroundColor, opacity: "1" }], color),
+  );
+  return { color, contrast: Math.min(...contrasts) };
+}
+
+/** Whether a color is a gray, or as near to one as the app's own grays. */
+export function isNeutral(color: string): boolean {
+  const parts = colorOf(color).split(" ").map(Number);
+  return Math.max(...parts) - Math.min(...parts) < 16;
 }
 
 function luminance(color: ArrayLike<number>): number {

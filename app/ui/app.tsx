@@ -13,6 +13,7 @@ import { ChosenModel, type KnownBuilds, useBuilds } from "./build.tsx";
 import { TextCommandButton, WindowCommands } from "./command-button.tsx";
 import { mainCommands, type Reader } from "./commands.ts";
 import { type Jumps, useJumps } from "./jumps.ts";
+import { useLastInput } from "./last-input.ts";
 import { useLinks } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Actions, NameSearch, usePicked } from "./name-search.tsx";
@@ -36,6 +37,7 @@ export function App({ host }: { host: Host }) {
   const { workspace, files, links, builds, sidebar, busy, trust } = app;
   useRestoreLostFocusAfter(busy, ...sidebar.besidePage);
   useCommands(host, "main", app.commands);
+  useLastInput();
 
   return (
     <WindowCommands value={app.commands}>
