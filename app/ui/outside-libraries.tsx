@@ -1,7 +1,7 @@
 import { FolderSymlink } from "lucide-react";
 import { Fragment, type RefObject, useLayoutEffect, useRef } from "react";
 import type { Library, Params, Reply, Repository } from "../host/contract.ts";
-import { visibleText } from "../host/visible-text.ts";
+import { visiblePath, visibleText } from "../host/visible-text.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { type OutsideLibrary, outsideLibraries } from "./state/libraries.ts";
 
@@ -92,7 +92,7 @@ function OutsideEntry(props: {
 
 /** Its folders from left to right, also with names from right to left. */
 function PathInOrder({ path }: { path: string }) {
-  const [first, ...folders] = visibleText(path).split("/");
+  const [first, ...folders] = visiblePath(path).split("/");
   return (
     <>
       {first}

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   chmod,
   mkdir,
@@ -388,6 +389,26 @@ test("a folder's name can't pass for another in what a refusal says", async () =
   expect(await add({ path })).toEqual(
     refusal("not-found", `${work.folder}/a\\u{202E}b`),
   );
+});
+
+const messageOf = async (reply: Promise<unknown>) =>
+  ((await reply) as { error: { message: string } }).error.message;
+
+test("what the disk says of a folder shows its name like the entry", async () => {
+  const path = await lockedAt(join(work.folder, "a\u202Eb\nc "));
+  await installFrom(path);
+  const message = await messageOf(add({ path }));
+  expect(message).toContain(`${work.folder}/a\\u{202E}b\\u{A}c\\u{20}`);
+  expect(message).not.toMatch(/\u202E/);
+});
+
+test("a refusal keeps the ends of its own lines", async () => {
+  const data = join(work.fixture.root, "data/workspaces");
+  await writeFile(join(data, `${randomUUID()}.json`), "{}");
+  await app.store.drop(app.repository);
+  const message = await messageOf(add());
+  expect(message).toContain("the app leaves it as it is:\n");
+  expect(message).not.toContain("\\u{A}");
 });
 
 test("no other path or name than the listed ones adds a folder", async () => {

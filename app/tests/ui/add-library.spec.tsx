@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type {
   HostError,
@@ -133,9 +133,13 @@ test("nothing is outside a workspace that holds the whole disk", async () => {
 });
 
 test("the path shows where it leads, whatever is in it", async () => {
-  const path = `/code/א/ב/a\u202Eb  c/${"long".repeat(60)}/end\n`;
-  await showLibraries([library("re\u200Bport", path)]);
-  const shown = `/code/א/ב/a\\u{202E}b  c/${"long".repeat(60)}/end\\u{A}`;
+  const path = `/code/א/ב/a\u202Eb  c/${"long".repeat(60)}/end `;
+  document.documentElement.dir = "rtl";
+  onTestFinished(() => document.documentElement.removeAttribute("dir"));
+  await showLibraries([
+    { ...library("re\u200Bport", path), version: "1\u202E0" },
+  ]);
+  const shown = `/code/א/ב/a\\u{202E}b \\u{20}c/${"long".repeat(60)}/end\\u{20}`;
   const element = page.getByText("/code/", { exact: false }).last();
   await expect.element(element).toBeVisible();
   const whole = document.querySelector(".outside-library .folder-path");
@@ -143,6 +147,9 @@ test("the path shows where it leads, whatever is in it", async () => {
   await expect
     .element(button("Add to the workspace: re\\u{200B}port"))
     .toBeVisible();
+  await expect
+    .element(entries)
+    .toMatchTextContent("re\\u{200B}port 1\\u{202E}0 comes from");
   const parts = [...(whole as Element).querySelectorAll("bdi")].map((part) =>
     part.getBoundingClientRect(),
   );
@@ -166,6 +173,21 @@ test("a refused folder says why, and the libraries are listed again", async () =
   await expect.element(add).toHaveFocus();
   await add.click();
   await expect.poll(listings).toBe(3);
+});
+
+test("a folder that was refused and is added elsewhere leads nowhere", async () => {
+  const { listings, tellAdded } = await showLibraries([report], {
+    "workspace.addLibrary": () => ({ ok: false, error: refused }),
+  });
+  await add.click();
+  await expect.poll(listings).toBe(2);
+  await expect.element(add).toHaveFocus();
+  tellAdded();
+  await expect.element(entries).not.toBeInTheDocument();
+  await expect.element(section).toHaveFocus();
+  await expect
+    .element(button("report"))
+    .toHaveAttribute("aria-expanded", "false");
 });
 
 test("a second press while the first is under way asks nothing", async () => {

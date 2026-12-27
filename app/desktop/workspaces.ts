@@ -9,7 +9,6 @@ import type {
   Result,
   Workspace,
 } from "../host/contract.ts";
-import { visibleText } from "../host/visible-text.ts";
 import { isInside } from "./access.ts";
 import { errorCode, Failure, folderFailure } from "./failure.ts";
 import { absolutePath } from "./files/absolute-path.ts";
@@ -171,7 +170,7 @@ export class WorkspaceStore {
     if (canonical !== path) {
       throw new Failure({
         category: "validation",
-        message: `${visibleText(path)} leads to ${visibleText(canonical)} now, so the app adds nothing. List the libraries again to see where the library comes from.`,
+        message: `${path} leads to ${canonical} now, so the app adds nothing. List the libraries again to see where the library comes from.`,
       });
     }
     const before = await this.#afterLastChange(() => this.#holding(repository));
@@ -448,7 +447,7 @@ function refuseInside(
   if (holding === undefined) return;
   throw new Failure({
     category: "validation",
-    message: `${visibleText(path)} is in the workspace already, in ${visibleText(holding.path)}. Open it from there.`,
+    message: `${path} is in the workspace already, in ${holding.path}. Open it from there.`,
   });
 }
 

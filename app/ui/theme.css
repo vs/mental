@@ -1090,10 +1090,6 @@ h1 {
   font: 400 11.5px / 1.45 var(--code-font);
 }
 
-.outside-library .folder-path {
-  white-space: pre-wrap;
-}
-
 .folder-button {
   color: var(--text);
 }
