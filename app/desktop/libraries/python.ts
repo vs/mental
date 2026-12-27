@@ -33,7 +33,7 @@ import {
   unlessMissing,
 } from "./reading.ts";
 
-/** Gives the folder that a library was installed from, if it was from one. */
+/** Gives the folder that a library was installed from, `null` for none. */
 const directUrl = jsonText
   .pipe(
     z.object({
@@ -43,7 +43,7 @@ const directUrl = jsonText
     }),
   )
   .transform(({ url, dir_info, subdirectory }, context) => {
-    if (!dir_info) return undefined;
+    if (!dir_info) return { localPath: null, isInPlace: false };
     try {
       const localPath = resolve(fileURLToPath(url), subdirectory);
       return { localPath, isInPlace: dir_info.editable };
@@ -52,7 +52,7 @@ const directUrl = jsonText
       return z.NEVER;
     }
   })
-  .pipe(z.object({ localPath: filePath, isInPlace: z.boolean() }).optional());
+  .pipe(z.object({ localPath: filePath.nullable(), isInPlace: z.boolean() }));
 
 /** Folders in the standard library's that hold compiled files or packages. */
 const NOT_STANDARD = ["__pycache__", "site-packages"];
@@ -67,7 +67,8 @@ const INFO = ".dist-info";
 const LONGEST_NAMES = 200;
 
 interface InstalledFrom {
-  localPath: string | undefined;
+  /** `null` if it is from no folder, `undefined` if nothing readable says. */
+  localPath: string | null | undefined;
   /** Whether its modules are in that folder, rather than copied from it. */
   isInPlace: boolean;
   /** The `direct_url.json` that can't be read. */
@@ -142,7 +143,7 @@ export async function pythonPackages({
     ...used,
     ...packages.flatMap(({ needs }) => needs).map(normalized),
   ]);
-  const folders = new Map(localPaths);
+  const folders = new Map<string, string | null>(localPaths);
   const problems: Problem[] = [];
   for (const info of installed) {
     const name = nameOf(info);
@@ -350,7 +351,6 @@ export async function pythonCopy(
   };
 }
 
-/** What the installer says goes before what the project's files say. */
 async function localPathOf(
   info: string,
   localPaths: PythonProject["localPaths"],
@@ -358,11 +358,18 @@ async function localPathOf(
 ): Promise<string | null> {
   const { localPath } = await installedFrom(info, reader);
   const name = normalized(nameIn(basename(info)));
-  return standingOrNull(localPath ?? localPaths.get(name));
+  return standingOrNull(folderOf(name, localPath, localPaths));
 }
 
-const standingOrNull = async (path: string | undefined) =>
-  path === undefined ? null : standing(path);
+/** What the installer says goes before what the project's files say. */
+const folderOf = (
+  name: string,
+  recorded: InstalledFrom["localPath"],
+  localPaths: PythonProject["localPaths"],
+) => (recorded === undefined ? localPaths.get(name) : recorded);
+
+const standingOrNull = async (path: string | null | undefined) =>
+  typeof path === "string" ? standing(path) : null;
 
 /**
  * The first of these files that an installed package has which is the wanted
@@ -407,7 +414,7 @@ async function listed(
   const byKey = new Map<string, Library>();
   for (const { name, version, files, localPath } of installed) {
     const known = normalized(name);
-    const local = await standingOrNull(localPath ?? localPaths.get(known));
+    const local = await standingOrNull(folderOf(known, localPath, localPaths));
     if (local === folder) continue;
     byKey.set(`${known} ${version}`, {
       name,
@@ -472,7 +479,7 @@ export async function foldersInPlace(
   );
   const whole = await canonicalFolders(
     installed.flatMap(({ localPath, isInPlace }) =>
-      localPath !== undefined && isInPlace ? [localPath] : [],
+      typeof localPath === "string" && isInPlace ? [localPath] : [],
     ),
   );
   const unnamed = whole.filter(

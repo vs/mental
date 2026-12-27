@@ -1522,18 +1522,22 @@ describe("an installed copy's module", () => {
   );
 });
 
-/** Has the installer say which folder it copied `shared` from. */
-async function installedFrom(folder: string): Promise<void> {
-  await writeFile(
+/** Has the installer say where `svc-copy` has `shared` from. */
+const recorded = (record: object) =>
+  writeFile(
     join(fixture.svcCopy, PACKAGES, "shared-1.0.0.dist-info/direct_url.json"),
-    JSON.stringify({ url: pathToFileURL(folder).href, dir_info: {} }),
+    JSON.stringify(record),
   );
-}
+
+/** Has the installer say which folder it copied `shared` from. */
+const installedFrom = (folder: string) =>
+  recorded({ url: pathToFileURL(folder).href, dir_info: {} });
 
 /** What a jump opens, and the copy that it came through. */
 async function opened(app: App) {
   const reply = await app.jump(fixture.svcCopy, "main.py", "Client()");
   assert(reply.ok);
+  expect(reply.value).toMatchObject([{ problem: null }]);
   return reply.value.map(({ place, installedCopy }) => [
     place.repository,
     place.path,
@@ -1588,6 +1592,33 @@ test("the repository of an installed copy is the one the lock file has by path i
     [app.idOf(shared), "src/shared/client.py", copyIn(svcCopy)],
   ]);
 });
+
+test.each([
+  [
+    "a clone",
+    {
+      url: "https://example.com/shared",
+      vcs_info: { vcs: "git", commit_id: "1" },
+    },
+  ],
+  ["an archive", { url: "file:///shared.whl", archive_info: {} }],
+])(
+  "the repository of an installed copy is none if the installer names %s, whatever the lock file has",
+  async (_, record) => {
+    const { shared, svcCopy } = fixture;
+    await recorded(record);
+    const app = await openApp([shared, svcCopy]);
+    expect(
+      await app.ask("links.list", { workspace: app.workspace }),
+    ).toMatchObject({ value: { found: [] } });
+    expect(await opened(app)).toEqual([
+      [app.idOf(svcCopy), copyIn(svcCopy), undefined],
+    ]);
+    expect(
+      await usages(app, shared, "src/shared/client.py", "Client:"),
+    ).toMatchObject({ searching: ["shared"], skipped: [{ name: "svc-copy" }] });
+  },
+);
 
 test("the repository of an installed copy is found in the folder it was located in, before the links are", async () => {
   const { root, shared, svcCopy } = fixture;
