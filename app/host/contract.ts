@@ -333,6 +333,18 @@ export const requests = {
     result: repository.nullable(),
   },
   /**
+   * Adds the folder that a repository uses a library from to its workspace.
+   * `path` is the folder the user was shown: the answer counts for no other one.
+   */
+  "workspace.addLibrary": {
+    params: z.strictObject({
+      repository: z.uuid(),
+      library: z.string(),
+      path: z.string(),
+    }),
+    result: repository,
+  },
+  /**
    * The user allows the app to run Cargo and rust-analyzer there. `path` is the
    * folder they were shown: the answer counts for no other one.
    */

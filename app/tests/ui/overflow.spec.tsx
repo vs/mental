@@ -219,7 +219,7 @@ const full: Partial<LiveAnswers> = {
         standard: false,
         root: "/code/shared/.venv",
         files: [`${LONG}/__init__.py`],
-        localPath: null,
+        localPath: at < 5 ? `/${FOLDERS}${LONG}-${at}` : null,
       })),
       problems: [{ ...whyNot, asksTrust: true, cargoMessage: SENTENCE }],
     },
@@ -383,6 +383,7 @@ describe("only what is cut off can be swiped sideways", () => {
       .click();
     const libraries = page.getByRole("tree", { name: "Libraries of shared" });
     await expect.element(libraries).toBeInTheDocument();
+    expect(document.querySelectorAll(".outside-library")).toHaveLength(5);
     await expect.element(tab("client.py")).toHaveAttribute("aria-selected");
     await fill(host);
     expect(movableBut("cm-scroller")).toEqual([]);

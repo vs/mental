@@ -766,6 +766,7 @@ const ofMain = [
   "servers.restart",
   "usages.cancel",
   "usages.find",
+  "workspace.addLibrary",
   "workspace.manage",
   "workspace.switch",
   "workspace.trust",

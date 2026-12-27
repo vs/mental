@@ -55,6 +55,7 @@ export function App({ host }: { host: Host }) {
               links={links}
               builds={builds}
               onTrust={trust}
+              onAddLibrary={(asked) => app.ask("workspace.addLibrary", asked)}
             >
               <Switcher workspaces={app.found} shown={workspace} />
             </Sidebar>

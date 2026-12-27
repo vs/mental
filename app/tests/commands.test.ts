@@ -386,6 +386,8 @@ const PARTS: Record<string, string[]> = {
     "() => restart(problem, failed)",
     "onAgain",
   ],
+  // A folder is added only where the user sees its whole path.
+  "outside-libraries.tsx": ["props.onAdd"],
   "picker.tsx": [
     "picking.press",
     '({ target }) => { const row = (target as Element).closest<HTMLElement>("[data-row]"); picking.choose(items[Number(row?.dataset.row)]); }',

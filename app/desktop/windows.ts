@@ -40,6 +40,7 @@ const pages: Record<
       "workspace.switch",
       "workspace.manage",
       "workspace.trust",
+      "workspace.addLibrary",
       "files.list",
       "files.read",
       "navigation.declaration",

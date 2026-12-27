@@ -92,6 +92,10 @@ export const recorded: Answers = {
     ok: true,
     value: { ...missingSvcLive, languages: ["python"], state: "present" },
   }),
+  "workspace.addLibrary": ({ path }) => ({
+    ok: true,
+    value: { ...missingSvcLive, name: "beside", path, state: "present" },
+  }),
   "workspace.trust": () => ({ ok: true, value: { ...shared, trusted: true } }),
   "files.list": () => ({
     ok: true,

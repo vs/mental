@@ -4,6 +4,7 @@ import type { Libraries, Repository } from "../host/contract.ts";
 import type { Answer } from "./answers.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
+import { type AddLibrary, OutsideLibraries } from "./outside-libraries.tsx";
 import { Problem } from "./problem.tsx";
 import {
   type LibraryFiles,
@@ -17,7 +18,10 @@ import { FileTree } from "./tree.tsx";
 export function RepositoryLibraries(props: {
   files: OpenFiles;
   repository: Repository;
+  repositories: Repository[];
   onTrust: (repository: Repository) => void;
+  onAddLibrary: AddLibrary;
+  onLead: (to: Repository) => void;
 }) {
   const { files, repository, onTrust } = props;
   const { libraries } = files;
@@ -57,6 +61,12 @@ export function RepositoryLibraries(props: {
         name={name}
         onList={() => libraries.list(id)}
         onTrust={() => onTrust(repository)}
+      />
+      <OutsideLibraries
+        {...props}
+        found={found ?? []}
+        onRefused={() => libraries.list(id)}
+        focusAfterwards={toggle}
       />
       {shown.paths.length > 0 && (
         <FileTree

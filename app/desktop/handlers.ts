@@ -11,6 +11,7 @@ import type {
   RequestName,
 } from "../host/contract.ts";
 import { shownName } from "../host/raw-name.ts";
+import { addLibrary } from "./add-library.ts";
 import { Builds } from "./builds/build.ts";
 import { ModelMarks } from "./builds/marks.ts";
 import { BuildRecords } from "./builds/record.ts";
@@ -411,10 +412,7 @@ function workspaceHandlers(
     "workspace.open": ({ workspace }) =>
       change(async (signal) => {
         await opening(store.open(workspace));
-        if (signal.aborted) return;
-        await windows.show("main");
-        const hasReplaced = !signal.aborted && windows.isOpen("main");
-        if (hasReplaced) windows.close("manage");
+        await replaceManage(windows, signal);
       }),
     "workspace.switch": ({ workspace }) =>
       change(() => opening(store.open(workspace))),
@@ -436,9 +434,22 @@ function workspaceHandlers(
           await running.builds.carryRecord(repository, before, path);
         }),
       ),
+    "workspace.addLibrary": (asked) =>
+      change((signal) => changedBy(addLibrary(store, asked, signal))),
     "workspace.trust": ({ repository, path }) =>
       change(() => changedBy(store.trust(repository, path))),
   };
+}
+
+/** Shows the main window, and closes Manage Workspaces once it is there. */
+async function replaceManage(
+  windows: Windows,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) return;
+  await windows.show("main");
+  const hasReplaced = !signal.aborted && windows.isOpen("main");
+  if (hasReplaced) windows.close("manage");
 }
 
 /** A server starts between two changes, so that a removal ends it. */

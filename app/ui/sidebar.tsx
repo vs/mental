@@ -11,6 +11,7 @@ import {
 } from "./links.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
+import type { AddLibrary } from "./outside-libraries.tsx";
 import { Problem } from "./problem.tsx";
 import { FileTree } from "./tree.tsx";
 
@@ -19,6 +20,7 @@ interface RepositoryActions {
   links: WorkspaceLinks;
   builds: KnownBuilds;
   onTrust: (repository: Repository) => void;
+  onAddLibrary: AddLibrary;
 }
 
 interface SidebarProps extends RepositoryActions {

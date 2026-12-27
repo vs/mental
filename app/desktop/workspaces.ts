@@ -9,6 +9,8 @@ import type {
   Result,
   Workspace,
 } from "../host/contract.ts";
+import { visibleText } from "../host/visible-text.ts";
+import { isInside } from "./access.ts";
 import { errorCode, Failure, folderFailure } from "./failure.ts";
 import { absolutePath } from "./files/absolute-path.ts";
 import { writeAtomically } from "./files/atomic.ts";
@@ -153,10 +155,39 @@ export class WorkspaceStore {
   async add(workspace: string, folder: string): Promise<Repository> {
     await this.#afterLastChange(() => this.#stored(workspace));
     const path = await this.#folders.canonical(folder);
-    const added = { id: randomUUID(), path, trusted: false };
-    await this.#afterLastChange(async () => {
+    return this.#addFolder(path, async () => {
       const stored = await this.#stored(workspace);
       refuseAdded(path, stored.folders);
+      return stored;
+    });
+  }
+
+  /**
+   * Adds the folder that the user was shown, and no other one, beside the
+   * repository that uses it.
+   */
+  async addShown(repository: string, path: string): Promise<Repository> {
+    const canonical = await this.#folders.canonical(path);
+    if (canonical !== path) {
+      throw new Failure({
+        category: "validation",
+        message: `${visibleText(path)} leads to ${visibleText(canonical)} now, so the app adds nothing. List the libraries again to see where the library comes from.`,
+      });
+    }
+    return this.#addFolder(path, async () => {
+      const { workspace } = await this.#holding(repository);
+      refuseInside(path, workspace.folders);
+      return workspace;
+    });
+  }
+
+  async #addFolder(
+    path: string,
+    readWorkspace: () => Promise<StoredWorkspace>,
+  ): Promise<Repository> {
+    const added = { id: randomUUID(), path, trusted: false };
+    await this.#afterLastChange(async () => {
+      const stored = await readWorkspace();
       await this.#write({ ...stored, folders: [...stored.folders, added] });
     });
     return (await this.#folders.describeAnyway(added)).repository;
@@ -399,6 +430,15 @@ function refuseAdded(path: string, folders: StoredFolder[]): void {
       message: `${path} was already added to this workspace. Pick another folder.`,
     });
   }
+}
+
+function refuseInside(path: string, folders: StoredFolder[]): void {
+  const around = folders.find((each) => isInside(each.path, path));
+  if (around === undefined) return;
+  throw new Failure({
+    category: "validation",
+    message: `${visibleText(path)} is in the workspace already, in ${visibleText(around.path)}. Open it from there.`,
+  });
 }
 
 /** The name of a file that can't be read isn't known, so it stops nothing. */

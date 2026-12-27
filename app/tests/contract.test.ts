@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   afterEach,
   beforeEach,
@@ -19,6 +21,7 @@ import {
   requests,
 } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
+import { git } from "./support/git.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { recorded, recordedHost } from "./support/recorded-host.ts";
 import { standInMentalc } from "./support/stand-in-mentalc.ts";
@@ -27,11 +30,25 @@ import { standInWindows } from "./support/stand-in-windows.ts";
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 let fixture: Fixture;
+/** The folder of a library that the environment of `shared` has. */
+let beside: string;
 
 beforeEach(async () => {
   fixture = await makeFixture();
   onTestFinished(() => fixture.remove());
   vi.stubEnv("SHELL", "/usr/bin/false");
+  beside = join(fixture.root, "beside");
+  await mkdir(beside);
+  git(beside, ["init", "--quiet"]);
+  const environment = join(fixture.shared, ".venv");
+  await cp(join(fixture.svcLive, ".venv"), environment, { recursive: true });
+  await writeFile(
+    join(
+      environment,
+      "lib/python3.13/site-packages/shared-1.0.0.dist-info/direct_url.json",
+    ),
+    JSON.stringify({ url: pathToFileURL(beside).href, dir_info: {} }),
+  );
 });
 
 afterEach(() => {
@@ -104,6 +121,8 @@ test("both hosts keep the contract", async () => {
     await ask("names.cancel", { search });
     await ask("libraries.list", { repository });
     await ask("links.list", { workspace: workspace.id });
+    const library = { library: "shared", path: beside };
+    await ask("workspace.addLibrary", { repository, ...library });
     await ask("workspace.trust", { repository, path: String(located?.path) });
     const server = { repository, language: "python" } as const;
     await ask("servers.keep", { servers: [server] });

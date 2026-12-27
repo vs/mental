@@ -1,4 +1,4 @@
-import type { Library } from "../../host/contract.ts";
+import type { Library, Repository } from "../../host/contract.ts";
 
 const INDIRECT = "Indirect";
 const STANDARD = "Standard library";
@@ -39,6 +39,26 @@ function folderOf({ name, version, direct, standard }: Library): string {
   const own = `${name} ${version}`;
   if (direct) return own;
   return `${standard ? STANDARD : INDIRECT}/${own}`;
+}
+
+export type OutsideLibrary = Library & { localPath: string };
+
+/** The libraries used from a folder that no repository holds, one a folder. */
+export function outsideLibraries(
+  found: Library[],
+  repositories: Repository[],
+): OutsideLibrary[] {
+  const roots = repositories.map(({ path }) => path.replace(/\/?$/, "/"));
+  const isOutside = (library: Library): library is OutsideLibrary => {
+    const { localPath } = library;
+    if (localPath === null) return false;
+    return !roots.some((root) => `${localPath}/`.startsWith(root));
+  };
+  const outside = found.filter(isOutside);
+  return outside.filter(
+    ({ localPath }, at) =>
+      outside.findIndex((each) => each.localPath === localPath) === at,
+  );
 }
 
 /** Whether a changed path in a repository can change whether it has libraries. */
