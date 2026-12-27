@@ -343,6 +343,20 @@ test("the menu has the commands of the window with the focus, or the newest", as
   expect(titlesInMenu()).toEqual([]);
 });
 
+test("the key that closes a tab closes only a window that has none", async () => {
+  const closing = () =>
+    electron.parts.Menu.setApplicationMenu.mock.lastCall?.[0]
+      ?.flatMap(({ submenu }) => (submenu ?? []) as MenuItem[])
+      .filter(({ accelerator }) => accelerator === "CmdOrCtrl+W")
+      .map(({ role }) => role);
+  const windows = await start();
+  expect(closing(), "before the page says its commands").toEqual([]);
+  await windows.show("manage");
+  expect(closing()).toEqual(["close"]);
+  windows.close("manage");
+  expect(closing()).toEqual([]);
+});
+
 test("a menu item runs its command in the window it is of", async () => {
   const windows = await start();
   windows.setCommands("main", commandNamed("Find"));

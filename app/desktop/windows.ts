@@ -159,6 +159,7 @@ export class AppWindows implements Windows {
     const [page] = open.find(([, window]) => window.isFocused()) ??
       open.at(-1) ?? ["main" as const];
     const template = menuTemplate({
+      page,
       commands: this.#commands.get(page) ?? [],
       isPackaged: app.isPackaged,
       onRun: (id) => this.send("command.run", { page, id }),

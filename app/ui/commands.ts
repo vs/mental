@@ -50,6 +50,8 @@ export interface MainState {
   onTrust(repository: Repository): void;
   onPick(what: Picked): void;
   onToggleSidebar(): void;
+  /** None while no tab is open. */
+  onCloseTab: (() => void) | undefined;
   history: {
     canGoBack: boolean;
     canGoForward: boolean;
@@ -90,6 +92,13 @@ export function mainCommands(state: MainState): Command[] {
     ...pickerCommands(state.onPick),
     ...readerCommands(state),
     ...historyCommands(state.history),
+    {
+      id: "tab.close",
+      title: "Close tab",
+      keys: "CmdOrCtrl+W",
+      isEnabled: state.onCloseTab !== undefined,
+      run: () => state.onCloseTab?.(),
+    },
     ...repositories.flatMap((each) => buildCommands(state.builds, each)),
     {
       id: "problems.toggle",

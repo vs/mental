@@ -82,6 +82,56 @@ test("closing a tab moves the focus to the one shown, or the sidebar", async () 
   await expect.element(page.getByText("No file is open")).toBeVisible();
 });
 
+const CLOSE = "{ControlOrMeta>}w{/ControlOrMeta}";
+const source = (name: string) =>
+  page.getByRole("textbox", { name: `Source of ${name}` });
+
+test("the key closes the tab shown, and the next source takes the focus", async () => {
+  await showFiles(disk);
+  await openLasting("a.py", "b.py", "c.py");
+  await source("c.py").click();
+  await userEvent.keyboard(CLOSE);
+  await expect.element(source("b.py")).toHaveFocus();
+  expect(names()).toEqual(["a.py", "b.py"]);
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  await expect
+    .element(page.getByRole("textbox", { name: "Find" }))
+    .toHaveFocus();
+  await userEvent.keyboard(CLOSE);
+  await expect.element(source("a.py")).toHaveFocus();
+  await userEvent.keyboard(CLOSE);
+  await expect
+    .element(page.getByRole("list", { name: "Repositories" }))
+    .toHaveFocus();
+  await expect.element(page.getByText("No file is open")).toBeVisible();
+  await userEvent.keyboard(CLOSE);
+  await expect.element(row("a.py")).toBeVisible();
+});
+
+test("a held key closes one tab, and the focus stays in the sidebar", async () => {
+  await showFiles(disk);
+  await openLasting("a.py", "b.py", "c.py");
+  await expect.element(page.getByRole("tree")).toHaveFocus();
+  await userEvent.keyboard("{ControlOrMeta>}{w>3/}{/ControlOrMeta}");
+  await expect.poll(names).toEqual(["a.py", "b.py"]);
+  await expect.element(page.getByRole("tree")).toHaveFocus();
+});
+
+test("while a picker is open, the key closes no tab, but its command does", async () => {
+  await showFiles(disk);
+  await openLasting("a.py", "b.py");
+  await source("b.py").click();
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}p{/Shift}{/ControlOrMeta}");
+  await expect.element(page.getByRole("combobox")).toHaveFocus();
+  await userEvent.keyboard(`${CLOSE}close tab`);
+  const found = page.getByRole("option", { name: /^Close tab/ });
+  await expect.element(found).toHaveAttribute("aria-selected", "true");
+  expect(names()).toEqual(["a.py", "b.py"]);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(source("a.py")).toHaveFocus();
+  expect(names()).toEqual(["a.py"]);
+});
+
 test("tabs of the same name say where their files are", async () => {
   await showFiles({ "a/b/c.py": "", "d/c.py": "", "c.py": "", "e.py": "" });
   await row("a/b").click();

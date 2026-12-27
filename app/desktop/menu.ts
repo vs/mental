@@ -1,18 +1,30 @@
 import type { MenuItemConstructorOptions } from "electron";
-import type { MenuCommand } from "../host/contract.ts";
+import type { MenuCommand, PageName } from "../host/contract.ts";
 
 /**
  * The application menu, with the commands of the window in front. Their keys are
  * only shown here: the page presses them, so none runs its command twice.
  */
 export function menuTemplate(menu: {
+  page: PageName;
   commands: MenuCommand[];
   isPackaged: boolean;
   onRun: (id: string) => void;
 }): MenuItemConstructorOptions[] {
+  const isMac = process.platform === "darwin";
   return [
-    ...(process.platform === "darwin" ? [{ role: "appMenu" } as const] : []),
-    { role: "fileMenu" },
+    ...(isMac ? [{ role: "appMenu" } as const] : []),
+    {
+      role: "fileMenu",
+      submenu: [
+        ...CLOSING_KEYS[menu.page].map((accelerator, at) => ({
+          role: "close" as const,
+          accelerator,
+          visible: at === 0,
+        })),
+        ...(isMac ? [] : [{ role: "quit" } as const]),
+      ],
+    },
     { role: "editMenu" },
     {
       label: "Commands",
@@ -36,9 +48,19 @@ export function menuTemplate(menu: {
         { role: "togglefullscreen" },
       ],
     },
-    { role: "windowMenu" },
+    {
+      role: "windowMenu",
+      // Electron's own closes the window with Ctrl-W there.
+      ...(!isMac && { submenu: [{ role: "minimize" }, { role: "zoom" }] }),
+    },
   ];
 }
+
+/** The menu shows the first. In the main window, Cmd-W closes a tab. */
+const CLOSING_KEYS = {
+  main: ["CmdOrCtrl+Shift+W"],
+  manage: ["CmdOrCtrl+W", "CmdOrCtrl+Shift+W"],
+};
 
 const developerItems: MenuItemConstructorOptions[] = [
   { role: "reload" },

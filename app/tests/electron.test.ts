@@ -471,6 +471,92 @@ function shown({ app, BrowserWindow }: typeof Electron) {
   };
 }
 
+test("F27 closes a tab, not the window", async () => {
+  const { app, page } = await launchWithShared();
+  for (const name of ["pyproject.toml", "uv.lock"]) {
+    await page.getByRole("treeitem", { name }).dblclick();
+  }
+  const tabs = page.getByRole("tab");
+  await tabs.nth(1).waitFor();
+  await app.evaluate(letMenuCloseUnfocusedWindow);
+
+  await pressInApp(page, "W");
+  await expect.poll(() => tabs.count(), SYSTEM_WAIT).toBe(1);
+  await pressInApp(page, "W");
+  await page.getByText("No file is open").waitFor();
+  await pressInApp(page, "W");
+  await pressInApp(page, "P");
+  await page.getByRole("dialog", { name: "Search files" }).waitFor();
+  await pressInApp(page, "W");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Workspace: Services" }).click();
+
+  const opened = app.waitForEvent("window");
+  await page.getByRole("menuitem", { name: "Manage workspaces…" }).click();
+  const manage = await opened;
+  await manage.getByRole("button", { name: "Rename", exact: true }).waitFor();
+  const closed = manage.waitForEvent("close");
+  await pressInApp(manage, "W");
+  await closed;
+  expect(app.windows()).toEqual([page]);
+
+  const ended = app.waitForEvent("close");
+  await pressInApp(page, "W", { withShift: true });
+  await ended;
+});
+
+/**
+ * Presses a key with Cmd, or Ctrl on Linux, as the system gives it to the app:
+ * the page has it first, and what the page leaves goes to the menu. The menu of
+ * macOS takes a key made this way for the first item with its letter, whether
+ * or not the item has Shift.
+ */
+async function pressInApp(
+  page: Page,
+  key: "P" | "W",
+  { withShift = false } = {},
+) {
+  const text = key.toLowerCase();
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    key: withShift ? key : text,
+    text,
+    unmodifiedText: text,
+    code: `Key${key}`,
+    windowsVirtualKeyCode: key.charCodeAt(0),
+    nativeVirtualKeyCode: { P: 35, W: 13 }[key],
+    modifiers: (process.platform === "darwin" ? 4 : 2) + (withShift ? 8 : 0),
+  });
+}
+
+/**
+ * An item that closes the window in front finds none in an app that shows no
+ * window. The menus that the app sets get one that closes the newest window.
+ */
+function letMenuCloseUnfocusedWindow({ BrowserWindow, Menu }: typeof Electron) {
+  const closeNewest = () =>
+    BrowserWindow.getAllWindows()
+      .sort((one, other) => one.id - other.id)
+      .at(-1)
+      ?.close();
+  const copyOf = (menu: Electron.Menu): Electron.MenuItemConstructorOptions[] =>
+    menu.items.map(({ role, submenu, ...item }) => ({
+      type: item.type,
+      label: item.label,
+      visible: item.visible,
+      enabled: item.enabled,
+      accelerator: item.accelerator as string,
+      click:
+        String(role) === "close" ? closeNewest : (item.click as () => void),
+      ...(submenu && { submenu: copyOf(submenu) }),
+    }));
+  const set = Menu.setApplicationMenu;
+  Menu.setApplicationMenu = (menu) =>
+    set(menu && Menu.buildFromTemplate(copyOf(menu)));
+  Menu.setApplicationMenu(Menu.getApplicationMenu());
+}
+
 test("a second copy on the same data ends, and the first stays", async () => {
   const fixture = await makeFixture();
   onTestFinished(() => fixture.remove());

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type { Host, Place, Repository, Workspace } from "../host/contract.ts";
 import { ChosenModel, type KnownBuilds, useBuilds } from "./build.tsx";
 import { TextCommandButton, WindowCommands } from "./command-button.tsx";
@@ -15,7 +16,7 @@ import { mainCommands, type Reader } from "./commands.ts";
 import { type Jumps, useJumps } from "./jumps.ts";
 import { useLastInput } from "./last-input.ts";
 import { useLinks } from "./links.tsx";
-import { useRestoreLostFocusAfter } from "./lost-focus.ts";
+import { restoreLostFocus, useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Actions, NameSearch, usePicked } from "./name-search.tsx";
 import { type OpenFiles, useOpenFiles } from "./open-files.ts";
 import { Palette } from "./palette.tsx";
@@ -88,7 +89,7 @@ function useApp(host: Host) {
   const jumps = useJumps(host, files, workspace);
   const usages = useUsages(host, workspace);
   const [reader, setReader] = useState<Reader | null>(null);
-  const main = useRef<HTMLElement>(null);
+  const page = usePageParts();
   const trust = ({ id, path }: Repository) =>
     ask("workspace.trust", { repository: id, path });
 
@@ -102,7 +103,8 @@ function useApp(host: Host) {
     onTrust: trust,
     onPick: picked.toggle,
     onToggleSidebar: sidebar.toggle,
-    history: historyOf(files, jumps, main),
+    onCloseTab: closingOf(files, page, sidebar),
+    history: historyOf(files, jumps, page),
     reader,
     installedCopy: selected && files.spotOf(selected).installedCopy,
     onGoTo: (place) => jumps.goTo({ place }),
@@ -123,8 +125,18 @@ function useApp(host: Host) {
     jumps,
     usages,
     setReader,
-    main,
+    page,
     trust,
+  };
+}
+
+type PageParts = ReturnType<typeof usePageParts>;
+
+/** What takes the focus in the page: the open file's text, or all of it. */
+function usePageParts() {
+  return {
+    source: useRef<HTMLElement>(null),
+    main: useRef<HTMLElement>(null),
   };
 }
 
@@ -144,7 +156,7 @@ function useToldApart<T extends { found: Workspace[] }>(known: T): T {
 function historyOf(
   { canGoBack, canGoForward, selected }: OpenFiles,
   jumps: Jumps,
-  main: RefObject<HTMLElement | null>,
+  { main }: PageParts,
 ) {
   /** With no tab open, the source takes the focus from what is around it. */
   const visiting = (visit: () => void) => () => {
@@ -156,6 +168,20 @@ function historyOf(
     canGoForward,
     goBack: visiting(jumps.goBack),
     goForward: visiting(jumps.goForward),
+  };
+}
+
+/** Closes the open tab, if any. The focus moves only if the tab had it. */
+function closingOf(
+  { tabs, selected, close }: OpenFiles,
+  { source, main }: PageParts,
+  { besidePage }: ReturnType<typeof useSidebar>,
+) {
+  if (!selected) return undefined;
+  return () => {
+    flushSync(() => close(selected));
+    const isLast = tabs.tabs.length === 1;
+    restoreLostFocus(...(isLast ? besidePage : [source, main]));
   };
 }
 
@@ -222,8 +248,8 @@ type MainWindow = ReturnType<typeof useApp>;
 
 /** What is open, and at its side what was asked about it. */
 function Page(app: MainWindow) {
-  const { workspace, files, servers, builds, jumps, main } = app;
-  const source = useRef<HTMLElement>(null);
+  const { workspace, files, servers, builds, jumps } = app;
+  const { main, source } = app.page;
   const focusAfterwards = [source, main];
 
   function open(spot: Spot) {

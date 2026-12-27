@@ -68,6 +68,7 @@ function mainWindow(changes: Partial<MainState> = {}) {
     onTrust: ({ name }) => did.push(["trust", name]),
     onPick: doing("pick"),
     onToggleSidebar: doing("sidebar"),
+    onCloseTab: doing("close tab"),
     history: {
       canGoBack: true,
       canGoForward: true,
@@ -163,7 +164,7 @@ test.each(Object.entries(windows))(
 
 /** macOS's own, and those the source has: to search on, and to select. */
 const TAKEN = [
-  ..."QWHM,`".split("").map((key) => `CmdOrCtrl+${key}`),
+  ..."QHM,`".split("").map((key) => `CmdOrCtrl+${key}`),
   ...["A", "C", "D", "G"].map((key) => `CmdOrCtrl+${key}`),
   "CmdOrCtrl+Shift+G",
   "CmdOrCtrl+Shift+L",
@@ -198,6 +199,7 @@ test("each command of the main window does what its title says", () => {
     ["Open the installed copy", ["go to", place]],
     ["Back", ["back"]],
     ["Forward", ["forward"]],
+    ["Close tab", ["close tab"]],
     ["Build the model of api", ["build", "api"]],
     ["Show how the build of api went", ["show build", "api"]],
     ["Build the model of web", ["build", "web"]],
@@ -241,6 +243,7 @@ test("what can't be done now is disabled, and does nothing", () => {
     reader: null,
     installedCopy: undefined,
     onToggleSidebar: () => {},
+    onCloseTab: undefined,
     history: {
       canGoBack: false,
       canGoForward: false,
@@ -263,6 +266,7 @@ test("what can't be done now is disabled, and does nothing", () => {
     "Open the installed copy",
     "Back",
     "Forward",
+    "Close tab",
     "Show or hide the problems of the model",
     "Show or hide the sidebar",
   ]);
@@ -509,11 +513,16 @@ test("every button's action is a command, or a part of its control", () => {
   expect(Object.fromEntries(found)).toEqual(PARTS);
 });
 
-function menuOn(platform: string, isPackaged: boolean) {
+function menuOn(
+  platform: string,
+  isPackaged: boolean,
+  page: "main" | "manage" = "main",
+) {
   vi.spyOn(process, "platform", "get").mockReturnValue(platform as "darwin");
   onTestFinished(() => void vi.restoreAllMocks());
   const ran: string[] = [];
   const template = menuTemplate({
+    page,
     commands: [
       { id: "a", title: "Search R&D", keys: "CmdOrCtrl+P", isEnabled: true },
       { id: "b", title: "Go", keys: null, isEnabled: false },
@@ -545,6 +554,45 @@ test("the menu shows each command with its shortcut, and runs it", () => {
   search?.click?.({} as never, undefined, {} as never);
   expect(ran).toEqual(["a"]);
 });
+
+const SHIFTED = { role: "close", accelerator: "CmdOrCtrl+Shift+W" };
+const PLAIN = { role: "close", accelerator: "CmdOrCtrl+W" };
+
+test.each([
+  ["darwin", "main", [{ ...SHIFTED, visible: true }]],
+  ["linux", "main", [{ ...SHIFTED, visible: true }, { role: "quit" }]],
+  [
+    "darwin",
+    "manage",
+    [
+      { ...PLAIN, visible: true },
+      { ...SHIFTED, visible: false },
+    ],
+  ],
+  [
+    "linux",
+    "manage",
+    [
+      { ...PLAIN, visible: true },
+      { ...SHIFTED, visible: false },
+      { role: "quit" },
+    ],
+  ],
+] as const)(
+  "on %s, only the keys of the %s window close it",
+  (platform, page, file) => {
+    const { template } = menuOn(platform, true, page);
+    const submenuOf = (role: string) =>
+      template.find((each) => each.role === role)?.submenu;
+    expect(submenuOf("fileMenu")).toEqual(file);
+    // The one that Electron fills in closes a window too, but on macOS.
+    expect(submenuOf("windowMenu")).toEqual(
+      platform === "darwin"
+        ? undefined
+        : [{ role: "minimize" }, { role: "zoom" }],
+    );
+  },
+);
 
 const ZOOM = ["resetZoom", "zoomIn", "zoomOut", "separator"];
 
