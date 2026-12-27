@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import {
   assert,
   beforeAll,
@@ -1005,6 +1005,59 @@ test("symbols are found with what they are declared in", async () => {
     "method Box.unpack shared src/shared/box.py:1:8",
     "constant UNPACKED base src/lib.rs:6:10",
   ]);
+});
+
+test("a declaration leads to itself, an import elsewhere, and a name assigned again to each", async () => {
+  const { shared, svcLive } = fixture;
+  await write(
+    join(svcLive, "own.py"),
+    `from shared.client import Client
+
+class Base:
+    def send(self): ...
+
+class Child(Base):
+    def send(self): return 1
+
+def make(size):
+    return size
+
+once = 1
+again = 1
+again = "2"
+`,
+  );
+  const app = await openApp([shared, svcLive]);
+  const leads = async (text: string, name: string) => {
+    const { column, ...start } = await app.at(svcLive, "own.py", text);
+    const from = { ...start, column: column + text.indexOf(name) };
+    const reply = await app.jumpFrom(from);
+    assert(reply.ok);
+    return reply.value.map(({ place }) =>
+      isDeepStrictEqual(place, from)
+        ? "itself"
+        : `${basename(place.path)}:${place.line + 1}`,
+    );
+  };
+  expect({
+    class: await leads("class Base", "Base"),
+    method: await leads("def send(self): ...", "send"),
+    overriding: await leads("def send(self): return", "send"),
+    parameter: await leads("make(size", "size"),
+    variable: await leads("once", "once"),
+    first: await leads("again = 1", "again"),
+    second: await leads('again = "2"', "again"),
+    imported: await leads("import Client", "Client"),
+  }).toEqual({
+    class: ["itself"],
+    method: ["itself"],
+    overriding: ["itself"],
+    parameter: ["itself"],
+    variable: ["itself"],
+    first: ["itself", "own.py:14"],
+    second: ["own.py:13", "itself"],
+    imported: ["client.py:1"],
+  });
 });
 
 test("F8 shows the signature on hover", async () => {
