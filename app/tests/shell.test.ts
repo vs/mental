@@ -23,6 +23,7 @@ import {
   vi,
 } from "vitest";
 import { Failure } from "../desktop/failure.ts";
+import type * as Quit from "../desktop/quit.ts";
 import { startShell } from "../desktop/shell.ts";
 import { AppWindows } from "../desktop/windows.ts";
 import {
@@ -1068,6 +1069,30 @@ test("a failure that says how to fix it is shown as it is", async () => {
     Promise.reject(new Failure({ category: "unavailable", message })),
   );
   await expectBox(message);
+});
+
+test("a quit and a failed start ask about a stuck save in the app's box", async () => {
+  const quitWithoutDisk = vi.fn<typeof Quit.quitWithoutDisk>();
+  const exitWithoutDisk = vi.fn<typeof Quit.exitWithoutDisk>(async () => {});
+  vi.doMock("../desktop/quit.ts", () => ({ quitWithoutDisk, exitWithoutDisk }));
+  onTestFinished(() => vi.doUnmock("../desktop/quit.ts"));
+  const start = Promise.withResolvers<void>();
+  await runMain(start.promise);
+  start.reject(new Error("no page"));
+  await vi.waitFor(() => expect(exitWithoutDisk).toHaveBeenCalledOnce());
+  const { signal } = new AbortController();
+  for (const ending of [quitWithoutDisk, exitWithoutDisk]) {
+    const path = `/data/${ending === quitWithoutDisk ? "quit" : "exit"}.json`;
+    electron.parts.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 });
+    expect(await ending.mock.calls[0]?.[2]([path], signal)).toBe("quit");
+    expect(electron.parts.dialog.showMessageBox).toHaveBeenLastCalledWith(
+      electron.askers.at(-1),
+      expect.objectContaining({
+        detail: expect.stringContaining(path),
+        signal,
+      }),
+    );
+  }
 });
 
 async function expectBox(shown: string) {
