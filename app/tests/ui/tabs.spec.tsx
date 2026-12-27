@@ -127,6 +127,32 @@ test("tabs of repositories with the same name say where those are", async () => 
   await expect.poll(names).toEqual(["a.py"]);
 });
 
+test("tabs say where their files are if a repository is called like another's folder", async () => {
+  const repositories = [
+    { ...shared, path: "/z/shared" },
+    { ...shared, name: "api", path: "/k/shared/api", id: "shared-api" },
+    { ...shared, name: "api", path: "/home/api", id: "home-api" },
+  ];
+  await showFiles(
+    { "api/x.py": "", "x.py": "" },
+    {
+      "workspace.list": () => workspaceList([{ ...services, repositories }]),
+      "files.list": ({ repository }) => ({
+        ok: true,
+        value: [repository === shared.id ? "api/x.py" : "x.py"],
+      }),
+    },
+  );
+  await row("api").click();
+  await openLasting("x.py");
+  await row("api").click();
+  await button("shared/api").click();
+  await openLasting("x.py");
+  await expect.poll(names).toEqual(["x.py /z/shared/api", "x.py shared/api"]);
+  await expect.element(tab("x.py /z/shared/api")).toBeVisible();
+  await expect.element(tab("x.py shared/api")).toBeVisible();
+});
+
 const deepEnd = (folder: string) => `${folder}/${"end/".repeat(20)}shared`;
 const deep = (folder: string) => `/${"start/".repeat(20)}${deepEnd(folder)}`;
 

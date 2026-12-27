@@ -59,9 +59,7 @@ function lookOf(
       ...(inLibrary ? ["read-only library code"] : []),
       ...(deleted ? ["deleted"] : []),
     ],
-    title: shownName(
-      inLibrary ? path : `${repositoryOf(tab, repositories).path}/${path}`,
-    ),
+    title: shownName(wholePath(tab, repositories)),
     lasting,
     deleted,
   };
@@ -83,14 +81,27 @@ function detailOf(
   return { whole, short: shortDetail(whole, places) };
 }
 
-/** The tab's repository and folder, which can be outside it for a library. */
+/**
+ * The file's repository and folder, which can be outside it for a library. The
+ * whole folder where that reads like a place in another repository.
+ */
 function placeOf(file: OpenFile, repositories: Repository[]): string {
   const repository = repositoryOf(file, repositories);
+  const { name } = repository;
   const path = pathFrom(repository, file);
-  const place = isLibraryFile({ path })
-    ? `${repository.name} ${path}`
-    : `${repository.name}/${path}`;
-  return shownName(place.slice(0, place.lastIndexOf("/")));
+  const place = isLibraryFile({ path }) ? `${name} ${path}` : `${name}/${path}`;
+  const isAmbiguous = repositories.some(
+    (other) =>
+      other.name.length > name.length && place.startsWith(`${other.name}/`),
+  );
+  const told = isAmbiguous ? wholePath(file, repositories) : place;
+  return shownName(told.slice(0, told.lastIndexOf("/")));
+}
+
+function wholePath(file: OpenFile, repositories: Repository[]): string {
+  const { path } = file;
+  if (isLibraryFile(file)) return path;
+  return `${repositoryOf(file, repositories).path}/${path}`;
 }
 
 /** The path inside the repository; of a file outside it, the whole path. */
