@@ -28,6 +28,7 @@ import {
 } from "../support/shown-files.tsx";
 import {
   ABOVE_FIRST_LINE,
+  clickInPlace,
   fileOf,
   firstVisibleLine,
   LINE_HEIGHT,
@@ -345,6 +346,21 @@ test("a state that comes late is shown in its workspace, under what was opened",
   await button("Back").click();
   await expect.element(shownTab).toHaveAccessibleName("a.py");
   await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+});
+
+test("a file that was moved in before its state came stays where it is", async () => {
+  const late = Promise.withResolvers<Reply<ViewState | null>>();
+  const { saved } = restart({ answers: { "view.read": () => late.promise } });
+  await button("shared").click();
+  await row("c.py").click();
+  await clickInPlace("line_5 = 5");
+  late.resolve({ ok: true, value: threeTabs });
+  await expect.poll(names).toEqual(["c.py", "a.py", "b.py"]);
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+  expect(firstVisibleLine()).toBe("line_1 = 1");
+  await expect
+    .poll(() => saved.at(-1)?.state.tabs[0])
+    .toMatchObject({ path: "c.py", line: 4, scrollTop: 0 });
 });
 
 const goneOf = (...paths: string[]) => ({
