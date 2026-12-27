@@ -561,6 +561,55 @@ test("another file that gets stuck is asked about by its own name", async () => 
   expect(paths()).toEqual([[one?.path], [other?.path]]);
 });
 
+test("an answer to quit that comes after the save asks about the next one", async () => {
+  const [one] = await stuckWrites("a.json");
+  const { promise, resolve } = Promise.withResolvers<"wait" | "quit">();
+  const ask = vi.fn<AskWhenStuck>().mockResolvedValue("wait");
+  ask.mockReturnValueOnce(promise);
+  const { app } = quittingApp(ask);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(10_050);
+  await one?.finish();
+  const [other] = await stuckWrites("b.json");
+  resolve("quit");
+  await vi.advanceTimersByTimeAsync(9_900);
+  expect(ask).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(ask.mock.lastCall?.[0]).toEqual([other?.path]);
+  await other?.finish();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(exit).toHaveBeenCalledOnce();
+  expect(kill).not.toHaveBeenCalled();
+  expect(said).not.toHaveBeenCalled();
+});
+
+test("an answer to quit that comes after the only save changes nothing", async () => {
+  const [stuck] = await stuckWrites("a.json");
+  const { ask, answer } = askedOnQuit();
+  const { app } = quittingApp(ask);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(10_050);
+  await stuck?.finish();
+  await answer("quit");
+  await vi.advanceTimersByTimeAsync(50);
+  expect(exit).toHaveBeenCalledOnce();
+  expect(kill).not.toHaveBeenCalled();
+});
+
+test("a quit names only the files that are still stuck by then", async () => {
+  const [one, other] = await stuckWrites("a.json", "b.json");
+  assert(one && other);
+  const { ask, answer } = askedOnQuit();
+  quittingApp(ask).app.quit();
+  await vi.advanceTimersByTimeAsync(10_050);
+  await one.finish();
+  await answer("quit");
+  expect(kill).toHaveBeenCalledOnce();
+  expect(said).toHaveBeenCalledOnce();
+  expect(said.mock.lastCall?.[0]).toContain(other.path);
+  expect(said.mock.lastCall?.[0]).not.toContain(one.path);
+});
+
 test("a file that is saved twice at once is named once", async () => {
   const [one] = await stuckWrites("a.json");
   assert(one);

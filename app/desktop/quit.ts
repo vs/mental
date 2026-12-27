@@ -168,7 +168,8 @@ class StuckSaves {
     this.#question = { paths, withdrawal };
     try {
       const answer = await this.#ask(paths, withdrawal.signal);
-      if (answer === "quit") this.#quit(paths);
+      const stuck = pathsBeingWritten().filter((path) => paths.includes(path));
+      if (answer === "quit" && stuck.length > 0) this.#quit(stuck);
     } catch (error) {
       console.error(
         `Mental couldn't ask whether to wait for the save of ${paths.join(", ")}: ${error}. It goes on waiting. If a network volume or a disk doesn't answer, connect it again or eject it.`,
