@@ -56,15 +56,23 @@ function isFocusVisible(element: Element): boolean {
   );
 }
 
-/** Each stop of Tab, until it comes back to one of them. */
+/**
+ * Each stop of Tab, until it comes back to one of them. Where text is written,
+ * the caret alone shows the focus, except in a contrast theme.
+ */
 async function walk(): Promise<Element[]> {
+  const isContrast = matchMedia("(forced-colors: active)").matches;
   const stops: Element[] = [];
   for (;;) {
     await userEvent.tab();
     const stop = document.activeElement as Element;
     if (stops.includes(stop)) return stops;
     if (stop === document.body) continue;
-    expect.soft(isFocusVisible(stop), stop.outerHTML.slice(0, 200)).toBe(true);
+    const html = stop.outerHTML.slice(0, 200);
+    expect.soft(isFocusVisible(stop), html).toBe(true);
+    if (stop.matches(WRITTEN_IN) && !isContrast) {
+      expect.soft(hasOutline(stop), html).toBe(false);
+    }
     stops.push(stop);
   }
 }
