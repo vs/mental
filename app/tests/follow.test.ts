@@ -93,6 +93,15 @@ function latest(): StandInProcess {
   return process;
 }
 
+/** Follows a folder with the process that was started in the place of another. */
+async function withSecondProcess() {
+  const app = standIns();
+  const followed = app.heard("/work");
+  latest().starts(1);
+  await latest().ends(1);
+  return { ...app, ...followed };
+}
+
 const soon = () => vi.advanceTimersByTimeAsync(0);
 
 test("one process follows every folder, each until it is stopped", async () => {
@@ -179,10 +188,7 @@ test.each([
 ])(
   "a process that ends again after %s ms makes %s processes in all",
   async (ms, count) => {
-    const { heard } = standIns();
-    const { ended } = heard("/work");
-    latest().starts(1);
-    await latest().ends(1);
+    const { ended } = await withSecondProcess();
     latest().starts(1);
     await vi.advanceTimersByTimeAsync(ms);
     await latest().ends(1);
@@ -462,10 +468,7 @@ test.each([
 ])(
   "a new process that is stuck when asked after %s ms makes %s processes in all",
   async (ms, count) => {
-    const { heard, reportAllAsChanged } = standIns();
-    const { ended } = heard("/work");
-    latest().starts(1);
-    await latest().ends(1);
+    const { ended, reportAllAsChanged } = await withSecondProcess();
     latest().starts(1);
     await vi.advanceTimersByTimeAsync(ms);
     reportAllAsChanged();
@@ -476,10 +479,7 @@ test.each([
 );
 
 test("the time a new process takes to start its watches isn't time it worked", async () => {
-  const { heard } = standIns();
-  const { ended } = heard("/work");
-  latest().starts(1);
-  await latest().ends(1);
+  const { ended } = await withSecondProcess();
   await vi.advanceTimersByTimeAsync(MINUTE);
   latest().starts(1);
   await vi.advanceTimersByTimeAsync(MINUTE - 1);
@@ -489,10 +489,7 @@ test("the time a new process takes to start its watches isn't time it worked", a
 });
 
 test("a sign in between doesn't make the time a new process worked shorter", async () => {
-  const { heard, reportAllAsChanged } = standIns();
-  heard("/work");
-  latest().starts(1);
-  await latest().ends(1);
+  const { reportAllAsChanged } = await withSecondProcess();
   latest().starts(1);
   await vi.advanceTimersByTimeAsync(MINUTE);
   reportAllAsChanged();
@@ -517,11 +514,9 @@ test("a process that starts no watch is ended however often a window gets the fo
 });
 
 test("an app that ends kills the process and starts none", async () => {
-  const { heard, endFollowing, reportAllAsChanged } = standIns();
-  const { ended, stop } = heard("/work");
-  latest().starts(1);
-  // Another end soon after this one would give the folder up.
-  await latest().ends(1);
+  // Another end soon would give the folder up.
+  const { heard, ended, stop, endFollowing, reportAllAsChanged } =
+    await withSecondProcess();
   latest().starts(1);
   endFollowing();
   reportAllAsChanged();
