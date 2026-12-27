@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import type { Found, HostError } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
@@ -223,6 +223,33 @@ test("a click with Control and Command opens the menu, and doesn't jump", async 
   await expect.element(menu).toBeVisible();
   await settle();
   expect(asked(host, "navigation.declaration")).toEqual([]);
+});
+
+test("where Control asks for no menu, it places the cursor and selects", async () => {
+  const platform = vi.spyOn(navigator, "platform", "get");
+  onTestFinished(() => platform.mockRestore());
+  platform.mockReturnValue("Linux x86_64");
+  await open("b.py");
+  const send = (type: string, line: string, x: number) => {
+    const shown = page.getByText(line, { exact: true }).element();
+    const { left, top } = shown.getBoundingClientRect();
+    shown.dispatchEvent(
+      new MouseEvent(type, {
+        clientX: left + x,
+        clientY: top + 10,
+        ctrlKey: true,
+        buttons: type === "mouseup" ? 0 : 1,
+        detail: 1,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  };
+  send("mousedown", "line_5 = 5", 20);
+  await expect.poll(cursorLine).toBe("line_5 = 5");
+  send("mousemove", "line_7 = 7", 60);
+  send("mouseup", "line_7 = 7", 60);
+  await expect.poll(() => String(getSelection())).toMatch(/line_6 = 6/);
 });
 
 test("a press that is dragged on acts at the name it began on", async () => {

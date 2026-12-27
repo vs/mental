@@ -2,6 +2,7 @@ import type { EditorState, Extension } from "@codemirror/state";
 import { EditorView, type Rect } from "@codemirror/view";
 import type { Place } from "../host/contract.ts";
 import { canBeName } from "./highlight.ts";
+import { isMac } from "./shortcuts.ts";
 
 /** A name in the text, and where it starts: lines and columns from 0. */
 export interface Name extends Pick<Place, "line" | "column"> {
@@ -76,7 +77,7 @@ export const jumpOnPress = (actions: () => NameActions): Extension =>
   EditorView.domEventHandlers({
     // Keeps the editor from selecting, which counts as the user's own move.
     mousedown: ({ metaKey, ctrlKey }, view) => {
-      const isKept = metaKey || ctrlKey;
+      const isKept = metaKey || (ctrlKey && isMac());
       if (isKept) view.focus();
       return isKept;
     },

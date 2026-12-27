@@ -2,7 +2,7 @@ import type { Command } from "./commands.ts";
 
 type Shortcuts = Pick<Command, "keys" | "macKeys">;
 
-const isMac = () => navigator.platform.startsWith("Mac");
+export const isMac = () => navigator.platform.startsWith("Mac");
 
 /** In the order in which macOS writes them. */
 const MAC_SIGNS = [
