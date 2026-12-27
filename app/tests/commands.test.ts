@@ -380,6 +380,8 @@ const PARTS: Record<string, string[]> = {
   ],
   "menu.tsx": ["moveFocus"],
   // The first closes the search and runs its command.
+  // Closes the menu, then runs the command of its item.
+  "name-menu.tsx": ["() => { onClose(); command.run(); }"],
   "name-search.tsx": [
     "() => { if (!manage.isEnabled) return; onClose(); manage.run(); }",
     "() => trust(problem)",
