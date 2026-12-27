@@ -22,6 +22,7 @@ Warm, quiet and precise, taken from the logo: a green ball of yarn beside the wo
 | line | `#d9d4c6` | hairline borders, dividers and arrows |
 | accent | `#3daf6a` | the green of the logo's yarn: fills of primary actions and of the subject, in both themes, with `text` on top |
 | accent-fill | `#ddf2e5` | the fill behind an accented or selected element |
+| selected-text | `#d8fbe4` | the background of selected code and text in the app |
 | accent-text | `#1c7a44` | accented text, links, and the outline of the subject of a diagram |
 | success | `#1c7a44` | fixed, passed, matched |
 | warning | `#8a6a10` | a preemption, an assumption, a heuristic match |
@@ -35,6 +36,7 @@ Warm, quiet and precise, taken from the logo: a green ball of yarn beside the wo
 | dark-muted-text | `#a19f98` | secondary labels, captions, annotations in the dark theme |
 | dark-line | `#383835` | hairline borders, dividers and arrows in the dark theme |
 | dark-accent-fill | `#0c3a20` | the fill behind an accented or selected element in the dark theme; the gaps between threads in the logo |
+| dark-selected-text | `#0a361d` | the background of selected code and text in the app's dark theme |
 | dark-accent-text | `#5ccb87` | accented text and links in the dark theme |
 | dark-success | `#5ccb87` | success in the dark theme |
 | dark-warning | `#e0b341` | warning in the dark theme |
@@ -46,7 +48,7 @@ Warm, quiet and precise, taken from the logo: a green ball of yarn beside the wo
 
 ## Typography
 
-Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regular for prose and interface text; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono. In the app, interface text is the system font (`system-ui`), 13 px, and code is the system's monospace font (`ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace`), 13 px at weight 400 with line height 1.6. No font ships with the app: Archivo and Cascadia Mono are for the logo, the website, the docs and diagrams
+Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regular for prose and interface text; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono. In the app, interface text is the system font (`system-ui`), 13 px, and code is the system's monospace font (`ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace`), 13 px at weight 400 with line height 1.6, or 12 px with line height 1.45 outside the source itself, as in lists and popups. No font ships with the app: Archivo and Cascadia Mono are for the logo, the website, the docs and diagrams
 
 ## Shape
 

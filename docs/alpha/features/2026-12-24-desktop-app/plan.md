@@ -304,7 +304,7 @@ Built after Task 17 (app-look) and before Task 7 (repository-links).
 
 ## Rework 1
 
-From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) and R6 (Q186 and Q187, licenses and paths in the package). Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
+From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths) and R9 (Q157, builds without a time limit). They are built in the order R1, R7, R8, R9, R5, R6, R2, R3, R4, so that later code uses the new words. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
 
 ## Task R1 (watch-process): Follow folders in a process of their own
 
@@ -389,3 +389,38 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
   4. Replace the builder's paths with neutral ones, for the home folder, Cargo's folder, the toolchain and the checkout. Packaging fails when any file of the finished app holds the home folder's path, and names the file. Test with a file that holds it, in UTF-8 and UTF-16.
   5. Write `F21 packages for others` in `app/tests/mac-package.test.ts` against stand-in parts, and check a real `pnpm package` by hand: the count of crates, no path of this Mac, and a `mentalc` that starts.
   6. Update the documents, run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R7 (add-folders): Add folders, and link only dependencies
+
+`refactor(app): Say that folders are added, not linked`
+
+- Files: change `app/host/contract.ts`, `app/desktop/workspaces.ts`, `app/desktop/handlers.ts`, `app/desktop/windows.ts`, `app/desktop/access.ts`, `app/ui/manage.tsx`, `app/ui/commands.ts`, `app/ui/sidebar.tsx`, `app/ui/name-search.tsx`, `app/ui/jumps.ts`, `docs/alpha/glossary.md`, `CHANGELOG.md`, `CONTRIBUTING.md`; test `app/tests/contract.test.ts`, `app/tests/workspace.test.ts`, `app/tests/ui/manage.spec.tsx`, and every other file under `app/` that uses the word in the old sense.
+- Interfaces: consumes nothing new; produces the requests `workspace.add` and `workspace.drop` in place of `workspace.link` and `workspace.unlink`, and `Repository` in place of the names that start with `linked`.
+- Steps:
+  1. List every use of link, linked and unlink under `app/`, and sort them: a dependency between repositories stays a link, as does a symbolic link; a folder of a workspace is added, and removed from the workspace. Record the counts, and every text a user reads, before and after.
+  2. Change the tests' texts for the buttons, commands and messages first: "Add a folder", "Choose a folder to add", "Remove <name> from the workspace", "Locate or remove". Run the suite. Expected: fails on each old text.
+  3. Change the texts, the contract, the names and the comments. A removed folder's message says that its files stay where they are. Workspace files on disk keep their format, or a file written before still opens: test it with one.
+  4. Update the glossary: Workspace, Repository, Library, Trusted, Link and Place as the specification's Words has them. Search the documents for the old sense.
+  5. Run the suite. Expected: passes, with as many tests as before. Commit by the commit skill.
+
+## Task R8 (short-paths): Shorten the home folder in Manage Workspaces
+
+`feat(app): Show the home folder as a tilde`
+
+- Files: change `app/ui/manage.tsx`, `app/host/contract.ts`, `app/desktop/workspaces.ts`, `app/desktop/handlers.ts`, `CHANGELOG.md`; test `app/tests/ui/manage.spec.tsx`, `app/tests/workspace.test.ts`.
+- Interfaces: consumes `Repository.path`; produces the path as it is shown.
+- Steps:
+  1. Write tests: a folder below the home folder is shown with `~`; the home folder itself is `~`; a folder whose name only starts like the home folder's, such as `/Users/ab` beside `/Users/a`, is shown in full; the full path can still be read, as a tooltip and by a screen reader. Run them. Expected: fail on the first two.
+  2. Shorten it where the path is shown, once. The page has no access to the home folder, so the desktop part tells it, for a home folder reached through a symbolic link too. Messages and everything that is copied keep full paths.
+  3. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R9 (unlimited-builds): Let a build run as long as it takes
+
+`feat(app): Let a model build run without a time limit`
+
+- Files: change `app/desktop/builds/build.ts`, `app/desktop/programs.ts`, `CHANGELOG.md`, `CONTRIBUTING.md`; test `app/tests/build.test.ts`, `app/tests/programs.test.ts`.
+- Interfaces: consumes the runner of programs; produces a run without a limit for builds only.
+- Steps:
+  1. Write a test with a fake clock: a build still runs after 7 hours, and Cancel, removing its repository and quitting each end it. Every other program still has its limit. Run it. Expected: fails at 6 hours.
+  2. Take the limit from builds, with the message and the text for hours that only it used. Add a row to CONTRIBUTING.md's Exceptions table that names the file, the principle Every external call has a timeout and a failure path, and the reason.
+  3. Run the suite. Expected: passes. Commit by the commit skill.
