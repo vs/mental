@@ -110,8 +110,13 @@ export const menuOnPress = (actions: () => MenuActions): Extension =>
 function nameUnder(view: EditorView, { x, y }: MouseEvent) {
   const at = view.posAndSideAtCoords({ x, y });
   const name = at && nameAt(view.state, at.pos, at.assoc);
-  if (!name || isBeyond(view, at, x)) return undefined;
+  if (!name || isBeyond(view, at, x) || isBelow(view, at, y)) return undefined;
   return { name, position: at.pos };
+}
+
+/** Below the text, the end of its last line is the nearest position. */
+function isBelow(view: EditorView, { pos }: At, y: number): boolean {
+  return y > view.documentTop + view.lineBlockAt(pos).bottom;
 }
 
 /** Beyond the end of a line, its last position is the nearest one. */

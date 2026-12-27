@@ -967,7 +967,7 @@ test("a press beside a name asks nothing and says nothing", async () => {
   const { jumpsAsked } = await showJumps(
     {},
     {
-      "a.py": "name = 1\n    indented\n",
+      "a.py": "name = 1\n    indented",
     },
   );
   await row("a.py").click();
@@ -981,6 +981,9 @@ test("a press beside a name asks nothing and says nothing", async () => {
   await press("name = 1", 34);
   await press("    indented", 4);
   await press("    indented", 30);
+  await page
+    .elementLocator(scroller())
+    .click({ modifiers: ["Meta"], position: { x: 110, y: 400 } });
   await line("name = 1").click({ position: { x: 5, y: 10 } });
   await settle();
   expect(jumpsAsked()).toEqual([]);
