@@ -202,21 +202,26 @@ test("the page lists and reads files and hears of changes through the bridge", a
   expect(layout, "the page's policy allows the source's styles").toBe("flex");
 });
 
-test("the built app runs its own ty for an open file, and ends it", async () => {
+/** An app that shows the files of the only linked repository. */
+async function launchWithShared() {
   const { fixture, dataFolder, store, id } = await openServices();
   await store.link(id, fixture.shared);
-
   const app = await launchApp(dataFolder);
   const page = await app.firstWindow();
   await page.getByRole("button", { name: "shared", exact: true }).click();
   await page.getByRole("treeitem", { name: "pyproject.toml" }).waitFor();
+  return { app, page, quit: follow(app.process(), dataFolder) };
+}
+
+test("the built app runs its own ty for an open file, and ends it", async () => {
+  const { app, page, quit } = await launchWithShared();
   expect(serversOf(app)).toEqual([]);
   await page.getByRole("treeitem", { name: "src/shared" }).click();
   await page.getByRole("treeitem", { name: "client.py" }).dblclick();
   await page.getByText("Python ready").waitFor();
   const servers = serversOf(app);
   expect(servers).toHaveLength(1);
-  await endApp(app, follow(app.process(), dataFolder));
+  await endApp(app, quit);
   expect(() => process.kill(Number(servers[0]), 0)).toThrow("ESRCH");
 });
 
@@ -309,16 +314,11 @@ test("leaves no process and a mark after quitting", async () => {
 
 /** An app that follows a folder, and the process that watches it. */
 async function launchFollowing() {
-  const { fixture, dataFolder, store, id } = await openServices();
-  await store.link(id, fixture.shared);
-  const app = await launchApp(dataFolder);
-  const page = await app.firstWindow();
-  await page.getByRole("button", { name: "shared", exact: true }).click();
-  await page.getByRole("treeitem", { name: "pyproject.toml" }).waitFor();
+  const { app, quit } = await launchWithShared();
   const found = programsOf(app, "watch-process").map(Number);
   expect(found).toHaveLength(1);
   const watcher = found[0] as number;
-  return { app, watcher, quit: follow(app.process(), dataFolder) };
+  return { app, watcher, quit };
 }
 
 function isRunning(pid: number): boolean {
