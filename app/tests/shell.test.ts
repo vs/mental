@@ -773,7 +773,11 @@ test("Command-Q leaves the question about a stuck save open", async () => {
   electron.parts.dialog.showMessageBox.mockReturnValueOnce(box.promise);
   const asked = windows.askAboutSave(["/data/a.json"], never);
   const [asker] = electron.askers;
-  expect(asker?.options).toMatchObject({ closable: false });
+  expect(asker?.options).toMatchObject({
+    frame: false,
+    transparent: true,
+    closable: false,
+  });
   const preventDefault = vi.fn();
   asker?.emit("close", { preventDefault });
   expect(preventDefault).toHaveBeenCalledOnce();

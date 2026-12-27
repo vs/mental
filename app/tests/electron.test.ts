@@ -618,8 +618,12 @@ test("an app whose disk never answers ends its own process", async () => {
   await endStuckApp(app, follow(app.process(), dataFolder), 10_000);
 });
 
-/** Makes the app's next writes wait for the pipe, as a dead disk does. */
-function holdWrites(_: typeof Electron, pipe: string) {
+/**
+ * Makes the app's next writes wait for the pipe, as a dead disk does. The app
+ * then only logs its question, also on Linux, where it starts with windows.
+ */
+function holdWrites({ app }: typeof Electron, pipe: string) {
+  app.commandLine.appendSwitch("windowless");
   const { promises } = process.getBuiltinModule("node:fs");
   const { writeFile } = promises;
   promises.writeFile = async (...given) => {
