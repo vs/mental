@@ -3,7 +3,9 @@ import {
   type KeyboardEvent,
   type RefObject,
   useLayoutEffect,
+  useRef,
 } from "react";
+import type { Corner } from "./names.ts";
 import { isShortcut } from "./rows-in-sight.ts";
 
 /** A list over the page that takes the focus, and gives it back once closed. */
@@ -19,6 +21,46 @@ export function Menu(
     return () => menu?.hidePopover();
   }, [ref]);
   return <div popover="auto" role="menu" onKeyDown={moveFocus} {...props} />;
+}
+
+/** A menu that is open beside a place on the page for as long as it is there. */
+export function MenuAt(
+  props: ComponentProps<typeof Menu> & {
+    corner: Corner;
+    onClose: () => void;
+  },
+) {
+  const { ref, corner, onClose, className = "", ...menuProps } = props;
+  const anchor = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => open(ref, anchor), [ref]);
+
+  return (
+    <>
+      <div
+        ref={anchor}
+        className="menu-anchor"
+        style={{
+          left: corner.left,
+          top: corner.top,
+          height: corner.bottom - corner.top,
+        }}
+      />
+      <Menu
+        ref={ref}
+        className={`menu beside ${className}`}
+        onToggle={({ newState }) => newState === "closed" && onClose()}
+        {...menuProps}
+      />
+    </>
+  );
+}
+
+function open(
+  { current: menu }: RefObject<HTMLElement | null>,
+  { current: anchor }: RefObject<HTMLElement | null>,
+): void {
+  menu?.showPopover({ source: anchor as HTMLElement });
+  menu?.querySelector("button")?.focus();
 }
 
 function moveFocus(event: KeyboardEvent<HTMLElement>): void {

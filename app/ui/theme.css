@@ -908,21 +908,24 @@ input:focus {
   background: var(--hovered);
 }
 
-.choices-anchor {
+.menu-anchor {
   position: fixed;
   pointer-events: none;
 }
 
-.choices {
+.menu.beside {
   position-area: bottom span-right;
   position-try-fallbacks:
     flip-block,
     flip-inline,
     flip-block flip-inline;
+  margin: 4px 0;
+}
+
+.menu.choices {
   width: max-content;
   max-width: min(560px, 100vw - 16px);
   max-height: min(320px, 45vh);
-  margin: 4px 0;
 }
 
 .choices .menu-item {
