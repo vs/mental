@@ -603,7 +603,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Show a name as a link while Command is held`
 
-- Files: create `app/ui/name-links.ts`, `app/tests/ui/name-links.spec.tsx`; change `app/ui/source.tsx`, `app/ui/names.ts`, `app/ui/jumps.ts`, `app/ui/theme.css`, `CHANGELOG.md`; test `app/tests/ui/usages.spec.tsx`.
+- Files: create `app/ui/name-links.ts`, `app/tests/ui/name-links.spec.tsx`; change `app/ui/source.tsx`, `app/ui/names.ts`, `app/ui/jumps.ts`, `app/ui/hover.ts`, `app/ui/menu.tsx`, `app/ui/source-tabs.tsx`, `app/ui/app.tsx`, `docs/alpha/design-language.md`, `CHANGELOG.md`; test `app/tests/navigation.test.ts`, `app/tests/ui/history.spec.tsx`.
 - Interfaces: consumes the jump of Task R10 (path-links), the usages and the menu of Task R5 (name-menu); produces the declaration already found for a name, which the click uses.
 - Steps:
   1. Write `F25 shows names as links` in `app/tests/ui/name-links.spec.tsx`, and tests for: Command pressed or released while the pointer rests, the window losing the focus, a scroll, a change of the text, an answer that comes late, the pointer passing over many names, a failure, several declarations, a library's file. Run them. Expected: fail.
