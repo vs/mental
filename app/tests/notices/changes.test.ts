@@ -161,7 +161,7 @@ test("a repository that is located is followed in its new folder", async () => {
     ok: false,
     error: {
       category: "not-found",
-      message: expect.stringMatching(/work.*Locate.*Manage Workspaces/s),
+      message: `The folder ${work.folder} can't be found. Put it back if it was moved, or, in Manage Workspaces, locate it or remove it from the workspace.`,
     },
   });
   pick(moved);
