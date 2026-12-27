@@ -311,3 +311,17 @@ async function openVirtualDisplay() {
   ]);
   return { name: `:${String(number).trim()}`, close: () => void server.kill() };
 }
+
+export async function endBySignal(app: ElectronApplication) {
+  const closed = app.waitForEvent("close");
+  app.process().kill("SIGTERM");
+  await closed;
+}
+
+export async function closeLastWindow(app: ElectronApplication) {
+  const closed = app.waitForEvent("close");
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]?.close(),
+  );
+  await closed;
+}

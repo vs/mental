@@ -1,13 +1,27 @@
-import { readFile, rm, truncate, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  rm,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Page } from "playwright";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
-import { killApp, LAUNCH_LIMIT_MS, launchApp } from "./support/launch.ts";
+import {
+  closeLastWindow,
+  endBySignal,
+  killApp,
+  LAUNCH_LIMIT_MS,
+  launchApp,
+} from "./support/launch.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
+import { savedTab, stateOf } from "./support/view-state.ts";
 
 const STARTS = 5;
 const LINE = "line = 1000\n";
@@ -50,6 +64,65 @@ test("F18 starts where the user left", {
   await page.getByRole("button", { name: "Trust tool" }).click();
   await expect.poll(ranRust, SYSTEM_WAIT).toContain("cargo");
 });
+
+test.each([
+  ["SIGTERM", endBySignal],
+  ["its window's close button", closeLastWindow],
+])(
+  "a tab that is clicked right before the app ends by %s shows at the next start",
+  { timeout: 2 * LAUNCH_LIMIT_MS + REAL_SYSTEM_MS },
+  async (_, end) => {
+    const { dataFolder } = await withSavedTabs();
+    const app = await launchApp(dataFolder);
+    const page = await app.firstWindow();
+    await page.getByRole("tab", { name: "gone.py", selected: true }).waitFor();
+    await page.getByRole("tab", { name: "long.py" }).click();
+    await end(app);
+
+    const again = await (await launchApp(dataFolder)).firstWindow();
+    await again.getByRole("tab", { name: "long.py", selected: true }).waitFor();
+  },
+);
+
+test("tabs that can't be read outlive a quit, and join the open ones once they can", {
+  timeout: 2 * LAUNCH_LIMIT_MS + REAL_SYSTEM_MS,
+}, async () => {
+  const { dataFolder, state } = await withSavedTabs();
+  const before = await readFile(state, "utf8");
+  await chmod(state, 0);
+  const app = await launchApp(dataFolder);
+  await openUnread(await app.firstWindow(), state);
+  await wait(1_500);
+  await app.close();
+  await chmod(state, 0o600);
+  expect(await readFile(state, "utf8")).toBe(before);
+
+  await chmod(state, 0);
+  const again = await launchApp(dataFolder);
+  const page = await again.firstWindow();
+  await openUnread(page, state);
+  await chmod(state, 0o600);
+  await expect
+    .poll(async () => (await seen(page)).tabs, SYSTEM_WAIT)
+    .toEqual(["gone.py", "long.py", "uv.lock, temporary"]);
+});
+
+async function openUnread(page: Page, state: string) {
+  await page.getByRole("alert").getByText(state).waitFor();
+  await page.getByRole("button", { name: "shared", exact: true }).click();
+  await open(page, "uv.lock");
+}
+
+/** Services is open, with two tabs that were saved. */
+async function withSavedTabs() {
+  const { dataFolder, services, shared, store } = await twoWorkspaces();
+  await store.open(services);
+  const state = join(dataFolder, "view-states", `${services}.json`);
+  await mkdir(dirname(state), { recursive: true });
+  const tabs = ["gone.py", "long.py"].map((path) => savedTab(shared, path));
+  await writeFile(state, JSON.stringify(stateOf(tabs)));
+  return { dataFolder, state };
+}
 
 async function openAndQuit(dataFolder: string): Promise<Left> {
   const app = await launchApp(dataFolder);
@@ -136,7 +209,7 @@ async function twoWorkspaces() {
   const dataFolder = join(fixture.root, "data");
   const store = new WorkspaceStore(dataFolder);
   const services = await store.create("Services");
-  await store.add(services.id, fixture.shared);
+  const { id: shared } = await store.add(services.id, fixture.shared);
   const tools = await store.create("Tools");
   await store.add(tools.id, fixture.tool);
   await store.open(tools.id);
@@ -144,7 +217,14 @@ async function twoWorkspaces() {
     const text = await readFile(ran, "utf8").catch(() => "");
     return text.split("\n").filter((line) => line !== "");
   };
-  return { fixture, dataFolder, services: services.id, ranRust };
+  return {
+    fixture,
+    dataFolder,
+    services: services.id,
+    shared,
+    store,
+    ranRust,
+  };
 }
 
 async function switchTo(page: Page, from: string, to: string) {

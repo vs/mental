@@ -19,7 +19,9 @@ import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
 import { git, trackAndWrite } from "./support/git.ts";
 import {
+  closeLastWindow,
   endApp,
+  endBySignal,
   endStuckApp,
   follow,
   killApp,
@@ -629,20 +631,6 @@ test.each([
     expect((await placeAndZoom(again)).map(({ zoom }) => zoom)).toEqual([1, 1]);
   },
 );
-
-async function endBySignal(app: ElectronApplication) {
-  const closed = app.waitForEvent("close");
-  app.process().kill("SIGTERM");
-  await closed;
-}
-
-async function closeLastWindow(app: ElectronApplication) {
-  const closed = app.waitForEvent("close");
-  await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0]?.close(),
-  );
-  await closed;
-}
 
 test("the zoom ends where Electron's does, in the mode in which Chromium keeps none", async () => {
   const { dataFolder } = await openServices();
