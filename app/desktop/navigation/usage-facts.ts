@@ -96,10 +96,7 @@ async function factsOfRepository(
   const unlinked = await withoutPathTo(
     holder,
     able.filter((each) => each.id !== id && !unknown.has(each.id)),
-    (path) => {
-      const holds = path === null ? null : closestRepository(path, around);
-      return holds !== null && holds.id !== id;
-    },
+    around,
     language,
   );
   const unasked = new Set([...unknown, ...idsOf(unlinked)]);
@@ -198,13 +195,12 @@ async function packageAround(
 
 /**
  * Those that use a package of the same name from elsewhere, which can be the
- * same code. Only a path to the repository would say so, and only one to
- * another added repository says that it isn't.
+ * same code. Only a path into an added repository says which code it is.
  */
 async function withoutPathTo(
   holder: LocalPackage | null,
   repositories: WorkspaceRepository[],
-  isInAnother: (path: string | null) => boolean,
+  around: WorkspaceRepository[],
   language: Language,
 ): Promise<Problems> {
   if (!holder?.name) return [];
@@ -218,7 +214,7 @@ async function withoutPathTo(
         return [outOfStep(name, path, each)];
       }
       const isKnown = named.some(
-        (use) => use.path === path || isInAnother(use.path),
+        (use) => use.path !== null && closestRepository(use.path, around),
       );
       return named.length === 0 || isKnown
         ? []

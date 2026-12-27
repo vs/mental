@@ -126,7 +126,7 @@ export async function pythonLibraries(
 
 /**
  * What the repository's packages ask for, and which of it is in folders. What is
- * installed from a folder counts as asked for by the repository's own package.
+ * installed from a folder counts as asked for by each of them.
  */
 export async function pythonPackages({
   path: folder,
@@ -164,12 +164,11 @@ export async function pythonPackages({
   return {
     packages: await Promise.all(
       packages.map(async ({ name, path, needs }) => {
-        const asked = needs.map(normalized);
-        const all = path === folder ? [...asked, ...fromFolders] : asked;
+        const asked = [...needs.map(normalized), ...fromFolders];
         return {
           name: name === undefined ? null : normalized(name),
           path: await standing(path),
-          needs: await Promise.all(all.map(placed)),
+          needs: await Promise.all(asked.map(placed)),
         };
       }),
     ),

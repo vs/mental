@@ -1715,7 +1715,7 @@ test.each([
 );
 
 test("the repository of an installed copy is linked and searched though the project's files have no such package", async () => {
-  const { shared, svcCopy } = fixture;
+  const { root, shared, svcCopy } = fixture;
   await writeFile(
     join(svcCopy, "pyproject.toml"),
     '[project]\nname = "svc-copy"\nversion = "1"\n',
@@ -1738,6 +1738,11 @@ test("the repository of an installed copy is linked and searched though the proj
     [...usagesInShared, ...usagesInCopy].sort(),
   );
   expect(declared.skipped).toEqual([]);
+  await installedFrom(join(root, "moved"));
+  await app.ask("links.list", { workspace: app.workspace });
+  expect(
+    await usages(app, shared, "src/shared/client.py", "Client:"),
+  ).toMatchObject({ skipped: [notSearched("svc-copy", "shared", shared)] });
 });
 
 test.each([
@@ -1779,6 +1784,18 @@ test("a repository whose path for a package of the name is another added reposit
   const app = await openApp([shared, twin, svcCopy]);
   const ask = () => usages(app, shared, "src/shared/client.py", "Client:");
   expect(await ask()).toEqual({ searching: ["shared"], skipped: [] });
+  // It then depends on both, and its copy is still of the other.
+  await rm(join(twin, "uv.lock"));
+  await writeFile(
+    join(twin, "pyproject.toml"),
+    '[project]\nname = "shared"\nversion = "1"\ndependencies = ["first"]\n[tool.uv.sources]\nfirst = { path = "../shared" }\n',
+  );
+  await app.ask("links.list", { workspace: app.workspace });
+  const linked = await app.usages(shared, "src/shared/client.py", "Client:");
+  assert(linked.ok);
+  // `twin` has no environment, so only what depends on it is searched.
+  expect(linked.searching).toEqual(["shared", "svc-copy"]);
+  expect(linked.usages.toSorted()).toEqual(usagesInShared.toSorted());
   // Once its folder isn't added, nothing here says which code that is.
   await app.store.drop(app.idOf(twin));
   expect(await ask()).toEqual({
@@ -1795,6 +1812,12 @@ test.each<[string, ...Layout]>([
   ["of a module in no `src`", ".", "shared/client.py", "shared/client.py"],
   ["that is itself called `src`", ".", "src/client.py", "src/client.py"],
   ["of a module alone", "b", "src/client.py", "client.py"],
+  [
+    "whose module has become a package",
+    ".",
+    "src/shared/client/__init__.py",
+    "shared/client.py",
+  ],
 ])(
   "usages through a copy are found of a package %s",
   async (_, folder, module, installed) => {
@@ -1829,6 +1852,9 @@ test.each<[string, ...Layout]>([
     expect(
       declared.usages.flatMap((each) => through.exec(each)?.[1] ?? []),
     ).toEqual([`0:${`from ${name} import `.length}`, "1:0"]);
+    const fromUse = await app.usages(svcCopy, "main.py", "Client()");
+    assert(fromUse.ok);
+    expect(fromUse.usages.toSorted()).toEqual(declared.usages.toSorted());
   },
 );
 
