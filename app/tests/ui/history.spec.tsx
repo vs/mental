@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type {
   Found,
@@ -126,7 +126,7 @@ async function returnToServices() {
 
 const pressName = (line: number) =>
   page.getByText(`line_${line} = ${line}`, { exact: true }).click({
-    modifiers: ["Meta"],
+    modifiers: ["ControlOrMeta"],
     position: { x: 20, y: 10 },
     scroll: "none",
   });
@@ -963,6 +963,46 @@ test("a name that is declared where it stands is said to be", async () => {
   await isEnabled(goBack, false);
 });
 
+test("a jump goes by the key that is Command's on each system", async () => {
+  const platform = vi.spyOn(navigator, "platform", "get");
+  onTestFinished(() => platform.mockRestore());
+  const { jumpsAsked } = await showJumps({
+    "a.py:5": found(direct("a.py", 100)),
+  });
+  await open("a.py");
+  const send = (type: string, at: number, held: MouseEventInit) => {
+    const line = page.getByText(`line_${at} = ${at}`, { exact: true });
+    const { left, top } = line.element().getBoundingClientRect();
+    line.element().dispatchEvent(
+      new MouseEvent(type, {
+        clientX: left + 20,
+        clientY: top + 10,
+        buttons: type === "mousedown" || type === "mousemove" ? 1 : 0,
+        detail: 1,
+        bubbles: true,
+        cancelable: true,
+        ...held,
+      }),
+    );
+  };
+  const jumpsAfter = async (held: MouseEventInit, to = 5) => {
+    send("mousedown", 5, held);
+    if (to !== 5) send("mousemove", to, held);
+    send("mouseup", to, held);
+    send("click", to, held);
+    await settle();
+    return jumpsAsked().length;
+  };
+  platform.mockReturnValue("MacIntel");
+  expect(await jumpsAfter({ ctrlKey: true })).toBe(0);
+  expect(await jumpsAfter({ ctrlKey: true, metaKey: true })).toBe(0);
+  platform.mockReturnValue("Linux x86_64");
+  expect(await jumpsAfter({ metaKey: true })).toBe(0);
+  expect(await jumpsAfter({ ctrlKey: true }, 7)).toBe(0);
+  expect(await jumpsAfter({ ctrlKey: true })).toBe(1);
+  await expectCursorAt(100);
+});
+
 test("a press beside a name asks nothing and says nothing", async () => {
   const { jumpsAsked } = await showJumps(
     {},
@@ -973,7 +1013,7 @@ test("a press beside a name asks nothing and says nothing", async () => {
   await row("a.py").click();
   const line = (text: string) => page.getByText(text, { exact: true });
   const press = (text: string, x: number) =>
-    line(text).click({ modifiers: ["Meta"], position: { x, y: 10 } });
+    line(text).click({ modifiers: ["ControlOrMeta"], position: { x, y: 10 } });
   await press("name = 1", 300);
   await press("name = 1", 58);
   await press("    indented", 300);
@@ -983,7 +1023,7 @@ test("a press beside a name asks nothing and says nothing", async () => {
   await press("    indented", 30);
   await page
     .elementLocator(scroller())
-    .click({ modifiers: ["Meta"], position: { x: 110, y: 400 } });
+    .click({ modifiers: ["ControlOrMeta"], position: { x: 110, y: 400 } });
   await line("name = 1").click({ position: { x: 5, y: 10 } });
   await settle();
   expect(jumpsAsked()).toEqual([]);
@@ -1024,7 +1064,7 @@ test("a refused jump in untrusted Rust offers the trust until it is asked for", 
   await row("lib.rs").click();
   await page
     .getByText("main")
-    .click({ modifiers: ["Meta"], position: { x: 20, y: 10 } });
+    .click({ modifiers: ["ControlOrMeta"], position: { x: 20, y: 10 } });
   await expect
     .element(alert.getByText("Only once you trust it."))
     .toBeVisible();
@@ -1059,7 +1099,7 @@ test.each([
   await row(path).click();
   await page
     .getByText("main")
-    .click({ modifiers: ["Meta"], position: { x: 20, y: 10 } });
+    .click({ modifiers: ["ControlOrMeta"], position: { x: 20, y: 10 } });
   await expect.element(alert.getByText("Not now.")).toBeVisible();
   await expect.element(button("Trust shared")).not.toBeInTheDocument();
 });
@@ -1281,7 +1321,7 @@ test("a jump works far along a very long line", async () => {
   await settle();
   const { top } = scroller().getBoundingClientRect();
   await page.elementLocator(scroller()).click({
-    modifiers: ["Meta"],
+    modifiers: ["ControlOrMeta"],
     position: { x: 200, y: 20 },
   });
   await expect.element(choices).toBeVisible();

@@ -47,7 +47,7 @@ export function nameAt(
 
 /** What a name in the text can be asked for. */
 export interface NameActions {
-  /** Where it is declared: for a ⌘-click on a name, or asked at the cursor. */
+  /** Where it is declared: for a click that follows it, or at the cursor. */
   onJump: (name: Name | undefined, corner: Corner) => void;
   /** Where it is used, asked at the cursor. */
   onUsages: (name: Name | undefined) => void;
@@ -73,21 +73,32 @@ export function askAtCursor(view: EditorView, actions: () => NameActions) {
   };
 }
 
+/** Command, or Control where there is none; it is held to follow a name. */
+const isFollowing = ({
+  metaKey,
+  ctrlKey,
+}: Pick<MouseEvent, "metaKey" | "ctrlKey">) =>
+  isMac() ? metaKey && !ctrlKey : ctrlKey;
+
 export const jumpOnPress = (actions: () => NameActions): Extension =>
   EditorView.domEventHandlers({
     // Keeps the editor from selecting, which counts as the user's own move.
     mousedown: ({ metaKey, ctrlKey }, view) => {
-      const isKept = metaKey || (ctrlKey && isMac());
+      const isKept = isMac() && (metaKey || ctrlKey);
       if (isKept) view.focus();
       return isKept;
     },
     click(event, view) {
-      const at = event.metaKey && nameUnder(view, event);
-      if (!at) return;
+      const at = isFollowing(event) && nameUnder(view, event);
+      if (!at || hasDragged(view)) return;
       view.dispatch({ selection: { anchor: at.position } });
       actions().onJump(at.name, cornerOf(view, at.position));
     },
   });
+
+/** Where the press isn't kept from the editor, a drag with it selects. */
+const hasDragged = ({ state }: EditorView) =>
+  !isMac() && !state.selection.main.empty;
 
 /** On macOS, a click with Control held asks for a menu too. */
 export const menuOnPress = (actions: () => MenuActions): Extension =>
