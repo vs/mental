@@ -56,7 +56,12 @@ export interface InstalledCopy {
   version: string;
   /** The file's path in the folder that the package was installed into. */
   file: string;
-  /** The folder it was installed from, if it was from one. */
+  /** The folder it was installed from, as it is written, if it was from one. */
+  writtenPath: string | null;
+}
+
+export interface PlacedCopy extends Pick<InstalledCopy, "name" | "file"> {
+  /** The folder it was installed from, without symbolic links. */
   localPath: string | null;
 }
 

@@ -4,10 +4,11 @@ import type { Language, Result } from "../../host/contract.ts";
 import { innermost, isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { pythonCopy, pythonInstalled } from "../libraries/python.ts";
-import type {
-  InstalledCopy,
-  InstalledFile,
-  LocalPackage,
+import {
+  type InstalledFile,
+  type LocalPackage,
+  type PlacedCopy,
+  standing,
 } from "../libraries/reading.ts";
 import {
   notInLibraries,
@@ -253,7 +254,7 @@ function copyLookup(repository: string, path: string): Lookup {
   const files = parts.flatMap((_, start) =>
     namesOf(parts.slice(start).join("/")),
   );
-  const isWanted = ({ file, localPath }: Omit<InstalledCopy, "version">) => {
+  const isWanted = ({ file, localPath }: PlacedCopy) => {
     if (localPath === null) return false;
     const inFolder = relative(localPath, join(repository, path));
     return [inFolder, inFolder.replace(/^src\//, "")]
@@ -323,7 +324,8 @@ async function libraryOf(
   }
   const copy = await pythonCopy(repository, path);
   if (copy) {
-    const { name, version, localPath } = copy;
+    const { name, version, writtenPath } = copy;
+    const localPath = writtenPath && (await standing(writtenPath));
     const files = namesOf(copy.file);
     return {
       version,

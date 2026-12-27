@@ -26,6 +26,7 @@ import {
   type LanguagePackages,
   LONGEST_PATH,
   namesIn,
+  type PlacedCopy,
   type Problem,
   Reader,
   standing,
@@ -360,18 +361,22 @@ export async function pythonCopy(
     name: normalized(nameIn(info)),
     version: versionIn(info),
     file,
-    localPath: await localPathOf(join(sitePackages, info), localPaths, reader),
+    writtenPath: await writtenPathOf(
+      join(sitePackages, info),
+      localPaths,
+      reader,
+    ),
   };
 }
 
-async function localPathOf(
+async function writtenPathOf(
   info: string,
   localPaths: PythonProject["localPaths"],
   reader: Reader,
 ): Promise<string | null> {
   const { localPath } = await installedFrom(info, reader);
   const name = normalized(nameIn(basename(info)));
-  return standingOrNull(folderOf(name, localPath, localPaths));
+  return folderOf(name, localPath, localPaths) ?? null;
 }
 
 /** What the installer says goes before what the project's files say. */
@@ -391,7 +396,7 @@ const standingOrNull = async (path: string | null | undefined) =>
 export async function pythonInstalled(
   { path: repository }: Repository,
   files: string[],
-  isWanted: (copy: Omit<InstalledCopy, "version">) => boolean,
+  isWanted: (copy: PlacedCopy) => boolean,
 ): Promise<InstalledFile[]> {
   const reader = new Reader();
   const { root, environment, localPaths } = await pythonProject(
@@ -410,7 +415,9 @@ export async function pythonInstalled(
     if (!info) continue;
     const name = normalized(nameIn(info));
     const folder = join(sitePackages, info);
-    const localPath = await localPathOf(folder, localPaths, reader);
+    const localPath = await standingOrNull(
+      await writtenPathOf(folder, localPaths, reader),
+    );
     if (isWanted({ name, file, localPath })) {
       return [{ path, version: versionIn(info) }];
     }

@@ -337,24 +337,34 @@ describe("a copy that can't be matched in time or at all", () => {
   });
 });
 
-test("a copy opens itself and says why if its repository's disk doesn't answer", async () => {
+test("a copy opens itself at once and says why if its repository's disk doesn't answer, which one question asks", async () => {
+  const { shared } = fixture;
   const { ask, repository } = await openStandIn(answers([location(copy)]), {
     folderMs: 500,
-    matchMs: 500,
+    matchMs: 2 * REAL_SYSTEM_MS,
   });
   const never = new Promise<never>(() => {});
   const silent = await silentFolders();
-  silent.set(fixture.shared, () => never);
+  silent.set(shared, () => never);
   const disk = await vi.importActual<typeof fs>("node:fs/promises");
   vi.mocked(fs.open).mockImplementation((path, ...rest) =>
-    String(path).startsWith(fixture.shared) ? never : disk.open(path, ...rest),
+    String(path).startsWith(shared) ? never : disk.open(path, ...rest),
   );
+  vi.mocked(fs.realpath).mockClear();
+  vi.mocked(fs.open).mockClear();
   onTestFinished(() => {
     vi.mocked(fs.realpath).mockReset();
     vi.mocked(fs.open).mockReset();
   });
-  const problem = expect.stringContaining("wasn't found within 0.5 s");
-  expect(await ask()).toEqual([{ ...own(repository, copy), problem }]);
+  const problem = `The folder ${shared} can't be opened now, so this is the installed copy. Put the folder back, or connect its disk again, then jump again.`;
+  for (let jump = 1; jump <= 5; jump += 1) {
+    expect(await ask()).toEqual([{ ...own(repository, copy), problem }]);
+  }
+  const asked = [
+    ...vi.mocked(fs.realpath).mock.calls,
+    ...vi.mocked(fs.open).mock.calls,
+  ].filter(([path]) => String(path).startsWith(shared));
+  expect(asked).toEqual([[shared]]);
 });
 
 test("a definition that doesn't come is an error once the time is over", async () => {

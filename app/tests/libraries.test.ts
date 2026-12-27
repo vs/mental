@@ -1661,7 +1661,7 @@ test("an installed file is a copy of its package's, and any other of nothing", a
     name: "one-tool",
     version: "1.0.0",
     file: "one/tool.py",
-    localPath: null,
+    writtenPath: null,
   });
   expect(await copyOf(`${PACKAGES}/one/other.py`)).toBeNull();
   expect(await copyOf("main.py")).toBeNull();
