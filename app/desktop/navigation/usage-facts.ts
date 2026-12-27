@@ -257,8 +257,8 @@ function copyLookup(repository: string, path: string): Lookup {
       .flatMap(namesOf)
       .includes(file);
   };
-  return async (repository) =>
-    (await pythonInstalled(repository, files, isWanted)).map(({ path }) => ({
+  return async (each) =>
+    (await pythonInstalled(each, files, isWanted)).map(({ path }) => ({
       path,
       isSame: false,
     }));
