@@ -304,7 +304,7 @@ Built after Task 17 (app-look) and before Task 7 (repository-links).
 
 ## Rework 1
 
-From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8), R12 (Q112, a stuck save), R13 (Q56, members only), R14 (Q191, problems that stay closed), R15 (Q54, large environments), R16 (Q71, tokens), R17 (Q98, links to click), R18 (Q190, short names), R19 (Q176, initials), R20 (Q137, every file in the history), R21 (Q170, a late Cancel), R22 (Q93, used names), R23 (Q50, adding a library's folder) and R24 (Q180, keys on every layout); Q124 changed only the design language. Three requests of that day are built by R25 (Q196, quiet focus), R26 (Q197, names as links) and R27 to R29 (Q198 and Q199, Markdown). They are built in the order R1, R7, R25, R8, R9, R21, R22, R13, R14, R19, R24, R10, R11, R15, R16, R17, R18, R23, R20, R5, R26, R12, R2, R3, R4, R27, R28, R29, R6, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency but the three of R27, which the user approved on 2026-12-27.
+From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8), R12 (Q112, a stuck save), R13 (Q56, members only), R14 (Q191, problems that stay closed), R15 (Q54, large environments), R16 (Q71, tokens), R17 (Q98, links to click), R18 (Q190, short names), R19 (Q176, initials), R20 (Q137, every file in the history), R21 (Q170, a late Cancel), R22 (Q93, used names), R23 (Q50, adding a library's folder) and R24 (Q180, keys on every layout); Q124 changed only the design language. Three requests of that day are built by R25 (Q196, quiet focus), R26 (Q197, names as links) and R27 to R29 (Q198 and Q199, Markdown), and two more by R30 (Q200, closing a tab) and R31 (Q201, sideways scroll). They are built in the order R1, R7, R25, R8, R9, R21, R22, R13, R14, R19, R24, R10, R11, R15, R16, R17, R18, R30, R31, R23, R20, R5, R26, R12, R2, R3, R4, R27, R28, R29, R6, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency but the three of R27, which the user approved on 2026-12-27.
 
 ## Task R1 (watch-process): Follow folders in a process of their own
 
@@ -642,3 +642,25 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 - Steps:
   1. Write `F26 shows Markdown` in `app/tests/ui/markdown.spec.tsx` and tests for hostile input: `javascript:`, `file:`, `data:`, `http:` and custom schemes, in any case and with control characters; a path that leads out of the repository, by `..`, a symbolic link or an encoded slash; an image too large, of another type than its name says, or an SVG with a script; an address with a user's name in it. The desktop part checks each by itself. Run them. Expected: fail.
   2. Build it. The page's rules for what it may load are widened by no more than images that the app itself hands over. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R30 (close-tab): Close a tab by key, never the window
+
+`fix(app): Close the open tab with Command-W, not the window`
+
+- Files: change `app/desktop/menu.ts`, `app/desktop/shell.ts` if the windows need it, `app/ui/commands.ts`, `app/ui/use-commands.ts`, `app/ui/app.tsx`, `CHANGELOG.md`; test `app/tests/electron.test.ts`, `app/tests/shell.test.ts`, `app/tests/commands.test.ts`, `app/tests/ui/tabs.spec.tsx`.
+- Interfaces: produces the command Close tab, with its shortcut, in the palette and the menu.
+- Steps:
+  1. Write `F27 closes a tab, not the window` in `app/tests/electron.test.ts`, with real key events in a window that isn't shown, and through the menu that the app really sets. The last step, no tab after a new start, is added by R3. Run it. Expected: fails, the window closes at the first press.
+  2. Write tests for the menu's items in both windows on macOS and Linux: no item but the intended one has the key. Run them. Expected: fail.
+  3. Build it. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R31 (sideways-scroll): Scroll sideways only to what is cut off
+
+`fix(app): Scroll sideways only to a line that is cut off`
+
+- Files: change `app/ui/source.tsx`, `app/ui/theme.css`, `CHANGELOG.md`; test `app/tests/ui/overflow.spec.tsx` (new).
+- Interfaces: none.
+- Steps:
+  1. Find the cause by reproducing it: measure every element of both windows that can scroll sideways, at several widths and zoom levels, with every panel, list and pop-up filled, and swipe with real wheel events. Record the table. The space after the end of a line in the source, and the page's stretch at its edges, are the first two to try.
+  2. Write `F28 stays in place sideways` in `app/tests/ui/overflow.spec.tsx`, with a longest line that ends just before, at and just after the edge. Run it. Expected: fails for each cause found.
+  3. Fix each cause that is real. Run the suite. Expected: passes. Commit by the commit skill.
