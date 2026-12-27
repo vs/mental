@@ -101,6 +101,12 @@ test.each([0, 8_190, 8_191, 8_192, 16_383])(
   },
 );
 
+test("a name can be longer than the most arguments a call takes", () => {
+  const isWhole =
+    nameFrom(Buffer.alloc(200_000, 0xe9)) === "\udce9".repeat(200_000);
+  expect(isWhole).toBe(true);
+});
+
 test("many bytes that aren't UTF-8 cost no more than one failed reading", () => {
   const decode = vi.spyOn(TextDecoder.prototype, "decode");
   onTestFinished(() => decode.mockRestore());

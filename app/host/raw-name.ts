@@ -44,12 +44,9 @@ function characterAt(bytes: Uint8Array, at: number): number | undefined {
     if (next >> 6 !== 0b10) return undefined;
     character = (character << 6) | (next & 0x3f);
   }
-  const isWhole = at + size <= bytes.length;
   const isSurrogate = character >= 0xd800 && character <= 0xdfff;
   const isCharacter = character <= 0x10ffff && !isSurrogate;
-  return isWhole && isCharacter && sizeOf(character) === size
-    ? character
-    : undefined;
+  return isCharacter && sizeOf(character) === size ? character : undefined;
 }
 
 /** How many bytes UTF-8 has for a character: it refuses one written in more. */
