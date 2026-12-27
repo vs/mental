@@ -254,6 +254,55 @@ test("a folder added slowly is kept with what changed meanwhile", async () => {
   expect(found[0]?.repositories).toEqual([shared, quick, added]);
 });
 
+/** Makes a folder tell nobody which one it is until the volume answers. */
+async function hideIdentity(folder: string) {
+  const disk = await vi.importActual<typeof fs>("node:fs/promises");
+  const volume = Promise.withResolvers<void>();
+  const questions = vi.fn(() => volume.promise);
+  vi.mocked(fs.stat).mockImplementation((async (path, options) => {
+    if (path === `${folder}/`) await questions();
+    return disk.stat(path, options);
+  }) as typeof fs.stat);
+  onTestFinished(() => {
+    volume.resolve();
+    vi.mocked(fs.stat).mockReset();
+  });
+  return {
+    asked: () => questions.mock.calls.length,
+    answer: () => volume.resolve(),
+  };
+}
+
+const orLate = <T>(work: Promise<T>) =>
+  Promise.race([work, pause(SYSTEM_WAIT.timeout, "late", { ref: false })]);
+
+test("a shown folder is added though one of the workspace doesn't answer", async () => {
+  const { store, shared, live } = await filledStore(BRIEF_MS);
+  await hideIdentity(shared.path);
+  const adding = store.addShown(live.id, fixture.base);
+  expect(await orLate(adding)).toMatchObject({ path: fixture.base });
+});
+
+test("a shown folder that stops answering is refused", async () => {
+  const { store, live } = await filledStore(BRIEF_MS);
+  await hideIdentity(fixture.base);
+  const adding = store.addShown(live.id, fixture.base);
+  await expect(orLate(adding)).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining(`${fixture.base} didn't answer within`),
+  });
+});
+
+test("another change passes while a shown folder is compared", async () => {
+  const { store, id, shared, live } = await filledStore(PATIENT_MS);
+  const volume = await hideIdentity(shared.path);
+  const adding = store.addShown(live.id, fixture.base);
+  await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
+  expect(await orLate(store.open(id))).toBeUndefined();
+  volume.answer();
+  expect(await adding).toMatchObject({ path: fixture.base });
+});
+
 test("one folder added twice at the same time is added once", async () => {
   const store = storeOf(PATIENT_MS);
   const { id } = await store.create("One");

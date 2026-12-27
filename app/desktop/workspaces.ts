@@ -34,6 +34,9 @@ const storedWorkspace = z.strictObject({
 type StoredFolder = z.infer<typeof storedFolder>;
 type StoredWorkspace = z.infer<typeof storedWorkspace>;
 
+/** No workspace holds the repository. Each problem has lines of its own. */
+export class NoRepository extends Failure {}
+
 /** Workspaces and their added folders, one file each in the data folder. */
 export class WorkspaceStore {
   readonly dataFolder: string;
@@ -326,7 +329,7 @@ export class WorkspaceStore {
             "It may have been removed from its workspace; its files stay where they are. Reload the workspace.",
           ]
         : problems.map(({ message }) => message);
-    throw new Failure({
+    throw new NoRepository({
       category: "not-found",
       message: `No workspace that can be read has a repository with the ID ${repository}. ${reasons.join("\n")}`,
     });

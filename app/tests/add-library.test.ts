@@ -131,6 +131,21 @@ test("a repository whose Git folder is elsewhere is one, and by a relative path"
   expect(await add()).toMatchObject({ value: { path: shared } });
 });
 
+test("a file named .git counts up to its largest size", async () => {
+  const { shared, svcLive } = work.fixture;
+  const elsewhere = join(work.folder, "elsewhere.git");
+  git(shared, ["init", "--quiet", "--separate-git-dir", elsewhere]);
+  const ofSize = (bytes: number) =>
+    writeFile(join(shared, ".git"), `gitdir: ${elsewhere}`.padEnd(bytes, "\n"));
+  await ofSize(2_049);
+  expect(await add()).toEqual(
+    refusal("validation", "isn't in a Git repository"),
+  );
+  expect(await added()).toEqual([["Work", svcLive]]);
+  await ofSize(2_048);
+  expect(await add()).toMatchObject({ value: { path: shared } });
+});
+
 type Mark = [what: string, put: (mark: string) => Promise<unknown>];
 
 test.each<Mark>([
@@ -473,6 +488,29 @@ test("what the disk says of a folder shows its name like the entry", async () =>
   const message = await messageOf(add({ path }));
   expect(message).toContain(`${work.folder}/a\\u{202E}b\\u{A}c\\u{20}`);
   expect(message).not.toMatch(/\u202E/);
+});
+
+test("a library's name writes no line of its own into a refusal", async () => {
+  const message = await messageOf(add({ library: "x\nAdded." }));
+  expect(message).toContain("x\\u{A}Added. isn't used from");
+  expect(message).not.toContain("\n");
+});
+
+test("where a link leads writes no line of its own into a refusal", async () => {
+  const { shared } = work.fixture;
+  await repositoryAt(shared);
+  const moved = join(work.folder, "x\nAdded.");
+  const { canonical } = Folders.prototype;
+  const lookUp = vi.spyOn(Folders.prototype, "canonical");
+  onTestFinished(() => lookUp.mockRestore());
+  lookUp.mockImplementationOnce(async function (this: Folders, folder) {
+    await rename(shared, moved);
+    await symlink(moved, shared);
+    return canonical.call(this, folder);
+  });
+  const message = await messageOf(add());
+  expect(message).toContain(`leads to ${work.folder}/x\\u{A}Added. now`);
+  expect(message).not.toContain("\n");
 });
 
 test("a refusal keeps the ends of its own lines", async () => {

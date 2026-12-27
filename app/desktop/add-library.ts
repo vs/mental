@@ -7,7 +7,7 @@ import { readBytes } from "./files/read.ts";
 import { foldersAroundHome, identityOf } from "./libraries/home.ts";
 import { librariesOf } from "./libraries/index.ts";
 import { LONGEST_PATH, unlessMissing } from "./libraries/reading.ts";
-import type { WorkspaceStore } from "./workspaces.ts";
+import { NoRepository, type WorkspaceStore } from "./workspaces.ts";
 
 type Asked = Params<"workspace.addLibrary">;
 
@@ -22,18 +22,23 @@ export async function addLibrary(
     await requireProject(asked.path);
     return await store.addShown(asked.repository, asked.path);
   } catch (error) {
-    const { category, message } = asFailure(error);
-    throw refusal(category, visibleMessage(message, asked.path));
+    const failure = asFailure(error);
+    const message =
+      failure instanceof NoRepository
+        ? visibleLines(failure.message)
+        : visibleMessage(failure.message, asked.path);
+    throw refusal(failure.category, message);
   }
 }
 
-/** Only the ends of lines that aren't in the path are the app's own. */
+/** No name from outside can end a line: only the store's message has lines. */
 function visibleMessage(message: string, path: string): string {
-  const inLines = (text: string) =>
-    text.split("\n").map(visibleText).join("\n");
-  if (!isAbsolute(path)) return inLines(message);
-  return message.split(path).map(inLines).join(visiblePath(path));
+  if (!isAbsolute(path)) return visibleText(message);
+  return message.split(path).map(visibleText).join(visiblePath(path));
 }
+
+const visibleLines = (text: string) =>
+  text.split("\n").map(visibleText).join("\n");
 
 async function requireUse(
   store: WorkspaceStore,
