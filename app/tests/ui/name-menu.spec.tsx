@@ -451,6 +451,13 @@ test("a change of the text closes the menu, whose name can be gone", async () =>
     .element(page.getByText("line_5 = 5", { exact: true }))
     .not.toBeInTheDocument();
   await expect.element(source).toHaveFocus();
+  files["b.py"] = fileOf(lines(1, 200));
+  tellChanged(host, "b.py");
+  await expect
+    .element(page.getByText("line_5 = 5", { exact: true }))
+    .toBeVisible();
+  await settle();
+  await expect.element(menu).not.toBeInTheDocument();
 });
 
 test("the menu stays when the file is read again unchanged", async () => {

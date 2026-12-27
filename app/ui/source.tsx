@@ -95,12 +95,12 @@ function TextView({
   const lastArrived = useRef(arrived);
   const [menu, setMenu] = useState<{ pressed: PressedName; text: string }>();
   // Its name can be gone from another text, or stand elsewhere.
-  const pressed = menu?.text === content.text ? menu.pressed : undefined;
+  if (menu && menu.text !== content.text) setMenu(undefined);
   const actions = useEffectEvent(() => ({
     ...props.actions,
     onMenu: (pressed: PressedName) => setMenu({ pressed, text: content.text }),
   }));
-  useRestoreLostFocusAfter(pressed !== undefined, textRef);
+  useRestoreLostFocusAfter(menu !== undefined, textRef);
 
   const open = useEffectEvent((parent: HTMLElement) => {
     const opened = openEditor(parent, content, spot.place.path, () =>
@@ -131,10 +131,10 @@ function TextView({
   return (
     <>
       <div ref={holder} className="source" />
-      {pressed && (
+      {menu && (
         <NameMenu
-          key={pressed.time}
-          pressed={pressed}
+          key={menu.pressed.time}
+          pressed={menu.pressed}
           onClose={() => setMenu(undefined)}
         />
       )}
