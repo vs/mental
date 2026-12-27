@@ -33,6 +33,9 @@ export interface NameLinkActions {
 /** The name that the pointer is on, and where it is declared, once known. */
 interface Pointed extends KnownLink {
   name: Name;
+  /** Stays from an answer that is outdated until the next one is there. */
+  isLink: boolean;
+  isAsked?: true;
 }
 
 /**
@@ -65,7 +68,7 @@ function linksIn(view: EditorView, actions: () => NameLinkActions) {
   function draw(): void {
     if (pointer.isDown()) return;
     const at = pointer.isFollowing() ? pointed.current() : undefined;
-    const next = at?.found ? at.name : undefined;
+    const next = at?.isLink ? at.name : undefined;
     if (next === linked) return;
     linked = next;
     view.dispatch({});
@@ -86,18 +89,24 @@ function linksIn(view: EditorView, actions: () => NameLinkActions) {
       pointed.forget();
       draw();
     },
+    askAgain() {
+      pointed.askAgain(pointer.name());
+      draw();
+    },
   });
 
   return {
     linked: () => linked,
     linkAt({ from }: Name): KnownLink | undefined {
       const at = pointed.current();
-      return at?.found && at.name.from === from ? at : undefined;
+      return at?.isLink && at.name.from === from ? at : undefined;
     },
     update({ docChanged, selectionSet }: ViewUpdate): void {
       if (!docChanged && !selectionSet) return;
       pointed.forget();
       linked = undefined;
+      if (!docChanged) return;
+      view.requestMeasure({ read: () => pointed.askAgain(pointer.name()) });
     },
     destroy(): void {
       stop();
@@ -145,13 +154,20 @@ function pointedName(
     pointed = undefined;
   }
 
+  function askSoon(asked: Pointed): void {
+    pointed = asked;
+    setTimeout(() => inTurn("newest", () => ask(asked)), WAIT_MS);
+  }
+
   async function ask(asked: Pointed): Promise<void> {
     if (pointed !== asked) return;
     if (isHeld() && actions().isServerReady()) {
+      asked.isAsked = true;
       const reply = await actions().declarationOf(asked.name);
       if (reply.ok && reply.value.length > 0) asked.found = reply.value;
-      onAnswer();
+      asked.isLink = asked.found !== undefined;
     } else forget();
+    onAnswer();
   }
 
   return {
@@ -160,10 +176,14 @@ function pointedName(
     moveTo(name: Name | undefined): void {
       if (name?.from === pointed?.name.from) return;
       forget();
-      if (!name) return;
-      const asked: Pointed = { name };
-      pointed = asked;
-      setTimeout(() => inTurn("newest", () => ask(asked)), WAIT_MS);
+      if (name) askSoon({ name, isLink: false });
+    },
+    /** Once for all the changes that come before the question does. */
+    askAgain(name: Name | undefined): void {
+      if (!name) forget();
+      else if (!pointed || pointed.isAsked) {
+        askSoon({ name, isLink: pointed?.isLink === true });
+      }
     },
   };
 }
@@ -174,13 +194,14 @@ interface Hearing {
   letGo: () => void;
   point: (to: MouseEvent | undefined) => void;
   drop: () => void;
+  askAgain: () => void;
 }
 
 /** Hears of the pointer, of the key, and of all that ends a link. */
 function listen(
   view: EditorView,
   onOutdated: NameLinkActions["onOutdated"],
-  { hold, letGo, point, drop }: Hearing,
+  { hold, letGo, point, drop, askAgain }: Hearing,
 ): () => void {
   const listening = new AbortController();
   const { signal } = listening;
@@ -229,6 +250,6 @@ function listen(
   // The key can be let go in another window, which this one doesn't hear.
   addEventListener("blur", letGo, { signal });
   whenMenuOpens(letGo, signal);
-  signal.addEventListener("abort", onOutdated(drop));
+  signal.addEventListener("abort", onOutdated(askAgain));
   return () => listening.abort();
 }

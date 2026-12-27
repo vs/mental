@@ -377,39 +377,117 @@ const outdated: [string, (known: Known) => unknown][] = [
   ],
 ];
 
+test.each(outdated)("%s asks again, also for a click", async (_, change) => {
+  let target = direct("b.py", 100);
+  const known = await showNames({ 5: () => found(target) });
+  await hold();
+  await rest(5);
+  await expectLink("line_5");
+  target = direct("b.py", 200);
+  await change(known);
+  await expect.poll(known.asked).toEqual([5, 5]);
+  await expectLink("line_5");
+  await press(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  focusSource();
+  await expect.poll(cursorLine).toBe("line_200 = 200");
+  expect(known.asked()).toEqual([5, 5]);
+});
+
+test.each<[string, Answer]>([
+  ["no longer has a declaration", found()],
+  ["can't be asked for any more", refused],
+])("a link goes once its name %s", async (_, next) => {
+  let answer: Answer = found(direct("b.py", 1));
+  const { host, asked } = await showNames({ 5: () => answer });
+  await hold();
+  await rest(5);
+  await expectLink("line_5");
+  answer = next;
+  tellChanged(host, "b.py");
+  await expectLink(undefined);
+  await settle();
+  expect(asked()).toEqual([5, 5]);
+});
+
+test("a file that keeps changing neither hides the link nor asks each time", async () => {
+  const { host, asked } = await showNames({ 5: found(direct("b.py", 1)) });
+  await hold();
+  await rest(5);
+  await expectLink("line_5");
+  let gone = 0;
+  const watched = new MutationObserver(() => {
+    if (!linkElement()) gone++;
+  });
+  watched.observe(scroller(), { childList: true, subtree: true });
+  onTestFinished(() => watched.disconnect());
+  const started = performance.now();
+  let changes = 0;
+  while (performance.now() - started < 1000) {
+    tellChanged(host, "b.py");
+    changes++;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const waits = Math.ceil((performance.now() - started) / 100);
+  expect(gone).toBe(0);
+  expect(changes).toBeGreaterThan(waits);
+  expect(asked().length).toBeGreaterThan(2);
+  expect(asked().length).toBeLessThanOrEqual(1 + waits);
+});
+
+test("a change asks nothing without the key, or away from the source", async () => {
+  const { host, asked } = await showNames({ 5: found(direct("b.py", 1)) });
+  await rest(5);
+  tellChanged(host, "b.py");
+  await settle();
+  await hold();
+  await expectLink("line_5");
+  await release();
+  tellChanged(host, "b.py");
+  await settle();
+  expect(asked()).toEqual([5]);
+  await hold();
+  await expectLink("line_5");
+  await button("shared").first().hover();
+  tellChanged(host, "b.py");
+  await settle();
+  expect(asked()).toEqual([5, 5]);
+});
+
 test.each(outdated)(
-  "%s drops the link, and a click asks again",
+  "an answer that comes after %s is dropped, and asked for again",
   async (_, change) => {
-    let target = direct("b.py", 100);
-    const known = await showNames({ 5: () => found(target) });
-    await hold();
+    const answers = [later(), later()];
+    let count = 0;
+    const known = await showNames({
+      5: () => (answers[count++] as (typeof answers)[0]).answer,
+    });
     await rest(5);
-    await expectLink("line_5");
-    target = direct("b.py", 200);
+    await hold();
+    await expect.poll(known.asked).toEqual([5]);
     await change(known);
-    await expectLink(undefined);
     await settle();
-    expect(known.asked()).toEqual([5]);
-    await press(5);
-    await expect.element(shownTab).toHaveAccessibleName("b.py");
-    focusSource();
-    await expect.poll(cursorLine).toBe("line_200 = 200");
+    answers[0]?.give(found(direct("b.py", 1)));
+    await expect.poll(known.asked).toEqual([5, 5]);
+    await settle();
+    await expectLink(undefined);
+    answers[1]?.give(found(direct("b.py", 2)));
+    await expectLink("line_5");
   },
 );
 
-test.each<[string, (known: Known) => unknown]>([
-  ...outdated,
+test.each<[string, () => unknown]>([
   ["a scroll", () => scroller().scrollBy({ top: 21 })],
   ["a cursor moved by key", () => userEvent.keyboard("a")],
   ["a pointer that moved on", () => rest(7)],
 ])("an answer that comes after %s is dropped", async (_, change) => {
   const first = later();
-  const known = await showNames({ 5: first.answer });
+  const { asked } = await showNames({ 5: first.answer });
   await press(3);
   await rest(5);
   await hold();
-  await expect.poll(known.asked).toEqual([5]);
-  await change(known);
+  await expect.poll(asked).toEqual([5]);
+  await change();
   await settle();
   first.give(found(direct("b.py", 1)));
   await settle();
@@ -501,7 +579,6 @@ test.each<[string, ServerStatus[]]>([
   await settle();
   expect(asked()).toEqual([]);
   host.tell("servers.changed", [python]);
-  await rest(5, 30);
   await expectLink("line_5");
   host.tell("servers.changed", servers);
   await expectLink(undefined);
@@ -820,5 +897,33 @@ test.each(systems)(
     await send("mouseMoved", 5);
     await send("mouseReleased", 5, { buttons: 0 });
     await expect.element(shownTab).toHaveAccessibleName("b.py");
+  },
+);
+
+test.each(systems)(
+  "a press with %s on a link that is asked for again jumps by its own question",
+  async (_, system) => {
+    const again = later();
+    const answers = [
+      found(direct("b.py", 100)),
+      again.answer,
+      found(direct("b.py", 200)),
+    ];
+    let count = 0;
+    const { host, asked, send } = await showForMouse(system, {
+      5: () => answers[count++] as Answer,
+    });
+    await send("mouseMoved", 5, { buttons: 0 });
+    await expectLink("line_5");
+    tellChanged(host, "b.py");
+    await expect.poll(asked).toEqual([5, 5]);
+    await expectLink("line_5");
+    await send("mousePressed", 5);
+    tellChanged(host, "b.py");
+    await send("mouseReleased", 5, { buttons: 0 });
+    await expect.element(shownTab).toHaveAccessibleName("b.py");
+    focusSource();
+    await expect.poll(cursorLine).toBe("line_200 = 200");
+    expect(asked()).toEqual([5, 5, 5]);
   },
 );
