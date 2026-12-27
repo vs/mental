@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type {
   FileContent,
   Host,
@@ -171,8 +172,10 @@ function useFolders<T>(
   }
 
   function toggleFolder(repository: string, folder: FolderRow): void {
-    const open = toggled(openFolders(repository), folder);
-    setFoldersOf(new Map(foldersOf).set(repository, open));
+    setFoldersOf((held) => {
+      const open = held.get(repository) ?? nothingOpen;
+      return new Map(held).set(repository, toggled(open, folder));
+    });
   }
 
   function list(repository: string): void {
@@ -262,6 +265,8 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     setTabs(next);
   }
 
+  // The next press goes by the tabs and the history that are drawn. So what
+  // changes them without a press is drawn at once, or the press would undo it.
   return {
     ...held,
     ...visits,
@@ -271,13 +276,17 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     openLasting: (file: OpenFile) => choose(openLasting(tabs, file), file),
     close: ({ id }: { id: string }) => choose(closeTab(tabs, id)),
     restore(id: string, before: Restored): void {
-      held.restore(id, before);
-      restore(id, before);
+      flushSync(() => {
+        held.restore(id, before);
+        restore(id, before);
+      });
     },
     /** Closes the others in every workspace, and forgets their places. */
     keepFiles(isKept: (file: OpenFile) => boolean): void {
-      dropPlaces(isKept);
-      held.keepFiles(isKept);
+      flushSync(() => {
+        dropPlaces(isKept);
+        held.keepFiles(isKept);
+      });
     },
   };
 }

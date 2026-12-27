@@ -348,13 +348,65 @@ test("a state that comes late is shown in its workspace, under what was opened",
   await expect.poll(firstVisibleLine).toBe("line_100 = 100");
 });
 
-test("a file that was moved in before its state came stays where it is", async () => {
+/** With the sidebar open, and the saved tabs still on their way. */
+async function restartUnanswered() {
   const late = Promise.withResolvers<Reply<ViewState | null>>();
-  const { saved } = restart({ answers: { "view.read": () => late.promise } });
+  const shown = restart({ answers: { "view.read": () => late.promise } });
   await button("shared").click();
+  const answer = () => late.resolve({ ok: true, value: threeTabs });
+  return { ...shown, answer };
+}
+
+/** The page goes on as far as it does before it draws. */
+async function beforeItDraws(microtasks: number) {
+  for (let ran = 0; ran < microtasks; ran += 1) await Promise.resolve();
+}
+
+test.each([3, 10, 50])(
+  "a click %i microtasks after the state came closes none of its tabs",
+  async (microtasks) => {
+    const { saved, answer } = await restartUnanswered();
+    await expect.element(row("lib.rs")).toBeVisible();
+    const file = row("lib.rs").element() as HTMLElement;
+    answer();
+    await beforeItDraws(microtasks);
+    file.click();
+    await expect.poll(names).toEqual(["c.py", "a.py", "lib.rs"]);
+    await expect.poll(() => saved.at(-1)?.state.tabs).toHaveLength(3);
+    await button("Back").click();
+    await expect.element(shownTab).toHaveAccessibleName("a.py");
+    await button("Back").click();
+    await expect.element(shownTab).toHaveAccessibleName("b.py");
+  },
+);
+
+test.each([3, 10, 50])(
+  "a click %i microtasks after a file was found gone doesn't bring it back",
+  async (microtasks) => {
+    const late = Promise.withResolvers<Reply<OpenFile[]>>();
+    restart({
+      states: { [services.id]: threeTabs },
+      answers: { "files.gone": () => late.promise },
+    });
+    await expect.poll(names).toEqual(["c.py", "a.py", "b.py"]);
+    const other = tab("b.py").element() as HTMLElement;
+    late.resolve({
+      ok: true,
+      value: [{ repository: shared.id, path: "c.py" }],
+    });
+    await beforeItDraws(microtasks);
+    other.click();
+    await expect.element(shownTab).toHaveAccessibleName("b.py");
+    await saveIsOver();
+    expect(names()).toEqual(["a.py", "b.py"]);
+  },
+);
+
+test("a file that was moved in before its state came stays where it is", async () => {
+  const { saved, answer } = await restartUnanswered();
   await row("c.py").click();
   await clickInPlace("line_5 = 5");
-  late.resolve({ ok: true, value: threeTabs });
+  answer();
   await expect.poll(names).toEqual(["c.py", "a.py", "b.py"]);
   await expect.element(shownTab).toHaveAccessibleName("c.py");
   expect(firstVisibleLine()).toBe("line_1 = 1");
