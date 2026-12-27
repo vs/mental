@@ -11,15 +11,17 @@ import {
   ViewPlugin,
 } from "@codemirror/view";
 import type { Reply } from "../host/contract.ts";
+import { SIGNATURE_KEYS } from "./commands.ts";
 import { MODIFIERS } from "./last-input.ts";
 import { measureNow } from "./measure-now.ts";
 import { isMenuOpen, whenMenuOpens } from "./menu.tsx";
-import { type Name, nameAt } from "./names.ts";
+import { isFollowing, type Name, nameAt } from "./names.ts";
+import { shortcutText } from "./shortcuts.ts";
 
 const HOVER_MS = 300;
 
-const NO_NAME =
-  "There is no name at the cursor. Put the cursor on a name, then press ⌘I to see its signature.";
+const noName = () =>
+  `There is no name at the cursor. Put the cursor on a name, then press ${shortcutText({ keys: SIGNATURE_KEYS })} to see its signature.`;
 
 const SCROLL_BY: Partial<Record<string, number>> = {
   ArrowUp: -60,
@@ -151,7 +153,7 @@ function askAtCursor(
     signatureOf(name).then((reply) =>
       sayAtCursor(view, asked, answerOf(name, reply)),
     );
-  } else sayAtCursor(view, asked, { text: NO_NAME, kind: "words" });
+  } else sayAtCursor(view, asked, { text: noName(), kind: "words" });
 }
 
 function answerOf(name: Name, reply: Reply<string | null>): Answer {
@@ -230,12 +232,10 @@ function endings(
 }
 
 /** A key that is held since it asked, one alone, and a copy of the signature. */
-function keepsOpen(
-  view: EditorView,
-  { key, metaKey, repeat }: KeyboardEvent,
-): boolean {
+function keepsOpen(view: EditorView, event: KeyboardEvent): boolean {
+  const { key, repeat } = event;
   if (MODIFIERS.includes(key) || (repeat && isAsked(view))) return true;
-  const isCopy = metaKey && key.toLowerCase() === "c";
+  const isCopy = isFollowing(event) && key.toLowerCase() === "c";
   return isCopy && isInTooltip(view, (getSelection() as Selection).anchorNode);
 }
 

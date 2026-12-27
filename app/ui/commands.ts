@@ -22,6 +22,9 @@ export interface Command {
   run(): void;
 }
 
+/** The source says them too, where it has no name to show one of. */
+export const SIGNATURE_KEYS = "CmdOrCtrl+I";
+
 /** What each picker lists, and the command that opens and closes it. */
 export const PICKERS = {
   commands: "commands.show",
@@ -178,7 +181,7 @@ function readerCommands(state: MainState): Command[] {
     {
       id: "source.signature",
       title: "Show signature",
-      keys: "CmdOrCtrl+I",
+      keys: SIGNATURE_KEYS,
       isEnabled,
       run: () => reader?.showSignature(),
     },

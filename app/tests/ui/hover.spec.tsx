@@ -305,13 +305,20 @@ test("a signature leaves the tabs and what is above the source in sight", async 
   }
 });
 
-/** Presses Command-C without touching the clipboard of this computer. */
-function pressCopy(key = "c") {
-  const press = { key, metaKey: true, bubbles: true };
+function onSystem(name: string) {
+  const platform = vi.spyOn(navigator, "platform", "get");
+  onTestFinished(() => platform.mockRestore());
+  return platform.mockReturnValue(name);
+}
+
+/** Presses a shortcut without touching the clipboard of this computer. */
+function pressCopy(key = "c", held: KeyboardEventInit = { metaKey: true }) {
+  const press = { key, ...held, bubbles: true };
   document.body.dispatchEvent(new KeyboardEvent("keydown", press));
 }
 
 test("the text of a signature can be selected and copied", async () => {
+  const platform = onSystem("MacIntel");
   await showNames({ 5: signature("line_5: int") });
   await rest(5);
   await expectTipInSource();
@@ -329,9 +336,24 @@ test("the text of a signature can be selected and copied", async () => {
   }
   pressCopy();
   pressCopy("C");
+  platform.mockReturnValue("Linux x86_64");
+  pressCopy("c", { ctrlKey: true });
   await pause(100);
   await expect.element(tip).toBeVisible();
-  pressCopy("x");
+  pressCopy("x", { ctrlKey: true });
+  await expect.element(tip).not.toBeInTheDocument();
+});
+
+test.each([
+  ["Control-C on macOS", "MacIntel", { ctrlKey: true }],
+  ["the Super key with C elsewhere", "Linux x86_64", { metaKey: true }],
+])("%s copies nothing, and closes the signature", async (_, name, held) => {
+  onSystem(name);
+  await showNames({ 5: signature("line_5: int") });
+  await rest(5);
+  await expect.element(tip).toBeVisible();
+  getSelection()?.selectAllChildren(tip.element());
+  pressCopy("c", held);
   await expect.element(tip).not.toBeInTheDocument();
 });
 
@@ -565,14 +587,26 @@ test.each<[string, Answer, string]>([
   expect(said).toEqual([words]);
 });
 
-test("⌘I says that there is no name at the cursor", async () => {
+test.each([
+  ["⌘I", "MacIntel"],
+  ["Ctrl+I", "Linux x86_64"],
+])("%s says that there is no name at the cursor", async (keys, system) => {
   const { host } = await showNames({}, { disk: { "a.py": "= 1" } });
   await page.getByText("= 1").click({ position: { x: 3, y: 10 } });
-  await askByKey();
+  onSystem(system);
+  document.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "i",
+      keyCode: 73,
+      metaKey: keys === "⌘I",
+      ctrlKey: keys === "Ctrl+I",
+      bubbles: true,
+    }),
+  );
   await expect
     .element(tip)
     .toHaveTextContent(
-      "There is no name at the cursor. Put the cursor on a name, then press ⌘I to see its signature.",
+      `There is no name at the cursor. Put the cursor on a name, then press ${keys} to see its signature.`,
     );
   expect(hovers(host)).toEqual([]);
 });
