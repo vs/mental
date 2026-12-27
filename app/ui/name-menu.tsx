@@ -31,7 +31,7 @@ export function NameMenu(props: { pressed: PressedName; onClose: () => void }) {
             tabIndex={-1}
             className="menu-item"
             aria-label={`${command.title}, ${shortcut}`}
-            onClick={commandOf(id).run}
+            onClick={command.run}
           >
             <span>{command.title}</span>
             <kbd>{shortcut}</kbd>
