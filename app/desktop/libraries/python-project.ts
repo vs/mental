@@ -140,8 +140,8 @@ export async function pythonRoot(
 
 /**
  * The root by the rule of `pythonRoot`, for a library's file that is open. It
- * stays open while one of the project's files is half written: one that can't
- * be read doesn't rule out that the repository is a member.
+ * stays open while one of the project's files can't be read: that doesn't rule
+ * out that the repository is a member.
  */
 export async function pythonRootOfOpenFile(
   folder: string,
