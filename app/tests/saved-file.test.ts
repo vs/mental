@@ -23,12 +23,14 @@ vi.mock("node:fs/promises", { spy: true });
 let folder: string;
 let path: string;
 let told: (HostError | null)[];
+const tell = vi.fn<(problem: HostError | null) => void>();
 let file: SavedFile<{ format: 1; at: number }>;
 
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), "mental-saved-"));
   path = join(folder, "state.json");
   told = [];
+  tell.mockReset().mockImplementation((problem) => void told.push(problem));
   file = new SavedFile(
     {
       path,
@@ -36,7 +38,7 @@ beforeEach(async () => {
       holds: "where it was",
       renew: "move it",
     },
-    (problem) => told.push(problem),
+    tell,
   );
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.mocked(writeFile).mockClear();
@@ -180,6 +182,32 @@ test.each([
     expect(writes()).toBe(2);
   },
 );
+
+test("a listener that throws stops no later write, and fails none", async () => {
+  tell.mockImplementation(() => {
+    throw new Error("the page is gone");
+  });
+  const held = holdNextWrite();
+  save(1);
+  const first = file.flush();
+  save(2);
+  const second = file.flush();
+  held.resolve();
+  await expect(first).rejects.toThrow("the page is gone");
+  await expect(second).rejects.toThrow("the page is gone");
+  expect(tell.mock.calls).toEqual([[null]]);
+  expect(await saved()).toBe(1);
+
+  await expect(file.flush()).rejects.toThrow("the page is gone");
+  expect(await saved()).toBe(2);
+
+  vi.mocked(writeFile).mockRejectedValueOnce(refuse());
+  save(3);
+  await expect(file.flush()).rejects.toThrow("the page is gone");
+  tell.mockReset();
+  await file.flush();
+  expect(await saved()).toBe(3);
+});
 
 test("an error of the disk without a known fix is told as well", async () => {
   vi.mocked(writeFile).mockRejectedValueOnce(new Error("EIO: i/o error"));

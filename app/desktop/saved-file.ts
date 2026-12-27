@@ -89,7 +89,8 @@ export class SavedFile<T> {
 
   /**
    * Begins at once to write what isn't written yet, so that a quit sees a write
-   * under way and waits for it. Settles once all of it was tried.
+   * under way and waits for it. Settles once all of it was tried; if `tell`
+   * throws, rejects with that, and the next flush goes on.
    */
   flush(): Promise<void> {
     clearTimeout(this.#timer);
@@ -97,32 +98,36 @@ export class SavedFile<T> {
     if (this.#unsaved !== undefined) {
       this.#due = this.#unsaved;
       this.#unsaved = undefined;
-      this.#writing ??= this.#writeDue();
     }
+    if (this.#due !== undefined) this.#writing ??= this.#writeDue();
     return this.#writing ?? Promise.resolve();
   }
 
   /** One write at a time, or an older value could be the last to arrive. */
   async #writeDue(): Promise<void> {
-    while (this.#due !== undefined) {
-      const due = this.#due;
-      this.#due = undefined;
-      await this.#tryToWrite(due);
+    try {
+      while (this.#due !== undefined) {
+        const due = this.#due;
+        this.#due = undefined;
+        await this.#tryToWrite(due);
+      }
+    } finally {
+      this.#writing = undefined;
     }
-    this.#writing = undefined;
   }
 
   async #tryToWrite(due: { value: T }): Promise<void> {
     try {
       await this.write(due.value);
-      this.#isFailing = false;
-      this.#tell(null);
     } catch (error) {
       if (this.#due === undefined) this.#unsaved ??= due;
       if (this.#isFailing) return;
       this.#isFailing = true;
       this.#tell({ category: "unavailable", message: this.#unwritten(error) });
+      return;
     }
+    this.#isFailing = false;
+    this.#tell(null);
   }
 
   #unwritten(error: unknown): string {
