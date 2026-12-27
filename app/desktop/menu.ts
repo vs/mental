@@ -1,5 +1,6 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { MenuCommand, PageName } from "../host/contract.ts";
+import type { ZoomChange } from "./window-state.ts";
 
 /**
  * The application menu, with the commands of the window in front. Their keys are
@@ -10,6 +11,7 @@ export function menuTemplate(menu: {
   commands: MenuCommand[];
   isPackaged: boolean;
   onRun: (id: string) => void;
+  onZoom: (change: ZoomChange) => void;
 }): MenuItemConstructorOptions[] {
   const isMac = process.platform === "darwin";
   return [
@@ -41,9 +43,10 @@ export function menuTemplate(menu: {
       submenu: [
         // Either would leave the user of the packaged app without the open tabs.
         ...(menu.isPackaged ? [] : developerItems),
-        { role: "resetZoom" },
-        { role: "zoomIn" },
-        { role: "zoomOut" },
+        ...zoomItems.map(({ change, ...item }) => ({
+          ...item,
+          click: () => menu.onZoom(change),
+        })),
         { type: "separator" },
         { role: "togglefullscreen" },
       ],
@@ -61,6 +64,13 @@ const CLOSING_KEYS = {
   main: ["CmdOrCtrl+Shift+W"],
   manage: ["CmdOrCtrl+W", "CmdOrCtrl+Shift+W"],
 };
+
+/** As Electron's own, which would zoom one window and tell nobody. */
+const zoomItems = [
+  { change: "reset", label: "Actual Size", accelerator: "CommandOrControl+0" },
+  { change: "in", label: "Zoom In", accelerator: "CommandOrControl+Plus" },
+  { change: "out", label: "Zoom Out", accelerator: "CommandOrControl+-" },
+] as const;
 
 const developerItems: MenuItemConstructorOptions[] = [
   { role: "reload" },

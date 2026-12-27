@@ -11,6 +11,7 @@ export function standInWindows(given: Partial<Windows> = {}): Windows {
     isOpen: () => false,
     close: () => {},
     setCommands: () => {},
+    problems: () => [],
     ...given,
   };
 }

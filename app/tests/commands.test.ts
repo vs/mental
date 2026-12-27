@@ -531,6 +531,7 @@ function menuOn(
     ],
     isPackaged,
     onRun: (id) => ran.push(id),
+    onZoom: (to) => ran.push(to),
   });
   const itemsOf = (label: string) =>
     template.find((each) => each.label === label)
@@ -596,7 +597,7 @@ test.each([
   },
 );
 
-const ZOOM = ["resetZoom", "zoomIn", "zoomOut", "separator"];
+const ZOOM = ["Actual Size", "Zoom In", "Zoom Out", "separator"];
 
 test.each([
   ["darwin", true, ["appMenu"], []],
@@ -614,13 +615,24 @@ test.each([
       "View",
       "windowMenu",
     ]);
-    expect(itemsOf("View").map(({ role, type }) => role ?? type)).toEqual([
-      ...developer,
-      ...ZOOM,
-      "togglefullscreen",
-    ]);
+    const named = itemsOf("View").map(
+      ({ role, type, label }) => role ?? type ?? label,
+    );
+    expect(named).toEqual([...developer, ...ZOOM, "togglefullscreen"]);
   },
 );
+
+test("the zoom has the shortcuts it has everywhere", () => {
+  const { ran, itemsOf } = menuOn("darwin", true);
+  const items = itemsOf("View").slice(0, 3);
+  expect(items.map(({ accelerator }) => accelerator)).toEqual([
+    "CommandOrControl+0",
+    "CommandOrControl+Plus",
+    "CommandOrControl+-",
+  ]);
+  for (const { click } of items) click?.({} as never, undefined, {} as never);
+  expect(ran).toEqual(["reset", "in", "out"]);
+});
 
 test("repositories and workspaces of the same name are told apart", () => {
   const twin = (path: string) => repository("api", { id: path, path });

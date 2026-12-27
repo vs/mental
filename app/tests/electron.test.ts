@@ -9,10 +9,12 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import type * as Electron from "electron";
 import type { ElectronApplication, Page } from "playwright";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { toolPath } from "../desktop/tools.ts";
+import { ZOOM } from "../desktop/window-state.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
 import { git, trackAndWrite } from "./support/git.ts";
@@ -556,6 +558,106 @@ function letMenuCloseUnfocusedWindow({ BrowserWindow, Menu }: typeof Electron) {
     set(menu && Menu.buildFromTemplate(copyOf(menu)));
   Menu.setApplicationMenu(Menu.getApplicationMenu());
 }
+
+const PLACE = { x: 60, y: 70, width: 900, height: 700 };
+
+/** What the user does to the window in front, as the system then tells it. */
+async function moveAndZoom(app: ElectronApplication) {
+  await app.evaluate(({ BrowserWindow, Menu }, place) => {
+    BrowserWindow.getAllWindows()[0]?.setBounds(place);
+    const items = Menu.getApplicationMenu()?.items ?? [];
+    const zoomIn = items
+      .flatMap(({ submenu }) => submenu?.items ?? [])
+      .find(({ label }) => label === "Zoom In");
+    zoomIn?.click();
+    zoomIn?.click();
+  }, PLACE);
+}
+
+const placeAndZoom = (app: ElectronApplication) =>
+  app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().map((window) => ({
+      place: window.getBounds(),
+      zoom: window.webContents.getZoomLevel(),
+    })),
+  );
+
+const stateIn = async (dataFolder: string) =>
+  JSON.parse(
+    await readFile(join(dataFolder, "main-window.json"), "utf8").catch(
+      () => "null",
+    ),
+  );
+
+const LEFT = { format: 1, bounds: PLACE, mode: "normal", zoomLevel: 1 };
+
+test.each([
+  ["at once by a quit", 0, (app: ElectronApplication) => app.close()],
+  ["at once by SIGTERM", 0, endBySignal],
+  ["at once by its last window", 0, closeLastWindow],
+  ["two seconds later by a crash", 2_000, killApp],
+])(
+  "the size, place and zoom are back after an app ended %s",
+  async (_, waitMs, end) => {
+    const { dataFolder } = await openServices();
+    const app = await launchApp(dataFolder);
+    await app.firstWindow();
+    await moveAndZoom(app);
+    // On Linux the window system answers a move later.
+    await expect
+      .poll(async () => (await placeAndZoom(app))[0]?.place, SYSTEM_WAIT)
+      .toEqual(PLACE);
+    await wait(waitMs);
+    await end(app);
+    expect(await stateIn(dataFolder)).toEqual(LEFT);
+
+    const again = await launchApp(dataFolder);
+    const page = await again.firstWindow();
+    await page.getByRole("button", { name: "Workspace: Services" }).waitFor();
+    expect(await placeAndZoom(again)).toEqual([{ place: PLACE, zoom: 1 }]);
+    await page.getByRole("button", { name: "Workspace: Services" }).click();
+    const opened = again.waitForEvent("window");
+    await page.getByRole("menuitem", { name: "Manage workspaces…" }).click();
+    await (await opened)
+      .getByRole("button", { name: "Rename", exact: true })
+      .waitFor();
+    expect((await placeAndZoom(again)).map(({ zoom }) => zoom)).toEqual([1, 1]);
+  },
+);
+
+async function endBySignal(app: ElectronApplication) {
+  const closed = app.waitForEvent("close");
+  app.process().kill("SIGTERM");
+  await closed;
+}
+
+async function closeLastWindow(app: ElectronApplication) {
+  const closed = app.waitForEvent("close");
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]?.close(),
+  );
+  await closed;
+}
+
+test("the zoom ends where Electron's does, and Chromium keeps none of its own", async () => {
+  const { dataFolder } = await openServices();
+  const app = await launchApp(dataFolder);
+  await app.firstWindow();
+  const levels = await app.evaluate(({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+    return [-99, 99].map((level) => {
+      contents?.setZoomLevel(level);
+      return contents?.getZoomLevel();
+    });
+  });
+  expect(levels[0]).toBeCloseTo(ZOOM.lowest, 10);
+  expect(levels[1]).toBeCloseTo(ZOOM.highest, 10);
+  expect(
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]?.webContents.getZoomMode(),
+    ),
+  ).toBe("isolated");
+});
 
 test("a second copy on the same data ends, and the first stays", async () => {
   const fixture = await makeFixture();

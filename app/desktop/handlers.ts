@@ -3,12 +3,14 @@ import type {
   EventName,
   FileContent,
   Handlers,
+  HostError,
   Links,
   MenuCommand,
   PageName,
   Payload,
   Repository,
   RequestName,
+  Result,
 } from "../host/contract.ts";
 import { shownName } from "../host/raw-name.ts";
 import { addLibrary } from "./add-library.ts";
@@ -52,6 +54,8 @@ export interface Windows {
   close(page: PageName): void;
   /** What the application menu offers while the page's window is in front. */
   setCommands(page: PageName, commands: MenuCommand[]): void;
+  /** What keeps the windows from being as they were left, for a page to show. */
+  problems(): HostError[];
 }
 
 /** With 24 apps starting at once, the first window was there within 2 s. */
@@ -265,6 +269,15 @@ async function followedLinks(
   return { found, problems: [...unfollowed.flat(), ...problems] };
 }
 
+/** Each page shows the problems it is given with the workspaces. */
+async function listed(
+  store: WorkspaceStore,
+  windows: Windows,
+): Promise<Result<"workspace.list">> {
+  const { problems, ...workspaces } = await store.list();
+  return { ...workspaces, problems: [...problems, ...windows.problems()] };
+}
+
 /** A start that was given up opens no window later. */
 function openFirst(
   store: WorkspaceStore,
@@ -397,7 +410,7 @@ function workspaceHandlers(
 
   return {
     "workspace.list": () =>
-      answerWithin(limitMs, diskIsSlow, () => store.list()),
+      answerWithin(limitMs, diskIsSlow, () => listed(store, windows)),
     "workspace.create": ({ name }) =>
       change(() => changedBy(store.create(name))),
     "workspace.rename": ({ workspace, name }) =>

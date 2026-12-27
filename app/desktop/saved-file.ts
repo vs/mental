@@ -2,9 +2,13 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { prettifyError, type z } from "zod";
 import type { HostError, Reply } from "../host/contract.ts";
-import { errorCode, Failure, folderFailure } from "./failure.ts";
+import { asFailure, errorCode, Failure, folderFailure } from "./failure.ts";
 import { writeAtomically } from "./files/atomic.ts";
 import { jsonFile } from "./files/json.ts";
+import { answerWithin } from "./limit.ts";
+
+/** Leaves time to write within a second of the change. */
+export const SAVE_DELAY_MS = 750;
 
 interface About<T> {
   path: string;
@@ -18,9 +22,20 @@ interface About<T> {
 /** A value in a file of its own in the app's data folder. */
 export class SavedFile<T> {
   readonly #about: About<T>;
+  readonly #tell: (problem: HostError | null) => void;
+  #timer: NodeJS.Timeout | undefined;
+  #unsaved: { value: T } | undefined;
+  #due: { value: T } | undefined;
+  #writing: Promise<void> | undefined;
+  #isFailing = false;
 
-  constructor(about: About<T>) {
+  /** `tell` hears why saves fail, once, and `null` for each that doesn't. */
+  constructor(
+    about: About<T>,
+    tell: (problem: HostError | null) => void = () => {},
+  ) {
     this.#about = about;
+    this.#tell = tell;
   }
 
   /** `null` when nothing was written yet. */
@@ -41,6 +56,18 @@ export class SavedFile<T> {
       : this.#unreadable("validation", prettifyError(parsed.error));
   }
 
+  /** Gives up a read that the disk doesn't answer in time. */
+  async readWithin(limitMs: number): Promise<Reply<T | null>> {
+    const isSlow = (limit: string) =>
+      this.#cantTell(`took longer than ${limit} to read. `);
+    try {
+      return await answerWithin(limitMs, isSlow, () => this.read());
+    } catch (error) {
+      const { category, message } = asFailure(error);
+      return { ok: false, error: { category, message } };
+    }
+  }
+
   async write(value: T): Promise<void> {
     const { path } = this.#about;
     try {
@@ -52,6 +79,56 @@ export class SavedFile<T> {
       const folder = `The app's data folder ${dirname(path)}`;
       throw folderFailure(folder, "written", error);
     }
+  }
+
+  /** Writes the value within a second, unless a newer one comes until then. */
+  save(value: T): void {
+    this.#unsaved = { value };
+    this.#timer ??= setTimeout(() => this.flush(), SAVE_DELAY_MS);
+  }
+
+  /**
+   * Begins at once to write what isn't written yet, so that a quit sees a write
+   * under way and waits for it. Settles once all of it was tried.
+   */
+  flush(): Promise<void> {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    if (this.#unsaved !== undefined) {
+      this.#due = this.#unsaved;
+      this.#unsaved = undefined;
+      this.#writing ??= this.#writeDue();
+    }
+    return this.#writing ?? Promise.resolve();
+  }
+
+  /** One write at a time, or an older value could be the last to arrive. */
+  async #writeDue(): Promise<void> {
+    while (this.#due !== undefined) {
+      const due = this.#due;
+      this.#due = undefined;
+      await this.#tryToWrite(due);
+    }
+    this.#writing = undefined;
+  }
+
+  async #tryToWrite(due: { value: T }): Promise<void> {
+    try {
+      await this.write(due.value);
+      this.#isFailing = false;
+      this.#tell(null);
+    } catch (error) {
+      if (this.#due === undefined) this.#unsaved ??= due;
+      if (this.#isFailing) return;
+      this.#isFailing = true;
+      this.#tell({ category: "unavailable", message: this.#unwritten(error) });
+    }
+  }
+
+  #unwritten(error: unknown): string {
+    if (error instanceof Failure) return error.message;
+    const { path, renew } = this.#about;
+    return `${path} can't be written: ${error}. ${sentence(renew)}, and the app tries again.`;
   }
 
   get #folderInTheWay(): HostError {
@@ -66,9 +143,13 @@ export class SavedFile<T> {
     category: "unavailable" | "validation",
     reason: unknown,
   ): Reply<never> {
-    const { path, holds, renew } = this.#about;
-    const message = `The app can't tell ${holds}, since ${path} can't be read:\n${reason}\n${sentence(renew)}, and the app writes the file again.`;
+    const message = this.#cantTell(`can't be read:\n${reason}\n`);
     return { ok: false, error: { category, message } };
+  }
+
+  #cantTell(why: string): string {
+    const { path, holds, renew } = this.#about;
+    return `The app can't tell ${holds}, since ${path} ${why}${sentence(renew)}, and the app writes the file again.`;
   }
 }
 

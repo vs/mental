@@ -23,8 +23,11 @@ import {
   vi,
 } from "vitest";
 import { Failure } from "../desktop/failure.ts";
+import { isWriting } from "../desktop/files/atomic.ts";
 import type * as Quit from "../desktop/quit.ts";
+import { SAVE_DELAY_MS } from "../desktop/saved-file.ts";
 import { startShell } from "../desktop/shell.ts";
+import { ZOOM } from "../desktop/window-state.ts";
 import { AppWindows } from "../desktop/windows.ts";
 import {
   type Handlers,
@@ -62,17 +65,39 @@ function standInApp(dataFolder: string) {
   });
 }
 
+/** What a window is without its page. */
+class StandInFrame extends EventEmitter {
+  isFocused = vi.fn(() => false);
+  isMinimized = vi.fn(() => false);
+  restore = vi.fn();
+  show = vi.fn();
+  close = vi.fn(() => void this.emit("close"));
+  destroy = vi.fn(() => void this.isDestroyed.mockReturnValue(true));
+  isDestroyed = vi.fn(() => false);
+  isMaximized = vi.fn(() => false);
+  isFullScreen = vi.fn(() => false);
+  isNormal = () =>
+    !this.isMinimized() && !this.isMaximized() && !this.isFullScreen();
+  getBounds = vi.fn(() => {
+    const { x = 224, y = 158, width, height } = this.options;
+    return { x, y, width, height };
+  });
+  maximize = vi.fn();
+  setFullScreen = vi.fn();
+  readonly options: Options;
+  constructor(options: Options) {
+    super();
+    this.options = options;
+  }
+}
+
+const workArea = { x: 0, y: 33, width: 1728, height: 1084 };
+
 function standInElectron(dataFolder: string) {
   const app = standInApp(dataFolder);
   const kept: Record<string, Listener> = {};
   const windows: StandInWindow[] = [];
-  class StandInWindow extends EventEmitter {
-    isFocused = vi.fn(() => false);
-    isMinimized = vi.fn(() => false);
-    restore = vi.fn();
-    show = vi.fn();
-    close = vi.fn(() => void this.emit("close"));
-    destroy = vi.fn();
+  class StandInWindow extends StandInFrame {
     guardsAtLoad: unknown[] = [];
     loadFile = vi.fn(async (_path: string, _at: object) => {
       const listened = this.webContents.eventNames();
@@ -80,14 +105,14 @@ function standInElectron(dataFolder: string) {
     });
     webContents = Object.assign(new EventEmitter(), {
       send: vi.fn(),
+      setZoomMode: vi.fn(),
+      setZoomLevel: vi.fn(),
       setWindowOpenHandler: (handler: Listener) => {
         kept.open = handler;
       },
     });
-    readonly options: Options;
     constructor(options: Options) {
-      super();
-      this.options = options;
+      super(options);
       windows.push(this);
     }
   }
@@ -113,6 +138,7 @@ function standInElectron(dataFolder: string) {
   };
   const parts = {
     app,
+    screen: { getAllDisplays: () => [{ workArea }] },
     BaseWindow: StandInAsker,
     BrowserWindow: StandInWindow,
     Menu,
@@ -496,6 +522,7 @@ test("the page is loaded once every guard is set", async () => {
   expect(electron.windows[0]?.guardsAtLoad.sort()).toEqual([
     "askPermission",
     "checkPermission",
+    "did-navigate",
     "open",
     "request",
     "session-request",
@@ -1119,6 +1146,289 @@ async function expectBox(shown: string) {
   expect(electron.parts.app.exit).toHaveBeenCalledWith(1);
 }
 
+const bounds = { x: 50, y: 60, width: 900, height: 700 };
+const usual = { format: 1, bounds, mode: "normal", zoomLevel: 0 };
+const statePath = () => join(root, "main-window.json");
+const savedState = async () =>
+  JSON.parse(await readFile(statePath(), "utf8").catch(() => "null"));
+
+const saved = () => expect.poll(isWriting, SYSTEM_WAIT).toBe(false);
+
+/** Starts the app with a main window that was left as `state` says. */
+async function startWith(state: object | string, page: PageName = "main") {
+  const text = typeof state === "string" ? state : JSON.stringify(state);
+  await writeFile(statePath(), text);
+  const windows = new AppWindows(electron.parts as unknown as WindowParts);
+  await windows.readState();
+  await windows.show(page);
+  return {
+    windows,
+    window: electron.windows[0] as (typeof electron.windows)[0],
+  };
+}
+
+test("the main window opens where it was, and Manage Workspaces as always", async () => {
+  const { windows, window } = await startWith(usual);
+  expect(window?.options).toMatchObject({ ...bounds, show: true });
+  expect(window?.maximize).not.toHaveBeenCalled();
+  expect(window?.setFullScreen).not.toHaveBeenCalled();
+  await windows.show("manage");
+  const manage = electron.windows[1]?.options;
+  expect(manage).toMatchObject({ width: 820, height: 540, show: true });
+  expect(manage).not.toHaveProperty("x");
+});
+
+test("a main window whose display is gone opens on another", async () => {
+  const far = { ...bounds, x: -3000 };
+  const { window, windows } = await startWith({ ...usual, bounds: far });
+  expect(window?.options).toMatchObject({ ...bounds, x: 0 });
+  windows.close("main");
+  await saved();
+  expect((await savedState()).bounds, "it can come back").toEqual(far);
+});
+
+test("a maximized window is maximized before it shows", async () => {
+  const { window } = await startWith({ ...usual, mode: "maximized" });
+  expect(window?.options).toMatchObject({ ...bounds, show: false });
+  expect(window?.maximize).toHaveBeenCalledOnce();
+  expect(window?.maximize).toHaveBeenCalledBefore(window?.show as never);
+  expect(window?.setFullScreen).not.toHaveBeenCalled();
+});
+
+test("a full-screen window enters full screen once it shows", async () => {
+  const { window } = await startWith({ ...usual, mode: "full-screen" });
+  expect(window?.options).toMatchObject({ ...bounds, show: true });
+  expect(window?.setFullScreen).toHaveBeenCalledExactlyOnceWith(true);
+  expect(window?.maximize).not.toHaveBeenCalled();
+});
+
+test.each(["normal", "maximized", "full-screen"])(
+  "a windowless app shows nothing of a %s window, and keeps that it was so",
+  async (mode) => {
+    startWindowless();
+    const { windows, window } = await startWith({ ...usual, mode });
+    expect(window?.options).toMatchObject({ ...bounds, show: false });
+    window?.getBounds.mockReturnValue({ ...bounds, width: 1000 });
+    window?.emit("resize");
+    windows.close("main");
+    await saved();
+    expect(window?.show).not.toHaveBeenCalled();
+    expect(window?.maximize).not.toHaveBeenCalled();
+    expect(window?.setFullScreen).not.toHaveBeenCalled();
+    expect(await savedState()).toEqual({
+      ...usual,
+      bounds: { ...bounds, width: 1000 },
+      mode,
+    });
+  },
+);
+
+test("what the window is changed to is saved within a second", async () => {
+  const { window } = await startWith(usual);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const moved = { ...bounds, x: 70 };
+  window?.getBounds.mockReturnValue(moved);
+  window?.emit("move");
+  await vi.advanceTimersByTimeAsync(1_000);
+  vi.useRealTimers();
+  await expect
+    .poll(savedState, SYSTEM_WAIT)
+    .toEqual({ ...usual, bounds: moved });
+});
+
+test("the frames of an animation aren't taken for the window's own size", async () => {
+  const { window, windows } = await startWith(usual);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  for (const width of [1100, 1300, 1500]) {
+    window?.getBounds.mockReturnValue({ ...bounds, width });
+    window?.emit("resize");
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  window?.isMaximized.mockReturnValue(true);
+  window?.emit("maximize");
+  windows.close("main");
+  await saved();
+  expect(await savedState()).toEqual({ ...usual, mode: "maximized" });
+});
+
+test.each([
+  ["maximize", "isMaximized", "maximized"],
+  ["enter-full-screen", "isFullScreen", "full-screen"],
+] as const)("%s keeps the size it goes back to", async (event, is, mode) => {
+  const { window, windows } = await startWith(usual);
+  window?.[is].mockReturnValue(true);
+  window?.getBounds.mockReturnValue({ x: 0, y: 0, width: 1728, height: 1117 });
+  window?.emit(event);
+  windows.close("main");
+  await saved();
+  expect(await savedState()).toEqual({ ...usual, mode });
+});
+
+test("a window closed while it is minimized comes back as it was before", async () => {
+  const { window, windows } = await startWith({ ...usual, mode: "maximized" });
+  window?.isMinimized.mockReturnValue(true);
+  window?.getBounds.mockReturnValue({ x: 0, y: 0, width: 1, height: 1 });
+  window?.emit("minimize");
+  pressInView("Zoom In");
+  windows.close("main");
+  await saved();
+  expect(await savedState()).toEqual({
+    ...usual,
+    mode: "maximized",
+    zoomLevel: 0.5,
+  });
+});
+
+test("a closing window's last events change nothing", async () => {
+  const { window, windows } = await startWith({
+    ...usual,
+    mode: "full-screen",
+  });
+  window?.isFullScreen.mockReturnValue(true);
+  window?.emit("resize");
+  windows.close("main");
+  window?.isFullScreen.mockReturnValue(false);
+  window?.emit("leave-full-screen");
+  window?.emit("resize");
+  await pause(SAVE_DELAY_MS + 400);
+  await saved();
+  expect(await savedState()).toEqual({ ...usual, mode: "full-screen" });
+});
+
+test("a window destroyed as it changes is asked nothing more", async () => {
+  const { window, windows } = await startWith(usual);
+  window?.emit("resize");
+  windows.destroyAll();
+  window?.getBounds.mockClear();
+  await pause(400);
+  expect(window?.getBounds).not.toHaveBeenCalled();
+});
+
+test("a main window opened again is where it was closed", async () => {
+  const { window, windows } = await startWith(usual);
+  await windows.show("manage");
+  window?.getBounds.mockReturnValue({ ...bounds, x: 70 });
+  window?.emit("move");
+  windows.close("main");
+  await windows.show("main");
+  expect(electron.windows[2]?.options).toMatchObject({ ...bounds, x: 70 });
+});
+
+/** What an item of the View menu does. */
+function pressInView(label: string) {
+  const shown = electron.parts.Menu.setApplicationMenu.mock.lastCall?.[0];
+  const view = shown?.find((each) => each.label === "View");
+  const items = (view?.submenu ?? []) as MenuItem[];
+  const item = items.find((each) => each.label === label);
+  item?.click?.({} as never, undefined, {} as never);
+}
+
+test("a zoom is that of both windows, now and at the next start", async () => {
+  const { windows, window } = await startWith({ ...usual, zoomLevel: 1 });
+  await windows.show("manage");
+  const manage = electron.windows[1];
+  for (const each of [window, manage]) {
+    expect(each?.webContents.setZoomMode).toHaveBeenCalledExactlyOnceWith(
+      "isolated",
+    );
+    expect(each?.webContents.setZoomMode).toHaveBeenCalledBefore(
+      each?.loadFile as never,
+    );
+    each?.webContents.emit("did-navigate");
+    expect(each?.webContents.setZoomLevel).toHaveBeenLastCalledWith(1);
+  }
+  const levels = [];
+  for (const label of ["Zoom In", "Zoom Out", "Zoom Out", "Actual Size"]) {
+    pressInView(label);
+    const level = window?.webContents.setZoomLevel.mock.lastCall;
+    expect(manage?.webContents.setZoomLevel.mock.lastCall).toEqual(level);
+    levels.push(...(level ?? []));
+  }
+  expect(levels).toEqual([1.5, 1, 0.5, 0]);
+  pressInView("Zoom In");
+  windows.close("main");
+  await saved();
+  expect(await savedState()).toEqual({ ...usual, zoomLevel: 0.5 });
+});
+
+test("a zoom goes no further than Electron's, and comes back by whole steps", async () => {
+  const { window } = await startWith({ ...usual, zoomLevel: 8.5 });
+  pressInView("Zoom In");
+  pressInView("Zoom In");
+  pressInView("Zoom Out");
+  expect(window?.webContents.setZoomLevel.mock.calls).toEqual([
+    [ZOOM.highest],
+    [ZOOM.highest],
+    [ZOOM.highest - 0.5],
+  ]);
+});
+
+test("a zoom of Manage Workspaces alone is saved as it closes, without a place", async () => {
+  const windows = await start("manage");
+  pressInView("Zoom In");
+  windows.close("manage");
+  await saved();
+  expect(await savedState()).toEqual({
+    ...usual,
+    bounds: null,
+    zoomLevel: 0.5,
+  });
+  const again = new AppWindows(electron.parts as unknown as WindowParts);
+  await again.readState();
+  await again.show("main");
+  const { options } = electron.windows[1] ?? {};
+  expect(options).toMatchObject({ width: 1280, height: 800 });
+  expect(options).not.toHaveProperty("x");
+});
+
+test("a state that can't be read opens the usual window, and the page says why", async () => {
+  const { windows, window } = await startWith("{");
+  expect(window?.options).toMatchObject({ width: 1280, height: 800 });
+  expect(window?.options).not.toHaveProperty("x");
+  expect(windows.problems()).toEqual([
+    { category: "validation", message: expect.stringContaining(statePath()) },
+  ]);
+  windows.close("main");
+  await saved();
+  expect(await readFile(statePath(), "utf8"), "nothing changed").toBe("{");
+
+  await windows.show("main");
+  pressInView("Zoom In");
+  windows.close("main");
+  await saved();
+  expect(windows.problems()).toEqual([]);
+  expect(await savedState()).toMatchObject({ zoomLevel: 0.5 });
+});
+
+test("a save that fails is said once, in the page and in the log", async () => {
+  const said = vi.spyOn(console, "error").mockReturnValue();
+  onTestFinished(() => said.mockRestore());
+  const { windows, window } = await startWith(usual);
+  const send = window?.webContents.send;
+  await rm(statePath());
+  await mkdir(statePath());
+  const zoomAndSave = async () => {
+    pressInView("Zoom In");
+    await pause(SAVE_DELAY_MS + 100);
+    await saved();
+  };
+  await zoomAndSave();
+  await zoomAndSave();
+  const changed = ["event", "workspace.changed", { dropped: [], located: [] }];
+  expect(send?.mock.calls).toEqual([changed]);
+  const [problem] = windows.problems();
+  expect(problem?.message).toContain(`${statePath()} is a folder`);
+  expect(said).toHaveBeenCalledExactlyOnceWith(problem?.message);
+
+  await rm(statePath(), { recursive: true });
+  await zoomAndSave();
+  expect(windows.problems()).toEqual([]);
+  expect(send?.mock.calls).toEqual([changed, changed]);
+  expect(await savedState()).toEqual({ ...usual, zoomLevel: 1.5 });
+});
+
 test("the start clears up what killed writes left, once no other copy runs", async () => {
   const id = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001";
   const left = ["", "workspaces", "builds"].map((folder) =>
@@ -1137,4 +1447,15 @@ test("the start clears up what killed writes left, once no other copy runs", asy
   expect(await areThere(), "before the lock").toEqual([true, true, true]);
   await showFirst();
   await expect.poll(areThere, SYSTEM_WAIT).toEqual([false, false, false]);
+});
+
+test("the start reads the window's state and lists its problem", async () => {
+  await writeFile(statePath(), "{");
+  const { given, showFirst } = await runMainToShow();
+  await showFirst();
+  expect(electron.windows).toHaveLength(1);
+  const { problems } = await given["workspace.list"]({});
+  expect(problems.map(({ message }) => message)).toEqual([
+    expect.stringContaining(statePath()),
+  ]);
 });

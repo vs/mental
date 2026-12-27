@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type * as Electron from "electron";
 import type {
   EventName,
+  HostError,
   MenuCommand,
   PageName,
   Payload,
@@ -13,10 +14,11 @@ import type {
 import { Failure } from "./failure.ts";
 import type { Windows } from "./handlers.ts";
 import { menuTemplate } from "./menu.ts";
+import { WindowState, type ZoomChange } from "./window-state.ts";
 
 type WindowParts = Pick<
   typeof Electron,
-  "app" | "BaseWindow" | "BrowserWindow" | "Menu" | "dialog"
+  "app" | "BaseWindow" | "BrowserWindow" | "Menu" | "dialog" | "screen"
 >;
 
 interface Size {
@@ -90,6 +92,7 @@ const buttonsInTopRow = {
  */
 export class AppWindows implements Windows {
   readonly #electron: WindowParts;
+  readonly #state: WindowState;
   readonly #open = new Map<PageName, Electron.BrowserWindow>();
   readonly #commands = new Map<PageName, MenuCommand[]>();
   readonly #firstLoads = new WeakMap<Electron.BrowserWindow, Promise<void>>();
@@ -100,6 +103,18 @@ export class AppWindows implements Windows {
 
   constructor(electron: WindowParts) {
     this.#electron = electron;
+    this.#state = new WindowState(electron.app.getPath("userData"), () =>
+      this.send("workspace.changed", { dropped: [], located: [] }),
+    );
+  }
+
+  /** To be awaited before the first window opens, as it was left. */
+  readState(): Promise<void> {
+    return this.#state.read();
+  }
+
+  problems(): HostError[] {
+    return this.#state.problems();
   }
 
   onMainClosed(listener: () => void): void {
@@ -109,7 +124,7 @@ export class AppWindows implements Windows {
   async show(page: PageName, repository?: string): Promise<void> {
     const open = this.#open.get(page);
     if (open === undefined) {
-      const window = this.#create(page);
+      const window = page === "main" ? this.#createMain() : this.#create(page);
       const loaded = this.#loadFirst(window, page, repository);
       this.#firstLoads.set(window, loaded);
       await loaded;
@@ -165,8 +180,16 @@ export class AppWindows implements Windows {
       commands: this.#commands.get(page) ?? [],
       isPackaged: app.isPackaged,
       onRun: (id) => this.send("command.run", { page, id }),
+      onZoom: (change) => this.#zoom(change),
     });
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  }
+
+  #zoom(change: ZoomChange): void {
+    this.#state.zoom(change);
+    for (const { webContents } of this.#open.values()) {
+      webContents.setZoomLevel(this.#state.zoomLevel);
+    }
   }
 
   pickFolder(): Promise<string | null> {
@@ -269,6 +292,7 @@ export class AppWindows implements Windows {
   #forget(page: PageName, window: Electron.BrowserWindow): void {
     this.#open.delete(page);
     this.#commands.delete(page);
+    this.#state.flush();
     this.#showMenu();
     if (page === "main") for (const tell of this.#onMainClosed) tell();
     if (this.#loading.has(window)) this.#askDisk();
@@ -295,10 +319,33 @@ export class AppWindows implements Windows {
     });
   }
 
-  #create(page: PageName): Electron.BrowserWindow {
+  /** As it was left. A window that shows before it is maximized would jump. */
+  #createMain(): Electron.BrowserWindow {
+    const windowless = isWindowless(this.#electron);
+    const displays = this.#electron.screen.getAllDisplays();
+    const { mode } = this.#state;
+    const window = this.#create("main", {
+      ...this.#state.boundsOn(displays.map(({ workArea }) => workArea)),
+      show: !windowless && mode !== "maximized",
+    });
+    this.#state.follow(window, windowless);
+    if (!windowless && mode === "maximized") {
+      window.maximize();
+      window.show();
+    }
+    if (!windowless && mode === "full-screen") window.setFullScreen(true);
+    return window;
+  }
+
+  #create(
+    page: PageName,
+    asLeft: Electron.BrowserWindowConstructorOptions = {
+      show: !isWindowless(this.#electron),
+    },
+  ): Electron.BrowserWindow {
     const window = new this.#electron.BrowserWindow({
       ...pages[page].size,
-      show: !isWindowless(this.#electron),
+      ...asLeft,
       ...(process.platform === "darwin" && buttonsInTopRow),
       webPreferences: {
         preload: join(import.meta.dirname, "preload.cjs"),
@@ -311,6 +358,12 @@ export class AppWindows implements Windows {
     this.#showMenu();
     window.on("focus", () => this.#showMenu());
     window.once("close", () => this.#forget(page, window));
+    // Else Chromium keeps a level for each page itself, and puts it back.
+    window.webContents.setZoomMode("isolated");
+    // A page has no level before it is there.
+    window.webContents.on("did-navigate", () =>
+      window.webContents.setZoomLevel(this.#state.zoomLevel),
+    );
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-frame-navigate", (event) =>
       event.preventDefault(),

@@ -5,6 +5,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  screen,
   session,
 } from "electron";
 import { join } from "node:path";
@@ -25,6 +26,7 @@ const windows = new AppWindows({
   BrowserWindow,
   Menu,
   dialog,
+  screen,
 });
 const { handlers, showFirst, stop } = desktopHandlers(
   new WorkspaceStore(dataFolder),
@@ -48,6 +50,7 @@ quitWithoutDisk(app, stopWork, askWhenStuck);
 /** Called once no other copy of the app writes in the data folder. */
 const openAsLeft = async () => {
   void clearUp();
+  await windows.readState();
   await showFirst();
 };
 
