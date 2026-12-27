@@ -114,7 +114,8 @@ export function keepSpots(
   return { spots: kept(spots), at: kept(spots.slice(0, at + 1)).length - 1 };
 }
 
-function latest(spots: Spot[], at: number): History {
+/** Without the oldest places above the limit. */
+export function latest(spots: Spot[], at: number): History {
   const dropped = Math.max(spots.length - MOST_SAVED_PLACES, 0);
   return { spots: spots.slice(dropped), at: at - dropped };
 }

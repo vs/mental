@@ -4,7 +4,7 @@ import {
   type SavedPlace,
   type ViewState,
 } from "../../host/contract.ts";
-import { type History, type Spot, visit } from "./history.ts";
+import { type History, latest, type Spot, visit } from "./history.ts";
 import {
   openLasting,
   openTemporary,
@@ -95,14 +95,21 @@ export function joinedTabs(before: TabsState, now: TabsState): TabsState {
   return { tabs, selected: now.selected ?? selected };
 }
 
-/** The ways back lead over the tab that was open. */
+/**
+ * The ways back lead over the tab that was open. A way forward from what was
+ * opened is newer than one that was saved, so it takes its place.
+ */
 export function joinedHistory(before: Restored, now: History): History {
   const { selected } = before.tabs;
   const left = before.spots.find(({ place }) => tabId(place) === selected);
-  return now.spots
+  const { spots, at } = now.spots
     .slice(0, now.at + 1)
     .reduce(
       (held, to, index) => visit(held, index === 0 ? left : undefined, to),
       before.history,
     );
+  const after = now.spots.slice(now.at + 1);
+  return after.length === 0
+    ? { spots, at }
+    : latest([...spots.slice(0, at + 1), ...after], at);
 }

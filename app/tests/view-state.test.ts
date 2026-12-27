@@ -147,7 +147,7 @@ test("tabs opened before the state came are added to it", () => {
   expect(now.selected).toBe(selected);
 });
 
-test("the ways back from what was opened meanwhile lead to what was restored", () => {
+test("the ways from what was opened meanwhile stay, and lead back to what was restored", () => {
   expect(joinedHistory(before, noHistory)).toEqual(before.history);
   const now = joinedHistory(before, {
     spots: [spot("d.py"), spot("e.py"), spot("f.py")],
@@ -158,8 +158,42 @@ test("the ways back from what was opened meanwhile lead to what was restored", (
     "b.py",
     "d.py",
     "e.py",
+    "f.py",
   ]);
   expect(now.at).toBe(3);
   const first = { spots: [spot("d.py")], at: 0 };
   expect(joinedHistory(restored(nothingOpen), first)).toEqual(first);
 });
+
+test("a way forward from what was opened meanwhile replaces the one that was restored", () => {
+  const spots = [spot("a.py"), spot("b.py"), spot("c.py")];
+  const saved = {
+    ...restored(nothingOpen),
+    history: { spots, at: 1 },
+  };
+  const now = { spots: [spot("b.py"), spot("d.py")], at: 0 };
+  expect(joinedHistory(saved, now)).toEqual({
+    spots: [spot("a.py"), spot("b.py"), spot("d.py")],
+    at: 1,
+  });
+});
+
+test.each([
+  [MOST_SAVED_PLACES - 3, 0],
+  [MOST_SAVED_PLACES - 2, 0],
+  [MOST_SAVED_PLACES - 1, 1],
+])(
+  "of %i places and those visited meanwhile, the first %i are dropped",
+  (count, dropped) => {
+    const spots = Array.from({ length: count }, (_, at) => spot(`${at}.py`));
+    const saved = {
+      ...restored(nothingOpen),
+      history: { spots, at: count - 1 },
+    };
+    const now = { spots: [spot("d.py"), spot("e.py")], at: 0 };
+    expect(joinedHistory(saved, now)).toEqual({
+      spots: [...spots.slice(dropped), ...now.spots],
+      at: count - dropped,
+    });
+  },
+);
