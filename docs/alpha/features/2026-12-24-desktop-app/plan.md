@@ -304,7 +304,7 @@ Built after Task 17 (app-look) and before Task 7 (repository-links).
 
 ## Rework 1
 
-From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8), R12 (Q112, a stuck save), R13 (Q56, members only) and R14 (Q191, problems that stay closed). They are built in the order R1, R7, R8, R9, R13, R14, R10, R11, R5, R6, R12, R2, R3, R4, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
+From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8), R12 (Q112, a stuck save), R13 (Q56, members only), R14 (Q191, problems that stay closed), R15 (Q54, large environments), R16 (Q71, tokens), R17 (Q98, links to click), R18 (Q190, short names), R19 (Q176, initials) and R20 (Q137, every file in the history). They are built in the order R1, R7, R8, R9, R13, R14, R19, R10, R11, R15, R16, R17, R18, R20, R5, R6, R12, R2, R3, R4, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
 
 ## Task R1 (watch-process): Follow folders in a process of their own
 
@@ -484,3 +484,64 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 - Steps:
   1. Change `each restart from the palette that is refused opens the problems again` in `app/tests/ui/servers.spec.tsx`: once closed, the list stays closed at each new refusal, and the mark in the top row tells of it, to a screen reader too. The first problem still opens it, and so does the first one after all were solved. Run it. Expected: fails, since it opens again.
   2. Remove what opened it again. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R15 (large-environments): List environments of up to 200 MB
+
+`fix(app): List Python environments up to 200 MB`
+
+- Files: change `app/desktop/libraries/reading.ts`, `CHANGELOG.md`; test `app/tests/libraries.test.ts`.
+- Interfaces: none new.
+- Steps:
+  1. Measure an environment with 3,000 packages, about 200 MB of descriptions: the time to list it, and the longest time in which the app's main process answers nothing. Record both.
+  2. Change the tests at, just below and just above the limit to 200 MB. Run them. Expected: fail.
+  3. Raise the limit. If the main process stands still for more than 100 ms at a time, let it breathe between files, with a test. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R16 (mask-tokens): Hide tokens that Cargo quotes
+
+`fix(app): Hide the tokens in Cargo's messages`
+
+- Files: change `app/desktop/libraries/cargo-message.ts`, `CHANGELOG.md`; test `app/tests/cargo-message.test.ts`.
+- Interfaces: none new.
+- Steps:
+  1. Write tests in `app/tests/cargo-message.test.ts`, one of them property-based: a value after a name with token, password, passwd, secret, credential, or key as in `api-key`, in any case, with `=` or `:`, quoted or not, also over several lines or cut off, is masked; `cargo:token`, `Authorization: Bearer x`, and the names alone in a sentence such as "no token found, please run cargo login" stay readable. Run them. Expected: fail.
+  2. Mask them. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R17 (link-clicks): Lead from a link to its repository
+
+`feat(app): Go to a linked repository from the sidebar`
+
+- Files: change `app/ui/links.tsx`, `app/ui/sidebar.tsx`, `app/ui/open-files.ts`, `CHANGELOG.md`; test `app/tests/ui/links.spec.tsx`.
+- Interfaces: consumes the links of Task R10 (path-links); none new.
+- Steps:
+  1. Write `a link leads to its repository` in `app/tests/ui/links.spec.tsx`: a click, or Enter, opens the linked repository in the sidebar if it is closed, scrolls it into sight and gives its row the focus; one that is open stays open; one whose folder is missing is scrolled to. Run it. Expected: fails, since a link is plain text.
+  2. Make each link a button. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R18 (short-names): Tell equal names apart by the end of their paths
+
+`fix(app): Shorten the names of repositories named alike`
+
+- Files: change the module under `app/` that names repositories and those that read a whole path as a name, `CHANGELOG.md`; test the matching files under `app/tests/`.
+- Interfaces: none new.
+- Steps:
+  1. Write a property-based test: names are the folder's name when it is unique, else the shortest ends of the paths, whole folders only, that differ from each other; the whole path if one is the end of the other; no two are ever equal. Run it. Expected: fails.
+  2. Use one rule wherever a repository's name shows. Its whole path stays in the tooltip. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R19 (palette-initials): Find commands by their initials
+
+`feat(app): Find commands by their initials`
+
+- Files: change `app/ui/palette.tsx`, `CHANGELOG.md`; test `app/tests/ui/keyboard.spec.tsx`.
+- Interfaces: none new.
+- Steps:
+  1. Write `initials find a command after whole words` in `app/tests/ui/keyboard.spec.tsx`: `bm` finds Build model; commands found by parts of words come first; upper case, a space in the query and a title with digits or signs. Run it. Expected: fails.
+  2. Build it. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R20 (every-file): Remember every file in Back and Forward
+
+`feat(app): Go back to every file shown`
+
+- Files: change `app/ui/state/history.ts`, `app/ui/visits.ts`, `app/ui/open-files.ts`, `app/ui/app.tsx`, `CHANGELOG.md`; test `app/tests/history.test.ts`, `app/tests/ui/history.spec.tsx`.
+- Interfaces: `History` keeps its form, which Task R3 (tabs-restore) saves.
+- Steps:
+  1. Write tests: a file opened from the sidebar, by its name, from the usages, by a click on its tab or by reopening it is a step of its own, returned to as it was left; opening the file already shown is none; a new one drops what was forward; files opened in the one temporary tab are each a step, and come back after their tab is gone. `F7 goes back and forward` gains a file opened from the sidebar. Run them. Expected: fail.
+  2. Build it, and remove what only served the old rule. Run the suite. Expected: passes. Commit by the commit skill.
