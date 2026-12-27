@@ -377,13 +377,19 @@ const saidOfClosed = page.getByRole("status", {
   name: "Closed language server problems",
 });
 
-test("once closed, the problems stay closed at each new refusal, and the mark tells of it", async () => {
-  const { host } = await showServers(both, {
-    "servers.restart": () => refused("The disk is slow."),
-  });
+/** Closes the problems while Python's server is the one that failed. */
+async function closeOverPython(answers: Partial<LiveAnswers> = {}) {
+  const { host } = await showServers(both, answers);
   tell(host, status(python, "failed", crashed));
   await button("Python failed in shared").click();
   await expect.element(problems).not.toBeInTheDocument();
+  return host;
+}
+
+test("once closed, the problems stay closed at each new refusal, and the mark tells of it", async () => {
+  await closeOverPython({
+    "servers.restart": () => refused("The disk is slow."),
+  });
   await expect
     .element(saidOfClosed)
     .toHaveTextContent("Python failed in shared");
@@ -449,16 +455,45 @@ test("closed problems stay closed while a server keeps failing", async () => {
 });
 
 test("closed problems open again with the first one after all were solved", async () => {
-  const { host } = await showServers();
-  tell(host, status(python, "failed", crashed));
-  await button("Python failed in shared").click();
-  await expect.element(problems).not.toBeInTheDocument();
+  const host = await closeOverPython();
   tell(host, status(python, "ready"), status(rust, "loading"));
   await expect
     .element(button("Python failed in shared"))
     .not.toBeInTheDocument();
   tell(host, status(python, "ready"), status(rust, "failed", missing));
   await expect.element(problems.getByText(missing.message)).toBeVisible();
+});
+
+test("a refusal with no failed server can be closed, and stays closed", async () => {
+  let reply: Reply<void> = done;
+  await showServers(both, { "servers.keep": () => reply });
+  reply = refused("The disk is slow.");
+  await row("app.py").dblClick();
+  await expect.element(problems.getByText("The disk is slow.")).toBeVisible();
+  await button("Language servers failed").click();
+  await expect
+    .element(button("Language servers failed, 1 request refused"))
+    .toHaveAttribute("aria-expanded", "false");
+  await expect.element(problems).not.toBeInTheDocument();
+});
+
+test("a server that first fails while the problems are closed keeps them closed", async () => {
+  const host = await closeOverPython();
+  tell(
+    host,
+    status(python, "failed", crashed),
+    status(rust, "failed", missing),
+  );
+  await expect
+    .element(button("2 language servers failed"))
+    .toHaveAttribute("aria-expanded", "false");
+  tell(host, status(python, "ready"), status(rust, "loading"));
+  await expect.element(spoken).toMatchTextContent("Loading Rust in shared");
+  tell(host, status(python, "ready"), status(rust, "failed", missing));
+  await expect
+    .element(button("Rust failed in shared"))
+    .toHaveAttribute("aria-expanded", "false");
+  await expect.element(problems).not.toBeInTheDocument();
 });
 
 /** Both servers failed, and the test answers what is asked about each. */
