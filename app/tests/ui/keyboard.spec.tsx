@@ -463,6 +463,18 @@ test.each([
   },
 );
 
+test("a shortcut takes exactly the keys it names", async () => {
+  runOn("MacIntel");
+  await jumpFromAToB();
+  const { back } = ARROWS;
+  const find = { key: "f", code: "KeyF", keyCode: 70, metaKey: true };
+  expect(pressAs(back)).toBe(false);
+  expect(pressAs({ ...back, ctrlKey: true, shiftKey: true })).toBe(false);
+  expect(pressAs({ ...find, ctrlKey: true })).toBe(false);
+  await expect.element(source("b.py")).toHaveFocus();
+  expect(pressAs(find)).toBe(true);
+});
+
 test("the arrows with Control stay the system's where there is no Command key", async () => {
   runOn("Linux x86_64");
   await jumpFromAToB();
