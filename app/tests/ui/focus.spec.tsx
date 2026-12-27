@@ -1,6 +1,6 @@
 import { expect, onTestFinished, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { Build, ServerStatus } from "../../host/contract.ts";
+import type { Build, BuildEnd, ServerStatus } from "../../host/contract.ts";
 import { ManageWorkspaces } from "../../ui/manage.tsx";
 import {
   missingSvcLive,
@@ -12,7 +12,13 @@ import {
 import { edgeOf, forceColors, isNeutral, showIn } from "../support/contrast.ts";
 import { colorOf, edgeColors } from "../support/pixels.ts";
 import { show } from "../support/show.ts";
-import { button, row, showFiles, tab } from "../support/shown-files.tsx";
+import {
+  button,
+  row,
+  showApp,
+  showFiles,
+  tab,
+} from "../support/shown-files.tsx";
 
 const FOCUSABLE = "a[href], button, input, [tabindex], [contenteditable=true]";
 
@@ -24,12 +30,14 @@ function reachable(): Element[] {
   );
 }
 
+const FIELD = "input:not([type=checkbox])";
+
 const hasOutline = (element: Element) => {
   const { outlineStyle, outlineWidth } = getComputedStyle(element);
   return outlineStyle !== "none" && Number.parseFloat(outlineWidth) > 0;
 };
 
-const WRITTEN_IN = "input:not([type=checkbox]), [contenteditable=true]";
+const WRITTEN_IN = `${FIELD}, [contenteditable=true]`;
 
 /**
  * By an outline of its own, of its active row or of what it says instead of its
@@ -73,23 +81,21 @@ const failed: ServerStatus = {
   },
 };
 
-const built: Build = {
-  path: shared.path,
-  startedAt: 0,
-  end: {
-    kind: "finished",
-    code: 0,
-    problems: [
-      {
-        code: "move-race",
-        message: "Two actions race.",
-        place: { path: "b.py", line: 0, column: 0 },
-      },
-    ],
-    hasModel: true,
-    whyUnplaced: null,
-  },
-};
+const finished = {
+  kind: "finished",
+  code: 0,
+  problems: [
+    {
+      code: "move-race",
+      message: "Two actions race.",
+      place: { path: "b.py", line: 0, column: 0 },
+    },
+  ],
+  hasModel: true,
+  whyUnplaced: null,
+} satisfies BuildEnd;
+
+const built: Build = { path: shared.path, startedAt: 0, end: finished };
 
 const press = (keys: string) => userEvent.keyboard(keys);
 
@@ -236,6 +242,36 @@ test.each<[string, () => Promise<unknown>]>([
   expect(stops).not.toEqual([]);
 });
 
+const long = "It went wrong. ".repeat(400);
+const failedAtLength: Build = {
+  ...built,
+  end: { kind: "failed", message: long, command: null },
+};
+
+/** Places whose text is too long for them, which the browser has Tab stop on. */
+test.each<[string, () => Promise<unknown>, string]>([
+  ["a build failed", () => openBuild(failedAtLength), ".side-said"],
+  [
+    "the chosen problem",
+    () => {
+      const problems = [{ code: "move-race", message: long, place: null }];
+      return openBuild({ ...built, end: { ...finished, problems } });
+    },
+    ".chosen-problem",
+  ],
+])("Tab shows that it is on a long text: %s", async (_, open, place) => {
+  await open();
+  const isLong = () => {
+    const { scrollHeight, clientHeight } = document.querySelector(
+      place,
+    ) as Element;
+    return scrollHeight > clientHeight;
+  };
+  await expect.poll(isLong).toBe(true);
+  const stops = await walk();
+  expect(stops.some((stop) => stop.matches(place))).toBe(true);
+});
+
 test("the arrows show where they are in the open switcher", async () => {
   await showFiles({});
   const switcher = button(`Workspace: ${services.name}`);
@@ -359,7 +395,7 @@ test.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
   expect(given.tagName).toBe("BUTTON");
   expect(framed()).toEqual([]);
   // Alone these are for the system, such as to go to another app and back.
-  await press("{Meta}{Control}{Alt}{Shift}");
+  await press("{Meta}{Control}{Alt}{Shift}{CapsLock}");
   expect(framed()).toEqual([]);
   await press("{Shift>}{Tab}{/Shift}{Tab}");
   expect(document.activeElement).toBe(given);
@@ -390,6 +426,68 @@ test("what the app gives the focus to by itself has no ring", async () => {
     await expect.element(each).toHaveFocus();
     expect(framed()).toEqual([]);
   }
+});
+
+test("focus that neither a key nor the pointer moved has a ring at first", async () => {
+  showApp({});
+  await expect.element(switcher).toBeVisible();
+  switcher.element().focus();
+  expect(framed()).toHaveLength(1);
+});
+
+test("the last input counts also when the page keeps it to itself", async () => {
+  await showFiles({});
+  const keep = (event: Event) => event.stopPropagation();
+  const kept = ["keydown", "pointerdown"];
+  for (const each of kept) document.addEventListener(each, keep, true);
+  onTestFinished(() => {
+    for (const each of kept) document.removeEventListener(each, keep, true);
+  });
+  await press("{Escape}");
+  await palette.click();
+  await outside();
+  await expect.element(palette).toHaveFocus();
+  expect(framed()).toEqual([]);
+  await press("{Shift>}{Tab}{/Shift}{Tab}");
+  await expect.element(palette).toHaveFocus();
+  expect(framed()).toHaveLength(1);
+});
+
+const focusedField = () => {
+  const field = document.activeElement as Element;
+  expect(field.matches(FIELD)).toBe(true);
+  return field;
+};
+
+test("the field of a new name has a quiet border", async () => {
+  await openManage();
+  const heading = page.getByRole("heading", { name: services.name });
+  await button("Rename").click();
+  await expect.element(heading).not.toBeInTheDocument();
+  const border = await edgeOf(focusedField());
+  expect(isNeutral(border.color), border.color).toBe(true);
+  expect(border.contrast).toBeGreaterThanOrEqual(3);
+});
+
+test.each<[string, () => Promise<unknown>]>([
+  [
+    "a new name",
+    async () => {
+      await openManage();
+      await button("Rename").click();
+    },
+  ],
+  [
+    "a picker",
+    async () => {
+      await showFiles({});
+      await palette.click();
+    },
+  ],
+])("the field of %s has an outline in a contrast theme", async (_, open) => {
+  await forceColors();
+  await open();
+  expect(hasOutline(focusedField())).toBe(true);
 });
 
 const opened: [string, () => Promise<unknown>][] = [
@@ -430,6 +528,7 @@ test.each(
       for (const ringed of document.querySelectorAll("body *")) {
         if (!hasOutline(ringed)) continue;
         const { color, contrast } = await edgeOf(ringed);
+        expect.soft(getComputedStyle(ringed).outlineWidth).toBe("2px");
         const at = `${color} ${ringed.outerHTML.slice(0, 200)}`;
         expect.soft(isNeutral(color), at).toBe(true);
         expect.soft(contrast, at).toBeGreaterThanOrEqual(3);

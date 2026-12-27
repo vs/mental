@@ -1,26 +1,27 @@
 import { useEffect } from "react";
 
-const HELD_WITH_OTHERS = ["Alt", "Control", "Meta", "Shift"];
+/** Keys that alone do nothing in the page. */
+export const MODIFIERS = ["Shift", "Control", "Alt", "Meta", "CapsLock"];
 
 /**
- * Tells the styles whether the page was last used by its keys. The browser's
- * `:focus-visible` also matches a button that a closing dialog gives the focus
- * back to after a click, if a field of the dialog had it.
+ * Tells the styles whether the page was last used by the pointer. The browser's
+ * `:focus-visible` can't: it also matches a button that a closing dialog gives
+ * the focus back to after a click, if a field of the dialog had it.
  */
 export function useLastInput(): void {
   useEffect(() => {
-    const byKeys = (are: boolean) =>
-      document.documentElement.toggleAttribute("data-by-keys", are);
+    const byPointer = (is: boolean) =>
+      document.documentElement.toggleAttribute("data-by-pointer", is);
     const press = ({ key }: KeyboardEvent) => {
-      if (!HELD_WITH_OTHERS.includes(key)) byKeys(true);
+      if (!MODIFIERS.includes(key)) byPointer(false);
     };
-    const point = () => byKeys(false);
+    const point = () => byPointer(true);
     addEventListener("keydown", press, true);
     addEventListener("pointerdown", point, true);
     return () => {
       removeEventListener("keydown", press, true);
       removeEventListener("pointerdown", point, true);
-      byKeys(false);
+      byPointer(false);
     };
   }, []);
 }

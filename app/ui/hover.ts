@@ -11,6 +11,7 @@ import {
   ViewPlugin,
 } from "@codemirror/view";
 import type { Reply } from "../host/contract.ts";
+import { MODIFIERS } from "./last-input.ts";
 import { measureNow } from "./measure-now.ts";
 import { type Name, nameAt } from "./names.ts";
 
@@ -18,8 +19,6 @@ const HOVER_MS = 300;
 
 const NO_NAME =
   "There is no name at the cursor. Put the cursor on a name, then press ⌘I to see its signature.";
-
-const MODIFIERS = ["Shift", "Control", "Alt", "Meta", "CapsLock"];
 
 const SCROLL_BY: Partial<Record<string, number>> = {
   ArrowUp: -60,

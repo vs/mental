@@ -1413,24 +1413,22 @@ h1 {
   margin-left: 0;
 }
 
-:root[data-by-keys] {
-  :is(button, [role="tab"], [type="checkbox"]):focus-visible,
-  :is(.tree, .row-list):focus-visible .active,
-  [role="tabpanel"]:focus-visible :is(.no-source, .unread .problem),
-  .side-said:has(+ * > .row-list:empty:focus-visible) [role="status"] {
+:root:not([data-by-pointer]) {
+  :is(button, [role="tab"], [type="checkbox"]):focus,
+  /* The browser has Tab stop on a text that scrolls. */
+  :focus:not(input, [contenteditable], [tabindex]),
+  :is(.tree, .row-list):focus .active,
+  [role="tabpanel"]:focus :is(.no-source, .unread .problem),
+  .side-said:has(+ * > .row-list:empty:focus) [role="status"] {
     outline: 2px solid var(--focus);
-    outline-offset: -1px;
-  }
-
-  :is(.tree, .row-list):focus-visible .active {
     outline-offset: -2px;
   }
 
-  .primary:focus-visible {
+  .primary:focus {
     outline-offset: 2px;
   }
 
-  [aria-disabled="true"]:focus-visible {
+  [aria-disabled="true"]:focus {
     outline-color: var(--text);
   }
 }
