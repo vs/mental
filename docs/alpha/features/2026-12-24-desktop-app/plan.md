@@ -658,7 +658,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `fix(app): Scroll sideways only to a line that is cut off`
 
-- Files: change `app/ui/source.tsx`, `app/ui/theme.css`, `CHANGELOG.md`; test `app/tests/ui/overflow.spec.tsx` (new).
+- Files: create `app/tests/ui/overflow.spec.tsx`; change `app/ui/source.tsx`, `app/ui/theme.css`, `CHANGELOG.md`; test `app/tests/ui/overflow.spec.tsx`.
 - Interfaces: none.
 - Steps:
   1. Find the cause by reproducing it: measure every element of both windows that can scroll sideways, at several widths and zoom levels, with every panel, list and pop-up filled, and swipe with real wheel events. Record the table. The space after the end of a line in the source, and the page's stretch at its edges, are the first two to try.
