@@ -117,6 +117,34 @@ test("a watch that fails in time fails the list, and later says so", async () =>
   ]);
 });
 
+test("a repository is followed before a file of it is read, and stays so", async () => {
+  const { repository, workspace, store } = app;
+  const [start] = startsLater();
+  const { answer, settled } = await askWaiting("files.read", {
+    repository,
+    path: "a.py",
+  });
+  for (let turn = 0; turn < 50; turn += 1) await nextTurn();
+  expect(settled).not.toHaveBeenCalled();
+  start?.resolve();
+  expect(await answer).toMatchObject({ ok: true, value: { kind: "text" } });
+  const other = await store.create("Other");
+  await app.ask("links.list", { workspace });
+  await app.ask("links.list", { workspace: other.id });
+  expect(vi.mocked(follow).mock.results[0]?.value.stop).not.toBeCalled();
+});
+
+test("a file is read also in a folder that can't be followed", async () => {
+  const [start] = startsLater();
+  const { repository } = app;
+  const { answer } = await askWaiting("files.read", {
+    repository,
+    path: "a.py",
+  });
+  start?.reject(new Failure(NO_MORE));
+  expect(await answer).toMatchObject({ ok: true, value: { kind: "text" } });
+});
+
 test("a late failure in a repository never opened is a problem of its links", async () => {
   const { workspace } = app;
   const [start] = startsLater();

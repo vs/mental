@@ -6,6 +6,7 @@ import type {
   HostError,
   Links,
   MenuCommand,
+  OpenFile,
   PageName,
   Payload,
   Repository,
@@ -171,25 +172,29 @@ function fileHandlers(
   const repositoryWith = (repository: string) =>
     store.withRepository(repository, (each) => each);
 
+  const opened = (repository: string) =>
+    store.withRepository(repository, (found) => ({
+      found,
+      watch: followed.open(found),
+    }));
+
   async function list(repository: string): Promise<string[]> {
-    const { found, watch } = await store.withRepository(
-      repository,
-      (found) => ({
-        found,
-        watch: followed.open(found),
-      }),
-    );
+    const { found, watch } = await opened(repository);
     await watch.awaited;
     return listFiles(found);
+  }
+
+  /** The list and the links say why a folder can't be followed. */
+  async function read({ repository, path }: OpenFile): Promise<FileContent> {
+    const { found, watch } = await opened(repository);
+    await watch.awaited.catch(() => undefined);
+    return readFileOf(found, path, caches);
   }
 
   return {
     "files.list": ({ repository }) =>
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
-    "files.read": ({ repository, path }) =>
-      answerWithin(limitMs, diskIsSlow, async () =>
-        readFileOf(await repositoryWith(repository), path, caches),
-      ),
+    "files.read": (file) => answerWithin(limitMs, diskIsSlow, () => read(file)),
     "files.gone": ({ files }) =>
       goneFiles(files, repositoryWith, caches, limitMs),
     "libraries.list": ({ repository }) =>
