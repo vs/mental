@@ -24,7 +24,11 @@ export function useVisits(shown: {
     new Map(),
   );
   const [arrived, setArrived] = useState<Spot>();
-  const history = keepSpots(historyOf.get(workspace) ?? noHistory, isAdded);
+  const history = keepSpots(
+    historyOf.get(workspace) ?? noHistory,
+    here(),
+    isAdded,
+  );
 
   function record(next: History): void {
     setHistoryOf(new Map(historyOf).set(workspace, next));
@@ -54,9 +58,11 @@ export function useVisits(shown: {
     leaveFor: (to: Spot | undefined) =>
       record(to ? visit(history, here(), to) : leave(history, here())),
     dropPlaces(isKept: (place: Place) => boolean): void {
+      const now = here();
+      const kept = (id: string, each: History) =>
+        keepSpots(each, id === workspace ? now : undefined, isKept);
       setHistoryOf(
-        (held) =>
-          new Map([...held].map(([id, each]) => [id, keepSpots(each, isKept)])),
+        (held) => new Map([...held].map(([id, each]) => [id, kept(id, each)])),
       );
     },
   };

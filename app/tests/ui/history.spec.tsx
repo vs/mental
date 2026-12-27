@@ -630,6 +630,68 @@ test("places of a repository that is removed are left out", async () => {
   await isEnabled(goBack, false);
 });
 
+test("visits to a repository that is removed leave no step that does nothing", async () => {
+  let repositories = [shared, core];
+  const { host } = await showJumps({}, undefined, {
+    "workspace.list": () => workspaceList([{ ...services, repositories }]),
+  });
+  await openTabs("c.py", "a.py");
+  await clickInPlace("line_10 = 10");
+  await button("core").click();
+  for (const _ of [1, 2, 3]) {
+    await row("b.py").nth(1).click();
+    await expect.element(shownTab).toHaveAccessibleName("b.py");
+    await tab("a.py").click();
+    await expect.element(shownTab).toHaveAccessibleName("a.py");
+  }
+  repositories = [shared];
+  host.tell("workspace.changed", { dropped: [core.id], located: [] });
+  await expect.element(button("core")).not.toBeInTheDocument();
+  await go(goBack, "c.py", onlyForward);
+  await go(goForward, "a.py", onlyBack);
+  await expectCursorAt(10);
+});
+
+test.each([
+  ["", false],
+  [", also in another workspace", true],
+])(
+  "visits to a located library leave no step that does nothing%s",
+  async (_, isElsewhere) => {
+    const library = "/code/shared/.venv/lib/alib.py";
+    const { host } = await showJumps(
+      { "a.py:5": found(direct(library, 9)) },
+      { ...fourFiles(), [library]: long() },
+      switchable([
+        { ...services, repositories: [shared] },
+        { ...tools, repositories: [core] },
+      ]),
+    );
+    await openTabs("a.py");
+    await pressName(5);
+    await expectCursorAt(9);
+    await tab("a.py").click();
+    await expect.element(shownTab).toHaveAccessibleName("a.py");
+    await isEnabled(goBack, true);
+    if (isElsewhere) {
+      await button("Workspace: Services").click();
+      await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
+      await button("core").click();
+      await row("d.py").click();
+      await expect.element(source("d.py")).toBeVisible();
+    }
+    host.tell("workspace.changed", { dropped: [], located: [shared.id] });
+    await settle();
+    if (isElsewhere) {
+      await button("Workspace: Tools").click();
+      await page.getByRole("menuitemradio", { name: /^Services/ }).click();
+    }
+    await expect.element(shownTab).toHaveAccessibleName("a.py");
+    await isEnabled(goBack, false);
+    await isEnabled(goForward, false);
+  },
+);
+
 test("library files of a folder that was located are left out", async () => {
   const library = "/code/shared/.venv/lib/alib.py";
   const { host } = await showJumps(

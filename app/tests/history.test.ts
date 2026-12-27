@@ -184,8 +184,8 @@ test.each([
 test("places that aren't kept are passed over", () => {
   const history = historyAt([a, b, c], 1);
   const without = (...paths: string[]) =>
-    keepSpots(history, ({ path }) => !paths.includes(path));
-  expect(without()).toEqual(history);
+    keepSpots(history, undefined, ({ path }) => !paths.includes(path));
+  expect(without()).toBe(history);
   expect(without("a.py")).toEqual(historyAt([b, c], 0));
   expect(without("b.py")).toEqual(historyAt([a, c], 0));
   expect(without("a.py", "b.py", "c.py")).toEqual(noHistory);
@@ -194,12 +194,47 @@ test("places that aren't kept are passed over", () => {
 test("what was forward stays so when all before it is dropped", () => {
   const history = keepSpots(
     historyAt([a, b, c], 1),
+    undefined,
     ({ path }) => path === "c.py",
   );
   expect(back(history, undefined)).toBeUndefined();
   expect(forward(history, undefined)).toEqual(historyAt([c], 0));
   expect(back(history, d)).toBeUndefined();
   expect(forward(history, d)).toEqual(historyAt([d, c], 1));
+});
+
+const withoutB = (history: History, now?: Spot) =>
+  keepSpots(history, now, ({ path }) => path !== "b.py");
+
+test.each([
+  [0, 0],
+  [1, 0],
+  [2, 0],
+  [4, 0],
+  [5, 1],
+  [6, 2],
+])(
+  "equal places around those left out become one, from step %i",
+  (position, reached) => {
+    const history = historyAt([a, b, a, b, a, c, a], position);
+    expect(withoutB(history)).toEqual(historyAt([a, c, a], reached));
+  },
+);
+
+test("places left out keep the others of a file, and where the user is now", () => {
+  const further = spot("a.py", 50);
+  expect(withoutB(historyAt([a, b, further], 2))).toEqual(
+    historyAt([a, further], 1),
+  );
+  expect(withoutB(historyAt([a, b, a], 2), further)).toEqual(
+    historyAt([a, further], 1),
+  );
+  expect(withoutB(historyAt([a, b, further], 2), a)).toEqual(historyAt([a], 0));
+});
+
+test("equal places stay while none is left out", () => {
+  const history = historyAt([a, a, c], 1);
+  expect(withoutB(history, a)).toBe(history);
 });
 
 const anySpot = fc
@@ -226,7 +261,7 @@ const anyStep: fc.Arbitrary<Step> = fc.oneof(
   fc.constantFrom("a", "b").map(
     (gone): Step =>
       (history) =>
-        keepSpots(history, ({ path }) => path !== gone),
+        keepSpots(history, undefined, ({ path }) => path !== gone),
   ),
 );
 const anyHistory = fc
@@ -242,6 +277,25 @@ test("whatever is done, at most 200 places are kept, and the user is at one", as
       const left = leave(history, now);
       expect(left.spots.length).toBeLessThanOrEqual(200);
       expect(current(left)).toBe(now);
+    }),
+    { numRuns: 60 },
+  );
+});
+
+test("leaving out places leaves no equal ones side by side", async () => {
+  await fc.assert(
+    fc.property(anyHistory, anySpot, (history, now) => {
+      const kept = keepSpots(history, now, ({ path }) => path !== "a");
+      if (kept === history) return;
+      expect(kept.at).toBeGreaterThanOrEqual(-1);
+      expect(kept.at).toBeLessThan(kept.spots.length);
+      for (const [index, { place }] of kept.spots.entries()) {
+        expect(place.path).not.toBe("a");
+        expect(place).not.toEqual(kept.spots[index + 1]?.place);
+      }
+      if (now.place.path !== "a") {
+        expect(current(kept)?.place).toEqual(now.place);
+      }
     }),
     { numRuns: 60 },
   );

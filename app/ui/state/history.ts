@@ -79,12 +79,24 @@ function step({ spots, at }: History, by: number): History | undefined {
   return spots[at + by] && { spots, at: at + by };
 }
 
-/** Leaves out the places that aren't kept. */
+/**
+ * Leaves out the places that aren't kept. Equal ones that then meet become one,
+ * or going from one to the other would show no change.
+ */
 export function keepSpots(
-  { spots, at }: History,
+  history: History,
+  now: Spot | undefined,
   isKept: (place: Place) => boolean,
 ): History {
-  const kept = (some: Spot[]) => some.filter(({ place }) => isKept(place));
+  if (history.spots.every(({ place }) => isKept(place))) return history;
+  const { spots, at } = leave(history, now);
+  const kept = (some: Spot[]) =>
+    some
+      .filter(({ place }) => isKept(place))
+      .filter(({ place }, index, all) => {
+        const before = all[index - 1];
+        return !before || !isSamePlace(before.place, place);
+      });
   return { spots: kept(spots), at: kept(spots.slice(0, at + 1)).length - 1 };
 }
 
