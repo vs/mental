@@ -99,7 +99,7 @@ One new TypeScript component, `app/`, with three parts:
 
 - One separate process watches the folders of all open repositories, because starting or ending a watch can block a process for many seconds while macOS is busy. The app itself never waits for the system there, so a change can be shown late but the app stays usable.
 - A list waits at most a second for its watch. If the watch starts later, the repository is read again then, so that no change in between is missed.
-- If that process ends unexpectedly, or doesn't answer for two minutes, the app starts it again and reads the followed repositories anew. If it ends again within a minute, or the new one never answers, the app says for each open repository that its changes aren't followed; listing it again tries once more.
+- If that process ends unexpectedly, or gives no sign for two minutes while it has something to do, the app starts it again and reads the followed repositories anew. Each time a window gets the focus, the app asks it for a sign, so that one that is stuck with nothing to do is found too. If it ends again within a minute, or the new one never finishes what it was asked, the app says for each open repository that its changes aren't followed; listing it again tries once more.
 - It ends with the app, also when the app crashes. If macOS holds it at a crash, it ends as soon as macOS lets it go on.
 
 ### Navigation
@@ -143,7 +143,7 @@ One new TypeScript component, `app/`, with three parts:
 | Server slow, or one repository fails during usages | The other results, with the unfinished repository named |
 | Build fails or is canceled | `mentalc`'s message or "canceled", and the "may be incomplete" mark |
 | Open file deleted | The tab stays, marked as deleted |
-| The process that follows changes ends | It is started again and the repositories are read anew; if it ends again within a minute or never answers, a problem on each open repository says that its changes aren't followed |
+| The process that follows changes ends | It is started again and the repositories are read anew; if it ends again within a minute or never finishes what it was asked, a problem on each open repository says that its changes aren't followed |
 | Saved state damaged, or can't be written | The app starts without that state and says why; when it can't be written, one message, and another try at the next change |
 | Message that doesn't fit the contract | An error naming the request; the app keeps running |
 
