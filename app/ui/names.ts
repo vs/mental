@@ -1,6 +1,6 @@
 import type { EditorState, Extension } from "@codemirror/state";
 import { EditorView, type Rect } from "@codemirror/view";
-import type { Place } from "../host/contract.ts";
+import type { Found, Place } from "../host/contract.ts";
 import { canBeName } from "./highlight.ts";
 import { isMac } from "./shortcuts.ts";
 
@@ -17,6 +17,9 @@ export interface Corner {
   top: number;
   bottom: number;
 }
+
+/** A place in the window, as an event of the pointer has it. */
+export type Point = Pick<MouseEvent, "x" | "y">;
 
 /** A name that was pressed for its menu, where, and when. */
 export interface PressedName {
@@ -47,8 +50,11 @@ export function nameAt(
 
 /** What a name in the text can be asked for. */
 export interface NameActions {
-  /** Where it is declared: for a click that follows it, or at the cursor. */
-  onJump: (name: Name | undefined, corner: Corner) => void;
+  /**
+   * Where it is declared: for a click that follows it, or at the cursor. The
+   * click has what was found already, if it was.
+   */
+  onJump: (name: Name | undefined, corner: Corner, found?: Found[]) => void;
   /** Where it is used, asked at the cursor. */
   onUsages: (name: Name | undefined) => void;
 }
@@ -74,27 +80,42 @@ export function askAtCursor(view: EditorView, actions: () => NameActions) {
 }
 
 /** Command, or Control where there is none; it is held to follow a name. */
-const isFollowing = ({
+export const isFollowing = ({
   metaKey,
   ctrlKey,
 }: Pick<MouseEvent, "metaKey" | "ctrlKey">) =>
   isMac() ? metaKey && !ctrlKey : ctrlKey;
 
-export const jumpOnPress = (actions: () => NameActions): Extension =>
-  EditorView.domEventHandlers({
+/** What is known already of where a name is declared. */
+type FoundOf = (view: EditorView, name: Name) => Found[] | undefined;
+
+export const jumpOnPress = (
+  actions: () => NameActions,
+  foundOf: FoundOf,
+): Extension => {
+  const foundUnder = (event: MouseEvent, view: EditorView) => {
+    const at = isFollowing(event) && nameUnder(view, event);
+    return at ? foundOf(view, at.name) : undefined;
+  };
+  return EditorView.domEventHandlers({
     // Keeps the editor from selecting, which counts as the user's own move.
-    mousedown: ({ metaKey, ctrlKey }, view) => {
-      const isKept = isMac() && (metaKey || ctrlKey);
+    mousedown(event, view) {
+      const { metaKey, ctrlKey } = event;
+      const isKept = isMac()
+        ? metaKey || ctrlKey
+        : foundUnder(event, view) !== undefined;
       if (isKept) view.focus();
       return isKept;
     },
     click(event, view) {
       const at = isFollowing(event) && nameUnder(view, event);
-      if (!at || hasDragged(view)) return;
+      const found = foundUnder(event, view);
+      if (!at || (!found && hasDragged(view))) return;
       view.dispatch({ selection: { anchor: at.position } });
-      actions().onJump(at.name, cornerOf(view, at.position));
+      actions().onJump(at.name, cornerOf(view, at.position), found);
     },
   });
+};
 
 /** Where the press isn't kept from the editor, a drag with it selects. */
 const hasDragged = ({ state }: EditorView) =>
@@ -117,7 +138,7 @@ export const menuOnPress = (actions: () => MenuActions): Extension =>
   });
 
 /** The name under the pointer, and the position in it that is nearest. */
-function nameUnder(view: EditorView, { x, y }: MouseEvent) {
+export function nameUnder(view: EditorView, { x, y }: Point) {
   const at = view.posAndSideAtCoords({ x, y });
   const name = at && nameAt(view.state, at.pos, at.assoc);
   if (!name || isBeyond(view, at, x) || isBelow(view, at, y)) return undefined;

@@ -21,10 +21,10 @@ import { highlighting } from "./highlight.ts";
 import { type SignatureActions, signatures } from "./hover.ts";
 import { measureNow } from "./measure-now.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
+import { type NameLinkActions, nameLinks } from "./name-links.ts";
 import { NameMenu } from "./name-menu.tsx";
 import {
   askAtCursor,
-  jumpOnPress,
   type MenuActions,
   menuOnPress,
   type NameActions,
@@ -46,7 +46,10 @@ interface SourceViewProps {
   actions: SourceActions;
 }
 
-export interface SourceActions extends SignatureActions, NameActions {
+export interface SourceActions
+  extends SignatureActions,
+    NameActions,
+    NameLinkActions {
   onCursor: (line: number, column: number) => void;
   onScroll: (scrollTop: number) => void;
   /** The user put the cursor elsewhere. */
@@ -159,7 +162,7 @@ function openEditor(
     doc: content.text,
     extensions: [
       readOnlySource(fileName(path)),
-      jumpOnPress(actions),
+      nameLinks(actions),
       menuOnPress(actions),
       signature.shown,
       reportCursor(actions),
@@ -300,6 +303,12 @@ const looks = EditorView.theme({
   ".cm-line:hover": {
     background: "color-mix(in srgb, var(--text) 3%, transparent)",
   },
+  // The colors of the syntax are on the parts within.
+  ".cm-name-link, .cm-name-link *": {
+    color: "var(--accent-text)",
+    cursor: "pointer",
+  },
+  ".cm-name-link": { textDecoration: "underline" },
   "&.cm-editor .cm-tooltip": {
     display: "flex",
     flexDirection: "column",

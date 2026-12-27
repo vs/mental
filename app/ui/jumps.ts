@@ -19,6 +19,8 @@ interface Asked {
   name: string;
   place: Place;
   corner: Corner;
+  /** What a link found already, so it isn't asked for again. */
+  found?: Found[] | undefined;
 }
 
 /** What a jump leaves to say or to choose. */
@@ -111,6 +113,23 @@ export function useJumps(
   };
 }
 
+/** What a link to a declaration needs; nothing of it changes what is shown. */
+export const declarationsOf = (host: Host) => ({
+  declarationOf: (place: Place) =>
+    host.request("navigation.declaration", place).catch(brokenOff),
+  /** Another text, server or set of repositories can have other answers. */
+  onOutdated(act: () => void): () => void {
+    const stops = [
+      host.on("files.changed", act),
+      host.on("servers.changed", act),
+      host.on("workspace.changed", act),
+    ];
+    return () => {
+      for (const stop of stops) stop();
+    };
+  },
+});
+
 /** Asks for declarations, and tells the answer unless it was dropped. */
 function useNewestAnswer(
   host: Host,
@@ -121,10 +140,11 @@ function useNewestAnswer(
   useEffect(() => {
     if (!asked) return;
     let isNewest = true;
-    host
-      .request("navigation.declaration", asked.place)
-      .catch(brokenOff)
-      .then((reply) => isNewest && tell(asked, reply));
+    const { place, found } = asked;
+    const answer = found
+      ? Promise.resolve({ ok: true as const, value: found })
+      : declarationsOf(host).declarationOf(place);
+    answer.then((reply) => isNewest && tell(asked, reply));
     return () => {
       isNewest = false;
     };

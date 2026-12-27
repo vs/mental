@@ -13,7 +13,7 @@ import {
 import type { Reply } from "../host/contract.ts";
 import { MODIFIERS } from "./last-input.ts";
 import { measureNow } from "./measure-now.ts";
-import { isMenu, isMenuOpen } from "./menu.tsx";
+import { isMenuOpen, whenMenuOpens } from "./menu.tsx";
 import { type Name, nameAt } from "./names.ts";
 
 const HOVER_MS = 300;
@@ -217,13 +217,7 @@ function endings(
     },
     everywhere,
   );
-  document.addEventListener(
-    "beforetoggle",
-    ({ target, newState }) => {
-      if (newState === "open" && isMenu(target as Element)) putAway(view);
-    },
-    everywhere,
-  );
+  whenMenuOpens(() => putAway(view), signal);
   view.scrollDOM.addEventListener("scroll", () => onScroll(view), { signal });
   view.dom.addEventListener(
     "mouseleave",

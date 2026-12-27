@@ -55,10 +55,20 @@ export function MenuAt(
   );
 }
 
-export const isMenu = (element: Element) => element.matches("[role=menu]");
-
 export const isMenuOpen = () =>
   document.querySelector("[role=menu]:popover-open") !== null;
+
+/** Tells of each menu just before it opens, until the signal ends it. */
+export function whenMenuOpens(act: () => void, signal: AbortSignal): void {
+  document.addEventListener(
+    "beforetoggle",
+    ({ target, newState }) => {
+      const isMenu = (target as Element).matches("[role=menu]");
+      if (newState === "open" && isMenu) act();
+    },
+    { signal, capture: true },
+  );
+}
 
 function open(
   { current: menu }: RefObject<HTMLElement | null>,

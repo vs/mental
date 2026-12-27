@@ -1,0 +1,681 @@
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import type {
+  Found,
+  Payload,
+  Reply,
+  ServerStatus,
+} from "../../host/contract.ts";
+import { contrastOn, groundOf, showIn } from "../support/contrast.ts";
+import { type LiveAnswers, shared } from "../support/recorded-host.ts";
+import {
+  button,
+  type Disk,
+  panel,
+  row,
+  showFiles,
+  shownTab,
+  tellChanged,
+} from "../support/shown-files.tsx";
+import {
+  cursorLine,
+  fileOf,
+  focusSource,
+  lineOf,
+  lines,
+  rest,
+  scroller,
+} from "../support/source.ts";
+
+type Answer = Reply<Found[]> | Promise<Reply<Found[]>>;
+
+const isMac = navigator.platform.startsWith("Mac");
+
+/** The held key goes with each move and press of the pointer. */
+const hold = () => userEvent.keyboard("{ControlOrMeta>}");
+const release = () => userEvent.keyboard("{/ControlOrMeta}");
+afterEach(release);
+
+const at = (path: string, line: number, column = 0) => ({
+  repository: shared.id,
+  path,
+  line: line - 1,
+  column,
+});
+const direct = (path: string, line: number): Found => ({
+  place: at(path, line),
+  installedCopy: null,
+  problem: null,
+});
+const found = (...value: Found[]): Reply<Found[]> => ({ ok: true, value });
+const refused: Reply<Found[]> = {
+  ok: false,
+  error: { category: "unavailable", message: "ty ended by itself." },
+};
+
+const python: ServerStatus = {
+  repository: shared.id,
+  language: "python",
+  state: "ready",
+  problem: null,
+};
+
+/** Shows `a.py`, whose server is ready, with these declarations by line. */
+async function showNames(
+  answers: Record<number, Answer | (() => Answer)>,
+  {
+    disk = {},
+    servers = [python],
+  }: { disk?: Disk; servers?: ServerStatus[] } = {},
+  others: Partial<LiveAnswers> = {},
+) {
+  const whole = {
+    "a.py": fileOf(lines(1, 400)),
+    "b.py": fileOf(lines(1, 400)),
+    ...disk,
+  };
+  const host = await showFiles(whole, {
+    "navigation.declaration": ({ line }) => {
+      const answer = answers[line + 1] ?? found();
+      return typeof answer === "function" ? answer() : answer;
+    },
+    // A signature would cover the names above the one it is of.
+    "navigation.hover": () => ({ ok: true, value: null }),
+    ...others,
+  });
+  if (servers.length > 0) host.tell("servers.changed", servers);
+  await row("a.py").dblClick();
+  await expect.element(page.getByRole("textbox")).toBeVisible();
+  const asked = () =>
+    host.asked
+      .filter(([name]) => name === "navigation.declaration")
+      .map(([, place]) => (place as Found["place"]).line + 1);
+  return { host, disk: whole, asked };
+}
+
+const press = (at: number, x = 20) =>
+  lineOf(at).click({ position: { x, y: 10 }, scroll: "none" });
+
+const linkElement = () => document.querySelector(".cm-name-link");
+const linked = () => linkElement()?.textContent;
+const expectLink = (text: string | undefined) => expect.poll(linked).toBe(text);
+
+/** The link would have been asked for, and shown, by then. */
+const PAST_WAIT_MS = 200;
+const settle = () =>
+  new Promise((resolve) => setTimeout(resolve, PAST_WAIT_MS));
+
+function later() {
+  const { promise, resolve } = Promise.withResolvers<Reply<Found[]>>();
+  return { answer: promise, give: resolve };
+}
+
+/**
+ * Playwright can take longer than the wait for a move of the real pointer.
+ * Returns when it was there.
+ */
+function passOver(at: number, held: MouseEventInit = {}): number {
+  const element = lineOf(at).element();
+  const { left, top } = element.getBoundingClientRect();
+  const move = new MouseEvent("mousemove", {
+    clientX: left + 20,
+    clientY: top + 10,
+    bubbles: true,
+    ...held,
+  });
+  const time = performance.now();
+  element.dispatchEvent(move);
+  return time;
+}
+const command = { metaKey: isMac, ctrlKey: !isMac };
+
+const usages = (name: string) =>
+  page.getByRole("complementary", { name: `Usages of ${name}` });
+const choices = page.getByRole("menu", { name: "Declarations of line_5" });
+const alert = panel.getByRole("alert");
+
+test("F25 shows names as links", async () => {
+  const { host, asked } = await showNames({
+    5: found(direct("b.py", 100)),
+    9: found(direct("a.py", 9)),
+  });
+  await rest(5);
+  await settle();
+  expect(asked()).toEqual([]);
+  await expectLink(undefined);
+
+  await hold();
+  await expectLink("line_5");
+  await release();
+  await expectLink(undefined);
+
+  await rest(7);
+  await hold();
+  await expect.poll(asked).toEqual([5, 7]);
+  await settle();
+  await expectLink(undefined);
+
+  await rest(5);
+  await expectLink("line_5");
+  await rest(5, 300);
+  await expectLink(undefined);
+
+  await rest(9);
+  await expectLink("line_9");
+  expect(asked()).toEqual([5, 7, 5, 9]);
+  await press(9);
+  await expect.element(usages("line_9")).toBeVisible();
+  expect(host.asked.at(-1)).toEqual([
+    "usages.find",
+    { search: expect.any(String), place: at("a.py", 9) },
+  ]);
+
+  await rest(5);
+  await expectLink("line_5");
+  await press(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  focusSource();
+  await expect.poll(cursorLine).toBe("line_100 = 100");
+  expect(asked()).toEqual([5, 7, 5, 9, 5]);
+});
+
+test("a name is asked for once while the pointer stays on it", async () => {
+  const { asked } = await showNames({ 5: found(direct("b.py", 1)) });
+  await hold();
+  await rest(5);
+  await expectLink("line_5");
+  await rest(5, 12);
+  await rest(5, 30);
+  await expectLink("line_5");
+  await release();
+  await expectLink(undefined);
+  await hold();
+  await expectLink("line_5");
+  await rest(5, 15);
+  await settle();
+  expect(asked()).toEqual([5]);
+});
+
+test.each<[string, Answer]>([
+  ["without a declaration", found()],
+  ["whose declaration can't be found", refused],
+])("a name %s is asked for once, and shows nothing", async (_, answer) => {
+  const { asked } = await showNames({ 5: answer });
+  await hold();
+  await rest(5);
+  await expect.poll(asked).toEqual([5]);
+  await release();
+  await hold();
+  await rest(5, 30);
+  await settle();
+  expect(asked()).toEqual([5]);
+  await expectLink(undefined);
+  await expect.element(alert).not.toBeInTheDocument();
+  await press(5);
+  await expect.element(alert).toBeVisible();
+  expect(asked()).toEqual([5, 5]);
+});
+
+test("the pointer rests on a name for 100 ms before it is asked for", async () => {
+  let askedAt = 0;
+  const { asked } = await showNames({
+    9: () => {
+      askedAt = performance.now();
+      return found();
+    },
+  });
+  for (const at of [5, 6, 7, 8]) passOver(at, command);
+  const last = passOver(9, command);
+  await expect.poll(asked).toEqual([9]);
+  // The browser's clock and its timers can differ by a millisecond.
+  expect(askedAt - last).toBeGreaterThanOrEqual(99);
+  passOver(5, command);
+  passOver(5);
+  await settle();
+  passOver(6, command);
+  document
+    .querySelector(".cm-content")
+    ?.dispatchEvent(new MouseEvent("mouseleave"));
+  await settle();
+  expect(asked()).toEqual([9]);
+});
+
+/** The answer for line 5 is on its way. */
+async function showWaiting(answers: Parameters<typeof showNames>[0] = {}) {
+  const first = later();
+  const { asked } = await showNames({ ...answers, 5: first.answer });
+  await hold();
+  await rest(5);
+  await expect.poll(asked).toEqual([5]);
+  return { first, asked };
+}
+
+test("one name is asked for at a time, and then only the newest", async () => {
+  const { first, asked } = await showWaiting({ 8: found(direct("b.py", 1)) });
+  for (const at of [6, 7, 8]) {
+    await rest(at);
+    await settle();
+    expect(asked()).toEqual([5]);
+  }
+  first.give(found(direct("b.py", 1)));
+  await expectLink("line_8");
+  expect(asked()).toEqual([5, 8]);
+});
+
+test("a name that waits for its turn isn't asked for once it is left", async () => {
+  const { first, asked } = await showWaiting();
+  await rest(8);
+  await settle();
+  await rest(8, 300);
+  first.give(found());
+  await settle();
+  expect(asked()).toEqual([5]);
+});
+
+const leaveWindow = () => dispatchEvent(new FocusEvent("blur"));
+
+test.each<[string, () => unknown]>([
+  ["the end of Command", release],
+  ["the window losing the focus", leaveWindow],
+  ["Command-C", () => userEvent.keyboard("c")],
+  ["Command-F", () => userEvent.keyboard("f")],
+  ["Escape", () => userEvent.keyboard("{Escape}")],
+  ["a pointer beside the source", () => button("shared").first().hover()],
+  ["a pointer beside the name", () => rest(5, 300)],
+  ["a scroll", () => scroller().scrollBy({ top: 21 })],
+])("%s takes the link away, and it stays away", async (_, end) => {
+  await showNames({ 5: found(direct("b.py", 1)) });
+  await hold();
+  await rest(5);
+  await expectLink("line_5");
+  await end();
+  await expectLink(undefined);
+  await settle();
+  await expectLink(undefined);
+});
+
+test("a shortcut with Shift takes the link away by its letter only", async () => {
+  await showNames({ 5: found(direct("b.py", 1)) });
+  await hold();
+  await rest(5);
+  await expectLink("line_5");
+  await userEvent.keyboard("{Shift>}");
+  await settle();
+  await expectLink("line_5");
+  await userEvent.keyboard("{/Shift}");
+  await settle();
+  await expectLink("line_5");
+});
+
+test("a window without the focus shows no link, as it hears no key", async () => {
+  const { asked } = await showNames({ 5: found(direct("b.py", 1)) });
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  onTestFinished(() => focus.mockRestore());
+  await hold();
+  await rest(5);
+  await settle();
+  expect(asked()).toEqual([]);
+  focus.mockReturnValue(true);
+  await rest(5, 30);
+  await expectLink("line_5");
+});
+
+type Known = Awaited<ReturnType<typeof showNames>>;
+
+const outdated: [string, (known: Known) => unknown][] = [
+  [
+    "another text",
+    ({ host, disk }) => {
+      disk["a.py"] = fileOf(["new = 0"], lines(2, 400));
+      tellChanged(host, "a.py");
+    },
+  ],
+  ["a change of another file", ({ host }) => tellChanged(host, "b.py")],
+  [
+    "a change of its server",
+    ({ host }) => host.tell("servers.changed", [python]),
+  ],
+  [
+    "a change of the workspace",
+    ({ host }) => {
+      const nothing: Payload<"workspace.changed"> = {
+        dropped: [],
+        located: [],
+      };
+      host.tell("workspace.changed", nothing);
+    },
+  ],
+];
+
+test.each(outdated)(
+  "%s drops the link, and a click asks again",
+  async (_, change) => {
+    let target = direct("b.py", 100);
+    const known = await showNames({ 5: () => found(target) });
+    await hold();
+    await rest(5);
+    await expectLink("line_5");
+    target = direct("b.py", 200);
+    await change(known);
+    await expectLink(undefined);
+    await settle();
+    expect(known.asked()).toEqual([5]);
+    await press(5);
+    await expect.element(shownTab).toHaveAccessibleName("b.py");
+    focusSource();
+    await expect.poll(cursorLine).toBe("line_200 = 200");
+  },
+);
+
+test.each<[string, (known: Known) => unknown]>([
+  ...outdated,
+  ["a scroll", () => scroller().scrollBy({ top: 21 })],
+  ["a cursor moved by key", () => userEvent.keyboard("a")],
+  ["a pointer that moved on", () => rest(7)],
+])("an answer that comes after %s is dropped", async (_, change) => {
+  const first = later();
+  const known = await showNames({ 5: first.answer });
+  await press(3);
+  await rest(5);
+  await hold();
+  await expect.poll(known.asked).toEqual([5]);
+  await change(known);
+  await settle();
+  first.give(found(direct("b.py", 1)));
+  await settle();
+  await expectLink(undefined);
+});
+
+test("a cursor that moves drops the answer", async () => {
+  const { asked } = await showNames({ 5: found(direct("b.py", 1)) });
+  await press(3);
+  await rest(5);
+  await hold();
+  await expectLink("line_5");
+  await userEvent.keyboard("a");
+  await expectLink(undefined);
+  await release();
+  await hold();
+  await expect.poll(asked).toEqual([5, 5]);
+  await expectLink("line_5");
+});
+
+test("an answer that comes after Command was let go shows with the next press", async () => {
+  const { first, asked } = await showWaiting();
+  await release();
+  first.give(found(direct("b.py", 1)));
+  await settle();
+  await expectLink(undefined);
+  await hold();
+  await expectLink("line_5");
+  expect(asked()).toEqual([5]);
+});
+
+test("a click before the answer jumps at once, by its own question", async () => {
+  const first = later();
+  let count = 0;
+  const { asked } = await showNames({
+    5: () => (count++ === 0 ? first.answer : found(direct("b.py", 100))),
+  });
+  await hold();
+  await rest(5);
+  await expect.poll(asked).toEqual([5]);
+  await press(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  expect(asked()).toEqual([5, 5]);
+});
+
+const several = found(direct("a.py", 100), direct("b.py", 7));
+
+test("a name with several declarations is a link to their list", async () => {
+  const { asked } = await showNames({ 5: several });
+  await hold();
+  await rest(5);
+  await expectLink("line_5");
+  await press(5);
+  await expect.element(choices).toBeVisible();
+  expect(choices.getByRole("menuitem").elements()).toHaveLength(2);
+  expect(asked()).toEqual([5]);
+  await expectLink(undefined);
+  // The list takes the pointer's place, so nothing below it is a link.
+  passOver(20, command);
+  await settle();
+  expect(asked()).toEqual([5]);
+});
+
+test("a list that opens by itself takes the link away", async () => {
+  const jump = later();
+  await showNames({ 5: jump.answer, 9: found(direct("b.py", 1)) });
+  await press(5);
+  await userEvent.keyboard("{F12}");
+  passOver(9, command);
+  await settle();
+  await hold();
+  await rest(9);
+  await expectLink("line_9");
+  jump.give(several);
+  await expect.element(choices).toBeVisible();
+  await expectLink(undefined);
+});
+
+test.each<[string, ServerStatus[]]>([
+  ["no server, as in a repository without trust", []],
+  ["a loading server", [{ ...python, state: "loading" }]],
+])("with %s a name is no link, and a click asks", async (_, servers) => {
+  const { host, asked } = await showNames(
+    { 5: found(direct("b.py", 100)) },
+    { servers },
+  );
+  await hold();
+  await rest(5);
+  await settle();
+  expect(asked()).toEqual([]);
+  host.tell("servers.changed", [python]);
+  await rest(5, 30);
+  await expectLink("line_5");
+  host.tell("servers.changed", servers);
+  await expectLink(undefined);
+  await press(5);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+});
+
+test("a name in a library's file is a link", async () => {
+  const { host, asked } = await showNames(
+    { 1: found(direct("b.py", 100)) },
+    {},
+    {
+      "files.read": () => ({
+        ok: true,
+        value: { kind: "text", text: "first = 1", highlight: true },
+      }),
+    },
+  );
+  await button("Libraries of shared").click();
+  await row("alib 1.2.0").click();
+  await row("alib").click();
+  await row("__init__.py").click();
+  const root = "/code/shared/.venv/lib/python3.13/site-packages";
+  await expect
+    .element(page.getByRole("textbox", { name: "Source of __init__.py" }))
+    .toBeVisible();
+  await hold();
+  await page.getByText("first = 1").hover({ position: { x: 15, y: 10 } });
+  await expectLink("first");
+  expect(host.asked.at(-1)).toEqual([
+    "navigation.declaration",
+    at(`${root}/alib/__init__.py`, 1),
+  ]);
+  await page.getByText("first = 1").click({ position: { x: 15, y: 10 } });
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  expect(asked()).toEqual([1]);
+});
+
+test("a name far along a very long line is a link", async () => {
+  const { asked } = await showNames(
+    { 1: found(direct("b.py", 100)) },
+    { disk: { "a.py": "word ".repeat(20_000) } },
+  );
+  scroller().scrollLeft = 300_000;
+  await settle();
+  await hold();
+  const position = { x: 200, y: 20 };
+  await page.elementLocator(scroller()).hover({ position });
+  await expectLink("word");
+  await page.elementLocator(scroller()).click({ position });
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  expect(asked()).toEqual([1]);
+});
+
+test("the key is Command on macOS, and Control elsewhere", async () => {
+  const platform = vi.spyOn(navigator, "platform", "get");
+  onTestFinished(() => platform.mockRestore());
+  const { asked } = await showNames({ 5: found(direct("b.py", 100)) });
+  const expectAsked = async (held: MouseEventInit, count: number) => {
+    passOver(7);
+    passOver(5, held);
+    await settle();
+    expect(asked()).toHaveLength(count);
+  };
+  platform.mockReturnValue("MacIntel");
+  await expectAsked({ ctrlKey: true }, 0);
+  await expectAsked({ ctrlKey: true, metaKey: true }, 0);
+  await expectAsked({ metaKey: true }, 1);
+  platform.mockReturnValue("Linux x86_64");
+  await expectAsked({ metaKey: true }, 1);
+  await expectAsked({ ctrlKey: true }, 2);
+  await expectLink("line_5");
+});
+
+test("where the press selects, a press on a link opens it without asking again", async () => {
+  const platform = vi.spyOn(navigator, "platform", "get");
+  onTestFinished(() => platform.mockRestore());
+  platform.mockReturnValue("Linux x86_64");
+  const { asked } = await showNames({ 5: found(direct("b.py", 100)) });
+  await press(3);
+  await userEvent.dblClick(lineOf(3), { position: { x: 20, y: 10 } });
+  passOver(5, { ctrlKey: true });
+  await expectLink("line_5");
+  const link = linkElement() as Element;
+  const { left, top } = link.getBoundingClientRect();
+  for (const type of ["mousedown", "mouseup", "click"]) {
+    link.dispatchEvent(
+      new MouseEvent(type, {
+        clientX: left + 20,
+        clientY: top + 10,
+        ctrlKey: true,
+        detail: 1,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  expect(asked()).toEqual([5]);
+});
+
+test.each(["light", "dark"])(
+  "a link is underlined in the accent color, also selected, in %s",
+  async (scheme) => {
+    showIn(scheme);
+    await showNames(
+      { 1: found(direct("b.py", 1)) },
+      { disk: { "a.py": "# note" } },
+    );
+    const line = page.elementLocator(
+      document.querySelector(".cm-line") as Element,
+    );
+    const position = { x: 30, y: 10 };
+    await line.click({ position });
+    const place = () => {
+      const range = document.createRange();
+      range.selectNodeContents(line.element());
+      return Array.from(range.getClientRects(), ({ top, bottom, right }) => [
+        top,
+        bottom,
+        right,
+      ]).at(-1);
+    };
+    const before = place();
+    const accent = document.createElement("i");
+    accent.style.color = "var(--accent-text)";
+    document.body.append(accent);
+    onTestFinished(() => accent.remove());
+    const expectLook = async () => {
+      await hold();
+      await line.hover({ position });
+      await expectLink("note");
+      const link = linkElement() as Element;
+      const parts = [link, ...link.querySelectorAll("*")];
+      for (const part of parts) {
+        expect(getComputedStyle(part).color).toBe(
+          getComputedStyle(accent).color,
+        );
+      }
+      const { cursor, textDecorationLine } = getComputedStyle(link);
+      expect([cursor, textDecorationLine]).toEqual(["pointer", "underline"]);
+      const ground = await groundOf(link);
+      const layer = { backgroundColor: ground, opacity: "1" };
+      const { color } = getComputedStyle(link);
+      expect(contrastOn([layer], color)).toBeGreaterThanOrEqual(4.5);
+      expect(place()).toEqual(before);
+      return ground;
+    };
+    const plain = await expectLook();
+    await userEvent.keyboard("a");
+    await release();
+    await page.getByRole("textbox").hover({ position: { x: 300, y: 200 } });
+    expect(await expectLook()).not.toBe(plain);
+  },
+);
+
+test("a closed source asks nothing more", async () => {
+  const { asked } = await showNames({});
+  passOver(5, command);
+  (row("b.py").element() as HTMLElement).click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await settle();
+  expect(asked()).toEqual([]);
+});
+
+test("a closed source stops listening for what drops a link", async () => {
+  const { host } = await showNames({});
+  const { on } = host;
+  let listening = 0;
+  vi.spyOn(host, "on").mockImplementation((event, listener) => {
+    const stop = on(event, listener);
+    listening++;
+    return () => {
+      listening--;
+      stop();
+    };
+  });
+  await row("b.py").click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await expect.poll(() => listening).toBe(3);
+  await row("a.py").click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expect.poll(() => listening).toBe(3);
+});
+
+test("a click beside the link asks for its own name", async () => {
+  const { asked } = await showNames({
+    5: found(direct("b.py", 100)),
+    9: found(direct("b.py", 200)),
+  });
+  await hold();
+  await rest(5);
+  await expectLink("line_5");
+  const { left, top } = lineOf(9).element().getBoundingClientRect();
+  lineOf(9)
+    .element()
+    .dispatchEvent(
+      new MouseEvent("click", {
+        clientX: left + 20,
+        clientY: top + 10,
+        bubbles: true,
+        ...command,
+      }),
+    );
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  expect(asked()).toEqual([5, 9]);
+});

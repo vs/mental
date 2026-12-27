@@ -4,7 +4,7 @@ import type { Place, Repository } from "../host/contract.ts";
 import { shownName } from "../host/raw-name.ts";
 import { Choices } from "./choices.tsx";
 import { CommandButton, TextCommandButton } from "./command-button.tsx";
-import type { Jumps } from "./jumps.ts";
+import { declarationsOf, type Jumps } from "./jumps.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
 import { Problem } from "./problem.tsx";
@@ -125,7 +125,7 @@ interface SourcePageProps {
   /** For the focus: the open file's text, while there is one. */
   textRef: RefObject<HTMLElement | null>;
   readerRef: Ref<Reader>;
-  servers: Pick<KnownServers, "isReadyFor" | "signatureOf">;
+  servers: Pick<KnownServers, "host" | "isReadyFor" | "signatureOf">;
   /** Returns nothing if it couldn't ask now. */
   onTrust: (repository: Repository) => Promise<unknown> | undefined;
 }
@@ -188,6 +188,7 @@ function actionsIn(
   { files, jumps, servers, onUsages }: SourcePageProps,
 ): SourceActions {
   const { spotOf, setSpot } = files;
+  const { declarationOf, onOutdated } = declarationsOf(servers.host);
   const placeAt = ({ line, column }: Pick<Place, "line" | "column">) => ({
     repository,
     path,
@@ -205,9 +206,9 @@ function actionsIn(
     onScroll: (scrollTop) =>
       setSpot({ ...spot(), scrollTop, content: keptContent }),
     onMove: jumps.forget,
-    onJump(name, corner) {
+    onJump(name, corner, found) {
       if (!name) jumps.sayNoName("press F12 to go to its declaration.");
-      else jumps.ask({ name: name.text, place: placeAt(name), corner });
+      else jumps.ask({ name: name.text, place: placeAt(name), corner, found });
     },
     onUsages(name) {
       if (name) onUsages(name.text, placeAt(name));
@@ -215,6 +216,8 @@ function actionsIn(
     },
     isServerReady: () => servers.isReadyFor({ repository, path }),
     signatureOf: (name) => servers.signatureOf(placeAt(name)),
+    declarationOf: (name) => declarationOf(placeAt(name)),
+    onOutdated,
   };
 }
 
