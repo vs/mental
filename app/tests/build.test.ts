@@ -42,7 +42,7 @@ import {
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { followNothing, tellChange } from "./support/told-changes.ts";
 
-vi.mock("../desktop/files/watch.ts", { spy: true });
+vi.mock("../desktop/files/follow.ts", { spy: true });
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 

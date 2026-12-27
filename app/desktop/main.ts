@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session } from "electron";
 import { Failure } from "./failure.ts";
-import { reportAllAsChanged } from "./files/watch.ts";
+import { endFollowing, reportAllAsChanged } from "./files/follow.ts";
 import { desktopHandlers } from "./handlers.ts";
 import { endPrograms } from "./programs.ts";
 import { exitWithoutDisk, quitWithoutDisk } from "./quit.ts";
@@ -21,6 +21,7 @@ const stopWork = () => {
   // First, or the builds would seem to have failed.
   const stopped = stop();
   endPrograms();
+  endFollowing();
   return stopped;
 };
 quitWithoutDisk(app, stopWork);

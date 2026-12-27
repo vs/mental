@@ -11,7 +11,7 @@ import { leaveBuild, recordsBelow } from "./support/recorded-build.ts";
 import { standInMentalc } from "./support/stand-in-mentalc.ts";
 import { followNothing } from "./support/told-changes.ts";
 
-vi.mock("../desktop/files/watch.ts", { spy: true });
+vi.mock("../desktop/files/follow.ts", { spy: true });
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 

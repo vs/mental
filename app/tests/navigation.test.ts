@@ -28,7 +28,7 @@ import {
   vi,
 } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
-import { watchRepository } from "../desktop/files/watch.ts";
+import { follow } from "../desktop/files/follow.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { Settings } from "../desktop/settings.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
@@ -56,7 +56,7 @@ import { followNothing } from "./support/told-changes.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
-vi.mock("../desktop/files/watch.ts", { spy: true });
+vi.mock("../desktop/files/follow.ts", { spy: true });
 
 const RUST_ANALYZER = join(
   import.meta.dirname,
@@ -875,12 +875,12 @@ test("jumps to the new line after a change on disk", async () => {
   }
 });
 
-/** What the system tells the watch of a folder, which can take it minutes. */
+/** What the system tells of a folder that is followed, which can take it minutes. */
 function reportChange(folder: string, path: string): void {
-  const watch = vi
-    .mocked(watchRepository)
+  const call = vi
+    .mocked(follow)
     .mock.calls.findLast(([watched]) => watched === folder);
-  watch?.[1]([path]);
+  call?.[1]([path]);
 }
 
 describe("a file the server hasn't open", () => {

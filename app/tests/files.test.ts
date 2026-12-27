@@ -23,6 +23,7 @@ import * as fc from "fast-check";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { Access } from "../desktop/access.ts";
 import { Failure } from "../desktop/failure.ts";
+import { follow } from "../desktop/files/follow.ts";
 import { readSource } from "../desktop/files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "../desktop/files/tree.ts";
 import { awaitWatches, reportAllAsChanged } from "../desktop/files/watch.ts";
@@ -45,6 +46,7 @@ vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs", { spy: true });
 vi.mock("node:fs/promises", { spy: true });
+vi.mock("../desktop/files/follow.ts", { spy: true });
 vi.mock("../desktop/programs.ts", { spy: true });
 
 let fixture: Fixture;
@@ -636,11 +638,7 @@ test("a file that fails while it is read is closed", async () => {
 function sentByHand(checkMs = 60_000) {
   if (!vi.isFakeTimers()) {
     vi.useFakeTimers();
-    // Runs last, so the watchers that every one here stopped are closed.
-    onTestFinished(() => {
-      vi.advanceTimersByTime(100);
-      vi.useRealTimers();
-    });
+    onTestFinished(() => void vi.useRealTimers());
   }
   const source = Object.assign(new EventEmitter(), { close: vi.fn() });
   let listener: (event: string, name: string | null) => void = () => {};
@@ -813,24 +811,6 @@ test("a watch that stopped before it was waited for is left out", () => {
   expect(ended).not.toHaveBeenCalled();
 });
 
-test("watchers are closed one at a time, with other work between", () => {
-  const watchers = [sentByHand(), sentByHand(), sentByHand()];
-  const last = sentByHand();
-  const order: string[] = [];
-  for (const { source, stop } of watchers) {
-    source.close.mockImplementation(() => {
-      order.push("closed");
-      setImmediate(() => order.push("other work"));
-    });
-    stop();
-  }
-  expect(order).toEqual([]);
-  vi.advanceTimersByTime(200);
-  const [closed, work] = ["closed", "other work"];
-  expect(order).toEqual([closed, work, closed, work, closed, work]);
-  expect(last.calls).toEqual([[""]]);
-});
-
 test("a burst that ends with the last watcher doesn't count for the next", () => {
   const first = sentByHand();
   for (let sent = 0; sent < 101; sent += 1) first.send("a");
@@ -838,7 +818,7 @@ test("a burst that ends with the last watcher doesn't count for the next", () =>
   const { calls, send } = sentByHand();
   send("b");
   vi.advanceTimersByTime(100);
-  expect(calls).toEqual([["", "b"]]);
+  expect(calls).toEqual([["b"]]);
 });
 
 test("a watcher the system ends says so once", async () => {
@@ -1235,9 +1215,8 @@ test("each change to a workspace is told to the windows, and no refusal is", asy
 
 test("a repository listed again is watched once", async () => {
   const { ask, repository } = await opened(folder);
-  vi.mocked(fs.watch).mockClear();
+  vi.mocked(follow).mockClear();
   await ask("files.list", { repository });
   await ask("files.list", { repository });
-  const watching = vi.mocked(fs.watch).mock.calls.map(([path]) => path);
-  expect(watching).toEqual([folder, "/"]);
+  expect(vi.mocked(follow).mock.calls.map(([path]) => path)).toEqual([folder]);
 });

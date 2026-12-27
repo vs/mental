@@ -22,11 +22,9 @@ interface Watch {
 const watches = new Set<Watch>();
 /** Those started since the last wait. */
 const starting = new Set<Watch>();
-const closing: FSWatcher[] = [];
 let changes = 0;
 let afterBurst = false;
 let gathering: NodeJS.Timeout | undefined;
-let isQuitting = false;
 
 /**
  * Reports changes as paths relative to `path`, a folder for everything below
@@ -65,7 +63,8 @@ export function watchRepository(
     starting.delete(watched);
     clearInterval(checks);
     if (watches.size === 0) forgetChanges();
-    closeSoon(watcher);
+    watcher.close();
+    reportAllAsChanged();
   };
   const end = (failure: Failure) => {
     if (!watches.has(watched)) return;
@@ -86,7 +85,7 @@ export function watchRepository(
  * started. That blocks the program, so call it once for many watches.
  */
 export function awaitWatches(): void {
-  if (isQuitting || starting.size === 0) return;
+  if (starting.size === 0) return;
   const started = [...starting];
   starting.clear();
   try {
@@ -95,29 +94,6 @@ export function awaitWatches(): void {
     for (const { fail } of started) fail(error);
   }
   reportAsChanged([...watches].filter((each) => !started.includes(each)));
-}
-
-/**
- * Leaves every watcher to the end of the process. Closing one waits for macOS,
- * which takes seconds while other programs write a lot, and no time limit of
- * the app could end that wait.
- */
-export function closeNoWatches(): void {
-  isQuitting = true;
-}
-
-/** Closing a watcher blocks the program, so other work runs between two. */
-function closeSoon(watcher: FSWatcher): void {
-  closing.push(watcher);
-  if (closing.length === 1) setImmediate(closeNext);
-}
-
-function closeNext(): void {
-  if (isQuitting) return;
-  closing[0]?.close();
-  closing.shift();
-  if (closing.length > 0) setImmediate(closeNext);
-  else reportAllAsChanged();
 }
 
 /**

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import * as fs from "node:fs";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -14,14 +13,11 @@ import { untilTold } from "../support/until-told.ts";
 import {
   makeWork,
   type Opened,
-  systemError,
   type Work,
   watched,
 } from "../support/work-folder.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
-
-vi.mock("node:fs", { spy: true });
 
 let work: Work;
 
@@ -101,7 +97,7 @@ test("F13 follows and limits files", async () => {
 });
 
 test("new, replaced and deleted files are reported by their paths", async () => {
-  const toDelete = Array.from({ length: 20 }, (_, number) => `gone-${number}`);
+  const toDelete = Array.from({ length: 50 }, (_, number) => `gone-${number}`);
   await work.put("a.py", ...toDelete);
   const { calls, ended } = watched(work.folder);
   const seen = (path: string) => (limit: { timeout: number }) =>
@@ -190,27 +186,24 @@ test("a locate that is canceled leaves the repository followed", async () => {
 
 test("the page hears why a repository is no longer followed, and can ask again", async () => {
   const { ask, repository, sent } = await work.opened(work.folder);
-  const source = Promise.withResolvers<fs.FSWatcher>();
-  const real = fs.watch;
-  vi.mocked(fs.watch).mockImplementationOnce(((
-    ...args: Parameters<typeof real>
-  ) => {
-    const watcher = real(...args);
-    source.resolve(watcher);
-    return watcher;
-  }) as never);
   await ask("files.list", { repository });
-  (await source.promise).emit("error", systemError("EMFILE"));
-  expect(sent).toContainEqual({
-    event: "files.unwatched",
-    payload: {
-      repository,
-      error: {
-        category: "unavailable",
-        message: expect.stringContaining("EMFILE"),
-      },
-    },
-  });
+  const moved = `${work.folder}-moved`;
+  await rename(work.folder, moved);
+  await vi.waitFor(
+    () =>
+      expect(sent).toContainEqual({
+        event: "files.unwatched",
+        payload: {
+          repository,
+          error: {
+            category: "not-found",
+            message: expect.stringContaining("it was moved or deleted"),
+          },
+        },
+      }),
+    SYSTEM_WAIT,
+  );
+  await rename(moved, work.folder);
   await ask("files.list", { repository });
   await untilTold(() => work.put("b.py"), hears(sent, repository, "b.py"));
 });

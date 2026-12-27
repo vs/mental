@@ -46,6 +46,7 @@ const files = {
   "app/desktop/main.ts": "source",
   "app/dist/desktop/main.js": "the program",
   "app/dist/desktop/preload.cjs": "the preload script",
+  "app/dist/desktop/watch-process.js": "the process that watches folders",
   "app/dist/desktop/chunk.js": "a part of the program",
   "app/dist/ui/index.html": "the page",
   "app/dist/ui/assets/page.js": "its script",
@@ -154,6 +155,7 @@ test("the package holds the app, its programs and the notices, no more", async (
     "app/dist/desktop/chunk.js",
     "app/dist/desktop/main.js",
     "app/dist/desktop/preload.cjs",
+    "app/dist/desktop/watch-process.js",
     "app/dist/ui/assets/page.js",
     "app/dist/ui/index.html",
     "app/package.json",
@@ -293,7 +295,7 @@ test.each([
   },
 );
 
-test.each(["main.js", "preload.cjs"])(
+test.each(["main.js", "preload.cjs", "watch-process.js"])(
   "no package is made from a build without %s",
   async (file) => {
     await rm(join(app, "dist/desktop", file));

@@ -24,7 +24,7 @@ import {
 } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
 import { Failure } from "../desktop/failure.ts";
-import { awaitWatches, watchRepository } from "../desktop/files/watch.ts";
+import { follow } from "../desktop/files/follow.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import {
   closestRepository,
@@ -44,13 +44,14 @@ import {
   foldersFollowed,
   followFolders,
   followNothing,
+  quietWatch,
   tellChange,
 } from "./support/told-changes.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs/promises", { spy: true });
-vi.mock("../desktop/files/watch.ts", { spy: true });
+vi.mock("../desktop/files/follow.ts", { spy: true });
 
 let fixture: Fixture;
 
@@ -443,10 +444,11 @@ test("only repositories opened are followed once another workspace is shown", as
 test("a repository that can't be followed says so, and its links show", async () => {
   const { shared, svcLive } = fixture;
   const { found, problems } = await linked([svcLive, shared]);
-  vi.mocked(watchRepository).mockImplementationOnce(() => {
-    const message = "No more watches.";
-    throw new Failure({ category: "unavailable", message });
-  });
+  const message = "No more watches.";
+  vi.mocked(follow).mockImplementationOnce(() => ({
+    ...quietWatch(),
+    started: Promise.reject(new Failure({ category: "unavailable", message })),
+  }));
   expect(await problems()).toMatchObject([
     {
       message: expect.stringMatching(
@@ -463,10 +465,10 @@ async function endingWatches() {
   const { shared, svcLive } = fixture;
   const app = await linked([svcLive, shared]);
   const reason = new Failure({ category: "unavailable", message: "No more." });
-  vi.mocked(watchRepository).mockClear();
-  vi.mocked(watchRepository).mockImplementation((_path, _changed, onEnd) => {
+  vi.mocked(follow).mockClear();
+  vi.mocked(follow).mockImplementation((_path, _changed, onEnd) => {
     setImmediate(() => onEnd(reason));
-    return () => {};
+    return quietWatch();
   });
   const searches: Promise<unknown>[] = [];
   app.send.mockImplementation((event) => {
@@ -488,7 +490,7 @@ test("a repository whose watch ends isn't watched again by a search for links", 
   await links();
   await expect.poll(() => searches.length, SYSTEM_WAIT).toBe(2);
   await pause(200);
-  expect(watchRepository).toHaveBeenCalledTimes(2);
+  expect(follow).toHaveBeenCalledTimes(2);
   expect(searches).toHaveLength(2);
   await Promise.all(searches);
   expect(await problems()).toEqual(outOfDate);
@@ -501,7 +503,7 @@ test("a repository whose watch ended is watched again once the user acts", async
   await links();
   await expect.poll(() => searches.length, SYSTEM_WAIT).toBe(2);
   await Promise.all(searches);
-  vi.mocked(watchRepository).mockReturnValue(() => {});
+  vi.mocked(follow).mockImplementation(quietWatch);
 
   await ask("files.list", { repository: idOf(shared) });
   expect(await problems()).toEqual(
@@ -516,17 +518,14 @@ test("a repository whose watch ended is watched again once the user acts", async
   expect(await problems()).toEqual([]);
 });
 
-test("a search for links waits once for the watches it starts, and a second starts none", async () => {
+test("a second search for links starts no watch", async () => {
   const { shared, svcLive } = fixture;
   const { links } = await linked([svcLive, shared]);
-  vi.mocked(watchRepository).mockClear();
-  vi.mocked(awaitWatches).mockClear();
+  vi.mocked(follow).mockClear();
   await links();
-  expect(watchRepository).toHaveBeenCalledTimes(2);
-  expect(awaitWatches).toHaveBeenCalledOnce();
-  expect(awaitWatches).toHaveBeenCalledAfter(vi.mocked(watchRepository));
+  expect(follow).toHaveBeenCalledTimes(2);
   await links();
-  expect(watchRepository).toHaveBeenCalledTimes(2);
+  expect(follow).toHaveBeenCalledTimes(2);
 });
 
 test.each([
@@ -538,16 +537,19 @@ test.each([
     const { shared } = fixture;
     const { ask, idOf, workspace } = await linked([shared]);
     const read = vi.mocked(reader as (path: string) => unknown).mockClear();
-    const waited = vi.mocked(awaitWatches).mockClear();
+    const started = Promise.withResolvers<void>();
+    const watch = { ...quietWatch(), started: started.promise };
+    vi.mocked(follow).mockClear().mockReturnValueOnce(watch);
     const ids = { workspace, repository: idOf(shared) };
-    expect(await ask(name, { [of]: ids[of] })).toMatchObject({ ok: true });
-    const first = read.mock.calls.findIndex(([path]) =>
-      path.startsWith(shared),
-    );
-    expect(waited).toHaveBeenCalledOnce();
-    expect(waited.mock.invocationCallOrder[0]).toBeLessThan(
-      Number(read.mock.invocationCallOrder[first]),
-    );
+    const answer = ask(name, { [of]: ids[of] });
+    const reads = () =>
+      read.mock.calls.filter(([path]) => path.startsWith(shared)).length;
+    await vi.waitFor(() => expect(follow).toHaveBeenCalled(), SYSTEM_WAIT);
+    await pause(200);
+    expect(reads()).toBe(0);
+    started.resolve();
+    expect(await answer).toMatchObject({ ok: true });
+    expect(reads()).toBeGreaterThan(0);
   },
 );
 

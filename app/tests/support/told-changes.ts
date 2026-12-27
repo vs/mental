@@ -1,40 +1,43 @@
 import { vi } from "vitest";
-import { awaitWatches, watchRepository } from "../../desktop/files/watch.ts";
+import { type Following, follow } from "../../desktop/files/follow.ts";
 
-type Watch = typeof watchRepository;
+type Follow = Following["follow"];
 
 /** The folders that the app follows now, and how each tells of its changes. */
-const followed = new Map<string, Parameters<Watch>[1]>();
+const followed = new Map<string, Parameters<Follow>[1]>();
 
-function followWith(watch: Watch): void {
-  vi.mocked(watchRepository).mockImplementation((folder, onChange, onEnd) => {
-    const stop = watch(folder, onChange, (failure) => {
+function followWith(real: Follow): void {
+  vi.mocked(follow).mockImplementation((folder, onChange, onEnd) => {
+    const { started, stop } = real(folder, onChange, (failure) => {
       followed.delete(folder);
       onEnd(failure);
     });
     followed.set(folder, onChange);
-    return () => {
-      followed.delete(folder);
-      stop();
+    return {
+      started,
+      stop: () => {
+        followed.delete(folder);
+        stop();
+      },
     };
   });
 }
 
+/** A watch that starts at once and tells nothing. */
+export const quietWatch = () => ({ started: Promise.resolve(), stop() {} });
+
 /** Starts no real watch: the app hears only what `tellChange` says. */
 export function followNothing(): void {
   followed.clear();
-  followWith(() => () => {});
-  vi.mocked(awaitWatches).mockReturnValue();
+  followWith(quietWatch);
 }
 
-/** Watches folders for real, which blocks a test for as long as macOS is busy. */
+/** Follows folders for real, as late as macOS tells of them. */
 export async function followFolders(): Promise<void> {
-  const real = await vi.importActual<{
-    watchRepository: Watch;
-    awaitWatches: typeof awaitWatches;
-  }>("../../desktop/files/watch.ts");
-  followWith(real.watchRepository);
-  vi.mocked(awaitWatches).mockImplementation(real.awaitWatches);
+  const real = await vi.importActual<{ follow: Follow }>(
+    "../../desktop/files/follow.ts",
+  );
+  followWith(real.follow);
 }
 
 /** Tells the app of a change, for which macOS can take minutes. */

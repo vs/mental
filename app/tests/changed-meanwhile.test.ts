@@ -13,7 +13,7 @@ import {
 } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
 import { Failure } from "../desktop/failure.ts";
-import { awaitWatches, watchRepository } from "../desktop/files/watch.ts";
+import { follow } from "../desktop/files/follow.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Links, Workspace } from "../host/contract.ts";
@@ -27,11 +27,12 @@ import {
   waitWhile,
 } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
+import { quietWatch } from "./support/told-changes.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs/promises", { spy: true });
-vi.mock("../desktop/files/watch.ts", { spy: true });
+vi.mock("../desktop/files/follow.ts", { spy: true });
 
 const BRIEF_MS = 200;
 
@@ -63,9 +64,8 @@ beforeAll(async () => {
 afterAll(() => disk.rm(programs, { recursive: true }));
 
 beforeEach(async () => {
-  // A real watch blocks a test for as long as macOS is busy.
-  vi.mocked(watchRepository).mockReturnValue(() => {});
-  vi.mocked(awaitWatches).mockReturnValue();
+  // A real watch starts as late as macOS has it.
+  vi.mocked(follow).mockImplementation(quietWatch);
   silent = await silentFolders();
   vi.stubEnv("SHELL", join(programs, "shell"));
   await disk.writeFile(join(programs, "marks"), "");
@@ -288,10 +288,10 @@ test("a folder that doesn't answer is neither followed nor waited for again", as
   const { store, workspace, ask } = await opened(BRIEF_MS);
   await store.link(workspace, shared);
   await store.link(workspace, tool);
-  vi.mocked(watchRepository).mockClear();
+  vi.mocked(follow).mockClear();
   silence(shared);
   expect(await ask("links.list", { workspace })).toEqual(withoutLinks);
-  const watched = vi.mocked(watchRepository).mock.calls.map(([path]) => path);
+  const watched = vi.mocked(follow).mock.calls.map(([path]) => path);
   expect(watched).toContain(tool);
   expect(watched).not.toContain(shared);
 });
@@ -299,18 +299,18 @@ test("a folder that doesn't answer is neither followed nor waited for again", as
 test("a repository whose watch ended is watched again where it is located", async () => {
   const { workspace, ask, locate } = await openedWithTool();
   const message = "No more.";
-  vi.mocked(watchRepository).mockImplementation((_path, _changed, onEnd) => {
+  vi.mocked(follow).mockImplementation((_path, _changed, onEnd) => {
     setImmediate(() =>
       onEnd(new Failure({ category: "unavailable", message })),
     );
-    return () => {};
+    return quietWatch();
   });
   await ask("links.list", { workspace });
   const problems = async () =>
     ((await ask("links.list", { workspace })) as { value: Links }).value
       .problems;
   await expect.poll(problems, SYSTEM_WAIT).toHaveLength(2);
-  vi.mocked(watchRepository).mockReturnValue(() => {});
+  vi.mocked(follow).mockImplementation(quietWatch);
   await locate();
   expect(await problems()).toHaveLength(1);
 });
@@ -321,12 +321,12 @@ test("a search for links that ends late follows nothing for a workspace left", a
   await store.link(workspace, shared);
   await store.link(workspace, tool);
   const { id: other } = await store.create("Other");
-  vi.mocked(watchRepository).mockClear();
+  vi.mocked(follow).mockClear();
   const volume = silence(shared);
   const late = ask("links.list", { workspace });
   await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
   await ask("links.list", { workspace: other });
   volume.answer();
   expect(await late).toEqual(withoutLinks);
-  expect(watchRepository).not.toHaveBeenCalled();
+  expect(follow).not.toHaveBeenCalled();
 });

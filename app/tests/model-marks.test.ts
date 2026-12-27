@@ -12,7 +12,7 @@ import { makeWorkspace } from "./support/python-workspace.ts";
 import { leaveBuild, recordsBelow } from "./support/recorded-build.ts";
 import { followNothing, tellChange } from "./support/told-changes.ts";
 
-vi.mock("../desktop/files/watch.ts", { spy: true });
+vi.mock("../desktop/files/follow.ts", { spy: true });
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 

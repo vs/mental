@@ -19,6 +19,7 @@ import {
   endApp,
   endStuckApp,
   follow,
+  killApp,
   LAUNCH_LIMIT_MS,
   launchApp,
   runToEnd,
@@ -306,9 +307,63 @@ test("leaves no process and a mark after quitting", async () => {
   expect(await runs()).toHaveLength(1);
 });
 
-/** The process ids of the `ty` servers that the app has started. */
-function serversOf(app: ElectronApplication): string[] {
-  const args = ["-P", String(app.process().pid), "-f", "/ty server$"];
+/** An app that follows a folder, and the process that watches it. */
+async function launchFollowing() {
+  const { fixture, dataFolder, store, id } = await openServices();
+  await store.link(id, fixture.shared);
+  const app = await launchApp(dataFolder);
+  const page = await app.firstWindow();
+  await page.getByRole("button", { name: "shared", exact: true }).click();
+  await page.getByRole("treeitem", { name: "pyproject.toml" }).waitFor();
+  const found = programsOf(app, "watch-process").map(Number);
+  expect(found).toHaveLength(1);
+  const watcher = found[0] as number;
+  return { app, watcher, quit: follow(app.process(), dataFolder) };
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+/** Holds a process as macOS does, until the test lets it go on. */
+function hold(pid: number): () => void {
+  process.kill(pid, "SIGSTOP");
+  const letGo = () => void (isRunning(pid) && process.kill(pid, "SIGCONT"));
+  onTestFinished(letGo);
+  return letGo;
+}
+
+test("quitting ends the process that watches folders, also while it is held", async () => {
+  for (const isHeld of [false, true]) {
+    const { app, watcher, quit } = await launchFollowing();
+    if (isHeld) hold(watcher);
+    await endApp(app, quit);
+    await expect.poll(() => isRunning(watcher), SYSTEM_WAIT).toBe(false);
+  }
+});
+
+test("the process that watches folders ends after a crash of the app", async () => {
+  const healthy = await launchFollowing();
+  await killApp(healthy.app);
+  await expect.poll(() => isRunning(healthy.watcher), SYSTEM_WAIT).toBe(false);
+
+  const held = await launchFollowing();
+  const letGo = hold(held.watcher);
+  await killApp(held.app);
+  expect(isRunning(held.watcher)).toBe(true);
+  letGo();
+  await expect.poll(() => isRunning(held.watcher), SYSTEM_WAIT).toBe(false);
+});
+
+const serversOf = (app: ElectronApplication) => programsOf(app, "/ty server$");
+
+/** The process ids of the programs of this command that the app has started. */
+function programsOf(app: ElectronApplication, command: string): string[] {
+  const args = ["-P", String(app.process().pid), "-f", command];
   const { stdout, status, error } = spawnSync("pgrep", args, {
     encoding: "utf8",
     timeout: 10_000,

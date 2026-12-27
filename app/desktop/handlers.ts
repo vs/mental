@@ -13,9 +13,9 @@ import { Builds } from "./builds/build.ts";
 import { ModelMarks } from "./builds/marks.ts";
 import { BuildRecords } from "./builds/record.ts";
 import { asFailure, type Failure } from "./failure.ts";
+import { follow } from "./files/follow.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
-import { awaitWatches, watchRepository } from "./files/watch.ts";
 import { librariesOf } from "./libraries/index.ts";
 import { answerWithin, diskIsSlow } from "./limit.ts";
 import type { Navigation } from "./navigation/asked.ts";
@@ -54,6 +54,9 @@ const START_LIMIT_MS = 30_000;
 
 const VERSION_LIMIT_MS = 10_000;
 
+/** How long a list waits for a watch, whose late start has it read again. */
+const WATCH_WAIT_MS = 1_000;
+
 type WorkspaceRequest = Extract<RequestName, `workspace.${string}`>;
 type BuildRequest = Extract<RequestName, `build.${string}` | `model.${string}`>;
 type ServerRequest = Extract<RequestName, `servers.${string}`>;
@@ -63,6 +66,7 @@ interface Settable {
   limitMs?: number | undefined;
   startLimitMs?: number | undefined;
   betweenReadsMs?: number | undefined;
+  watchWaitMs?: number;
   /** The path of the program. */
   mentalc?: string;
 }
@@ -83,6 +87,7 @@ export function desktopHandlers(
     startLimitMs = START_LIMIT_MS,
     mentalc = toolPath("mentalc"),
     betweenReadsMs,
+    watchWaitMs = WATCH_WAIT_MS,
   }: Settable = {},
 ): {
   handlers: Handlers;
@@ -92,12 +97,17 @@ export function desktopHandlers(
   const settings = new Settings(store.dataFolder);
   const caches = join(store.dataFolder, "cache");
   const servers = serversFor(windows, settings, caches);
-  const fileNames = new FileNames((repository) => followed.has(repository));
+  const fileNames = new FileNames((repository) =>
+    followed.isAtWork(repository),
+  );
   const { builds, marks } = buildsFor(store, windows, mentalc, {
     limitMs,
     betweenReadsMs,
   });
-  const followed = new Followed(windows, servers, fileNames, marks);
+  const followed = new Followed(
+    { windows, servers, fileNames, marks },
+    watchWaitMs,
+  );
   const navigation = { store, servers, caches, diskMs: limitMs };
   const searches = searchesFor(windows, navigation, fileNames);
   windows.onMainClosed(searches.stop);
@@ -142,12 +152,15 @@ function fileHandlers(
     store.withRepository(repository, (found) => found);
 
   async function list(repository: string): Promise<string[]> {
-    const opened = await store.withRepository(repository, (found) => {
-      followed.open(found);
-      return found;
-    });
-    awaitWatches();
-    return listFiles(opened);
+    const { found, watch } = await store.withRepository(
+      repository,
+      (found) => ({
+        found,
+        watch: followed.open(found),
+      }),
+    );
+    await watch.awaited;
+    return listFiles(found);
   }
 
   return {
@@ -218,14 +231,14 @@ async function followedLinks(
     repositories
       .filter(({ state }) => state === "present")
       .map((repository) =>
-        problemOf(repository, () =>
-          store.withRepository(repository.id, (found) =>
+        problemOf(repository, async () => {
+          const watch = await store.withRepository(repository.id, (found) =>
             followed.followForLinks(workspace, found),
-          ),
-        ),
+          );
+          await watch?.awaited;
+        }),
       ),
   );
-  awaitWatches();
   const { found, problems } = await linksOf(repositories);
   return { found, problems: [...unfollowed.flat(), ...problems] };
 }
@@ -499,99 +512,133 @@ async function problemOf(
   }
 }
 
+/** What hears of a change in a repository. */
+interface Hearing {
+  windows: Windows;
+  servers: ServerPool;
+  fileNames: FileNames;
+  marks: ModelMarks;
+}
+
+interface Watch {
+  stop(): void;
+  isAtWork: boolean;
+  /** Settles once a list can be read, and rejects if the watch can't start. */
+  awaited: Promise<void>;
+}
+
 /**
  * Follows an opened repository until it is unlinked or located, and any other
  * until the links of another workspace are asked for.
  */
 class Followed {
-  readonly #windows: Windows;
-  readonly #servers: ServerPool;
-  readonly #fileNames: FileNames;
-  readonly #marks: ModelMarks;
-  readonly #watchers = new Map<string, () => void>();
+  readonly #hearing: Hearing;
+  readonly #waitMs: number;
+  readonly #watches = new Map<string, Watch>();
   readonly #opened = new Set<string>();
   /** Why the system ended a watch that no search for links starts again. */
   readonly #failed = new Map<string, Failure>();
   #linksOf: string | undefined;
 
-  constructor(
-    windows: Windows,
-    servers: ServerPool,
-    fileNames: FileNames,
-    marks: ModelMarks,
-  ) {
-    this.#windows = windows;
-    this.#marks = marks;
-    this.#servers = servers;
-    this.#fileNames = fileNames;
+  constructor(hearing: Hearing, waitMs: number) {
+    this.#hearing = hearing;
+    this.#waitMs = waitMs;
   }
 
-  has(repository: string): boolean {
-    return this.#watchers.has(repository);
+  isAtWork(repository: string): boolean {
+    return this.#watches.get(repository)?.isAtWork ?? false;
   }
 
-  open(repository: Repository): void {
+  open(repository: Repository): Watch {
     this.#failed.delete(repository.id);
-    this.#start(repository);
     this.#opened.add(repository.id);
+    return this.#follow(repository);
   }
 
   showLinksOf(workspace: string): void {
     if (workspace === this.#linksOf) return;
     this.#linksOf = workspace;
     this.#failed.clear();
-    for (const repository of this.#watchers.keys()) {
+    for (const repository of this.#watches.keys()) {
       if (!this.#opened.has(repository)) this.stop(repository);
     }
   }
 
   /** Follows nothing for a workspace whose links came late. */
-  followForLinks(workspace: string, repository: Repository): void {
-    if (workspace !== this.#linksOf) return;
+  followForLinks(workspace: string, repository: Repository): Watch | undefined {
+    if (workspace !== this.#linksOf) return undefined;
     const failure = this.#failed.get(repository.id);
     if (failure) throw failure;
-    this.#start(repository);
+    return this.#follow(repository);
   }
 
-  #start({ id, path }: Repository): void {
-    if (this.#watchers.has(id)) return;
-    const stop = watchRepository(
+  #follow({ id, path }: Repository): Watch {
+    const known = this.#watches.get(id);
+    if (known) return known;
+    const { started, stop } = follow(
       path,
-      (paths) => {
-        this.#fileNames.forget(id);
-        this.#windows.send("files.changed", { repository: id, paths });
-        this.#servers.tellChanged(path, paths);
-        this.#marks.changed(path, paths);
-      },
+      (paths) => this.#tellChanged(id, path, paths),
       (failure) => this.#end(id, failure),
     );
-    this.#watchers.set(id, stop);
+    const over = Promise.withResolvers<void>();
+    let isLate = false;
+    const wait = setTimeout(() => {
+      isLate = true;
+      over.resolve();
+    }, this.#waitMs);
+    const watch: Watch = { stop, isAtWork: false, awaited: over.promise };
+    this.#watches.set(id, watch);
+    started
+      .then(
+        () => {
+          watch.isAtWork = true;
+          const isFollowed = this.#watches.get(id) === watch;
+          if (isLate && isFollowed) this.#tellChanged(id, path, [""]);
+          over.resolve();
+        },
+        (failure: Failure) => {
+          if (isLate) return this.#end(id, failure);
+          this.stop(id);
+          over.reject(failure);
+        },
+      )
+      .finally(() => clearTimeout(wait));
+    return watch;
+  }
+
+  #tellChanged(id: string, path: string, paths: string[]): void {
+    const { windows, servers, fileNames, marks } = this.#hearing;
+    fileNames.forget(id);
+    windows.send("files.changed", { repository: id, paths });
+    servers.tellChanged(path, paths);
+    marks.changed(path, paths);
   }
 
   /** The files of one never opened aren't shown, so only its links change. */
   #end(repository: string, failure: Failure): void {
     const { category, message } = failure;
-    this.#fileNames.forget(repository);
+    const { windows, fileNames } = this.#hearing;
+    fileNames.forget(repository);
     if (category !== "not-found") this.#failed.set(repository, failure);
     const wasOpened = this.#opened.delete(repository);
-    this.#watchers.delete(repository);
+    this.#watches.delete(repository);
     if (wasOpened) {
       const error = { category, message };
-      this.#windows.send("files.unwatched", { repository, error });
+      windows.send("files.unwatched", { repository, error });
     } else {
-      this.#windows.send("files.changed", { repository, paths: [""] });
+      windows.send("files.changed", { repository, paths: [""] });
     }
   }
 
   stop(repository: string): void {
-    this.#fileNames.forget(repository);
-    this.#watchers.get(repository)?.();
-    this.#watchers.delete(repository);
+    this.#hearing.fileNames.forget(repository);
+    this.#watches.get(repository)?.stop();
+    this.#watches.delete(repository);
     this.#opened.delete(repository);
     this.#failed.delete(repository);
   }
 
   stopAll(): void {
-    for (const repository of this.#watchers.keys()) this.stop(repository);
+    for (const repository of this.#watches.keys()) this.stop(repository);
   }
 }

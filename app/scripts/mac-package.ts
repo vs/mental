@@ -232,7 +232,7 @@ function copyShipped(app: string, copy: string): void {
   for (const part of ["package.json", "dist/desktop", "dist/ui"]) {
     cpSync(join(app, part), join(copy, part), { recursive: true });
   }
-  for (const file of ["main.js", "preload.cjs"]) {
+  for (const file of ["main.js", "preload.cjs", "watch-process.js"]) {
     if (!existsSync(join(copy, "dist/desktop", file))) {
       throw new Error(`${join(app, "dist/desktop")} lacks ${file}`);
     }

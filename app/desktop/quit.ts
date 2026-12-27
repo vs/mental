@@ -1,6 +1,5 @@
 import type * as Electron from "electron";
 import { isWriting } from "./files/atomic.ts";
-import { closeNoWatches } from "./files/watch.ts";
 import { startLimit } from "./limit.ts";
 import { hasPrograms } from "./programs.ts";
 
@@ -97,7 +96,6 @@ async function stopWithDisk(
 
 /** Never fails: the app quits all the same, and only its log can say why. */
 async function stopWork(stop: Stop): Promise<void> {
-  closeNoWatches();
   try {
     await stop();
   } catch (error) {

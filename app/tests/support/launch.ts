@@ -259,6 +259,15 @@ export async function endStuckApp(
   settled.add(started.program);
 }
 
+/** Ends an app as a crash does, which leaves it no time for its own end. */
+export async function killApp(app: ElectronApplication): Promise<void> {
+  const program = app.process();
+  settled.add(program);
+  const ended = once(program, "exit");
+  program.kill("SIGKILL");
+  await ended;
+}
+
 async function close(
   app: Pick<ElectronApplication, "close">,
   started: Started,
