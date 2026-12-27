@@ -11,7 +11,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { setImmediate as nextTurn } from "node:timers/promises";
 import * as fc from "fast-check";
 import {
   afterEach,
@@ -149,6 +148,8 @@ function openedWith(
     stop,
   };
 }
+
+type OpenedApp = Awaited<ReturnType<typeof appWith>>;
 
 const records = () => new BuildRecords(join(fixture.root, "data"));
 
@@ -774,8 +775,7 @@ test("a mentalc that isn't a program is named with how to build it", async () =>
 
 test("a build may print as much as its limit, and no more", async () => {
   const printed = await readFile(recording, "utf8");
-  const end = (largestBytes: number) =>
-    endOf({}, { timeoutMs: REAL_SYSTEM_MS, largestBytes });
+  const end = (largestBytes: number) => endOf({}, { largestBytes });
   const bytes = Buffer.byteLength(printed);
   expect((await end(bytes + 1)).kind).toBe("finished");
   expect((await end(bytes)).kind).toBe("finished");
@@ -810,44 +810,35 @@ test("a build may print 20 MB if nothing else is set", async () => {
   });
 });
 
-test("a build is ended after its limit, with what it started", async () => {
-  const limits = { timeoutMs: 2_000, largestBytes: 1_000 };
+const removed = {
+  kind: "failed",
+  message: expect.stringContaining("its repository was removed"),
+  command: null,
+};
+test.each<[string, (app: OpenedApp) => Promise<unknown>, unknown]>([
+  ["Cancel", (app) => app.cancel(fixture.shared), { kind: "canceled" }],
+  [
+    "removing its repository",
+    ({ handlers, idOf }) =>
+      handlers["workspace.drop"]({ repository: idOf("shared") }),
+    removed,
+  ],
+  ["quitting", (app) => app.stop(), { kind: "canceled" }],
+])("a build of 7 hours still runs, until %s ends it", async (_, end, ended) => {
   const { path, runs } = await standInMentalc(programs, {}, true);
-  const { tell, ends } = heardBuilds();
-  const builds = new Builds(path, records(), tell, limits);
-  builds.start({ id: "one", path: fixture.shared }, "/usr/bin:/bin");
-  expect(await ends()).toEqual([
-    {
-      kind: "failed",
-      message: expect.stringContaining("mentalc didn't finish within 2 s"),
-      command: inTerminal(),
-    },
-  ]);
-  await expectEnded(...(await runs()).map(({ pid }) => pid));
-});
-
-test("a build that takes 6 hours is ended, and says so", async () => {
-  const { path } = await standInMentalc(programs, {}, true);
-  const { tell, ends } = heardBuilds();
+  const app = await appWith(path);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
-  new Builds(path, records(), tell).start(
-    { id: "one", path: fixture.shared },
-    "/usr/bin:/bin",
-  );
-  while (vi.getTimerCount() === 0) await nextTurn();
-  vi.advanceTimersByTime(21_599_999);
-  expect(vi.getTimerCount()).toBe(1);
-  vi.advanceTimersByTime(1);
-  expect(vi.getTimerCount()).toBe(0);
+  await app.start(app.idOf("shared"));
+  const { pid } = await runsOf(runs, 1);
+  const kill = vi.spyOn(process, "kill");
+  onTestFinished(() => kill.mockRestore());
+  vi.advanceTimersByTime(7 * 3_600_000);
+  expect(kill).not.toHaveBeenCalled();
   vi.useRealTimers();
-  expect(await ends()).toEqual([
-    {
-      kind: "failed",
-      message: `${path} didn't finish within 6 h in ${fixture.shared}, so the app ended it. Try again; if it happens again, run it there in a terminal to see why.`,
-      command: inTerminal(),
-    },
-  ]);
+  await end(app);
+  expect(await app.ends()).toEqual([ended]);
+  await expectEnded(pid);
 });
 
 test("of two starts at the same moment one is refused", async () => {

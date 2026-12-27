@@ -8,8 +8,6 @@ import { modelFiles } from "./model-files.ts";
 import type { BuildRecord, BuildRecords } from "./record.ts";
 
 const LIMITS = {
-  /** Measured builds took minutes, and a large repository's can take an hour. */
-  timeoutMs: 6 * 3_600_000,
   largestBytes: 20_000_000,
   /** From a cancel to the end of the build. */
   cancelMs: 5_000,
@@ -197,13 +195,13 @@ export class Builds {
   }): Promise<Ended> {
     const { path, repository, programs, signal } = work;
     if (signal.aborted) return { end: { kind: "canceled" }, hasRun: false };
-    const { timeoutMs, largestBytes } = this.#limits;
+    const { largestBytes } = this.#limits;
     try {
       const result = await run(this.#mentalc, ["build", "--json"], {
         cwd: path,
         env: { ...process.env, PATH: programs },
         repository,
-        timeoutMs,
+        timeoutMs: null,
         largestBytes,
         signal,
       });

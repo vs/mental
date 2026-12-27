@@ -562,13 +562,14 @@ describe("a repository that is located somewhere else", () => {
 });
 
 describe("the builds that ran before the page did", () => {
-  test("are shown, with the time since they started", async () => {
-    await showFiles(
-      disk(),
-      listing(built(null, { ...shared, ago: 3_725_000 })),
-    );
+  test.each([
+    [3_725_000, "1 h 2 min"],
+    [7 * 3_600_000, "7 h 0 min"],
+    [48 * 3_600_000, "48 h 0 min"],
+  ])("are shown, with the %i ms since they started", async (ago, text) => {
+    await showFiles(disk(), listing(built(null, { ...shared, ago })));
     await button("The model of shared is being built").click();
-    await expect.element(timer).toHaveTextContent("1 h 2 min");
+    await expect.element(timer).toHaveTextContent(text);
     await expect.element(news).toHaveTextContent("");
   });
 

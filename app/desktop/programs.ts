@@ -20,7 +20,8 @@ export interface RunResult {
 
 interface RunOptions {
   cwd: string;
-  timeoutMs: number;
+  /** `null` lets it run until it ends or `signal` ends it. */
+  timeoutMs: number | null;
   /** The most it may write to stdout and stderr together. */
   largestBytes?: number;
   /** All of the program's environment; the app's own when it's left out. */
@@ -80,12 +81,15 @@ export async function run(
   };
   const stdout = collect(child.stdout, count);
   const stderr = collect(child.stderr, count);
-  const limit = startLimit(timeoutMs, () =>
-    endFor(`didn't finish within ${spelled(timeoutMs)}`),
-  );
+  const limit =
+    timeoutMs === null
+      ? undefined
+      : startLimit(timeoutMs, () =>
+          endFor(`didn't finish within ${timeoutMs / 1000} s`),
+        );
   const cancel = whenAborted(canceling, () => endGroup(pid), closeOutput);
   const [code, signal] = await once(child, "close");
-  limit.stop();
+  limit?.stop();
   cancel.stop();
   if (excess !== undefined) {
     throw new Failure({
@@ -125,11 +129,6 @@ function whenAborted(
     limit?.stop();
   };
   return { isCutOff: () => isCutOff, stop };
-}
-
-function spelled(ms: number): string {
-  const hours = ms / 3_600_000;
-  return hours < 1 ? `${ms / 1000} s` : `${hours} h`;
 }
 
 export interface LastingProgram {
