@@ -183,6 +183,18 @@ test.each([
   },
 );
 
+test("a folder that can't be written is told with what has the app write again", async () => {
+  vi.mocked(writeFile).mockRejectedValueOnce(refuse());
+  save(1);
+  await file.flush();
+  expect(told).toEqual([
+    {
+      category: "unavailable",
+      message: `The app's data folder ${folder} can't be written: Error: EACCES: permission denied. Make it a folder you can read and write to, then move it.`,
+    },
+  ]);
+});
+
 test("a listener that throws stops no later write, and fails none", async () => {
   tell.mockImplementation(() => {
     throw new Error("the page is gone");

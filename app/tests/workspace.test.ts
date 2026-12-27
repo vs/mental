@@ -537,7 +537,7 @@ test("a workspace that can't be noted as the last one stays closed", async () =>
     handlers["workspace.open"]({ workspace: two.id }),
   ).rejects.toMatchObject({
     category: "unavailable",
-    message: `The app's data folder ${data} can't be written: Error: ENOSPC: injected. ${spaceAdvice}`,
+    message: `The app's data folder ${data} can't be written: Error: ENOSPC: injected. Free some space on its disk, then open a workspace.`,
   });
   expect(windows).toEqual(new Set());
   expect((await handlers["workspace.list"]({})).open).toBe(one.id);

@@ -51,16 +51,17 @@ const fixes = new Map<unknown, string>([
   ["EDQUOT", spaceFix],
 ]);
 
-/** An error without a known fix is given back as it is. */
+/** An error without a known fix is given back as it is. `next` follows the fix. */
 export function folderFailure(
   folder: string,
   action: "read" | "written",
   error: unknown,
+  next = "try again",
 ): unknown {
   const fix = fixes.get(errorCode(error));
   if (fix === undefined) return error;
   return new Failure({
     category: "unavailable",
-    message: `${folder} can't be ${action}: ${error}. ${fix}, then try again.`,
+    message: `${folder} can't be ${action}: ${error}. ${fix}, then ${next}.`,
   });
 }

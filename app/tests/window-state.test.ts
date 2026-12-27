@@ -229,7 +229,7 @@ test("a disk that doesn't answer holds the start for its limit only", async () =
   expect(state.problems()).toEqual([
     {
       category: "validation",
-      message: `The app can't tell where the main window was and how far it was zoomed, since ${path} took longer than 0.05 s to read. Move or zoom the window, and the app writes the file again.`,
+      message: `The app can't tell where the main window was and how far it was zoomed, since ${path} took longer than 0.05 s to read. Move, resize or zoom the main window, and the app writes the file again.`,
     },
   ]);
   await writeFile(path, stored());

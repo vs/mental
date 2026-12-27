@@ -69,7 +69,7 @@ export class SavedFile<T> {
   }
 
   async write(value: T): Promise<void> {
-    const { path } = this.#about;
+    const { path, renew } = this.#about;
     try {
       await writeAtomically(path, `${JSON.stringify(value, null, 2)}\n`);
     } catch (error) {
@@ -77,7 +77,7 @@ export class SavedFile<T> {
         throw new Failure(this.#folderInTheWay);
       }
       const folder = `The app's data folder ${dirname(path)}`;
-      throw folderFailure(folder, "written", error);
+      throw folderFailure(folder, "written", error, renew);
     }
   }
 

@@ -74,7 +74,7 @@ export class WindowState {
         path: join(dataFolder, "main-window.json"),
         schema: stateFile,
         holds: "where the main window was and how far it was zoomed",
-        renew: "move or zoom the window",
+        renew: "move, resize or zoom the main window",
       },
       (problem) => this.#noteSave(problem),
     );
