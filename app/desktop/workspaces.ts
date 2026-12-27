@@ -413,7 +413,8 @@ function refuseTaken(name: string, others: StoredWorkspace[]): void {
   });
 }
 
-const comparable = (name: string) => name.trim().toLowerCase().normalize("NFC");
+const comparable = (name: string) =>
+  name.trim().replace(/\s+/g, " ").toLowerCase().normalize("NFC");
 
 export function requirePresent({
   path,

@@ -430,7 +430,6 @@ function NameForm(props: {
     event.preventDefault();
     const { submitter } = event;
     await props.onSubmit(name);
-    // Of a name that was accepted, the field is gone.
     if (document.activeElement === submitter) field.current?.focus();
   }
 

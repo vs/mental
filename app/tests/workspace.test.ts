@@ -586,6 +586,7 @@ describe("a name that is taken", () => {
     ["in another case", "CAFÉ tools"],
     ["in another Unicode form", "Café Tools".normalize("NFD")],
     ["with spaces around it", " Café Tools\u00a0"],
+    ["with more or other spaces in it", "Café \t\u00a0Tools"],
   ])("is refused %s", async (_, name) => {
     const taken = await store.create("Café Tools");
     const other = await store.create("Work");
@@ -614,6 +615,7 @@ describe("a name that is taken", () => {
       (name) => name.normalize("NFC"),
       (name) => name.normalize("NFD"),
       (name) => ` ${name}\t`,
+      (name) => name.replaceAll(" ", "\u00a0 "),
     );
     await assertOnDisk(
       fc.asyncProperty(
@@ -664,10 +666,10 @@ describe("a name of the workspace's own", () => {
   });
 });
 
-test.each(["Work ", "Works", "W ork", "Wörk"])(
+test.each(["Work", "W orks", "W örk", "Ｗ ork"])(
   "a name that only looks like a taken one is free: %j",
   async (name) => {
-    await store.create("W  ork");
+    await store.create("W ork");
     expect((await store.create(name)).name).toBe(name);
   },
 );
