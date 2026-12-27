@@ -111,16 +111,30 @@ function* partsOf(pieces: string[]) {
   }
 }
 
-/** A repository's name, or its folder if another one has the same name. */
-export function labelOf(
-  { name, path }: Pick<Repository, "name" | "path">,
-  repositories: Pick<Repository, "name">[],
-): string {
-  const named = repositories.filter((each) => each.name === name);
-  return named.length > 1 ? path : name;
+type Named = Pick<Repository, "name" | "path">;
+
+/**
+ * A repository's name, or, if another one's looks or sounds the same, the
+ * shortest end of its path that no other of that name has.
+ */
+export function labelOf({ name, path }: Named, repositories: Named[]): string {
+  const namesakes = repositories.filter(
+    (each) => each.path !== path && folded(each.name) === folded(name),
+  );
+  if (namesakes.length === 0) return name;
+  const taken = new Set(namesakes.flatMap((each) => endsOf(folded(each.path))));
+  return endsOf(path).find((end) => !taken.has(folded(end))) ?? path;
 }
 
-/** With those of the same name called by their paths. */
+const folded = (text: string) => text.toLowerCase().normalize("NFC");
+
+/** The shortest first. */
+function endsOf(path: string): string[] {
+  const folders = path.split("/").filter(Boolean);
+  return folders.map((_, index) => folders.slice(-1 - index).join("/"));
+}
+
+/** With those of the same name called by the ends of their paths. */
 export const toldApart = (repositories: Repository[]): Repository[] =>
   repositories.map((each) => ({ ...each, name: labelOf(each, repositories) }));
 

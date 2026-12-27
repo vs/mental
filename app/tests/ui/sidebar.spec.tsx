@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { HostError, Workspace } from "../../host/contract.ts";
+import type { HostError, Repository, Workspace } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import { reduceMotion, showIn, textsInSight } from "../support/contrast.ts";
 import {
@@ -307,40 +307,59 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
   }
 });
 
-test("repositories of the same name are called by their paths", async () => {
-  const path = `/${"deep/".repeat(20)}shared`;
+test("repositories of the same name are called by the ends that differ", async () => {
+  const long = "deep".repeat(20);
   const twin = { ...missingSvcLive, name: shared.name };
+  const path = `/home/${long}/shared`;
   const second = { ...twin, path, state: "present" as const };
   const third = { ...twin, id: "gone", path: "/gone/shared" };
-  showApp([{ ...services, repositories: [shared, second, third] }], {
+  let repositories = [shared, second, third];
+  const host = showApp([], {
+    "workspace.list": () => workspaceList([{ ...services, repositories }]),
     "files.list": () => ({ ok: true, value: ["src/a.py"] }),
     "links.list": () => ({
       ok: true,
-      value: {
-        found: [{ from: second.id, to: shared.id }],
-        problems: [],
-      },
+      value: { found: [{ from: second.id, to: shared.id }], problems: [] },
     }),
   });
-  const whole = button(path);
+  const called = button(`${long}/shared`);
+  await expect.element(button("code/shared")).toBeVisible();
+  await expect.element(page.getByTitle("/code/shared")).toBeVisible();
+  await expect
+    .element(
+      button(
+        "gone/shared is missing: locate it or remove it from the workspace",
+      ),
+    )
+    .toBeVisible();
+  await called.click();
+  const links = page.getByRole("list", { name: `Links of ${long}/shared` });
+  await expect
+    .element(
+      links.getByRole("button", { name: "code/shared, linked repository" }),
+    )
+    .toHaveAttribute("title", "/code/shared");
+
+  // The start is what tells a long name apart.
+  const shown = called.element().querySelector(".repository-name") as Element;
+  expect(shown.scrollWidth).toBeGreaterThan(shown.clientWidth);
+  expect(getComputedStyle(shown).direction).toBe("ltr");
+
+  const becomes = (next: Repository[]) => {
+    repositories = next;
+    host.tell("workspace.changed", { dropped: [], located: [] });
+  };
+  becomes([shared, { ...third, path: "/far/code/shared" }]);
   await expect.element(button("/code/shared")).toBeVisible();
   await expect
     .element(
       button(
-        "/gone/shared is missing: locate it or remove it from the workspace",
+        "far/code/shared is missing: locate it or remove it from the workspace",
       ),
     )
     .toBeVisible();
-  await whole.click();
-  const links = page.getByRole("list", { name: `Links of ${path}` });
-  await expect.element(links).toMatchTextContent(/^\/code\/shared$/);
-
-  // The end is what tells a long path apart.
-  const shown = whole.element().querySelector(".repository-name") as Element;
-  const text = shown.firstElementChild as Element;
-  const [box, inside] = [shown, text].map((e) => e.getBoundingClientRect());
-  expect(inside?.width).toBeGreaterThan(box?.width as number);
-  expect(inside?.right).toBeCloseTo(box?.right as number, 0);
+  becomes([shared]);
+  await expect.element(button("shared")).toBeVisible();
 });
 
 test("a name that isn't UTF-8 is shown with escapes, and taken for no other", async () => {

@@ -236,9 +236,11 @@ test("names repositories of one name by their folders", async () => {
   await expect
     .element(status)
     .toHaveTextContent(
-      "Still searching /code/shared, /other/shared and svc-copy…",
+      "Still searching code/shared, other/shared and svc-copy…",
     );
-  await expect.element(list).toMatchTextContent("/other/shared");
+  await expect
+    .element(list.getByTitle("/other/shared"))
+    .toMatchTextContent(/^other\/shared$/);
 });
 
 test("counts the repositories when many are searched", async () => {

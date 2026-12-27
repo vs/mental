@@ -722,8 +722,8 @@ test.each([820, 480, 320])(
   async (width) => {
     await page.viewport(width, 540);
     const name = "reports-of-every-quarter".repeat(8);
-    const path = `/code/${name}/${name}`;
     const long = (each: Repository) => {
+      const path = `/code/${name}/${each.name}/${name}`;
       return { ...each, name, path, shownPath: path };
     };
     const repositories = services.repositories.map(long);
@@ -738,7 +738,7 @@ test.each([820, 480, 320])(
       expect(right).toBeLessThanOrEqual(width);
     }
     await expect
-      .element(button(`Remove ${path} from the workspace`).first())
+      .element(button(`Remove shared/${name} from the workspace`))
       .toBeVisible();
   },
 );
@@ -767,15 +767,15 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
   readable("Name the workspace", "Create workspace", "Cancel");
 });
 
-test("folders of the same name are located and removed by their paths", async () => {
+test("folders of the same name are located and removed by the ends of their paths", async () => {
   const path = "/gone/shared";
   const twin = { ...missingSvcLive, name: shared.name, path, shownPath: path };
   showManage([{ ...services, repositories: [shared, twin] }]);
   await expect
-    .element(button("Remove /code/shared from the workspace"))
+    .element(button("Remove code/shared from the workspace"))
     .toBeVisible();
   await expect
-    .element(button("Remove /gone/shared from the workspace"))
+    .element(button("Remove gone/shared from the workspace"))
     .toBeVisible();
-  await expect.element(button("Locate /gone/shared")).toBeVisible();
+  await expect.element(button("Locate gone/shared")).toBeVisible();
 });

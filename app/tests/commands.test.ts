@@ -587,8 +587,8 @@ test("repositories and workspaces of the same name are told apart", () => {
   const titles = commands.map(({ title }) => title);
   expect(titles).toEqual(
     expect.arrayContaining([
-      "Build the model of /one/api",
-      "Build the model of /two/api",
+      "Build the model of one/api",
+      "Build the model of two/api",
       "Switch to workspace Services (4 folders)",
       "Switch to workspace Services (1 folder)",
     ]),

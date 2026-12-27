@@ -8,6 +8,7 @@ import {
   openTemporary,
   shortDetail,
   keepTabs,
+  labelOf,
 } from "../ui/state/tabs.ts";
 
 const client: OpenFile = { repository: "shared", path: "src/client.py" };
@@ -148,4 +149,71 @@ test("two details never look the same", async () => {
       expect(new Set(shown).size).toBe(details.length);
     }),
   );
+});
+
+const FOLDERS = ["a", "A", "b", "\u00e9", "e\u0301", "api"];
+const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+const labelsAt = (paths: string[]) => {
+  const repositories = paths.map((path) => ({ name: nameOf(path), path }));
+  return repositories.map((each) => labelOf(each, repositories));
+};
+/** Two paths that differ in this alone look or sound the same. */
+const alike = (text: string) => text.toLowerCase().normalize("NFC");
+const isEndOf = (end: string, path: string) =>
+  alike(path).endsWith(`/${alike(end)}`);
+
+test("repositories are called by the shortest ends that tell them apart", async () => {
+  const path = fc
+    .array(fc.constantFrom(...FOLDERS), { minLength: 1, maxLength: 4 })
+    .map((folders) => `/${folders.join("/")}`);
+  await fc.assert(
+    fc.property(fc.uniqueArray(path, { maxLength: 6 }), (paths) => {
+      const labels = labelsAt(paths);
+      expect(new Set(labels).size).toBe(labels.length);
+      paths.forEach((path, index) => {
+        const label = labels[index] as string;
+        const others = paths.filter((other) => other !== path);
+        const isShared = (end: string) =>
+          others.some((other) => isEndOf(end, other));
+        if (!isShared(nameOf(path))) {
+          expect(label).toBe(nameOf(path));
+        } else if (label === path) {
+          expect(isShared(path.slice(1))).toBe(true);
+        } else {
+          expect(path.endsWith(`/${label}`)).toBe(true);
+          expect(isShared(label)).toBe(false);
+          expect(isShared(label.slice(label.indexOf("/") + 1))).toBe(true);
+        }
+      });
+    }),
+  );
+});
+
+test.each([
+  [
+    ["/work/api", "/home/web"],
+    ["api", "web"],
+  ],
+  [
+    ["/work/api", "/personal/api"],
+    ["work/api", "personal/api"],
+  ],
+  [
+    ["/a/api", "/b/a/api"],
+    ["/a/api", "b/a/api"],
+  ],
+  [
+    ["/a/x/api", "/b/x/api", "/b/y/api"],
+    ["a/x/api", "b/x/api", "y/api"],
+  ],
+  [
+    ["/work/api", "/home/API"],
+    ["work/api", "home/API"],
+  ],
+  [
+    ["/work/api", "/Work/api"],
+    ["/work/api", "/Work/api"],
+  ],
+])("repositories at %j are called %j", (paths, called) => {
+  expect(labelsAt(paths)).toEqual(called);
 });

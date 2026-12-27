@@ -700,10 +700,10 @@ test("servers of repositories with the same name are told apart", async () => {
   tell(host, status({ repository: twin.id, language: "rust" }, "loading"));
   await expect
     .element(spoken)
-    .toHaveTextContent("Loading Rust in /other/shared");
+    .toHaveTextContent("Loading Rust in other/shared");
   tell(host, status(python, "failed", crashed));
-  await expect.element(button("Python failed in /code/shared")).toBeVisible();
+  await expect.element(button("Python failed in code/shared")).toBeVisible();
   await expect
-    .element(problems.getByRole("article", { name: "Python in /code/shared" }))
+    .element(problems.getByRole("article", { name: "Python in code/shared" }))
     .toBeVisible();
 });

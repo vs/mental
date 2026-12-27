@@ -137,14 +137,9 @@ function RepositoryToggle(props: {
   );
 }
 
-const RepositoryName = ({ name, path }: Repository) =>
-  name === path ? (
-    <span className="repository-name path-end">
-      <bdi dir="ltr">{path}</bdi>
-    </span>
-  ) : (
-    <span className="repository-name">{name}</span>
-  );
+const RepositoryName = ({ name }: Repository) => (
+  <span className="repository-name">{name}</span>
+);
 
 function RepositoryFiles(props: RepositoryRowProps) {
   const { files, links, repository } = props;

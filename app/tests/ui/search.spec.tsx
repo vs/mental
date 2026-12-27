@@ -1044,8 +1044,8 @@ test("repositories of the same name are told apart by their folders", async () =
   tell(host, asked, { results: [file("in/a.py"), file("in/a.py", other)] });
   await expect.element(options).toHaveLength(2);
   expect(optionLabels()).toEqual([
-    "a.py, /code/shared, in/a.py",
-    "a.py, /other/shared, in/a.py",
+    "a.py, code/shared, in/a.py",
+    "a.py, other/shared, in/a.py",
   ]);
 });
 

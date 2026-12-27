@@ -114,6 +114,10 @@ export function UsagesPanel(
   const { asked, heard, repositories, onOpen, onAgain, ...panel } = props;
   const title = `Usages of ${asked.name}`;
   const labels = useMemo(() => labelsOf(repositories), [repositories]);
+  const paths = useMemo(
+    () => new Map(repositories.map(({ id, path }) => [id, path])),
+    [repositories],
+  );
   const { found } = heard;
   const groups = useMemo(
     () => mergeUsages(found).filter(({ repository }) => labels.has(repository)),
@@ -140,6 +144,7 @@ export function UsagesPanel(
           rows={rows}
           count={count}
           labels={labels}
+          paths={paths}
           onOpen={onOpen}
         />
       </div>
@@ -236,6 +241,9 @@ function useActiveRow(list: RefObject<HTMLElement | null>, rows: UsageRow[]) {
   return { active, reach };
 }
 
+/** Where each repository is, by its id. */
+type RepositoryPaths = ReadonlyMap<string, string>;
+
 /** It has the focus from the start. */
 function UsageList(props: {
   label: string;
@@ -244,6 +252,7 @@ function UsageList(props: {
   /** Of all usages. */
   count: number;
   labels: Labels;
+  paths: RepositoryPaths;
   onOpen: (place: Place) => void;
 }) {
   const { label, isBusy, rows, onOpen, ...rest } = props;
@@ -293,8 +302,9 @@ function Row(props: {
   /** Of all usages. */
   count: number;
   labels: Labels;
+  paths: RepositoryPaths;
 }) {
-  const { row, placed, isActive, count, labels } = props;
+  const { row, placed, isActive, count, labels, paths } = props;
   if (row.kind !== "usage") {
     return (
       <div
@@ -302,7 +312,7 @@ function Row(props: {
         role="presentation"
         className={`usage-heading ${row.kind}`}
       >
-        <Heading row={row} labels={labels} />
+        <Heading row={row} labels={labels} paths={paths} />
       </div>
     );
   }
@@ -335,12 +345,13 @@ function spoken({ line, place, match }: Usage, labels: Labels): string {
 function Heading(props: {
   row: Exclude<UsageRow, { kind: "usage" }>;
   labels: Labels;
+  paths: RepositoryPaths;
 }) {
-  const { row, labels } = props;
+  const { row, labels, paths } = props;
   if (row.kind === "repository") {
     return (
       <>
-        <b title={labels.get(row.repository)}>{labels.get(row.repository)}</b>
+        <b title={paths.get(row.repository)}>{labels.get(row.repository)}</b>
         <small>{row.count.toLocaleString("en")}</small>
       </>
     );
