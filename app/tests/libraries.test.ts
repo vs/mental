@@ -99,7 +99,7 @@ const indirect = ({ found }: Libraries) =>
 
 async function opened(path: string, limitMs?: number) {
   const store = new WorkspaceStore(join(fixture.root, "data"));
-  const { id } = await store.create("Services");
+  const { id } = await store.create(path);
   const { id: repository } = await store.add(id, path);
   const { handlers, stop } = desktopHandlers(
     store,

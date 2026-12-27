@@ -96,7 +96,8 @@ export class WorkspaceStore {
   async create(name: string): Promise<Workspace> {
     const id = randomUUID();
     await this.#afterLastChange(async () => {
-      await this.#openFolder();
+      const { stored } = await this.#readAll();
+      refuseTaken(name, stored);
       await this.#write({ format: 1, id, name, folders: [] });
     });
     return { id, name, repositories: [] };
@@ -104,9 +105,14 @@ export class WorkspaceStore {
 
   async rename(workspace: string, name: string): Promise<Workspace> {
     const renamed = await this.#afterLastChange(async () => {
-      const stored = { ...(await this.#stored(workspace)), name };
-      await this.#write(stored);
-      return stored;
+      const changed = { ...(await this.#stored(workspace)), name };
+      const { stored } = await this.#readAll();
+      refuseTaken(
+        name,
+        stored.filter(({ id }) => id !== workspace),
+      );
+      await this.#write(changed);
+      return changed;
     });
     return (await this.#describe(renamed)).workspace;
   }
@@ -394,6 +400,20 @@ function refuseAdded(path: string, folders: StoredFolder[]): void {
     });
   }
 }
+
+/** The name of a file that can't be read isn't known, so it stops nothing. */
+function refuseTaken(name: string, others: StoredWorkspace[]): void {
+  const taken = others.find(
+    (each) => comparable(each.name) === comparable(name),
+  );
+  if (taken === undefined) return;
+  throw new Failure({
+    category: "validation",
+    message: `The name "${taken.name}" is taken by another workspace. Type another name.`,
+  });
+}
+
+const comparable = (name: string) => name.trim().toLowerCase().normalize("NFC");
 
 export function requirePresent({
   path,

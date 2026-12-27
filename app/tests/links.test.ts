@@ -77,7 +77,7 @@ function expectTold(send: Mock, repository: string, path: string): void {
 /** Adds the folders to a workspace, and trusts those named. */
 async function added(folders: string[], trusted: string[] = []) {
   const store = new WorkspaceStore(join(fixture.root, "data"));
-  const { id: workspace } = await store.create("Services");
+  const { id: workspace } = await store.create(folders.join());
   const named = new Map<string, string>();
   for (const folder of folders) {
     const { id } = await store.add(workspace, folder);

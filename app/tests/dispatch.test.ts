@@ -161,10 +161,15 @@ test("a workspace is renamed by the rule it is named by", async () => {
   });
   expect(await rename(" x ")).toEqual(named("x"));
   expect(await rename("x")).toEqual(named("x"));
-  const { id: other } = await store.create("Other");
-  expect(await rename("Other")).toEqual(named("Other"));
-  const { found } = await store.list();
-  expect(found.map((each) => each.id).sort()).toEqual([id, other].sort());
+  await store.create("Other");
+  expect(await rename(" other ")).toEqual({
+    ok: false,
+    error: {
+      category: "validation",
+      message:
+        'The name "Other" is taken by another workspace. Type another name.',
+    },
+  });
 });
 
 test("an error the store names reaches the page unchanged", async () => {

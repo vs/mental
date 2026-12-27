@@ -32,6 +32,10 @@ const refused: HostError = {
   category: "validation",
   message: "Another repository holds that folder. Pick a different one.",
 };
+const taken: HostError = {
+  category: "validation",
+  message: 'The name "Tools" is taken by another workspace. Type another name.',
+};
 const unread: HostError = { category: "unavailable", message: "No access." };
 const nothing = { dropped: [], located: [] };
 
@@ -86,10 +90,12 @@ function openAt(repository: string): void {
   });
 }
 
-test("F16 manages workspaces", async () => {
+/** Services and Tools, which a test changes as the desktop part does. */
+function changingHost(): RecordedHost {
   const found = [services, tools];
   const host: RecordedHost = hostOf(found, {
     "workspace.rename": ({ name }) => {
+      if (name === tools.name) return { ok: false, error: taken };
       found[0] = { ...(found[0] as Workspace), name };
       host.tell("workspace.changed", nothing);
       return { ok: true, value: found[0] };
@@ -107,15 +113,25 @@ test("F16 manages workspaces", async () => {
       return { ok: true, value: undefined };
     },
   });
+  return host;
+}
+
+test("F16 manages workspaces", async () => {
+  const host = changingHost();
   show(<App host={host} />);
   show(<ManageWorkspaces host={host} />);
   const repositories = page.getByRole("list", { name: "Repositories" });
   await expect.element(repositories).toMatchTextContent("svc-live");
 
   await button("Rename").click();
+  await newName.fill("Tools");
+  await userEvent.keyboard("{Enter}");
+  const refusal = page.getByText(taken.message);
+  await expect.element(refusal).toBeVisible();
   await newName.fill("Reports");
   await userEvent.keyboard("{Enter}");
   await expect.element(button("Workspace: Reports")).toBeVisible();
+  await expect.element(refusal).not.toBeInTheDocument();
   await button("Remove svc-live from the workspace").click();
   await expect.element(repositories).not.toMatchTextContent("svc-live");
   await expect.element(repositories).toMatchTextContent("shared");
@@ -135,6 +151,7 @@ test("F16 manages workspaces", async () => {
   await expect.element(workspaces).not.toMatchTextContent("Reports");
   await expect.element(heading("Tools")).toHaveFocus();
   expect(host.asked).toEqual([
+    ["workspace.rename", { workspace: services.id, name: "Tools" }],
     ["workspace.rename", { workspace: services.id, name: "Reports" }],
     ["workspace.drop", { repository: missingSvcLive.id }],
     ["workspace.remove", { workspace: services.id }],
@@ -295,6 +312,48 @@ test("a workspace that can't be created keeps the name typed", async () => {
   await button("Create workspace").click();
   await expect.element(alert).toMatchTextContent(refused.message);
   await expect.element(nameField).toHaveValue("Tools");
+});
+
+test("a name that is refused is typed anew without a click", async () => {
+  const { asked } = showManage([services], {
+    "workspace.create": () => ({ ok: false, error: taken }),
+    "workspace.rename": () => ({ ok: false, error: taken }),
+  });
+  await button("Rename").click();
+  await newName.fill("Tools");
+  await button("Save").click();
+  await expect.element(alert).toMatchTextContent(taken.message);
+  await expect.element(newName).toHaveFocus();
+  await userEvent.keyboard(" 2{Enter}");
+  await expect.element(newName).toHaveFocus();
+
+  await button("New workspace").click();
+  await nameField.fill("Tools");
+  await button("Create workspace").click();
+  await expect.element(nameField).toHaveFocus();
+  await userEvent.keyboard(" 3{Enter}");
+  await expect
+    .poll(() => asked)
+    .toEqual([
+      ["workspace.rename", { workspace: services.id, name: "Tools" }],
+      ["workspace.rename", { workspace: services.id, name: "Tools 2" }],
+      ["workspace.create", { name: "Tools" }],
+      ["workspace.create", { name: "Tools 3" }],
+    ]);
+});
+
+test("a refused name takes no focus back from where it went", async () => {
+  const answered = Promise.withResolvers<{ ok: false; error: HostError }>();
+  showManage([services, tools], {
+    "workspace.rename": () => answered.promise,
+  });
+  await button("Rename").click();
+  await newName.fill("Tools");
+  await button("Save").click();
+  (entry("Tools").element() as HTMLElement).focus();
+  answered.resolve({ ok: false, error: taken });
+  await expect.element(alert).toMatchTextContent(taken.message);
+  await expect.element(entry("Tools")).toHaveFocus();
 });
 
 test("a blank name is not sent", async () => {

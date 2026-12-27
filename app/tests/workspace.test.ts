@@ -562,6 +562,103 @@ test("a workspace is renamed in its own file, and keeps the rest", async () => {
   expect(await readdir(join(data, "workspaces"))).toEqual([`${id}.json`]);
 });
 
+const takenAs = (name: string) => ({
+  category: "validation",
+  message: `The name "${name}" is taken by another workspace. Type another name.`,
+});
+
+describe("a name that is taken", () => {
+  test.each([
+    ["as it is", "Café Tools"],
+    ["in another case", "CAFÉ tools"],
+    ["in another Unicode form", "Café Tools".normalize("NFD")],
+    ["with spaces around it", " Café Tools\u00a0"],
+  ])("is refused %s", async (_, name) => {
+    const taken = await store.create("Café Tools");
+    const other = await store.create("Work");
+    const files = await listing(data);
+    const refusal = takenAs("Café Tools");
+    await expect(store.create(name)).rejects.toMatchObject(refusal);
+    await expect(store.rename(other.id, name)).rejects.toMatchObject(refusal);
+    expect(await listing(data)).toEqual(files);
+    await store.remove(taken.id);
+    expect((await store.rename(other.id, name)).name).toBe(name);
+  });
+
+  test("is refused to all but the first of two who ask at once", async () => {
+    const both = [store.create("Work"), store.create("work")];
+    await expect(both[1]).rejects.toMatchObject(takenAs("Work"));
+    expect(await onlyWorkspace()).toEqual(await both[0]);
+    const { id } = await store.create("Other");
+    const renamed = store.rename(id, "Play");
+    await expect(store.create("Play")).rejects.toMatchObject(takenAs("Play"));
+    await renamed;
+  });
+
+  test("is refused in any spelling of it", async () => {
+    const spelled = fc.constantFrom<((name: string) => string)[]>(
+      (name) => name.toLowerCase(),
+      (name) => name.normalize("NFC"),
+      (name) => name.normalize("NFD"),
+      (name) => ` ${name}\t`,
+    );
+    await assertOnDisk(
+      fc.asyncProperty(
+        fc.string({ minLength: 1, unit: "binary" }),
+        fc.array(spelled, { maxLength: 4 }),
+        async (name, spellings) => {
+          const { id } = await store.create(name);
+          const again = spellings.reduce((held, spell) => spell(held), name);
+          await expect(store.create(again)).rejects.toMatchObject(
+            takenAs(name),
+          );
+          await store.remove(id);
+        },
+      ),
+    );
+  });
+});
+
+describe("a name of the workspace's own", () => {
+  test("is changed to another spelling", async () => {
+    const { id } = await store.create("Work");
+    for (const name of ["WORK", "work", "work"]) {
+      expect((await store.rename(id, name)).name).toBe(name);
+    }
+  });
+
+  test("that another shares already is opened and renamed in either", async () => {
+    for (const id of [WORKSPACE_ID, UNKNOWN_ID]) {
+      for (const shares of [WORKSPACE_ID, UNKNOWN_ID]) {
+        await storeFile(shares, JSON.stringify({ ...validFile, id: shares }));
+      }
+      await store.open(id);
+      expect(store.isOpen(id)).toBe(true);
+      const again = store.rename(id, "work");
+      await expect(again).rejects.toMatchObject(takenAs("Work"));
+      expect((await store.rename(id, "Play")).name).toBe("Play");
+    }
+  });
+
+  test("is free when only a file that can't be read has it", async () => {
+    const { id } = await store.create("Work");
+    await storeFile(UNKNOWN_ID, '{ "name": "Play" ');
+    expect((await store.rename(id, "Play")).name).toBe("Play");
+    await store.create("Work");
+    expect((await store.list()).problems).toMatchObject([
+      { message: expect.stringContaining(UNKNOWN_ID) },
+    ]);
+  });
+});
+
+test.each(["Work ", "Works", "W ork", "Wörk"])(
+  "a name that only looks like a taken one is free: %j",
+  async (name) => {
+    await store.create("W  ork");
+    expect((await store.create(name)).name).toBe(name);
+  },
+);
+
 test("removing a workspace deletes the app's record of it and no file of its folders", async () => {
   const folders = [fixture.svcLive, fixture.shared];
   const before = await Promise.all(folders.map(listing));
@@ -1073,6 +1170,7 @@ test("any workspace written is read back equal", async () => {
         expect(repositories.map(({ path }) => path)).toEqual(
           order.map((folder) => fixture[folder]),
         );
+        await store.remove(id);
       },
     ),
     { numRuns: 25 },

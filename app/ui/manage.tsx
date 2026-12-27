@@ -416,7 +416,7 @@ function NameForm(props: {
   label: string;
   name?: string;
   submit: string;
-  onSubmit: (name: string) => void;
+  onSubmit: (name: string) => Promise<unknown> | undefined;
   onCancel: (() => void) | undefined;
 }) {
   const [name, setName] = useState(props.name ?? "");
@@ -426,9 +426,12 @@ function NameForm(props: {
     field.current?.select();
   }, []);
 
-  function submit(event: SubmitEvent) {
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
-    props.onSubmit(name);
+    const { submitter } = event;
+    await props.onSubmit(name);
+    // Of a name that was accepted, the field is gone.
+    if (document.activeElement === submitter) field.current?.focus();
   }
 
   return (
