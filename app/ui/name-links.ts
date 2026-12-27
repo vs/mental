@@ -78,7 +78,8 @@ function linksIn(view: EditorView, actions: () => NameLinkActions) {
   const stop = listen(view, actions().onOutdated, {
     hold(event) {
       isHeld = isFollowing(event) && document.hasFocus() && !isMenuOpen();
-      pointed.moveTo(pointer && nameUnder(view, pointer)?.name);
+      // Looking for the name takes long on a very long line.
+      if (isHeld) pointed.moveTo(pointer && nameUnder(view, pointer)?.name);
       draw();
     },
     letGo() {

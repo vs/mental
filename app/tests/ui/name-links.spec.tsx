@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type {
@@ -294,6 +295,28 @@ test.each<[string, () => unknown]>([
   await expectLink(undefined);
 });
 
+test("the key asks nothing once the pointer has left the source", async () => {
+  const { asked } = await showNames({ 5: found(direct("b.py", 1)) });
+  await rest(5);
+  await button("shared").first().hover();
+  await hold();
+  await settle();
+  expect(asked()).toEqual([]);
+  await expectLink(undefined);
+});
+
+test("the pointer looks for no name while the key isn't held", async () => {
+  const { host } = await showNames({ 5: found(direct("b.py", 1)) });
+  const looks = vi.spyOn(EditorView.prototype, "posAndSideAtCoords");
+  onTestFinished(() => looks.mockRestore());
+  for (const at of [3, 4, 5]) passOver(at);
+  tellChanged(host, "b.py");
+  expect(looks).not.toHaveBeenCalled();
+  passOver(5, command);
+  expect(looks).toHaveBeenCalled();
+  await expectLink("line_5");
+});
+
 test("a shortcut with Shift takes the link away by its letter only", async () => {
   await showNames({ 5: found(direct("b.py", 1)) });
   await hold();
@@ -531,7 +554,7 @@ test("the key is Command on macOS, and Control elsewhere", async () => {
   onTestFinished(() => platform.mockRestore());
   const { asked } = await showNames({ 5: found(direct("b.py", 100)) });
   const expectAsked = async (held: MouseEventInit, count: number) => {
-    passOver(7);
+    passOver(7, held);
     passOver(5, held);
     await settle();
     expect(asked()).toHaveLength(count);
