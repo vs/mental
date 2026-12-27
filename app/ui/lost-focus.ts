@@ -1,11 +1,15 @@
 import { type RefObject, useEffect, useEffectEvent } from "react";
 
-/** Focuses the first target there is, if the focused element was taken away. */
+/**
+ * Focuses the first target there is, if nothing has the focus. Doesn't scroll
+ * to it: the focus may have been nowhere before too.
+ */
 export function restoreLostFocus(
   ...targets: RefObject<HTMLElement | null>[]
 ): void {
-  const focusLost = document.activeElement === document.body;
-  if (focusLost) targets.find(({ current }) => current)?.current?.focus();
+  if (document.activeElement !== document.body) return;
+  const target = targets.find(({ current }) => current);
+  target?.current?.focus({ preventScroll: true });
 }
 
 /** When `active` ends and took the focused element away, focuses a target. */

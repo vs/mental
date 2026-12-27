@@ -367,6 +367,29 @@ test("the focus goes to the repository when its link that has it is gone", async
   await expect.element(button("shared")).toHaveFocus();
 });
 
+test("the sidebar stays where it is scrolled when what goes away had no focus", async () => {
+  let now = both;
+  const { host, repositories } = await showFarLinks({
+    "links.list": () => found(now),
+  });
+  sidebar().scrollTop = 521;
+  (document.activeElement as HTMLElement).blur();
+  const inSight = button("between-20").element();
+  const { top } = inSight.getBoundingClientRect();
+  now = [to(missingSvcLive)];
+  tellChanged(host, "uv.lock");
+  await expect.element(linkTo("svc-copy")).not.toBeInTheDocument();
+  expect(inSight.getBoundingClientRect().top).toBeCloseTo(top, 0);
+
+  (document.activeElement as HTMLElement).blur();
+  repositories[1] = { ...(repositories[1] as Repository), state: "missing" };
+  host.tell("workspace.changed", { dropped: [], located: [] });
+  await expect
+    .element(page.getByRole("button", { name: /^between-0 is missing/ }))
+    .toBeInTheDocument();
+  expect(inSight.getBoundingClientRect().top).toBeCloseTo(top, 0);
+});
+
 test("a link looks like a row of the sidebar, and says that it leads on", async () => {
   await showLinks(() => found(both));
   await expect.element(links).toBeVisible();
