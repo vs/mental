@@ -4,7 +4,11 @@ import type { Language, Result } from "../../host/contract.ts";
 import { innermost, isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { pythonCopy, pythonInstalled } from "../libraries/python.ts";
-import type { InstalledFile, LocalPackage } from "../libraries/reading.ts";
+import type {
+  InstalledCopy,
+  InstalledFile,
+  LocalPackage,
+} from "../libraries/reading.ts";
 import {
   notInLibraries,
   rustInstalled,
@@ -106,7 +110,9 @@ async function factsOfRepository(
     able.filter(
       (each) => dependents.includes(each.id) && !unasked.has(each.id),
     ),
-    language === "python" ? copyLookup(holder) : async () => [],
+    language === "python"
+      ? copyLookup(repository.path, declaring.path)
+      : async () => [],
   );
   const refusals = [...refused, ...problems];
   return {
@@ -176,23 +182,17 @@ function overlapping(
     .map((each) => ({ from: each.id, to: id }));
 }
 
-/** A package of a repository, and a file's path in it. */
-interface Holder extends LocalPackage {
-  file: string;
-}
-
 /** The package that a file of an added repository is in. */
 async function packageAround(
   repository: WorkspaceRepository,
   { path, document }: OpenedFile,
-): Promise<Holder | null> {
+): Promise<LocalPackage | null> {
   const listed = await packagesOf(repository, document.language).catch(
     asFailure,
   );
   if (listed instanceof Failure) return null;
   const file = join(repository.path, path);
-  const holder = innermost(file, listed.packages, (each) => each.path);
-  return holder ? { ...holder, file: relative(holder.path, file) } : null;
+  return innermost(file, listed.packages, (each) => each.path) ?? null;
 }
 
 /**
@@ -201,7 +201,7 @@ async function packageAround(
  * another added repository says that it isn't.
  */
 async function withoutPathTo(
-  holder: Holder | null,
+  holder: LocalPackage | null,
   repositories: WorkspaceRepository[],
   isInAnother: (path: string | null) => boolean,
   language: Language,
@@ -247,12 +247,19 @@ const outOfStep = (
   command: "uv sync",
 });
 
-/** Where uv has installed a copy of the package from its folder. */
-function copyLookup(holder: Holder | null): Lookup {
-  if (!holder) return async () => [];
-  const files = namesOf(holder.file.replace(/^src\//, ""));
-  const isWanted = ({ localPath }: { localPath: string | null }) =>
-    localPath === holder.path;
+/** Where uv has installed a copy of the file from a folder around it. */
+function copyLookup(repository: string, path: string): Lookup {
+  const parts = path.split("/");
+  const files = parts.flatMap((_, start) =>
+    namesOf(parts.slice(start).join("/")),
+  );
+  const isWanted = ({ file, localPath }: Omit<InstalledCopy, "version">) => {
+    if (localPath === null) return false;
+    const inFolder = relative(localPath, join(repository, path));
+    return [inFolder, inFolder.replace(/^src\//, "")]
+      .flatMap(namesOf)
+      .includes(file);
+  };
   return async (repository) =>
     (await pythonInstalled(repository, files, isWanted)).map(({ path }) => ({
       path,

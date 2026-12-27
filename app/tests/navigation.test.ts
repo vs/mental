@@ -1703,6 +1703,51 @@ test("a repository whose path for a package of the name is another added reposit
   });
 });
 
+/** Where a package is in a repository, and its module there and as installed. */
+type Layout = [folder: string, module: string, installed: string];
+
+test.each<[string, ...Layout]>([
+  ["in a folder", "b", "src/shared/client.py", "shared/client.py"],
+  ["of a module in no `src`", ".", "shared/client.py", "shared/client.py"],
+  ["that is itself called `src`", ".", "src/client.py", "src/client.py"],
+  ["of a module alone", "b", "src/client.py", "client.py"],
+])(
+  "usages through a copy are found of a package %s",
+  async (_, folder, module, installed) => {
+    const { root, svcCopy } = fixture;
+    const mono = join(root, "mono");
+    const site = join(svcCopy, PACKAGES);
+    const info = "shared-1.0.0.dist-info";
+    const text = await readFile(copyIn(svcCopy), "utf8");
+    await rm(join(site, "shared"), { recursive: true });
+    await write(join(mono, folder, module), text);
+    await write(join(site, installed), text);
+    await writeFile(join(site, info, "RECORD"), `${installed},,\n`);
+    await write(
+      join(mono, folder, "pyproject.toml"),
+      '[project]\nname = "shared"\nversion = "1"\n',
+    );
+    await installedFrom(join(mono, folder));
+    const name = installed.slice(0, -".py".length).replaceAll("/", ".");
+    await writeFile(
+      join(svcCopy, "main.py"),
+      `from ${name} import Client\nClient()\n`,
+    );
+    const app = await openApp([mono, svcCopy]);
+    const file = join(folder, module);
+    const reply = await app.jump(svcCopy, "main.py", "Client()");
+    const at = await app.at(mono, file, "Client:");
+    expect(reply).toMatchObject({ value: [{ place: at }] });
+    const declared = await app.usages(mono, file, "Client:");
+    expect(declared).toMatchObject({ skipped: [], problems: [] });
+    assert(declared.ok);
+    const through = / main\.py:(\S+) .*\(through an installed copy\)$/;
+    expect(
+      declared.usages.flatMap((each) => through.exec(each)?.[1] ?? []),
+    ).toEqual([`0:${`from ${name} import `.length}`, "1:0"]);
+  },
+);
+
 test("the repository of an installed copy is found in the folder it was located in, before the links are", async () => {
   const { root, shared, svcCopy } = fixture;
   const located = join(root, "located");

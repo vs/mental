@@ -351,47 +351,36 @@ test("a search names a folder that is gone, and one whose links can't be read", 
   ]);
 });
 
-const PROJECT = '[project]\nname = "shared"\nversion = "1.0.0"\n';
 const inCopyItself = "svc-copy main.py:2:9 client = [Client]()";
 
-/** Has the file be of another package than the installed one, or of none. */
-const belongsElsewhere: [string, () => Promise<unknown>][] = [
-  [
-    "is another package's",
-    async () => {
-      await writeFile(
-        join(fixture.shared, "pyproject.toml"),
-        `${PROJECT}[tool.uv.workspace]\nmembers = ["src"]\n`,
-      );
-      await writeFile(
-        join(fixture.shared, "src/pyproject.toml"),
-        '[project]\nname = "inner"\nversion = "1"\n',
-      );
-      await writeFile(
-        join(fixture.shared, "uv.lock"),
-        'version = 1\n[manifest]\nmembers = ["inner", "shared"]\n[[package]]\nname = "inner"\nversion = "1"\nsource = { editable = "src" }\n[[package]]\nname = "shared"\nversion = "1.0.0"\nsource = { editable = "." }\n',
-      );
-    },
-  ],
-  [
-    "is in no package's record",
-    () =>
-      rm(
-        join(
-          fixture.svcCopy,
-          ".venv/lib/python3.13/site-packages/shared-1.0.0.dist-info/RECORD",
-        ),
-      ),
-  ],
-];
-test.each(belongsElsewhere)(
-  "a search takes no installed file for a copy that %s",
-  async (_, change) => {
-    await change();
-    const { usages } = await (await openSearch(three())).whole();
-    expect(usages.sort()).toEqual([inReport, inCopyItself, inLive].sort());
-  },
-);
+test("a search takes no installed file for a copy that is in no package's record", async () => {
+  await rm(
+    join(
+      fixture.svcCopy,
+      ".venv/lib/python3.13/site-packages/shared-1.0.0.dist-info/RECORD",
+    ),
+  );
+  const { usages } = await (await openSearch(three())).whole();
+  expect(usages.sort()).toEqual([inReport, inCopyItself, inLive].sort());
+});
+
+test("a search finds the copy of a folder though the file is in a package within it", async () => {
+  const { shared } = fixture;
+  await writeFile(
+    join(shared, "pyproject.toml"),
+    '[project]\nname = "shared"\nversion = "1.0.0"\n[tool.uv.workspace]\nmembers = ["src"]\n',
+  );
+  await writeFile(
+    join(shared, "src/pyproject.toml"),
+    '[project]\nname = "inner"\nversion = "1"\n',
+  );
+  await writeFile(
+    join(shared, "uv.lock"),
+    'version = 1\n[manifest]\nmembers = ["inner", "shared"]\n[[package]]\nname = "inner"\nversion = "1"\nsource = { editable = "src" }\n[[package]]\nname = "shared"\nversion = "1.0.0"\nsource = { editable = "." }\n',
+  );
+  const { usages } = await (await openSearch(three())).whole();
+  expect(usages.sort()).toEqual([inReport, inCopy, inLive].sort());
+});
 
 test("a search from a package without a name finds its copy by the path", async () => {
   await writeFile(join(fixture.shared, "pyproject.toml"), "[tool.other]\n");

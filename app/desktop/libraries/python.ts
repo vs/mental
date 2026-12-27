@@ -385,13 +385,13 @@ const standingOrNull = async (path: string | null | undefined) =>
   typeof path === "string" ? standing(path) : null;
 
 /**
- * The first of these files that an installed package has which is the wanted
- * one. Without an environment it throws how to make one.
+ * The first of these files that an installed package has as the wanted one.
+ * Without an environment it throws how to make one.
  */
 export async function pythonInstalled(
   { path: repository }: Repository,
   files: string[],
-  isWanted: (copy: Pick<InstalledCopy, "name" | "localPath">) => boolean,
+  isWanted: (copy: Omit<InstalledCopy, "version">) => boolean,
 ): Promise<InstalledFile[]> {
   const reader = new Reader();
   const { root, environment, localPaths } = await pythonProject(
@@ -411,7 +411,7 @@ export async function pythonInstalled(
     const name = normalized(nameIn(info));
     const folder = join(sitePackages, info);
     const localPath = await localPathOf(folder, localPaths, reader);
-    if (isWanted({ name, localPath })) {
+    if (isWanted({ name, file, localPath })) {
       return [{ path, version: versionIn(info) }];
     }
   }
