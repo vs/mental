@@ -498,6 +498,27 @@ test.each<[string, () => Promise<unknown>]>([
   expect(hasOutline(focusedField())).toBe(true);
 });
 
+async function openNameMenu() {
+  await showFiles({ "a.py": "name = 1\n" });
+  await row("a.py").dblClick();
+  await page
+    .getByText("name = 1")
+    .click({ button: "right", position: { x: 15, y: 10 } });
+}
+
+test("a name's menu used by the mouse shows no ring, and the arrows show one", async () => {
+  await openNameMenu();
+  const items = page.getByRole("menuitem");
+  await expect.element(items.first()).toHaveFocus();
+  expect(framed()).toEqual([]);
+  await press("{ArrowDown}");
+  expect(hasOutline(items.nth(1).element())).toBe(true);
+  expect(framed()).toHaveLength(1);
+  await items.first().click();
+  await expect.element(items).not.toBeInTheDocument();
+  expect(framed()).toEqual([]);
+});
+
 const opened: [string, () => Promise<unknown>][] = [
   ["the main window", openAll],
   ["Manage Workspaces", openManage],
@@ -515,6 +536,7 @@ const opened: [string, () => Promise<unknown>][] = [
       await switcher.click();
     },
   ],
+  ["the menu of a name", openNameMenu],
 ];
 
 test.each(

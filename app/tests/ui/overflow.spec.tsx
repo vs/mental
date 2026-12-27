@@ -328,6 +328,10 @@ const fills: Record<string, (host: RecordedHost) => Promise<unknown>> = {
     await press("{F12}");
     await expect.element(page.getByRole("menuitem").first()).toBeVisible();
   },
+  "the actions of a name": async () => {
+    await lineOf(LONG.repeat(2)).click({ ...nameInSource, button: "right" });
+    await expect.element(page.getByRole("menuitem").first()).toBeVisible();
+  },
   "a signature": async () => {
     await lineOf("line_3 = 3").hover(nameInSource);
     await expect.element(page.getByRole("tooltip")).toBeVisible();

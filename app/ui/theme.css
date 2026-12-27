@@ -808,6 +808,9 @@ input:focus {
 
 .picker-row kbd {
   grid-column: 3;
+}
+
+:is(.picker-row, .menu-item) kbd {
   font: inherit;
   font-size: 12px;
   color: var(--muted-text);

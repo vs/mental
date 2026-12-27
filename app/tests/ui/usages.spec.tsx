@@ -130,6 +130,19 @@ const activeOption = () => {
 const optionLabels = () =>
   options.elements().map((each) => each.getAttribute("aria-label"));
 
+test("a name's menu asks for its usages, wherever the cursor is", async () => {
+  const host = await showFiles(disk(), asking({}));
+  await row("client.py").click();
+  await clickInPlace("class Client: ...");
+  await page
+    .getByText("value = Client")
+    .click({ button: "right", position: { x: 90, y: 10 }, scroll: "none" });
+  await page.getByRole("menuitem", { name: /^Find usages/ }).click();
+  await expect.poll(() => searches(host)).toHaveLength(1);
+  expect(newest(host).place).toMatchObject({ line: 1, column: 8 });
+  await expect.element(list).toBeVisible();
+});
+
 test("lists usages by repository and file as they come", async () => {
   const host = await search();
   expect(newest(host).place).toEqual({

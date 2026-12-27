@@ -165,6 +165,26 @@ test("a library's file opens as read-only library code", async () => {
   await expect.element(shownTab).toHaveAccessibleName("main.py");
 });
 
+test("a name in a library's file has its menu too", async () => {
+  const host = await showLibraries(() => listed(...everyKind), {
+    "files.read": () => text("name = 1"),
+  });
+  await row("alib 1.0.0").click();
+  await row("alib").click();
+  await row("__init__.py").click();
+  await panel
+    .getByText("name = 1", { exact: true })
+    .click({ button: "right", position: { x: 15, y: 10 }, scroll: "none" });
+  await page.getByRole("menuitem", { name: /^Go to declaration/ }).click();
+  const place = { repository: shared.id, path: `${SITE}/alib/__init__.py` };
+  await expect
+    .poll(() => host.asked)
+    .toContainEqual([
+      "navigation.declaration",
+      { ...place, line: 0, column: 0 },
+    ]);
+});
+
 test("the header above a library's file outside the repository is its path", async () => {
   await showLibraries(() => listed(python));
   await row("Standard library").click();

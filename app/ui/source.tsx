@@ -8,17 +8,28 @@ import {
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import {
   type Ref,
+  type RefObject,
   useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
 import type { FileContent, Place } from "../host/contract.ts";
 import type { Reader } from "./commands.ts";
 import { highlighting } from "./highlight.ts";
 import { type SignatureActions, signatures } from "./hover.ts";
 import { measureNow } from "./measure-now.ts";
-import { askAtCursor, jumpOnPress, type NameActions } from "./names.ts";
+import { useRestoreLostFocusAfter } from "./lost-focus.ts";
+import { NameMenu } from "./name-menu.tsx";
+import {
+  askAtCursor,
+  jumpOnPress,
+  type MenuActions,
+  menuOnPress,
+  type NameActions,
+  type PressedName,
+} from "./names.ts";
 import type { Spot } from "./state/history.ts";
 import { fileName } from "./state/tabs.ts";
 import { positionAfter, smallestChange } from "./state/text-change.ts";
@@ -30,7 +41,7 @@ interface SourceViewProps {
   /** Where the newest jump went. The view goes there, also once it is open. */
   arrived: Spot | undefined;
   /** For the focus: the text, while there is one. */
-  textRef: Ref<HTMLElement>;
+  textRef: RefObject<HTMLElement | null>;
   readerRef: Ref<Reader>;
   actions: SourceActions;
 }
@@ -82,7 +93,12 @@ function TextView({
   const holder = useRef<HTMLDivElement>(null);
   const editor = useRef<Editor>(null);
   const lastArrived = useRef(arrived);
-  const actions = useEffectEvent(() => props.actions);
+  const [pressed, setPressed] = useState<PressedName>();
+  const actions = useEffectEvent(() => ({
+    ...props.actions,
+    onMenu: setPressed,
+  }));
+  useRestoreLostFocusAfter(pressed !== undefined, textRef);
 
   const open = useEffectEvent((parent: HTMLElement) => {
     const opened = openEditor(parent, content, spot.place.path, () =>
@@ -110,7 +126,18 @@ function TextView({
   useLayoutEffect(() => follow(arrived), [arrived]);
   useLayoutEffect(() => editor.current?.show(content), [content]);
 
-  return <div ref={holder} className="source" />;
+  return (
+    <>
+      <div ref={holder} className="source" />
+      {pressed && (
+        <NameMenu
+          key={pressed.time}
+          pressed={pressed}
+          onClose={() => setPressed(undefined)}
+        />
+      )}
+    </>
+  );
 }
 
 type Editor = ReturnType<typeof openEditor>;
@@ -119,7 +146,7 @@ function openEditor(
   parent: HTMLElement,
   content: TextContent,
   path: string,
-  actions: () => SourceActions,
+  actions: () => SourceActions & MenuActions,
 ) {
   const colors = new Compartment();
   const colorsOf = ({ highlight }: TextContent) =>
@@ -131,6 +158,7 @@ function openEditor(
     extensions: [
       readOnlySource(fileName(path)),
       jumpOnPress(actions),
+      menuOnPress(actions),
       signature.shown,
       reportCursor(actions),
       colors.of(colorsOf(content)),

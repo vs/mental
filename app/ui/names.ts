@@ -1,6 +1,7 @@
 import type { EditorState, Extension } from "@codemirror/state";
 import { EditorView, type Rect } from "@codemirror/view";
 import type { Place } from "../host/contract.ts";
+import { canBeName } from "./highlight.ts";
 
 /** A name in the text, and where it starts: lines and columns from 0. */
 export interface Name extends Pick<Place, "line" | "column"> {
@@ -14,6 +15,13 @@ export interface Corner {
   left: number;
   top: number;
   bottom: number;
+}
+
+/** A name that was pressed for its menu, where, and when. */
+export interface PressedName {
+  time: number;
+  name: Name;
+  corner: Corner;
 }
 
 const STARTS_AS_NUMBER = /^\d/;
@@ -44,6 +52,10 @@ export interface NameActions {
   onUsages: (name: Name | undefined) => void;
 }
 
+export interface MenuActions {
+  onMenu: (pressed: PressedName) => void;
+}
+
 /** Also tells when no name is at the cursor. The source takes the focus. */
 export function askAtCursor(view: EditorView, actions: () => NameActions) {
   const nameAtCursor = () => {
@@ -63,18 +75,43 @@ export function askAtCursor(view: EditorView, actions: () => NameActions) {
 export const jumpOnPress = (actions: () => NameActions): Extension =>
   EditorView.domEventHandlers({
     // Keeps the editor from selecting, which counts as the user's own move.
-    mousedown: ({ metaKey }, view) => {
-      if (metaKey) view.focus();
-      return metaKey;
+    mousedown: ({ metaKey, ctrlKey }, view) => {
+      const isKept = metaKey || ctrlKey;
+      if (isKept) view.focus();
+      return isKept;
     },
-    click: ({ metaKey, x, y }, view) => {
-      const at = metaKey && view.posAndSideAtCoords({ x, y });
-      const name = at && nameAt(view.state, at.pos, at.assoc);
-      if (!name || isBeyond(view, at, x)) return;
-      view.dispatch({ selection: { anchor: at.pos } });
-      actions().onJump(name, cornerOf(view, at.pos));
+    click(event, view) {
+      const at = event.metaKey && nameUnder(view, event);
+      if (!at) return;
+      view.dispatch({ selection: { anchor: at.position } });
+      actions().onJump(at.name, cornerOf(view, at.position));
     },
   });
+
+/** On macOS, a click with Control held asks for a menu too. */
+export const menuOnPress = (actions: () => MenuActions): Extension =>
+  EditorView.domEventHandlers({
+    contextmenu(event, view) {
+      const at = nameUnder(view, event);
+      if (!at || !canBeName(view.state, at.name.from)) return false;
+      view.focus();
+      view.dispatch({
+        selection: { anchor: at.position },
+        userEvent: "select.pointer",
+      });
+      const corner = cornerOf(view, at.position);
+      actions().onMenu({ time: event.timeStamp, name: at.name, corner });
+      return true;
+    },
+  });
+
+/** The name under the pointer, and the position in it that is nearest. */
+function nameUnder(view: EditorView, { x, y }: MouseEvent) {
+  const at = view.posAndSideAtCoords({ x, y });
+  const name = at && nameAt(view.state, at.pos, at.assoc);
+  if (!name || isBeyond(view, at, x)) return undefined;
+  return { name, position: at.pos };
+}
 
 /** Beyond the end of a line, its last position is the nearest one. */
 function isBeyond(view: EditorView, { pos, assoc }: At, x: number): boolean {
