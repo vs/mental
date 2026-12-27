@@ -50,10 +50,9 @@ export function useVisits(shown: {
     goBack: () => move(back),
     goForward: () => move(forward),
     visit: (spot: Spot) => arrive(visit(history, here(), spot), spot),
-    /** For a file that opens by other ways than these. */
-    comeTo: (spot: Spot) => record(visit(history, here(), spot)),
-    /** For a file that is left with nowhere to go. */
-    leaveFile: () => record(leave(history, here())),
+    /** For a file that opens by other ways than these, or one that closes. */
+    leaveFor: (to: Spot | undefined) =>
+      record(to ? visit(history, here(), to) : leave(history, here())),
     dropPlaces(isKept: (place: Place) => boolean): void {
       setHistoryOf(
         (held) =>
