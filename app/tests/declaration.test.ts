@@ -363,8 +363,10 @@ test("a copy opens itself at once and says why if its repository's disk doesn't 
   const asked = [
     ...vi.mocked(fs.realpath).mock.calls,
     ...vi.mocked(fs.open).mock.calls,
-  ].filter(([path]) => String(path).startsWith(shared));
-  expect(asked).toEqual([[shared]]);
+  ]
+    .map(([path]) => String(path))
+    .filter((path) => path.startsWith(shared));
+  expect(asked).toEqual([shared]);
 });
 
 test("a definition that doesn't come is an error once the time is over", async () => {

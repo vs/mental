@@ -2,8 +2,8 @@ import type { Stats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Repository } from "../../host/contract.ts";
-import { nameFrom, shownName } from "../../host/raw-name.ts";
-import { isRefused, onDisk } from "../disk-names.ts";
+import { nameFrom } from "../../host/raw-name.ts";
+import { isRefused, onDisk, unreadable } from "../disk-names.ts";
 import { Failure, isMissing } from "../failure.ts";
 import { STEP_MS, startLimit } from "../limit.ts";
 import { type RunResult, run, userEnvironment } from "../programs.ts";
@@ -211,11 +211,4 @@ async function look(path: string): Promise<Stats | undefined> {
     if (isMissing(error)) return undefined;
     throw unreadable(path, error);
   }
-}
-
-function unreadable(path: string, error: unknown): Failure {
-  return new Failure({
-    category: "unavailable",
-    message: `${shownName(path)} can't be read: ${error}. Make it readable for you, then list the files again.`,
-  });
 }

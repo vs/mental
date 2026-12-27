@@ -28,6 +28,7 @@ import { follow } from "../desktop/files/follow.ts";
 import { readSource } from "../desktop/files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "../desktop/files/tree.ts";
 import { awaitWatches } from "../desktop/files/watch.ts";
+import { Folders } from "../desktop/folders.ts";
 import { run, userEnvironment } from "../desktop/programs.ts";
 import type { Repository } from "../host/contract.ts";
 import { block } from "./support/block.ts";
@@ -365,16 +366,116 @@ test("an error in looking for a name that isn't UTF-8 isn't taken for none", asy
   });
 });
 
-test("no server is asked about a file whose name isn't UTF-8", async () => {
+test("a disk that goes while a name is looked for has no such file", async () => {
+  git(folder, ["init", "-q"]);
+  track(folder, bytes("bad-\xe9.py"));
+  onVolume("darwin", 26, "ENOENT");
+  vi.mocked(statfs).mockRejectedValue(systemError("ENOENT"));
+  expect(await list()).toEqual([]);
+});
+
+test("a disk that can't tell what it is fails the request, and says so", async () => {
+  git(folder, ["init", "-q"]);
+  track(folder, bytes("bad-\xe9.py"));
   const { ask, repository } = await opened(folder);
-  const place = { repository, path: RAW, line: 0, column: 0 };
-  expect(await ask("navigation.hover", place)).toEqual({
+  onVolume("darwin", 26, "ENOENT");
+  vi.mocked(statfs).mockRejectedValue(systemError("EIO"));
+  const error = {
+    category: "unavailable",
+    message: `${folder} can't be read: Error: EIO: injected. Make it readable for you, then try again.`,
+  };
+  const answer = { ok: false, error };
+  expect(await ask("files.list", { repository })).toEqual(answer);
+  expect(await ask("files.read", { repository, path: RAW })).toEqual(answer);
+});
+
+const rawPath = (parent: string) =>
+  Buffer.concat([Buffer.from(`${parent}/`), bytes("bad-\xe9.py")]);
+
+test.each(["navigation.hover", "navigation.declaration", "usages.find"])(
+  "%s asks no server about a file whose name isn't UTF-8, and reads no other",
+  async (request) => {
+    const { ask, repository } = await opened(folder);
+    const place = { repository, path: RAW, line: 0, column: 0 };
+    vi.mocked(realpath).mockClear();
+    const search = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c002";
+    const asked = request === "usages.find" ? { search, place } : place;
+    expect(await ask(request, asked)).toEqual({
+      ok: false,
+      error: {
+        category: "validation",
+        message:
+          "The name of bad-\\xE9.py isn't UTF-8, so no language server can be asked about the file. Rename it to find declarations and usages from it.",
+      },
+    });
+    const read = vi.mocked(realpath).mock.calls.map(([path]) => String(path));
+    expect(read.filter((path) => path.includes("bad-"))).toEqual([]);
+  },
+);
+
+test("a file is opened by the bytes of its name, and named in what is said", async () => {
+  const file = join(folder, RAW);
+  const shown = `${folder}/bad-\\xE9.py`;
+  vi.mocked(open).mockRejectedValueOnce(systemError("EACCES"));
+  await expect(readSource(file)).rejects.toThrow(`${shown} can't be read: `);
+  vi.mocked(open).mockResolvedValueOnce({
+    stat: async () => lstat(folder),
+    close: async () => {},
+  } as never);
+  await expect(readSource(file)).rejects.toThrow(`${shown} isn't a file, `);
+  expect(vi.mocked(open).mock.calls.map(([path]) => path)).toEqual([
+    rawPath(folder),
+    rawPath(folder),
+  ]);
+});
+
+test("a file is looked for by the bytes of its name, and named when refused", async () => {
+  vi.mocked(realpath).mockClear();
+  vi.mocked(lstat).mockClear();
+  await expect(new Access().check(join(folder, RAW))).rejects.toThrow(
+    `${folder}/bad-\\xE9.py is outside the workspace's repositories`,
+  );
+  expect(vi.mocked(realpath).mock.calls[0]?.[0]).toEqual(rawPath(folder));
+  expect(vi.mocked(lstat).mock.calls[0]?.[0]).toEqual(rawPath(folder));
+});
+
+/** Has the disk say that a folder is at a path whose name isn't UTF-8. */
+function leadsToRaw(folder: string): void {
+  vi.mocked(realpath).mockImplementation((async (
+    path: string,
+    encoding?: "buffer",
+  ) => {
+    const found =
+      path === folder
+        ? Buffer.from(`${fixture.root}/d\xe9`, "latin1")
+        : Buffer.from(fs.realpathSync(path));
+    return encoding === "buffer" ? found : found.toString();
+  }) as never);
+  onTestFinished(() => void vi.mocked(realpath).mockReset());
+}
+
+test("a repository in a folder whose name isn't UTF-8 is refused", async () => {
+  const link = join(fixture.root, "link");
+  await symlink(folder, link);
+  const { ask, pick, workspace } = await opened(folder);
+  leadsToRaw(link);
+  pick(link);
+  expect(await ask("workspace.add", { workspace })).toEqual({
     ok: false,
     error: {
       category: "validation",
-      message:
-        "The name of bad-\\xE9.py isn't UTF-8, so no language server can be asked about the file. Rename it to find declarations and usages from it.",
+      message: `The folder ${link} is at ${fixture.root}/d\\xE9, whose name isn't UTF-8, so the app can't run Git or a language server there. Rename that folder, then pick it again.`,
     },
+  });
+});
+
+test("a folder isn't there if its path leads to one whose name isn't UTF-8", async () => {
+  const path = join(fixture.root, "d\ufffd");
+  await mkdir(path);
+  leadsToRaw(path);
+  const added = { ...repositoryAt(path), path };
+  expect(await new Folders(REAL_SYSTEM_MS).describe(added)).toMatchObject({
+    state: "missing",
   });
 });
 
@@ -838,6 +939,20 @@ test("changes are gathered for 100 ms, sorted, each once", async () => {
   vi.advanceTimersByTime(100);
   expect(calls).toHaveLength(2);
   expect(calls[1]).toEqual(["c"]);
+});
+
+test("a change of a name that may not be UTF-8 is told of as its folder", async () => {
+  const { calls, send } = sentByHand();
+  // As Linux and a Mac's older disks name such a file.
+  for (const name of ["a/w-\ufffd.py", "b/c/w-%80.py", "b/w-%FF/in.py"]) {
+    send(name);
+  }
+  for (const name of ["100%.py", "d/%7F", "d/%e9", ".git/\ufffd"]) send(name);
+  vi.advanceTimersByTime(100);
+  expect(calls).toEqual([["100%.py", "a", "b", "b/c", "d/%7F", "d/%e9"]]);
+  send("d\ufffd/in.py");
+  vi.advanceTimersByTime(100);
+  expect(calls[1]).toEqual([""]);
 });
 
 test("Git's own files are no change", async () => {

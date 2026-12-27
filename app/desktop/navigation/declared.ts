@@ -5,7 +5,13 @@ import { asFailure, Failure } from "../failure.ts";
 import { answerWithin, diskIsSlow } from "../limit.ts";
 import type { DocumentSymbol, Position } from "../servers/messages.ts";
 import type { WorkspaceRepository } from "../trust.ts";
-import { DISK_MS, type Navigation, requireInText, symbolsOf } from "./asked.ts";
+import {
+  DISK_MS,
+  type Navigation,
+  requireAskable,
+  requireInText,
+  symbolsOf,
+} from "./asked.ts";
 import { declarationsAt } from "./declaration.ts";
 import {
   languageOf,
@@ -44,6 +50,7 @@ export async function foundFrom(
   app: Searching,
   place: Place,
 ): Promise<{ found: Found[]; by: string }> {
+  requireAskable(place.path);
   try {
     return { found: await declarationsAt(app, place), by: place.repository };
   } catch (error) {

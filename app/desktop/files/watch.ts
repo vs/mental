@@ -45,7 +45,7 @@ export function watchRepository(
     const isHidden = file
       .split("/")
       .some((part) => HIDDEN_FOLDERS.includes(part));
-    if (!isHidden) watched.changed.add(file);
+    if (!isHidden) watched.changed.add(tellable(file));
     changes += 1;
     gather();
   });
@@ -77,6 +77,16 @@ export function watchRepository(
   starting.add(watched);
   watcher.on("error", fail);
   return stop;
+}
+
+/**
+ * The changed path, or its folder's if a name in it may not be UTF-8: Node gives
+ * such a byte as U+FFFD, and a Mac's older disks give it as `%E9`.
+ */
+function tellable(path: string): string {
+  const parts = path.split("/");
+  const raw = parts.findIndex((part) => /\ufffd|%[89A-F][0-9A-F]/.test(part));
+  return raw === -1 ? path : parts.slice(0, raw).join("/");
 }
 
 /**

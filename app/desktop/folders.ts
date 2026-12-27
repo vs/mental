@@ -2,6 +2,7 @@ import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import type { HostError, Repository } from "../host/contract.ts";
+import { nameFrom, shownName } from "../host/raw-name.ts";
 import { asFailure, errorCode, Failure, isMissing } from "./failure.ts";
 import { answerWithin, diskIsSlow } from "./limit.ts";
 
@@ -95,13 +96,19 @@ function shownPathOf(path: string, home: string): string {
 }
 
 async function canonicalFolder(folder: string): Promise<string> {
-  const path = await realpath(folder).catch((error: unknown) => {
+  const path = await realPathOf(folder).catch((error: unknown) => {
     if (!leadsNowhere(error)) throw unreadable(folder, error);
     throw new Failure({
       category: "not-found",
       message: `The folder ${folder} can't be opened: ${error}. Pick a folder that exists.`,
     });
   });
+  if (!path.isWellFormed()) {
+    throw new Failure({
+      category: "validation",
+      message: `The folder ${folder} is at ${shownName(path)}, whose name isn't UTF-8, so the app can't run Git or a language server there. Rename that folder, then pick it again.`,
+    });
+  }
   if (!(await stat(path)).isDirectory()) {
     throw new Failure({
       category: "validation",
@@ -111,9 +118,13 @@ async function canonicalFolder(folder: string): Promise<string> {
   return path;
 }
 
+async function realPathOf(folder: string): Promise<string> {
+  return nameFrom(await realpath(folder, "buffer"));
+}
+
 async function isAtItsCanonicalPath(folder: string): Promise<boolean> {
   return (
-    (await realpath(folder)) === folder && (await stat(folder)).isDirectory()
+    (await realPathOf(folder)) === folder && (await stat(folder)).isDirectory()
   );
 }
 

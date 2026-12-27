@@ -77,7 +77,7 @@ export async function converseAbout<T>(
   return answer;
 }
 
-function requireAskable(path: string): void {
+export function requireAskable(path: string): void {
   if (path.isWellFormed()) return;
   throw new Failure({
     category: "validation",
