@@ -7,14 +7,21 @@ export function nameFrom(bytes: Uint8Array): string {
   const whole = decoded(bytes);
   if (whole !== undefined) return whole;
   let name = "";
+  let characters: number[] = [];
   for (let at = 0; at < bytes.length; ) {
-    const size = sizeOfPiece(bytes, at);
-    const piece = decoded(bytes.subarray(at, at + size));
-    name += piece ?? String.fromCharCode(0xdc00 + (bytes[at] as number));
-    at += piece === undefined ? 1 : size;
+    const character = characterAt(bytes, at);
+    characters.push(character ?? 0xdc00 + (bytes[at] as number));
+    at += character === undefined ? 1 : sizeOf(character);
+    if (characters.length === MOST_AT_ONCE) {
+      name += String.fromCodePoint(...characters);
+      characters = [];
+    }
   }
-  return name;
+  return name + String.fromCodePoint(...characters);
 }
+
+/** A call takes no more arguments than fit on the stack. */
+const MOST_AT_ONCE = 8_192;
 
 const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -26,16 +33,30 @@ function decoded(bytes: Uint8Array): string | undefined {
   }
 }
 
-/** Of all the ASCII from there on, or of the one other character there. */
-function sizeOfPiece(bytes: Uint8Array, at: number): number {
+/** `undefined` for bytes that are no character: an error for each is slow. */
+function characterAt(bytes: Uint8Array, at: number): number | undefined {
   const first = bytes[at] as number;
-  if (first < 0x80) {
-    const end = bytes.subarray(at).findIndex((byte) => byte >= 0x80);
-    return end === -1 ? bytes.length - at : end;
+  if (first < 0x80) return first;
+  if (first < 0xc0 || first > 0xf7) return undefined;
+  const size = first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
+  let character = first & (0x7f >> size);
+  for (const next of bytes.subarray(at + 1, at + size)) {
+    if (next >> 6 !== 0b10) return undefined;
+    character = (character << 6) | (next & 0x3f);
   }
-  if (first < 0xc0) return 1;
-  if (first < 0xe0) return 2;
-  return first < 0xf0 ? 3 : 4;
+  const isWhole = at + size <= bytes.length;
+  const isSurrogate = character >= 0xd800 && character <= 0xdfff;
+  const isCharacter = character <= 0x10ffff && !isSurrogate;
+  return isWhole && isCharacter && sizeOf(character) === size
+    ? character
+    : undefined;
+}
+
+/** How many bytes UTF-8 has for a character: it refuses one written in more. */
+function sizeOf(character: number): number {
+  if (character < 0x80) return 1;
+  if (character < 0x800) return 2;
+  return character < 0x10000 ? 3 : 4;
 }
 
 /** The bytes that `nameFrom` made the name from. */
@@ -50,9 +71,9 @@ export function bytesOfName(name: string): Uint8Array {
 }
 
 /**
- * A path as the page shows it, never the same for two: `\xE9` is a byte that
- * isn't UTF-8, and backslashes before one, or before text that looks like one,
- * are doubled.
+ * A path as the page shows it, in which no escape looks like another file's
+ * name: `\xE9` is a byte that isn't UTF-8, and backslashes before one, or before
+ * text that looks like one, are doubled.
  */
 export function shownName(name: string): string {
   if (name.isWellFormed() && !name.includes("\\x")) return name;
