@@ -40,18 +40,22 @@ const NO_NAME =
 
 export type Jumps = ReturnType<typeof useJumps>;
 
-/** Goes to declarations. The newest jump counts, until the user moves on. */
+/**
+ * Goes to declarations, and from one to its usages. The newest jump counts,
+ * until the user moves on.
+ */
 export function useJumps(
   host: Host,
   files: OpenFiles,
   workspace: Workspace | undefined,
+  onUsages: (name: string, place: Place) => void,
 ) {
   const [shown, setShown] = useState<{ outcome: Outcome; page: string }>();
   const repositories = workspace?.repositories ?? [];
   const pageOf = (tab: string | undefined) => `${workspace?.id} ${tab}`;
   const page = pageOf(files.tabs.selected);
   const { ask, drop } = useNewestAnswer(host, (asked, reply) =>
-    follow(resultOf(asked, reply, repositories)),
+    follow(asked, resultOf(asked, reply, repositories)),
   );
   const say = (outcome: Outcome) => setShown({ outcome, page });
 
@@ -64,9 +68,7 @@ export function useJumps(
     const { place, scrollTop, content, installedCopy, problem } = goal;
     forget();
     if (!isAdded(place, repositories)) {
-      say({
-        message: `${fileName(place.path)} is in a repository that was removed from this workspace. Its files stay where they are: add it again in Manage Workspaces to open them.`,
-      });
+      say({ message: removedWith(place) });
       return;
     }
     files.visit({ place, scrollTop, content, installedCopy });
@@ -74,8 +76,17 @@ export function useJumps(
     if (problem) setShown({ outcome: { message: problem }, page: reached });
   }
 
-  const follow = (result: Outcome | Found) =>
-    "place" in result ? goTo(result) : say(result);
+  function follow(asked: Asked, result: Outcome | Found): void {
+    if (!("place" in result)) say(result);
+    else if (isSamePlace(result.place, asked.place)) stayAt(asked, result);
+    else goTo(result);
+  }
+
+  function stayAt({ name, place }: Asked, { problem }: Found): void {
+    forget();
+    if (problem) say({ message: problem });
+    onUsages(name, place);
+  }
 
   const leavePage = useEffectEvent((reached: string) => {
     drop();
@@ -91,19 +102,11 @@ export function useJumps(
       setShown(undefined);
       ask(asked);
     },
-    choose: (asked: Asked, found: Found) => follow(onlyResult(asked, found)),
+    choose: follow,
     /** `next` is what to do once the cursor is on a name. */
     sayNoName(next: string): void {
       forget();
       say({ message: `${NO_NAME} ${next}` });
-    },
-    goBack(): void {
-      forget();
-      files.goBack();
-    },
-    goForward(): void {
-      forget();
-      files.goForward();
     },
   };
 }
@@ -129,6 +132,9 @@ function useNewestAnswer(
   return { ask: setAsked, drop: () => setAsked(undefined) };
 }
 
+const removedWith = ({ path }: Place) =>
+  `${fileName(path)} is in a repository that was removed from this workspace. Its files stay where they are: add it again in Manage Workspaces to open them.`;
+
 function resultOf(
   asked: Asked,
   reply: Reply<Found[]>,
@@ -147,14 +153,7 @@ function resultOf(
   );
   if (inWorkspace.length > 1) return { asked, choices: inWorkspace };
   const only = inWorkspace[0] ?? reply.value[0];
-  if (only) return onlyResult(asked, only);
-  return { message: `No declaration found for ${asked.name}.` };
-}
-
-function onlyResult({ name, place }: Asked, found: Found): Outcome | Found {
-  if (!isSamePlace(found.place, place)) return found;
-  const here = `${name} is declared here.`;
-  return { message: [here, found.problem ?? []].flat().join(" ") };
+  return only ?? { message: `No declaration found for ${asked.name}.` };
 }
 
 /** A list closes when one of its repositories is removed. */

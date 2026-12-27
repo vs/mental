@@ -87,8 +87,8 @@ function useApp(host: Host) {
   const servers = useServers(host, workspace, files.tabs.tabs);
   const picked = usePicked(workspace);
   const builds = useBuilds(host, workspace, selected?.repository);
-  const jumps = useJumps(host, files, workspace);
-  const usages = useUsages(host, workspace);
+  const usages = inPlaceOf(builds, useUsages(host, workspace));
+  const jumps = useJumps(host, files, workspace, usages.find);
   const [reader, setReader] = useState<Reader | null>(null);
   const page = usePageParts();
   const trust = ({ id, path }: Repository) =>
@@ -131,6 +131,18 @@ function useApp(host: Host) {
   };
 }
 
+/** There is room for one of them at the side of the page. */
+const inPlaceOf = (
+  builds: KnownBuilds,
+  usages: ReturnType<typeof useUsages>,
+) => ({
+  ...usages,
+  find(name: string, place: Place): void {
+    builds.close();
+    usages.find(name, place);
+  },
+});
+
 type PageParts = ReturnType<typeof usePageParts>;
 
 /** What takes the focus in the page: the open file's text, or all of it. */
@@ -155,20 +167,21 @@ function useToldApart<T extends { found: Workspace[] }>(known: T): T {
 }
 
 function historyOf(
-  { canGoBack, canGoForward, selected }: OpenFiles,
+  { canGoBack, canGoForward, goBack, goForward, selected }: OpenFiles,
   jumps: Jumps,
   { main }: PageParts,
 ) {
   /** With no tab open, the source takes the focus from what is around it. */
   const visiting = (visit: () => void) => () => {
     if (!selected) main.current?.focus();
+    jumps.forget();
     visit();
   };
   return {
     canGoBack,
     canGoForward,
-    goBack: visiting(jumps.goBack),
-    goForward: visiting(jumps.goForward),
+    goBack: visiting(goBack),
+    goForward: visiting(goForward),
   };
 }
 
@@ -278,10 +291,7 @@ function Page(app: MainWindow) {
             files={files}
             servers={servers}
             jumps={jumps}
-            onUsages={(name, place) => {
-              builds.close();
-              app.usages.find(name, place);
-            }}
+            onUsages={app.usages.find}
             onTrust={app.trust}
             textRef={source}
             readerRef={app.setReader}

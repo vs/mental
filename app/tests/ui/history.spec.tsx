@@ -953,14 +953,50 @@ test("a jump that gets no answer says so", async () => {
     .toBeVisible();
 });
 
-test("a name that is declared where it stands is said to be", async () => {
-  await showJumps({ "a.py:5": found(direct("a.py", 5)) });
+const usages = (name: string) =>
+  page.getByRole("complementary", { name: `Usages of ${name}` });
+
+async function pressF12At(line: number) {
+  await page
+    .getByText(`line_${line} = ${line}`, { exact: true })
+    .click({ position: { x: 20, y: 10 }, scroll: "none" });
+  await userEvent.keyboard("{F12}");
+}
+
+test.each([
+  ["a Command-click on", () => pressName(5)],
+  ["F12 at", () => pressF12At(5)],
+])("%s a declaration lists its usages", async (_, ask) => {
+  const { host } = await showJumps({ "a.py:5": found(direct("a.py", 5)) });
+  await open("a.py");
+  await ask();
+  await expect.element(usages("line_5")).toBeVisible();
+  expect(host.asked.at(-1)).toEqual([
+    "usages.find",
+    { search: expect.any(String), place: placeIn("a.py", 5) },
+  ]);
+  await expect.element(alert).not.toBeInTheDocument();
+  await isEnabled(goBack, false);
+});
+
+test("a declaration chosen where it stands lists its usages", async () => {
+  const several = found(direct("a.py", 5), direct("b.py", 7));
+  await showJumps({ "a.py:5": several });
   await open("a.py");
   await pressName(5);
-  await expect
-    .element(alert.getByText("line_5 is declared here."))
-    .toBeVisible();
+  await choices.getByRole("menuitem", { name: /^a\.py:5/ }).click();
+  await expect.element(usages("line_5")).toBeVisible();
+  await expect.element(choices).not.toBeInTheDocument();
   await isEnabled(goBack, false);
+});
+
+test("usages listed at a declaration come with what is wrong with it", async () => {
+  const problem = "The copy in svc-live can't be read.";
+  await showJumps({ "a.py:5": found({ ...direct("a.py", 5), problem }) });
+  await open("a.py");
+  await pressName(5);
+  await expect.element(alert.getByText(problem)).toBeVisible();
+  await expect.element(usages("line_5")).toBeVisible();
 });
 
 test("a jump goes by the key that is Command's on each system", async () => {

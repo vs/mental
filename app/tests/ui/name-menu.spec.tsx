@@ -386,7 +386,10 @@ test.each<[string, () => unknown]>([
   ["a scroll", () => scroller().scrollBy({ top: 40 })],
   ["another size of the window", () => page.viewport(1000, 700)],
   ["the window losing the focus", () => dispatchEvent(new FocusEvent("blur"))],
-  ["the shortcut of an action", () => userEvent.keyboard("{F12}")],
+  [
+    "the shortcut of an action",
+    () => userEvent.keyboard("{ControlOrMeta>}i{/ControlOrMeta}"),
+  ],
 ])("%s closes the menu, and the source has the focus", async (_, close) => {
   await open("b.py");
   await clickOn("line_5 = 5", "line_5");
