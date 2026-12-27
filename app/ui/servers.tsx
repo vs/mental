@@ -139,14 +139,27 @@ export function Servers(props: {
     return [{ status, language, repository: repository.name }];
   });
   const troubled = shown.filter(({ status }) => status.problem);
+  const { isOpen, toggle } = useOpenUntilClosed(shown, servers.refusal);
+  const isMarked = troubled.length > 0 || servers.refusal !== undefined;
+  const mark = markOf(troubled, isOpen ? 0 : timesRefused(troubled, servers));
   return (
     <div className="servers">
       {children}
       <Running shown={shown} />
-      {(troubled.length > 0 || servers.refusal) && (
+      <div
+        role="status"
+        aria-label="Closed language server problems"
+        className="only-spoken"
+      >
+        {isMarked && !isOpen && mark}
+      </div>
+      {isMarked && (
         <Problems
           troubled={troubled}
           servers={servers}
+          isOpen={isOpen}
+          mark={mark}
+          onToggle={toggle}
           focusAfterLast={focusAfterLast}
         />
       )}
@@ -181,21 +194,42 @@ function Running({ shown }: { shown: Shown[] }) {
   );
 }
 
-/** Open from the first failure on, until the user puts it away. */
+/**
+ * Whether the problems are open: from the first one on, until the user closes
+ * them, and again from the first one after all of those were solved. A server
+ * that had a problem and loads again hasn't solved it.
+ */
+function useOpenUntilClosed(shown: Shown[], refusal: Refusal | undefined) {
+  const [closedOver, setClosedOver] = useState<string[]>();
+  const unsolved = shown
+    .map(({ status }) => status)
+    .filter(
+      (status) =>
+        status.problem ||
+        (status.state === "loading" && closedOver?.includes(keyOf(status))),
+    )
+    .map(keyOf);
+  if (closedOver && unsolved.length === 0 && !refusal) {
+    setClosedOver(undefined);
+  } else if (closedOver && closedOver.join() !== unsolved.join()) {
+    setClosedOver(unsolved);
+  }
+  return {
+    isOpen: !closedOver,
+    toggle: () => setClosedOver(closedOver ? undefined : unsolved),
+  };
+}
+
 function Problems(props: {
   troubled: Shown[];
   servers: KnownServers;
+  isOpen: boolean;
+  mark: string;
+  onToggle: () => void;
   focusAfterLast: RefObject<HTMLElement | null>[];
 }) {
-  const { troubled, servers, focusAfterLast } = props;
+  const { troubled, servers, isOpen, mark, onToggle, focusAfterLast } = props;
   const { refusal } = servers;
-  const [isOpen, setIsOpen] = useState(true);
-  const refusals = troubled.map(({ status }) => servers.refusalOf(status));
-  const [seen, setSeen] = useState(refusals);
-  if (refusals.some((each) => each && !seen.includes(each))) {
-    setSeen(refusals);
-    setIsOpen(true);
-  }
   const toggle = useRef<HTMLButtonElement>(null);
   useRestoreLostFocusAfter(refusal !== undefined, toggle);
   useRestoreLostFocusAfter(true, ...focusAfterLast);
@@ -223,14 +257,27 @@ function Problems(props: {
         type="button"
         className="server-state"
         aria-expanded={isOpen}
-        onClick={() => setIsOpen(!isOpen)}
+        onClick={onToggle}
       >
         <TriangleExclamationPoint size={14} className="warning" />
-        {titleOf(troubled)}
+        {mark}
         <Arrow size={14} />
       </button>
     </>
   );
+}
+
+function timesRefused(troubled: Shown[], servers: KnownServers): number {
+  return [
+    servers.refusal,
+    ...troubled.map(({ status }) => servers.refusalOf(status)),
+  ].reduce((sum, refusal) => sum + (refusal?.times ?? 0), 0);
+}
+
+function markOf(troubled: Shown[], refused: number): string {
+  const title = titleOf(troubled);
+  if (refused === 0) return title;
+  return `${title}, ${refused} ${refused === 1 ? "request" : "requests"} refused`;
 }
 
 function titleOf(troubled: Shown[]): string {

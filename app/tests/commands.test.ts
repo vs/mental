@@ -388,7 +388,7 @@ const PARTS: Record<string, string[]> = {
     "(event) => { event.preventDefault(); event.currentTarget.focus({ preventScroll: true }); }",
     '(event: MouseEvent) => { const row = (event.target as Element).closest<HTMLElement>( "[data-row]", ); if (row) onOpen(Number(row.dataset.row)); }',
   ],
-  "servers.tsx": ["() => setIsOpen(!isOpen)", "again"],
+  "servers.tsx": ["onToggle", "again"],
   "side-panel.tsx": [
     '(event) => event.key === "Escape" && onClose()',
     "onClose",

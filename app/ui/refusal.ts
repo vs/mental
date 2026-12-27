@@ -4,6 +4,8 @@ import { brokenOff } from "./answers.ts";
 
 export interface Refusal {
   error: HostError;
+  /** How many times in a row it was refused. */
+  times: number;
   again: () => void;
 }
 
@@ -28,7 +30,9 @@ export function useRefusals() {
     setRefusals((held) => {
       const others = [...held].filter(([key]) => key !== about);
       if (reply.ok) return new Map(others);
-      return new Map([...others, [about, { error: reply.error, again }]]);
+      const times = (held.get(about)?.times ?? 0) + 1;
+      const refusal = { error: reply.error, times, again };
+      return new Map([...others, [about, refusal]]);
     });
   }
 
