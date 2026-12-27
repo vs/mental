@@ -119,9 +119,8 @@ function valueEnd(text: string, start: number, isInBackticks: boolean): number {
   const quote = STRING_START.exec(text)?.[0];
   if (quote === undefined) return lineEnd(text, start);
   const rest = start + quote.length;
-  for (const { 0: part, index } of text.slice(rest).matchAll(STRING_PART)) {
-    const isEscape = part.startsWith("\\") && quote.startsWith('"');
-    if (!isEscape && text.startsWith(quote, rest + index)) {
+  for (const { index } of text.slice(rest).matchAll(STRING_PART)) {
+    if (text.startsWith(quote, rest + index)) {
       return lineEnd(text, rest + index);
     }
   }
