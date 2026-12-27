@@ -153,8 +153,25 @@ interface Shown {
 function useSaving(host: Host, shown: Shown | undefined) {
   const latest = useRef<Shown>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  /** What the desktop part holds, as text. */
-  const [held] = useState(() => new Map<string, string>());
+  /** What was sent last, as text, which is empty if it was refused. */
+  const [held] = useState(() => new Map<string, { text: string }>());
+
+  function send(workspace: string, state: ViewState): void {
+    const sent = { text: JSON.stringify(state) };
+    held.set(workspace, sent);
+    const sendAgain = () => {
+      if (held.get(workspace) === sent) send(workspace, state);
+    };
+    host
+      .request("view.save", { workspace, state })
+      .catch(brokenOff)
+      .then((reply) => {
+        if (reply.ok) return;
+        sent.text = "";
+        const isRemoved = reply.error.category === "not-found";
+        if (!isRemoved) setTimeout(sendAgain, PATIENCE_MS);
+      });
+  }
 
   function save(): void {
     clearTimeout(timer.current);
@@ -162,16 +179,8 @@ function useSaving(host: Host, shown: Shown | undefined) {
     if (!latest.current) return;
     const { workspace, view } = latest.current;
     const state = viewStateOf(view);
-    const text = JSON.stringify(state);
-    if (text === held.get(workspace)) return;
-    held.set(workspace, text);
-    host
-      .request("view.save", { workspace, state })
-      .catch(brokenOff)
-      .then((reply) => {
-        // So that the next change sends it again.
-        if (!reply.ok) held.delete(workspace);
-      });
+    if (JSON.stringify(state) === held.get(workspace)?.text) return;
+    send(workspace, state);
   }
 
   function changed(): void {
@@ -194,7 +203,7 @@ function useSaving(host: Host, shown: Shown | undefined) {
   return {
     changed,
     holdsAlready(workspace: string, state: ViewState): void {
-      held.set(workspace, JSON.stringify(state));
+      held.set(workspace, { text: JSON.stringify(state) });
     },
   };
 }

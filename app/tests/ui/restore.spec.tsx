@@ -585,22 +585,83 @@ test("the state of a workspace that was removed isn't asked for again", async ()
   expect(asked).toBe(1);
 });
 
-test("a save that is refused is sent again with the next change", async () => {
-  const sent: ViewState[] = [];
+/** Opens a.py. Each save that `isRefused` picks by its number is refused. */
+async function openWhileRefused(
+  isRefused: (sent: number) => boolean,
+  category?: HostError["category"],
+) {
+  const sent: Params<"view.save">[] = [];
   restart({
     answers: {
-      "view.save": ({ state }) => {
-        sent.push(state);
-        return sent.length === 1 ? refusal("") : { ok: true, value: undefined };
+      "view.save": (asked) => {
+        sent.push(asked);
+        return isRefused(sent.length)
+          ? refusal("", category)
+          : { ok: true, value: undefined };
       },
     },
   });
   await button("shared").click();
   await row("a.py").dblClick();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  return sent;
+}
+
+const seconds = (count: number) =>
+  new Promise((resolve) => setTimeout(resolve, count * 1_000));
+
+test("a save that is refused is sent again until it is taken, with pauses", async () => {
+  const sent = await openWhileRefused((count) => count <= 2);
+  await expect.poll(() => sent.length).toBe(1);
+  await seconds(1);
+  expect(sent).toHaveLength(1);
+  await expect.poll(() => sent.length, { timeout: 6_000 }).toBe(3);
+  await seconds(3);
+  expect(sent).toEqual([sent[0], sent[0], sent[0]]);
+});
+
+test("a change goes before the save that was refused", async () => {
+  const sent = await openWhileRefused((count) => count === 1);
   await expect.poll(() => sent.length).toBe(1);
   await button("Close a.py").click();
-  await expect.poll(() => sent.at(-1)?.tabs).toEqual([]);
+  await expect.poll(() => sent.at(-1)?.state.tabs).toEqual([]);
+  await seconds(3);
   expect(sent).toHaveLength(2);
+});
+
+test("the same state is sent again when the page goes after a refusal", async () => {
+  const sent = await openWhileRefused((count) => count === 1);
+  await expect.poll(() => sent.length).toBe(1);
+  await seconds(0.1);
+  window.dispatchEvent(new PageTransitionEvent("pagehide"));
+  expect(sent).toEqual([sent[0], sent[0]]);
+});
+
+test("a refused save of a workspace that was left is sent again too", async () => {
+  const sent = await openWhileRefused((count) => count === 1);
+  await switchTo("Services", "Tools");
+  await expect.poll(() => sent.length, { timeout: 5_000 }).toBe(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(sent[0]).toMatchObject({ workspace: services.id });
+});
+
+test("nothing is saved again for a workspace that was removed", async () => {
+  const sent = await openWhileRefused(() => true, "not-found");
+  await expect.poll(() => sent.length).toBe(1);
+  await seconds(3);
+  expect(sent).toHaveLength(1);
+});
+
+test("changes that go on without a pause are saved within a second", async () => {
+  const { saved } = restart({ states: { [services.id]: threeTabs } });
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+  await saveIsOver();
+  const before = saved.length;
+  for (let moved = 1; moved <= 14; moved += 1) {
+    scroller().scrollTop = topOf(100 + moved);
+    await seconds(0.1);
+  }
+  expect(saved.length).toBeGreaterThan(before);
 });
 
 test("in a file that is shorter now, the cursor is at the nearest place", async () => {
