@@ -1620,6 +1620,32 @@ test.each([
   },
 );
 
+test("the repository of an installed copy is linked and searched though the project's files have no such package", async () => {
+  const { shared, svcCopy } = fixture;
+  await writeFile(
+    join(svcCopy, "pyproject.toml"),
+    '[project]\nname = "svc-copy"\nversion = "1"\n',
+  );
+  await writeFile(
+    join(svcCopy, "uv.lock"),
+    'version = 1\n[[package]]\nname = "svc-copy"\nversion = "1"\nsource = { virtual = "." }\n',
+  );
+  const app = await openApp([shared, svcCopy]);
+  expect(await opened(app)).toEqual([
+    [app.idOf(shared), "src/shared/client.py", copyIn(svcCopy)],
+  ]);
+  const link = { from: app.idOf(svcCopy), to: app.idOf(shared) };
+  expect(
+    await app.ask("links.list", { workspace: app.workspace }),
+  ).toMatchObject({ value: { found: [link], problems: [] } });
+  const declared = await app.usages(shared, "src/shared/client.py", "Client:");
+  assert(declared.ok);
+  expect(declared.usages.toSorted()).toEqual(
+    [...usagesInShared, ...usagesInCopy].sort(),
+  );
+  expect(declared.skipped).toEqual([]);
+});
+
 test("the repository of an installed copy is found in the folder it was located in, before the links are", async () => {
   const { root, shared, svcCopy } = fixture;
   const located = join(root, "located");

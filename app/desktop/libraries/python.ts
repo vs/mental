@@ -123,7 +123,10 @@ export async function pythonLibraries(
   };
 }
 
-/** What the repository's packages ask for, and which of it is in folders. */
+/**
+ * What the repository's packages ask for, and which of it is in folders. What is
+ * installed from a folder counts as asked for by the repository's own package.
+ */
 export async function pythonPackages({
   path: folder,
 }: Repository): Promise<LanguagePackages> {
@@ -139,20 +142,19 @@ export async function pythonPackages({
   const used = new Set(
     locked ?? [...direct.map(normalized), ...installed.map(nameOf)],
   );
-  const asked = new Set([
-    ...used,
-    ...packages.flatMap(({ needs }) => needs).map(normalized),
-  ]);
   const folders = new Map<string, string | null>(localPaths);
-  const problems: Problem[] = [];
+  const unread = new Map<string, Problem>();
+  const fromFolders = new Set<string>();
   for (const info of installed) {
     const name = nameOf(info);
-    if (!asked.has(name)) continue;
     const from = await installedFrom(info, reader).catch(asFailure);
-    if (from instanceof Failure) problems.push(from);
+    if (from instanceof Failure) unread.set(name, from);
     else if (from.broken !== undefined)
-      problems.push(uvReinstalls(from.broken));
-    else if (from.localPath !== undefined) folders.set(name, from.localPath);
+      unread.set(name, uvReinstalls(from.broken));
+    else if (from.localPath !== undefined) {
+      folders.set(name, from.localPath);
+      if (from.localPath !== null) fromFolders.add(name);
+    }
   }
   const placed = async (name: string) => ({
     name,
@@ -160,14 +162,22 @@ export async function pythonPackages({
   });
   return {
     packages: await Promise.all(
-      packages.map(async ({ name, path, needs }) => ({
-        name: name === undefined ? null : normalized(name),
-        path: await standing(path),
-        needs: await Promise.all(needs.map(normalized).map(placed)),
-      })),
+      packages.map(async ({ name, path, needs }) => {
+        const asked = needs.map(normalized);
+        const all = path === folder ? [...asked, ...fromFolders] : asked;
+        return {
+          name: name === undefined ? null : normalized(name),
+          path: await standing(path),
+          needs: await Promise.all(all.map(placed)),
+        };
+      }),
     ),
-    uses: await Promise.all([...used].map(placed)),
-    problems,
+    uses: await Promise.all(
+      [...new Set([...used, ...fromFolders])].map(placed),
+    ),
+    problems: [...unread].flatMap(([name, why]) =>
+      used.has(name) ? [why] : [],
+    ),
   };
 }
 
