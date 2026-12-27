@@ -1,5 +1,6 @@
 const MOST_LINES = 20;
 const MOST_CHARACTERS = 2_000;
+const MARK = "***";
 
 const LINE_ENDS = /\r\n|[\r\p{Zl}\p{Zp}]/gu;
 /** Unlike a control character, one of format can also reorder or hide text. */
@@ -11,6 +12,24 @@ const UNSEEN = /[^\P{Cc}\n]|\p{Cf}/gu;
  * in it without the rest of its URL.
  */
 const RISKY_QUOTE = /^( *\d+ [|│]) .*?(?::\/\/|@|\.{3}|…).*/gm;
+const QUOTE = /^( *\d+ [|│] )(.+)/gm;
+/**
+ * A table, a name with a value, or the end of a list. Any other quoted line can
+ * be one of a string over several lines, whose name Cargo doesn't quote.
+ */
+const PLAIN_QUOTE =
+  /^[| ]*(?![| ])(?:$|[\]}][^"']*$|\[\[?[\w-]|[\w."' -]+=(?= *["'\w[{+-])|[\w."' -]* = *$)/;
+const STRING_OVER_LINES = "multi-line";
+
+/** A name, group 1, with the sign and spaces before its value, group 2. */
+const NAME =
+  /\n|`|("[^"`=:\n]*"|'[^'`=:\n]*'|[\w.-]+)(["']? *(?:=|:(?!:)) *(?=\S))?/g;
+const CAMEL_CASE = /(?<=[a-z\d])(?=[A-Z])/;
+const SECRET_WORD =
+  /(?:token|password|passwd|secret|credential|^(?:api|access|auth|private|secret|signing)key)s?\d*$/i;
+const KEY = /^keys?\d*$/i;
+const STRING_PART = /\\["\\]|["']/g;
+const STRING_START = /"""|'''|["']/y;
 
 /** The start of a URL up to a port, which is group 1, or to its user's colon. */
 const PORT_OR_USER =
@@ -27,11 +46,18 @@ const HALF_CHARACTER = /\p{Cs}$/u;
  * whoever wrote them have a part in it. `null` when Cargo says nothing.
  */
 export function cargoMessage(stderr: string): string | null {
-  const text = stderr
+  const plain = stderr
     .replaceAll(LINE_ENDS, "\n")
     .replaceAll("\t", " ")
     .replaceAll(UNSEEN, "")
-    .replaceAll(RISKY_QUOTE, "$1 ***")
+    .replaceAll(RISKY_QUOTE, `$1 ${MARK}`);
+  const isOverLines = plain.includes(STRING_OVER_LINES);
+  const quotes = plain.replaceAll(QUOTE, (_, number: string, line: string) =>
+    isOverLines || !PLAIN_QUOTE.test(line)
+      ? number + MARK
+      : number + withoutSecrets(line, () => line.length),
+  );
+  const text = withoutSecrets(quotes, valueEnd)
     .replaceAll(/.+/g, withoutCredentials)
     .trim();
   // Warnings come first, and enough of them would leave no line for the error.
@@ -42,6 +68,69 @@ export function cargoMessage(stderr: string): string | null {
   }
   const kept = lines.slice(0, MOST_CHARACTERS - 1);
   return `${kept.replace(HALF_CHARACTER, "")}…`;
+}
+
+/**
+ * Masks each value that follows the name of a secret. An @ in it is kept, since
+ * the password of a URL before it ends at the line's last one.
+ */
+function withoutSecrets(
+  text: string,
+  endOf: (text: string, start: number, isInBackticks: boolean) => number,
+): string {
+  let shown = "";
+  let next = 0;
+  let isInBackticks = false;
+  for (const { 0: part, 1: name, 2: sign, index } of text.matchAll(NAME)) {
+    if (index < next) continue;
+    isInBackticks =
+      part === "`" ? !isInBackticks : isInBackticks && part !== "\n";
+    if (!(name && sign && isSecret(name))) continue;
+    const start = index + part.length;
+    if (isInBackticks && text[start] === "`") continue;
+    const end = endOf(text, start, isInBackticks);
+    const hasAt = text.slice(start, end).includes("@");
+    shown += text.slice(next, start) + (hasAt ? `${MARK}@` : MARK);
+    next = end;
+  }
+  return shown + text.slice(next);
+}
+
+function isSecret(name: string): boolean {
+  return name
+    .split(/[^a-z\d]+/i)
+    .filter(Boolean)
+    .flatMap((part) => part.split(CAMEL_CASE))
+    .some((word, at) => SECRET_WORD.test(word) || (at > 0 && KEY.test(word)));
+}
+
+/**
+ * The end of the line on which the value's string ends, or the last backtick
+ * there if the value stands in backticks. A string without an end takes all.
+ */
+function valueEnd(text: string, start: number, isInBackticks: boolean): number {
+  if (isInBackticks) {
+    const close = text.indexOf("`", start);
+    return close < 0
+      ? text.length
+      : text.lastIndexOf("`", lineEnd(text, close));
+  }
+  STRING_START.lastIndex = start;
+  const quote = STRING_START.exec(text)?.[0];
+  if (quote === undefined) return lineEnd(text, start);
+  const rest = start + quote.length;
+  for (const { 0: part, index } of text.slice(rest).matchAll(STRING_PART)) {
+    const isEscape = part.startsWith("\\") && quote.startsWith('"');
+    if (!isEscape && text.startsWith(quote, rest + index)) {
+      return lineEnd(text, rest + index);
+    }
+  }
+  return text.length;
+}
+
+function lineEnd(text: string, from: number): number {
+  const end = text.indexOf("\n", from);
+  return end < 0 ? text.length : end;
 }
 
 /**
@@ -59,10 +148,10 @@ function withoutCredentials(line: string): string {
     if (index < next || (port && lastHost < start)) continue;
     const end = lastAt >= start ? lastAt : wordEnd(line, start);
     if (end === start) continue;
-    shown += `${line.slice(next, index)}://***`;
+    shown += `${line.slice(next, index)}://${MARK}`;
     next = end;
   }
-  return (shown + line.slice(next)).replaceAll(LONE_USER, "://***@");
+  return (shown + line.slice(next)).replaceAll(LONE_USER, `://${MARK}@`);
 }
 
 function wordEnd(line: string, from: number): number {

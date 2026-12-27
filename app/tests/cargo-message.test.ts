@@ -7,7 +7,7 @@ test.each([
   ["Windows' line ends", "error: no\r\n  |\r\n", "error: no\n  |"],
   ["a line written over", "10%\r20%", "10%\n20%"],
   ["Unicode's line ends", "one\u2028two\u2029three", "one\ntwo\nthree"],
-  ["tabs", "1 |\tkey", "1 | key"],
+  ["tabs", "1 |\ta = 1", "1 | a = 1"],
   ["control characters", "a\u0000b\u0008c\u007fd\u0085", "abcd"],
   ["text that runs the other way", "a\u202eb\u200bc\ufeff", "abc"],
   ["a user and password", "at https://me:pw@a.dev/x", "at https://***@a.dev/x"],
@@ -198,3 +198,222 @@ test("no piece of a password in a URL is shown", async () => {
     { numRuns: 2_000 },
   );
 });
+
+const quoted = (line: string) => `error: bad\n --> Cargo.toml:7:1\n7 | ${line}`;
+
+test.each([
+  ["its name and a string", 'token = "SE CRET" x', "token = ***"],
+  ["a name without spaces around the sign", "token='SECRET'", "token=***"],
+  ["a string with escaped quotes", '"token" = "SE\\"CRET"', '"token" = ***'],
+  ["a string that isn't closed", 'password = "SE CRET', "password = ***"],
+  ["a word that isn't quoted", "passwd = SE CRET", "passwd = ***"],
+  ["a name of several parts", 'a . api_token = "S" x', "a . api_token = ***"],
+  ["a name in capitals", 'GITHUB_TOKEN = "S" x', "GITHUB_TOKEN = ***"],
+  ["a name in camel case", 'authTokenValue = "S"', "authTokenValue = ***"],
+  ["a name in one word", 'authtoken2 = "S" x', "authtoken2 = ***"],
+  ["a name in the plural", 'secrets = ["S", "T"', "secrets = ***"],
+  ["a key as in api-key", 'api-key = "S" x', "api-key = ***"],
+  ["a key in one word", 'APIKEY = "S" x', "APIKEY = ***"],
+  ["a key in camel case", 'signingKey = "S" x', "signingKey = ***"],
+  ["a quoted name with spaces", '"my api key" = "S"', '"my api key" = ***'],
+  [
+    "an inline table",
+    'a = { b = 1, token = "S", c = }',
+    "a = { b = 1, token = ***",
+  ],
+  [
+    "a list",
+    'credential-provider = ["cargo:x", "S"',
+    "credential-provider = ***",
+  ],
+  ["the end of a cut string", '...CRET", b = }', "***"],
+  ["the next line of a string", "SECRET line", "***"],
+  ["the end of a string over lines", 'SECRET""" x', "***"],
+  ["the end of one in base64", "U0VDUkVU==", "***"],
+  ["one string of a list", '  "SECRET",', "***"],
+  ["one list of a list", '["SECRET"],', "***"],
+])("%s: no value of a secret is quoted", (_name, line, shown) => {
+  expect(cargoMessage(quoted(line))).toBe(quoted(shown));
+});
+
+test.each([
+  ["a dependency", 'tokenizers = "0.20" x'],
+  ["another", 'secrecy = { version = "0.8", x = }'],
+  ["one like a key", "keyring = 3"],
+  ["a key that is no secret", '"key" = "a" x'],
+  ["a word that ends like a key", 'monkey = "a" x'],
+  ["a word for a string", "edition = foo"],
+  ["a table", "[dependencies.token]"],
+  ["a list of tables", '[[target."cfg(unix)".token]] x'],
+  ["a table that isn't closed", "[dependencies"],
+  ["the end of a list", "  ] }, x"],
+  ["an empty line", ""],
+  ["a secret without a value", "token ="],
+])("%s: a quoted line stays whole", (_name, line) => {
+  expect(cargoMessage(`${quoted(line)}\n  | ^`)).toBe(`${quoted(line)}\n  | ^`);
+});
+
+test("a string over lines is hidden, whatever its lines look like", () => {
+  const said = (line: string) =>
+    `error: bad\n4 | ${line}\n  invalid multi-line basic string`;
+  expect(cargoMessage(said('user = "SECRET"'))).toBe(said("***"));
+});
+
+test.each([
+  [
+    "an argument",
+    'error: value of `x.token="SE CRET` as a key\n\nCaused by:\n  expected `"`',
+    'error: value of `x.token=***` as a key\n\nCaused by:\n  expected `"`',
+  ],
+  [
+    "an argument over lines",
+    'error: value of `x.token="""\nSE\n\nCRET` as a key\n  no "',
+    'error: value of `x.token=***` as a key\n  no "',
+  ],
+  [
+    "an argument with a backtick",
+    "error: value of `x.token=SE`CRET` as a key",
+    "error: value of `x.token=***` as a key",
+  ],
+  ["an argument that isn't closed", "a `token=SE\nCRET\nx", "a `token=***"],
+  [
+    "a command",
+    "error: `A=1 CARGO_REGISTRIES_X_TOKEN='S T' rustc -vV` (exit status: 1)",
+    "error: `A=1 CARGO_REGISTRIES_X_TOKEN=***` (exit status: 1)",
+  ],
+  ["two of them", "`a token=S` or token=T\nx", "`a token=***` or token=***\nx"],
+  ["JSON", '{"token":"S\\"T","a":1}\nx', '{"token":***\nx'],
+  ["a colon", "password: SE CRET\nx", "password: ***\nx"],
+  ["a string over lines", 'token = """\nS\nT""" U\nx', "token = ***\nx"],
+  ["another over lines", "token='S\nT' U\nx", "token=***\nx"],
+  ["one with a quote in it", 'token="S\\"\nT" U\nx', "token=***\nx"],
+  ["one that ends in a backslash", 'token="S\\\\"\nx', "token=***\nx"],
+  ["one that has no escapes", "token='S\\' T\nx", "token=***\nx"],
+  ["one with quotes in it", 'token="""S"\nT""" U\nx', "token=***\nx"],
+  ["one that isn't closed", 'token="S\nT', "token=***"],
+  [
+    "one in a URL",
+    "at https://a.dev/?token=S&b=T",
+    "at https://a.dev/?token=***",
+  ],
+  ["one in a password", "https://me:p w token=S@a.dev/x", "https://***@"],
+  ["a password in one", 'token="a://b:c@d e"', "token=***@"],
+  ["a string in a name's place", '"a token=S" = 1', '"a token=***'],
+])("%s: no value of a secret is told", (_name, stderr, shown) => {
+  expect(cargoMessage(stderr)).toBe(shown);
+});
+
+test.each([
+  "error: no token found, please run `cargo login`",
+  "error: credential provider `cargo:token` failed action `get`",
+  "Authorization: Bearer x",
+  "error: error in environment variable `CARGO_REGISTRY_TOKEN`: could not load config key `registry.token`",
+  "error: error in /a/.cargo/config.toml: could not load config key `registries.x.token`\n\nCaused by:\n  error in /a/.cargo/config.toml: `registries.x.token` expected a string, but found a integer",
+  "error: registry.token cannot be set through --config for security reasons",
+  "error: failed to parse manifest at `/a/Cargo.toml`\n\nCaused by:\n  feature `token` includes `dep:nokey`, but `nokey` is not listed as a dependency",
+  "error: failed to parse manifest at `/a/Cargo.toml`\n\nCaused by:\n  failed to parse the version requirement `0.20..x` for dependency `tokenizers`",
+  "error: no matching package named `keyring` found\nlocation searched: crates.io index\nrequired by package `my-token v0.1.0 (/me/api-token)`",
+  "warning: unused manifest key: package.token",
+  "error: cannot create the lock file /secret/Cargo.lock because --locked was passed to prevent this\nhelp: to generate the lock file without accessing the network, remove the --locked flag and use --offline instead.",
+  "thread 'main' panicked at cargo::util::credential::process",
+  "error: value of `x.token=` as a key",
+  "error: empty token:\n  why",
+])("Cargo's own words stay whole: %s", (stderr) => {
+  expect(cargoMessage(stderr)).toBe(stderr);
+});
+
+const secretName = fc
+  .tuple(
+    fc.constantFrom("", "x.", "my_", "CARGO_REGISTRIES_X_", "github-"),
+    fc.constantFrom(
+      ...["token", "password", "passwd", "secret", "credential", "api-key"],
+    ),
+    fc.constantFrom("", "s", "_2", "-value"),
+    fc.boolean(),
+    fc.constantFrom("", '"', "'"),
+  )
+  .map(([before, word, after, isUpper, quote]) => {
+    const name = `${before}${word}${after}`;
+    return `${quote}${isUpper ? name.toUpperCase() : name}${quote}`;
+  });
+const sign = fc.constantFrom("=", " = ", ":", ": ", " : ");
+/** Its capitals and high digits stand nowhere else in these messages. */
+const secretLine = fc.stringMatching(
+  /^[Q-Z5-9][Q-Z5-9 @:/?#.,='"\\[\]{}]{0,40}$/,
+);
+const delimiters = fc.constantFrom("", '"', "'", '"""', "'''");
+const named = fc.tuple(secretName, sign, delimiters);
+
+/** A string that ends where TOML or a shell ends it. */
+const literal = (value: string, delimiter: string) => {
+  const inside = value
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', delimiter.startsWith('"') ? '\\"' : '"')
+    .replaceAll("'", delimiter.startsWith("'") ? "" : "'");
+  return `${delimiter}${inside}${delimiter}`;
+};
+const inFile = fc
+  .tuple(named, secretLine, fc.nat(60), fc.boolean())
+  .map(([[name, sign, delimiter], value, cut, isCut]) => {
+    const line = `a = { ${name}${sign}${literal(value, delimiter)}, b = }`;
+    return `7 | ${isCut ? `...${line.slice(cut)}` : line}\n  |  ^\n  no`;
+  });
+const inFileOverLines = fc
+  .array(secretLine, { minLength: 1, maxLength: 3 })
+  .map((lines) => {
+    const quote = lines.map((line, at) => `${at + 7} | ${line}`).join("\n");
+    return `${quote}\n  |  ^\n  invalid multi-line literal string`;
+  });
+const inWords = fc
+  .tuple(named, fc.array(secretLine, { minLength: 1, maxLength: 3 }))
+  .map(([[name, sign, delimiter], lines]) => {
+    const value = lines.join(delimiter === "" ? " " : "\n");
+    return `value ${name}${sign}${literal(value, delimiter)}\n  no`;
+  });
+const inArgument = fc
+  .tuple(named, fc.array(secretLine, { minLength: 1, maxLength: 3 }))
+  .map(
+    ([[name, sign, delimiter], lines]) =>
+      `value of \`${name}${sign}${delimiter}${lines.join("\n")}\` as a key\n  no`,
+  );
+
+const NAMES =
+  /X\.|MY_|CARGO_REGISTRIES_X_|GITHUB-|(?:TOKEN|PASSWORD|PASSWD|SECRET|CREDENTIAL|API-KEY)(?:S|-VALUE)?/g;
+
+test("no piece of a secret's value is shown, and the reason is", async () => {
+  await fc.assert(
+    fc.property(
+      fc.oneof(inFile, inFileOverLines, inWords, inArgument),
+      (said) => {
+        const shown = cargoMessage(`error: bad\n${said}`) ?? "";
+        expect(shown).toMatch(/^error: bad\n/);
+        expect(shown).toMatch(/\n {2}(no|invalid multi-line literal string)$/);
+        const without = shown.replaceAll(NAMES, "");
+        expect(without.replaceAll(/^ *\d+ \|/gm, "")).not.toMatch(/[Q-Z5-9]/);
+      },
+    ),
+    { numRuns: 5_000 },
+  );
+});
+
+test("a message that a repository fills takes no longer for its length", async () => {
+  const start = fc.constantFrom("7 | ", "7 | a", "a", "`token=", 'token="');
+  const part = fc.oneof(
+    fc.constantFrom("token", "=", ":", " ", '"', "'", '"""', "`", "\n", "\\"),
+    fc.constantFrom("a", "a.", "key", "-", "7 | ", "[", "://", "@", "1", "..."),
+  );
+  await fc.assert(
+    fc.property(
+      start,
+      fc.array(part, { minLength: 1, maxLength: 6 }),
+      (start, parts) => {
+        const unit = parts.join("");
+        const said = `${start}${unit.repeat(200_000 / unit.length)}x`;
+        const before = performance.now();
+        cargoMessage(said);
+        expect(performance.now() - before).toBeLessThan(1_000);
+      },
+    ),
+    { numRuns: 200, examples: [["7 | ", [" "]]] },
+  );
+}, 60_000);

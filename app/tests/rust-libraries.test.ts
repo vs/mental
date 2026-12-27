@@ -426,7 +426,7 @@ note: offline mode (via \`--offline\`) can sometimes cause surprising resolution
   ],
   [
     "a manifest with an error",
-    () => 'error: invalid key\n1 | token = "SECRET"\n',
+    () => "error: invalid key\n1 | edition = 2021 x\n",
     (tool) => ({
       message: `Cargo can't list the libraries of ${tool}. Run cargo tree --locked --offline there to see why, then correct what it names.`,
       command: "cargo tree --locked --offline",
