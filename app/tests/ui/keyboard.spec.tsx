@@ -218,6 +218,35 @@ test("the palette finds a command by the words of its title, in any order", asyn
     .toHaveTextContent("No command found.");
 });
 
+test("initials find a command after whole words", async () => {
+  const jobs: Repository = { ...shared, name: "report-jobs 3 (old) & co" };
+  const sfx: Repository = { ...shared, id: missingSvcLive.id, name: "sfx" };
+  const repositories = [jobs, sfx];
+  showApp({
+    "workspace.list": () => workspaceList([{ ...services, repositories }]),
+  });
+  await expect.element(button("Workspace: Services")).toBeVisible();
+  const ofJobs = "Build the model of report-jobs 3 (old) & co";
+  const ofSfx = "Build the model of sfx";
+  const search = expect.stringMatching(/^Search files/);
+  await press(PALETTE);
+  for (const [words, found] of [
+    ["bm", [ofJobs, ofSfx]],
+    ["BM", [ofJobs, ofSfx]],
+    ["b  tm", [ofJobs, ofSfx]],
+    ["btmorj3oc", [ofJobs]],
+    ["rj3", [ofJobs]],
+    ["mtb", []],
+    ["bmm", []],
+    ["bm&", []],
+    ["sf", [ofSfx, search]],
+    ["sear", [search, expect.stringMatching(/^Search symbols/)]],
+  ] as const) {
+    await query.fill(words);
+    await expect.poll(listed).toEqual(found);
+  }
+});
+
 test("the palette leaves out what can't be done now", async () => {
   await showFiles(TWO);
   await press(PALETTE);
