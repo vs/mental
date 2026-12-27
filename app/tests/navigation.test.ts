@@ -1676,6 +1676,16 @@ test("the repository of an installed copy is only the one that the installer nam
   ]);
 });
 
+test("the repository of an installed copy is found through a symbolic link that the installer names", async () => {
+  const { root, shared, svcCopy } = fixture;
+  await symlink(shared, join(root, "linked"));
+  await installedFrom(join(root, "linked"));
+  const app = await openApp([shared, svcCopy]);
+  expect(await opened(app)).toEqual([
+    [app.idOf(shared), "src/shared/client.py", copyIn(svcCopy)],
+  ]);
+});
+
 test("the repository of an installed copy is the one the lock file has by path if the installer names none", async () => {
   const { shared, svcCopy } = fixture;
   await rm(join(svcCopy, PACKAGES, "shared-1.0.0.dist-info/direct_url.json"));
@@ -1713,8 +1723,9 @@ test.each([
   },
 );
 
-test("the repository of an installed copy is linked and searched though the project's files have no such package", async () => {
-  const { root, shared, svcCopy } = fixture;
+/** Has the files of `svc-copy` ask for no package, with `shared` still installed. */
+async function askForNothing() {
+  const { svcCopy } = fixture;
   await writeFile(
     join(svcCopy, "pyproject.toml"),
     '[project]\nname = "svc-copy"\nversion = "1"\n',
@@ -1723,6 +1734,11 @@ test("the repository of an installed copy is linked and searched though the proj
     join(svcCopy, "uv.lock"),
     'version = 1\n[[package]]\nname = "svc-copy"\nversion = "1"\nsource = { virtual = "." }\n',
   );
+}
+
+test("the repository of an installed copy is linked and searched though the project's files have no such package", async () => {
+  const { root, shared, svcCopy } = fixture;
+  await askForNothing();
   const app = await openApp([shared, svcCopy]);
   expect(await opened(app)).toEqual([
     [app.idOf(shared), "src/shared/client.py", copyIn(svcCopy)],
@@ -1856,6 +1872,20 @@ test.each<[string, ...Layout]>([
     expect(fromUse.usages.toSorted()).toEqual(declared.usages.toSorted());
   },
 );
+
+test("a repository with a clone installed that its files don't ask for isn't named", async () => {
+  const { shared, svcCopy } = fixture;
+  await askForNothing();
+  await recorded({
+    url: "https://example.com/shared",
+    vcs_info: { vcs: "git", commit_id: "1" },
+  });
+  const app = await openApp([shared, svcCopy]);
+  expect(await usersOfClient(app)).toEqual({
+    searching: ["shared"],
+    skipped: [],
+  });
+});
 
 test("the repository of an installed copy can hold a crate beside the package", async () => {
   const { shared, tool, svcCopy } = fixture;
