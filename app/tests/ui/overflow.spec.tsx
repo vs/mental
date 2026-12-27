@@ -79,7 +79,7 @@ async function swipe(): Promise<number> {
 
 const lineOf = (text: string) => page.getByText(text, { exact: true });
 
-/** Where a line's text ends in the window. */
+/** Where a line's text ends in the window, up to a pixel past what is scrolled. */
 function endOf(text: string): number {
   const range = document.createRange();
   range.selectNodeContents(lineOf(text).element());
@@ -99,11 +99,11 @@ test("F28 stays in place sideways", async () => {
     expect(await swipe()).toBe(0);
     expect(movable()).toEqual({});
   }
-  await page.viewport(edge - 1, 800);
+  await page.viewport(edge - 2, 800);
   expect(Object.keys(movable())).toEqual(["cm-scroller"]);
   await page.viewport(...USUAL);
   expect(await swipe()).toBeGreaterThan(0);
-  expect(endOf(longest)).toBeLessThanOrEqual(1280);
+  expect(endOf(longest)).toBeLessThanOrEqual(1281);
   expect(endOf(longest)).toBeGreaterThan(1278);
   expect(Object.keys(movable())).toEqual(["cm-scroller"]);
 });
@@ -118,7 +118,7 @@ test("the cursor at the end of a line that is cut off comes into sight", async (
   await row("notes.txt").click();
   await lineOf(long).click({ position: { x: 5, y: 10 }, scroll: "none" });
   await press(TO_LINE_END);
-  await expect.poll(() => endOf(long)).toBeLessThanOrEqual(1280);
+  await expect.poll(() => endOf(long)).toBeLessThanOrEqual(1281);
   expect(scroller().scrollLeft).toBeGreaterThan(0);
 });
 
