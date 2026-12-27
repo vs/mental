@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { OpenFile } from "../host/contract.ts";
 import { isRefused, onDisk } from "./disk-names.ts";
@@ -10,7 +10,8 @@ import type { WorkspaceRepository } from "./trust.ts";
 /**
  * Those of the files that don't come back by themselves: they aren't on the
  * disk, or the app may not open them any more. A file whose repository can't be
- * found, or whose disk doesn't answer within the limit, isn't gone.
+ * found or whose folder is empty, or whose disk doesn't answer within the
+ * limit, isn't gone.
  */
 export async function goneFiles(
   files: OpenFile[],
@@ -29,9 +30,12 @@ export async function goneFiles(
           signal.throwIfAborted();
           if (await isGone(repository, file.path, caches)) found.push(file);
         }
+        if (found.length === 0) return [];
         // Throws if the folder went meanwhile, and its files only with it.
-        if (found.length > 0) await repositoryWith(id);
-        return found;
+        await repositoryWith(id);
+        // Where a volume was, its empty mount point can be left.
+        const { length } = await readdir(repository.path);
+        return length === 0 ? [] : found;
       }).catch(() => []),
     ),
   );

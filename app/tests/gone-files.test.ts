@@ -1,5 +1,13 @@
-import { chmod, realpath, rename, rm, symlink } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  chmod,
+  mkdir,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { basename, join } from "node:path";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import {
   MOST_SAVED_PLACES,
@@ -30,6 +38,22 @@ function goneOf({ ask, repository }: Opened) {
     >;
     return reply.ok ? reply.value.map(({ path }) => path) : reply;
   };
+}
+
+async function beforeEachLookup(
+  act: (path: string) => Promise<void>,
+): Promise<void> {
+  const disk =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  vi.mocked(realpath).mockImplementation((async (
+    path: string,
+    how: "buffer",
+  ) => {
+    await act(path);
+    return disk.realpath(path, how);
+  }) as never);
 }
 
 test("only a file that isn't there any more is gone", async () => {
@@ -63,6 +87,7 @@ test("only a file that isn't there any more is gone", async () => {
 });
 
 test("a name that the disk can't hold isn't gone", async () => {
+  await work.put("here.py");
   const gone = goneOf(await work.opened(work.folder));
   const kept = process.platform === "darwin" ? [] : ["bad-\udce9.py"];
   expect(await gone("bad-\udce9.py")).toEqual(kept);
@@ -101,19 +126,20 @@ test("nothing is gone in a repository that can't be found or isn't there", async
   ).toEqual({ ok: true, value: [] });
 });
 
+test("nothing is gone in a folder that is there but empty", async () => {
+  const empty = join(work.fixture.root, "volume");
+  await mkdir(empty);
+  const gone = goneOf(await work.opened(empty));
+  expect(await gone("a.py", "folder/b.py")).toEqual([]);
+  await writeFile(join(empty, "other.py"), "");
+  expect(await gone("a.py", "folder/b.py")).toEqual(["a.py", "folder/b.py"]);
+});
+
 test("nothing is gone when the folder goes while its files are looked for", async () => {
   const gone = goneOf(await work.opened(work.folder));
-  const disk =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  vi.mocked(realpath).mockImplementation((async (
-    path: string,
-    how: "buffer",
-  ) => {
+  await beforeEachLookup(async (path) => {
     if (path.endsWith("a.py")) await rm(work.folder, { recursive: true });
-    return disk.realpath(path, how);
-  }) as never);
+  });
   expect(await gone("a.py")).toEqual([]);
 });
 
@@ -121,14 +147,9 @@ test("a disk that doesn't answer holds back no other repository", async () => {
   await work.put("slow.py");
   const opened = await work.opened(work.folder, 300);
   const other = await opened.store.add(opened.workspace, work.fixture.shared);
-  const disk =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  vi.mocked(realpath).mockImplementation(((path: string, how: "buffer") =>
-    path.endsWith("slow.py")
-      ? new Promise(() => {})
-      : disk.realpath(path, how)) as never);
+  await beforeEachLookup(async (path) => {
+    if (path.endsWith("slow.py")) await new Promise(() => {});
+  });
   const files = [
     { repository: opened.repository, path: "gone.py" },
     { repository: opened.repository, path: "slow.py" },
@@ -140,7 +161,24 @@ test("a disk that doesn't answer holds back no other repository", async () => {
   });
 });
 
+test("no more files are looked for once the limit is over", async () => {
+  await work.put("slow.py", "next.py");
+  const opened = await work.opened(work.folder, 300);
+  const slow = Promise.withResolvers<void>();
+  const asked: string[] = [];
+  await beforeEachLookup(async (path) => {
+    asked.push(basename(path));
+    if (path.endsWith("slow.py")) await slow.promise;
+  });
+  expect(await goneOf(opened)("slow.py", "next.py")).toEqual([]);
+  slow.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(asked).toContain("slow.py");
+  expect(asked).not.toContain("next.py");
+});
+
 test("as many files are asked for as a state can name", async () => {
+  await work.put("here.py");
   const gone = goneOf(await work.opened(work.folder));
   const most = MOST_SAVED_TABS + MOST_SAVED_PLACES;
   const names = Array.from({ length: most + 1 }, (_, index) => `${index}.py`);
