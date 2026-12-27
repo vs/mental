@@ -9,6 +9,7 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -502,6 +503,73 @@ test("a repository with a package of the name but no path to it isn't named if t
   });
 });
 
+test("a repository with a package of the name but no path to it is named by pyproject.toml alone, however it writes the name", async () => {
+  const { shared, svcIndex } = fixture;
+  for (const file of ["pyproject.toml", "uv.lock"]) {
+    const path = join(shared, file);
+    const text = await readFile(path, "utf8");
+    await writeFile(path, text.replace('"shared"', '"My.Shared"'));
+  }
+  await rm(join(svcIndex, "uv.lock"));
+  await rm(join(svcIndex, ".venv"), { recursive: true });
+  await writeFile(
+    join(svcIndex, "pyproject.toml"),
+    '[project]\nname = "svc-index"\nversion = "1"\ndependencies = ["my_shared"]\n',
+  );
+  const app = await openApp([shared, svcIndex]);
+  expect(await usages(app, shared, "src/shared/client.py", "Client:")).toEqual({
+    searching: ["shared"],
+    skipped: [notSearched("svc-index", "my-shared", shared)],
+  });
+});
+
+test("a repository with a package of the name but no path to it isn't named if only another member of its uv workspace needs it", async () => {
+  const { root, shared } = fixture;
+  const mono = join(root, "mono");
+  const member = (name: string, needs: string) =>
+    `[[package]]\nname = "${name}"\nversion = "1"\nsource = { editable = "${name}" }\ndependencies = [${needs}]\n`;
+  await write(
+    join(mono, "pyproject.toml"),
+    '[tool.uv.workspace]\nmembers = ["api", "lib"]\n',
+  );
+  await write(
+    join(mono, "uv.lock"),
+    `version = 1\n[manifest]\nmembers = ["api", "lib"]\n${member("api", "")}${member("lib", '{ name = "shared" }')}[[package]]\nname = "shared"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\n`,
+  );
+  for (const name of ["api", "lib"]) {
+    await write(
+      join(mono, name, "pyproject.toml"),
+      `[project]\nname = "${name}"\nversion = "1"\n`,
+    );
+  }
+  const app = await openApp([shared, join(mono, "api"), join(mono, "lib")]);
+  expect(await usages(app, shared, "src/shared/client.py", "Client:")).toEqual({
+    searching: ["shared"],
+    skipped: [notSearched("lib", "shared", shared)],
+  });
+});
+
+test("a repository with a package of the name but no path to it is named once if some of its links can be missing", async () => {
+  const { shared, svcIndex } = fixture;
+  await writeFile(
+    join(svcIndex, PACKAGES, "shared-1.0.0.dist-info/direct_url.json"),
+    "{",
+  );
+  const app = await openApp([shared, svcIndex]);
+  expect(
+    await usages(app, shared, "src/shared/client.py", "Client:"),
+  ).toMatchObject({
+    searching: ["shared"],
+    skipped: [
+      {
+        message: expect.stringContaining(
+          "Some links of svc-index can be missing",
+        ),
+      },
+    ],
+  });
+});
+
 test("a repository with a package of the name but no path to it can use a parameter, whose usages elsewhere aren't listed", async () => {
   const { shared, svcIndex } = fixture;
   const app = await openApp([shared, svcIndex]);
@@ -845,6 +913,22 @@ test("usages of what Cargo installs are in each repository that uses it", async 
     ]);
     for (const usage of result.usages) expect(usage).toContain(line);
   }
+});
+
+test("usages of a library are searched in no repository whose file of the same path is another library's", async () => {
+  const { root, svcIndex } = fixture;
+  const other = join(root, "other");
+  await cp(svcIndex, other, { recursive: true });
+  const site = join(other, PACKAGES);
+  await rename(
+    join(site, "shared-1.0.0.dist-info"),
+    join(site, "other-1.0.0.dist-info"),
+  );
+  const app = await openApp([svcIndex, other]);
+  expect(await usages(app, svcIndex, "main.py", "Client()")).toEqual({
+    searching: ["svc-index"],
+    skipped: [],
+  });
 });
 
 test("usages in Rust's library name a repository whose toolchain hasn't its sources", async () => {
@@ -1747,6 +1831,23 @@ test.each<[string, ...Layout]>([
     ).toEqual([`0:${`from ${name} import `.length}`, "1:0"]);
   },
 );
+
+test("the repository of an installed copy can hold a crate beside the package", async () => {
+  const { shared, tool, svcCopy } = fixture;
+  await cp(join(shared, "src/shared"), join(tool, "src/shared"), {
+    recursive: true,
+  });
+  await cp(join(shared, "pyproject.toml"), join(tool, "pyproject.toml"));
+  await installedFrom(tool);
+  const app = await openApp([tool, svcCopy]);
+  expect(await opened(app)).toEqual([
+    [app.idOf(tool), "src/shared/client.py", copyIn(svcCopy)],
+  ]);
+  const declared = await app.usages(tool, "src/shared/client.py", "Client:");
+  assert(declared.ok);
+  expect(declared.usages).toEqual(expect.arrayContaining(usagesInCopy));
+  expect(declared.skipped).toEqual([]);
+});
 
 test("the repository of an installed copy is found in the folder it was located in, before the links are", async () => {
   const { root, shared, svcCopy } = fixture;
