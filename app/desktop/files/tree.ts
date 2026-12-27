@@ -2,6 +2,8 @@ import type { Stats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Repository } from "../../host/contract.ts";
+import { nameFrom, shownName } from "../../host/raw-name.ts";
+import { isRefused, onDisk } from "../disk-names.ts";
 import { Failure, isMissing } from "../failure.ts";
 import { STEP_MS, startLimit } from "../limit.ts";
 import { type RunResult, run, userEnvironment } from "../programs.ts";
@@ -34,7 +36,8 @@ interface Listing {
 /**
  * The repository's files without the ones Git ignores or `mentalc` writes, as
  * paths relative to it in the order of their UTF-16 code units, accents
- * composed (NFC). A symbolic link is listed as a file and not followed.
+ * composed (NFC). A symbolic link is listed as a file and not followed. A
+ * tracked file is listed also when its disk can't hold a name like that.
  */
 export async function listFiles(
   { path }: Pick<Repository, "path">,
@@ -68,6 +71,9 @@ async function listWithGit(
   folder: string,
   listing: Listing,
 ): Promise<string[]> {
+  // shortcut: lists what Git ignores there, until a program can be started in a
+  // folder whose name isn't UTF-8.
+  if (!folder.isWellFormed()) return walk(folder, listing);
   const { code, stdout, stderr } = await runGit(folder, listing);
   if (/^fatal: not a git repository \(or any /m.test(stderr)) {
     return walk(folder, listing);
@@ -90,17 +96,19 @@ async function listWithGit(
     const group = entries.slice(start, start + LOOKS_AT_ONCE);
     const looked = await Promise.all(
       group.map(async (entry) => {
-        const found =
-          (await isWithin(entry)) && (await look(join(folder, entry)));
-        return { entry, found };
+        if (!(await isWithin(entry))) return { entry, isListed: false };
+        const found = await look(join(folder, entry));
+        const isListed =
+          found !== undefined || (await isRefused(folder, entry));
+        return { entry, isListed, isFolder: found?.isDirectory() };
       }),
     );
     listing.timeLeft();
-    for (const { entry, found } of looked) {
-      if (!found) continue;
+    for (const { entry, isListed, isFolder } of looked) {
+      if (!isListed) continue;
       // Git gives a submodule or a repository inside this one as a folder.
       lists.push(
-        found.isDirectory()
+        isFolder
           ? below(entry, await listWithGit(join(folder, entry), listing))
           : [entry],
       );
@@ -136,9 +144,9 @@ async function runGit(
 }
 
 /**
- * Tells whether an entry is reached through real folders only. A tracked folder
- * can have become a symbolic link since, and an index edited by hand can name
- * anything.
+ * Tells whether an entry is reached through real folders only, or ones that are
+ * gone. A tracked folder can have become a symbolic link since, and an index
+ * edited by hand can name anything.
  */
 function withinFolder(folder: string): (entry: string) => Promise<boolean> {
   const known = new Map([[".", Promise.resolve(true)]]);
@@ -149,7 +157,8 @@ function withinFolder(folder: string): (entry: string) => Promise<boolean> {
   };
   const lookAt = async (path: string) => {
     if (!(await isRealFolder(dirname(path)))) return false;
-    return (await look(join(folder, path)))?.isDirectory() === true;
+    const found = await look(join(folder, path));
+    return found === undefined || found.isDirectory();
   };
   return async (entry) => {
     const parts = entry.toLowerCase().split("/");
@@ -172,15 +181,16 @@ async function gitEnvironment(): Promise<NodeJS.ProcessEnv> {
 
 async function walk(folder: string, listing: Listing): Promise<string[]> {
   listing.timeLeft();
-  const entries = await readdir(folder, { withFileTypes: true }).catch(
-    (error: unknown) => {
-      if (isMissing(error)) return [];
-      throw unreadable(folder, error);
-    },
-  );
+  const entries = await readdir(onDisk(folder), {
+    withFileTypes: true,
+    encoding: "buffer",
+  }).catch((error: unknown) => {
+    if (isMissing(error)) return [];
+    throw unreadable(folder, error);
+  });
   const files = await Promise.all(
     entries.map(async (entry) => {
-      const { name } = entry;
+      const name = nameFrom(entry.name);
       if (HIDDEN_FOLDERS.includes(name)) return [];
       if (!entry.isDirectory()) return [name];
       if (GENERATED_FOLDERS.includes(name)) return [];
@@ -196,7 +206,7 @@ function below(folder: string, files: string[]): string[] {
 
 async function look(path: string): Promise<Stats | undefined> {
   try {
-    return await lstat(path);
+    return await lstat(onDisk(path));
   } catch (error) {
     if (isMissing(error)) return undefined;
     throw unreadable(path, error);
@@ -206,6 +216,6 @@ async function look(path: string): Promise<Stats | undefined> {
 function unreadable(path: string, error: unknown): Failure {
   return new Failure({
     category: "unavailable",
-    message: `${path} can't be read: ${error}. Make it readable for you, then list the files again.`,
+    message: `${shownName(path)} can't be read: ${error}. Make it readable for you, then list the files again.`,
   });
 }

@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import { shownName } from "../host/raw-name.ts";
 import {
   isShortcut,
   revealActive,
@@ -164,10 +165,10 @@ function TreeRow(props: {
         height: ROW_HEIGHT,
         left: `min(${row.level * INDENT}px, 100% - ${NARROWEST_ROW}px)`,
       }}
-      title={row.path}
+      title={shownName(row.path)}
     >
       {folder && <ChevronRight size={16} className="chevron" />}
-      <span>{row.name}</span>
+      <span>{shownName(row.name)}</span>
     </div>
   );
 }

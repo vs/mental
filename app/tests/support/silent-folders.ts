@@ -9,8 +9,9 @@ export async function silentFolders() {
   const disk = await vi.importActual<typeof fs>("node:fs/promises");
   const silent = new Map<unknown, () => Promise<string>>();
   vi.mocked(fs.realpath).mockImplementation(
-    ((path: string) =>
-      silent.get(path)?.() ?? disk.realpath(path)) as typeof fs.realpath,
+    ((path: string, encoding: "buffer") =>
+      silent.get(path)?.() ??
+      disk.realpath(path, encoding)) as typeof fs.realpath,
   );
   return silent;
 }

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type {
   EventName,
+  FileContent,
   Handlers,
   Links,
   MenuCommand,
@@ -9,10 +10,12 @@ import type {
   Repository,
   RequestName,
 } from "../host/contract.ts";
+import { shownName } from "../host/raw-name.ts";
 import { Builds } from "./builds/build.ts";
 import { ModelMarks } from "./builds/marks.ts";
 import { BuildRecords } from "./builds/record.ts";
-import { asFailure, type Failure } from "./failure.ts";
+import { isRefused } from "./disk-names.ts";
+import { asFailure, Failure } from "./failure.ts";
 import { follow } from "./files/follow.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
@@ -31,6 +34,7 @@ import { launchRustAnalyzer, launchTy } from "./servers/launch.ts";
 import { ServerPool } from "./servers/pool.ts";
 import { Settings } from "./settings.ts";
 import { toolPath } from "./tools.ts";
+import type { WorkspaceRepository } from "./trust.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
 /** The app's windows, one for each of its pages. */
@@ -168,15 +172,30 @@ function fileHandlers(
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
     "files.read": ({ repository, path }) =>
       answerWithin(limitMs, diskIsSlow, async () =>
-        readSource(
-          await readableFile(await repositoryWith(repository), path, caches),
-        ),
+        readFileOf(await repositoryWith(repository), path, caches),
       ),
     "libraries.list": ({ repository }) =>
       answerWithin(limitMs, librariesAreSlow, async (signal) =>
         librariesOf(await repositoryWith(repository), signal),
       ),
   };
+}
+
+async function readFileOf(
+  repository: WorkspaceRepository,
+  path: string,
+  caches: string,
+): Promise<FileContent> {
+  const content = await readSource(
+    await readableFile(repository, path, caches),
+  );
+  if (content.kind !== "deleted" || !(await isRefused(repository.path, path))) {
+    return content;
+  }
+  throw new Failure({
+    category: "unavailable",
+    message: `${shownName(path)} isn't on the disk, which can't hold a name that isn't UTF-8. To read it here, rename it in Git on a system that can hold it, such as Linux.`,
+  });
 }
 
 /** The searches that go on for the open workspace, which `stop` ends. */

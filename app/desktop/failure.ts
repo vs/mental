@@ -27,11 +27,11 @@ export function asFailure(error: unknown): Failure {
 }
 
 /**
- * Whether a path names nothing: it goes on below something that's no folder, or
- * is longer than the system lets one be.
+ * Whether a path names nothing: it goes on below something that's no folder, is
+ * longer than the system lets one be, or has a name that its disk refuses.
  */
 export function isMissing(error: unknown): boolean {
-  const codes = ["ENOENT", "ENOTDIR", "ENAMETOOLONG"];
+  const codes = ["ENOENT", "ENOTDIR", "ENAMETOOLONG", "EINVAL", "EILSEQ"];
   return codes.includes(String(errorCode(error)));
 }
 

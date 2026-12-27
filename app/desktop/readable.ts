@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
-import { Access } from "./access.ts";
+import { shownName } from "../host/raw-name.ts";
+import { Access, isInside } from "./access.ts";
+import { Failure } from "./failure.ts";
 import { libraryFile } from "./libraries/index.ts";
 import { standing } from "./libraries/reading.ts";
 import { stubsIn } from "./servers/launch.ts";
@@ -20,6 +22,13 @@ export async function readableFile(
   access.allow(repository.path);
   access.allow(await standing(stubsIn(caches)));
   return access.check(file).catch(async (refusal: unknown) => {
+    if (!file.isWellFormed()) {
+      if (isInside(repository.path, file)) throw refusal;
+      throw new Failure({
+        category: "validation",
+        message: `The name of ${shownName(file)} isn't UTF-8, and the app opens such a file only in an added repository. Add the repository that holds it.`,
+      });
+    }
     const inLibrary = await libraryFile(repository, file);
     if (inLibrary === undefined) throw refusal;
     access.allow(inLibrary);

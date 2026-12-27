@@ -13,6 +13,7 @@ import type {
   Place,
   Repository,
 } from "../host/contract.ts";
+import { shownName } from "../host/raw-name.ts";
 import { type BuildState, problemsOf } from "./build.tsx";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Problem } from "./problem.tsx";
@@ -229,7 +230,7 @@ function Row(props: {
       className={isActive ? "problem-row active" : "problem-row"}
     >
       <code>{code}</code>
-      <small title={place?.path}>
+      <small title={place ? shownName(place.path) : undefined}>
         {place ? `${fileName(place.path)}:${place.line + 1}` : "no place"}
       </small>
       <span className="problem-text">{message.slice(0, MOST_IN_ROW)}</span>

@@ -199,6 +199,19 @@ test("a search by name opens a file, and Back returns", async () => {
   await expect.poll(cursorLine).toBe("line_3 = 3");
 });
 
+test("a search by name shows a name that isn't UTF-8 with escapes", async () => {
+  const { host, search: asked } = await search("xe9");
+  tell(host, asked, { results: [file("d\udcff/bad-\udce9.py")] });
+  await expect
+    .poll(optionLabels)
+    .toEqual(["bad-\\xE9.py, shared, d\\xFF/bad-\\xE9.py"]);
+  expect(options.element().textContent).toBe(
+    "bad-\\xE9.pyshared" + "d\\xFF/bad-\\xE9.py",
+  );
+  await press("{Enter}");
+  await expect.element(shownTab).toHaveAccessibleName(/^bad-\\xE9\.py/);
+});
+
 test("a search by name leaves the place in an open file that it goes to", async () => {
   const host = await showFiles(disk(), inTwo);
   await row("client.py").dblClick();

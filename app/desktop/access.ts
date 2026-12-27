@@ -7,6 +7,8 @@ import {
   relative,
   resolve,
 } from "node:path";
+import { nameFrom, shownName } from "../host/raw-name.ts";
+import { onDisk } from "./disk-names.ts";
 import { Failure, isMissing } from "./failure.ts";
 
 /** The folders and files the page may read, and nothing outside them. */
@@ -35,21 +37,21 @@ export class Access {
     }
     throw new Failure({
       category: "validation",
-      message: `${path} is outside the workspace's repositories and their libraries, so the app doesn't open it. Add the repository that holds it.`,
+      message: `${shownName(path)} is outside the workspace's repositories and their libraries, so the app doesn't open it. Add the repository that holds it.`,
     });
   }
 }
 
 async function canonicalPath(path: string): Promise<string> {
   try {
-    return await realpath(path);
+    return nameFrom(await realpath(onDisk(path), "buffer"));
   } catch (error) {
     if (!isMissing(error)) throw unopened(path, error);
   }
   if (await isSymbolicLink(path)) {
     throw new Failure({
       category: "not-found",
-      message: `${path} is a symbolic link to something that doesn't exist, so there is nothing to open. Put back what it leads to, or correct the symbolic link.`,
+      message: `${shownName(path)} is a symbolic link to something that doesn't exist, so there is nothing to open. Put back what it leads to, or correct the symbolic link.`,
     });
   }
   return join(await canonicalPath(dirname(path)), basename(path));
@@ -57,7 +59,7 @@ async function canonicalPath(path: string): Promise<string> {
 
 async function isSymbolicLink(path: string): Promise<boolean> {
   try {
-    return (await lstat(path)).isSymbolicLink();
+    return (await lstat(onDisk(path))).isSymbolicLink();
   } catch (error) {
     if (isMissing(error)) return false;
     throw unopened(path, error);
@@ -67,7 +69,7 @@ async function isSymbolicLink(path: string): Promise<boolean> {
 function unopened(path: string, error: unknown): Failure {
   return new Failure({
     category: "unavailable",
-    message: `${path} can't be opened: ${error}. Make every folder and symbolic link on its way one you can open, then try again.`,
+    message: `${shownName(path)} can't be opened: ${error}. Make every folder and symbolic link on its way one you can open, then try again.`,
   });
 }
 

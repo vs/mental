@@ -166,6 +166,16 @@ test("a press builds the model, and its problems come in the panel", async () =>
   await expect.element(buildShared).toHaveFocus();
 });
 
+test("a problem shows its file's name as the tree does", async () => {
+  const place = { path: "d/bad-\\xE9.py", line: 0, column: 0 };
+  await showEnded(
+    finished({ problems: [{ code: "move-race", message: LOST, place }] }),
+  );
+  await expect
+    .element(options.getByTitle("d/bad-\\\\xE9.py"))
+    .toHaveTextContent("bad-\\\\xE9.py:1");
+});
+
 describe("the strip builds", () => {
   const pressed = async (host: RecordedHost) => {
     await strip.getByRole("button", { name: /^Build model/ }).click();

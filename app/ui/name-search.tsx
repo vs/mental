@@ -10,6 +10,7 @@ import type {
   ServerStatus,
   Workspace,
 } from "../host/contract.ts";
+import { shownName } from "../host/raw-name.ts";
 import { brokenOff } from "./answers.ts";
 import { BuildActions, type KnownBuilds } from "./build.tsx";
 import { CommandButton, useCommand } from "./command-button.tsx";
@@ -392,10 +393,10 @@ function Missed(props: {
 
 function itemOf(found: NamedPlace, labels: Labels): PickerItem<NamedPlace> {
   const { place, symbol } = found;
-  const { path } = place;
+  const path = shownName(place.path);
   const line = place.line + 1;
   const repository = labels.get(place.repository);
-  const name = symbol?.name ?? fileName(path);
+  const name = symbol?.name ?? fileName(place.path);
   const container = symbol?.container;
   const kind =
     symbol && (container ? `${symbol.kind} in ${container}` : symbol.kind);

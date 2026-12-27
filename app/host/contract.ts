@@ -127,10 +127,17 @@ const serverStatus = z.strictObject({
     .nullable(),
 });
 
-/** Relative to a repository, or absolute for a file of one of its libraries. */
+/**
+ * Relative to a repository, or absolute for a file of one of its libraries. As
+ * `nameFrom` gives it: a lone surrogate stands for a byte that isn't UTF-8.
+ */
 export const filePath = z
   .string()
-  .refine((path) => !path.includes("\0"), "Expected no zero character");
+  .refine((path) => !path.includes("\0"), "Expected no zero character")
+  .refine(
+    (path) => !/[\ud800-\udc7f\udd00-\udfff]/u.test(path),
+    "Expected no lone surrogate but those that stand for a byte",
+  );
 
 const place = z.strictObject({
   /** For a library's file, the repository it was opened from. */

@@ -12,6 +12,7 @@ import {
   rename,
   rm,
   stat,
+  statfs,
   symlink,
   truncate,
   writeFile,
@@ -31,6 +32,7 @@ import { run, userEnvironment } from "../desktop/programs.ts";
 import type { Repository } from "../host/contract.ts";
 import { block } from "./support/block.ts";
 import type { Fixture } from "./support/fixture.ts";
+import { git, track } from "./support/git.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { standIn } from "./support/stand-in.ts";
@@ -70,17 +72,6 @@ function repositoryAt(path: string): Repository {
     state: "present",
     trusted: false,
   };
-}
-
-function git(cwd: string, args: string[], input: string | Buffer = ""): string {
-  const identity = ["-c", "user.name=Test", "-c", "user.email=test@localhost"];
-  return execFileSync("git", [...identity, ...args], {
-    cwd,
-    input,
-    encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-    timeout: 30_000,
-  });
 }
 
 const list = (path = folder) => listFiles(repositoryAt(path));
@@ -184,7 +175,7 @@ test("a submodule can hold more files than a call takes arguments", async () => 
   await put("part/.git/HEAD");
   trackSubmodule("part");
   const files = Array.from({ length: 150_000 }, (_, number) => ({
-    name: `${number}`,
+    name: Buffer.from(`${number}`),
     isDirectory: () => false,
   }));
   vi.mocked(readdir).mockResolvedValueOnce(files as never);
@@ -293,18 +284,188 @@ test.each([true, false])(
   },
 );
 
-test("a tracked name that isn't UTF-8 doesn't disturb the others", async () => {
+const bytes = (name: string) => Buffer.from(name, "latin1");
+const RAW = "bad-\udce9.py";
+const NOT_HELD = "bad-\\xE9.py isn't on the disk";
+
+type Volume = readonly [platform: string, type: number, code: string];
+
+/** Answers for every name that isn't UTF-8 as a disk without it does. */
+function onVolume(...[platform, type, code]: Volume): void {
+  vi.spyOn(process, "platform", "get").mockReturnValue(platform as "darwin");
+  vi.mocked(statfs).mockImplementation((async (path: string) => ({
+    type: path === "/" ? 26 : type,
+  })) as never);
+  const answers = (onDisk: (...given: never[]) => unknown) =>
+    (async (...given: never[]) => {
+      if (Buffer.isBuffer(given[0])) throw systemError(code);
+      return onDisk(...given);
+    }) as never;
+  vi.mocked(lstat).mockImplementation(answers(fs.lstatSync));
+  vi.mocked(realpath).mockImplementation(answers(fs.realpathSync));
+  onTestFinished(() => {
+    for (const each of [statfs, lstat, realpath]) vi.mocked(each).mockReset();
+  });
+}
+
+test.each<[string, Volume, boolean]>([
+  ["a Mac's own disk", ["darwin", 26, "ENOENT"], true],
+  [
+    "another disk of a Mac, where it was deleted",
+    ["darwin", 25, "ENOENT"],
+    false,
+  ],
+  ["a disk of Linux, where it was deleted", ["linux", 26, "ENOENT"], false],
+  ["a memory card of a Mac", ["darwin", 24, "EINVAL"], true],
+  ["a disk for UTF-8 only", ["linux", 26, "EILSEQ"], true],
+  ["a path too long", ["darwin", 26, "ENAMETOOLONG"], false],
+])(
+  "a tracked name that isn't UTF-8 is listed if it can't be there: %s",
+  async (_, volume, isListed) => {
+    git(folder, ["init", "-q"]);
+    await put("a.py");
+    track(folder, bytes("bad-\xe9.py"));
+    track(folder, bytes("d\xe9/in.py"));
+    track(folder, bytes("gone/bad-\xe9.py"));
+    track(folder, bytes("gone/a.py"));
+    onVolume(...volume);
+    const raw = [RAW, "d\udce9/in.py", `gone/${RAW}`];
+    expect(await list()).toEqual(["a.py", ...(isListed ? raw : [])]);
+
+    const { ask, repository } = await opened(folder);
+    expect(await ask("files.read", { repository, path: RAW })).toEqual(
+      isListed
+        ? {
+            ok: false,
+            error: {
+              category: "unavailable",
+              message: expect.stringContaining(NOT_HELD),
+            },
+          }
+        : { ok: true, value: { kind: "deleted" } },
+    );
+  },
+);
+
+test("an error in looking for a name that isn't UTF-8 isn't taken for none", async () => {
   git(folder, ["init", "-q"]);
-  await put("a.py");
-  const blob = git(folder, ["hash-object", "-w", "a.py"]).trim();
-  const entry = Buffer.concat([
-    Buffer.from(`100644 ${blob}\tbad-`),
-    Buffer.from([0xff]),
-    Buffer.from(".py\n"),
-  ]);
-  git(folder, ["update-index", "--index-info"], entry);
-  expect(await list()).toEqual(["a.py"]);
+  track(folder, bytes("bad-\xe9.py"));
+  onVolume("darwin", 26, "EIO");
+  await expect(list()).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining(`${folder}/bad-\\xE9.py can't be read`),
+  });
+  const { ask, repository } = await opened(folder);
+  expect(await ask("files.read", { repository, path: RAW })).toMatchObject({
+    error: {
+      message: expect.stringContaining(
+        `${folder}/bad-\\xE9.py can't be opened`,
+      ),
+    },
+  });
 });
+
+test("no server is asked about a file whose name isn't UTF-8", async () => {
+  const { ask, repository } = await opened(folder);
+  const place = { repository, path: RAW, line: 0, column: 0 };
+  expect(await ask("navigation.hover", place)).toEqual({
+    ok: false,
+    error: {
+      category: "validation",
+      message:
+        "The name of bad-\\xE9.py isn't UTF-8, so no language server can be asked about the file. Rename it to find declarations and usages from it.",
+    },
+  });
+});
+
+test("a tracked name that isn't UTF-8 isn't listed behind a link", async () => {
+  git(folder, ["init", "-q"]);
+  track(folder, bytes("link/bad-\xe9.py"));
+  await symlink(fixture.shared, join(folder, "link"));
+  onVolume("darwin", 26, "ENOENT");
+  expect(await list()).toEqual(["link"]);
+});
+
+const readBuffers = () =>
+  readdir(folder, { withFileTypes: true, encoding: "buffer" });
+
+const entry = (name: string, isDirectory = false) => ({
+  name: bytes(name),
+  isDirectory: () => isDirectory,
+});
+
+test("outside Git, names that aren't UTF-8 are listed", async () => {
+  vi.mocked(readdir)
+    .mockResolvedValueOnce([
+      entry("bad-\xe9.py"),
+      entry("d\xe9", true),
+    ] as never)
+    .mockResolvedValueOnce([entry("\xff")] as never);
+  expect(await list()).toEqual([RAW, "d\udce9/\udcff"]);
+  expect(vi.mocked(readdir).mock.lastCall?.[0]).toEqual(
+    Buffer.concat([Buffer.from(`${folder}/`), bytes("d\xe9")]),
+  );
+});
+
+test("a repository in a folder whose name isn't UTF-8 is walked", async () => {
+  git(folder, ["init", "-q"]);
+  track(folder, bytes("d\xe9"));
+  const itself = await lstat(folder);
+  vi.mocked(lstat).mockImplementation((async (path: string) =>
+    Buffer.isBuffer(path) ? itself : fs.lstatSync(path)) as never);
+  onTestFinished(() => void vi.mocked(lstat).mockReset());
+  vi.mocked(readdir).mockResolvedValueOnce([
+    entry("a.py"),
+    entry(".git", true),
+  ] as never);
+  expect(await list()).toEqual(["d\udce9/a.py"]);
+});
+
+test("a link to a name that isn't UTF-8 leads to that name", async () => {
+  await put("link.py");
+  const access = new Access();
+  access.allow(folder);
+  vi.mocked(realpath).mockResolvedValueOnce(
+    Buffer.concat([Buffer.from(`${folder}/`), bytes("bad-\xe9.py")]) as never,
+  );
+  expect(await access.check(join(folder, "link.py"))).toBe(join(folder, RAW));
+});
+
+test.runIf(process.platform === "linux")(
+  "a file whose name isn't UTF-8 is read, not one with a name like it",
+  async () => {
+    const { ask, repository } = await opened(folder);
+    const read = (path: string) => ask("files.read", { repository, path });
+    const at = (name: string) =>
+      Buffer.concat([Buffer.from(`${folder}/`), bytes(name)]);
+    await mkdir(at("d\xe9"));
+    await put("bad-\ufffd.py", "d\ufffd/in.py");
+    await writeFile(at("bad-\xe9.py"), "the raw one\n");
+    await writeFile(at("d\xe9/in.py"), "in the raw one\n");
+    await symlink(bytes("bad-\xe9.py"), join(folder, "link.py"));
+    git(folder, ["init", "-q"]);
+    const all = [
+      "bad-\udce9.py",
+      "bad-\ufffd.py",
+      "d\udce9/in.py",
+      "d\ufffd/in.py",
+      "link.py",
+    ];
+    expect(await list()).toEqual(all);
+    await rm(join(folder, ".git"), { recursive: true });
+    expect(await list()).toEqual(all);
+    for (const [path, text] of [
+      [RAW, "the raw one\n"],
+      ["link.py", "the raw one\n"],
+      ["d\udce9/in.py", "in the raw one\n"],
+      ["bad-\ufffd.py", "bad-\ufffd.py\n"],
+    ] as const) {
+      expect(await read(path)).toMatchObject({ value: { kind: "text", text } });
+    }
+    await rm(at("bad-\xe9.py"));
+    expect(await read(RAW)).toEqual({ ok: true, value: { kind: "deleted" } });
+  },
+);
 
 const fileName = fc
   .string({ unit: "grapheme", minLength: 1, maxLength: 20 })
@@ -449,7 +610,7 @@ test("the limit is one for all repositories in a list", async () => {
 
 test("the limit also ends a walk", async () => {
   await put("part/a.py");
-  const found = await readdir(folder, { withFileTypes: true });
+  const found = await readBuffers();
   await withGit("echo 'fatal: not a git repository (or any parent)' >&2");
   vi.mocked(readdir).mockImplementationOnce((async () => {
     await pause(350);
@@ -467,7 +628,7 @@ test("a list goes no further once what asked for it has ended", async () => {
   const request = new AbortController();
   vi.mocked(readdir).mockImplementationOnce((async () => {
     request.abort(new Error("It has ended."));
-    return readdir(folder, { withFileTypes: true });
+    return readBuffers();
   }) as never);
   await expect(
     listFiles(repositoryAt(folder), LIST_LIMIT_MS, request.signal),
@@ -538,7 +699,7 @@ test.each([true, false])(
 
 test("a folder deleted while the files are walked holds nothing", async () => {
   await put("a.py", "gone/b.py");
-  const found = await readdir(folder, { withFileTypes: true });
+  const found = await readBuffers();
   vi.mocked(readdir).mockResolvedValueOnce(found as never);
   await rm(join(folder, "gone"), { recursive: true });
   expect(await list()).toEqual(["a.py"]);
@@ -1035,6 +1196,9 @@ test("a request reaches the files of its own repository only", async () => {
     "leaves/pyproject.toml",
     join(fixture.shared, "pyproject.toml"),
     "a.py\0",
+    "a\ud800.py",
+    "a\udc7f.py",
+    "a\udd00.py",
     "",
   ]) {
     expect(await read(path)).toMatchObject({

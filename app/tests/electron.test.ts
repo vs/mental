@@ -15,6 +15,7 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { toolPath } from "../desktop/tools.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
+import { git, trackAndWrite } from "./support/git.ts";
 import {
   endApp,
   endStuckApp,
@@ -202,6 +203,30 @@ test("the page lists and reads files and hears of changes through the bridge", a
     .locator(".cm-scroller")
     .evaluate((scroller) => getComputedStyle(scroller).display);
   expect(layout, "the page's policy allows the source's styles").toBe("flex");
+});
+
+test("a name that isn't UTF-8 passes the bridge unchanged", async () => {
+  const { fixture, dataFolder, store, id } = await openServices();
+  git(fixture.shared, ["init", "-q"]);
+  const name = Buffer.from("bad-\xe9.py", "latin1");
+  const isHeld = await trackAndWrite(fixture.shared, name, "its text\n");
+  const { id: repository } = await store.add(id, fixture.shared);
+
+  const page = await (await launchApp(dataFolder)).firstWindow();
+  const passed = await page.evaluate(async (repository) => {
+    const listed = await window.host.request("files.list", { repository });
+    const [path = ""] = listed.ok ? listed.value : [];
+    const read = await window.host.request("files.read", { repository, path });
+    return { isRaw: path === "bad-\udce9.py", read };
+  }, repository);
+  expect(passed).toMatchObject({
+    isRaw: true,
+    read: isHeld
+      ? { ok: true, value: { text: "its text\n" } }
+      : {
+          error: { message: expect.stringMatching(/^bad-\\xE9\.py isn't on/) },
+        },
+  });
 });
 
 /** An app that shows the files of the only added repository. */

@@ -9,6 +9,7 @@ import { access, constants } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Readable } from "node:stream";
+import { nameFrom } from "../host/raw-name.ts";
 import { errorCode, Failure, isMissing } from "./failure.ts";
 import { type Limit, startLimit } from "./limit.ts";
 
@@ -104,7 +105,7 @@ export async function run(
       message: `${program} was ended by ${signal} in ${options.cwd}. Try again; if it ends again, run it there in a terminal to see why.`,
     });
   }
-  return { code, stdout: stdout(), stderr: stderr() };
+  return { code, stdout: nameFrom(stdout()), stderr: stderr().toString() };
 }
 
 /** Ends a program at the signal, and its output if that stays open. */
@@ -232,13 +233,13 @@ async function requireFolder(path: string, program: string): Promise<void> {
 function collect(
   stream: Readable,
   count: (chunk: Buffer) => void,
-): () => string {
+): () => Buffer {
   const chunks: Buffer[] = [];
   stream.on("data", (chunk: Buffer) => {
     chunks.push(chunk);
     count(chunk);
   });
-  return () => Buffer.concat(chunks).toString();
+  return () => Buffer.concat(chunks);
 }
 
 function endGroup(pid: number): void {

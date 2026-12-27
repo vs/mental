@@ -1,5 +1,6 @@
 import * as fc from "fast-check";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { shownName } from "../host/raw-name.ts";
 import {
   type Row,
   rowAfterKey,
@@ -7,6 +8,9 @@ import {
   toggled,
   treeRows,
 } from "../ui/state/tree.ts";
+import { git, trackAndWrite } from "./support/git.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
+import { makeWork } from "./support/work-folder.ts";
 
 const paths = [
   "README.md",
@@ -159,4 +163,61 @@ test("a section isn't joined with the one folder in it", () => {
     "C",
     "A",
   ]);
+});
+
+test("a typed letter finds a row by the text shown for its name", () => {
+  const rows = treeRows(["a", "\udce9"], none);
+  expect(rowAfterKey(rows, 0, "\\")).toBe(1);
+});
+
+test("F22 lists every name", { timeout: REAL_SYSTEM_MS }, async () => {
+  const { folder, put, opened } = await makeWork();
+  git(folder, ["init", "-q"]);
+  await put("a.py", "bad-\\xE9.py");
+  const raw = Buffer.from("bad-\xe9.py", "latin1");
+  const isHeld = await trackAndWrite(folder, raw, "its text\n");
+  const { ask, workspace, repository, sent } = await opened(folder);
+  const listed = await ask("files.list", { repository });
+  expect(listed).toEqual({
+    ok: true,
+    value: ["a.py", "bad-\\xE9.py", "bad-\udce9.py"],
+  });
+  const { value: paths } = listed as { value: string[] };
+  const shown = ["a.py", "bad-\\\\xE9.py", "bad-\\xE9.py"];
+  expect(paths.map(shownName)).toEqual(shown);
+
+  const search = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001";
+  await ask("names.search", {
+    search,
+    workspace,
+    query: "\\xe9",
+    what: "files",
+  });
+  await vi.waitFor(() => {
+    const found = sent.findLast(({ event }) => event === "names.found");
+    expect(found?.payload).toMatchObject({
+      waiting: [],
+      results: [
+        { place: { path: "bad-\udce9.py" } },
+        { place: { path: "bad-\\xE9.py" } },
+      ],
+    });
+  }, SYSTEM_WAIT);
+
+  const path = "bad-\udce9.py";
+  expect(await ask("files.read", { repository, path })).toEqual(
+    isHeld
+      ? {
+          ok: true,
+          value: { kind: "text", text: "its text\n", highlight: true },
+        }
+      : {
+          ok: false,
+          error: {
+            category: "unavailable",
+            message:
+              "bad-\\xE9.py isn't on the disk, which can't hold a name that isn't UTF-8. To read it here, rename it in Git on a system that can hold it, such as Linux.",
+          },
+        },
+  );
 });

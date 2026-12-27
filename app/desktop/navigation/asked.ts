@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Place } from "../../host/contract.ts";
+import { shownName } from "../../host/raw-name.ts";
 import { Failure } from "../failure.ts";
 import { answerWithin, diskIsSlow } from "../limit.ts";
 import { readableFile } from "../readable.ts";
@@ -51,6 +52,7 @@ export async function converseAbout<T>(
   prepare: (asked: Asked) => Promise<Talk<T>>,
   by = place.repository,
 ): Promise<T> {
+  requireAskable(place.path);
   const position = { line: place.line, character: place.column };
   const { answer } = await answerWithin(diskMs, diskIsSlow, async (signal) => {
     const found = await store.withRepository(place.repository, (each) => each);
@@ -73,6 +75,14 @@ export async function converseAbout<T>(
     });
   });
   return answer;
+}
+
+function requireAskable(path: string): void {
+  if (path.isWellFormed()) return;
+  throw new Failure({
+    category: "validation",
+    message: `The name of ${shownName(path)} isn't UTF-8, so no language server can be asked about the file. Rename it to find declarations and usages from it.`,
+  });
 }
 
 export function requireInText(

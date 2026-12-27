@@ -215,6 +215,17 @@ test("marks how each usage was matched if a file has several ways", async () => 
   expect(optionLabels().at(-1)).toMatch(/, matched by name$/);
 });
 
+test("shows a file's name as the tree does", async () => {
+  const host = await search();
+  tellFound(host, usage(1, { path: "d/bad-\\xE9.py" }));
+  await expect
+    .poll(optionLabels)
+    .toEqual(["x = 🎉 Client(1), bad-\\\\xE9.py line 1, shared"]);
+  await expect
+    .element(list.getByTitle("d/bad-\\\\xE9.py"))
+    .toHaveTextContent("d/bad-\\\\xE9.py");
+});
+
 test("names repositories of one name by their folders", async () => {
   const host = await search({
     ...asking({ searching: [shared.id, other.id, copying.id] }),

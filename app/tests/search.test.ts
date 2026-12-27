@@ -60,6 +60,12 @@ describe("ranks files", () => {
     expect(pathsFor("😀", ...paths)).toEqual(["𝒳😀.py"]);
   });
 
+  test("by the text shown for a name that isn't UTF-8", () => {
+    const paths = ["bad-\udce9.py", "bad-\\xE9.py", "bad-e9.py"];
+    expect(pathsFor("\\xe9", ...paths)).toEqual(paths.slice(0, 2));
+    expect(pathsFor("\\\\xe9", ...paths)).toEqual(["bad-\\xE9.py"]);
+  });
+
   test("all of them for no letters, the shortest path first", () => {
     expect(pathsFor(" ", "src/b.py", "a.py")).toEqual(["a.py", "src/b.py"]);
   });

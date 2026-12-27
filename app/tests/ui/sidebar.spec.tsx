@@ -23,6 +23,7 @@ import {
   tools,
 } from "../support/recorded-host.ts";
 import { show } from "../support/show.ts";
+import { panel, row, showFiles, shownTab } from "../support/shown-files.tsx";
 import { switchable, workspaceList } from "../support/workspace-list.ts";
 import "../../ui/theme.css";
 
@@ -340,4 +341,46 @@ test("repositories of the same name are called by their paths", async () => {
   const [box, inside] = [shown, text].map((e) => e.getBoundingClientRect());
   expect(inside?.width).toBeGreaterThan(box?.width as number);
   expect(inside?.right).toBeCloseTo(box?.right as number, 0);
+});
+
+test("a name that isn't UTF-8 is shown with escapes, and taken for no other", async () => {
+  const names = ["bad-\udce9.py", "bad-\\xE9.py", "d\udce9/a.py", "e/a.py"];
+  const host = await showFiles(
+    Object.fromEntries(names.map((name, index) => [name, `text ${index}`])),
+  );
+  const rows = page.getByRole("treeitem");
+  const shown = ["d\\xE9", "e", "bad-\\\\xE9.py", "bad-\\xE9.py"];
+  await expect
+    .poll(() => rows.elements().map((each) => each.textContent))
+    .toEqual(shown);
+  expect(rows.elements().map((each) => each.getAttribute("title"))).toEqual(
+    shown,
+  );
+
+  await row("bad-\\xE9.py").click();
+  await expect.element(shownTab).toHaveAccessibleName("bad-\\xE9.py");
+  await expect
+    .element(shownTab)
+    .toHaveAttribute("title", `${shared.path}/bad-\\xE9.py`);
+  await expect
+    .element(page.getByRole("textbox", { name: "Source of bad-\\xE9.py" }))
+    .toHaveTextContent("text 0");
+  await expect.element(panel).toMatchTextContent(/^shared \/ bad-\\xE9\.py/);
+  expect(host.asked).toContainEqual([
+    "files.read",
+    { repository: shared.id, path: "bad-\udce9.py" },
+  ]);
+
+  await row("d\\xE9").click();
+  await row("e").click();
+  await row("a.py").first().dblClick();
+  await row("a.py").last().dblClick();
+  await expect
+    .element(page.getByRole("tab", { name: /a\.py.*d\\xE9/ }))
+    .toBeVisible();
+
+  await userEvent.keyboard("{Home}d");
+  await expect
+    .element(page.getByRole("tree"))
+    .toHaveAttribute("aria-activedescendant", rows.first().element().id);
 });

@@ -1,10 +1,11 @@
 import type { NamedPlace, Place } from "../../host/contract.ts";
+import { shownName } from "../../host/raw-name.ts";
 
 export type FileName = Pick<Place, "repository" | "path">;
 export type NamedSymbol = NamedPlace & { symbol: object };
 
 /**
- * The files whose path has the letters of the query in this order, whatever
+ * The files whose path as shown has the letters of the query in this order, whatever
  * their case. Those with all of them in the file's name are first, then the
  * shorter path, then by path.
  */
@@ -13,7 +14,7 @@ export function rankFiles<T extends FileName>(query: string, files: T[]): T[] {
   const byName: T[] = [];
   const byFolder: T[] = [];
   for (const file of files) {
-    const path = folded(file.path);
+    const path = folded(shownName(file.path));
     if (hasLetters(path, letters, path.lastIndexOf("/") + 1)) byName.push(file);
     else if (hasLetters(path, letters, 0)) byFolder.push(file);
   }

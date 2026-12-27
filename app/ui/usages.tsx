@@ -16,6 +16,7 @@ import type {
   Usage,
   Workspace,
 } from "../host/contract.ts";
+import { shownName } from "../host/raw-name.ts";
 import { brokenOff } from "./answers.ts";
 import { Problem, RepositoryProblems } from "./problem.tsx";
 import { type PlacedRow, RowList, reachRow } from "./row-list.tsx";
@@ -346,7 +347,7 @@ function Heading(props: {
   }
   return (
     <>
-      <span title={row.path}>{row.path}</span>
+      <span title={shownName(row.path)}>{shownName(row.path)}</span>
       <Mark match={row.match} />
     </>
   );

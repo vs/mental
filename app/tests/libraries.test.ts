@@ -820,6 +820,20 @@ test("a folder that contains the repository isn't its library", async () => {
   expect(await read(secret)).toMatchObject({ ok: false });
 });
 
+test("a library's file isn't read for one whose name isn't UTF-8", async () => {
+  const lib = join(fixture.root, "python/lib/python3.13");
+  await put(join(lib, "bad-\ufffd.py"), "");
+  const { read } = await opened(folder);
+  expect(await read(join(lib, "bad-\ufffd.py"))).toMatchObject({ ok: true });
+  expect(await read(join(lib, "bad-\udce9.py"))).toMatchObject({
+    ok: false,
+    error: {
+      category: "validation",
+      message: `The name of ${lib}/bad-\\xE9.py isn't UTF-8, and the app opens such a file only in an added repository. Add the repository that holds it.`,
+    },
+  });
+});
+
 test("a folder named os.py doesn't make a standard library", async () => {
   const os = join(fixture.root, "python/lib/python3.13/os.py");
   await rm(os);

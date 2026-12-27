@@ -1,4 +1,5 @@
 import type { Repository } from "../../host/contract.ts";
+import { shownName } from "../../host/raw-name.ts";
 
 export interface OpenFile {
   repository: string;
@@ -72,8 +73,9 @@ export function keepTabs(
     .reduce((left, { id }) => closeTab(left, id), state);
 }
 
+/** The last part of a path, as the page shows it. */
 export function fileName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
+  return shownName(path.slice(path.lastIndexOf("/") + 1));
 }
 
 /** The style of .tab-detail makes room for as many of the widest characters. */

@@ -1,3 +1,5 @@
+import { shownName } from "../../host/raw-name.ts";
+
 export interface Row {
   kind: "folder" | "file";
   path: string;
@@ -201,7 +203,7 @@ function rowStarting(
   letter: string,
 ): number | undefined {
   const starts = ({ name }: Row) =>
-    name.toLowerCase().startsWith(letter.toLowerCase());
+    shownName(name).toLowerCase().startsWith(letter.toLowerCase());
   const next = rows.findIndex((row, index) => index > from && starts(row));
   const found = next === -1 ? rows.findIndex(starts) : next;
   return found === -1 ? undefined : found;

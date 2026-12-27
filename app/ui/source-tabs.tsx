@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, TextSearch } from "lucide-react";
 import { type Ref, type RefObject, useRef } from "react";
 import type { Place, Repository } from "../host/contract.ts";
+import { shownName } from "../host/raw-name.ts";
 import { Choices } from "./choices.tsx";
 import { CommandButton, TextCommandButton } from "./command-button.tsx";
 import type { Jumps } from "./jumps.ts";
@@ -58,7 +59,9 @@ function lookOf(
       ...(inLibrary ? ["read-only library code"] : []),
       ...(deleted ? ["deleted"] : []),
     ],
-    title: inLibrary ? path : `${repositoryOf(tab, repositories).path}/${path}`,
+    title: shownName(
+      inLibrary ? path : `${repositoryOf(tab, repositories).path}/${path}`,
+    ),
     lasting,
     deleted,
   };
@@ -87,7 +90,7 @@ function placeOf(file: OpenFile, repositories: Repository[]): string {
   const place = isLibraryFile({ path })
     ? `${repository.name} ${path}`
     : `${repository.name}/${path}`;
-  return place.slice(0, -fileName(path).length - 1);
+  return shownName(place.slice(0, place.lastIndexOf("/")));
 }
 
 /** The path inside the repository; of a file outside it, the whole path. */
@@ -262,7 +265,7 @@ function Outcome(props: {
 
 function trailOf(tab: Tab, repositories: Repository[]): string[] {
   const repository = repositoryOf(tab, repositories);
-  const path = pathFrom(repository, tab);
+  const path = shownName(pathFrom(repository, tab));
   return isLibraryFile({ path })
     ? path.slice(1).split("/")
     : [repository.name, ...path.split("/")];

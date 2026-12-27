@@ -1,6 +1,8 @@
 import { isUtf8 } from "node:buffer";
 import { constants, type FileHandle, open } from "node:fs/promises";
 import type { FileContent } from "../../host/contract.ts";
+import { shownName } from "../../host/raw-name.ts";
+import { onDisk } from "../disk-names.ts";
 import { Failure, isMissing } from "../failure.ts";
 
 const LARGEST_HIGHLIGHTED_BYTES = 2_000_000;
@@ -16,7 +18,7 @@ export async function readSource(path: string): Promise<FileContent> {
   if (read.kind === "not-a-file") {
     throw new Failure({
       category: "validation",
-      message: `${path} isn't a file, so it has no text to show. Open a file.`,
+      message: `${shownName(path)} isn't a file, so it has no text to show. Open a file.`,
     });
   }
   if (read.kind !== "bytes") return read;
@@ -36,13 +38,13 @@ export async function readBytes(
   let file: FileHandle | undefined;
   try {
     // Without O_NONBLOCK, opening a pipe waits until something writes to it.
-    file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    file = await open(onDisk(path), constants.O_RDONLY | constants.O_NONBLOCK);
     return await bytesOf(file, largest);
   } catch (error) {
     if (isMissing(error)) return { kind: "deleted" };
     throw new Failure({
       category: "unavailable",
-      message: `${path} can't be read: ${error}. Make it a file you can read, then open it again.`,
+      message: `${shownName(path)} can't be read: ${error}. Make it a file you can read, then open it again.`,
     });
   } finally {
     await file?.close();
