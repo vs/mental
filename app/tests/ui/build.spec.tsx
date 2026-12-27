@@ -1,5 +1,6 @@
+import { flushSync } from "react-dom";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { type Locator, page, userEvent } from "vitest/browser";
 import type {
   Build,
   BuildEnd,
@@ -376,12 +377,23 @@ describe("a build that runs", () => {
 const clickAgain = (element: Element) =>
   element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
 
-/** Stops the page's clock, which a test moves on with what it returns. */
+/**
+ * Stops the page's clock, which a test moves on with what it returns. The page
+ * shows then what that changed.
+ */
 function stoppedClock() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   onTestFinished(() => void vi.useRealTimers());
-  return (milliseconds: number) => vi.advanceTimersByTime(milliseconds);
+  return (milliseconds: number) =>
+    flushSync(() => vi.advanceTimersByTime(milliseconds));
 }
+
+/** Waits for the page, and leaves a stopped clock where it is. */
+const awaiting = (locator: Locator) => expect.element(locator, { interval: 0 });
+
+/** Tells of a build, and leaves nothing for the page to do later. */
+const hear = (...told: Parameters<typeof tell>) =>
+  flushSync(() => tell(...told));
 
 const PLACES = [
   ["in the strip", strip.getByRole("button", { name: "Build model: shared" })],
@@ -404,18 +416,18 @@ describe.each(PLACES)("%s", (_, place) => {
       await press("{Enter}");
       expect(started(host)).toHaveLength(1);
       await pressAgain(pressed);
-      tell(host, null);
-      await expect.element(timer).toBeVisible();
+      hear(host, null);
+      await awaiting(timer).toBeVisible();
       await pressAgain(pressed);
       pass(999);
       await pressAgain(pressed);
       expect(cancels(host)).toEqual([]);
       expect(started(host)).toHaveLength(1);
-      await expect.element(starting).toHaveLength(2);
+      await awaiting(starting).toHaveLength(2);
       expect(document.activeElement).toBe(pressed);
 
       pass(1);
-      await expect.element(cancelShared).toHaveLength(2);
+      expect(cancelShared.elements()).toHaveLength(2);
       expect(document.activeElement).toBe(pressed);
       await press("{Enter}");
       expect(cancels(host)).toHaveLength(1);
@@ -427,20 +439,28 @@ describe.each(PLACES)("%s", (_, place) => {
 describe("Cancel counts", () => {
   test("from the start of the build, whenever the page hears of it", async () => {
     const pass = stoppedClock();
-    await showFiles(disk(), listing(built(null, { ...shared, ago: 600 })));
-    await expect.element(starting).toHaveLength(2);
+    const host = await showFiles(disk(), listing());
+    hear(host, null, { ...shared, ago: 600 });
     pass(399);
-    await expect.element(starting).toHaveLength(2);
+    expect(starting.elements()).toHaveLength(2);
     pass(1);
-    await expect.element(cancelShared).toHaveLength(2);
+    expect(cancelShared.elements()).toHaveLength(2);
   });
 
   test("a second later at most if the clock was set back", async () => {
     const pass = stoppedClock();
     const host = await showFiles(disk(), listing());
-    tell(host, null, { ...shared, ago: -3_600_000 });
-    await expect.element(starting).toHaveLength(2);
-    pass(1_000);
+    hear(host, null, { ...shared, ago: -3_600_000 });
+    pass(999);
+    expect(starting.elements()).toHaveLength(2);
+    pass(1);
+    expect(cancelShared.elements()).toHaveLength(2);
+  });
+
+  test("at once for a build that has run for 25 days", async () => {
+    // A browser takes a delay below -2 ** 31 ms for one of up to 25 days.
+    const ago = 2 ** 31 + 60_000;
+    await showFiles(disk(), listing(built(null, { ...shared, ago })));
     await expect.element(cancelShared).toHaveLength(2);
   });
 
@@ -452,24 +472,22 @@ describe("Cancel counts", () => {
         page: "main",
         id: `build.cancel:${shared.id}`,
       });
-    tell(host, null);
-    await expect.element(starting).toBeVisible();
+    hear(host, null);
+    await awaiting(starting).toBeVisible();
     pass(700);
-    tell(host, null, { ...jobs, ago: 0 });
-    await expect.element(button("Building the model of jobs")).toBeVisible();
+    hear(host, null, { ...jobs, ago: 0 });
     cancel();
     expect(cancels(host)).toEqual([]);
     pass(300);
-    await expect.element(cancelShared).toBeVisible();
-    await expect.element(button("Building the model of jobs")).toBeVisible();
-    tell(host, finished());
-    await expect.element(buildShared).toBeVisible();
-    tell(host, null);
-    await expect.element(starting).toBeVisible();
+    expect(cancelShared.elements()).toHaveLength(1);
+    expect(button("Building the model of jobs").elements()).toHaveLength(1);
+    hear(host, finished());
+    hear(host, null);
+    await awaiting(starting).toBeVisible();
     cancel();
     expect(cancels(host)).toEqual([]);
     pass(1_000);
-    await expect.element(cancelShared).toBeVisible();
+    expect(cancelShared.elements()).toHaveLength(1);
     cancel();
     expect(cancels(host)).toHaveLength(1);
   });
