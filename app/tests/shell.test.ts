@@ -878,6 +878,7 @@ const ofMain = [
   "build.cancel",
   "build.list",
   "build.start",
+  "files.gone",
   "files.list",
   "files.read",
   "navigation.declaration",

@@ -153,6 +153,8 @@ const place = z.strictObject({
   column: z.int().min(0),
 });
 
+const openFile = place.pick({ repository: true, path: true });
+
 /** Where the cursor was in a file, and how the view showed it. */
 const savedPlace = place.extend({
   /** Where the selection starts that ends at the cursor, if there is one. */
@@ -422,11 +424,18 @@ export const requests = {
    * repository or one of its libraries.
    */
   "files.read": {
-    params: z.strictObject({
-      repository: z.uuid(),
-      path: filePath,
-    }),
+    params: openFile,
     result: fileContent,
+  },
+  /**
+   * Those of the files that no longer open and don't come back by themselves.
+   * What can't be told now, as of a disk that doesn't answer, isn't gone.
+   */
+  "files.gone": {
+    params: z.strictObject({
+      files: z.array(openFile).max(MOST_SAVED_TABS + MOST_SAVED_PLACES),
+    }),
+    result: z.array(openFile),
   },
   /**
    * Where the name at a place is declared, in the language server's order, and
@@ -630,6 +639,7 @@ export type Libraries = z.infer<typeof libraries>;
 export type Link = z.infer<typeof link>;
 export type Links = z.infer<typeof links>;
 export type Place = z.infer<typeof place>;
+export type OpenFile = z.infer<typeof openFile>;
 export type SavedPlace = z.infer<typeof savedPlace>;
 export type SavedTab = z.infer<typeof savedTab>;
 export type ViewState = z.infer<typeof viewState>;

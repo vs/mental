@@ -45,6 +45,7 @@ const pages: Record<
       "workspace.addLibrary",
       "view.read",
       "view.save",
+      "files.gone",
       "files.list",
       "files.read",
       "navigation.declaration",

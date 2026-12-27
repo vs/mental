@@ -105,6 +105,7 @@ test("both hosts keep the contract", async () => {
     const located = await ask("workspace.locate", { repository });
     const [path] = await ask("files.list", { repository });
     const file = await ask("files.read", { repository, path: String(path) });
+    await ask("files.gone", { files: [{ repository, path: String(path) }] });
     expect(file.kind).toBe("text");
     const start = { path: "src/shared/client.py", line: 0, column: 6 };
     const place = { repository, ...start };

@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, TextSearch } from "lucide-react";
 import { type Ref, type RefObject, useRef } from "react";
-import type { Place, Repository } from "../host/contract.ts";
+import type { OpenFile, Place, Repository } from "../host/contract.ts";
 import { shownName } from "../host/raw-name.ts";
 import { Choices } from "./choices.tsx";
 import { CommandButton, TextCommandButton } from "./command-button.tsx";
@@ -15,7 +15,6 @@ import type { Spot } from "./state/history.ts";
 import {
   fileName,
   isLibraryFile,
-  type OpenFile,
   shortDetail,
   type Tab,
 } from "./state/tabs.ts";

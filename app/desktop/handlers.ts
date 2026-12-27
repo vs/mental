@@ -22,6 +22,7 @@ import { asFailure, Failure } from "./failure.ts";
 import { follow } from "./files/follow.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
+import { goneFiles } from "./gone-files.ts";
 import { librariesOf } from "./libraries/index.ts";
 import { answerWithin, diskIsSlow } from "./limit.ts";
 import type { Navigation } from "./navigation/asked.ts";
@@ -163,7 +164,10 @@ function fileHandlers(
   followed: Followed,
   caches: string,
   limitMs: number,
-): Pick<Handlers, "files.list" | "files.read" | "libraries.list"> {
+): Pick<
+  Handlers,
+  "files.gone" | "files.list" | "files.read" | "libraries.list"
+> {
   const repositoryWith = (repository: string) =>
     store.withRepository(repository, (each) => each);
 
@@ -186,6 +190,8 @@ function fileHandlers(
       answerWithin(limitMs, diskIsSlow, async () =>
         readFileOf(await repositoryWith(repository), path, caches),
       ),
+    "files.gone": ({ files }) =>
+      goneFiles(files, repositoryWith, caches, limitMs),
     "libraries.list": ({ repository }) =>
       answerWithin(limitMs, librariesAreSlow, async (signal) =>
         librariesOf(await repositoryWith(repository), signal),

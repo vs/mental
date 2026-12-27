@@ -1,9 +1,9 @@
 import * as fc from "fast-check";
 import { expect, test } from "vitest";
+import type { OpenFile } from "../host/contract.ts";
 import {
   closeTab,
   noTabs,
-  type OpenFile,
   openLasting,
   openTemporary,
   shortDetail,

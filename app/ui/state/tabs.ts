@@ -1,11 +1,5 @@
-import type { Repository } from "../../host/contract.ts";
+import type { OpenFile, Repository } from "../../host/contract.ts";
 import { shownName } from "../../host/raw-name.ts";
-
-export interface OpenFile {
-  repository: string;
-  /** Relative to the repository; of a library's file, absolute. */
-  path: string;
-}
 
 export interface Tab extends OpenFile {
   id: string;

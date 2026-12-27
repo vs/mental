@@ -16,6 +16,7 @@ const UNPRESSED: RequestName[] = [
   "workspace.list",
   "view.read",
   "view.save",
+  "files.gone",
   "links.list",
   "servers.keep",
   "build.list",
@@ -101,6 +102,7 @@ export const recorded: Answers = {
   "workspace.trust": () => ({ ok: true, value: { ...shared, trusted: true } }),
   "view.read": () => ({ ok: true, value: null }),
   "view.save": () => ({ ok: true, value: undefined }),
+  "files.gone": () => ({ ok: true, value: [] }),
   "files.list": () => ({
     ok: true,
     value: ["pyproject.toml", "src/shared/client.py"],

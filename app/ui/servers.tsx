@@ -16,6 +16,7 @@ import {
 } from "react";
 import type {
   Host,
+  OpenFile,
   Params,
   Place,
   Reply,
@@ -29,7 +30,6 @@ import { languageOf } from "./highlight.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Problem } from "./problem.tsx";
 import { type Refusal, useRefusal, useRefusals } from "./refusal.ts";
-import type { OpenFile } from "./state/tabs.ts";
 import { StateText } from "./state-text.tsx";
 import { LANGUAGE_NAMES } from "./wording.ts";
 
