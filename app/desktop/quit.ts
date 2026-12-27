@@ -1,5 +1,5 @@
 import type * as Electron from "electron";
-import { isWriting, pathsBeingWritten } from "./files/atomic.ts";
+import { isWriting, pathsBeingWritten, writesEnded } from "./files/atomic.ts";
 import { type Limit, startLimit } from "./limit.ts";
 import { hasPrograms } from "./programs.ts";
 
@@ -15,7 +15,10 @@ declare global {
 const CHECK_MS = 50;
 const PROGRAMS_LIMIT_MS = 5_000;
 
-/** How long a quit waits for reads, and for saves before it asks about them. */
+/**
+ * How long a quit waits for reads, counted anew after each save, and for saves
+ * before it asks about them.
+ */
 const LIMITS = { diskMs: 2_000, saveMs: 10_000 };
 
 /** Ends the app's work and programs, and settles once the programs are gone. */
@@ -92,7 +95,8 @@ async function stopWithDisk(
   void stopWork(stop).then(() => {
     isEnding = false;
   });
-  const limit = startLimit(diskMs);
+  let limit = startLimit(diskMs);
+  let ended = writesEnded();
   const saves = new StuckSaves(saveMs, askWhenStuck, (paths) =>
     endProcess(
       stop,
@@ -101,6 +105,12 @@ async function stopWithDisk(
   );
   const programs = startLimit(PROGRAMS_LIMIT_MS);
   while (isBusy() || saves.isAsking() || (isEnding && programs.left() > 0)) {
+    // The next change can wait for a save to end, and reads before it writes.
+    if (writesEnded() !== ended) {
+      ended = writesEnded();
+      limit.stop();
+      limit = startLimit(diskMs);
+    }
     if (isBusy() && limit.left() === 0 && !isWriting()) {
       endProcess(
         stop,

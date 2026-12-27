@@ -20,6 +20,7 @@ import {
   exitWithoutDisk,
   quitWithoutDisk,
 } from "../desktop/quit.ts";
+import { WorkspaceStore } from "../desktop/workspaces.ts";
 import { makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 
@@ -224,9 +225,27 @@ test("an app never ends itself while it writes a file", async () => {
   expect(isWriting()).toBe(true);
   vi.advanceTimersByTime(10_000);
   await written;
-  await vi.advanceTimersByTimeAsync(50);
-  expect(wrote).toEqual([false]);
+  await vi.advanceTimersByTimeAsync(1_900);
+  expect(wrote).toEqual([]);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(wrote[0]).toBe(false);
   expect(await readFile(path, "utf8")).toBe("new");
+});
+
+test("each save gives the disk 2 s more, however short it is", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const { app } = quittingApp();
+  resources.mockReturnValue(["FSReqPromise"]);
+  app.quit();
+  for (const text of ["one", "two"]) {
+    await vi.advanceTimersByTimeAsync(1_900);
+    await writeAtomically(join(fixture.root, "kept.json"), text);
+  }
+  await vi.advanceTimersByTimeAsync(1_900);
+  expect(kill).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
 });
 
 test("a quit asked for while a written file is closed keeps the new text", async () => {
@@ -452,6 +471,61 @@ test("a save that ends within 10 s is never asked about", async () => {
   expect(exit).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(10_000);
   expect(said).not.toHaveBeenCalled();
+});
+
+test("nothing is asked while the disk only reads after a long save", async () => {
+  const [stuck] = await stuckWrites("a.json");
+  const { ask } = askedOnQuit();
+  const { app } = quittingApp(ask);
+  resources.mockReturnValue(["FSReqPromise"]);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(9_000);
+  await stuck?.finish();
+  await vi.advanceTimersByTimeAsync(1_500);
+  resources.mockReturnValue([]);
+  await vi.advanceTimersByTimeAsync(50);
+  expect(exit).toHaveBeenCalledOnce();
+  expect(ask).not.toHaveBeenCalled();
+  expect(kill).not.toHaveBeenCalled();
+});
+
+test("a change that waits behind a stuck save is saved before the quit", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const store = new WorkspaceStore(fixture.root);
+  const [one, other] = [await store.create("A"), await store.create("B")];
+  const disk = Promise.withResolvers<void>();
+  const slow = Promise.withResolvers<void>();
+  const { promise: isReading, resolve: read } = Promise.withResolvers<void>();
+  vi.mocked(writeFile).mockImplementationOnce(async (beside, text) => {
+    vi.mocked(readFile).mockImplementationOnce(async (path, options) => {
+      read();
+      await slow.promise;
+      return readFile(path, options);
+    });
+    await disk.promise;
+    writeFileSync(beside as string, text as string);
+  });
+  const changes = [store.rename(one.id, "A2"), store.rename(other.id, "B2")];
+  await vi.waitFor(() => expect(isWriting()).toBe(true));
+  const { ask, answer } = askedOnQuit();
+  const { app } = quittingApp(ask);
+  resources.mockReturnValue(["FSReqPromise"]);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(10_050);
+  await answer("wait");
+  disk.resolve();
+  await isReading;
+  await vi.advanceTimersByTimeAsync(1_900);
+  expect(isWriting()).toBe(false);
+  slow.resolve();
+  await Promise.all(changes);
+  resources.mockReturnValue([]);
+  await vi.advanceTimersByTimeAsync(50);
+  expect(exit).toHaveBeenCalledOnce();
+  expect(kill).not.toHaveBeenCalled();
+  const { found } = await store.list();
+  expect(found.map(({ name }) => name)).toEqual(["A2", "B2"]);
 });
 
 test("a question names each stuck file, until none of them is stuck", async () => {
