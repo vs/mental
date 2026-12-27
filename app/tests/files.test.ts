@@ -30,7 +30,9 @@ import { LIST_LIMIT_MS, listFiles } from "../desktop/files/tree.ts";
 import { awaitWatches } from "../desktop/files/watch.ts";
 import { Folders } from "../desktop/folders.ts";
 import { run, userEnvironment } from "../desktop/programs.ts";
+import { changesAt, gone } from "../desktop/servers/changes.ts";
 import type { Repository } from "../host/contract.ts";
+import { changesLibraries } from "../ui/state/libraries.ts";
 import { block } from "./support/block.ts";
 import type { Fixture } from "./support/fixture.ts";
 import { git, track } from "./support/git.ts";
@@ -941,18 +943,35 @@ test("changes are gathered for 100 ms, sorted, each once", async () => {
   expect(calls[1]).toEqual(["c"]);
 });
 
-test("a change of a name that may not be UTF-8 is told of as its folder", async () => {
+test("a change of a name that may not be UTF-8 is told of with its folder", () => {
   const { calls, send } = sentByHand();
   // As Linux and a Mac's older disks name such a file.
-  for (const name of ["a/w-\ufffd.py", "b/c/w-%80.py", "b/w-%FF/in.py"]) {
-    send(name);
-  }
-  for (const name of ["100%.py", "d/%7F", "d/%e9", ".git/\ufffd"]) send(name);
+  const raw = ["a/w-\ufffd.py", "b/c/w-%80.py", "b/w-%FF/in.py"];
+  const others = ["100%.py", "d/%7F", "d/%e9"];
+  for (const name of [...raw, ...others, ".git/\ufffd"]) send(name);
   vi.advanceTimersByTime(100);
-  expect(calls).toEqual([["100%.py", "a", "b", "b/c", "d/%7F", "d/%e9"]]);
-  send("d\ufffd/in.py");
+  expect(calls).toEqual([[...raw, ...others, "a", "b", "b/c"].sort()]);
+  send("d\ufffd/w-\ufffd.py");
   vi.advanceTimersByTime(100);
-  expect(calls[1]).toEqual([""]);
+  expect(calls[1]).toEqual(["", "d\ufffd/w-\ufffd.py"]);
+});
+
+test("a changed manifest in a folder named with `%E9` changes the libraries", () => {
+  const { calls, send } = sentByHand();
+  send("crates/a%E9/Cargo.toml");
+  vi.advanceTimersByTime(100);
+  expect(calls[0]?.some(changesLibraries)).toBe(true);
+});
+
+test("a deleted file named with `%E9` is told to rust-analyzer as deleted", async () => {
+  await put("src/lib.rs");
+  const { calls, send } = sentByHand();
+  send("src/x%E9.rs");
+  vi.advanceTimersByTime(100);
+  const paths = calls[0]?.map((path) => join(folder, path)) ?? [];
+  expect(await changesAt("rust", paths)).toContainEqual(
+    gone(join(folder, "src/x%E9.rs")),
+  );
 });
 
 test("Git's own files are no change", async () => {
