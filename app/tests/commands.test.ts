@@ -41,7 +41,7 @@ const tools: Workspace = { id: "tools", name: "Tools", repositories: [] };
 const idle = {
   build: undefined,
   isBusy: false,
-  isCanceling: false,
+  isCancelable: false,
   refusal: undefined,
 };
 const place = { repository: "api", path: "api.py", line: 0, column: 0 };
@@ -295,9 +295,12 @@ test("a repository that is trusted isn't offered to be trusted again", () => {
   expect(titles).not.toContain("Trust engine");
 });
 
-test("a build is canceled only once it runs, and shown once there is one", () => {
-  const running = { path: "/code/api", id: "1", end: null };
-  const canceled = { ...running, end: { kind: "canceled" as const } };
+test("a build is canceled only once that counts, and shown once there is one", () => {
+  const canceled = {
+    path: "/code/api",
+    id: "1",
+    end: { kind: "canceled" as const },
+  };
   const buildOf = (changes: object) => {
     const { builds } = { builds: { ...idle, ...changes } };
     const { did, commands } = mainWindow({
@@ -326,13 +329,10 @@ test("a build is canceled only once it runs, and shown once there is one", () =>
     [show, true],
     ["cancel"],
   ]);
-  expect(buildOf({ build: running, isBusy: true })).toContainEqual([
+  expect(buildOf({ isBusy: true, isCancelable: true })).toContainEqual([
     cancel,
     true,
   ]);
-  expect(
-    buildOf({ build: running, isBusy: true, isCanceling: true }),
-  ).toContainEqual([cancel, false]);
 });
 
 /**

@@ -130,7 +130,7 @@ test("a build that runs has no mark, nor has its end until it is read", async ()
   const host = await show();
   tell(host, { state: "out-of-date", path });
   await expect.element(piece).toHaveTextContent("Model out of date");
-  const running = { path, startedAt: Date.now(), end: null };
+  const running = { path, startedAt: Date.now() - 1_000, end: null };
   host.tell("build.changed", running);
   await expect.element(piece).toHaveTextContent("");
   tell(host, { state: "out-of-date", path });

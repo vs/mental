@@ -31,11 +31,16 @@ import { IconButton } from "./icon-button.tsx";
 import { ModelMark, ModelPiece, useModels } from "./models.tsx";
 import { counted } from "./wording.ts";
 
+/** From the start of a build, so that a double click doesn't stop it. */
+const NO_CANCEL_MS = 1_000;
+
 /** How the newest build of a repository is, as far as the page knows. */
 export interface BuildState {
   build: Build | undefined;
   /** From the press until the build has ended. */
   isBusy: boolean;
+  /** Whether it runs, and Cancel counts already and wasn't pressed. */
+  isCancelable: boolean;
   /** Whether it is to end, by a press that was neither refused nor done yet. */
   isCanceling: boolean;
   /** Why the newest press did nothing. */
@@ -52,6 +57,7 @@ export function useBuilds(
   inFront: string | undefined,
 ) {
   const { builds, news, unlisted, list } = useToldBuilds(host);
+  const cancelable = useCancelable(builds);
   const { presses, press } = usePresses(host);
   const models = useModels(host, workspace);
   const [shown, setShown] = useState<{
@@ -64,7 +70,7 @@ export function useBuilds(
   const repository = repositories.find(({ id }) => id === shown?.id);
 
   const stateOf = ({ path }: Repository) =>
-    stateFrom(builds.get(path), presses.get(path));
+    stateFrom(builds.get(path), presses.get(path), cancelable.get(path));
   const isKnown = ({ path }: Repository) =>
     builds.has(path) || presses.has(path);
   // Otherwise it would come back, and take the focus, with its repository.
@@ -106,20 +112,25 @@ export function useBuilds(
 function stateFrom(
   build: Build | undefined,
   press: Press | undefined,
+  cancelable: Build | undefined,
 ): BuildState {
   const isRunning = build?.end === null;
   const isHeld = press?.request === "build.start" && isRunning;
+  const isCanceling = isPending(press, "build.cancel");
   return {
     build,
     isBusy: isRunning || isPending(press, "build.start"),
-    isCanceling: isPending(press, "build.cancel"),
+    isCancelable: isRunning && build === cancelable && !isCanceling,
+    isCanceling,
     refusal: isHeld ? undefined : press?.refusal,
   };
 }
 
+type BuildsByPath = ReadonlyMap<string, Build>;
+
 /** The newest build of every folder that the app knows, by the folder. */
 function useToldBuilds(host: Host) {
-  const [builds, setBuilds] = useState<ReadonlyMap<string, Build>>(new Map());
+  const [builds, setBuilds] = useState<BuildsByPath>(new Map());
   const [news, setNews] = useState<Build>();
   const [unlisted, setUnlisted] = useState<HostError>();
 
@@ -142,6 +153,28 @@ function useToldBuilds(host: Host) {
   }, [host, list]);
 
   return { builds, news, unlisted, list };
+}
+
+/** By its folder, the newest build that has run for long enough. */
+function useCancelable(builds: BuildsByPath): BuildsByPath {
+  const [cancelable, setCancelable] = useState<BuildsByPath>(new Map());
+  useEffect(() => {
+    const running = [...builds.values()].filter(({ end }) => end === null);
+    const waits = running.map((build) =>
+      setTimeout(
+        () => setCancelable((held) => new Map(held).set(build.path, build)),
+        untilCancelable(build),
+      ),
+    );
+    return () => waits.forEach(clearTimeout);
+  }, [builds]);
+  return cancelable;
+}
+
+/** The clock can have been set back since the start. */
+function untilCancelable({ startedAt }: Build): number {
+  const left = startedAt + NO_CANCEL_MS - Date.now();
+  return Math.min(Math.max(left, 0), NO_CANCEL_MS);
 }
 
 interface Press {
@@ -188,7 +221,7 @@ function usePresses(host: Host) {
 /** The one in front if it has a build, or else the one built last. */
 function firstToShow(
   repositories: Repository[],
-  builds: ReadonlyMap<string, Build>,
+  builds: BuildsByPath,
   inFront: string | undefined,
 ): Repository | undefined {
   const built = [...builds.values()]
@@ -248,8 +281,8 @@ export function RepositoryBuild(props: {
 }
 
 /**
- * One press starts and cancels, so the later click of a double click would undo
- * the first. A key's click counts none.
+ * The later click of a double click on Cancel would start a build if the first
+ * has ended the one before. A key's click counts none.
  */
 const onFirstClick = (act: () => void) => (event: MouseEvent) => {
   if (event.detail <= 1) act();
@@ -278,19 +311,16 @@ function BuildButton(props: {
       disabled={!command.isEnabled}
       onClick={onFirstClick(command.run)}
     >
-      {children(state.isBusy && !isStarting(state) ? Square : Hammer)}
+      {children(state.isCancelable || state.isCanceling ? Square : Hammer)}
     </IconButton>
   );
 }
 
-/** The build before it is still there until this one has started. */
-const isStarting = ({ build }: BuildState) => build?.end !== null;
-
 function busyLabel(state: BuildState, name: string): string {
-  if (isStarting(state)) return `Building the model of ${name}`;
+  if (state.isCancelable) return `Cancel the build of ${name}`;
   return state.isCanceling
     ? `Canceling the build of ${name}`
-    : `Cancel the build of ${name}`;
+    : `Building the model of ${name}`;
 }
 
 /** None while it is being built. */

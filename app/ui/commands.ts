@@ -71,7 +71,7 @@ interface Builds {
   stateOf(repository: Repository): {
     build: Build | undefined;
     isBusy: boolean;
-    isCanceling: boolean;
+    isCancelable: boolean;
     refusal: unknown;
   };
   start(repository: Repository): void;
@@ -220,7 +220,7 @@ function buildCommands(builds: Builds, repository: Repository): Command[] {
 
 /** Builds the model of a repository, or cancels the build that runs. */
 export function buildCommand(builds: Builds, repository: Repository): Command {
-  const { build, isBusy, isCanceling } = builds.stateOf(repository);
+  const { isBusy, isCancelable } = builds.stateOf(repository);
   const { id, name } = repository;
   if (!isBusy) {
     return {
@@ -235,8 +235,7 @@ export function buildCommand(builds: Builds, repository: Repository): Command {
     id: `build.cancel:${id}`,
     title: `Cancel the build of ${name}`,
     keys: null,
-    // The build before it is still there until this one has started.
-    isEnabled: build?.end === null && !isCanceling,
+    isEnabled: isCancelable,
     run: () => builds.cancel(repository),
   };
 }

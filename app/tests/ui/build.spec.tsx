@@ -104,6 +104,7 @@ const news = page.getByRole("status", { name: "Model builds" });
 const source = page.getByRole("textbox", { name: /^Source of/ });
 const main = page.getByRole("main");
 const buildShared = button("Build the model of shared");
+const starting = button("Building the model of shared");
 const cancelShared = button("Cancel the build of shared");
 const result = button("5 problems in shared");
 const strip = page.getByRole("region", { name: "Actions" });
@@ -314,7 +315,6 @@ describe("a build that can't start", () => {
     await buildShared.click();
     await expect.element(panel.getByText("Starting the build…")).toBeVisible();
     await expect.element(alert).not.toBeInTheDocument();
-    const starting = button("Building the model of shared");
     await expect.element(starting).toHaveLength(2);
     for (const each of starting.all()) {
       await expect.element(each).toHaveAttribute("aria-disabled", "true");
@@ -329,11 +329,11 @@ describe("a build that can't start", () => {
   });
 });
 
-/** With a build that runs, and `build.cancel` answered as a test says. */
+/** With a build that can be canceled, which a test answers. */
 async function showRunning() {
   const answered = Promise.withResolvers<Reply<void>>();
   const host = await showFiles(disk(), {
-    ...listing(built(null)),
+    ...listing(built(null, { ...shared, ago: 1_000 })),
     "build.cancel": () => answered.promise,
   });
   return { host, answer: answered.resolve };
@@ -376,19 +376,106 @@ describe("a build that runs", () => {
 const clickAgain = (element: Element) =>
   element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
 
-describe("a double click", () => {
-  test("starts a build and doesn't cancel it", async () => {
-    const host = await showFiles(disk(), listing());
-    await buildShared.last().click();
-    tell(host, null);
+/** Stops the page's clock, which a test moves on with what it returns. */
+function stoppedClock() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  return (milliseconds: number) => vi.advanceTimersByTime(milliseconds);
+}
+
+const PLACES = [
+  ["in the strip", strip.getByRole("button", { name: "Build model: shared" })],
+  ["at the repository", buildShared],
+] as const;
+const AGAIN: [string, (button: Element) => unknown][] = [
+  ["a double click", clickAgain],
+  ["two clicks", (button) => (button as HTMLElement).click()],
+  ["Enter pressed twice", () => press("{Enter}")],
+];
+
+describe.each(PLACES)("%s", (_, place) => {
+  test.each(AGAIN)(
+    "a double click starts a build and leaves it running: %s",
+    async (_, pressAgain) => {
+      const host = await showFiles(disk(), unanswered);
+      const pass = stoppedClock();
+      const pressed = place.element() as HTMLElement;
+      pressed.focus();
+      await press("{Enter}");
+      expect(started(host)).toHaveLength(1);
+      await pressAgain(pressed);
+      tell(host, null);
+      await expect.element(timer).toBeVisible();
+      await pressAgain(pressed);
+      pass(999);
+      await pressAgain(pressed);
+      expect(cancels(host)).toEqual([]);
+      expect(started(host)).toHaveLength(1);
+      await expect.element(starting).toHaveLength(2);
+      expect(document.activeElement).toBe(pressed);
+
+      pass(1);
+      await expect.element(cancelShared).toHaveLength(2);
+      expect(document.activeElement).toBe(pressed);
+      await press("{Enter}");
+      expect(cancels(host)).toHaveLength(1);
+      expect(document.activeElement).toBe(pressed);
+    },
+  );
+});
+
+describe("Cancel counts", () => {
+  test("from the start of the build, whenever the page hears of it", async () => {
+    const pass = stoppedClock();
+    await showFiles(disk(), listing(built(null, { ...shared, ago: 600 })));
+    await expect.element(starting).toHaveLength(2);
+    pass(399);
+    await expect.element(starting).toHaveLength(2);
+    pass(1);
     await expect.element(cancelShared).toHaveLength(2);
-    clickAgain(cancelShared.last().element());
-    expect(cancels(host)).toEqual([]);
-    cancelShared.last().element().focus();
-    await press("{Enter}");
-    expect(cancels(host)).toHaveLength(1);
   });
 
+  test("a second later at most if the clock was set back", async () => {
+    const pass = stoppedClock();
+    const host = await showFiles(disk(), listing());
+    tell(host, null, { ...shared, ago: -3_600_000 });
+    await expect.element(starting).toHaveLength(2);
+    pass(1_000);
+    await expect.element(cancelShared).toHaveLength(2);
+  });
+
+  test("for each build anew, from the palette and the menu too", async () => {
+    const pass = stoppedClock();
+    const host = await showFiles(disk(), holding(shared, jobs));
+    const cancel = () =>
+      host.tell("command.run", {
+        page: "main",
+        id: `build.cancel:${shared.id}`,
+      });
+    tell(host, null);
+    await expect.element(starting).toBeVisible();
+    pass(700);
+    tell(host, null, { ...jobs, ago: 0 });
+    await expect.element(button("Building the model of jobs")).toBeVisible();
+    cancel();
+    expect(cancels(host)).toEqual([]);
+    pass(300);
+    await expect.element(cancelShared).toBeVisible();
+    await expect.element(button("Building the model of jobs")).toBeVisible();
+    tell(host, finished());
+    await expect.element(buildShared).toBeVisible();
+    tell(host, null);
+    await expect.element(starting).toBeVisible();
+    cancel();
+    expect(cancels(host)).toEqual([]);
+    pass(1_000);
+    await expect.element(cancelShared).toBeVisible();
+    cancel();
+    expect(cancels(host)).toHaveLength(1);
+  });
+});
+
+describe("a double click", () => {
   test("cancels a build and doesn't start another", async () => {
     const { host, answer } = await showRunning();
     await cancelShared.last().click();
