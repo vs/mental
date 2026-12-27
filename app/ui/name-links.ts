@@ -80,6 +80,7 @@ function linksIn(view: EditorView, actions: () => NameLinkActions) {
       if (pointer.isFollowing()) pointed.moveTo(pointer.name());
       draw();
     },
+    keepHeld: pointer.hold,
     letGo() {
       pointer.letGo();
       draw();
@@ -191,6 +192,8 @@ function pointedName(
 interface Hearing {
   /** With an event that says which keys are held. */
   hold: (event: MouseEvent | KeyboardEvent) => void;
+  /** The same, but asks nothing. */
+  keepHeld: (event: MouseEvent) => void;
   letGo: () => void;
   point: (to: MouseEvent | undefined) => void;
   drop: () => void;
@@ -201,7 +204,7 @@ interface Hearing {
 function listen(
   view: EditorView,
   onOutdated: NameLinkActions["onOutdated"],
-  { hold, letGo, point, drop, askAgain }: Hearing,
+  { hold, keepHeld, letGo, point, drop, askAgain }: Hearing,
 ): () => void {
   const listening = new AbortController();
   const { signal } = listening;
@@ -221,8 +224,14 @@ function listen(
     "mouseup",
     (event) => {
       point(event);
-      // The browser's click comes first.
-      setTimeout(() => signal.aborted || hold(event));
+      const { selection } = view.state;
+      // The browser's click comes first. One that follows a name moves the
+      // cursor, which drops the answer until the pointer moves again.
+      setTimeout(() => {
+        if (signal.aborted) return;
+        if (view.state.selection === selection) hold(event);
+        else keepHeld(event);
+      });
     },
     { signal },
   );

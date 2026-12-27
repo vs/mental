@@ -221,7 +221,36 @@ test.each<[string, Answer]>([
   await expect.element(alert).not.toBeInTheDocument();
   await press(5);
   await expect.element(alert).toBeVisible();
+  await settle();
   expect(asked()).toEqual([5, 5]);
+});
+
+/** The usages show beside the name, which the pointer is still on. */
+async function showClicked() {
+  const known = await showNames({ 9: found(direct("a.py", 9)) });
+  await hold();
+  await rest(9);
+  await expectLink("line_9");
+  await press(9);
+  await expect.element(usages("line_9")).toBeVisible();
+  await settle();
+  return known;
+}
+
+test("a click doesn't ask again for its name until the pointer moves", async () => {
+  const { asked } = await showClicked();
+  expect(asked()).toEqual([9]);
+  await expectLink(undefined);
+  await rest(9, 30);
+  await expectLink("line_9");
+  expect(asked()).toEqual([9, 9]);
+});
+
+test("a change after a click asks again while the key is held", async () => {
+  const { host, asked } = await showClicked();
+  tellChanged(host, "b.py");
+  await expectLink("line_9");
+  expect(asked()).toEqual([9, 9]);
 });
 
 test("the pointer rests on a name for 100 ms before it is asked for", async () => {
