@@ -1,6 +1,6 @@
 import type * as Electron from "electron";
-import { isWriting } from "./files/atomic.ts";
-import { startLimit } from "./limit.ts";
+import { isWriting, pathsBeingWritten } from "./files/atomic.ts";
+import { type Limit, startLimit } from "./limit.ts";
 import { hasPrograms } from "./programs.ts";
 
 declare global {
@@ -13,11 +13,22 @@ declare global {
 }
 
 const CHECK_MS = 50;
-const DISK_LIMIT_MS = 2_000;
 const PROGRAMS_LIMIT_MS = 5_000;
+
+/** How long a quit waits for reads, and for saves before it asks about them. */
+const LIMITS = { diskMs: 2_000, saveMs: 10_000 };
 
 /** Ends the app's work and programs, and settles once the programs are gone. */
 type Stop = () => Promise<void>;
+
+/**
+ * Asks whether to go on waiting for the files at `paths` or to quit without
+ * their last change. Once `signal` aborts, nobody needs the answer.
+ */
+export type AskWhenStuck = (
+  paths: string[],
+  signal: AbortSignal,
+) => Promise<"wait" | "quit">;
 
 /** How the app's last words begin when it ends its own process. */
 export const ENDED_ITSELF = "Mental ended its own process";
@@ -28,13 +39,15 @@ const DISK_REQUEST = /^FSReq|^CloseReq$/;
 /**
  * Stops the app's work when it quits. A quitting process waits for each disk
  * request it made, without end if a volume never answers. So the app waits a
- * moment before it quits, and then ends its own process, but never while it
- * writes a file. It also waits a moment for its programs to end.
+ * moment before it quits, and then ends its own process. While it writes a file
+ * it does so only if the user chooses to, who is asked when that takes long. It
+ * also waits a moment for its programs to end.
  */
 export function quitWithoutDisk(
   app: Pick<Electron.App, "on" | "quit" | "releaseSingleInstanceLock">,
   stop: Stop,
-  limitMs = DISK_LIMIT_MS,
+  askWhenStuck: AskWhenStuck,
+  limits = LIMITS,
 ): void {
   app.on("quit", (_event, code) => {
     void stopWork(stop);
@@ -50,7 +63,7 @@ export function quitWithoutDisk(
     event.preventDefault();
     if (waiting) return;
     waiting = true;
-    await stopWithDisk(stop, limitMs, waitsForPrograms);
+    await stopWithDisk(stop, askWhenStuck, limits, waitsForPrograms);
     waitsForPrograms = false;
     waiting = false;
     app.quit();
@@ -61,37 +74,106 @@ export function quitWithoutDisk(
 export async function exitWithoutDisk(
   app: Pick<Electron.App, "exit">,
   stop: Stop,
-  limitMs = DISK_LIMIT_MS,
+  askWhenStuck: AskWhenStuck,
+  limits = LIMITS,
 ): Promise<void> {
-  await stopWithDisk(stop, limitMs, true);
+  await stopWithDisk(stop, askWhenStuck, limits, true);
   app.exit(1);
 }
 
 /** Returns once no disk request or program is left, or ends the process. */
 async function stopWithDisk(
   stop: Stop,
-  limitMs: number,
+  askWhenStuck: AskWhenStuck,
+  { diskMs, saveMs }: typeof LIMITS,
   waitsForPrograms: boolean,
 ): Promise<void> {
   let isEnding = waitsForPrograms && hasPrograms();
   void stopWork(stop).then(() => {
     isEnding = false;
   });
-  const limit = startLimit(limitMs);
+  const limit = startLimit(diskMs);
+  const saves = new StuckSaves(saveMs, askWhenStuck, (paths) =>
+    endProcess(
+      stop,
+      `as you chose while ${paths.join(", ")} was still being saved. It holds what was saved before.`,
+    ),
+  );
   const programs = startLimit(PROGRAMS_LIMIT_MS);
-  while (isBusy() || (isEnding && programs.left() > 0)) {
+  while (isBusy() || saves.isAsking() || (isEnding && programs.left() > 0)) {
     if (isBusy() && limit.left() === 0 && !isWriting()) {
-      // Work still going on can have started a program meanwhile.
-      void stopWork(stop);
-      console.error(
-        `${ENDED_ITSELF}, since disk requests were still open after ${limitMs / 1_000} s (${[...new Set(diskRequests())].join(", ")}). If an added folder is on a network or an external disk, check that disk.`,
+      endProcess(
+        stop,
+        `since disk requests were still open after ${diskMs / 1_000} s (${[...new Set(diskRequests())].join(", ")}). If an added folder is on a network or an external disk, check that disk.`,
       );
-      process.kill(process.pid, "SIGKILL");
     }
+    saves.check();
     await new Promise((resolve) => setTimeout(resolve, CHECK_MS));
   }
   limit.stop();
+  saves.stop();
   programs.stop();
+}
+
+/** Asks about saves that take long, again after each limit, but once at a time. */
+class StuckSaves {
+  readonly #limitMs: number;
+  readonly #ask: AskWhenStuck;
+  readonly #quit: (paths: string[]) => void;
+  #limit: Limit;
+  #question: { paths: string[]; withdrawal: AbortController } | undefined;
+
+  constructor(
+    limitMs: number,
+    ask: AskWhenStuck,
+    quit: (paths: string[]) => void,
+  ) {
+    this.#limitMs = limitMs;
+    this.#ask = ask;
+    this.#quit = quit;
+    this.#limit = startLimit(limitMs);
+  }
+
+  isAsking(): boolean {
+    return this.#question !== undefined;
+  }
+
+  /** Asks if it is time to, or takes back a question whose files are saved. */
+  check(): void {
+    const paths = pathsBeingWritten();
+    if (this.#question !== undefined) {
+      const { paths: asked, withdrawal } = this.#question;
+      if (!paths.some((path) => asked.includes(path))) withdrawal.abort();
+    } else if (paths.length > 0 && this.#limit.left() === 0) {
+      void this.#askAbout(paths);
+    }
+  }
+
+  stop(): void {
+    this.#limit.stop();
+  }
+
+  async #askAbout(paths: string[]): Promise<void> {
+    const withdrawal = new AbortController();
+    this.#question = { paths, withdrawal };
+    try {
+      const answer = await this.#ask(paths, withdrawal.signal);
+      if (answer === "quit") this.#quit(paths);
+    } catch (error) {
+      console.error(
+        `Mental couldn't ask whether to wait for the save of ${paths.join(", ")}: ${error}. It goes on waiting. If a network volume or a disk doesn't answer, connect it again or eject it.`,
+      );
+    }
+    this.#question = undefined;
+    this.#limit = startLimit(this.#limitMs);
+  }
+}
+
+function endProcess(stop: Stop, reason: string): void {
+  // Work still going on can have started a program meanwhile.
+  void stopWork(stop);
+  console.error(`${ENDED_ITSELF}, ${reason}`);
+  process.kill(process.pid, "SIGKILL");
 }
 
 /** Never fails: the app quits all the same, and only its log can say why. */

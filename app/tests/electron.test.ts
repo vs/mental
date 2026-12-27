@@ -618,6 +618,47 @@ test("an app whose disk never answers ends its own process", async () => {
   await endStuckApp(app, follow(app.process(), dataFolder), 10_000);
 });
 
+/** Makes the app's next writes wait for the pipe, as a dead disk does. */
+function holdWrites(_: typeof Electron, pipe: string) {
+  const { promises } = process.getBuiltinModule("node:fs");
+  const { writeFile } = promises;
+  promises.writeFile = async (...given) => {
+    Reflect.set(globalThis, "isWriteHeld", true);
+    await promises.readFile(pipe);
+    return writeFile(...given);
+  };
+  process.getBuiltinModule("node:module").syncBuiltinESMExports();
+}
+
+const isWriteHeld = () => Reflect.get(globalThis, "isWriteHeld");
+
+test("a windowless app whose save is stuck says so, and quits once it is done", async () => {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const dataFolder = join(fixture.root, "data");
+  const { id } = await new WorkspaceStore(dataFolder).create("Services");
+  const app = await launchApp(dataFolder);
+  const manage = await app.firstWindow();
+  const pipe = join(fixture.root, "pipe");
+  execFileSync("mkfifo", [pipe], { timeout: 10_000 });
+  await app.evaluate(holdWrites, pipe);
+  const quit = follow(app.process(), dataFolder);
+  const file = join(dataFolder, "workspaces", `${id}.json`);
+  const before = await readFile(file, "utf8");
+  await manage.getByRole("button", { name: "Rename", exact: true }).click();
+  await manage.getByLabel("Rename the workspace").fill("Clients");
+  await manage.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => app.evaluate(isWriteHeld), SYSTEM_WAIT).toBe(true);
+  const ended = endApp(app, quit);
+  await expect
+    .poll(() => quit.errors(), { timeout: 15_000 })
+    .toContain(`Still being written:\n${file}`);
+  expect(await readFile(file, "utf8")).toBe(before);
+  await writeFile(pipe, "");
+  await ended;
+  expect(await readFile(file, "utf8")).toContain('"name": "Clients"');
+});
+
 const isLoading = ({ BrowserWindow }: typeof Electron) =>
   BrowserWindow.getAllWindows().some(({ webContents }) =>
     webContents.isLoading(),

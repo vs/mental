@@ -1,7 +1,8 @@
-import { spawnSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { readdirSync, readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import {
@@ -14,9 +15,15 @@ import {
 } from "vitest";
 import { isWriting, writeAtomically } from "../desktop/files/atomic.ts";
 import { endPrograms, startLasting } from "../desktop/programs.ts";
-import { exitWithoutDisk, quitWithoutDisk } from "../desktop/quit.ts";
+import {
+  type AskWhenStuck,
+  exitWithoutDisk,
+  quitWithoutDisk,
+} from "../desktop/quit.ts";
 import { makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
+
+vi.mock("node:fs/promises", { spy: true });
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -38,8 +45,12 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+const neverAsked: AskWhenStuck = async (paths) => {
+  throw new Error(`Nobody should be asked about ${paths}.`);
+};
+
 /** An app that quits as Electron does: `will-quit` can hold it back. */
-function quittingApp() {
+function quittingApp(askWhenStuck: AskWhenStuck = neverAsked) {
   const stop = vi.fn(async () => {});
   const releaseSingleInstanceLock = vi.fn();
   const quit = vi.fn(() => {
@@ -54,6 +65,7 @@ function quittingApp() {
   quitWithoutDisk(
     app as unknown as Parameters<typeof quitWithoutDisk>[0],
     stop,
+    askWhenStuck,
   );
   return { app, stop };
 }
@@ -278,37 +290,45 @@ const quitsWhileWriting = (path: string, length: number) => `
     app.emit("will-quit", { preventDefault: () => { isHeld = true; } });
     if (!isHeld) app.emit("quit", {}, 7);
   };
-  quitWithoutDisk(app, async () => {});
+  quitWithoutDisk(app, async () => {}, async () => "wait");
   setInterval(() => {}, 1_000);
   writeAtomically(${JSON.stringify(path)}, "n".repeat(${length}));
   app.quit();`;
 
-test("a process that quits as it starts to write leaves the file whole", async () => {
+/** A file with old text that a process of its own saves again. */
+async function savedBefore() {
   vi.useRealTimers();
   const fixture = await makeFixture();
   onTestFinished(() => fixture.remove());
   const folder = join(fixture.root, "kept");
   const path = join(folder, "a.json");
   await writeAtomically(path, "old");
-  const length = 20_000_000;
-  const script = quitsWhileWriting(path, length);
-  const args = ["--input-type=module", "-e", script];
-  const { status, stderr } = spawnSync(process.execPath, args, {
+  return { folder, path, pipe: join(fixture.root, "pipe") };
+}
+
+const runScript = (script: string) =>
+  spawnSync(process.execPath, ["--input-type=module", "-e", script], {
     encoding: "utf8",
     timeout: 20_000,
   });
+
+test("a process that quits as it starts to write leaves the file whole", async () => {
+  const { folder, path } = await savedBefore();
+  const length = 20_000_000;
+  const { status, stderr } = runScript(quitsWhileWriting(path, length));
   expect({ status, stderr }).toEqual({ status: 7, stderr: "" });
   expect(readdirSync(folder)).toEqual(["a.json"]);
   expect(await readFile(path, "utf8")).toBe("n".repeat(length));
 });
 
 /** An app that couldn't start, whose box the user has read. */
-function failedApp() {
+function failedApp(askWhenStuck: AskWhenStuck = neverAsked) {
   const app = { exit: vi.fn() };
   const stop = vi.fn(async () => {});
   const ended = exitWithoutDisk(
     app as unknown as Parameters<typeof exitWithoutDisk>[0],
     stop,
+    askWhenStuck,
   );
   return { app, stop, ended };
 }
@@ -330,4 +350,215 @@ test("a failed app whose disk never answers ends its own process", async () => {
   expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
   expect(app.exit).not.toHaveBeenCalled();
   expect(said).toHaveBeenCalledBefore(kill);
+});
+
+/** Writes "new" over "old" in a file each, until `finish` lets one end. */
+async function stuckWrites(...names: string[]) {
+  const fixture = await makeFixture();
+  onTestFinished(() => fixture.remove());
+  const folder = join(fixture.root, "kept");
+  const files = [];
+  for (const name of names) {
+    const path = join(folder, name);
+    await writeAtomically(path, "old");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const { promise: begun, resolve: begin } = Promise.withResolvers<void>();
+    vi.mocked(writeFile).mockImplementationOnce(async (beside, text) => {
+      begin();
+      await promise;
+      writeFileSync(beside as string, text as string);
+    });
+    const written = writeAtomically(path, "new");
+    await begun;
+    const finish = async () => {
+      resolve();
+      await written;
+    };
+    onTestFinished(finish);
+    files.push({ path, finish });
+  }
+  return files;
+}
+
+/** Someone who is asked, and answers when the test says so. */
+function askedOnQuit() {
+  const answers: ((answer: "wait" | "quit") => void)[] = [];
+  const ask = vi.fn<AskWhenStuck>((_paths, signal) => {
+    const { promise, resolve } = Promise.withResolvers<"wait" | "quit">();
+    signal.addEventListener("abort", () => resolve("wait"));
+    answers.push(resolve);
+    return promise;
+  });
+  const answer = async (given: "wait" | "quit") => {
+    answers.at(-1)?.(given);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  const paths = () => ask.mock.calls.map(([paths]) => paths);
+  const isGone = () => ask.mock.lastCall?.[1].aborted;
+  return { ask, answer, paths, isGone };
+}
+
+test("F23 asks about a stuck save", async () => {
+  const [stuck] = await stuckWrites("a.json");
+  assert(stuck);
+  const { ask, answer, paths, isGone } = askedOnQuit();
+  const { app, stop } = quittingApp(ask);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(9_950);
+  expect(ask).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(paths()).toEqual([[stuck.path]]);
+
+  app.quit();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(ask).toHaveBeenCalledOnce();
+  await answer("wait");
+  await vi.advanceTimersByTimeAsync(9_950);
+  expect(ask).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(paths()).toEqual([[stuck.path], [stuck.path]]);
+  expect(kill).not.toHaveBeenCalled();
+  expect(said).not.toHaveBeenCalled();
+
+  const stops = stop.mock.calls.length;
+  await answer("quit");
+  expect(kill).toHaveBeenCalledExactlyOnceWith(process.pid, "SIGKILL");
+  expect(stop).toHaveBeenCalledTimes(stops + 1);
+  expect(said).toHaveBeenCalledExactlyOnceWith(
+    `Mental ended its own process, as you chose while ${stuck.path} was still being saved. It holds what was saved before.`,
+  );
+  expect(said).toHaveBeenCalledBefore(kill);
+  expect(readFileSync(stuck.path, "utf8")).toBe("old");
+
+  await vi.advanceTimersByTimeAsync(10_100);
+  expect(ask).toHaveBeenCalledTimes(3);
+  expect(isGone()).toBe(false);
+  await stuck.finish();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(isGone()).toBe(true);
+  expect(exit).toHaveBeenCalledExactlyOnceWith(7);
+  expect(readFileSync(stuck.path, "utf8")).toBe("new");
+  expect(kill).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("a save that ends within 10 s is never asked about", async () => {
+  const [stuck] = await stuckWrites("a.json");
+  const { app } = quittingApp();
+  app.quit();
+  await vi.advanceTimersByTimeAsync(9_900);
+  await stuck?.finish();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(exit).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(said).not.toHaveBeenCalled();
+});
+
+test("a question names each stuck file, until none of them is stuck", async () => {
+  const [one, other] = await stuckWrites("a.json", "b.json");
+  assert(one && other);
+  const { ask, paths, isGone } = askedOnQuit();
+  const { app } = quittingApp(ask);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(10_050);
+  expect(paths()).toEqual([[one.path, other.path]]);
+  await one.finish();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(isGone()).toBe(false);
+  await other.finish();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(isGone()).toBe(true);
+  expect(exit).toHaveBeenCalledOnce();
+});
+
+test("another file that gets stuck is asked about by its own name", async () => {
+  const [one] = await stuckWrites("a.json");
+  const { ask, paths, isGone } = askedOnQuit();
+  const { app } = quittingApp(ask);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(10_050);
+  const [other] = await stuckWrites("b.json");
+  await one?.finish();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(isGone()).toBe(true);
+  await vi.advanceTimersByTimeAsync(9_900);
+  expect(ask).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(paths()).toEqual([[one?.path], [other?.path]]);
+});
+
+test("a file that is saved twice at once is named once", async () => {
+  const [one] = await stuckWrites("a.json");
+  assert(one);
+  const again = Promise.withResolvers<void>();
+  vi.mocked(writeFile).mockImplementationOnce(() => again.promise);
+  const written = writeAtomically(one.path, "newer").catch(() => {});
+  onTestFinished(async () => {
+    again.resolve();
+    await written;
+  });
+  const { ask, paths } = askedOnQuit();
+  quittingApp(ask).app.quit();
+  await vi.advanceTimersByTimeAsync(10_050);
+  expect(paths()).toEqual([[one.path]]);
+});
+
+test("a question that can't be shown says why, and the app waits on", async () => {
+  const [stuck] = await stuckWrites("a.json");
+  const ask = vi.fn<AskWhenStuck>().mockRejectedValue(new Error("no screen"));
+  const { app } = quittingApp(ask);
+  app.quit();
+  await vi.advanceTimersByTimeAsync(10_050);
+  expect(said).toHaveBeenCalledExactlyOnceWith(
+    `Mental couldn't ask whether to wait for the save of ${stuck?.path}: Error: no screen. It goes on waiting. If a network volume or a disk doesn't answer, connect it again or eject it.`,
+  );
+  await vi.advanceTimersByTimeAsync(10_050);
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(kill).not.toHaveBeenCalled();
+  await stuck?.finish();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(exit).toHaveBeenCalledOnce();
+});
+
+test("a failed app asks about a stuck save too", async () => {
+  const [stuck] = await stuckWrites("a.json");
+  const { ask, paths, isGone } = askedOnQuit();
+  const { app, ended } = failedApp(ask);
+  await vi.advanceTimersByTimeAsync(10_050);
+  expect(paths()).toEqual([[stuck?.path]]);
+  await stuck?.finish();
+  await vi.advanceTimersByTimeAsync(100);
+  await ended;
+  expect(isGone()).toBe(true);
+  expect(app.exit).toHaveBeenCalledExactlyOnceWith(1);
+});
+
+/** Its save stops half way at a pipe nobody writes to, and it quits then. */
+const quitsWhileStuck = (path: string, pipe: string) => `
+  import { EventEmitter } from "node:events";
+  import fs from "node:fs";
+  import { syncBuiltinESMExports } from "node:module";
+  import { writeAtomically } from "${join(import.meta.dirname, "../desktop/files/atomic.ts")}";
+  import { quitWithoutDisk } from "${join(import.meta.dirname, "../desktop/quit.ts")}";
+  fs.promises.writeFile = async (beside, text) => {
+    fs.writeFileSync(beside, text.slice(0, 1));
+    await fs.promises.readFile(${JSON.stringify(pipe)});
+  };
+  syncBuiltinESMExports();
+  const app = new EventEmitter();
+  app.quit = () => app.emit("will-quit", { preventDefault: () => {} });
+  const limits = { diskMs: 100, saveMs: 500 };
+  quitWithoutDisk(app, async () => {}, async () => "quit", limits);
+  writeAtomically(${JSON.stringify(path)}, "new");
+  app.quit();`;
+
+test("quitting without the last change leaves the old file whole", async () => {
+  const { folder, path, pipe } = await savedBefore();
+  execFileSync("mkfifo", [pipe], { timeout: 10_000 });
+  const { signal, stderr } = runScript(quitsWhileStuck(path, pipe));
+  expect(signal).toBe("SIGKILL");
+  expect(stderr).toContain(`while ${path} was still being saved`);
+  expect(await readFile(path, "utf8")).toBe("old");
+  const others = readdirSync(folder).filter((name) => name !== "a.json");
+  expect(others).toEqual([expect.stringMatching(/^a\.json\..+\.tmp$/)]);
 });

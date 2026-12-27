@@ -16,7 +16,7 @@ import { menuTemplate } from "./menu.ts";
 
 type WindowParts = Pick<
   typeof Electron,
-  "app" | "BrowserWindow" | "Menu" | "dialog"
+  "app" | "BaseWindow" | "BrowserWindow" | "Menu" | "dialog"
 >;
 
 interface Size {
@@ -96,6 +96,7 @@ export class AppWindows implements Windows {
   readonly #loading = new Set<Electron.BrowserWindow>();
   readonly #onMainClosed: (() => void)[] = [];
   #asking: Promise<void> | undefined;
+  #saveQuestion: Promise<"wait" | "quit"> | undefined;
 
   constructor(electron: WindowParts) {
     this.#electron = electron;
@@ -179,6 +180,53 @@ export class AppWindows implements Windows {
       "showHiddenFiles",
       "noResolveAliases",
     ]);
+  }
+
+  /** Asks what a quit does about saves that don't end, until `signal` aborts. */
+  askAboutSave(paths: string[], signal: AbortSignal): Promise<"wait" | "quit"> {
+    this.#saveQuestion ??= this.#showSaveQuestion(paths, signal).finally(() => {
+      this.#saveQuestion = undefined;
+    });
+    return this.#saveQuestion;
+  }
+
+  async #showSaveQuestion(
+    paths: string[],
+    signal: AbortSignal,
+  ): Promise<"wait" | "quit"> {
+    const message = "The last change isn't saved yet";
+    const detail = `Still being written:\n${paths.join("\n")}\n\nA network volume or a disk may not answer: connect it again and keep waiting, and the app quits once the save is done. If you quit now, the last change is lost, and what was saved before stays.`;
+    if (isWindowless(this.#electron)) {
+      console.error(`${message}\n${detail}`);
+      return "wait";
+    }
+    const { app, BaseWindow, dialog } = this.#electron;
+    // On macOS a box without a window blocks the app, which then can't see that
+    // the save is done. Only a window that isn't closable keeps its box when
+    // the user quits again; on Linux every window is.
+    const holder = new BaseWindow({
+      width: 480,
+      height: 320,
+      frame: false,
+      transparent: true,
+      closable: false,
+    });
+    holder.on("close", (event) => event.preventDefault());
+    try {
+      app.focus({ steal: true });
+      const { response } = await dialog.showMessageBox(holder, {
+        type: "warning",
+        message,
+        detail,
+        buttons: ["Keep waiting", "Quit without the last change"],
+        defaultId: 0,
+        cancelId: 0,
+        signal,
+      });
+      return response === 1 ? "quit" : "wait";
+    } finally {
+      holder.destroy();
+    }
   }
 
   async #pick(

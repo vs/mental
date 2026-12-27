@@ -2,10 +2,15 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
-let writing = 0;
+/** An entry for each write, since two can save one file at the same time. */
+const underWay = new Set<{ path: string }>();
 
 export function isWriting(): boolean {
-  return writing > 0;
+  return underWay.size > 0;
+}
+
+export function pathsBeingWritten(): string[] {
+  return [...new Set([...underWay].map(({ path }) => path))];
 }
 
 /** After a failure or a crash, `path` holds its old text or the new one. */
@@ -13,12 +18,13 @@ export async function writeAtomically(
   path: string,
   text: string,
 ): Promise<void> {
-  writing += 1;
+  const write = { path };
+  underWay.add(write);
   try {
     await mkdir(dirname(path), { recursive: true });
     await replace(path, text);
   } finally {
-    writing -= 1;
+    underWay.delete(write);
   }
 }
 

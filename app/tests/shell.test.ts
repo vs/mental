@@ -47,8 +47,8 @@ type Options = Electron.BrowserWindowConstructorOptions;
 type MenuItem = Electron.MenuItemConstructorOptions;
 type Listener = (...values: unknown[]) => unknown;
 
-function standInElectron(dataFolder: string) {
-  const app = Object.assign(new EventEmitter(), {
+function standInApp(dataFolder: string) {
+  return Object.assign(new EventEmitter(), {
     isPackaged: true,
     whenReady: vi.fn(async () => {}),
     getPath: vi.fn(() => dataFolder),
@@ -59,6 +59,10 @@ function standInElectron(dataFolder: string) {
     focus: vi.fn(),
     commandLine: { hasSwitch: vi.fn((_name: string) => false) },
   });
+}
+
+function standInElectron(dataFolder: string) {
+  const app = standInApp(dataFolder);
   const kept: Record<string, Listener> = {};
   const windows: StandInWindow[] = [];
   class StandInWindow extends EventEmitter {
@@ -86,6 +90,16 @@ function standInElectron(dataFolder: string) {
       windows.push(this);
     }
   }
+  const askers: StandInAsker[] = [];
+  class StandInAsker extends EventEmitter {
+    destroy = vi.fn();
+    readonly options: object;
+    constructor(options: object) {
+      super();
+      this.options = options;
+      askers.push(this);
+    }
+  }
   const ipcMain = {
     handle: (channel: string, listener: Listener) => {
       kept[channel] = listener;
@@ -98,6 +112,7 @@ function standInElectron(dataFolder: string) {
   };
   const parts = {
     app,
+    BaseWindow: StandInAsker,
     BrowserWindow: StandInWindow,
     Menu,
     session: standInSession(kept),
@@ -105,12 +120,15 @@ function standInElectron(dataFolder: string) {
     dialog,
   };
   const call = (name: string, ...values: unknown[]) => kept[name]?.(...values);
-  return { parts, windows, call };
+  return { parts, windows, askers, call };
 }
 
 const standInDialog = () => ({
   showOpenDialog: vi.fn(async (_window: object, _options: object) => ({
     filePaths: ["/code/shared"],
+  })),
+  showMessageBox: vi.fn(async (_window: object, _options: object) => ({
+    response: 0,
   })),
   showErrorBox: vi.fn(),
 });
@@ -721,6 +739,82 @@ test("a program the picker names as the window closes isn't taken", async () => 
   });
   await given["servers.pick"]({});
   expect(await pickedProgram()).toBe(null);
+});
+
+const never = new AbortController().signal;
+
+test("a stuck save is asked about in front, and waiting is the safe answer", async () => {
+  const windows = await start();
+  const { showMessageBox } = electron.parts.dialog;
+  const { signal } = new AbortController();
+  const paths = ["/data/a.json", "/data/b.json"];
+  expect(await windows.askAboutSave(paths, signal)).toBe("wait");
+  const [asker] = electron.askers;
+  expect(showMessageBox).toHaveBeenCalledExactlyOnceWith(asker, {
+    type: "warning",
+    message: "The last change isn't saved yet",
+    detail:
+      "Still being written:\n/data/a.json\n/data/b.json\n\nA network volume or a disk may not answer: connect it again and keep waiting, and the app quits once the save is done. If you quit now, the last change is lost, and what was saved before stays.",
+    buttons: ["Keep waiting", "Quit without the last change"],
+    defaultId: 0,
+    cancelId: 0,
+    signal,
+  });
+  expect(electron.parts.app.focus).toHaveBeenCalledWith({ steal: true });
+  expect(asker?.destroy).toHaveBeenCalledAfter(showMessageBox);
+  showMessageBox.mockResolvedValueOnce({ response: 1 });
+  expect(await windows.askAboutSave(paths, signal)).toBe("quit");
+});
+
+test("Command-Q leaves the question about a stuck save open", async () => {
+  const windows = await start();
+  const box = Promise.withResolvers<{ response: number }>();
+  electron.parts.dialog.showMessageBox.mockReturnValueOnce(box.promise);
+  const asked = windows.askAboutSave(["/data/a.json"], never);
+  const [asker] = electron.askers;
+  expect(asker?.options).toMatchObject({ closable: false });
+  const preventDefault = vi.fn();
+  asker?.emit("close", { preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(asker?.destroy).not.toHaveBeenCalled();
+  box.resolve({ response: 0 });
+  await asked;
+  expect(asker?.destroy).toHaveBeenCalledOnce();
+});
+
+test("a stuck save is asked about once at a time, whoever asks", async () => {
+  const windows = await start();
+  const { showMessageBox } = electron.parts.dialog;
+  showMessageBox.mockResolvedValueOnce({ response: 1 });
+  const ask = () => windows.askAboutSave(["/data/a.json"], never);
+  expect(await Promise.all([ask(), ask()])).toEqual(["quit", "quit"]);
+  expect(electron.askers).toHaveLength(1);
+  expect(await ask()).toBe("wait");
+  expect(electron.askers).toHaveLength(2);
+});
+
+test("a question that can't be shown leaves no window, and can be asked again", async () => {
+  const windows = await start();
+  const { showMessageBox } = electron.parts.dialog;
+  showMessageBox.mockRejectedValueOnce(new Error("no box"));
+  const ask = () => windows.askAboutSave(["/data/a.json"], never);
+  await expect(ask()).rejects.toThrow("no box");
+  expect(electron.askers[0]?.destroy).toHaveBeenCalledOnce();
+  expect(await ask()).toBe("wait");
+});
+
+test("a windowless app only logs a stuck save, and goes on waiting", async () => {
+  startWindowless();
+  const windows = await start();
+  const said = vi.spyOn(console, "error").mockReturnValue();
+  onTestFinished(() => said.mockRestore());
+  expect(await windows.askAboutSave(["/data/a.json"], never)).toBe("wait");
+  expect(said).toHaveBeenCalledExactlyOnceWith(
+    expect.stringMatching(/^The last change isn't saved yet\n.*\n\/data\/a/),
+  );
+  expect(electron.askers).toEqual([]);
+  expect(electron.parts.dialog.showMessageBox).not.toHaveBeenCalled();
+  expect(electron.parts.app.focus).not.toHaveBeenCalled();
 });
 
 test("a second copy started before the window exists changes nothing", async () => {
