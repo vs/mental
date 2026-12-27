@@ -405,6 +405,33 @@ test("a file that is deleted closes its menu", async () => {
   await expect.element(menu).not.toBeInTheDocument();
 });
 
+test("a change of the text closes the menu, whose name can be gone", async () => {
+  const files = disk();
+  const host = await open("b.py", {}, files);
+  await clickOn("line_5 = 5", "line_5");
+  await expect.element(menu).toBeVisible();
+  files["b.py"] = fileOf(lines(1, 4), lines(6, 200));
+  tellChanged(host, "b.py");
+  await expect.element(menu).not.toBeInTheDocument();
+  await expect
+    .element(page.getByText("line_5 = 5", { exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(source).toHaveFocus();
+});
+
+test("the menu stays when the file is read again unchanged", async () => {
+  const host = await open("b.py");
+  await clickOn("line_5 = 5", "line_5");
+  await expect.element(menu).toBeVisible();
+  const reads = asked(host, "files.read").length;
+  tellChanged(host, "b.py");
+  await expect
+    .poll(() => asked(host, "files.read").length)
+    .toBeGreaterThan(reads);
+  await settle();
+  await expect.element(menu).toBeVisible();
+});
+
 test.each([
   ["the first name of a line", "line_5 = 5"],
   ["the lowest line in sight", "lowest"],
