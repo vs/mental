@@ -680,6 +680,23 @@ test("in a file that is shorter now, the cursor is at the nearest place", async 
   await expect.element(lineOf(40)).toBeInViewport();
 });
 
+test.each([
+  ["starts", { line: 60, anchor: { line: 4, column: 0 } }],
+  ["ends", { line: 4, anchor: { line: 60, column: 0 } }],
+])(
+  "a selection that %s in the part of a file that is left is dropped",
+  async (_, selected) => {
+    const state = stateOf([{ ...tabAt("a.py", 1), ...selected }]);
+    restart({
+      states: { [services.id]: state },
+      files: { ...disk, "a.py": fileOf(lines(1, 40)) },
+    });
+    await expect.element(shownTab).toHaveAccessibleName("a.py");
+    await expect.poll(firstVisibleLine).toBe("line_1 = 1");
+    expect(selection().text).toBe("");
+  },
+);
+
 test("a file that can't be shown now keeps its tab and its place", async () => {
   const { saved } = restart({
     states: { [services.id]: threeTabs },
