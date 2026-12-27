@@ -122,25 +122,49 @@ test("the cursor at the end of a line that is cut off comes into sight", async (
   expect(scroller().scrollLeft).toBeGreaterThan(0);
 });
 
-test("the mark of a failed server stays in sight when its column is narrow", async () => {
-  const host = await showFiles({});
-  host.tell("servers.changed", [
-    {
-      repository: shared.id,
-      language: "python",
-      state: "failed",
-      problem: {
-        message: "It ended.",
-        command: null,
-        asksProgram: false,
-        said: null,
-      },
-    },
-  ]);
-  const mark = page.getByRole("button", { name: /^Python/ });
-  await expect.element(mark).toBeVisible();
-  await page.viewport(...SMALLEST);
-  await expect.element(mark).toBeInViewport({ ratio: 1 });
+describe.each([512, 427, 320])("in a window %i px wide", (width) => {
+  const marks = () => [...document.querySelectorAll(".server-state")];
+  const leftOf = (element: Element) => element.getBoundingClientRect().left;
+
+  beforeEach(async () => {
+    const host = await showFiles({ "a.py": "" });
+    await row("a.py").click();
+    const { path, id: repository } = shared;
+    const [state, builtAt] = ["built-outside", 0] as const;
+    host.tell("model.changed", { path, state, builtAt });
+    const why = { message: "It ended.", command: null };
+    const problem = { ...why, asksProgram: false, said: null };
+    host.tell("servers.changed", [
+      { repository, language: "python", state: "ready", problem: null },
+      { repository, language: "rust", state: "failed", problem },
+    ]);
+    await page.getByRole("button", { name: /^Rust failed/ }).click();
+    await page.viewport(width, 800);
+    expect(marks()).toHaveLength(3);
+  });
+
+  test("the corner's marks leave the switcher free, and show their icons", () => {
+    const switcher = page.getByRole("button", { name: /^Workspace/ }).element();
+    const { right } = switcher.getBoundingClientRect();
+    expect(Math.min(...marks().map(leftOf))).toBeGreaterThanOrEqual(right);
+    for (const mark of marks()) {
+      const icon = mark.querySelector("svg") as SVGElement;
+      const { left, right } = icon.getBoundingClientRect();
+      expect(left).toBeGreaterThanOrEqual(leftOf(mark));
+      expect(right).toBeLessThanOrEqual(width);
+    }
+  });
+
+  test("the servers' marks can be read with the sidebar hidden", async () => {
+    await button("Sidebar").click();
+    for (const text of ["Python ready", "Rust failed in shared"]) {
+      const shown = lineOf(text).last();
+      await expect.element(shown).toBeInViewport({ ratio: 1 });
+      const { scrollWidth, clientWidth } = shown.element();
+      expect(scrollWidth).toBe(clientWidth);
+    }
+    expect(Math.min(...marks().map(leftOf))).toBeGreaterThanOrEqual(0);
+  });
 });
 
 const LONG = "reports-of-every-quarter".repeat(8);

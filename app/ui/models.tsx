@@ -6,6 +6,7 @@ import {
 import { useEffect, useEffectEvent, useState } from "react";
 import type { Host, Model, Repository, Workspace } from "../host/contract.ts";
 import { useRefusal } from "./refusal.ts";
+import { StateText } from "./state-text.tsx";
 
 /** How the models of the workspace are, by the folder of their repository. */
 export function useModels(host: Host, workspace: Workspace | undefined) {
@@ -79,7 +80,7 @@ export function ModelPiece({ model }: { model: Model | undefined }) {
       {model && (
         <span className="server-state">
           <PieceIcon state={model.state} />
-          {textOf(model)}
+          <StateText>{textOf(model)}</StateText>
         </span>
       )}
     </div>

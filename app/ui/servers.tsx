@@ -30,6 +30,7 @@ import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Problem } from "./problem.tsx";
 import { type Refusal, useRefusal, useRefusals } from "./refusal.ts";
 import type { OpenFile } from "./state/tabs.ts";
+import { StateText } from "./state-text.tsx";
 import { LANGUAGE_NAMES } from "./wording.ts";
 
 type Server = Params<"servers.restart">;
@@ -178,16 +179,17 @@ function Running({ shown }: { shown: Shown[] }) {
       {first && (
         <span className="server-state">
           <Hourglass size={14} />
-          Loading{" "}
-          {loading.length === 1
-            ? `${first.language} in ${first.repository}`
-            : `${loading.length} language servers`}
+          <StateText>
+            {loading.length === 1
+              ? `Loading ${first.language} in ${first.repository}`
+              : `Loading ${loading.length} language servers`}
+          </StateText>
         </span>
       )}
       {!first && languages.size > 0 && (
         <span className="server-state">
           <CircleCheck size={14} />
-          {[...languages].sort().join(" and ")} ready
+          <StateText>{`${[...languages].sort().join(" and ")} ready`}</StateText>
         </span>
       )}
     </div>
@@ -260,7 +262,7 @@ function Problems(props: {
         onClick={onToggle}
       >
         <TriangleExclamationPoint size={14} className="warning" />
-        {mark}
+        <StateText>{mark}</StateText>
         <Arrow size={14} />
       </button>
     </>
