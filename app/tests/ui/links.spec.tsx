@@ -214,6 +214,12 @@ function isInSight(control: Locator): boolean {
   return top >= around.top && bottom <= around.bottom;
 }
 
+async function expectLedTo(toggle: Locator): Promise<void> {
+  await expect.element(toggle).toHaveFocus();
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(isInSight(toggle)).toBe(true);
+}
+
 /** `shared` leads to two repositories far below it, out of sight. */
 async function showFarLinks(answers: Partial<LiveAnswers> = {}) {
   const between = Array.from({ length: 40 }, (_, index) => ({
@@ -236,23 +242,17 @@ test("a link leads to its repository", async () => {
   const target = button("svc-copy");
   expect(isInSight(target)).toBe(false);
   await linkTo("svc-copy").click();
-  await expect.element(target).toHaveFocus();
-  await expect.element(target).toHaveAttribute("aria-expanded", "true");
-  expect(isInSight(target)).toBe(true);
+  await expectLedTo(target);
 
   sidebar().scrollTop = 0;
   await linkTo("svc-copy").click();
-  await expect.element(target).toHaveFocus();
-  await expect.element(target).toHaveAttribute("aria-expanded", "true");
-  expect(isInSight(target)).toBe(true);
+  await expectLedTo(target);
 
   await target.click();
   await expect.element(target).toHaveAttribute("aria-expanded", "false");
   linkTo("svc-copy").element().focus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(target).toHaveFocus();
-  await expect.element(target).toHaveAttribute("aria-expanded", "true");
-  expect(isInSight(target)).toBe(true);
+  await expectLedTo(target);
 
   linkTo("svc-live").element().focus();
   expect(isInSight(missingMark)).toBe(false);
