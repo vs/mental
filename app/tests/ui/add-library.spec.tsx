@@ -150,6 +150,9 @@ test("the path shows where it leads, whatever is in it", async () => {
   await expect
     .element(entries)
     .toMatchTextContent("re\\u{200B}port 1\\u{202E}0 comes from");
+  await expect
+    .element(button("Add to the workspace: re\\u{200B}port"))
+    .toHaveAccessibleDescription(shown);
   const parts = [...(whole as Element).querySelectorAll("bdi")].map((part) =>
     part.getBoundingClientRect(),
   );
@@ -188,6 +191,30 @@ test("a folder that was refused and is added elsewhere leads nowhere", async () 
   await expect
     .element(button("report"))
     .toHaveAttribute("aria-expanded", "false");
+});
+
+test("a double click adds one folder, though the next one takes its place", async () => {
+  const other = library("zebra", "/code/zebra");
+  const { asked } = await showLibraries([report, other]);
+  const next = button("Add to the workspace: zebra");
+  await add.dblClick({ delay: 60 });
+  await expect.element(add).not.toBeInTheDocument();
+  await expect.element(next).toBeVisible();
+  expect(asked.map(({ library }) => library)).toEqual(["report"]);
+  (next.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => asked.length).toBe(2);
+});
+
+test("a later click adds the next folder", async () => {
+  const other = library("zebra", "/code/zebra");
+  const { asked } = await showLibraries([report, other]);
+  await add.click();
+  await expect.element(add).not.toBeInTheDocument();
+  await button("Add to the workspace: zebra").click();
+  await expect
+    .poll(() => asked.map(({ library }) => library))
+    .toEqual(["report", "zebra"]);
 });
 
 test("a second press while the first is under way asks nothing", async () => {

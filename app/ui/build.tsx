@@ -8,13 +8,7 @@ import {
   TriangleExclamationPoint,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import {
-  type MouseEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type {
   Build,
   BuildEnd,
@@ -27,6 +21,7 @@ import type {
 import { brokenOff } from "./answers.ts";
 import { CommandButton } from "./command-button.tsx";
 import { buildCommand, canBuild } from "./commands.ts";
+import { onFirstClick } from "./first-click.ts";
 import { IconButton } from "./icon-button.tsx";
 import { ModelMark, ModelPiece, useModels } from "./models.tsx";
 import { counted } from "./wording.ts";
@@ -279,14 +274,6 @@ export function RepositoryBuild(props: {
     </>
   );
 }
-
-/**
- * The later click of a double click on Cancel would start a build if the first
- * has ended the one before. A key's click counts none.
- */
-const onFirstClick = (act: () => void) => (event: MouseEvent) => {
-  if (event.detail <= 1) act();
-};
 
 function BuildButton(props: {
   label: string;

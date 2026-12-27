@@ -1,7 +1,14 @@
 import { FolderSymlink } from "lucide-react";
-import { Fragment, type RefObject, useLayoutEffect, useRef } from "react";
+import {
+  Fragment,
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import type { Library, Params, Reply, Repository } from "../host/contract.ts";
 import { visiblePath, visibleText } from "../host/visible-text.ts";
+import { onFirstClick } from "./first-click.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { type OutsideLibrary, outsideLibraries } from "./state/libraries.ts";
 
@@ -68,6 +75,7 @@ function OutsideEntry(props: {
   focusAfterwards: RefObject<HTMLElement | null>;
 }) {
   const { name, version, localPath } = props.library;
+  const pathId = useId();
   useRestoreLostFocusAfter(true, props.focusAfterwards);
   return (
     <li className="unlisted outside-library">
@@ -76,13 +84,14 @@ function OutsideEntry(props: {
         {visibleText(`${name} ${version}`)} comes from a folder outside the
         workspace:
       </p>
-      <p className="folder-path" dir="ltr">
+      <p id={pathId} className="folder-path" dir="ltr">
         <PathInOrder path={localPath} />
       </p>
       <button
         type="button"
         aria-label={`Add to the workspace: ${visibleText(name)}`}
-        onClick={props.onAdd}
+        aria-describedby={pathId}
+        onClick={onFirstClick(props.onAdd)}
       >
         Add to the workspace
       </button>
